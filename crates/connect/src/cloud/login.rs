@@ -10,7 +10,7 @@
 //! `logout` removes the stored key from the keychain and from the credentials
 //! file. The key stays valid in the cloud until a user revokes it in Settings.
 
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -489,12 +489,21 @@ fn login_prompt_lines(
     lines
 }
 
+/// The error of a JSON login that no person can approve. The code and the URL
+/// go to stderr and the JSON document comes only after the approval, so a
+/// caller without a terminal gets no output until the code expires.
+const JSON_LOGIN_NEEDS_TERMINAL: &str = "`fallow cloud login` with JSON output needs a terminal, because a person must approve the login code. Run `fallow cloud login` in a terminal, or set FALLOW_API_KEY.";
+
 fn run_login(
     args: &LoginArgs,
     output: OutputFormat,
     json_style: JsonStyle,
     quiet: bool,
 ) -> ExitCode {
+    let has_terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    if matches!(output, OutputFormat::Json) && !has_terminal {
+        return emit_input_error_with_style(JSON_LOGIN_NEEDS_TERMINAL, output, json_style);
+    }
     let base_url = credentials::api_base_url(args.api_url.as_deref());
     let machine_name = match machine_name(args.machine_name.as_deref()) {
         Ok(name) => name,
@@ -581,20 +590,7 @@ fn report_login(
     json_style: JsonStyle,
 ) -> ExitCode {
     if matches!(output, OutputFormat::Json) {
-        let (store, key_out) = match saved {
-            SavedTo::Store(source) => (store_name(source), None),
-            SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
-        };
-        let value = json!({
-            "kind": "cloud-login",
-            "status": "logged_in",
-            "api_url": base_url,
-            "key_type": key_type.as_str(),
-            "key_prefix": shown_prefix(issued, key_type),
-            "key_name": issued.name,
-            "store": store,
-            "key_out": key_out,
-        });
+        let value = login_json(issued, key_type, saved, base_url);
         return fallow_output::host::emit_report_json(value, "cloud-login", json_style);
     }
     let prefix = shown_prefix(issued, key_type);
@@ -610,6 +606,29 @@ fn report_login(
         ),
     }
     ExitCode::SUCCESS
+}
+
+/// The JSON report of a login. It never holds the key.
+fn login_json(
+    issued: &IssuedKey,
+    key_type: KeyType,
+    saved: SavedTo<'_>,
+    base_url: &str,
+) -> serde_json::Value {
+    let (store, key_out) = match saved {
+        SavedTo::Store(source) => (store_name(source), None),
+        SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
+    };
+    json!({
+        "kind": "cloud-login",
+        "status": "logged_in",
+        "api_url": base_url,
+        "key_type": key_type.as_str(),
+        "key_prefix": shown_prefix(issued, key_type),
+        "key_name": issued.name,
+        "store": store,
+        "key_out": key_out,
+    })
 }
 
 const fn store_name(source: KeySource) -> &'static str {
@@ -1173,6 +1192,33 @@ mod tests {
             prefix: prefix.map(str::to_owned),
             key_type: key_type.map(str::to_owned),
             name: None,
+        }
+    }
+
+    #[test]
+    fn the_json_report_names_the_store_and_never_holds_the_key() {
+        let key = "fallow_live_k1_fromlogin";
+        let issued = issued(key, Some("fallow_live_k1_fro"), Some("live"));
+        let base_url = "https://api.fallow.cloud";
+        let to_file = login_json(
+            &issued,
+            KeyType::Live,
+            SavedTo::KeyOut(Path::new("live.key")),
+            base_url,
+        );
+        assert_eq!(to_file["kind"], "cloud-login");
+        assert_eq!(to_file["key_type"], "live");
+        assert_eq!(to_file["store"], "key_out");
+        assert_eq!(to_file["key_out"], "live.key");
+        assert!(!to_file.to_string().contains(key), "{to_file}");
+
+        for (source, store) in [
+            (KeySource::Keychain, "keychain"),
+            (KeySource::CredentialsFile, "credentials_file"),
+        ] {
+            let stored = login_json(&issued, KeyType::Live, SavedTo::Store(source), base_url);
+            assert_eq!(stored["store"], store);
+            assert!(stored["key_out"].is_null());
         }
     }
 

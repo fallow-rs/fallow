@@ -34,7 +34,7 @@ pub(super) enum ProviderStateError {
     Setup(String),
     /// The provider API failed or returned state that fallow cannot read, so
     /// fallow cannot tell which comments already exist.
-    Lookup(String),
+    Lookup(ProviderRequestError),
 }
 
 impl ProviderStateError {
@@ -44,7 +44,8 @@ impl ProviderStateError {
 
     pub(super) fn message(&self) -> &str {
         match self {
-            Self::Setup(message) | Self::Lookup(message) => message,
+            Self::Setup(message) => message,
+            Self::Lookup(error) => error.message(),
         }
     }
 
@@ -55,7 +56,7 @@ impl ProviderStateError {
     pub(super) fn exit_code(&self) -> crate::exit_codes::ErrorExitCode {
         match self {
             Self::Setup(_) => crate::exit_codes::INVALID_INPUT,
-            Self::Lookup(_) => crate::exit_codes::NETWORK_FAILURE,
+            Self::Lookup(error) => error.exit_code(),
         }
     }
 }
@@ -110,7 +111,7 @@ fn fetch_github_state(
     connection: &GithubConnection<'_>,
     review_id: Option<&ReviewId>,
     bot_login: BotLogin<'_>,
-) -> Result<ProviderState, String> {
+) -> Result<ProviderState, ProviderRequestError> {
     let GithubConnection {
         agent,
         repo,
@@ -139,7 +140,8 @@ fn fetch_github_state(
         if page == 100 {
             return Err(
                 "GitHub review comments pagination exceeded 100 pages; refusing partial provider state"
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
             );
         }
     }
@@ -209,7 +211,7 @@ fn fetch_gitlab_state(
     token: &str,
     review_id: Option<&ReviewId>,
     bot_login: BotLogin<'_>,
-) -> Result<ProviderState, String> {
+) -> Result<ProviderState, ProviderRequestError> {
     let mut state = ProviderState::default();
     let mut all_discussions = Vec::new();
 
@@ -229,7 +231,8 @@ fn fetch_gitlab_state(
         if page == 100 {
             return Err(
                 "GitLab discussions pagination exceeded 100 pages; refusing partial provider state"
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
             );
         }
     }

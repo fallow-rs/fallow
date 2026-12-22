@@ -2,9 +2,12 @@
 //! `fallow feedback` issue.
 //!
 //! The scan is a best effort for common shapes: access tokens with a known
-//! prefix, JWTs, `Bearer` values, passwords in URLs and PEM private keys. It
-//! cannot find every secret, so the command and the MCP tool also tell the
-//! caller not to put secrets in the report.
+//! prefix, JWTs, `Bearer` and `Basic` values, `Authorization` headers,
+//! assignments such as `*_KEY=`, `*_TOKEN=` and `password=`, passwords in URLs
+//! and PEM private keys. It cannot find every secret, so the command and the
+//! MCP tool also tell the caller not to put secrets in the report.
+
+use std::ops::Range;
 
 const REDACTED: &str = "[redacted]";
 const PRIVATE_KEY_REDACTED: &str = "[redacted private key]";
@@ -12,6 +15,10 @@ const PRIVATE_KEY_REDACTED: &str = "[redacted private key]";
 /// [`MIN_TOKEN_TAIL`] token characters with at least one digit, so that words
 /// such as `npm_config_user_agent` stay.
 const TOKEN_PREFIXES: &[&str] = &[
+    "fallow_live_",
+    "fallow_read_",
+    "fallow_pub_",
+    "fallow_srv_",
     "github_pat_",
     "ghp_",
     "gho_",
@@ -38,6 +45,27 @@ const TOKEN_PREFIXES: &[&str] = &[
 /// A JWT has three dot-separated parts.
 const JWT_PREFIX: &str = "eyJ";
 const BEARER: &str = "bearer ";
+const BASIC: &str = "basic ";
+const AUTHORIZATION: &str = "authorization";
+/// Schemes whose credential is the one word after the scheme name.
+const AUTHORIZATION_SCHEMES: &[&str] = &["basic", "bearer", "token", "apikey"];
+/// Endings of a secret name in any case, with `-` read as `_`.
+const SECRET_NAME_ENDINGS: &[&str] = &[
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "access_key",
+    "secret_key",
+    "private_key",
+    "access_token",
+    "auth_token",
+];
+/// Endings of a secret name that has no lowercase letter, as an environment
+/// variable has. In lowercase, names such as `cache_key` are not secrets.
+const SECRET_VARIABLE_ENDINGS: &[&str] = &["_KEY", "_TOKEN", "_SECRET"];
+/// Limit on the name in an assignment, so the scan stays linear.
+const MAX_NAME_LEN: usize = 128;
 const MIN_TOKEN_TAIL: usize = 16;
 const PEM_BEGIN: &str = "-----BEGIN ";
 const PEM_PRIVATE_KEY_END: &str = "PRIVATE KEY-----";
@@ -112,18 +140,11 @@ fn redact_tokens(text: &str) -> String {
             .chars()
             .next_back()
             .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_');
-        if at_word_start {
-            if let Some(len) = bearer_len(rest) {
-                out.push_str(&rest[..BEARER.len()]);
-                out.push_str(REDACTED);
-                rest = &rest[len..];
-                continue;
-            }
-            if let Some(len) = token_len(rest) {
-                out.push_str(REDACTED);
-                rest = &rest[len..];
-                continue;
-            }
+        if at_word_start && let Some(secret) = secret_range(rest) {
+            out.push_str(&rest[..secret.start]);
+            out.push_str(REDACTED);
+            rest = &rest[secret.end..];
+            continue;
         }
         let mut chars = rest.chars();
         if let Some(ch) = chars.next() {
@@ -134,13 +155,168 @@ fn redact_tokens(text: &str) -> String {
     out
 }
 
-fn bearer_len(text: &str) -> Option<usize> {
-    let head = text.get(..BEARER.len())?;
-    if !head.eq_ignore_ascii_case(BEARER) {
+/// The bytes to redact when a secret or its label starts `text`. The text
+/// before the range stays, so the report still names the header or variable.
+fn secret_range(text: &str) -> Option<Range<usize>> {
+    authorization_range(text)
+        .or_else(|| assignment_range(text))
+        .or_else(|| bearer_range(text))
+        .or_else(|| basic_range(text))
+        .or_else(|| token_len(text).map(|len| 0..len))
+}
+
+/// The credential of an `Authorization: <scheme> <credential>` header, also
+/// in the quoted form of JSON or a shell command.
+fn authorization_range(text: &str) -> Option<Range<usize>> {
+    strip_prefix_ignore_case(text, AUTHORIZATION)?;
+    let is_quote = |ch: char| matches!(ch, '"' | '\'' | '\\');
+    let after_name = text[AUTHORIZATION.len()..]
+        .trim_start_matches(is_quote)
+        .trim_start_matches(' ');
+    let value = after_name
+        .strip_prefix([':', '='])?
+        .trim_start_matches(|ch: char| ch == ' ' || is_quote(ch));
+    let scheme_len = value.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (scheme, after_scheme) = value.split_at(scheme_len);
+    let known_scheme = after_scheme.starts_with(' ')
+        && AUTHORIZATION_SCHEMES
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known));
+    let credential = if known_scheme {
+        after_scheme.trim_start_matches(' ')
+    } else {
+        value
+    };
+    let len = unquoted_len(credential);
+    let secret = &credential[..len];
+    let is_secret =
+        known_scheme || (len >= MIN_TOKEN_TAIL && secret.bytes().any(|byte| byte.is_ascii_digit()));
+    if secret.is_empty() || !is_secret || is_placeholder(secret) {
         return None;
     }
-    let tail = tail_len(&text[BEARER.len()..], true);
-    (tail >= MIN_TOKEN_TAIL).then_some(BEARER.len() + tail)
+    let start = text.len() - credential.len();
+    Some(start..start + len)
+}
+
+/// The value of an assignment to a secret name, such as `FALLOW_API_KEY=...`,
+/// `--api-key=...` or `password = "..."`.
+fn assignment_range(text: &str) -> Option<Range<usize>> {
+    let name_len = text
+        .bytes()
+        .take(MAX_NAME_LEN)
+        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        .count();
+    let value = text[name_len..]
+        .trim_start_matches(' ')
+        .strip_prefix('=')?
+        .trim_start_matches(' ');
+    if !is_secret_name(&text[..name_len]) {
+        return None;
+    }
+    let unescaped = value.trim_start_matches('\\');
+    let quote = unescaped
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '"' | '\''));
+    let (value, len) = match quote {
+        Some(quote) => {
+            let quoted = &unescaped[quote.len_utf8()..];
+            // Without a closing quote, the rest of the line is the value.
+            let len = quoted.find([quote, '\n']).unwrap_or(quoted.len());
+            (quoted, quoted[..len].trim_end_matches('\\').len())
+        }
+        None => (value, unquoted_len(value)),
+    };
+    if len == 0 || is_placeholder(&value[..len]) {
+        return None;
+    }
+    let start = text.len() - value.len();
+    Some(start..start + len)
+}
+
+fn is_secret_name(name: &str) -> bool {
+    let normalized = name.to_ascii_lowercase().replace('-', "_");
+    SECRET_NAME_ENDINGS
+        .iter()
+        .any(|ending| normalized.ends_with(ending))
+        || (!name.bytes().any(|byte| byte.is_ascii_lowercase())
+            && SECRET_VARIABLE_ENDINGS
+                .iter()
+                .any(|ending| name.ends_with(ending)))
+}
+
+/// The length of a value without quotes, up to a space, a quote or a
+/// separator of a shell command, a URL query or a connection string.
+fn unquoted_len(text: &str) -> usize {
+    text.find(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '\\' | '&' | ';' | ',')
+    })
+    .unwrap_or(text.len())
+}
+
+/// Whether a value names a secret and does not hold it: `$NAME`, `${NAME}`
+/// or `<name>`.
+fn is_placeholder(value: &str) -> bool {
+    let is_name = |name: &str| {
+        name.bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    };
+    value.starts_with(REDACTED)
+        || (value.starts_with('<') && value.ends_with('>'))
+        || value
+            .strip_prefix("${")
+            .and_then(|rest| rest.strip_suffix('}'))
+            .or_else(|| value.strip_prefix('$'))
+            .is_some_and(|name| !name.is_empty() && is_name(name))
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.get(..prefix.len())?
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
+fn bearer_range(text: &str) -> Option<Range<usize>> {
+    let tail = tail_len(strip_prefix_ignore_case(text, BEARER)?, true);
+    (tail >= MIN_TOKEN_TAIL).then_some(BEARER.len()..BEARER.len() + tail)
+}
+
+/// The credential of a `Basic` value without a header name. Only text that
+/// decodes to `user:password` counts, so "basic functionality" stays.
+fn basic_range(text: &str) -> Option<Range<usize>> {
+    let credential = strip_prefix_ignore_case(text, BASIC)?;
+    let len = credential
+        .bytes()
+        .take_while(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
+        })
+        .count();
+    decodes_to_user_and_password(&credential[..len]).then_some(BASIC.len()..BASIC.len() + len)
+}
+
+fn decodes_to_user_and_password(base64: &str) -> bool {
+    let mut decoded = Vec::with_capacity(base64.len());
+    let mut buffer = 0_u32;
+    let mut bits = 0;
+    for byte in base64.trim_end_matches('=').bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return false,
+        };
+        buffer = ((buffer << 6) | u32::from(value)) & 0xFFFF;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            let [.., low] = (buffer >> bits).to_be_bytes();
+            decoded.push(low);
+        }
+    }
+    std::str::from_utf8(&decoded)
+        .is_ok_and(|text| text.contains(':') && !text.chars().any(char::is_control))
 }
 
 fn token_len(text: &str) -> Option<usize> {
@@ -240,6 +416,95 @@ mod tests {
         assert_eq!(redact(&jwt, None), REDACTED);
         let header = format!("Authorization: Bearer {}", "x9Y8".repeat(5));
         assert_eq!(redact(&header, None), "Authorization: Bearer [redacted]");
+    }
+
+    #[test]
+    fn fallow_api_keys_are_redacted() {
+        for prefix in [
+            "fallow_live_",
+            "fallow_live_k1_",
+            "fallow_read_k1_",
+            "fallow_pub_k1_",
+            "fallow_srv_k1_",
+        ] {
+            let text = format!("key {} end", token(prefix));
+            assert_eq!(redact(&text, None), "key [redacted] end", "{prefix}");
+        }
+    }
+
+    #[test]
+    fn authorization_and_basic_credentials_are_redacted() {
+        for (text, expected) in [
+            (
+                "Authorization: Basic dXNlcjpwYXNz end",
+                "Authorization: Basic [redacted] end",
+            ),
+            (
+                "curl -H 'authorization: basic dXNlcjpwYXNz' url",
+                "curl -H 'authorization: basic [redacted]' url",
+            ),
+            (
+                r#"{"Authorization": "Bearer short.key+1/2="}"#,
+                r#"{"Authorization": "Bearer [redacted]"}"#,
+            ),
+            (
+                "AUTHORIZATION: token abc",
+                "AUTHORIZATION: token [redacted]",
+            ),
+            (
+                "Authorization: a1b2c3d4e5f6a7b8c9",
+                "Authorization: [redacted]",
+            ),
+            ("sent Basic dXNlcjpwYXNz.", "sent Basic [redacted]."),
+            ("sent Basic dXNlcjpwYXNz", "sent Basic [redacted]"),
+            ("sent basic dXNlcjpwYXNzMQ== ok", "sent basic [redacted] ok"),
+        ] {
+            assert_eq!(redact(text, None), expected);
+        }
+    }
+
+    #[test]
+    fn assigned_secrets_are_redacted() {
+        for (text, expected) in [
+            (
+                "FALLOW_API_KEY=abc fallow",
+                "FALLOW_API_KEY=[redacted] fallow",
+            ),
+            ("export GH_TOKEN='a b' x", "export GH_TOKEN='[redacted]' x"),
+            ("CLIENT_SECRET=\"a b\"", "CLIENT_SECRET=\"[redacted]\""),
+            ("NPM_TOKEN=\"open end\nnext", "NPM_TOKEN=\"[redacted]\nnext"),
+            (
+                r#"{"a":"MY_KEY=\"b c\""}"#,
+                r#"{"a":"MY_KEY=\"[redacted]\""}"#,
+            ),
+            ("--api-key=abc --quiet", "--api-key=[redacted] --quiet"),
+            ("password=hunter2&x=1", "password=[redacted]&x=1"),
+            ("Db_PassWord = hunter2", "Db_PassWord = [redacted]"),
+            (
+                "Host=h;Password=p@ss;Db=x",
+                "Host=h;Password=[redacted];Db=x",
+            ),
+        ] {
+            assert_eq!(redact(text, None), expected);
+        }
+    }
+
+    #[test]
+    fn names_and_placeholders_without_a_secret_stay() {
+        for text in [
+            "FALLOW_API_KEY=$FALLOW_KEY fallow",
+            "FALLOW_API_KEY=${FALLOW_KEY} fallow",
+            "FALLOW_API_KEY=<key> fallow",
+            "Authorization: Bearer $TOKEN",
+            "Authorization: required for each call",
+            "cache_key=src/a.ts",
+            "the password field",
+            "basic functionality",
+            "Basic IntelliJ support",
+            "basic authentication",
+        ] {
+            assert_eq!(redact(text, None), text);
+        }
     }
 
     #[test]

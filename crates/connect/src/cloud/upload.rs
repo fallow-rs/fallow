@@ -12,7 +12,7 @@ use crate::exit_codes::{
 };
 use crate::http::{
     NETWORK_EXIT_CODE, ParsedErrorEnvelope, ResponseBodyReader as _, actionable_error_hint,
-    parse_error_envelope, response_message_suffix, sanitize_network_error,
+    parse_error_envelope, redact_known_secret, response_message_suffix, sanitize_network_error,
 };
 use crate::http::{SendCompactJson, try_api_agent_with_timeout};
 use fallow_output::host::Colorize as _;
@@ -94,6 +94,7 @@ pub fn upload<T: serde::de::DeserializeOwned>(
     retry_upload(&retry, |timeout| {
         send_upload_attempt(
             command,
+            api_key,
             || {
                 let mut request = agent
                     .post(url)
@@ -134,9 +135,10 @@ pub type ClassifyUploadError = fn(u16, Option<&str>, String) -> Result<(), Uploa
 /// A transient transport error, a status that [`status_delivery`] accepts,
 /// and a success body that breaks off become [`AttemptFailure::Transient`].
 /// Every other failure is permanent. `classify` keeps the exit code class of
-/// each status.
+/// each status. The error text of the server never keeps `api_key`.
 fn send_upload_attempt<T: serde::de::DeserializeOwned>(
     command: &str,
+    api_key: &str,
     send: impl FnOnce() -> Result<http::Response<ureq::Body>, ureq::Error>,
     classify: ClassifyUploadError,
 ) -> Result<T, AttemptFailure<UploadError>> {
@@ -175,7 +177,7 @@ fn send_upload_attempt<T: serde::de::DeserializeOwned>(
     }
 
     let retry_after = retry_after_header(&response);
-    let body = response.read_to_string().unwrap_or_default();
+    let body = redact_known_secret(&response.read_to_string().unwrap_or_default(), api_key);
     let envelope = parse_error_envelope(&body);
     let code = envelope.code();
     let message = format_upload_error_message(command, status, &body, code, &envelope);

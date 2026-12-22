@@ -4,8 +4,8 @@ use crate::api_retry::{
     retry_upload, status_delivery, transport_error_delivery,
 };
 use crate::http::{
-    ResponseBodyReader, SendCompactJson, parse_error_envelope, response_message_suffix,
-    sanitize_network_error, try_api_agent_with_timeout,
+    ResponseBodyReader, SendCompactJson, parse_error_envelope, redact_known_secret,
+    response_message_suffix, sanitize_network_error, try_api_agent_with_timeout,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -130,7 +130,10 @@ fn send_source_map(
     }
 
     let retry_after = retry_after_header(&response);
-    let body = response.body_mut().read_to_string().unwrap_or_default();
+    let body = redact_known_secret(
+        &response.body_mut().read_to_string().unwrap_or_default(),
+        auth.api_key,
+    );
     let failure = SourceMapFailure {
         kind: FailureKind::Http,
         message: classify_http_error(status, &body),

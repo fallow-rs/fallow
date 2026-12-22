@@ -29,7 +29,7 @@ use crate::exit_codes::{
 };
 use crate::http::{
     LICENSE_API_KEY_RECOVERY, SendCompactJson, TOKEN_STALE_CODE, api_url, http_status_failure,
-    http_status_message, sanitize_network_error, try_api_agent,
+    http_status_message, redact_known_secret, sanitize_network_error, try_api_agent,
 };
 use crate::json_style::JsonStyle;
 
@@ -272,7 +272,7 @@ fn run_status(json: bool, json_style: JsonStyle) -> ExitCode {
 fn run_refresh(args: &RefreshArgs, json: bool, json_style: JsonStyle) -> ExitCode {
     match refresh_active_license(args.api_key.as_deref(), json) {
         Ok(status) => emit_status_with_exit(&status, LicenseKind::Refresh, 0, json, json_style),
-        Err(message) => fail(&message, NETWORK_FAILURE, json, json_style),
+        Err(error) => fail(error.message(), error.exit_code(), json, json_style),
     }
 }
 
@@ -442,6 +442,30 @@ enum RefreshAttempt<T> {
     Rejected(String),
 }
 
+/// Why `fallow license refresh` did not store a fresh license.
+#[derive(Debug, PartialEq, Eq)]
+enum RefreshError {
+    /// The machine has no license and no API key, so no request was sent.
+    NoCredential(String),
+    /// A request or a local step failed.
+    Failed(String),
+}
+
+impl RefreshError {
+    fn message(&self) -> &str {
+        match self {
+            Self::NoCredential(message) | Self::Failed(message) => message,
+        }
+    }
+
+    const fn exit_code(&self) -> ErrorExitCode {
+        match self {
+            Self::NoCredential(_) => RESOURCE_UNAVAILABLE,
+            Self::Failed(_) => NETWORK_FAILURE,
+        }
+    }
+}
+
 /// Exchange the machine's credentials for a fresh license JWT.
 ///
 /// The stored license JWT is the primary identity proof. It stops working once
@@ -449,8 +473,11 @@ enum RefreshAttempt<T> {
 /// activated, so both cases fall back to a full-access API key (`--api-key`,
 /// otherwise `$FALLOW_API_KEY`) which the refresh endpoint accepts as an
 /// equivalent bearer.
-fn refresh_active_license(api_key: Option<&str>, json: bool) -> Result<LicenseStatus, String> {
-    let stored = load_stored_jwt()?;
+fn refresh_active_license(
+    api_key: Option<&str>,
+    json: bool,
+) -> Result<LicenseStatus, RefreshError> {
+    let stored = load_stored_jwt().map_err(RefreshError::Failed)?;
     let api_key = resolve_refresh_api_key(api_key);
     refresh_with_credentials(stored.as_deref(), api_key.as_deref(), |bearer| {
         attempt_refresh(bearer, json)
@@ -465,23 +492,28 @@ fn refresh_with_credentials<T>(
     stored_jwt: Option<&str>,
     api_key: Option<&str>,
     mut attempt: impl FnMut(&str) -> RefreshAttempt<T>,
-) -> Result<T, String> {
+) -> Result<T, RefreshError> {
     let stale = match stored_jwt {
         Some(jwt) => match attempt(jwt) {
             RefreshAttempt::Accepted(status) => return Ok(status),
-            RefreshAttempt::Rejected(message) => return Err(message),
+            RefreshAttempt::Rejected(message) => return Err(RefreshError::Failed(message)),
             RefreshAttempt::Stale(message) => Some(message),
         },
         None => None,
     };
     let Some(api_key) = api_key else {
-        return Err(
-            stale.unwrap_or_else(|| format!("no license found: {LICENSE_API_KEY_RECOVERY}"))
-        );
+        return Err(match stale {
+            Some(message) => RefreshError::Failed(message),
+            None => {
+                RefreshError::NoCredential(format!("no license found: {LICENSE_API_KEY_RECOVERY}"))
+            }
+        });
     };
     match attempt(api_key) {
         RefreshAttempt::Accepted(status) => Ok(status),
-        RefreshAttempt::Stale(message) | RefreshAttempt::Rejected(message) => Err(message),
+        RefreshAttempt::Stale(message) | RefreshAttempt::Rejected(message) => {
+            Err(RefreshError::Failed(message))
+        }
     }
 }
 
@@ -501,10 +533,11 @@ fn attempt_refresh(bearer: &str, json: bool) -> RefreshAttempt<LicenseStatus> {
     };
     if !response.status().is_success() {
         let failure = http_status_failure(&mut response, "refresh");
+        let message = redact_known_secret(&failure.message, bearer);
         return if failure.code.as_deref() == Some(TOKEN_STALE_CODE) {
-            RefreshAttempt::Stale(failure.message)
+            RefreshAttempt::Stale(message)
         } else {
-            RefreshAttempt::Rejected(failure.message)
+            RefreshAttempt::Rejected(message)
         };
     }
     match store_verified_jwt(&mut response, "refresh", json) {
@@ -986,7 +1019,7 @@ mod tests {
             RefreshAttempt::<&str>::Rejected("server error".to_owned())
         });
 
-        assert_eq!(result, Err("server error".to_owned()));
+        assert_eq!(result, Err(RefreshError::Failed("server error".to_owned())));
         assert_eq!(sent, ["stored-jwt"], "only a stale token earns a retry");
     }
 
@@ -996,6 +1029,8 @@ mod tests {
             refresh_with_credentials(None, None, |_| RefreshAttempt::Accepted("unreachable"));
 
         let error = result.expect_err("no credential can refresh");
+        assert_eq!(error.exit_code().get(), LICENSE_UNAVAILABLE_EXIT_CODE);
+        let error = error.message();
         assert!(
             error.contains(LICENSE_API_KEY_RECOVERY),
             "expected the API-key recovery route, got: {error}"
@@ -1013,7 +1048,7 @@ mod tests {
             RefreshAttempt::<&str>::Stale(stale.clone())
         });
 
-        assert_eq!(result, Err(stale));
+        assert_eq!(result, Err(RefreshError::Failed(stale)));
     }
 
     #[test]

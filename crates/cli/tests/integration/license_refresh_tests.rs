@@ -124,6 +124,7 @@ fn refresh_without_a_license_or_an_api_key_names_the_api_key_route() {
         .output()
         .expect("run fallow license refresh");
 
+    assert_eq!(output.status.code(), Some(3), "a license is missing");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("FALLOW_API_KEY"),
@@ -137,4 +138,37 @@ fn refresh_without_a_license_or_an_api_key_names_the_api_key_route() {
         !stderr.contains("--trial"),
         "the trial flow does not recover a paid license, got: {stderr}"
     );
+}
+
+#[test]
+fn refresh_with_a_key_and_an_unreachable_cloud_is_a_network_failure() {
+    let home = tempfile::tempdir().expect("temp home");
+
+    let output = refresh_command(home.path())
+        .env("FALLOW_API_URL", "http://127.0.0.1:1")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .output()
+        .expect("run fallow license refresh");
+
+    assert_eq!(output.status.code(), Some(7));
+}
+
+#[test]
+fn a_key_that_the_cloud_repeats_is_not_printed() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (endpoint, server) = serve(vec![MockResponse {
+        status: 401,
+        body: r#"{"error":true,"message":"key fallow_live_test is revoked","code":"revoked"}"#,
+    }]);
+
+    let output = refresh_command(home.path())
+        .env("FALLOW_API_URL", &endpoint)
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .output()
+        .expect("run fallow license refresh");
+    server.join().expect("server joins");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("key *** is revoked"), "{stderr}");
+    assert!(!stderr.contains("fallow_live_test"), "{stderr}");
 }

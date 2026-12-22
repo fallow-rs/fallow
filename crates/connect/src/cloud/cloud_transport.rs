@@ -26,8 +26,8 @@ use flate2::read::GzDecoder;
 
 use super::cloud_client::CloudError;
 use crate::http::{
-    ErrorCandidate, SendCompactJson, parse_error_envelope, retry_delay_for_status,
-    sanitize_network_error, try_api_agent_with_timeout,
+    ErrorCandidate, SendCompactJson, parse_error_envelope, redact_known_secret,
+    retry_delay_for_status, sanitize_network_error, try_api_agent_with_timeout,
 };
 
 /// Connect timeout for a cloud read.
@@ -130,6 +130,27 @@ pub struct CloudHttpFailure {
     pub retry_after: Option<String>,
 }
 
+impl CloudHttpFailure {
+    /// The failure without copies of `api_key` in the server text.
+    fn without_api_key(self, api_key: &str) -> Self {
+        let clean = |text: String| redact_known_secret(&text, api_key);
+        Self {
+            status: self.status,
+            code: self.code.map(clean),
+            message: clean(self.message),
+            candidates: self
+                .candidates
+                .into_iter()
+                .map(|candidate| ErrorCandidate {
+                    repo: clean(candidate.repo),
+                    last_received_at: candidate.last_received_at.map(clean),
+                })
+                .collect(),
+            retry_after: self.retry_after.map(clean),
+        }
+    }
+}
+
 /// Result of [`send`]: the answer, a failed HTTP answer, or a transport error.
 pub enum CloudOutcome {
     Success(CloudResponse),
@@ -194,8 +215,12 @@ fn send_with_timing(
     let agent =
         try_api_agent_with_timeout(CLOUD_CONNECT_TIMEOUT_SECS, timing.total_timeout_secs)
             .map_err(|err| CloudError::Network(unreachable_message(operation, &err.to_string())))?;
-    run_attempts(operation, timing, || {
+    let outcome = run_attempts(operation, timing, || {
         send_once(&agent, auth, url, body, operation)
+    })?;
+    Ok(match outcome {
+        CloudOutcome::Http(failure) => CloudOutcome::Http(failure.without_api_key(&auth.api_key)),
+        CloudOutcome::Success(response) => CloudOutcome::Success(response),
     })
 }
 

@@ -231,3 +231,23 @@ fn a_stale_confirm_digest_creates_nothing() {
         output.stdout
     );
 }
+
+#[test]
+fn a_fallow_api_key_is_not_in_the_preview() {
+    let bin = tempfile::tempdir().unwrap();
+    let key = "fallow_live_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW";
+    let output = feedback(
+        bin.path(),
+        &[&format!("k {key} e"), "--format", "json", "--quiet"],
+        None,
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert!(!output.stdout.contains(key), "{}", output.stdout);
+    let json = parse_json(&output);
+    for field in ["title", "body"] {
+        let text = json["feedback"][field].as_str().unwrap();
+        assert!(text.contains("k [redacted] e"), "{field}: {text}");
+    }
+    let url = json["feedback"]["new_issue_url"].as_str().unwrap();
+    assert!(url.contains("redacted"), "{url}");
+}

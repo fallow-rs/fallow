@@ -240,6 +240,23 @@ pub(crate) fn sanitize_network_error(detail: &str) -> String {
     redact_header_token(&detail, "PRIVATE-TOKEN")
 }
 
+/// Shortest secret that [`redact_known_secret`] replaces. A shorter value is
+/// not a real credential, and its replacement would damage ordinary words.
+const MIN_KNOWN_SECRET_LEN: usize = 8;
+
+/// Replace each copy of `secret` in `text` with `***`.
+///
+/// A server can repeat the credential of the request in its answer. Send the
+/// server text through this function with that credential before the text goes
+/// into an error message, so the credential never reaches a log or a report.
+pub(crate) fn redact_known_secret(text: &str, secret: &str) -> String {
+    let secret = secret.trim();
+    if secret.len() < MIN_KNOWN_SECRET_LEN {
+        return text.to_owned();
+    }
+    text.replace(secret, "***")
+}
+
 fn redact_bearer_tokens(detail: &str) -> String {
     const BEARER: &str = "Bearer ";
     const REDACTED: &str = "Bearer ***";
@@ -370,6 +387,17 @@ mod tests {
         fn read_to_string(&mut self) -> Result<String, ureq::Error> {
             Ok(std::mem::take(&mut self.body))
         }
+    }
+
+    #[test]
+    fn a_known_secret_is_replaced_at_each_position() {
+        let key = "fallow_live_k1_abc";
+        assert_eq!(
+            redact_known_secret(&format!("{key} is bad: \"{key}\""), &format!(" {key}\n")),
+            "*** is bad: \"***\""
+        );
+        assert_eq!(redact_known_secret("a plain text", ""), "a plain text");
+        assert_eq!(redact_known_secret("a plain text", "a"), "a plain text");
     }
 
     #[test]
@@ -666,7 +694,7 @@ mod tests {
         );
         assert_contains(
             CI,
-            "return Err(sanitize_network_error(&format!(",
+            r#"sanitize_network_error(&format!("{provider} request failed: {e}"))"#,
             "CI reconciliation retry wrapper must sanitize transport errors",
         );
     }

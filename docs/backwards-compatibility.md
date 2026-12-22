@@ -1377,6 +1377,7 @@ for replacements. Hotspots, change coupling and change dispersion use
     Invalid input, execution errors and incomplete required comparisons return 2.
     A missing resource returns 3. For example, `fallow config show --path` found
     no config, or a license was missing or invalid.
+    `fallow ci` also returns 3 when GitHub or GitLab refuses the token.
   - Runtime coverage returns 4 for an unavailable, unverified or incompatible sidecar or an unexpected exit.
     Input preparation or parse errors return 5. Internal sidecar errors return 6.
     Network and cloud request failures return 7.
