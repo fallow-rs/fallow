@@ -606,6 +606,7 @@ fn process_config_result_merges_all_fields() {
     let config_result = PluginResult {
         entry_patterns: vec![path_rule("src/routes/**/*.ts")],
         replace_entry_patterns: false,
+        empty_entry_patterns: EmptyEntryPatterns::KeepDefaults,
         accumulate_config_entry_patterns: false,
         replace_used_export_rules: false,
         used_exports: vec![used_export_rule("src/routes/**/*.ts", &["loader"])],

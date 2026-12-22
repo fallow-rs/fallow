@@ -1,0 +1,6 @@
+### Fixed
+
+- **`fallow dead-code` no longer reports the Nitro 3 server entry and the files in Nitro 3 scan directories as unused.** The Nitro plugin finds `server.<ext>` and `server.node.<ext>` in the same order as Nitro 3. It reads `serverDir`, `serverEntry`, `scanDirs` and the modules that `nitro.config.*` names, also from a JSON config. A root server entry now also shows that the production output is bundled, so `dev-dependencies-in-production` does not report the devDependencies of a private app.
+  (Closes [#6821](https://github.com/fallow-rs/fallow/issues/6821))
+- **`fallow dead-code` reports files that Nitro 3 does not load.** Nitro 3 scans no directory without `serverDir` or `scanDirs`, so an unreferenced file in `routes/`, `api/`, `middleware/` or `server/` is now an unused file there. In a scan directory, the plugin leaves out test, spec and declaration files, files that a literal `ignore` glob matches, and `modules/` files other than `modules/<name>.<ext>` and `modules/<name>/index.<ext>`. The defaults do not change for `nitropack` 2. They also stay when fallow cannot read `serverDir`, for example next to a `vite.config.*` file.
+  (Refs [#6821](https://github.com/fallow-rs/fallow/issues/6821))
