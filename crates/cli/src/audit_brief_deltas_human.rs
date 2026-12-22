@@ -114,7 +114,7 @@ pub fn print_contract_deltas_human(contracts: &fallow_output::ContractDeltas) {
     }
 }
 
-fn signature_coverage_lines(coverage: &fallow_output::PublicApiSignatureCoverage) -> Vec<String> {
+pub(crate) fn signature_coverage_lines(coverage: &fallow_output::PublicApiSignatureCoverage) -> Vec<String> {
     let skipped = &coverage.entry_points_skipped;
     if skipped.is_empty() {
         return Vec::new();
