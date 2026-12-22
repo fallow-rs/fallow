@@ -98,7 +98,7 @@ fn pool_builder(threads: usize, pool: Option<PoolId>) -> rayon::ThreadPoolBuilde
         .stack_size(WORKER_STACK_SIZE)
         .start_handler(move |_| {
             fallow_extract::register_thread_stack(WORKER_STACK_SIZE);
-            PoolId::enter(pool);
+            PoolId::enter(pool.clone());
         })
 }
 

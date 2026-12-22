@@ -12,12 +12,12 @@
 //! lookup that found no file has no read, so a recording also collects the
 //! `extends` lookups of installed tsconfig presets.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::fs::Metadata;
 use std::hash::BuildHasher as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::SystemTime;
 
@@ -29,45 +29,54 @@ use xxhash_rust::xxh3::xxh3_64;
 static RECORDINGS: AtomicUsize = AtomicUsize::new(0);
 static OPEN: RwLock<Vec<Arc<Collection>>> = RwLock::new(Vec::new());
 
-/// The next [`PoolId`]. Zero means no pool.
-static NEXT_POOL: AtomicU64 = AtomicU64::new(1);
-
 thread_local! {
-    static CURRENT_POOL: Cell<Option<PoolId>> = const { Cell::new(None) };
+    static CURRENT_POOL: RefCell<Option<PoolId>> = const { RefCell::new(None) };
 }
 
 const READ_SHARDS: usize = 64;
 
 type LookupMap = FxHashMap<(PathBuf, String), Option<PathBuf>>;
 
-/// The identity of the worker pools of one run. Each programmatic run has its
-/// own pool, so the pool of a thread tells which run a read belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PoolId(u64);
+/// The identity of one worker pool. Each programmatic run has its own pool, so
+/// the pool of a thread tells which run a read belongs to.
+///
+/// A pool also knows the pool whose thread built it. A run can build a pool for
+/// a part of its work, before or after its recording starts, and the reads of
+/// that pool belong to the run. Two runs that one outer pool starts are
+/// siblings, so neither run has the reads of the other one.
+#[derive(Debug, Clone)]
+pub struct PoolId(Arc<PoolNode>);
+
+#[derive(Debug)]
+struct PoolNode {
+    built_by: Option<PoolId>,
+}
 
 impl PoolId {
-    /// An identity that no other pool of this process has.
-    #[must_use]
-    pub fn unique() -> Self {
-        Self(NEXT_POOL.fetch_add(1, Ordering::Relaxed))
-    }
-
-    /// The identity for a pool that the current thread builds. A pool that a
-    /// run builds for a part of its work has the identity of that run.
+    /// The identity for a pool that the current thread builds.
     #[must_use]
     pub fn for_new_pool() -> Self {
-        Self::current().unwrap_or_else(Self::unique)
+        Self(Arc::new(PoolNode {
+            built_by: Self::current(),
+        }))
     }
 
     /// The pool that the current thread works for, if it is known.
     #[must_use]
     pub fn current() -> Option<Self> {
-        CURRENT_POOL.get()
+        CURRENT_POOL.with_borrow(Clone::clone)
     }
 
     /// Mark the current thread as a thread that works only for `pool`.
     pub fn enter(pool: Option<Self>) {
         CURRENT_POOL.set(pool);
+    }
+
+    /// True for `run` itself, and for a pool that `run` or a pool below it
+    /// built.
+    fn works_for(&self, run: &Self) -> bool {
+        std::iter::successors(Some(self), |pool| pool.0.built_by.as_ref())
+            .any(|pool| Arc::ptr_eq(&pool.0, &run.0))
     }
 }
 
@@ -127,10 +136,11 @@ pub struct InstalledFileRead {
 /// Collects the guarded reads of installed files until it is dropped.
 ///
 /// Recordings can overlap in one process. A thread with a known pool adds its
-/// reads to the recordings of that pool only. This is also true when the pool
-/// has no open recording, because the run did not start one yet. A read on
-/// another thread goes to every open recording: its run is not known, and a
-/// missed read would keep a stale cache entry valid.
+/// reads only to the recordings of that pool and of the pools above it (see
+/// [`PoolId`]). This is also true when none of them has an open recording,
+/// because the run did not start one yet. A read on another thread goes to
+/// every open recording: its run is not known, and a missed read would keep a
+/// stale cache entry valid.
 #[derive(Debug)]
 #[must_use = "the recording stops when this value is dropped"]
 pub struct InstalledReadRecording(Arc<Collection>);
@@ -192,7 +202,10 @@ fn owners() -> Vec<Arc<Collection>> {
     let pool = PoolId::current();
     open.iter()
         // A recording without a pool cannot tell which threads work for it.
-        .filter(|collection| pool.is_none() || collection.pool.is_none() || collection.pool == pool)
+        .filter(|collection| match (&pool, &collection.pool) {
+            (Some(pool), Some(run)) => pool.works_for(run),
+            _ => true,
+        })
         .map(Arc::clone)
         .collect()
 }
@@ -381,8 +394,9 @@ mod tests {
     }
 
     /// Three runs overlap, each on its own pool, and one has no recording yet.
-    /// Each recording has the reads of its own run, and also each read whose
-    /// run is not known: a missed read would keep a stale cache entry valid.
+    /// One outer pool starts all of them. Each recording has the reads of its
+    /// own run, and also each read whose run is not known: a missed read would
+    /// keep a stale cache entry valid.
     #[test]
     fn overlapping_recordings_share_only_the_reads_without_an_owner() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -392,22 +406,34 @@ mod tests {
             std::fs::write(&path, name).expect("write");
             path
         };
-        let paths = ["a", "b", "nested-a", "plain-thread", "no-recording"].map(file);
-        let [a, b, nested_a, plain_thread, no_recording] = &paths;
+        let paths = [
+            "a",
+            "b",
+            "early-part-of-a",
+            "late-part-of-a",
+            "plain-thread",
+            "no-recording",
+        ]
+        .map(file);
+        let [a, b, early_part, late_part, plain_thread, no_recording] = &paths;
         let read = |path: &Path| {
             read_bytes_bounded(path, DEFAULT_MAX_READ_BYTES).expect("read");
             record_lookup(dir.path(), &path.display().to_string(), None);
         };
-        let [pool_a, pool_b, pool_c] = [(); 3].map(|()| Some(PoolId::unique()));
-        let run_a = on(pool_a, InstalledReadRecording::start);
-        let run_b = on(pool_b, InstalledReadRecording::start);
-        let pool_in_a = on(pool_a, || Some(PoolId::for_new_pool()));
+        let pool_built_by = |pool: &PoolId| on(Some(pool.clone()), PoolId::for_new_pool);
+        let outer = PoolId::for_new_pool();
+        let [pool_a, pool_b, pool_c] = [(); 3].map(|()| pool_built_by(&outer));
+        let early_pool = pool_built_by(&pool_a);
+        let run_a = on(Some(pool_a.clone()), InstalledReadRecording::start);
+        let run_b = on(Some(pool_b.clone()), InstalledReadRecording::start);
+        let late_pool = pool_built_by(&early_pool);
 
-        on(pool_a, || read(a));
-        on(pool_b, || read(b));
-        on(pool_in_a, || read(nested_a));
+        on(Some(pool_a), || read(a));
+        on(Some(pool_b), || read(b));
+        on(Some(early_pool), || read(early_part));
+        on(Some(late_pool), || read(late_part));
         on(None, || read(plain_thread));
-        on(pool_c, || read(no_recording));
+        on(Some(pool_c), || read(no_recording));
 
         for (recording, own) in [(&run_a, a), (&run_b, b)] {
             let reads = recording.reads();
@@ -421,7 +447,8 @@ mod tests {
                 );
                 reads.files.contains_key(path)
             });
-            assert_eq!(seen, [own == a, own == b, own == a, true, false]);
+            let is_a = own == a;
+            assert_eq!(seen, [is_a, !is_a, is_a, is_a, true, false]);
         }
         let (weak_a, weak_b) = (Arc::downgrade(&run_a.0), Arc::downgrade(&run_b.0));
         drop((run_a, run_b));
