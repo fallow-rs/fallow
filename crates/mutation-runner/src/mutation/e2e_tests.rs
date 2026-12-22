@@ -840,53 +840,53 @@ pub(super) mod end_to_end {
         (project, root)
     }
 
+    /// The companion ends the waiting test with the timeout from the dry run.
+    /// The run has no time budget, because a slow machine can use a fixed
+    /// budget before the check starts. The scheduler tests cover the budget
+    /// with a clock that they control.
     #[test]
-    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_near_the_budget() {
+    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_long_before_the_setup_timeout() {
+        const SETUP_TIMEOUT: Duration = Duration::from_secs(300);
         let Some(package) = companion_fixture() else {
             return;
         };
         let (_project, root) = waiting_pair_project(&package);
-        let scope = || MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]);
-
-        let started = std::time::Instant::now();
         let report = run_mutation(&crate::mutation::MutationRunOptions {
-            runner_timeout: Some(Duration::from_secs(120)),
-            time_budget: Some(Duration::from_secs(20)),
-            ..options(&root, scope())
+            runner_timeout: Some(SETUP_TIMEOUT),
+            ..options(
+                &root,
+                MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]),
+            )
         })
         .expect("the run completes");
-        let elapsed = started.elapsed();
 
         assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        assert!(
-            elapsed < Duration::from_secs(60),
-            "the check ends with the test timeout of the dry run, not the setup timeout: {elapsed:?}"
-        );
         let modes = report
             .runner
             .as_ref()
             .and_then(|runner| runner.worker_modes)
             .expect("the runs state a worker mode");
         assert!(modes.checks.requests > 0, "{modes:?}");
+        let checked = Duration::from_millis(modes.checks.duration_ms);
+        assert!(
+            checked < SETUP_TIMEOUT / 2,
+            "the check ends with the test timeout of the dry run, not the setup timeout: {modes:?}"
+        );
         assert_eq!(
             modes.shared.runs + modes.reused.runs,
             0,
             "the pair runs isolated: {modes:?}"
         );
-
-        let isolated = run_mutation(&options(&root, scope())).expect("the run completes");
-        let verdict = |report: &fallow_output::MutationReport| -> Vec<(String, MutantStatus)> {
-            report
-                .mutants
-                .iter()
-                .filter(|mutant| mutant.status != MutantStatus::Pending)
-                .map(|mutant| (mutant.location.mutant_id.clone(), mutant.status))
-                .collect()
-        };
-        let expected: std::collections::BTreeMap<_, _> = verdict(&isolated).into_iter().collect();
-        for (id, status) in verdict(&report) {
-            assert_eq!(Some(&status), expected.get(&id), "{id}");
-        }
+        // `>=` changes only the branch of `clamp(3, 3)`, and both branches
+        // give 3, so no test can kill it.
+        let survivors: Vec<_> = report
+            .mutants
+            .iter()
+            .filter(|mutant| mutant.status == MutantStatus::Survived)
+            .filter_map(|mutant| mutant.location.change.as_ref())
+            .map(|change| (change.from.as_str(), change.to.as_str()))
+            .collect();
+        assert_eq!(survivors, [(">", ">=")], "{:#?}", report.mutants);
     }
 
     /// A Vitest project where a test reads a value that an earlier test of
