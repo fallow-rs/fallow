@@ -1,4 +1,5 @@
 import { readSync, writeSync } from "node:fs";
+import { Socket } from "node:net";
 import { run } from "node:test";
 
 import { stripTypes } from "../runtime/overlay-hook.mjs";
@@ -36,6 +37,7 @@ const FORWARDED_EVENTS = new Set(["test:start", "test:pass", "test:fail", "test:
 const { parse, stringify } = JSON;
 const { clearTimeout, setImmediate, setTimeout } = globalThis;
 const exit = process.exit.bind(process);
+const kill = process.kill.bind(process);
 
 /**
  * Reads the unit and blocks until it is there. A blocked read holds no handle
@@ -56,6 +58,20 @@ const readUnit = () => {
     chunks.push(Buffer.from(buffer.subarray(0, size)));
     if (buffer[size - 1] === LINE_FEED) return parse(Buffer.concat(chunks).toString("utf8"));
   }
+};
+
+/**
+ * Ends this process when the companion is gone: the companion keeps the unit
+ * pipe open until the child exits. The kill runs no exit handler of the test
+ * code. The socket does not keep the event loop alive.
+ */
+const endWithCompanion = () => {
+  const pipe = new Socket({ fd: UNIT_FD, readable: true, writable: false });
+  const end = () => kill(process.pid, "SIGKILL");
+  pipe.on("end", end);
+  pipe.on("error", end);
+  pipe.resume();
+  pipe.unref();
 };
 
 /** Writes one event. The write blocks, so an exit of the test code loses no event. */
@@ -149,6 +165,7 @@ const main = async () => {
   if (typescript === "ts") stripTypes("");
   const unit = readUnit();
   if (unit === null) return;
+  endWithCompanion();
   let idle = null;
   let done = false;
   process.on("beforeExit", () => {

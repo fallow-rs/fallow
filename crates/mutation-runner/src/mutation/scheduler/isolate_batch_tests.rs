@@ -145,33 +145,53 @@ fn a_run_with_isolation_gets_the_watchdog_wait_of_two_passes() {
     );
 }
 
-/// The schedule of `mutant` in the plan of [`two_file_dry`] when each run
-/// that allows a shared process survives in one, and `retry` answers each
-/// other run.
-fn shared_survivor(
+/// The schedule of m1 in the plan of [`two_file_dry`] when each run that
+/// allows a shared process survives in one, and `retry` answers each other
+/// run. `dry` answers the dry run of each companion.
+fn shared_survivor_with(
     config: &ScheduleConfig,
+    dry: impl Fn(usize) -> DryRunResult + Send + Sync + 'static,
+    control: impl Fn(usize, &RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static,
     retry: impl Fn(&RunRequest) -> Response + Send + Sync + 'static,
-) -> (Vec<RunRequest>, MutantOutcome) {
-    let spawner = FakeSpawner::new(script(
-        |_| two_file_dry(),
-        move |_, run| {
-            if run.shared_pass != SharedPass::IsolatedInRetry {
-                return Ok(retry(run));
-            }
-            let Response::Run(result) = run_result(run, RunStatus::Survived, None) else {
-                unreachable!("run_result gives a run result")
-            };
-            Ok(Response::Run(RunResult {
-                shared_process: true,
-                ..result
-            }))
-        },
-    ))
-    .with_control(|_, run| Ok(default_control(run)));
+) -> (Vec<RunRequest>, ScheduleOutcome) {
+    let spawner = FakeSpawner::new(script(dry, move |_, run| {
+        Ok(if run.shared_pass == SharedPass::IsolatedInRetry {
+            shared_pass(run)
+        } else {
+            retry(run)
+        })
+    }))
+    .with_control(control);
     let mut plan = plan(&["m1"]);
     plan.test_files.push("test/b.test.ts".to_owned());
     let outcome = run_schedule(&spawner, &plan, config).expect("run");
     let runs = spawner.runs().into_iter().map(|(_, run)| run).collect();
+    (runs, outcome)
+}
+
+/// A run result that survives in a process that `share_process` allowed.
+pub(super) fn shared_pass(run: &RunRequest) -> Response {
+    let Response::Run(result) = run_result(run, RunStatus::Survived, None) else {
+        unreachable!("run_result gives a run result")
+    };
+    Response::Run(RunResult {
+        shared_process: true,
+        ..result
+    })
+}
+
+/// [`shared_survivor_with`] with companions that pass each dry run and each
+/// control run.
+fn shared_survivor(
+    config: &ScheduleConfig,
+    retry: impl Fn(&RunRequest) -> Response + Send + Sync + 'static,
+) -> (Vec<RunRequest>, MutantOutcome) {
+    let (runs, outcome) = shared_survivor_with(
+        config,
+        |_| two_file_dry(),
+        |_, run| Ok(default_control(run)),
+        retry,
+    );
     (runs, outcome.results["m1"].clone())
 }
 
@@ -212,4 +232,88 @@ fn a_run_with_no_retry_of_its_survivor_does_not_allow_a_shared_process() {
     for run in runs.chain(matrix_runs) {
         assert_ne!(run.shared_pass, SharedPass::IsolatedInRetry, "{run:?}");
     }
+}
+
+#[test]
+fn a_pass_in_a_shared_process_stays_pending_when_the_budget_ends_before_the_retry() {
+    let clock = FakeClock::new();
+    let config = budgeted_config(&clock, Duration::from_millis(150));
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |_, run| {
+            clock.advance(Duration::from_millis(300));
+            Ok(shared_pass(run))
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
+    assert_eq!(spawner.runs().len(), 1, "the budget leaves no retry");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert!(outcome.unretried.is_empty(), "{:?}", outcome.unretried);
+}
+
+#[test]
+fn a_retry_kill_that_its_control_repeats_needs_a_pass_of_the_other_tests() {
+    // The kill by b1 stopped the retry, so t1 did not run alone yet.
+    for (rest, killer, expected) in [
+        (RunStatus::Survived, None, MutantStatus::Survived),
+        (RunStatus::Killed, Some(tid("t1")), MutantStatus::Killed),
+    ] {
+        let (runs, outcome) = shared_survivor_with(
+            &config(1),
+            |_| two_file_dry(),
+            |_, run| {
+                Ok(if run.test_ids == [B_TEST] {
+                    run_result(run, RunStatus::Killed, Some(B_TEST))
+                } else {
+                    default_control(run)
+                })
+            },
+            move |run| {
+                if run.test_ids.iter().any(|test| test == B_TEST) {
+                    run_result(run, RunStatus::Killed, Some(B_TEST))
+                } else {
+                    run_result(run, rest, killer.as_deref())
+                }
+            },
+        );
+        assert_eq!(status(&outcome, "m1"), expected);
+        let last = runs.last().expect("a run without b1");
+        assert_eq!(last.shared_pass, SharedPass::IsolatedNow);
+        assert_eq!(last.test_ids, [tid("t1"), tid("t2")]);
+    }
+}
+
+#[test]
+fn a_retry_kill_whose_control_times_out_is_no_survivor() {
+    let (_, outcome) = shared_survivor_with(
+        &config(1),
+        |_| two_file_dry(),
+        |_, run| {
+            Ok(if run.test_ids == [B_TEST] {
+                run_result(run, RunStatus::Timeout, None)
+            } else {
+                default_control(run)
+            })
+        },
+        |run| run_result(run, RunStatus::Killed, Some(B_TEST)),
+    );
+    assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
+}
+
+#[test]
+fn a_retry_that_cannot_run_a_test_of_the_first_run_is_no_survivor() {
+    let (_, outcome) = shared_survivor_with(
+        &config(1),
+        |companion| {
+            let mut dry = two_file_dry();
+            if companion > 0 {
+                let test = dry.tests.last_mut().expect("b1");
+                test.status = TestStatus::Fail;
+            }
+            dry
+        },
+        |_, run| Ok(default_control(run)),
+        |run| run_result(run, RunStatus::Survived, None),
+    );
+    assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
 }

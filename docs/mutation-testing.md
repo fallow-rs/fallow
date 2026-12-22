@@ -1414,8 +1414,7 @@ exception (see [Timeouts](#timeouts)).
   first run kills it. The exception is a kill in the runs of each `node:test`
   or `bun test` file alone after a shared process passed: that kill is `killed`
   (see "`node:test` and `bun test`").
-  After a `node:test` first run in a unit, the retry alone decides, so its
-  `timeout` stays `timeout`.
+  After a `node:test` first run in a unit, the retry alone decides.
 - An unsettled first-pass `timeout` whose doubled-timeout retry returns
   `survived` runs a confirmation pass instead of becoming `flaky`
   (issue #6127). When the mutant has whole-file confirmation tests, the
@@ -1555,7 +1554,8 @@ exception (see [Timeouts](#timeouts)).
   time that the other tests of its files add to its retry. A timeout
   reserves twice its run time. The control run that confirms a kill by a
   new test is not in the reserve. When no time is left for it, the retry
-  gets no result and the mutant keeps its first status.
+  gets no result and the mutant keeps its first status. A `node:test`
+  survivor of a shared process has no first status, so it is `pending`.
 - A run that started before the deadline continues until its watchdog
   fires, so the command can end after the deadline. For a mutant run, the
   overrun is at most `timeout_ms` plus the setup time plus 2 seconds. For
@@ -2414,8 +2414,12 @@ itself, so the next mutant run gets the same process.
   loads all of them before the first test. So the first file runs before any
   other file loads, and a failed test of that file decides the run.
 - The adapter keeps one spare unit child (`adapters/node-test-pool.mjs`). It
-  starts and loads the runtime while the unit before it runs. No child
-  outlives the companion.
+  starts and loads the runtime while the unit before it runs.
+- The adapter kills each unit child when the companion exits or gets a stop
+  signal. After a `SIGKILL` of the companion alone, each unit child sees the
+  closed pipe and ends itself. A child whose test code blocks the event loop
+  cannot see it. The scheduler ends that child, because it kills the process
+  group of the companion.
 - Each `node:test` file has a state. A file starts as `cold`: it runs in a
   process of its own. A mode check runs files in a unit child with no mutant
   and makes a file `unit` or `refused`. The test ids, the statuses and the hits
@@ -2439,23 +2443,36 @@ itself, so the next mutant run gets the same process.
   - `mode-check-mismatch`: the check differs from the dry run.
   - `child-fault`: the child did not finish the check, for example because the
     file awaits a test at its top level.
-- These cases run each file of the unit again in a process of its own, and
-  these runs decide: a test fails after the first file or in a file with no
-  passed check alone, a file fails outside a test, a requested test has no
-  result, or the child does not finish. The file
-  that failed in the unit runs first, so a kill needs one more process only.
+- In these cases, the files of the unit run again, each in a process of its
+  own, and these runs decide:
+  - a test fails after the first file of the unit;
+  - a test fails in a file with no passed check alone;
+  - a file fails outside a test;
+  - a requested test has no result;
+  - the child does not finish.
+- The file that failed in the unit runs first, so a kill needs one more
+  process only.
 - An earlier file of a unit can also make a later file pass with the mutant
-  active. So a pass in a unit never decides a mutant. The scheduler sends
-  `share_process: true` only for a first run whose survivor gets a retry. Each
-  other run uses a process for each file: a static mutant, a run with
-  `--kill-matrix` or `--kill-matrix-for`, each retry and each control run. A
-  survivor of a unit has `shared_process: true` in the run result. Its retry
-  gets twice the time limits, and it alone decides:
-  - a pass gives `survived`;
+  active. So a pass in a unit never decides a mutant.
+- The scheduler sends `share_process: true` only for a first run whose
+  survivor gets a retry. Each of these runs uses a process for each file:
+  - the run of a static mutant;
+  - a run with `--kill-matrix` or `--kill-matrix-for`;
+  - each retry and each control run.
+- A survivor of a unit has `shared_process: true` in the run result. A job
+  that runs in stages or in parts keeps this mark when one of its runs has it.
+- The retry of such a survivor gets twice the time limits, and it alone
+  decides:
+  - a pass of each file alone gives `survived`;
   - a kill gives `killed`, not `flaky`, after the control run of issue #6280;
   - a timeout gives `timeout`.
-  A survivor with no retry, because the time budget ended, has
-  `unretried: true` as in each other run.
+- A kill stops the retry before each file ran. When the control run fails too,
+  the other tests run again alone, and that run decides.
+- The mutant is `runtime_error` when that control run names no failed test,
+  for example after a timeout. It is also `runtime_error` when the retry cannot
+  run a test of the first run.
+- When the time budget ends before the retry, the mutant is `pending`. It does
+  not have `unretried: true`, because its first run proves no status.
 - A `bun test` mutant run puts the covering files of one `bunfig.toml`
   folder in one process, in the run order. An earlier file of such a process
   can leave global state, for example `process.env.NODE_ENV`, that makes a

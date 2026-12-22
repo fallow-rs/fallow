@@ -54,6 +54,11 @@ const FILES = {
       'test("sum", () => assert.equal(add(2, 3), 5));',
     ].join("\n"),
   ),
+  // The test waits on timers for as long as the mutant flag1 is active.
+  "project/test/wait.test.mjs": testFile(
+    'test("waits", async () => { while (!flag()) await sleep(25); });',
+    'import { setTimeout as sleep } from "node:timers/promises";',
+  ),
   // An in-process run never starts a test that the load of its file awaits.
   "project/test/top-level.test.mjs": testFile(
     'await test("awaited", () => assert.ok(Number.isFinite(add(1, 1))));',
@@ -270,12 +275,12 @@ describe(
     };
 
     /** Starts a companion whose overlay file is in `temp`, with one spare child. */
-    const startWithSpare = async () => {
+    const startWithSpare = async (testIds = [id("a", "runs"), id("b", "sum")]) => {
       project = createProject();
       const temp = join(project.workspace, "temp");
       mkdirSync(temp);
       runner = await startRunner(project, { TMPDIR: temp });
-      await runner.warm([id("a", "runs"), id("b", "sum")]);
+      await runner.warm(testIds);
       assert.equal(await waitForCount(temp, 1), 1, "one spare child waits for the next unit");
       return temp;
     };
@@ -303,6 +308,27 @@ describe(
         assert.equal(await waitForCount(temp, 0), 0);
       });
     }
+
+    test("no child remains after SIGKILL during a test that waits", async () => {
+      const testIds = [id("a", "runs"), id("wait", "waits")];
+      const temp = await startWithSpare(testIds);
+      runner.companion.send({
+        id: 1000,
+        type: "run",
+        mutant_id: "flag1",
+        test_ids: testIds,
+        timeout_ms: 60_000,
+        bail: true,
+        share_process: true,
+      });
+      assert.equal(await waitForCount(temp, 2), 2, "the unit runs next to a spare child");
+      const deadline = Date.now() + EXIT_BOUND_MS;
+      while (Date.now() < deadline && !existsSync(project.log)) await sleep(25);
+      assert.ok(existsSync(project.log), "the unit runs its first file");
+      endings.SIGKILL(runner);
+      await runner.companion.exited;
+      assert.equal(await waitForCount(temp, 0), 0);
+    });
 
     for (const name of ["the end of stdin", "SIGTERM"]) {
       test(`no child remains after ${name} during a unit that never ends`, async () => {

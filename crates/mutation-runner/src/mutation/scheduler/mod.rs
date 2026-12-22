@@ -653,8 +653,8 @@ fallow_types::flag_set! {
         /// True when the runs of each test file alone decided the status after a
         /// process of more than one file passed (issue #6280).
         ISOLATED_AFTER_PASS,
-        /// True when a `survived` status comes from a process that
-        /// [`JobFlags::SHARE_PROCESS`] allowed.
+        /// True when a pass of the attempt comes from a process that
+        /// [`JobFlags::SHARE_PROCESS`] allowed. A survivor is then unproven.
         SHARED_PASS,
         /// True when the attempt ended in a timeout without running each covering
         /// test of the job (for example when the time budget skipped the post-loop
@@ -824,6 +824,7 @@ impl<'a> Worker<'a> {
                 loop_rest,
             } = self.dispatch_run(job, &tests, bail, run_mode, caps)?;
             attempt.record_dropped_tests(dropped_tests);
+            let attempt = self.complete_isolated_pass(job, attempt);
             let attempt =
                 self.check_unrun_after_loop((job, caps), &loop_rest, run_mode.mode, attempt);
             has_error_killer |= attempt.failure_kind == Some(MutantFailureKind::Error);
@@ -1680,7 +1681,8 @@ fn mark_unreached_pending(
 }
 
 /// Records the first run of each mutant. Gives the survivors and the
-/// timeouts to run again, and the evidence of their first run.
+/// timeouts to run again, and the evidence of their first run. A survivor of
+/// a shared process stays `pending` until its retry decides.
 fn record_first_runs(
     config: &ScheduleConfig,
     outcome: &mut ScheduleOutcome,
@@ -1690,13 +1692,13 @@ fn record_first_runs(
 ) -> (Vec<Job>, FxHashMap<String, Vec<MutantAttempt>>) {
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
-    for (job, attempt) in attempts {
+    for (job, mut attempt) in attempts {
         let mut suspect = match retry_of(
             config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             &job,
             &attempt,
         ) {
-            Retry::Confirmation if attempt.flags.contains(AttemptFlags::SHARED_PASS) => {
+            Retry::Confirmation if attempt.is_unproven_survivor() => {
                 Some(job.clone().for_confirmation().confirming_shared_pass())
             }
             Retry::Confirmation => Some(job.clone().for_confirmation()),
@@ -1735,6 +1737,9 @@ fn record_first_runs(
             first_runs.insert(job.id.clone(), attempt.records().collect());
             suspects.push(suspect);
         }
+        if attempt.is_unproven_survivor() {
+            attempt.status = MutantStatus::Pending;
+        }
         record(outcome.workers, outcome, facts, memo, job, attempt);
     }
     (suspects, first_runs)
@@ -1753,6 +1758,7 @@ fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
     // Isolation resolves the worker failure. A timeout in that worker
     // still needs its own confirmation (#6597).
     match attempt.status {
+        MutantStatus::Survived if attempt.is_unproven_survivor() => Retry::Confirmation,
         MutantStatus::Survived
             if attempt.host_retry.is_some()
                 || (job.flags.contains(JobFlags::STATIC_MUTANT)

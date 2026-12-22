@@ -229,10 +229,11 @@ const parseEvent = (line) => {
  * The result is `{ completed, stopped }`: `completed` is true when the child
  * ran each file and then exited with code 0.
  *
- * No child outlives the companion. The pool kills each child when it closes,
- * when the companion exits, and when a signal stops the companion. A spare
- * child also ends at the end of its unit pipe, so it ends when a SIGKILL
- * stops the companion.
+ * The pool kills each child when it closes, when the companion exits, and when
+ * a signal stops the companion. The unit pipe stays open until the child exits.
+ * After a SIGKILL of the companion alone, the pipe closes and each child ends
+ * itself. A child whose test code blocks the event loop cannot see that. The
+ * scheduler ends it, because it kills the process group of the companion.
  */
 export const createUnitPool = ({ execArgv, overlayPath, typescript, cwd, env }) => {
   const children = new Set();
@@ -298,7 +299,7 @@ export const createUnitPool = ({ execArgv, overlayPath, typescript, cwd, env }) 
       else if (onEvent(event) === true) stop();
     });
     const timer = timeoutMs === null ? null : setTimeout(stop, timeoutMs);
-    child.stdio[UNIT_FD].end(`${JSON.stringify(unit)}\n`);
+    child.stdio[UNIT_FD].write(`${JSON.stringify(unit)}\n`);
     fillSpares();
     try {
       const code = await entry.exited;
