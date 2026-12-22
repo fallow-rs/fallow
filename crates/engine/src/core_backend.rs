@@ -691,6 +691,16 @@ impl BackendAggregatedPluginResult {
             .collect()
     }
 
+    /// The source files that a test runner alias names as its replacement,
+    /// absolute or relative to the root.
+    pub fn test_alias_files(&self) -> Vec<PathBuf> {
+        self.inner
+            .test_alias_files
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// The test entry patterns that a test runner reads, compiled for path
     /// lookups.
     pub fn test_includes(&self) -> BackendTestIncludes {

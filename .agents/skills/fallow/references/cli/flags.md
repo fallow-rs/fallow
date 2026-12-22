@@ -14,7 +14,7 @@ Detects feature flag patterns in the codebase. Identifies environment variable f
 | `--min-age` | `string` | - | Keep only retirement rows for flags at least this many days old |
 | `--flag-state` | `string` | - | Path to an offline vendor flag export JSON file, enabling `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor`, and `vendor-only` reasons |
 | `--top` | `string` | - | Show only the top N flags |
-| `--max-flag-age` | `string` | - | Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled |
+| `--max-flag-age` | `string` | - | Exit with code 1 if any flag in scope is older than this many days. Requires `--retirement`, and a `--flag-age` other than `off` |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--workspace`](global-flags.md).
 <!-- generated:flags:flags:end -->

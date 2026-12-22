@@ -469,6 +469,13 @@ if [ -x "$INSTALL_TMP/fallow-scripts/comment.sh" ] && [ -x "$INSTALL_TMP/fallow-
 else
   fail "script prep: copies vendored scripts" "expected executable scripts in $INSTALL_TMP/fallow-scripts"
 fi
+assert_contains "$OUT" "WARNING: 2 script(s) are missing" "script prep: counts the vendored scripts that are missing"
+for f in mutation.sh mutation_common.sh; do
+  printf '%s\n' '#!/usr/bin/env bash' > "$SCRIPT_PREP_TMP/ci/scripts/$f"
+done
+OUT=$(cd "$SCRIPT_PREP_TMP" && FALLOW_COMMENT=true FALLOW_REVIEW=false /bin/sh -c "$GITLAB_SCRIPT_PREP_SCRIPT" 2>&1)
+assert_contains "$OUT" "Scripts ready" "script prep: vendored scripts are ready"
+assert_not_contains "$OUT" "ownload" "script prep: vendored scripts report no download"
 
 rm -f "$INSTALL_TMP/fallow-run.sh"
 OUT=$(/bin/sh -c "$GITLAB_RUN_WRITER_SCRIPT" 2>&1)
@@ -632,6 +639,27 @@ source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gat
 check_health_inputs \
   "ERROR: Use FALLOW_SCORE, FALLOW_TREND and FALLOW_SAVE_SNAPSHOT with FALLOW_COMMAND=health." \
   "ERROR: Use FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT with FALLOW_COMMAND=health or FALLOW_COMMAND=audit."
+
+while read -r command setting owner; do
+  rm -f "$RUNNER_TMP/argv"
+  out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND="$command" \
+    "FALLOW_$setting" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json")
+  if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+    assert_contains "$out" "with FALLOW_COMMAND=$owner." "$command rejects ${setting%%=*} before analysis"
+  else
+    fail "$command rejects ${setting%%=*} before analysis" "$out"
+  fi
+done <<'UNSUPPORTED_INPUTS'
+dead-code SCORE=true health
+dead-code TREND=true health
+dead-code SAVE_SNAPSHOT=report.json health
+dead-code COVERAGE=coverage.json health or FALLOW_COMMAND=audit
+dead-code COVERAGE_ROOT=/src health or FALLOW_COMMAND=audit
+duplication COVERAGE=coverage.json health or FALLOW_COMMAND=audit
+security SCORE=true health
+audit SCORE=true health
+audit SAVE_SNAPSHOT=true health
+UNSUPPORTED_INPUTS
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"

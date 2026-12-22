@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ls_types::{CodeLens, Command, Position, Range, Uri};
+use ls_types::{ClientCapabilities, CodeLens, Command, Position, Range, Uri};
 use serde::Serialize;
 
 use crate::editor::{
@@ -14,6 +14,53 @@ use crate::document_state::{
 };
 use crate::position::PositionMapper;
 use crate::publish::ClientSpellings;
+
+const NOOP_COMMAND: &str = "fallow.noop";
+const SHOW_REFERENCES_COMMAND: &str = "fallow.showReferences";
+
+/// The lens commands that the client registers itself. The server has no
+/// `executeCommandProvider`, so it can name only these commands.
+///
+/// A client lists them in `capabilities.experimental.commands.commands`, the
+/// shape that other language servers use for client-side commands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LensCommands {
+    show_references: bool,
+    noop: bool,
+}
+
+impl LensCommands {
+    #[must_use]
+    pub fn from_client(capabilities: &ClientCapabilities) -> Self {
+        let supported = capabilities
+            .experimental
+            .as_ref()
+            .and_then(|experimental| experimental.pointer("/commands/commands"))
+            .and_then(serde_json::Value::as_array);
+        let supports = |name: &str| {
+            supported.is_some_and(|commands| {
+                commands
+                    .iter()
+                    .any(|command| command.as_str() == Some(name))
+            })
+        };
+        Self {
+            show_references: supports(SHOW_REFERENCES_COMMAND),
+            noop: supports(NOOP_COMMAND),
+        }
+    }
+
+    /// The command of a lens that only shows its title. The empty command is
+    /// the convention for a client without a command for it: the editor shows
+    /// the title and has nothing to run.
+    fn descriptive(self) -> String {
+        if self.noop {
+            NOOP_COMMAND.to_string()
+        } else {
+            String::new()
+        }
+    }
+}
 
 fn complexity_exceeded_label(exceeded: InlineComplexityExceeded) -> &'static str {
     match exceeded {
@@ -33,6 +80,8 @@ pub struct CodeLensInput<'a> {
     pub root_alias: Option<&'a WorkspaceRootAlias>,
     pub open_documents: Option<&'a Documents>,
     pub client_spellings: Option<&'a ClientSpellings>,
+    /// The commands that a lens can name.
+    pub commands: LensCommands,
 }
 
 impl<'a> CodeLensInput<'a> {
@@ -51,7 +100,17 @@ impl<'a> CodeLensInput<'a> {
             root_alias: None,
             open_documents: None,
             client_spellings: None,
+            commands: LensCommands {
+                show_references: false,
+                noop: false,
+            },
         }
+    }
+
+    #[must_use]
+    pub const fn with_commands(mut self, commands: LensCommands) -> Self {
+        self.commands = commands;
+        self
     }
 
     #[must_use]
@@ -76,11 +135,13 @@ pub fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
     lenses.extend(complexity_code_lenses(
         input.complexity,
         input.file_path,
+        input.commands,
         &mut mapper,
     ));
     lenses.extend(react_component_code_lenses(
         input.results,
         input.file_path,
+        input.commands,
         &mut mapper,
     ));
 
@@ -94,12 +155,14 @@ fn build_code_lenses_for_test(
     file_path: &Path,
     document_uri: &Uri,
 ) -> Vec<CodeLens> {
-    build_code_lenses(CodeLensInput::new(
-        results,
-        complexity,
-        file_path,
-        document_uri,
-    ))
+    build_code_lenses(
+        CodeLensInput::new(results, complexity, file_path, document_uri).with_commands(
+            LensCommands {
+                show_references: true,
+                noop: true,
+            },
+        ),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -128,18 +191,20 @@ struct ReferenceLocationPayload {
 fn react_component_code_lenses(
     results: &AnalysisResults,
     file_path: &Path,
+    commands: LensCommands,
     mapper: &mut PositionMapper,
 ) -> Vec<CodeLens> {
     results
         .react_component_intel
         .iter()
         .filter(|intel| intel.path == file_path)
-        .map(|intel| react_component_code_lens(intel, mapper))
+        .map(|intel| react_component_code_lens(intel, commands, mapper))
         .collect()
 }
 
 fn react_component_code_lens(
     intel: &crate::editor::editor_results::ReactComponentIntel,
+    commands: LensCommands,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let position = Position {
@@ -157,7 +222,7 @@ fn react_component_code_lens(
         },
         command: Some(Command {
             title: react_component_lens_title(intel),
-            command: "fallow.noop".to_string(),
+            command: commands.descriptive(),
             arguments: None,
         }),
         data: None,
@@ -284,8 +349,12 @@ fn export_usage_code_lens(
         .iter()
         .filter_map(|loc| reference_location_payload(loc, input, mapper))
         .collect();
-    let (command_name, arguments) =
-        reference_command(input.document_uri, export_position, &ref_locations);
+    let (command_name, arguments) = reference_command(
+        input.document_uri,
+        export_position,
+        &ref_locations,
+        input.commands,
+    );
 
     CodeLens {
         range: Range {
@@ -331,13 +400,14 @@ fn reference_command(
     document_uri: &Uri,
     export_position: Position,
     ref_locations: &[ReferenceLocationPayload],
+    commands: LensCommands,
 ) -> (String, Option<Vec<serde_json::Value>>) {
-    if ref_locations.is_empty() {
-        return ("fallow.noop".to_string(), None);
+    if ref_locations.is_empty() || !commands.show_references {
+        return (commands.descriptive(), None);
     }
 
     (
-        "fallow.showReferences".to_string(),
+        SHOW_REFERENCES_COMMAND.to_string(),
         reference_command_arguments(document_uri, export_position, ref_locations),
     )
 }
@@ -361,17 +431,19 @@ fn reference_command_arguments(
 fn complexity_code_lenses(
     complexity: &[InlineComplexityFinding],
     file_path: &Path,
+    commands: LensCommands,
     mapper: &mut PositionMapper,
 ) -> Vec<CodeLens> {
     complexity
         .iter()
         .filter(|finding| finding.path == file_path)
-        .map(|finding| complexity_code_lens(finding, mapper))
+        .map(|finding| complexity_code_lens(finding, commands, mapper))
         .collect()
 }
 
 fn complexity_code_lens(
     finding: &InlineComplexityFinding,
+    commands: LensCommands,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let line = finding.line.saturating_sub(1);
@@ -392,7 +464,7 @@ fn complexity_code_lens(
                 finding.cognitive,
                 complexity_exceeded_label(finding.exceeded)
             ),
-            command: "fallow.noop".to_string(),
+            command: commands.descriptive(),
             arguments: None,
         }),
         data: None,
@@ -507,6 +579,80 @@ mod tests {
         assert_eq!(lenses[0].range.start.character, 4);
         assert_eq!(lenses[0].range.end.line, 14);
         assert_eq!(lenses[0].range.end.character, 4);
+    }
+
+    /// An editor without the commands of the VS Code extension gets each lens
+    /// with its title and no command that it cannot run (#7120).
+    #[test]
+    fn a_client_gets_only_the_commands_that_it_lists() {
+        let commands = |experimental: serde_json::Value| {
+            LensCommands::from_client(&ClientCapabilities {
+                experimental: Some(experimental),
+                ..ClientCapabilities::default()
+            })
+        };
+        let none = LensCommands::from_client(&ClientCapabilities::default());
+        let only_noop = commands(serde_json::json!({
+            "commands": { "commands": ["other.showReferences", "fallow.noop"] }
+        }));
+        let both = commands(serde_json::json!({
+            "commands": { "commands": ["fallow.noop", "fallow.showReferences"] }
+        }));
+        assert_eq!(commands(serde_json::json!({ "commands": true })), none);
+
+        let root = test_root();
+        let path = root.join("src/Card.tsx");
+        let mut results = AnalysisResults::default();
+        results
+            .react_component_intel
+            .push(react_intel(path.clone()));
+        results.export_usages.push(ExportUsage {
+            path: path.clone(),
+            export_name: "Card".to_string(),
+            line: 7,
+            col: 13,
+            reference_count: 1,
+            reference_locations: vec![ReferenceLocation {
+                path: root.join("src/app.ts"),
+                line: 3,
+                col: 10,
+            }],
+        });
+        let complexity = [InlineComplexityFinding {
+            path: path.clone(),
+            name: "Card".to_string(),
+            line: 7,
+            col: 13,
+            cyclomatic: 31,
+            cognitive: 26,
+            exceeded: InlineComplexityExceeded::Cyclomatic,
+        }];
+        let uri = Uri::from_file_path(&path).unwrap();
+
+        for (commands, expected) in [
+            (none, ["", "", ""]),
+            (only_noop, ["fallow.noop"; 3]),
+            (
+                both,
+                ["fallow.showReferences", "fallow.noop", "fallow.noop"],
+            ),
+        ] {
+            let lenses = build_code_lenses(
+                CodeLensInput::new(&results, &complexity, &path, &uri).with_commands(commands),
+            );
+            let sent: Vec<&Command> = lenses
+                .iter()
+                .map(|lens| lens.command.as_ref().expect("a lens has a title"))
+                .collect();
+            let names: Vec<&str> = sent
+                .iter()
+                .map(|command| command.command.as_str())
+                .collect();
+            assert_eq!(names, expected);
+            assert_eq!(sent[0].title, "imported by 1 file");
+            assert_eq!(sent[0].arguments.is_some(), commands.show_references);
+            assert!(sent.iter().all(|command| !command.title.is_empty()));
+        }
     }
 
     #[test]

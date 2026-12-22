@@ -322,3 +322,13 @@ fn a_thrown_message_cut_inside_an_emoji_is_kept() {
     let error = fails(r#"throw new Error("bad \u{1F600}".slice(0, 5));"#);
     assert_eq!(error, "bad \u{FFFD}");
 }
+
+// ---- refusal --------------------------------------------------------------
+
+#[test]
+fn an_empty_snippet_is_refused_before_it_starts() {
+    for code in ["", " \n\t"] {
+        let (error, _) = fails_within(code, 1_000);
+        assert_eq!(error, "code mode snippet must not be empty", "{code:?}");
+    }
+}

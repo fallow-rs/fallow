@@ -48,13 +48,16 @@ impl SnippetLimits {
     }
 }
 
-/// Refuse a snippet that must not start: an oversized snippet, or a snippet
-/// on a Rust root.
+/// Refuse a snippet that must not start: an empty or oversized snippet, or a
+/// snippet on a Rust root.
 pub(super) fn refuse_before_run(
     params: &CodeExecuteParams,
     limits: &SnippetLimits,
     cwd: &Path,
 ) -> Result<(), String> {
+    if params.code.trim().is_empty() {
+        return Err(limits.error("code mode snippet must not be empty"));
+    }
     if params.code.len() > MAX_CODE_BYTES {
         return Err(limits.error(&format!(
             "code mode snippet exceeded {MAX_CODE_BYTES} bytes"

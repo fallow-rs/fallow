@@ -141,8 +141,9 @@ fn sarif_rule_def_secret_leak(rule_id: &str) -> serde_json::Value {
         "shortDescription": { "text": "Client-server secret leak candidate (unverified)" },
         "fullDescription": { "text":
             "Unverified candidate, requires verification: a \"use client\" file \
-             transitively imports a module that reads a non-public process.env \
-             secret. fallow does not prove the secret reaches client-bundled code." },
+             transitively imports a module that reads an env var that is not public by \
+             name. fallow does not prove that the value is sensitive or that it reaches \
+             client-bundled code." },
         "help": {
             "text": security_help_text(title),
             "markdown": security_help_markdown(title)

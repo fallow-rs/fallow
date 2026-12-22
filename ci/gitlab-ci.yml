@@ -500,9 +500,9 @@ variables:
         fi
 
         if [ "$DOWNLOAD_FAILURES" -gt 0 ]; then
-          echo "WARNING: ${DOWNLOAD_FAILURES} script(s) failed to download, MR comments/review may be limited"
+          echo "WARNING: ${DOWNLOAD_FAILURES} script(s) are missing, MR comments/review may be limited"
         else
-          echo "Scripts downloaded"
+          echo "Scripts ready"
         fi
       fi
       FALLOW_SCRIPT_PREP_EOF
@@ -554,12 +554,12 @@ variables:
         echo "ERROR: Use min-score and min-severity with FALLOW_COMMAND=health."
         exit 2
       fi
-      if [ -z "$FALLOW_COMMAND" ]; then
+      if [ "$FALLOW_COMMAND" != health ]; then
         if [ "${FALLOW_SCORE:-}" = true ] || [ "${FALLOW_TREND:-}" = true ] || [ -n "${FALLOW_SAVE_SNAPSHOT:-}" ]; then
           echo "ERROR: Use FALLOW_SCORE, FALLOW_TREND and FALLOW_SAVE_SNAPSHOT with FALLOW_COMMAND=health."
           exit 2
         fi
-        if [ -n "${FALLOW_COVERAGE:-}${FALLOW_COVERAGE_ROOT:-}" ]; then
+        if [ "$FALLOW_COMMAND" != audit ] && [ -n "${FALLOW_COVERAGE:-}${FALLOW_COVERAGE_ROOT:-}" ]; then
           echo "ERROR: Use FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT with FALLOW_COMMAND=health or FALLOW_COMMAND=audit."
           exit 2
         fi

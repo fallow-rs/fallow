@@ -80,6 +80,7 @@ impl PluginResult {
             && self.path_aliases.is_empty()
             && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
+            && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
             && self.static_dir_mappings.is_empty()
@@ -1182,12 +1183,13 @@ fn merge_plugin_result_fields(
     result
         .wildcard_aliases
         .extend(plugin_result.wildcard_aliases);
-    result.setup_files.extend(
-        plugin_result
-            .setup_files
-            .into_iter()
-            .map(|p| (p, pname.to_string())),
-    );
+    let with_plugin = |path: PathBuf| (path, pname.to_string());
+    result
+        .setup_files
+        .extend(plugin_result.setup_files.into_iter().map(with_plugin));
+    result
+        .test_alias_files
+        .extend(plugin_result.test_alias_files.into_iter().map(with_plugin));
     result.fixture_patterns.extend(
         plugin_result
             .fixture_patterns

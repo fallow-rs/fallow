@@ -29,7 +29,7 @@ The tests detected each mutant that ran.
 
 </details>
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.
 
 </details>
 
@@ -61,4 +61,4 @@ The run took 4m 12s. 3 results came from the cache.
 
 </details>
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.

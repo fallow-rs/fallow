@@ -275,6 +275,41 @@ fn health_rejects_relative_coverage_root() {
     );
 }
 
+#[test]
+fn health_names_the_supported_formats_for_an_lcov_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_file(
+        &dir.path().join("package.json"),
+        r#"{"name":"lcov-fixture","type":"module","main":"src/index.ts"}"#,
+    );
+    write_file(
+        &dir.path().join("src/index.ts"),
+        "export const add = (a: number, b: number) => a + b;\n",
+    );
+    write_file(
+        &dir.path().join("coverage/lcov.info"),
+        "TN:\nSF:src/index.ts\nDA:1,1\nend_of_record\n",
+    );
+    let output = run_fallow_in_root(
+        "health",
+        dir.path(),
+        &[
+            "--coverage",
+            "coverage/lcov.info",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    let message = json["message"].as_str().expect("message should be present");
+    assert!(
+        message.contains("Istanbul") && message.contains("V8") && message.contains("LCOV"),
+        "unexpected error message: {message}"
+    );
+}
+
 fn write_threshold_override_fixture(root: &Path, config: &str, source: &str) {
     write_file(
         &root.join("package.json"),

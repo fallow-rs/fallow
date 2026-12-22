@@ -39,6 +39,8 @@ struct SessionResponse<Response> {
 }
 
 pub(super) struct TypeAwareSessionProcess {
+    /// The read scope base that the process got at its start.
+    scope_root: PathBuf,
     _child: fallow_process::ScopedChild,
     stdin: std::process::ChildStdin,
     stdout: BufReader<std::process::ChildStdout>,
@@ -50,6 +52,9 @@ pub(super) struct TypeAwareSessionProcess {
 impl TypeAwareSessionProcess {
     pub(super) fn spawn(sidecar: &Path, root: &Path) -> Result<Self, TypeAwareError> {
         let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
+        // Read before the command reads it. A checkout that appears between
+        // the two reads then costs one more restart, not a stale process.
+        let scope_root = fallow_config::project_scope_base(root);
         let mut command = sidecar_command(sidecar, root).map_err(TypeAwareError::from)?;
         command.arg("--session");
         let mut child =
@@ -85,6 +90,7 @@ impl TypeAwareSessionProcess {
             read_bounded_stream(stderr, MAX_STDERR_BYTES, "stderr", Some(stderr_terminator))
         });
         Ok(Self {
+            scope_root,
             _child: child,
             stdin,
             stdout: BufReader::new(stdout),
@@ -190,14 +196,23 @@ impl TypeAwareSession {
                 root.display()
             )));
         }
+        let invalidate_all = TypeAwareFileChanges {
+            invalidate_all: true,
+            ..TypeAwareFileChanges::default()
+        };
+        // The process reads its scope root from the environment at its start,
+        // so a checkout that appears or goes away needs a new process
+        // (fallow-rs/fallow#6990).
+        let changes = if self.scope_root_changed() {
+            self.restart()?;
+            Some(&invalidate_all)
+        } else {
+            changes
+        };
         match self.request_once(request, changes) {
             Ok(response) => Ok(response),
             Err(first_error) => {
                 self.restart()?;
-                let invalidate_all = TypeAwareFileChanges {
-                    invalidate_all: true,
-                    ..TypeAwareFileChanges::default()
-                };
                 self.request_once(request, Some(&invalidate_all)).map_err(|error| {
                     TypeAwareError::from(format!(
                         "persistent type-aware request failed after one restart: {first_error}; {error}"
@@ -323,6 +338,14 @@ impl TypeAwareSession {
             ));
         }
         Ok(response.response)
+    }
+
+    /// Whether the read scope base of the root differs from the one that the
+    /// running process got.
+    fn scope_root_changed(&self) -> bool {
+        self.process.as_ref().is_some_and(|process| {
+            process.scope_root != fallow_config::project_scope_base(&self.root)
+        })
     }
 
     fn restart(&mut self) -> Result<(), TypeAwareError> {

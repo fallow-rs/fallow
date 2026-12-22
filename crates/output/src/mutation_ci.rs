@@ -930,8 +930,10 @@ fn inspect_line(view: &MutationCiView) -> Option<String> {
         command.push_str(&root);
     }
     Some(format!(
-        "To inspect a mutant, run {} with the report that this job writes.",
-        markdown_code_span(&command)
+        "To inspect a mutant, run {} with the report that this job writes. After a local run, omit \
+         {} to inspect the latest run.",
+        markdown_code_span(&command),
+        markdown_code_span("--report")
     ))
 }
 

@@ -8427,7 +8427,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled",
+          "help": "Exit with code 1 if any flag in scope is older than this many days. Requires `--retirement`, and a `--flag-age` other than `off`",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -26395,7 +26395,7 @@
       "command": "security",
       "category": "Security",
       "description": "Client-bound code reaches a non-public env read",
-      "label": "Client code reads a server secret",
+      "label": "Client code may read a server secret",
       "registry_index": 58,
       "lsp": true,
       "only_rules": "client-server-leak",
@@ -26439,7 +26439,7 @@
         "how_to_fix": "Keep non-public environment reads on the server, expose needed values through an API boundary, or rename intentionally public variables with your framework's public prefix. For `server-only-import` findings in a React Router `.server` module, move the call into `loader`, `action`, `middleware`, or `headers`, or move client-needed code out of the `.server` module. In Next.js, keep server-only imports out of the `\"use client\"` import graph (`next/dynamic(..., { ssr: false })`-only loads are excluded automatically, though wrappers fallow does not model may still need suppression).",
         "docs": "https://fallow.tools/docs/rules/client-server-leak/"
       },
-      "display_label": "Client code reads a server secret"
+      "display_label": "Client code may read a server secret"
     },
     {
       "id": "hardcoded-secret",

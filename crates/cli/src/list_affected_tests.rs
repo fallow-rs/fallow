@@ -168,6 +168,7 @@ const fn reason_label(reason: FullRunReason) -> &'static str {
         FullRunReason::PackageManifest => "package manifest",
         FullRunReason::RunnerConfig => "runner config",
         FullRunReason::SetupFile => "test setup file",
+        FullRunReason::TestAlias => "test alias file",
         FullRunReason::EnvFile => "env file",
         FullRunReason::DeletedSource => "deleted source file",
         FullRunReason::UnresolvedImport => "unresolved import",

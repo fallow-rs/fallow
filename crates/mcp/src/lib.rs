@@ -17,7 +17,6 @@
 use std::process::ExitCode;
 
 use rmcp::ServiceExt;
-use rmcp::transport::stdio;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -32,6 +31,7 @@ pub mod schemas;
 mod scope;
 mod server;
 mod skills;
+mod stdio;
 mod tasks;
 mod tool_guides;
 mod tools;
@@ -192,7 +192,10 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
     }
     let server = server::FallowMcp::with_scope(scope);
     let tasks = server.task_store();
-    let service = server.serve(stdio()).await?;
+    let (stdin, stdout) = rmcp::transport::stdio();
+    let service = server
+        .serve(stdio::StdioTransport::new(stdin, stdout))
+        .await?;
     let waited = service.waiting().await;
     tasks.shutdown().await;
     waited?;

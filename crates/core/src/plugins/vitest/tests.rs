@@ -1394,10 +1394,10 @@ fn test_alias_object_form_virtual_module() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js")),
         "local mock file should be seeded as a support entry point: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
     assert!(
         result
@@ -1423,7 +1423,7 @@ fn test_alias_array_form_with_find_replacement() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js"))
     );
 }
@@ -1449,11 +1449,11 @@ fn test_alias_resolve_replacement_for_scoped_mock() {
         )]
     );
     assert!(
-        result.setup_files.contains(&std::path::PathBuf::from(
+        result.test_alias_files.contains(&std::path::PathBuf::from(
             "/project/__mocks__/@scope/pkg.ts"
         )),
         "scoped mock file should be seeded: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
     assert!(
         result
@@ -1486,7 +1486,7 @@ fn test_alias_projects_nested() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js"))
     );
 }
@@ -1518,7 +1518,7 @@ fn test_alias_projects_nested_new_url_pathname() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/space/test-alias-to.ts"))
     );
 }
@@ -1538,9 +1538,9 @@ fn test_alias_directory_target_not_seeded_as_entry_point() {
         vec![("@/".to_string(), "src".to_string())]
     );
     assert!(
-        result.setup_files.is_empty(),
+        result.test_alias_files.is_empty(),
         "directory alias target should not be seeded: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
 }
 

@@ -703,6 +703,12 @@ task carries `createdAt`, `lastUpdatedAt`, `ttlMs`, `pollIntervalMs` and a
   tool its `TaskContext`, for example to ask the client for input with
   `request_input`, which sets the task to `input_required`.
 
+`crates/mcp/src/stdio.rs` wraps the rmcp stdio transport. The wrapper removes
+each line that is not JSON before rmcp reads it, and answers it with one
+JSON-RPC parse error (`-32700`). The session continues. The error has no `id`,
+because the MCP schema does not permit `null` there. A blank line gets no
+answer.
+
 The store lives in memory. A client that resumes on a new server process gets
 `-32602` (unknown task) for an old task id.
 

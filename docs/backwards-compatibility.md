@@ -1921,6 +1921,12 @@ can still contain a skipped gate or an unapplied scope. Fetch the base ref
 and its history for a changed-file analysis. Run a whole-project baseline
 gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
+## Notable behavior changes within v4
+
+- **`full_run_reasons[].reason` of `fallow project info --affected-tests` has the new value `test-alias`** (2026-12-22, [#7122](https://github.com/fallow-rs/fallow/issues/7122)): a changed file that only a test alias of the runner config names had the reason `setup-file`. It now has `test-alias`. The full run stays required, and a file that is also a setup file keeps `setup-file`. A script that compares the reason with `setup-file` must also accept `test-alias`.
+- **The GitLab template rejects health and coverage inputs that the command does not use** (2026-12-22, [#7121](https://github.com/fallow-rs/fallow/issues/7121)): with an explicit `FALLOW_COMMAND`, `FALLOW_SCORE`, `FALLOW_TREND` and `FALLOW_SAVE_SNAPSHOT` need `health`, and `FALLOW_COVERAGE` and `FALLOW_COVERAGE_ROOT` need `health` or `audit`. The template ignored them for other commands, and the job now exits 2 before the analysis. Remove the variable from the job, or set the command that uses it.
+- **A code lens of `fallow-lsp` carries a VS Code command only for a client that lists it** (2026-12-22, [#7120](https://github.com/fallow-rs/fallow/issues/7120)): the client lists `fallow.showReferences` and `fallow.noop` in `capabilities.experimental.commands.commands` of `initialize`. Other clients get the same lens title with an empty command. An older VS Code extension with a newer server shows the lens without its click action. Update the extension to restore the action.
+
 ## Notable behavior changes within v3
 
 **V3 schema history**. The following versions and paths apply to v3 only.

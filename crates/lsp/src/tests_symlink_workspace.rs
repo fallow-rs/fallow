@@ -50,11 +50,14 @@ async fn setup_symlink_fixture(refresh_support: bool) -> SymlinkFixture {
         Uri::from_file_path(physical_root.join("src/orphan.ts")).expect("physical orphan URI");
 
     let (mut service, publishes, complete_rx) = start_test_service();
-    let capabilities = if refresh_support {
-        json!({ "workspace": { "diagnostics": { "refreshSupport": true } } })
-    } else {
-        json!({})
-    };
+    // A reference lens carries its document URI only for a client that lists
+    // the command.
+    let mut capabilities = json!({
+        "experimental": { "commands": { "commands": ["fallow.showReferences"] } }
+    });
+    if refresh_support {
+        capabilities["workspace"] = json!({ "diagnostics": { "refreshSupport": true } });
+    }
     initialize_with_folder(
         &mut service,
         &logical_root_uri,

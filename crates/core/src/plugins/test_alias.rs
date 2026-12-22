@@ -14,7 +14,7 @@ use super::config_parser;
 
 /// Apply one alias entry to the plugin result.
 ///
-/// Path aliases feed `path_aliases`, source-file targets seed setup files, and
+/// Path aliases feed `path_aliases`, source-file targets seed `test_alias_files`, and
 /// bare-package aliases are credited as referenced dependencies. Bare-string
 /// package-to-package aliases are special-cased so they credit both packages.
 pub(super) fn process_test_alias(
@@ -54,7 +54,7 @@ pub(super) fn process_test_alias(
     }
     if alias_target_is_source_file(&normalized) {
         result
-            .setup_files
+            .test_alias_files
             .push(config_parser::lexical_normalize(&root.join(&normalized)));
     }
     if find_is_pkg {

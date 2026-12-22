@@ -50,6 +50,7 @@ const mockLanguageClient = vi.hoisted(() => ({
     stop: ReturnType<typeof vi.fn>;
     setTrace: ReturnType<typeof vi.fn>;
     sendRequest: ReturnType<typeof vi.fn>;
+    registerFeature: ReturnType<typeof vi.fn>;
     onNotification: ReturnType<typeof vi.fn>;
     state: number;
     onDidChangeState: ReturnType<typeof vi.fn>;
@@ -85,6 +86,7 @@ vi.mock("vscode-languageclient/node", () => ({
     readonly stop = vi.fn(async () => undefined);
     readonly setTrace = vi.fn(async () => undefined);
     readonly sendRequest = vi.fn(async () => mockRulesResponse);
+    readonly registerFeature = vi.fn();
     readonly onNotification = vi.fn(() => ({ dispose: vi.fn() }));
     readonly onDidChangeState = vi.fn((listener: (event: { newState: number }) => void) => {
       this.stateListeners.push(listener);
@@ -368,6 +370,26 @@ describe("startClient - server environment", () => {
     };
     expect(options.options.env.FALLOW_TYPE_AWARE_TIMEOUT_SECS).toBe("600");
     await stopClient();
+  });
+});
+
+describe("startClient - lens commands", () => {
+  it("lists the commands that the extension registers for a code lens", async () => {
+    await startClient({} as never, outputChannel() as never);
+    const instance = mockLanguageClient.instances[0];
+    const capabilities = { experimental: { other: true } };
+    for (const [feature] of instance?.registerFeature.mock.calls ?? []) {
+      feature.fillClientCapabilities(capabilities);
+    }
+    expect(capabilities).toEqual({
+      experimental: {
+        other: true,
+        commands: { commands: ["fallow.noop", "fallow.showReferences"] },
+      },
+    });
+    expect(instance?.registerFeature.mock.invocationCallOrder[0]).toBeLessThan(
+      instance?.start.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 });
 

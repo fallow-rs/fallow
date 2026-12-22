@@ -95,7 +95,7 @@ approved to `fallow fix --plan -`.
 | `fallow.lspPath` | `""` | Path to the `fallow-lsp` binary. Leave empty for auto-detection. |
 | `fallow.configPath` | `""` | Path to a Fallow config file. Relative paths are resolved from the workspace root (the first folder, in multi-root workspaces). Mirrors the CLI's `--config`; empty uses config auto-discovery. |
 | `fallow.autoDownload` | `true` | Automatically download managed `fallow-lsp` and `fallow` CLI binaries if not found. |
-| `fallow.rules` | all enabled | Toggle individual rules on/off. |
+| `fallow.rules` | all shown | Show or hide the findings of each rule in the editor only. `false` hides a rule. `true` does not turn on an opt-in rule: set its severity in the `rules` section of the project config. |
 | `fallow.duplication.threshold` | Unset | Set the maximum duplication percentage. Leave it unset to use the project config. `0` permits no duplication. |
 | `fallow.duplication.minTokens` | `50` | Minimum token count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |

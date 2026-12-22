@@ -2,6 +2,11 @@
 
 use std::path::Path;
 
+/// The formats that `--coverage` reads. A file of another format, such as an
+/// LCOV `lcov.info`, fails as JSON, and the parser message does not say why.
+const SUPPORTED_FORMATS: &str = "Supported formats: Istanbul JSON (coverage-final.json) and raw V8 \
+     coverage JSON (NODE_V8_COVERAGE). LCOV is not supported";
+
 /// The text for `error` in the coverage map at `file`.
 ///
 /// A coverage path can name a file outside the project. The text then names
@@ -20,11 +25,11 @@ pub(in crate::health) fn parse_error(
     });
     let file = file.display();
     if !outside {
-        return format!("failed to parse {kind} {file}: {error}");
+        return format!("failed to parse {kind} {file}: {error}. {SUPPORTED_FORMATS}");
     }
     format!(
         "failed to parse {kind} {file}: the file is not a valid coverage map at line \
-         {} column {}. The text of a file outside the project is not shown",
+         {} column {}. The text of a file outside the project is not shown. {SUPPORTED_FORMATS}",
         error.line(),
         error.column()
     )
@@ -54,6 +59,7 @@ mod tests {
             let error = load_error(&root, &given);
             assert!(error.contains("secret.json"), "{error}");
             assert!(error.contains("line 1 column"), "{error}");
+            assert!(error.ends_with(super::SUPPORTED_FORMATS), "{error}");
             assert!(!error.contains("HUNTER2SECRET"), "{error}");
             assert!(!error.contains("secretField"), "{error}");
         }

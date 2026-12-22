@@ -418,6 +418,8 @@ struct FallowLspServer {
     client_supports_diagnostic_refresh: Arc<AtomicBool>,
     /// Whether the client advertised `workspace.codeLens.refreshSupport`.
     client_supports_code_lens_refresh: Arc<AtomicBool>,
+    /// The code lens commands that the client registers itself.
+    client_lens_commands: Arc<RwLock<code_lens::LensCommands>>,
     /// Whether the client advertised dynamic watched-file registration.
     client_supports_watched_files: Arc<AtomicBool>,
     /// Whether watched-file registration succeeded for this client.
@@ -516,6 +518,8 @@ impl LanguageServer for FallowLspServer {
             .store(advertise_pull_diagnostics, Ordering::SeqCst);
         self.client_supports_code_lens_refresh
             .store(code_lens_refresh, Ordering::SeqCst);
+        *self.client_lens_commands.write().await =
+            code_lens::LensCommands::from_client(&params.capabilities);
         self.client_supports_watched_files
             .store(watched_files, Ordering::SeqCst);
         // Session reuse and clean-buffer assumptions require a confirmed
@@ -815,6 +819,7 @@ impl LanguageServer for FallowLspServer {
         let alias = self.root_alias.read().await.clone();
         let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
+        let commands = *self.client_lens_commands.read().await;
         let lenses = code_lens::build_code_lenses(
             code_lens::CodeLensInput::new(
                 &analysis.results,
@@ -822,7 +827,8 @@ impl LanguageServer for FallowLspServer {
                 &file_path,
                 uri,
             )
-            .with_uri_mapping(alias.as_ref(), &documents, &spellings),
+            .with_uri_mapping(alias.as_ref(), &documents, &spellings)
+            .with_commands(commands),
         );
         drop(spellings);
         drop(documents);
@@ -908,6 +914,7 @@ impl FallowLspServer {
             client_spellings: Arc::default(),
             client_supports_diagnostic_refresh: Arc::new(AtomicBool::new(false)),
             client_supports_code_lens_refresh: Arc::new(AtomicBool::new(false)),
+            client_lens_commands: Arc::default(),
             client_supports_watched_files: Arc::new(AtomicBool::new(false)),
             watched_file_registration: Arc::new(AtomicBool::new(false)),
             cancellation: Arc::new(AtomicBool::new(false)),
