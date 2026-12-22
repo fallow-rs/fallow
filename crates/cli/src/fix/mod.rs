@@ -418,7 +418,7 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             prefix: "Kept ",
             singular: "declared package",
             plural: "declared packages",
-            suffix: " whose only import may sit in a file this run did not fully read. Resolve the paths listed below, then re-run `fallow fix`.",
+            suffix: " that a partly read file or a package script may still need. Run with `--format json` for the reason of each entry.",
         },
         SkipWarning {
             count: input.skipped_low_confidence_members,

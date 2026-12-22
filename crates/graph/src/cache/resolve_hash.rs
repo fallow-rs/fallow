@@ -94,7 +94,7 @@ fn hash_import(hasher: &mut Xxh3, import: &ImportInfo) {
     import.local_name().hash(hasher);
     import.is_type_only.hash(hasher);
     import.is_type_only_star.hash(hasher);
-    import.from_style.hash(hasher);
+    import.style.hash(hasher);
     hash_span(hasher, import.span);
     hash_span(hasher, import.source_span);
     hash_span(hasher, import.statement_span);
@@ -203,7 +203,7 @@ mod tests {
 
     use fallow_types::cache_rejection::CacheRejection;
     use fallow_types::discover::{DiscoveredFile, FileId};
-    use fallow_types::extract::{ImportedName, ModuleLoadMechanism, VisibilityTag};
+    use fallow_types::extract::{ImportedName, ModuleLoadMechanism, StyleImport, VisibilityTag};
 
     use super::super::{GraphCacheFileHashes, GraphCacheManifest, GraphCacheMode};
     use super::*;
@@ -393,7 +393,7 @@ mod tests {
             )));
         assert!(changes_hash(|m| m.imports[0].is_type_only = true));
         assert!(changes_hash(|m| m.imports[0].is_type_only_star = true));
-        assert!(changes_hash(|m| m.imports[0].from_style = true));
+        assert!(changes_hash(|m| m.imports[0].style = StyleImport::Sass));
         assert!(changes_hash(|m| m.imports[0].span = Span::new(1, 31)));
         assert!(changes_hash(
             |m| m.imports[0].source_span = Span::new(23, 31)

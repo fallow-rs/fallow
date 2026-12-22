@@ -1,18 +1,19 @@
 use super::{
     BOM, ConfigFormat, ConfigWriteError, ConfigWriteResult, json_to_cst_input, json_to_toml_item,
-    parse_toml_document, preserve_line_endings,
+    json_to_toml_value, parse_toml_document, preserve_line_endings,
 };
 use jsonc_parser::cst::{CstObject, CstRootNode};
 use serde_json::{Map, Value};
-use toml_edit::TableLike;
+use toml_edit::{Array, TableLike};
 
 /// The new name of a member that an edit renames, or `None`.
 pub type MemberRename<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// Apply object member edits to a config. Keep comments and formatting on
-/// unchanged members, including those in an override. A member that
-/// `rename` names keeps its place and comments when `after` has the new
-/// name and `before` does not.
+/// unchanged members, including those in an override. An array that only gets
+/// new entries at its end keeps the comments and layout of its old entries. A
+/// member that `rename` names keeps its place and comments when `after` has
+/// the new name and `before` does not.
 ///
 /// # Errors
 ///
@@ -131,6 +132,12 @@ fn edit_json(
                     }
                 }
             }
+            (Some(Value::Array(old)), Value::Array(new)) if appended(old, new).is_some() => {
+                let array = object.array_value(key).ok_or_else(invalid_shape)?;
+                for entry in appended(old, new).into_iter().flatten() {
+                    array.append(json_to_cst_input(entry));
+                }
+            }
             (Some(_), _) => object
                 .get(key)
                 .ok_or_else(invalid_shape)?
@@ -145,6 +152,59 @@ fn edit_json(
 
 fn object_array(old: &[Value], new: &[Value]) -> bool {
     old.len() == new.len() && old.iter().chain(new).all(Value::is_object)
+}
+
+/// The entries that `new` adds after all entries of `old`, or `None` when the
+/// arrays differ in another way.
+fn appended<'a>(old: &[Value], new: &'a [Value]) -> Option<&'a [Value]> {
+    new.strip_prefix(old).filter(|added| !added.is_empty())
+}
+
+/// Append entries to a TOML array in the layout of its last entry. A comment
+/// stays on the line of the entry that it describes.
+fn append_toml_entries(array: &mut Array, added: &[Value]) -> ConfigWriteResult<()> {
+    let line_indent = array
+        .iter()
+        .filter_map(|entry| entry.decor().prefix()?.as_str()?.rsplit_once('\n'))
+        .last()
+        .map(|(_, indent)| indent.to_owned());
+    let mut trailing = array.trailing().as_str().unwrap_or_default().to_owned();
+    if !array.trailing_comma()
+        && let Some(last) = array.len().checked_sub(1).and_then(|i| array.get_mut(i))
+    {
+        // Without a final comma, the text after the last entry is its suffix.
+        let suffix = last.decor().suffix().and_then(|text| text.as_str());
+        trailing.insert_str(0, suffix.unwrap_or_default());
+        last.decor_mut().set_suffix("");
+    }
+    // The comments that stay in front of the new entries: all of them in an
+    // empty array, else the comment on the line of the last entry.
+    let kept = if array.is_empty() {
+        trailing.trim_end().len()
+    } else {
+        let line = trailing.lines().next().unwrap_or_default();
+        if line.contains('#') { line.len() } else { 0 }
+    };
+    let rest = trailing.split_off(kept);
+    let comment = trailing;
+    let separator = match line_indent {
+        Some(indent) => format!("\n{indent}"),
+        None if !comment.is_empty() => "\n  ".to_owned(),
+        None if array.is_empty() => String::new(),
+        None => " ".to_owned(),
+    };
+    let mut prefix = format!("{comment}{separator}");
+    for entry in added {
+        let value = json_to_toml_value(entry)?;
+        array.push_formatted(value.decorated(prefix.as_str(), ""));
+        prefix = if separator.is_empty() {
+            " ".to_owned()
+        } else {
+            separator.clone()
+        };
+    }
+    array.set_trailing(rest);
+    Ok(())
 }
 
 /// Rename members in place. Rebuild the table in its order, so each member
@@ -209,6 +269,16 @@ fn edit_table(
                     }
                 }
             }
+            (Some(Value::Array(old)), Value::Array(new))
+                if appended(old, new).is_some()
+                    && table.get(key).is_some_and(toml_edit::Item::is_array) =>
+            {
+                let array = table
+                    .get_mut(key)
+                    .and_then(toml_edit::Item::as_array_mut)
+                    .ok_or_else(invalid_shape)?;
+                append_toml_entries(array, appended(old, new).unwrap_or_default())?;
+            }
             _ => {
                 table.insert(key, json_to_toml_item(value)?);
             }
@@ -255,5 +325,76 @@ mod tests {
         )
         .unwrap();
         assert_eq!(toml, "# About old\nnew = { a = 2 }\nlast = true\n");
+    }
+
+    fn append_entry(source: &str, format: ConfigFormat, old: &Value) -> String {
+        let mut new = old.as_array().unwrap().clone();
+        new.extend([json!("x"), json!("y")]);
+        let rendered = render_config_edits(
+            source,
+            format,
+            &object(json!({"a": old, "z": 1})),
+            &object(json!({"a": new, "z": 1})),
+            &|_| None,
+        )
+        .unwrap();
+        let parsed: Value = match format {
+            ConfigFormat::Json => crate::jsonc::parse_to_value(&rendered).unwrap(),
+            ConfigFormat::Toml => toml::from_str(&rendered).unwrap(),
+        };
+        assert_eq!(parsed["a"], json!(new), "{rendered}");
+        rendered
+    }
+
+    #[test]
+    fn appended_entries_keep_the_comments_and_layout_of_a_json_array() {
+        for (source, old, expected) in [
+            (
+                "{\n  \"a\": [\n    // one\n    \"g\", // same line\n    // end\n  ],\n  \"z\": 1,\n}\n",
+                json!(["g"]),
+                "{\n  \"a\": [\n    // one\n    \"g\", // same line\n    \"x\",\n    \"y\",\n    // end\n  ],\n  \"z\": 1,\n}\n",
+            ),
+            (
+                "{\r\n  \"a\": [\r\n    \"g\" // same line\r\n  ],\r\n  \"z\": 1\r\n}\r\n",
+                json!(["g"]),
+                "{\r\n  \"a\": [\r\n    \"g\", // same line\r\n    \"x\",\r\n    \"y\"\r\n  ],\r\n  \"z\": 1\r\n}\r\n",
+            ),
+            (
+                r#"{"a": [/* one */ "g"], "z": 1}"#,
+                json!(["g"]),
+                r#"{"a": [/* one */ "g", "x", "y"], "z": 1}"#,
+            ),
+        ] {
+            assert_eq!(append_entry(source, ConfigFormat::Json, &old), expected);
+        }
+    }
+
+    #[test]
+    fn appended_entries_keep_the_comments_and_layout_of_a_toml_array() {
+        for (source, old, expected) in [
+            (
+                "a = [\n  # one\n  \"g\", # same line\n  # end\n]\nz = 1\n",
+                json!(["g"]),
+                "a = [\n  # one\n  \"g\", # same line\n  \"x\",\n  \"y\",\n  # end\n]\nz = 1\n",
+            ),
+            (
+                "a = [\r\n  \"g\" # same line\r\n]\r\nz = 1\r\n",
+                json!(["g"]),
+                "a = [\r\n  \"g\", # same line\r\n  \"x\",\r\n  \"y\"\r\n]\r\nz = 1\r\n",
+            ),
+            (
+                "a = [\n  # none yet\n]\nz = 1\n",
+                json!([]),
+                "a = [\n  # none yet\n  \"x\",\n  \"y\"\n]\nz = 1\n",
+            ),
+            (
+                "a = [ \"g\" ] # after\nz = 1\n",
+                json!(["g"]),
+                "a = [ \"g\", \"x\", \"y\" ] # after\nz = 1\n",
+            ),
+            ("a = []\nz = 1\n", json!([]), "a = [\"x\", \"y\"]\nz = 1\n"),
+        ] {
+            assert_eq!(append_entry(source, ConfigFormat::Toml, &old), expected);
+        }
     }
 }

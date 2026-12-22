@@ -7,6 +7,8 @@ use fallow_config::{MergedTsconfig, TsconfigPaths};
 use oxc_resolver::{Resolution, ResolveError, ResolveOptions};
 use serde_json::Value;
 
+use fallow_types::extract::StyleImport;
+
 use super::css_style_subpath::{
     is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file,
     resolve_failed_css_style_subpath, try_css_relative_subpath_fallback,
@@ -16,11 +18,9 @@ use super::extension_alias::{build_extension_aliases, extension_alias_matches};
 use super::fallbacks::normalize_path_lexically;
 use super::fallbacks::{
     lookup_internal_file_id, matches_plugin_path_alias, nearest_package_manifest,
-    package_imports_workspace_target, try_canonical_source_fallbacks, try_css_extension_fallback,
-    try_package_imports_fallback, try_path_alias_fallback, try_pnpm_workspace_fallback,
-    try_relative_output_source_fallbacks, try_relative_package_root_source_fallback,
-    try_scss_include_path_fallback, try_scss_node_modules_fallback, try_scss_partial_fallback,
-    try_source_fallback, try_workspace_package_fallback,
+    package_imports_workspace_target, try_canonical_source_fallbacks, try_package_imports_fallback,
+    try_path_alias_fallback, try_pnpm_workspace_fallback, try_relative_output_source_fallbacks,
+    try_relative_package_root_source_fallback, try_source_fallback, try_workspace_package_fallback,
 };
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_resolver_and_tsconfig_fallback,
@@ -43,6 +43,7 @@ use super::path_info::{
 use super::project_root::{is_inside_project_root, try_project_package_outside_root};
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
+use super::style_context::{is_style_context, is_style_file, try_scss_fallbacks, uses_sass_lookup};
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
 use super::tsconfig_scope::{
@@ -365,12 +366,9 @@ fn try_nearest_tsconfig_path_alias(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
-    let style_context = from_style
-        || from_file
-            .extension()
-            .is_some_and(|extension| extension == "scss" || extension == "sass");
+    let style_context = style.loads_stylesheet() || uses_sass_lookup(style, from_file);
     let chain = local_tsconfig_chain(ctx, from_file);
     for tsconfig_path in chain.iter() {
         let Some(merged) = merged_tsconfig_cached(ctx, tsconfig_path) else {
@@ -658,47 +656,6 @@ fn resolve_tsconfig_alias_candidate(
     None
 }
 
-/// Try the SCSS-specific resolution fallbacks in order: local partial,
-/// framework-supplied include paths, and `node_modules/`.
-///
-/// Applies when the importer is a `.scss` / `.sass` file OR the import
-/// originated from an SFC `<style lang="scss">` block (`from_style = true`).
-/// SFC importers carry the `.vue` / `.svelte` extension at the file system
-/// level but still emit SCSS-shape specifiers from style blocks; the
-/// `from_style` flag is the authoritative signal that the import is a
-/// CSS-context reference rather than a JS-context import from the same file.
-/// Returns `None` when none of the fallbacks produce a hit, so the outer error
-/// path continues to the generic alias / bare / workspace fallbacks.
-fn try_scss_fallbacks(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-    from_style: bool,
-) -> Option<ResolveResult> {
-    let is_scss_importer = from_file
-        .extension()
-        .is_some_and(|e| e == "scss" || e == "sass");
-    if !is_scss_importer && !from_style {
-        return None;
-    }
-    if let Some(result) = try_css_extension_fallback(ctx, from_file, specifier) {
-        return Some(result);
-    }
-    if let Some(result) = try_scss_partial_fallback(ctx, from_file, specifier) {
-        return Some(result);
-    }
-    if let Some(result) = try_scss_include_path_fallback(ctx, from_file, specifier, from_style) {
-        return Some(result);
-    }
-    try_scss_node_modules_fallback(ctx, from_file, specifier, from_style)
-}
-
-pub(super) fn is_style_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass"))
-}
-
 /// Return `true` when the path's extension is a JS/TS-family runtime extension.
 ///
 /// Used to reject standard-resolver hits when the importer is a stylesheet:
@@ -729,7 +686,7 @@ fn should_preserve_node_modules_style_file(
     specifier: &str,
     from_file: &Path,
     resolved_path: &Path,
-    from_style: bool,
+    style: StyleImport,
 ) -> bool {
     if !is_style_file(resolved_path) || !is_node_modules_path(resolved_path) {
         return false;
@@ -741,7 +698,7 @@ fn should_preserve_node_modules_style_file(
         return true;
     }
 
-    if is_bare_specifier(specifier) && (from_style || is_style_file(from_file)) {
+    if is_bare_specifier(specifier) && is_style_context(style, from_file) {
         return true;
     }
 
@@ -752,9 +709,9 @@ fn try_style_condition_package_resolution(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
-    if !is_bare_style_package_reference(specifier) || (!from_style && !is_style_file(from_file)) {
+    if !is_bare_style_package_reference(specifier) || !is_style_context(style, from_file) {
         return None;
     }
 
@@ -779,7 +736,7 @@ fn try_style_condition_package_resolution(
         return Some(ResolveResult::InternalModule(file_id));
     }
 
-    if should_preserve_node_modules_style_file(specifier, from_file, resolved_path, from_style) {
+    if should_preserve_node_modules_style_file(specifier, from_file, resolved_path, style) {
         return Some(ResolveResult::ExternalFile(resolved_path.to_path_buf()));
     }
 
@@ -791,7 +748,7 @@ fn try_style_condition_package_resolution(
 
     if let Some(canonical) = ctx.canonicalize_cache.get(resolved_path) {
         return Some(resolve_style_canonical_path(
-            ctx, from_file, specifier, from_style, canonical,
+            ctx, from_file, specifier, style, canonical,
         ));
     }
 
@@ -807,7 +764,7 @@ fn resolve_style_canonical_path(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     canonical: PathBuf,
 ) -> ResolveResult {
     if let Some(&file_id) = ctx.path_to_id.get(canonical.as_path()) {
@@ -826,7 +783,7 @@ fn resolve_style_canonical_path(
     {
         return ResolveResult::InternalModule(file_id);
     }
-    if should_preserve_node_modules_style_file(specifier, from_file, &canonical, from_style) {
+    if should_preserve_node_modules_style_file(specifier, from_file, &canonical, style) {
         return ResolveResult::ExternalFile(canonical);
     }
     if let Some(pkg_name) = package_usage_name_for_import(ctx, from_file, specifier, &canonical)
@@ -849,7 +806,7 @@ struct ResolvedPathContext<'ctx, 'resolve> {
     ctx: &'resolve ResolveContext<'ctx>,
     from_file: &'resolve Path,
     specifier: &'resolve str,
-    from_style: bool,
+    style: StyleImport,
 }
 
 impl ResolvedPathContext<'_, '_> {
@@ -918,12 +875,11 @@ impl ResolvedPathContext<'_, '_> {
     }
 
     fn package_or_external_result(&self, path: &Path) -> Option<ResolveResult> {
-        let style_context = self.from_style || is_style_file(self.from_file);
         if let Some(result) = try_project_package_outside_root(
             self.ctx,
             self.from_file,
             self.specifier,
-            style_context,
+            self.style,
             path,
         ) {
             return Some(result);
@@ -936,7 +892,7 @@ impl ResolvedPathContext<'_, '_> {
                     self.ctx,
                     self.from_file,
                     self.specifier,
-                    style_context,
+                    self.style,
                 )
             {
                 return Some(result);
@@ -958,12 +914,8 @@ impl ResolvedPathContext<'_, '_> {
     }
 
     fn package_result_or_preserved_file(&self, pkg_name: String, path: &Path) -> ResolveResult {
-        if should_preserve_node_modules_style_file(
-            self.specifier,
-            self.from_file,
-            path,
-            self.from_style,
-        ) {
+        if should_preserve_node_modules_style_file(self.specifier, self.from_file, path, self.style)
+        {
             ResolveResult::ExternalFile(path.to_path_buf())
         } else {
             ResolveResult::NpmPackage(pkg_name)
@@ -1015,35 +967,34 @@ pub(super) fn resolve_import_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> ResolveResult {
-    super::work::note_specifier(specifier, from_style);
-    super::memo::resolve_once(from_file, specifier, from_style, || {
-        resolve_specifier(ctx, from_file, specifier, from_style)
+    super::work::note_specifier(specifier, style);
+    super::memo::resolve_once(from_file, specifier, style, || {
+        resolve_specifier(ctx, from_file, specifier, style)
     })
 }
 
 /// Resolve a single import specifier to a target.
 ///
-/// `from_style` is `true` for imports extracted from CSS contexts (currently
-/// SFC `<style lang="scss">` blocks and `<style src>` references). It enables
-/// SCSS partial / include-path / node_modules fallbacks for SFC importers
-/// without applying them to JS-context imports from the same file.
+/// `style` is the stylesheet syntax of the import. It enables the Sass
+/// fallbacks for a Sass `<style>` block of an SFC, without applying them to the
+/// script imports of the same file.
 pub(super) fn resolve_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> ResolveResult {
     let Some(request) = InlineLoaderRequest::parse(specifier) else {
-        return resolve_plain_specifier(ctx, from_file, specifier, from_style);
+        return resolve_plain_specifier(ctx, from_file, specifier, style);
     };
     // A `!` is also valid in a file name, so a request without a prefix
     // resolves as a plain path first. `InlineLoaderRequest::resolved` makes
     // the same choice from the target when the graph and the analysis layer
     // read the edge.
     if !request.has_prefix() {
-        let plain = resolve_plain_specifier(ctx, from_file, specifier, from_style);
+        let plain = resolve_plain_specifier(ctx, from_file, specifier, style);
         if plain.internal_file_id().is_some() || matches!(plain, ResolveResult::ExternalFile(_)) {
             return plain;
         }
@@ -1055,7 +1006,12 @@ pub(super) fn resolve_specifier(
                 .package_usage_name()
                 .is_some_and(|package| request.names_package_file(specifier, package))
             && matches!(
-                resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style),
+                resolve_file_with_tsconfig_fallback(
+                    ctx,
+                    from_file,
+                    specifier,
+                    style.loads_stylesheet()
+                ),
                 ResolveFileAttempt::Resolved { .. }
             )
         {
@@ -1066,7 +1022,7 @@ pub(super) fn resolve_specifier(
     // layer credits the loader packages, see `inline_loaders`.
     // An unresolved resource keeps the full request, so the report and
     // `ignoreUnresolvedImports` match the text in the source file.
-    match resolve_plain_specifier(ctx, from_file, request.resource(), from_style) {
+    match resolve_plain_specifier(ctx, from_file, request.resource(), style) {
         ResolveResult::Unresolvable(_) => ResolveResult::Unresolvable(specifier.to_string()),
         resolved => resolved,
     }
@@ -1077,7 +1033,7 @@ fn resolve_plain_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> ResolveResult {
     // Deno import maps rewrite matching specifiers within the nearest package
     // scope. Mapped targets may be external schemes or config-relative paths.
@@ -1103,21 +1059,16 @@ fn resolve_plain_specifier(
     if let Some((_mapped, base)) = mapped
         && (specifier.starts_with("./") || specifier.starts_with("../"))
     {
-        return try_import_map_relative(
-            ctx,
-            base,
-            specifier,
-            from_style || is_style_file(from_file),
-        )
-        .unwrap_or_else(|| ResolveResult::Unresolvable(specifier.to_string()));
+        return try_import_map_relative(ctx, base, specifier, is_style_context(style, from_file))
+            .unwrap_or_else(|| ResolveResult::Unresolvable(specifier.to_string()));
     }
 
-    if let Some(result) = try_pre_file_resolution_fallbacks(ctx, from_file, specifier, from_style) {
+    if let Some(result) = try_pre_file_resolution_fallbacks(ctx, from_file, specifier, style) {
         return result;
     }
 
     let flags = FailureFlags::new(ctx, from_file, specifier);
-    resolve_file_or_failed(ctx, from_file, specifier, from_style, flags)
+    resolve_file_or_failed(ctx, from_file, specifier, style, flags)
 }
 
 /// Apply exact or longest slash-prefix matching across an effective import map.
@@ -1163,31 +1114,40 @@ fn try_pre_file_resolution_fallbacks(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     if let Some(result) = try_static_dir_mapping(ctx, from_file, specifier) {
         return Some(result);
     }
 
-    if let Some(result) = try_root_relative_specifier(ctx, from_file, specifier, from_style) {
+    if let Some(result) =
+        try_root_relative_specifier(ctx, from_file, specifier, style.loads_stylesheet())
+    {
         return Some(result);
     }
 
-    if from_style && let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, true) {
+    if style.loads_stylesheet()
+        && let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, style)
+    {
         return Some(result);
     }
 
-    try_style_condition_package_resolution(ctx, from_file, specifier, from_style)
+    try_style_condition_package_resolution(ctx, from_file, specifier, style)
 }
 
 fn resolve_file_or_failed(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     flags: FailureFlags,
 ) -> ResolveResult {
-    match resolve_file_with_literal_question_mark(ctx, from_file, specifier, from_style) {
+    match resolve_file_with_literal_question_mark(
+        ctx,
+        from_file,
+        specifier,
+        style.loads_stylesheet(),
+    ) {
         LiteralOrOxcResolution::Literal {
             path,
             used_tsconfig_fallback,
@@ -1195,7 +1155,7 @@ fn resolve_file_or_failed(
             ctx,
             from_file,
             specifier,
-            from_style,
+            style,
             &path,
             flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
@@ -1206,7 +1166,7 @@ fn resolve_file_or_failed(
             ctx,
             from_file,
             specifier,
-            from_style,
+            style,
             resolution.path(),
             flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
@@ -1216,7 +1176,7 @@ fn resolve_file_or_failed(
             ctx,
             from_file,
             specifier,
-            from_style,
+            style,
             flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
     }
@@ -1229,15 +1189,13 @@ fn resolve_resolved_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     resolved_path: &Path,
     flags: FailureFlags,
 ) -> ResolveResult {
-    let is_scss_importer = from_file
-        .extension()
-        .is_some_and(|e| e == "scss" || e == "sass");
-    if is_scss_importer && is_js_ts_extension(resolved_path) {
-        if let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, from_style) {
+    let is_sass_file_import = style == StyleImport::None && uses_sass_lookup(style, from_file);
+    if is_sass_file_import && is_js_ts_extension(resolved_path) {
+        if let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, style) {
             return result;
         }
         return ResolveResult::Unresolvable(specifier.to_string());
@@ -1249,8 +1207,7 @@ fn resolve_resolved_specifier(
         if (flags.contains(FailureFlags::IS_BARE)
             || flags.contains(FailureFlags::IS_ALIAS)
             || flags.contains(FailureFlags::MATCHES_PLUGIN_ALIAS))
-            && let Some(result) =
-                try_nearest_tsconfig_path_alias(ctx, from_file, specifier, from_style)
+            && let Some(result) = try_nearest_tsconfig_path_alias(ctx, from_file, specifier, style)
         {
             return result;
         }
@@ -1262,10 +1219,10 @@ fn resolve_resolved_specifier(
         ctx,
         from_file,
         specifier,
-        from_style,
+        style,
     }
     .resolve(resolved_path);
-    credit_workspace_package_target(ctx, from_file, specifier, from_style, resolved_path, result)
+    credit_workspace_package_target(ctx, from_file, specifier, style, resolved_path, result)
 }
 
 /// Keep dependency credit for a workspace package import that resolved to the
@@ -1279,7 +1236,7 @@ fn credit_workspace_package_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     resolved_path: &Path,
     result: ResolveResult,
 ) -> ResolveResult {
@@ -1289,9 +1246,9 @@ fn credit_workspace_package_target(
     let package_name = if specifier.starts_with('#') {
         package_imports_workspace_target(ctx, from_file, specifier, resolved_path)
     } else {
-        self_reference_package_target(ctx, from_file, specifier, from_style, file_id).or_else(
-            || installed_workspace_package_target(ctx, from_file, specifier, resolved_path),
-        )
+        self_reference_package_target(ctx, from_file, specifier, style, file_id).or_else(|| {
+            installed_workspace_package_target(ctx, from_file, specifier, resolved_path)
+        })
     };
     match package_name {
         Some(package_name) => ResolveResult::InternalPackageModule {
@@ -1309,7 +1266,7 @@ fn self_reference_package_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     file_id: fallow_types::discover::FileId,
 ) -> Option<String> {
     let package_name = package_usage_name_for_external_bare_specifier(specifier)?;
@@ -1322,7 +1279,7 @@ fn self_reference_package_target(
     if matches_nearest_tsconfig_path_alias(ctx, from_file, specifier) {
         return None;
     }
-    match try_workspace_package_fallback(ctx, specifier, from_style || is_style_file(from_file))? {
+    match try_workspace_package_fallback(ctx, specifier, is_style_context(style, from_file))? {
         ResolveResult::InternalPackageModule {
             file_id: exported_file,
             package_name,
@@ -1354,14 +1311,14 @@ fn resolve_failed_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     flags: FailureFlags,
 ) -> ResolveResult {
     if let Some(result) = try_failed_primary_fallbacks(
         ctx,
         from_file,
         specifier,
-        from_style,
+        style,
         flags.contains(FailureFlags::TSCONFIG_FALLBACK),
         flags.contains(FailureFlags::IS_BARE)
             || flags.contains(FailureFlags::IS_ALIAS)
@@ -1389,7 +1346,7 @@ fn resolve_failed_specifier(
             ctx,
             from_file,
             specifier,
-            from_style || is_style_file(from_file),
+            style,
             flags.contains(FailureFlags::IS_BARE),
         );
     }
@@ -1397,7 +1354,7 @@ fn resolve_failed_specifier(
         ctx,
         from_file,
         specifier,
-        from_style,
+        style,
         flags.contains(FailureFlags::IS_BARE),
         matches_tsconfig_path_alias,
     )
@@ -1407,11 +1364,11 @@ fn resolve_failed_regular_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     is_bare: bool,
     matches_tsconfig_path_alias: bool,
 ) -> ResolveResult {
-    if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, from_style) {
+    if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
         return result;
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
@@ -1428,7 +1385,7 @@ fn resolve_failed_regular_specifier(
             from_file,
             specifier,
             base,
-            from_style || is_style_file(from_file),
+            style,
             matches_tsconfig_path_alias,
         );
     }
@@ -1437,7 +1394,7 @@ fn resolve_failed_regular_specifier(
             ctx,
             from_file,
             specifier,
-            from_style || is_style_file(from_file),
+            style,
             matches_tsconfig_path_alias,
         );
     }
@@ -1448,11 +1405,11 @@ fn try_failed_primary_fallbacks(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     used_tsconfig_fallback: bool,
     can_try_nearest_alias: bool,
 ) -> Option<ResolveResult> {
-    if let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, from_style) {
+    if let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, style) {
         return Some(result);
     }
 
@@ -1463,7 +1420,7 @@ fn try_failed_primary_fallbacks(
     }
 
     if (used_tsconfig_fallback || can_try_nearest_alias)
-        && let Some(result) = try_nearest_tsconfig_path_alias(ctx, from_file, specifier, from_style)
+        && let Some(result) = try_nearest_tsconfig_path_alias(ctx, from_file, specifier, style)
     {
         return Some(result);
     }
@@ -1489,16 +1446,21 @@ fn resolve_failed_alias_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    style_context: bool,
+    style: StyleImport,
     is_bare: bool,
 ) -> ResolveResult {
-    if let Some(result) = try_path_alias_fallback(ctx, from_file, specifier, style_context) {
+    if let Some(result) = try_path_alias_fallback(
+        ctx,
+        from_file,
+        specifier,
+        is_style_context(style, from_file),
+    ) {
         return result;
     }
     if is_bare
         && is_valid_package_name(specifier)
         && let Some(result) =
-            try_aliased_workspace_package_fallback(ctx, from_file, specifier, style_context)
+            try_aliased_workspace_package_fallback(ctx, from_file, specifier, style)
     {
         return result;
     }
@@ -1563,6 +1525,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use fallow_types::discover::FileId;
+    use fallow_types::extract::StyleImport;
     use oxc_resolver::{JSONError, ResolveError};
     use rustc_hash::{FxHashMap, FxHashSet};
     use tempfile::tempdir;
@@ -1956,7 +1919,10 @@ mod tests {
         let from_file = Path::new("/project/src/main.css");
         let resolved = Path::new("/project/node_modules/bootstrap/dist/css/bootstrap.min.css");
         assert!(should_preserve_node_modules_style_file(
-            specifier, from_file, resolved, false
+            specifier,
+            from_file,
+            resolved,
+            StyleImport::None
         ));
     }
 
@@ -1966,7 +1932,10 @@ mod tests {
         let from_file = Path::new("/project/src/main.scss");
         let resolved = Path::new("/project/node_modules/animate.css/animate.min.css");
         assert!(should_preserve_node_modules_style_file(
-            specifier, from_file, resolved, false
+            specifier,
+            from_file,
+            resolved,
+            StyleImport::None
         ));
     }
 
@@ -1976,7 +1945,10 @@ mod tests {
         let from_file = Path::new("/project/src/index.ts");
         let resolved = Path::new("/project/node_modules/react/index.js");
         assert!(!should_preserve_node_modules_style_file(
-            specifier, from_file, resolved, false
+            specifier,
+            from_file,
+            resolved,
+            StyleImport::None
         ));
     }
 
@@ -2170,7 +2142,10 @@ mod tests {
         let from_file = Path::new("/project/src/App.vue");
         let resolved = Path::new("/project/node_modules/normalize.css/normalize.css");
         assert!(should_preserve_node_modules_style_file(
-            specifier, from_file, resolved, true
+            specifier,
+            from_file,
+            resolved,
+            StyleImport::Sass
         ));
     }
 
@@ -2260,7 +2235,12 @@ mod tests {
 
         with_ctx_at_root(root, |ctx| {
             let (result, work) = crate::resolve::work::in_module_scope(|| {
-                super::resolve_specifier(ctx, &root.join("src/index.ts"), "node:path", false)
+                super::resolve_specifier(
+                    ctx,
+                    &root.join("src/index.ts"),
+                    "node:path",
+                    StyleImport::None,
+                )
             });
             assert!(
                 matches!(result, super::ResolveResult::NpmPackage(package) if package == "node:path")
@@ -2799,7 +2779,7 @@ mod tests {
                 .collect();
             assert_eq!(chain, vec![root.join("b/tsconfig.json")]);
             assert!(matches!(
-                super::try_nearest_tsconfig_path_alias(ctx, &x, "@shared", false),
+                super::try_nearest_tsconfig_path_alias(ctx, &x, "@shared", StyleImport::None),
                 Some(super::ResolveResult::InternalModule(FileId(2)))
             ));
             assert!(super::matches_nearest_tsconfig_path_alias(

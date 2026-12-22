@@ -4,6 +4,7 @@
 use std::fs;
 
 use fallow_types::discover::FileId;
+use fallow_types::extract::StyleImport;
 use tempfile::tempdir;
 
 use super::tests::with_ctx_at_root_and_files;
@@ -32,7 +33,8 @@ fn base_url_resolves_after_paths_has_no_matching_pattern() {
     let files = [(util.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "lib/util", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "lib/util", StyleImport::None);
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"
@@ -66,14 +68,22 @@ fn paths_use_only_the_pattern_with_the_longest_prefix() {
     let files = [(a.as_path(), FileId(1)), (b.as_path(), FileId(2))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result =
-            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@app/x.styles", false);
+        let result = super::try_nearest_tsconfig_path_alias(
+            ctx,
+            &from_file,
+            "@app/x.styles",
+            StyleImport::None,
+        );
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"
         );
-        let missing =
-            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@app/pp/x.styles", false);
+        let missing = super::try_nearest_tsconfig_path_alias(
+            ctx,
+            &from_file,
+            "@app/pp/x.styles",
+            StyleImport::None,
+        );
         assert!(
             missing.is_none(),
             "a miss of the selected pattern must not try another pattern, got {missing:?}"
@@ -151,7 +161,8 @@ fn paths_miss_without_base_url_does_not_use_another_config() {
     let files = [(util.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "lib/util", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "lib/util", StyleImport::None);
         assert!(result.is_none(), "got {result:?}");
     });
 }

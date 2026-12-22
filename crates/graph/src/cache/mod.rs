@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::cache_rejection::CacheRejection;
 use fallow_types::discover::{DiscoveredFile, FileId, StableFileKey};
-use fallow_types::extract::{ImportInfo, ReExportInfo, VisibilityTag};
+use fallow_types::extract::{ImportInfo, ReExportInfo, StyleImport, VisibilityTag};
 use oxc_span::Span;
 
 use crate::resolve::{
@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4013;
+pub const GRAPH_CACHE_VERSION: u32 = 4014;
 
 /// Cached form of a resolved target.
 ///
@@ -246,8 +246,8 @@ pub struct CachedImportInfo {
     is_type_only: bool,
     /// Whether this whole-module import only carries the target's type meanings.
     is_type_only_star: bool,
-    /// Whether this import originated from a style context.
-    from_style: bool,
+    /// The stylesheet syntax of this import.
+    style: StyleImport,
     /// Span of the full import declaration.
     span: [u32; 2],
     /// Span of the import source literal.
@@ -264,7 +264,7 @@ impl From<&ImportInfo> for CachedImportInfo {
             local_name: info.explicit_local_name().map(str::to_owned),
             is_type_only: info.is_type_only,
             is_type_only_star: info.is_type_only_star,
-            from_style: info.from_style,
+            style: info.style,
             span: span_to_pair(info.span),
             source_span: span_to_pair(info.source_span),
             statement_span: span_to_pair(info.statement_span),
@@ -287,7 +287,7 @@ impl From<CachedImportInfo> for ImportInfo {
         )
         .with_type_only(info.is_type_only)
         .with_type_only_star(info.is_type_only_star)
-        .with_style(info.from_style)
+        .with_style(info.style)
     }
 }
 
@@ -1237,7 +1237,7 @@ mod tests {
         )
         .with_type_only(true)
         .with_type_only_star(true)
-        .with_style(true);
+        .with_style(fallow_types::extract::StyleImport::Sass);
 
         let restored = ImportInfo::from(CachedImportInfo::from(&original));
 

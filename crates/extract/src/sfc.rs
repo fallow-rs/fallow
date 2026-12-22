@@ -29,7 +29,7 @@ use crate::visitor::ModuleInfoExtractor;
 use crate::{ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{
-    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact,
+    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
     byte_offset_to_line_col, compute_line_offsets,
 };
 use oxc_span::Span;
@@ -877,6 +877,13 @@ fn style_lang_is_css_like(lang: Option<&str>) -> bool {
 }
 
 fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
+    let lang = style.lang.as_deref();
+    let is_scss = style_lang_is_scss(lang);
+    let syntax = if is_scss {
+        StyleImport::Sass
+    } else {
+        StyleImport::Css
+    };
     if let Some(src) = &style.src {
         let span = style.src_span.unwrap_or_default();
         combined.imports.push(
@@ -886,12 +893,10 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(span, span, oxc_span::Span::default())
-            .with_style(true),
+            .with_style(syntax),
         );
     }
 
-    let lang = style.lang.as_deref();
-    let is_scss = style_lang_is_scss(lang);
     if !is_scss && !style_lang_is_css_like(lang) {
         return;
     }
@@ -922,7 +927,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(source_span, source_span, oxc_span::Span::default())
-            .with_style(true),
+            .with_style(syntax.or_plugin(source.is_plugin)),
         );
     }
     if !plugin_load_overrides.is_empty() {
@@ -1623,7 +1628,7 @@ export const foo = 1;
     }
 
     #[test]
-    fn parse_sfc_extracts_style_imports_with_from_style_flag() {
+    fn parse_sfc_extracts_style_imports_with_style_syntax() {
         let info = parse_sfc_to_module(
             FileId(0),
             Path::new("Foo.vue"),
@@ -1636,11 +1641,7 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./Foo")
             .expect("scss @import 'Foo' should be normalized to ./Foo");
-        assert!(
-            style_import.from_style,
-            "imports from <style> blocks must carry from_style=true so the resolver \
-             enables SCSS partial fallback for the SFC importer"
-        );
+        assert_eq!(style_import.style, StyleImport::Sass);
         assert!(matches!(
             style_import.imported_name(),
             ImportedName::SideEffect
@@ -1666,7 +1667,8 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./tailwind-plugin.js")
             .expect("style @plugin should create an import");
-        assert!(plugin_import.from_style);
+        assert_eq!(style_import.style, StyleImport::Css);
+        assert_eq!(plugin_import.style, StyleImport::Plugin);
         assert!(matches!(
             plugin_import.imported_name(),
             ImportedName::Default
@@ -1694,7 +1696,7 @@ export const foo = 1;
     }
 
     #[test]
-    fn parse_sfc_extracts_style_src_with_from_style_flag() {
+    fn parse_sfc_extracts_style_src_with_style_syntax() {
         let info = parse_sfc_to_module(
             FileId(0),
             Path::new("Bar.vue"),
@@ -1707,7 +1709,7 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./Bar.scss")
             .expect("<style src=\"./Bar.scss\"> should produce a side-effect import");
-        assert!(style_src.from_style);
+        assert_eq!(style_src.style, StyleImport::Sass);
     }
 
     #[test]
@@ -1797,7 +1799,7 @@ export const foo = 1;
         assert!(
             info.imports.iter().any(|i| i.source == "./hero.png"
                 && matches!(i.imported_name(), ImportedName::SideEffect)
-                && !i.from_style),
+                && i.style == StyleImport::None),
             "template <img src> should seed a SideEffect import: {:?}",
             info.imports
         );

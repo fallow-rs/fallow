@@ -90,7 +90,8 @@ pub struct FixJsonOutputInput<'a> {
     /// Export removals skipped because confidence was below the threshold.
     pub skipped_low_confidence_exports: usize,
     /// Dependency removals withheld because the finding carried a
-    /// reachability caveat.
+    /// reachability caveat, or because a package script names a binary of
+    /// the package.
     pub skipped_low_confidence_dependencies: usize,
     /// Enum- and class-member removals withheld because the finding carried a
     /// reachability caveat.
@@ -141,7 +142,8 @@ pub struct FixJsonOutput<'a> {
     /// Export removals skipped because confidence was below the threshold.
     pub skipped_low_confidence_exports: usize,
     /// Dependency removals withheld because the finding carried a
-    /// reachability caveat. Counted separately from the export withholding
+    /// reachability caveat, or because a package script names a binary of
+    /// the package. Counted separately from the export withholding
     /// so the two names stay honest; both are intentional and neither moves
     /// the exit code.
     pub skipped_low_confidence_dependencies: usize,

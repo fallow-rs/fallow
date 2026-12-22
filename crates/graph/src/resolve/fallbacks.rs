@@ -42,6 +42,7 @@ pub(super) use path_aliases::{
 };
 pub(super) use pnpm_store::{pnpm_workspace_direct_path, try_pnpm_workspace_fallback};
 pub(super) use relative_package_root::try_relative_package_root_source_fallback;
+pub(super) use scss_paths::find_scss_in_workspace_package;
 use scss_paths::{find_scss_through_path_alias, lookup_scss_path};
 pub(super) use tsconfig_output::{
     try_canonical_source_fallbacks, try_relative_output_source_fallbacks,
@@ -106,7 +107,7 @@ pub(super) fn try_scss_partial_fallback(
 /// importing `./Foo`, the standard resolver picks `Foo.vue` (the SFC itself!)
 /// before `Foo.scss` because `.vue` comes earlier in the extension list. SCSS
 /// imports must restrict resolution to CSS-family extensions to avoid this
-/// self-import collision. Only invoked when `from_style = true`. See issue #195.
+/// self-import collision. Only invoked for stylesheet imports. See issue #195.
 pub(super) fn try_css_extension_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -164,11 +165,8 @@ fn try_resolve_scss(
 /// project.json) adds extra search paths that SCSS resolves against before
 /// falling back to node_modules. Bare `@use 'variables'` statements that were
 /// normalized to `./variables` at extraction time fail the usual file-local
-/// resolution, so when the importing file is `.scss`/`.sass` and the spec
-/// originated from such a bare specifier, we retry against each include path,
-/// applying the SCSS partial (`_variables`) and directory-index conventions.
-/// SFC `<style lang="scss">` imports pass `from_style = true` because their
-/// filesystem importer is `.vue` / `.svelte`, not `.scss` / `.sass`.
+/// resolution, so we retry a Sass import against each include path, applying
+/// the SCSS partial (`_variables`) and directory-index conventions.
 ///
 /// The specifier arrives with a `./` prefix because `normalize_css_import_path`
 /// rewrites bare extensionless SCSS specifiers to relative ones. We strip that
@@ -180,18 +178,11 @@ pub(super) fn try_scss_include_path_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
 ) -> Option<ResolveResult> {
     if ctx.scss_include_paths.is_empty()
         && ctx.path_aliases.is_empty()
         && ctx.scoped_path_aliases.is_empty()
     {
-        return None;
-    }
-    let is_scss_importer = from_file
-        .extension()
-        .is_some_and(|e| e == "scss" || e == "sass");
-    if !is_scss_importer && !from_style {
         return None;
     }
     if specifier.contains(':') {
@@ -221,8 +212,7 @@ fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) ->
     );
 
     let parent = bare_path.parent();
-    let stem_with_ext = bare_path.file_name()?.to_str()?;
-    let stem_without_ext = bare_path.file_stem().and_then(|s| s.to_str())?;
+    let file_name = bare_path.file_name()?.to_str()?;
 
     let build = |rel: &Path| -> std::path::PathBuf { include_dir.join(rel) };
     let join_with_parent = |name: &str| -> std::path::PathBuf {
@@ -244,17 +234,12 @@ fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) ->
         let direct = if ext.is_empty() {
             build(bare_path)
         } else {
-            join_with_parent(&format!("{stem_with_ext}{suffix}"))
+            join_with_parent(&format!("{file_name}{suffix}"))
         };
         if let Some(fid) = lookup_scss_path(&direct, ctx) {
             return Some(fid);
         }
-        let partial_name = if ext.is_empty() {
-            format!("_{stem_with_ext}")
-        } else {
-            format!("_{stem_without_ext}{suffix}")
-        };
-        let partial = join_with_parent(&partial_name);
+        let partial = join_with_parent(&format!("_{file_name}{suffix}"));
         if let Some(fid) = lookup_scss_path(&partial, ctx) {
             return Some(fid);
         }
@@ -298,15 +283,8 @@ pub(super) fn try_scss_node_modules_fallback(
     _ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
 ) -> Option<ResolveResult> {
     if specifier.contains(':') {
-        return None;
-    }
-    let is_scss_importer = from_file
-        .extension()
-        .is_some_and(|e| e == "scss" || e == "sass");
-    if !is_scss_importer && !from_style {
         return None;
     }
     let bare = specifier.strip_prefix("./").unwrap_or(specifier);
@@ -648,7 +626,7 @@ pub(super) fn resolve_package_map_target(
     if let Some(file_id) = lookup_internal_file_id(ctx, &target_path) {
         return Some(file_id);
     }
-    if super::specifier::is_style_file(&target_path) {
+    if super::style_context::is_style_file(&target_path) {
         return None;
     }
 
@@ -906,7 +884,7 @@ fn try_manifest_workspace_resolution(
         );
     }
 
-    if !super::specifier::is_style_file(source_subpath)
+    if !super::style_context::is_style_file(source_subpath)
         && let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath)
     {
         return ManifestWorkspaceResolution::Resolved(ResolveResult::InternalPackageModule {
@@ -948,8 +926,8 @@ fn resolve_workspace_self_reference(
         return None;
     };
     let resolved_path = resolved.path();
-    if super::specifier::is_style_file(Path::new(subpath))
-        && !super::specifier::is_style_file(resolved_path)
+    if super::style_context::is_style_file(Path::new(subpath))
+        && !super::style_context::is_style_file(resolved_path)
     {
         return None;
     }

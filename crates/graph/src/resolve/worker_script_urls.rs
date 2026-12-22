@@ -23,7 +23,9 @@ use std::path::Path;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportInfo, ImportedName, SemanticFact, WorkerScriptUrlFact};
+use fallow_types::extract::{
+    ImportInfo, ImportedName, SemanticFact, StyleImport, WorkerScriptUrlFact,
+};
 use oxc_span::Span;
 
 use super::specifier::resolve_import_specifier;
@@ -57,7 +59,8 @@ pub(super) fn synthesize_worker_script_url_edges(
         for url in worker_script_urls(module) {
             for &base in &bases {
                 let document = resolved[base].path.as_path();
-                let target = resolve_import_specifier(ctx, document, &url.source, false);
+                let target =
+                    resolve_import_specifier(ctx, document, &url.source, StyleImport::None);
                 let Some(target_id) = target.internal_file_id() else {
                     continue;
                 };

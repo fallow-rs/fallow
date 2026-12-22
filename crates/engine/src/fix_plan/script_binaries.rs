@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_config::PackageJson;
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_bounded};
 
 /// Characters that end a word of a script: spaces, quotes, shell operators and
@@ -59,12 +60,17 @@ impl PackageScripts {
         }
     }
 
-    /// Find the first script that names a binary of `package`.
-    pub(super) fn naming_binary_of(&self, package: &str) -> Option<NamedBinary> {
+    /// Find the first script that names a binary of `package`. `specifier` is
+    /// the version specifier of the dependency.
+    pub(super) fn naming_binary_of(
+        &self,
+        package: &str,
+        specifier: Option<&str>,
+    ) -> Option<NamedBinary> {
         if self.scripts.is_empty() {
             return None;
         }
-        let binaries = binary_names(&self.package_dir, package);
+        let binaries = binary_names(&self.package_dir, package, specifier);
         self.scripts.iter().find_map(|script| {
             let binary = words(&script.command)
                 .find_map(|word| binaries.iter().find(|binary| binary.as_str() == word))?;
@@ -102,15 +108,20 @@ fn words(command: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// The binaries that the installed manifest of `package` declares, or the
-/// unscoped package name when the package is not installed.
+/// The binaries that the installed manifest of `package` declares. When the
+/// package is not installed, these are the unscoped dependency key and the
+/// unscoped package name of an `npm:` specifier.
 ///
 /// A string `bin` takes the name of the installed manifest. That name differs
 /// from the dependency key for an alias such as `"runner": "npm:@acme/build@1"`.
-fn binary_names(package_dir: &Path, package: &str) -> Vec<String> {
+fn binary_names(package_dir: &Path, package: &str, specifier: Option<&str>) -> Vec<String> {
     let unscoped = |name: &str| vec![name.rsplit('/').next().unwrap_or(name).to_owned()];
     let Some(manifest) = installed_manifest(package_dir, package) else {
-        return unscoped(package);
+        let mut names = unscoped(package);
+        if let Some(target) = specifier.and_then(PackageJson::npm_alias_name) {
+            names.extend(unscoped(target));
+        }
+        return names;
     };
     match manifest.get("bin") {
         Some(serde_json::Value::String(_)) => {

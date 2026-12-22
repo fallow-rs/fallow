@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4005;
+pub(super) const CACHE_VERSION: u32 = 4006;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -365,8 +365,8 @@ pub struct CachedImport<S = String> {
     /// Whether this whole-module import forwards type meanings only
     /// (`export type *` inside a `declare module '...'` body).
     pub(crate) is_type_only_star: bool,
-    /// Whether this import originated from an SFC `<style>` block / `<style src>` (CSS context).
-    pub(crate) from_style: bool,
+    /// The stylesheet syntax of this import.
+    pub(crate) style: fallow_types::extract::StyleImport,
     /// Import kind: 0=Named, 1=Default, 2=Namespace, 3=SideEffect.
     pub(crate) kind: u8,
     /// Byte offset of the import span start.

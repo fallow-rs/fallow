@@ -19,7 +19,9 @@ use oxc_span::Span;
 use rustc_hash::FxHashMap;
 
 use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::extract::{DynamicImportInfo, DynamicImportPattern, ImportInfo, ImportedName};
+use fallow_types::extract::{
+    DynamicImportInfo, DynamicImportPattern, ImportInfo, ImportedName, StyleImport,
+};
 
 use super::ResolveResult;
 use super::ResolvedImport;
@@ -46,7 +48,7 @@ pub(super) fn resolve_single_dynamic_import(
     file_path: &Path,
     imp: &DynamicImportInfo,
 ) -> Vec<ResolvedImport> {
-    let target = resolve_import_specifier(ctx, file_path, &imp.source, false);
+    let target = resolve_import_specifier(ctx, file_path, &imp.source, StyleImport::None);
 
     // Speculative candidates (the `__mocks__` sibling and root-level
     // candidates synthesized for factory-less `vi.mock`/`jest.mock` calls)

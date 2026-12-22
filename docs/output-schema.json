@@ -47410,7 +47410,7 @@
         },
         "skipped_low_confidence_dependencies": {
           "type": "integer",
-          "description": "Dependency removals withheld because the finding carried a\nreachability caveat. Counted separately from the export withholding\nso the two names stay honest; both are intentional and neither moves\nthe exit code."
+          "description": "Dependency removals withheld because the finding carried a\nreachability caveat, or because a package script names a binary of\nthe package. Counted separately from the export withholding\nso the two names stay honest; both are intentional and neither moves\nthe exit code."
         },
         "skipped_low_confidence_members": {
           "type": "integer",

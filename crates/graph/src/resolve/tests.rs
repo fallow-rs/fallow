@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::extract::{
     DynamicImportInfo, DynamicImportPattern, ImportInfo, ImportedName, ModuleLoadMechanism,
-    ReExportInfo, RequireCallInfo, SemanticFact, VitestModuleMockAction,
+    ReExportInfo, RequireCallInfo, SemanticFact, StyleImport, VitestModuleMockAction,
     VitestModuleMockOperationFact,
 };
 
@@ -1374,8 +1374,12 @@ fn specifier_upgrade_preserves_actual_require_mechanism() {
 fn specifier_https_url_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result =
-            specifier::resolve_specifier(ctx, file, "https://cdn.example.com/lib.js", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "https://cdn.example.com/lib.js",
+            StyleImport::None,
+        );
 
         assert!(
             matches!(result, ResolveResult::ExternalFile(ref p) if p.to_str().unwrap() == "https://cdn.example.com/lib.js")
@@ -1391,7 +1395,7 @@ fn specifier_data_url_returns_external_file() {
             ctx,
             file,
             "data:text/javascript,export default 42",
-            false,
+            StyleImport::None,
         );
 
         assert!(
@@ -1404,7 +1408,8 @@ fn specifier_data_url_returns_external_file() {
 fn specifier_custom_protocol_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "vscode://extension/my-ext", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "vscode://extension/my-ext", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::ExternalFile(_)));
     });
@@ -1414,7 +1419,7 @@ fn specifier_custom_protocol_returns_external_file() {
 fn specifier_jsr_scheme_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "jsr:@std/path", false);
+        let result = specifier::resolve_specifier(ctx, file, "jsr:@std/path", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::ExternalFile(ref p) if p.to_str().unwrap() == "jsr:@std/path")
@@ -1426,7 +1431,12 @@ fn specifier_jsr_scheme_returns_external_file() {
 fn specifier_npm_scheme_scoped_credits_package() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "npm:@supabase/supabase-js@2", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "npm:@supabase/supabase-js@2",
+            StyleImport::None,
+        );
 
         assert!(
             matches!(result, ResolveResult::NpmPackage(ref name) if name == "@supabase/supabase-js"),
@@ -1439,7 +1449,7 @@ fn specifier_npm_scheme_scoped_credits_package() {
 fn specifier_bare_npm_scheme_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "npm:", false);
+        let result = specifier::resolve_specifier(ctx, file, "npm:", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::ExternalFile(_)));
     });
@@ -1503,7 +1513,8 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
         canonicalize_cache: &canonicalize_cache,
     };
 
-    let result = specifier::resolve_specifier(&ctx, &root.join("app.ts"), "unstorage", false);
+    let result =
+        specifier::resolve_specifier(&ctx, &root.join("app.ts"), "unstorage", StyleImport::None);
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref name) if name == "unstorage"),
         "expected package usage to preserve declared import name, got {result:?}"
@@ -1568,8 +1579,12 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
         canonicalize_cache: &canonicalize_cache,
     };
 
-    let result =
-        specifier::resolve_specifier(&ctx, &root.join("app.ts"), "@std/csv/stringify", false);
+    let result = specifier::resolve_specifier(
+        &ctx,
+        &root.join("app.ts"),
+        "@std/csv/stringify",
+        StyleImport::None,
+    );
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref name) if name == "@std/csv"),
         "expected package usage to preserve declared import name, got {result:?}"
@@ -1580,7 +1595,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
 fn specifier_html_root_relative_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/public/index.html");
-        let result = specifier::resolve_specifier(ctx, file, "/src/main.tsx", false);
+        let result = specifier::resolve_specifier(ctx, file, "/src/main.tsx", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::Unresolvable(ref s) if s == "/src/main.tsx"),
@@ -1593,7 +1608,8 @@ fn specifier_html_root_relative_unresolvable() {
 fn specifier_root_relative_in_ts_file_unresolvable_when_missing() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "/usr/local/lib/something", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "/usr/local/lib/something", StyleImport::None);
 
         assert!(matches!(
             result,
@@ -1606,7 +1622,7 @@ fn specifier_root_relative_in_ts_file_unresolvable_when_missing() {
 fn specifier_path_alias_hash_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "#internal/utils", false);
+        let result = specifier::resolve_specifier(ctx, file, "#internal/utils", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::Unresolvable(ref s) if s == "#internal/utils"),
@@ -1619,7 +1635,7 @@ fn specifier_path_alias_hash_returns_unresolvable() {
 fn specifier_path_alias_at_slash_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@/components/Foo", false);
+        let result = specifier::resolve_specifier(ctx, file, "@/components/Foo", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "@/components/Foo"));
     });
@@ -1665,7 +1681,7 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
     };
 
     let file = Path::new("/project/src/app.ts");
-    let result = specifier::resolve_specifier(&ctx, file, "$lib/utils", false);
+    let result = specifier::resolve_specifier(&ctx, file, "$lib/utils", StyleImport::None);
 
     assert!(
         matches!(result, ResolveResult::Unresolvable(ref s) if s == "$lib/utils"),
@@ -1677,7 +1693,8 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
 fn specifier_bare_scoped_package_returns_npm_package() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@babel/core/transform", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "@babel/core/transform", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::NpmPackage(ref pkg) if pkg == "@babel/core"),
@@ -1690,7 +1707,7 @@ fn specifier_bare_scoped_package_returns_npm_package() {
 fn specifier_invalid_package_name_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "$DIR", false);
+        let result = specifier::resolve_specifier(ctx, file, "$DIR", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "$DIR"));
     });
@@ -1700,8 +1717,12 @@ fn specifier_invalid_package_name_returns_unresolvable() {
 fn specifier_bundler_internal_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result =
-            specifier::resolve_specifier(ctx, file, "raw-loader?esModule=false!./data.csv", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "raw-loader?esModule=false!./data.csv",
+            StyleImport::None,
+        );
 
         assert!(matches!(result, ResolveResult::Unresolvable(_)));
     });
@@ -1711,7 +1732,8 @@ fn specifier_bundler_internal_returns_unresolvable() {
 fn specifier_relative_path_missing_is_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "./nonexistent/module", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "./nonexistent/module", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(_)));
     });
@@ -2119,7 +2141,8 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
 
     // A scoped npm package must NOT enter the alias branch and must resolve as
     // NpmPackage, not Unresolvable.
-    let result = specifier::resolve_specifier(&ctx, file, "@radix-ui/react-checkbox", false);
+    let result =
+        specifier::resolve_specifier(&ctx, file, "@radix-ui/react-checkbox", StyleImport::None);
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref pkg) if pkg == "@radix-ui/react-checkbox"),
         "bare '@' alias must not capture @scope/pkg; got {result:?}"
@@ -2128,7 +2151,7 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     // "@/foo" DOES start with "@" and ends with a "/" continuation so it
     // should still enter the alias branch (and fail resolution since the file
     // does not exist, returning Unresolvable, not NpmPackage).
-    let result_alias = specifier::resolve_specifier(&ctx, file, "@/foo", false);
+    let result_alias = specifier::resolve_specifier(&ctx, file, "@/foo", StyleImport::None);
     assert!(
         matches!(result_alias, ResolveResult::Unresolvable(_)),
         "'@/foo' should enter the alias branch and return Unresolvable; got {result_alias:?}"
@@ -2275,35 +2298,40 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
     let root_importer = root.join("app.ts");
     let member_importer = member.join("src/app.ts");
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &root_importer, "exact", false),
+        specifier::resolve_specifier(&ctx, &root_importer, "exact", StyleImport::None),
         ResolveResult::InternalModule(FileId(1))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "exact", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "exact", StyleImport::None),
         ResolveResult::InternalModule(FileId(1))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "member", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "member", StyleImport::None),
         ResolveResult::InternalModule(FileId(3))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "shared/value.ts", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "shared/value.ts", StyleImport::None),
         ResolveResult::InternalModule(FileId(4))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "shared/deep/value.ts", false),
+        specifier::resolve_specifier(
+            &ctx,
+            &member_importer,
+            "shared/deep/value.ts",
+            StyleImport::None
+        ),
         ResolveResult::InternalModule(FileId(2))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "missing", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "missing", StyleImport::None),
         ResolveResult::Unresolvable(ref target) if target == "./wrong.ts"
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "std", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "std", StyleImport::None),
         ResolveResult::ExternalFile(ref path) if path == Path::new("jsr:@std/assert@1")
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "chalk", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "chalk", StyleImport::None),
         ResolveResult::NpmPackage(ref name) if name == "chalk"
     ));
 }
@@ -2364,7 +2392,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
     };
 
     let resolve = |from: &Path, spec: &str| {
-        specifier::resolve_specifier(&ctx, from, spec, false).internal_file_id()
+        specifier::resolve_specifier(&ctx, from, spec, StyleImport::None).internal_file_id()
     };
     assert_eq!(
         resolve(&ios, "./Badge"),

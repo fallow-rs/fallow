@@ -13,7 +13,8 @@ use fallow_types::extract::{ImportInfo, ImportedName};
 
 use super::ResolvedImport;
 use super::fallbacks::nearest_package_manifest;
-use super::specifier::{is_style_file, resolve_import_specifier};
+use super::specifier::resolve_import_specifier;
+use super::style_context::is_style_file;
 use super::types::{ResolveContext, ResolveResult};
 
 /// The specifier of the side-effect import that CSS extraction adds to a
@@ -29,7 +30,7 @@ pub(super) fn resolve_static_imports(
     imports
         .iter()
         .filter_map(|imp| {
-            let target = resolve_import_specifier(ctx, file_path, &imp.source, imp.from_style);
+            let target = resolve_import_specifier(ctx, file_path, &imp.source, imp.style);
             if is_tailwind_self_import(ctx, file_path, imp, &target) {
                 return None;
             }

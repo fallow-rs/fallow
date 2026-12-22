@@ -7,7 +7,8 @@ use std::path::Path;
 use oxc_resolver::{Resolution, ResolveError};
 
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
-use super::specifier::{is_style_file, same_path};
+use super::specifier::same_path;
+use super::style_context::is_style_file;
 use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
 use super::types::{ResolveContext, TsconfigError};
 use crate::read_trace::Resolver;
