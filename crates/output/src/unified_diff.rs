@@ -84,7 +84,8 @@ pub struct UnifiedDiffEvents<'a> {
     new_left: u64,
     /// The text has a file section or a submodule line.
     saw_section: bool,
-    /// The text has a file header or a hunk header that does not parse.
+    /// A file section or a hunk is incomplete, contradicts itself, or does not
+    /// parse.
     unreadable: bool,
 }
 
@@ -103,6 +104,40 @@ struct SectionLines<'a> {
     rename: NamePair<'a>,
     /// The paths of the `copy from` and `copy to` lines.
     copy: NamePair<'a>,
+    /// The value of the `similarity index` line, such as `97%`.
+    similarity: Option<&'a str>,
+    /// The two blob names of the `index` line.
+    blobs: Option<(&'a str, &'a str)>,
+    /// The file mode lines.
+    mode: ModeLines,
+    /// The section has a `Binary files` or a `GIT binary patch` line.
+    is_binary: bool,
+}
+
+/// The file mode lines of one section.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ModeLines {
+    #[default]
+    Absent,
+    /// `old mode` without its `new mode` line.
+    OldOnly,
+    /// `old mode` and `new mode`.
+    Changed,
+    /// `new file mode`.
+    Created,
+    /// `deleted file mode`.
+    Deleted,
+}
+
+/// The names of the empty blob, for SHA-1 and SHA-256 repositories.
+const EMPTY_BLOBS: [&str; 2] = [
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+];
+
+/// Whether the blob `name`, which git can shorten, is the empty blob.
+fn is_empty_blob(name: &str) -> bool {
+    !name.is_empty() && EMPTY_BLOBS.iter().any(|empty| empty.starts_with(name))
 }
 
 /// The two paths of a rename or a copy. Git writes them without a prefix.
@@ -113,6 +148,15 @@ struct NamePair<'a> {
 }
 
 impl<'a> NamePair<'a> {
+    fn is_complete(&self) -> bool {
+        self.from.is_some() && self.to.is_some()
+    }
+
+    /// One of the two lines is missing.
+    fn is_partial(&self) -> bool {
+        self.from.is_some() != self.to.is_some()
+    }
+
     fn both(self) -> Option<(Cow<'a, str>, Cow<'a, str>)> {
         self.from.zip(self.to)
     }
@@ -127,19 +171,32 @@ impl<'a> Iterator for UnifiedDiffEvents<'a> {
         }
         loop {
             let Some(line) = self.lines.next() else {
+                self.check_hunk_is_complete();
                 // `take` clears `pending`, so the next call returns `None`.
-                return self.finish_section(false).map(DiffEvent::File);
+                return self.finish_section(SectionEnd::Text).map(DiffEvent::File);
             };
-            if self.in_hunk
-                && let Some(event) = self.hunk_line(line)
-            {
-                return Some(event);
+            if self.in_hunk {
+                if let Some(event) = self.hunk_line(line) {
+                    return Some(event);
+                }
+                self.check_hunk_is_complete();
             }
             if let Some(event) = self.header_line(line) {
                 return Some(event);
             }
         }
     }
+}
+
+/// What closes a file section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SectionEnd {
+    /// Its first `@@` line.
+    Hunk,
+    /// The header of the next section.
+    NextSection,
+    /// The end of the text. A truncated diff ends here too.
+    Text,
 }
 
 impl<'a> UnifiedDiffEvents<'a> {
@@ -172,23 +229,27 @@ impl<'a> UnifiedDiffEvents<'a> {
         }
     }
 
-    /// Whether the text names at least one file section and each file header
-    /// and hunk header parses. Read it after the last event. An empty diff
-    /// has no section, so the caller checks for empty text first.
+    /// Whether the text names at least one file section, and each section is
+    /// complete and names one file. Read it after the last event. An empty
+    /// diff has no section, so the caller checks for empty text first.
     #[must_use]
     pub fn is_readable(&self) -> bool {
         self.saw_section && !self.unreadable
     }
 
-    /// Close the current section and give it its paths. `has_hunk` is true
-    /// when a `@@` line closes it: its lines then need a head path.
-    fn finish_section(&mut self, has_hunk: bool) -> Option<DiffFileHeader<'a>> {
+    /// A hunk with fewer lines than its `@@` line states is truncated.
+    fn check_hunk_is_complete(&mut self) {
+        self.unreadable |= self.in_hunk && (self.old_left > 0 || self.new_left > 0);
+    }
+
+    /// Close the current section and give it its paths.
+    fn finish_section(&mut self, end: SectionEnd) -> Option<DiffFileHeader<'a>> {
         let section = self.pending.take()?;
-        let needs_head_path = has_hunk || section.new.is_some();
+        self.unreadable |= !section.is_complete(end) || !section.names_one_file();
         let header = section.into_header();
-        if needs_head_path && header.new_path.is_none() && !header.is_deleted {
-            self.unreadable = true;
-        }
+        // The lines of a hunk need a head path.
+        self.unreadable |=
+            end == SectionEnd::Hunk && header.new_path.is_none() && !header.is_deleted;
         Some(header)
     }
 
@@ -212,7 +273,7 @@ impl<'a> UnifiedDiffEvents<'a> {
     fn header_line(&mut self, line: &'a str) -> Option<DiffEvent<'a>> {
         if let Some(paths) = line.strip_prefix("diff --git ") {
             self.in_hunk = false;
-            let previous = self.finish_section(false);
+            let previous = self.finish_section(SectionEnd::NextSection);
             self.section().git_paths = Some(paths);
             return previous.map(DiffEvent::File);
         }
@@ -234,12 +295,14 @@ impl<'a> UnifiedDiffEvents<'a> {
         }
         if let Some(rest) = line.strip_prefix("--- ") {
             self.in_hunk = false;
-            self.section().old = Some(header_side(rest));
+            let repeated = self.section().old.replace(header_side(rest)).is_some();
+            self.unreadable |= repeated;
             return None;
         }
         if let Some(rest) = line.strip_prefix("+++ ") {
             self.in_hunk = false;
-            self.section().new = Some(header_side(rest));
+            let repeated = self.section().new.replace(header_side(rest)).is_some();
+            self.unreadable |= repeated;
             return None;
         }
         if line.starts_with("@@") {
@@ -262,7 +325,7 @@ impl<'a> UnifiedDiffEvents<'a> {
             };
             // `finish_section` clears `pending`: each section gives one
             // `File` event.
-            return Some(match self.finish_section(true) {
+            return Some(match self.finish_section(SectionEnd::Hunk) {
                 Some(header) => {
                     self.queued = Some(hunk);
                     DiffEvent::File(header)
@@ -270,8 +333,13 @@ impl<'a> UnifiedDiffEvents<'a> {
                 None => hunk,
             });
         }
+        if let Some(section) = self.pending.as_mut() {
+            section.read_extended_line(line);
+        }
         // `diff.submodule=log` writes this line and no file section.
         self.saw_section |= line.starts_with("Submodule ");
+        // A combined diff of a merge has another hunk format.
+        self.unreadable |= line.starts_with("diff --cc ") || line.starts_with("diff --combined ");
         line.starts_with('\\').then_some(DiffEvent::NoNewline)
     }
 }
@@ -311,6 +379,106 @@ impl PathStyle {
 }
 
 impl<'a> SectionLines<'a> {
+    /// Read a line that git writes between the `diff --git` line and the
+    /// `---` line, or in place of the hunks.
+    fn read_extended_line(&mut self, line: &'a str) {
+        if let Some(rest) = line.strip_prefix("index ") {
+            let blobs = rest.split(' ').next().unwrap_or_default();
+            self.blobs = blobs.split_once("..");
+        } else if let Some(rest) = line.strip_prefix("similarity index ") {
+            self.similarity = Some(rest);
+        } else if line.starts_with("old mode ") {
+            self.mode = ModeLines::OldOnly;
+        } else if line.starts_with("new mode ") {
+            self.mode = ModeLines::Changed;
+        } else if line.starts_with("new file mode ") {
+            self.mode = ModeLines::Created;
+        } else if line.starts_with("deleted file mode ") {
+            self.mode = ModeLines::Deleted;
+        } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            self.is_binary = true;
+        }
+    }
+
+    /// Whether the section has each line that it needs.
+    fn is_complete(&self, end: SectionEnd) -> bool {
+        if self.rename.is_partial() || self.copy.is_partial() {
+            return false;
+        }
+        // A section with a `---` or `+++` line has a hunk.
+        if end == SectionEnd::Hunk || self.old.is_some() || self.new.is_some() {
+            return end == SectionEnd::Hunk;
+        }
+        if self.is_binary {
+            return true;
+        }
+        let explains_itself = self.rename.is_complete()
+            || self.copy.is_complete()
+            || !matches!(self.mode, ModeLines::Absent | ModeLines::OldOnly);
+        // `git diff -w` writes no hunk for a renamed file with only space
+        // changes. At the end of the text, such a section can also be cut
+        // off, so it is not complete there.
+        explains_itself && (end == SectionEnd::NextSection || !self.expects_a_hunk())
+    }
+
+    /// Whether the extended lines state that the content changed.
+    fn expects_a_hunk(&self) -> bool {
+        match (self.mode, self.blobs) {
+            (ModeLines::Created, Some((_, new))) => !is_empty_blob(new),
+            (ModeLines::Deleted, Some((old, _))) => !is_empty_blob(old),
+            (ModeLines::Created | ModeLines::Deleted, None) => true,
+            (_, Some((old, new))) => old != new,
+            (_, None) => self.similarity.is_some_and(|value| value != "100%"),
+        }
+    }
+
+    /// Whether the header lines agree on the file. A `+++` line with another
+    /// path than the `diff --git` line gives the hunks to the wrong file.
+    fn names_one_file(&self) -> bool {
+        let sides = (&self.old, &self.new);
+        if matches!(
+            sides,
+            (Some(HeaderSide::Undecodable), _)
+                | (_, Some(HeaderSide::Undecodable))
+                | (Some(HeaderSide::DevNull), Some(HeaderSide::DevNull))
+        ) {
+            return false;
+        }
+        let moved_to = self.rename.to.as_deref().or(self.copy.to.as_deref());
+        if let (Some(to), Some(HeaderSide::Path(new))) = (moved_to, &self.new)
+            && !new.ends_with(to)
+        {
+            return false;
+        }
+        let Some(paths) = self.git_paths else {
+            // Git prefixes with two different names come from a rename, and a
+            // rename has a `diff --git` line.
+            return !matches!(
+                sides,
+                (Some(HeaderSide::Path(old)), Some(HeaderSide::Path(new)))
+                    if split_path_prefix(old)
+                        .zip(split_path_prefix(new))
+                        .is_some_and(|(old, new)| old.0 != new.0 && old.1 != new.1)
+            );
+        };
+        match sides {
+            (Some(HeaderSide::Path(old)), Some(HeaderSide::Path(new))) => {
+                strip_git_path(paths, old)
+                    .and_then(|rest| strip_git_path(rest.strip_prefix(' ')?, new))
+                    == Some("")
+            }
+            (Some(HeaderSide::Path(old)), Some(HeaderSide::DevNull)) => {
+                split_git_paths(paths).is_some_and(|names| names.0 == *old)
+            }
+            (Some(HeaderSide::DevNull), Some(HeaderSide::Path(new))) => {
+                split_git_paths(paths).is_some_and(|names| names.1 == *new)
+            }
+            (None, None) => moved_to.is_none_or(|to| paths.ends_with('"') || paths.ends_with(to)),
+            // One of the two lines is missing.
+            _ => false,
+        }
+    }
+
     /// The path style, from the `diff --git` line or else from the `---` and
     /// `+++` lines. `None` when neither shows it.
     fn path_style(&self) -> Option<PathStyle> {
@@ -374,6 +542,16 @@ fn split_git_paths(paths: &str) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
     }
     let (old, new) = (&paths[..middle], &paths[middle + 1..]);
     Some((decode_git_path(old)?, decode_git_path(new)?))
+}
+
+/// `text` after the path `name`, which git can write in quotes. `None` when
+/// `text` starts with another path.
+fn strip_git_path<'t>(text: &'t str, name: &str) -> Option<&'t str> {
+    if text.starts_with('"') {
+        let (path, rest) = split_quoted_git_path(text)?;
+        return (path == name).then_some(rest);
+    }
+    text.strip_prefix(name)
 }
 
 /// One side of a `---` or `+++` line.
@@ -448,15 +626,24 @@ fn decode_git_path(text: &str) -> Option<Cow<'_, str>> {
     Some(Cow::Borrowed(text))
 }
 
-/// Decode a path in the C quoting of git, from the opening quote to the
-/// closing quote. Text after the closing quote is ignored. `None` for a path
-/// with no closing quote or with an unknown escape.
+/// Decode a path in the C quoting of git. Text after the closing quote is
+/// ignored.
 fn unquote_git_path(quoted: &str) -> Option<String> {
+    split_quoted_git_path(quoted).map(|(path, _)| path)
+}
+
+/// Decode a path in the C quoting of git, from the opening quote to the
+/// closing quote, and return the text after it. `None` for a path with no
+/// closing quote or with an unknown escape.
+fn split_quoted_git_path(quoted: &str) -> Option<(String, &str)> {
     let mut chars = quoted.strip_prefix('"')?.bytes();
     let mut bytes = Vec::with_capacity(quoted.len());
     loop {
         match chars.next()? {
-            b'"' => return Some(String::from_utf8_lossy(&bytes).into_owned()),
+            b'"' => {
+                let path = String::from_utf8_lossy(&bytes).into_owned();
+                return Some((path, &quoted[quoted.len() - chars.len()..]));
+            }
             b'\\' => {
                 let byte = match chars.next()? {
                     b'\\' => b'\\',
@@ -790,6 +977,101 @@ mod tests {
         }
     }
 
+    const EDIT: &str = "diff --git a/src/a.ts b/src/a.ts\nindex eaabd89..6307455 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n";
+
+    #[test]
+    fn a_diff_that_ends_before_its_last_section_is_complete_is_not_readable() {
+        let second = EDIT.replace("a.ts", "b.ts");
+        assert!(readable(&format!("{EDIT}{second}")));
+        let lines = second.split_inclusive('\n').collect::<Vec<_>>();
+        for kept in 1..lines.len() {
+            let truncated = format!("{EDIT}{}", lines[..kept].concat());
+            assert!(!readable(&truncated), "{truncated}");
+        }
+    }
+
+    #[test]
+    fn a_truncated_section_before_another_section_is_not_readable() {
+        let lines = EDIT.split_inclusive('\n').collect::<Vec<_>>();
+        for kept in 1..lines.len() {
+            let truncated = format!("{}{EDIT}", lines[..kept].concat());
+            assert!(!readable(&truncated), "{truncated}");
+        }
+    }
+
+    #[test]
+    fn a_truncated_change_without_a_body_is_not_readable() {
+        for diff in [
+            "diff --git a/x.ts b/x.ts\nold mode 100644\n",
+            "diff --git a/x.ts b/x.ts\nold mode 100644\nnew mode 100755\nindex 9041c4c..1669fad\n",
+            "diff --git a/x.ts b/x.ts\nnew file mode 100644\n",
+            "diff --git a/x.ts b/x.ts\nnew file mode 100644\nindex 0000000..23fa7d3\n",
+            "diff --git a/x.ts b/x.ts\ndeleted file mode 100644\nindex b680253..0000000\n",
+            "diff --git a/x.ts b/y.ts\nsimilarity index 100%\nrename from x.ts\n",
+            "diff --git a/x.ts b/y.ts\nsimilarity index 97%\nrename from x.ts\nrename to y.ts\n",
+            "diff --git a/x.ts b/yy.ts\nsimilarity index 100%\nrename from x.ts\nrename to y\n",
+        ] {
+            assert!(!readable(diff), "{diff}");
+        }
+    }
+
+    #[test]
+    fn header_lines_that_name_different_files_are_not_readable() {
+        let hunk = "@@ -0,0 +1 @@\n+x\n";
+        for diff in [
+            EDIT.replace("+++ b/src/a.ts", "+++ b/src/other.ts"),
+            EDIT.replace("+++ b/src/a.ts", "+++ b/src/a"),
+            EDIT.replace("--- a/src/a.ts", "--- a/src/other.ts"),
+            EDIT.replace("--- a/src/a.ts\n", ""),
+            EDIT.replace("--- a/src/a.ts", "--- /dev/null")
+                .replace("+++ b/src/a.ts", "+++ b/src/other.ts"),
+            EDIT.replace("+++ b/src/a.ts", "+++ /dev/null")
+                .replace("--- a/src/a.ts", "--- a/src/other.ts"),
+            format!("--- a/src/a.ts\n+++ b/src/other.ts\n{hunk}"),
+            format!("--- /dev/null\n+++ /dev/null\n{hunk}"),
+            format!("--- a/x.ts\n+++ b/x.ts\n--- a/y.ts\n+++ b/y.ts\n{hunk}"),
+            format!(
+                "diff --git a/x.ts b/y.ts\nrename from x.ts\nrename to y.ts\n--- a/x.ts\n+++ b/z.ts\n{hunk}"
+            ),
+        ] {
+            assert!(!readable(&diff), "{diff}");
+        }
+    }
+
+    #[test]
+    fn quoted_and_spaced_names_agree_with_the_git_line() {
+        for (git_line, old, new) in [
+            (
+                "a/my file.ts b/my file.ts",
+                "a/my file.ts\t",
+                "b/my file.ts\t",
+            ),
+            (
+                "\"a/caf\\303\\251.ts\" \"b/caf\\303\\251.ts\"",
+                "\"a/caf\\303\\251.ts\"",
+                "\"b/caf\\303\\251.ts\"",
+            ),
+        ] {
+            let diff = format!("diff --git {git_line}\n--- {old}\n+++ {new}\n@@ -0,0 +1 @@\n+x\n");
+            assert!(readable(&diff), "{diff}");
+            let added = diff.replace(&format!("--- {old}"), "--- /dev/null");
+            assert!(readable(&added), "{added}");
+        }
+        let renamed = "diff --git a/x.ts \"b/caf\\303\\251.ts\"\nsimilarity index 90%\nrename from x.ts\nrename to \"caf\\303\\251.ts\"\nindex 1c99002..0242903 100644\n--- a/x.ts\n+++ \"b/caf\\303\\251.ts\"\n@@ -0,0 +1 @@\n+x\n";
+        assert!(readable(renamed));
+    }
+
+    #[test]
+    fn a_whitespace_only_change_without_a_hunk_is_readable_before_another_section() {
+        // The output of `git diff -w` for a renamed file and a new mode.
+        for section in [
+            "diff --git a/x.ts b/y.ts\nsimilarity index 97%\nrename from x.ts\nrename to y.ts\nindex 1c99002..0242903 100644\n",
+            "diff --git a/x.sh b/x.sh\nold mode 100644\nnew mode 100755\nindex 9041c4c..1669fad\n",
+        ] {
+            assert!(readable(&format!("{section}{EDIT}")), "{section}");
+        }
+    }
+
     #[test]
     fn a_section_without_a_hunk_is_readable() {
         for diff in [
@@ -798,6 +1080,8 @@ mod tests {
             "diff --git a/x.ts b/y.ts\nrename from x.ts\nrename to y.ts\n",
             "diff --git a/x.ts b/y.ts\ncopy from x.ts\ncopy to y.ts\n",
             "diff --git a/x.ts b/x.ts\nnew file mode 100644\nindex 0000000..e69de29\n",
+            "diff --git a/x.ts b/x.ts\ndeleted file mode 100644\nindex e69de29..0000000\n",
+            "diff --git a/x.dat b/x.dat\nindex d00491f..0cfbf08 100644\nBinary files a/x.dat and b/x.dat differ\n",
             "Submodule libs/x 1234567..89abcde:\n  > a commit\n",
         ] {
             assert!(readable(diff), "{diff}");

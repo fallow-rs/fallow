@@ -33,13 +33,13 @@ pub struct DiffIndex {
     base: Option<PathBuf>,
     root_offset: String,
     base_lines: Box<BaseLineMap>,
-    unreadable: bool,
 }
 
-/// The data that maps head lines back to base lines. It is boxed, so the
-/// index stays small in the enums that hold it.
+/// The data that maps head lines back to base lines, and the result of the
+/// parse. It is boxed, so the index stays small in the enums that hold it.
 #[derive(Debug, Default, Clone)]
 struct BaseLineMap {
+    unreadable: bool,
     change_blocks: FxHashMap<String, Vec<ChangeBlock>>,
     new_files: FxHashSet<String>,
     lines_capped: bool,
@@ -128,17 +128,17 @@ impl DiffIndex {
             }
         }
 
-        index.unreadable = !events.is_readable() && !diff.trim().is_empty();
+        index.base_lines.unreadable = !events.is_readable() && !diff.trim().is_empty();
         index
     }
 
-    /// Whether the text holds something that is not a unified diff: it has no
-    /// file section, or a file header or hunk header does not parse. An index
-    /// of such a text misses changed lines, so a filter must not use it. An
-    /// empty text is a diff without changes and is readable.
+    /// Whether the text is not a complete unified diff: it has no file
+    /// section, or a section is truncated, contradicts itself or does not
+    /// parse. An index of such a text misses changed lines, so a filter must
+    /// not use it. An empty text is a diff without changes and is readable.
     #[must_use]
-    pub const fn is_unreadable(&self) -> bool {
-        self.unreadable
+    pub fn is_unreadable(&self) -> bool {
+        self.base_lines.unreadable
     }
 
     /// Record the paths of one file section. Returns the file that the lines

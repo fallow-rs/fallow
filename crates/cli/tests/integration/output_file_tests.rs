@@ -357,6 +357,33 @@ fn refuses_two_new_files_that_differ_only_in_letter_case() {
     }
 }
 
+/// The error names the two paths, and a path can hold a character that
+/// reorders the text after it.
+#[test]
+fn a_refused_output_path_shows_its_control_characters() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    let result = run_fallow_raw_in_dir(
+        dir.path(),
+        &[
+            "dead-code",
+            "--root",
+            fixture.to_str().expect("utf8 path"),
+            "-o",
+            "r\u{202e}nosj",
+            "--json-file",
+            "r\u{202e}nosj",
+        ],
+    );
+    assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+    assert!(
+        result.stderr.contains(r"--output-file r\u{202E}nosj"),
+        "stderr: {}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains('\u{202e}'), "{:?}", result.stderr);
+}
+
 /// `-` names stdout in many tools. Fallow writes the report to stdout without
 /// a flag, and a file with the name `-` is not what the caller asked for.
 #[test]

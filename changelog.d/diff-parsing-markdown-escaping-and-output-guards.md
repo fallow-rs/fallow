@@ -8,6 +8,16 @@
   `--diff-file` and `--diff-stdin`. Before, Fallow read such text as a change
   without files and could exit with code 0. An empty diff still means that no
   file changed.
+- **A truncated or inconsistent diff exits with code 2.** Fallow refuses a file
+  section without its `+++` line or its hunk, and a hunk with missing lines. It
+  also refuses header lines that name different files. Before, a gate could pass
+  because the changed lines were missing. Regenerate the diff with plain
+  `git diff`.
+- **The programmatic `diffFile` option refuses the same diffs.** The call now
+  fails with the code `FALLOW_INVALID_DIFF_FILE`. An unreadable
+  `$FALLOW_DIFF_FILE` still gives a report on the full project, and
+  `request_outcomes` states the reason.
+  (Closes [#7180](https://github.com/fallow-rs/fallow/issues/7180))
 - **`fallow report --format sarif` keeps the rule levels of a `--production`
   run.** The dead-code JSON has a new optional `production` field. A saved
   report uses it to give `unused-dev-dependency` and

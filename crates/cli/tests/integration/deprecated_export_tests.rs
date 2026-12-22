@@ -273,3 +273,38 @@ fn cold_and_warm_cache_runs_are_byte_identical() {
             .is_some_and(|findings| !findings.is_empty())
     );
 }
+
+/// A deprecation reason is free text of the analyzed project. GitHub ignores a
+/// backslash before `@name` and `#12`, so the text needs a character between.
+#[test]
+fn a_reason_makes_no_mention_and_no_issue_link_in_markdown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"reason","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { old } from './old';\nconsole.log(old);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/old.ts"),
+        "/** @deprecated See (@octocat) #12 or &#64;hubot */\nexport const old = 1;\n",
+    )
+    .unwrap();
+
+    let output = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--format", "markdown", "--quiet", "--no-cache"],
+    );
+    let text = &output.stdout;
+    assert!(
+        text.contains(r"See (@&#8203;octocat) \#&#8203;12 or \&\#&#8203;64;hubot"),
+        "{text}"
+    );
+}

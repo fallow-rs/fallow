@@ -40,7 +40,14 @@ use crate::{Cli, Command};
 /// point, and `--sarif-file` for the commands that write it.
 /// The check fails closed: when the working directory or the root cannot be
 /// resolved, a write is rejected.
+///
+/// The message can hold a path, so a control character in it becomes a visible
+/// escape.
 pub fn write_path_error(cli: &Cli, root: &Path) -> Option<String> {
+    refused_write(cli, root).map(|message| fallow_output::display_text(&message).into_owned())
+}
+
+fn refused_write(cli: &Cli, root: &Path) -> Option<String> {
     if let Some(message) = report_input_alias_error(cli) {
         return Some(message);
     }

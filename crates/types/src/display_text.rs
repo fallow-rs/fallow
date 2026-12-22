@@ -111,8 +111,8 @@ pub fn display_line(line: &str) -> Cow<'_, str> {
 /// else in single quotes with each `'` written as `'\''`.
 ///
 /// Returns `None` for a value with a control character, a line separator or a
-/// bidirectional control: such a value cannot stay on one command line, or the
-/// line shows another command than it runs, so a caller skips the command.
+/// bidirectional control. Such a value can end the command line, or make it
+/// show another command than it runs. The caller then skips the command.
 #[must_use]
 pub fn shell_word(value: &str) -> Option<Cow<'_, str>> {
     if value.chars().any(needs_escape) {

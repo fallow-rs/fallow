@@ -83,17 +83,21 @@ pub fn markdown_table_prose(value: &str) -> String {
         }
         out.push(ch);
         if starts_reference(ch, next) {
-            out.push_str("&#8203;");
+            out.push_str(REFERENCE_BREAK);
         }
         rest = chars.as_str();
     }
     out
 }
 
+/// The visible form of a zero-width space. It breaks a reference and does not
+/// change how the text looks.
+pub const REFERENCE_BREAK: &str = "&#8203;";
+
 /// Whether `ch` and `next` start a reference that a code host makes a link:
 /// `#12` links an issue, and `@name` mentions a user or starts the domain of
 /// an e-mail autolink.
-fn starts_reference(ch: char, next: Option<char>) -> bool {
+pub fn starts_reference(ch: char, next: Option<char>) -> bool {
     match ch {
         '#' => next.is_some_and(|c| c.is_ascii_digit()),
         '@' => next.is_some_and(char::is_alphanumeric),

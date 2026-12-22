@@ -186,7 +186,19 @@ fn text_that_is_not_a_diff_exits_2() {
     let root = project.path();
     let custom_prefix = "diff --git left/src/math.ts right/src/math.ts\n\
                          --- left/src/math.ts\n+++ right/src/math.ts\n@@ -0,0 +1 @@\n+x\n";
-    for text in ["garbage", custom_prefix] {
+    let header = "diff --git a/src/math.ts b/src/math.ts\n--- a/src/math.ts\n";
+    let no_destination = header.to_owned();
+    let no_hunk = format!("{header}+++ b/src/math.ts\n");
+    let short_hunk = format!("{no_hunk}@@ -1 +1,2 @@\n export function add() {{}}\n");
+    let other_file = format!("{header}+++ b/src/index.ts\n@@ -0,0 +1 @@\n+x\n");
+    for text in [
+        "garbage",
+        custom_prefix,
+        &no_destination,
+        &no_hunk,
+        &short_hunk,
+        &other_file,
+    ] {
         for stdin in [false, true] {
             for args in [
                 &["audit", "--base", "HEAD~1"][..],
@@ -206,6 +218,31 @@ fn text_that_is_not_a_diff_exits_2() {
     let request = &json["request_outcomes"]["diff-filter"];
     assert_eq!(request["status"], "not-applied", "{json}");
     assert_eq!(request["reason"], "unreadable", "{json}");
+}
+
+/// A file name can hold a character that reorders the text after it. The
+/// terminal must show the escape and not the reordered name.
+#[test]
+fn a_diff_warning_escapes_a_control_character_in_the_file_name() {
+    let project = changed_project();
+    let root = project.path();
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (text, expected) in [
+        ("garbage", "as a complete unified diff"),
+        ("", "parsed 0 added lines"),
+    ] {
+        let patch = dir.path().join("pr\u{202e}ffid.txt");
+        fs::write(&patch, text).unwrap();
+        let output = crate::common::run_fallow_in_root(
+            "dead-code",
+            root,
+            &["--diff-file", patch.to_str().expect("utf8 path")],
+        );
+        let stderr = &output.stderr;
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(stderr.contains(r"pr\u{202E}ffid.txt"), "{stderr}");
+        assert!(!stderr.contains('\u{202e}'), "{stderr:?}");
+    }
 }
 
 #[test]

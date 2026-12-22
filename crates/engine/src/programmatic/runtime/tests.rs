@@ -1457,7 +1457,7 @@ fn serialized_dead_code_diff_file_filters_source_findings() {
     let root = project.path();
     std::fs::write(
         root.join("a.diff"),
-        "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+export const deadA = 1;\n",
+        "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1 @@\n+export const deadA = 1;\n",
     )
     .expect("diff");
 
@@ -1543,7 +1543,7 @@ fn a_readable_ambient_diff_applies_and_states_its_scope() {
     let root = project.path();
     std::fs::write(
         root.join("a.diff"),
-        "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+export const deadA = 1;\n",
+        "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1 @@\n+export const deadA = 1;\n",
     )
     .expect("diff");
 

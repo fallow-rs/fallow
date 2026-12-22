@@ -208,7 +208,7 @@ fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Optio
     let label = format!("$FALLOW_DIFF_FILE {}", abs.display());
     let placed = crate::diff_source::read_diff_file(&abs, &label).and_then(|text| {
         crate::diff_source::place_diff(
-            DiffIndex::from_unified_diff(&text),
+            crate::diff_source::parse_diff(&text, &label)?,
             root,
             &crate::diff_source::diff_base_candidates(root),
             &label,
@@ -291,7 +291,20 @@ fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffI
         .with_code("FALLOW_INVALID_DIFF_FILE")
         .with_context("analysis.diffFile")
     })?;
-    Ok(DiffIndex::from_unified_diff(&text))
+    let index = DiffIndex::from_unified_diff(&text);
+    if index.is_unreadable() {
+        return Err(ProgrammaticError::new(
+            format!(
+                "diff file is not a complete unified diff: {}",
+                abs.display()
+            ),
+            2,
+        )
+        .with_code("FALLOW_INVALID_DIFF_FILE")
+        .with_help("regenerate the file with plain `git diff`")
+        .with_context("analysis.diffFile"));
+    }
+    Ok(index)
 }
 
 #[cfg(test)]

@@ -163,39 +163,7 @@ pub(crate) fn resolve_diff_source(
     Ok(None)
 }
 
-/// Why a supplied diff could not be applied: the reason token for
-/// `request_outcomes["diff-filter"].reason`, and the sentence for stderr and
-/// for the `message` of that entry.
-#[derive(Debug)]
-pub(crate) struct DiffStandDown {
-    reason: &'static str,
-    message: String,
-}
-
-impl DiffStandDown {
-    /// The text is not a unified diff, or a header in it does not parse.
-    /// Changed lines are then missing from the index, so a filter would drop
-    /// findings that the change added.
-    fn not_a_diff(label: &str) -> Self {
-        Self {
-            reason: "unreadable",
-            message: format!(
-                "could not read {label} as a unified diff: it has no file header, or a file \
-                 header or hunk header does not parse (line-level filtering disabled, reporting \
-                 all findings). Regenerate the diff with plain `git diff`. `--no-prefix` and \
-                 `diff.mnemonicPrefix` are supported; a custom prefix, a combined merge diff and \
-                 colored output are not."
-            ),
-        }
-    }
-}
-
-impl From<fallow_engine::diff_source::DiffStandDown> for DiffStandDown {
-    fn from(stand_down: fallow_engine::diff_source::DiffStandDown) -> Self {
-        let (reason, message) = stand_down.into_parts();
-        Self { reason, message }
-    }
-}
+pub(crate) use fallow_engine::diff_source::DiffStandDown;
 
 /// Read + parse the resolved diff source into a `DiffIndex` for
 /// finding-level filtering. Failure modes (file missing, oversize,
@@ -233,12 +201,6 @@ fn load_diff_index_from_file(
     loaded_from_text(text, label, quiet)
 }
 
-/// Whether the file at `path` has text that is not a unified diff.
-pub(crate) fn is_unreadable_diff_file(path: &Path) -> bool {
-    fallow_engine::diff_source::read_diff_file(path, "")
-        .is_ok_and(|text| DiffIndex::from_unified_diff(&text).is_unreadable())
-}
-
 fn load_diff_index_from_reader(
     reader: impl std::io::Read,
     label: &str,
@@ -250,10 +212,7 @@ fn load_diff_index_from_reader(
 }
 
 fn loaded_from_text(text: String, label: &str, quiet: bool) -> Result<LoadedDiff, DiffStandDown> {
-    let index = DiffIndex::from_unified_diff(&text);
-    if index.is_unreadable() {
-        return Err(DiffStandDown::not_a_diff(label));
-    }
+    let index = fallow_engine::diff_source::parse_diff(&text, label)?;
     // Not a stand-down: the filter is applied with no added line, so most
     // findings on a source line filter out. Manifest, catalog and override
     // findings bypass the filter. Advisory component findings bypass it too,
@@ -262,10 +221,11 @@ fn loaded_from_text(text: String, label: &str, quiet: bool) -> Result<LoadedDiff
     // for example through a rename. This warning is only advice.
     if !quiet && index.added_line_count() == 0 {
         eprintln!(
-            "fallow: warning [diff-file]: {label} parsed 0 added lines, so most findings \
+            "fallow: warning [diff-file]: {} parsed 0 added lines, so most findings \
              on a source line filter out. Dependency findings, advisory component findings, \
              and findings on a whole touched file (an unused file, a cycle) still pass. \
-             Empty, pure-rename, binary-only, and deletion-only diffs add no lines."
+             Empty, pure-rename, binary-only, and deletion-only diffs add no lines.",
+            fallow_output::display_text(label)
         );
     }
     Ok(LoadedDiff {
@@ -354,7 +314,7 @@ pub(crate) fn init_shared_diff(
             }
             Err(stand_down) => {
                 if !quiet {
-                    eprintln!("fallow: warning [diff-file]: {}", stand_down.message);
+                    eprintln!("fallow: warning [diff-file]: {}", stand_down.message());
                 }
                 if !matches!(src, DiffSource::EnvVar(_)) {
                     crate::requests::incomplete_comparison();
@@ -362,8 +322,8 @@ pub(crate) fn init_shared_diff(
                 request = Some(fallow_output::RequestOutcome::not_applied(
                     fallow_output::RequestName::DiffFilter,
                     label,
-                    stand_down.reason,
-                    stand_down.message,
+                    stand_down.reason(),
+                    stand_down.message().to_owned(),
                 ));
                 None
             }
@@ -559,7 +519,7 @@ where
 /// one caller [`filter_findings_from_env`] documents: a process where
 /// `init_shared_diff` never ran.
 ///
-/// Its three stand-downs print and record nothing, deliberately. This arm is
+/// Its stand-downs print and record nothing, deliberately. This arm is
 /// reachable only when [`DIFF_REQUEST_OUTCOME`] has no writer, so there is no
 /// envelope being assembled in this process for an outcome to reach: an
 /// embedder builds its own report, and `request_outcomes()` is a CLI-layer
@@ -574,42 +534,16 @@ fn filter_findings_from_path(
     radius: u64,
     granularity: Granularity,
 ) -> Vec<CiFinding> {
-    match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > MAX_DIFF_BYTES => {
-            eprintln!(
-                "fallow: FALLOW_DIFF_FILE '{}' is {} bytes (cap {MAX_DIFF_BYTES}); \
-                 skipping diff filter, reporting all findings",
-                path.display(),
-                meta.len()
-            );
-            return findings;
-        }
-        Ok(_) => {}
-        Err(err) => {
-            eprintln!(
-                "fallow: FALLOW_DIFF_FILE '{}' could not be stat'd ({err}); \
-                 skipping diff filter, reporting all findings",
-                path.display()
-            );
-            return findings;
+    let label = format!("$FALLOW_DIFF_FILE {}", path.display());
+    let parsed = fallow_engine::diff_source::read_diff_file(path, &label)
+        .and_then(|text| fallow_engine::diff_source::parse_diff(&text, &label));
+    match parsed {
+        Ok(index) => filter_findings_with_index(findings, &index, mode, radius, granularity),
+        Err(stand_down) => {
+            eprintln!("fallow: {}", stand_down.message());
+            findings
         }
     }
-
-    let Ok(diff) = std::fs::read_to_string(path) else {
-        eprintln!(
-            "fallow: FALLOW_DIFF_FILE '{}' could not be read; \
-             skipping diff filter, reporting all findings",
-            path.display()
-        );
-        return findings;
-    };
-    let index = DiffIndex::from_unified_diff(&diff);
-    if index.is_unreadable() {
-        let label = format!("FALLOW_DIFF_FILE '{}'", path.display());
-        eprintln!("fallow: {}", DiffStandDown::not_a_diff(&label).message);
-        return findings;
-    }
-    filter_findings_with_index(findings, &index, mode, radius, granularity)
 }
 
 fn filter_findings_with_index(
@@ -685,9 +619,11 @@ mod tests {
 
     #[test]
     fn bounded_diff_reader_accepts_exact_limit() {
+        let text = "--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n";
+        let limit = text.len() as u64;
         let loaded =
-            load_diff_index_from_reader(Cursor::new(b"+++ b/a\n"), "test diff", 8, true).unwrap();
-        assert_eq!(loaded.raw, "+++ b/a\n");
+            load_diff_index_from_reader(Cursor::new(text), "test diff", limit, true).unwrap();
+        assert_eq!(loaded.raw, text);
     }
 
     #[test]
@@ -695,11 +631,11 @@ mod tests {
         let stand_down =
             load_diff_index_from_reader(Cursor::new(b"123456789"), "test diff", 8, true)
                 .expect_err("a diff over the cap stands the filter down");
-        assert_eq!(stand_down.reason, "oversize");
+        assert_eq!(stand_down.reason(), "oversize");
         assert!(
-            stand_down.message.contains("reporting all findings"),
+            stand_down.message().contains("reporting all findings"),
             "the recorded sentence must say the report widened: {}",
-            stand_down.message
+            stand_down.message()
         );
     }
 
@@ -708,7 +644,7 @@ mod tests {
         let stand_down =
             load_diff_index_from_reader(Cursor::new([0xff, 0xfe]), "test diff", 8, true)
                 .expect_err("a non-UTF-8 diff stands the filter down");
-        assert_eq!(stand_down.reason, "not-utf8");
+        assert_eq!(stand_down.reason(), "not-utf8");
     }
 
     /// A reader failure and a cap breach are different remedies, so they must
@@ -719,7 +655,7 @@ mod tests {
         let missing = dir.path().join("absent.diff");
         let stand_down = load_diff_index_from_file(&missing, "--diff-file absent.diff", true)
             .expect_err("a missing diff stands the filter down");
-        assert_eq!(stand_down.reason, "unreadable");
+        assert_eq!(stand_down.reason(), "unreadable");
     }
 
     #[test]
@@ -748,11 +684,11 @@ mod tests {
         let stand_down =
             load_diff_index_from_reader(Cursor::new(b"not a diff"), "test diff", 32, true)
                 .expect_err("text without a file header stands the filter down");
-        assert_eq!(stand_down.reason, "unreadable");
+        assert_eq!(stand_down.reason(), "unreadable");
         assert!(
-            stand_down.message.contains("reporting all findings"),
+            stand_down.message().contains("reporting all findings"),
             "{}",
-            stand_down.message
+            stand_down.message()
         );
     }
 

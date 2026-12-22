@@ -336,7 +336,7 @@ fn run_fact_documents_conform_to_output_schema() {
         "diff --git a/src/lib.ts b/src/lib.ts\n\
          --- a/src/lib.ts\n\
          +++ b/src/lib.ts\n\
-         @@ -1,1 +1,1 @@\n\
+         @@ -0,0 +1,1 @@\n\
          +export const used = () => 42;\n",
     )
     .unwrap();

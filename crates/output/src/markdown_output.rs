@@ -25,17 +25,23 @@ fn escape_markdown_prose(s: &str) -> String {
 }
 
 /// Escape every character that inline markdown treats as syntax, so free
-/// text from a source comment renders as plain text.
+/// text from a source comment renders as plain text. A code host also makes
+/// no mention and no issue link of it.
 fn escape_markdown_inline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in crate::display_text(s).chars() {
+    let text = crate::display_text(s);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         if matches!(
             c,
-            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '#'
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '#' | '&'
         ) {
             out.push('\\');
         }
         out.push(c);
+        if crate::markdown_prose::starts_reference(c, chars.peek().copied()) {
+            out.push_str(crate::markdown_prose::REFERENCE_BREAK);
+        }
     }
     out
 }
