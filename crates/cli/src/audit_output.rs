@@ -1285,7 +1285,7 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
             diff_risk: result.diff_risk.clone(),
             cleared_complexity: super::cleared_complexity::report(result),
             workspace_changes: Some(result.workspace_changes.clone()),
-            workspace_diagnostics: crate::report::notices::audit_run_notices(result),
+            workspace_diagnostics: crate::report::notices::audit_root_diagnostics(result),
             next_steps: audit_next_steps(result),
         },
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),

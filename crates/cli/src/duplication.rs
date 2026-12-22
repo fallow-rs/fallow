@@ -333,6 +333,7 @@ fn execute_duplication_inner(
         opts.changed_files.or(changed_files_from_since.as_ref());
     let change_scope_request = change_scope_request(opts, effective_changed_files);
 
+    let reuses_files = pre_discovered.is_some();
     let mut workspace_diagnostics = Vec::new();
     let (analysis, change_scope) = match pre_discovered {
         Some(pre) => {
@@ -418,25 +419,10 @@ fn execute_duplication_inner(
         elapsed: start.elapsed(),
         threshold: duplication_config.threshold,
         min_occurrences: duplication_config.min_occurrences,
-        flags: duplication_result_flags(opts, duplication_config.ignore_imports),
+        flags: analysis::result_flags(opts, duplication_config.ignore_imports, reuses_files),
         workspace_diagnostics,
         baseline_staleness,
         unfiltered_report,
-    })
-}
-
-fn duplication_result_flags(
-    opts: &DuplicationOptions<'_>,
-    ignore_imports: bool,
-) -> DuplicationResultFlags {
-    fallow_types::flag_set!(DuplicationResultFlags {
-        IGNORE_IMPORTS: ignore_imports,
-        EXPLAIN_SKIPPED: opts.flags.contains(DuplicationFlags::EXPLAIN_SKIPPED),
-        INCLUDE_FRAGMENTS: opts.flags.contains(DuplicationFlags::INCLUDE_FRAGMENTS),
-        FAIL_ON_STALE_BASELINE: opts
-            .flags
-            .contains(DuplicationFlags::FAIL_ON_STALE_BASELINE),
-        FAIL_ON_FINDINGS: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
     })
 }
 
