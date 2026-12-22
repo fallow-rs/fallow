@@ -123,6 +123,7 @@ similar = { version = "3", default-features = false, features = ["text"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # Decode captured coverage uploads in integration fixtures.
 flate2.workspace = true
+semver = { workspace = true }
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
 oxc_ast_visit = { workspace = true }

@@ -89,7 +89,7 @@ export const fetchDistTags = async (
   name,
   { fetcher = fetch, wait = sleep, registry = process.env.NPM_REGISTRY_URL ?? REGISTRY } = {},
 ) => {
-  const url = `${registry}/-/package/${name.replace("/", "%2f")}/dist-tags`;
+  const url = `${registry}/-/package/${name.replaceAll("/", "%2f")}/dist-tags`;
   for (let attempt = 1; ; attempt += 1) {
     let problem;
     try {

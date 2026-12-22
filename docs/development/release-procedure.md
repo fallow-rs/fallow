@@ -734,6 +734,14 @@ Do steps 1 to 9 with `VERSION=X.Y.Z-rc.N` and the branch
    export OLD=4.0.0 NEW=4.0.0-rc.1
    perl -pi -e 's/"\Q$ENV{OLD}\E"/"$ENV{NEW}"/ if /^version = / || /^fallow-[a-z0-9-]+ = \{ version = /' \
      Cargo.toml crates/*/Cargo.toml
+   # No Cargo requirement accepts both a published engine and a release
+   # candidate, so this entry has one form for each channel.
+   case "$NEW" in
+     *-rc.*) export ENGINE_REQ="$NEW" ;;
+     *) export ENGINE_REQ=">=3.58.0" ;;
+   esac
+   perl -pi -e 's/^(fallow-engine = \{ version = ")[^"]+/$1$ENV{ENGINE_REQ}/' \
+     crates/core/Cargo.toml
    bash scripts/sync-npm-versions.sh --skip-napi "$OLD" "$NEW"
    cargo update --workspace --offline
    npm run generate:contracts
@@ -795,9 +803,19 @@ error names. Then find the cause before the next run.
    a release candidate of this version remains.
 3. Set the compare link to `vPREVIOUS...vX.Y.Z`, where `vPREVIOUS` is the
    previous stable release.
-4. Do the full stable procedure. The PGO profiles of the release candidate do
-   not match, because the version is part of the build. The pull request trains
-   new ones.
+4. Do the full stable procedure. No result of the release candidate run counts
+   for the final release, because the release commit is another commit:
+
+   | Evidence | For the final release |
+   |---|---|
+   | PGO profiles | Run again. The version is part of each symbol name, and the release accepts only a profile of the same Git tree. The pull request of `chore/release-vX.Y.Z` starts the training. |
+   | Pre-flight release validation (step 5) | Run again on `main`, before the version change. The dependency audit in it reads the advisories of that day. |
+   | `validate` in `release.yml` | Runs again without an extra step. No input skips it. |
+   | CI on the release commit | Runs again. `release-context` waits for it. |
+   | `release-approval` and the npm 2FA approval | Give both again. |
+
+   To save time, dispatch the pre-flight validation as soon as the last change
+   for the final release is on `main`. Prepare the release notes while it runs.
 5. After the final release is public, remove `next` from each package, so that
    `fallow@next` does not install the old release candidate. No workflow job
    does this. Run this block with an npm login and 2FA:
