@@ -256,6 +256,19 @@ pub enum EntryPointSource {
     DynamicallyLoaded,
 }
 
+/// How the test patterns of the end-to-end runners select a file. Playwright
+/// also selects each `.spec.` and `.test.` file, so a match does not prove
+/// that the file is an end-to-end spec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndToEndMatch {
+    /// No pattern of an end-to-end runner selects the file.
+    None,
+    /// A pattern of another test runner also selects the file.
+    Shared,
+    /// Only patterns of end-to-end runners select the file.
+    Exclusive,
+}
+
 #[cfg(test)]
 mod stable_file_key_tests {
     use super::*;
