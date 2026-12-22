@@ -88,8 +88,8 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     let mut candidates = BTreeMap::new();
     let mut stable_ids = BTreeMap::new();
     let mut group_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for finding in &findings {
-        let finding = SecurityFinding::deserialize(finding).map_err(|err| {
+    for raw in findings {
+        let finding = SecurityFinding::deserialize(&raw).map_err(|err| {
             format!(
                 "Candidate file {} contains a malformed security finding: {err}",
                 path.display()

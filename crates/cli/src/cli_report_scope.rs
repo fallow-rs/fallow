@@ -78,7 +78,7 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
         Some("dead-code" | "architecture") => filter_results(&mut value, &files)?,
         Some("security") => {
             let mut results = AnalysisResults {
-                security_findings: Deserialize::deserialize(&value["security_findings"])
+                security_findings: Deserialize::deserialize(&value["security_findings"].take())
                     .map_err(|e| format!("invalid security report: {e}"))?,
                 ..AnalysisResults::default()
             };
