@@ -165,12 +165,23 @@ the verdict.
 
 A plugin with more detail also has its own section in this file.
 
-- **ESLint**: Legacy plugin/extends/parser short-name resolution (top-level AND inside `overrides[*]`), the same names in the `extends`, `plugins` and `config` calls of a `FlatCompat` instance, flat config plugin keys, JSON config, shared config following (reads imported config packages' entry points one level deep to discover peer deps), relative-path `extends` chain following (`./config/base.js`, `../shared/eslintrc.json`) with cycle protection and depth cap, settings["import/resolver"] (string/array/object formats)
-- **Vite**: rollupOptions.input (top-level `build` and each `environments.<name>.build`), lib.entry, optimizeDeps include/exclude, ssr.external/noExternal, package replacements of regex `resolve.alias` entries, package-to-package `resolve.alias` entries (the replacement package is credited and the original name is a provided dependency)
-- **Jest**: preset, setupFiles, globalSetup/Teardown, moduleNameMapper (`<rootDir>` file targets and package targets), testMatch, and the module options in `jest_modules.rs` (transform, reporters, testEnvironment, watchPlugins, resolver, snapshotSerializers, snapshotResolver, dependencyExtractor, testRunner, runner, testSequencer, testResultsProcessor), where a `<rootDir>` or relative value is a used file and another value is a package; JSON config
-- **Storybook**: addons, framework (string/object), stories, core.builder, typescript.reactDocgen; a call such as `getAbsolutePath("<package>")` or `dirname(require.resolve(join("<package>", "package.json")))` in addons, framework and core.builder names the package
+- **ESLint**: legacy short names of `extends`, `plugins` and `parser` resolve at the top level and inside `overrides[*]`.
+  - The `extends`, `plugins` and `config` calls of a `FlatCompat` instance use the same name rules.
+  - Flat config plugin keys, JSON configs and `settings["import/resolver"]` (string, array and object forms) are read.
+  - An imported shared config is followed one level deep, to find its peer dependencies.
+  - Relative `extends` chains, such as `./config/base.js`, are followed with cycle protection and a depth limit.
+- **Vite**: the plugin reads these keys:
+  - `rollupOptions.input` of the top-level `build` and of each `environments.<name>.build`, and `lib.entry`.
+  - The include and exclude lists of `optimizeDeps`, and `ssr.external` and `ssr.noExternal`.
+  - `resolve.alias`. Regex entries credit their replacement packages. See "Package and exact aliases".
+- **Jest**: the plugin reads `preset`, `setupFiles`, `globalSetup`, `globalTeardown` and `testMatch`, also from a JSON config.
+  - `moduleNameMapper` gives `<rootDir>` file targets and package targets.
+  - `jest_modules.rs` lists the options that name a module, such as `transform`, `reporters` and `resolver`. A `<rootDir>` or relative value is a used file. Another value is a package.
+- **Storybook**: `addons`, `framework` (string or object), `stories`, `core.builder` and `typescript.reactDocgen`.
+  - A resolver call in `addons`, `framework` and `core.builder` names the package. Examples are `getAbsolutePath("<package>")` and `require.resolve("<package>")`.
 - **Tailwind**: content globs, plugins (require/strings), presets
-- **Webpack**: entry (string/array/object/descriptor with context), resolve.alias mappings (package-to-package entries as in Vite), plugins require(), externals, module.rules loader extraction
+- **Webpack**: `entry` (string, array, object, and descriptor with a context), `plugins` `require()` calls, `externals`, and the loaders in `module.rules`.
+  - `resolve.alias` gives path aliases. See "Package and exact aliases".
 - **TypeScript**: extends (string/array TS 5.0+), compilerOptions.types → @types/*, jsxImportSource, plugins, references, JSONC
 - **Babel**: presets/plugins with short-name resolution, extends, JSON/.babelrc
 - **Rollup**: input entries, external deps
@@ -179,12 +190,20 @@ A plugin with more detail also has its own section in this file.
 - **PostCSS**: plugins (object keys, require() calls, string arrays)
 - **Prettier**: plugins array and `overrides[].options.plugins` (JSON, YAML, TOML and JS configs)
 - **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
-- **Next.js**: pageExtensions, transpilePackages, swcPlugins; the local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers`
-- **Astro**: Starlight `components` and `customCss`, `vite.resolve.alias`, and the `layout` in the frontmatter of the Markdown and MDX pages
-- **Nuxt**: modules, css, plugins, extends, postcss plugins; path aliases (`~`, `~~`, `#shared`); `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` files; `imports.dirs`, where a relative directory resolves against the source directory; with `@nuxtjs/i18n` in `modules`, `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`, also after `restructureDir`, `langDir`, `vueI18n` or `experimental.localeDetector` moves them
+- **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
+  - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
+- **Astro**: Starlight `components` and `customCss`, and `vite.resolve.alias`.
+  - The `layout` in the frontmatter of a Markdown or MDX page is a used file. The package hook reads the pages, because Astro needs no config file.
+- **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
+  - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
+  - A relative directory in `imports.dirs` resolves against the source directory.
+  - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
+  - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
-- **Vitest**: test.include, setupFiles, globalSetup, environment, reporters, coverage.provider, typecheck.checker, browser.provider; local files and packages of `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`; projects[*] nested extraction
+- **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
+  - These options name local files or packages: `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`.
+  - The same options are read in each `projects[*]` element.
 - **Stryker**: documented default `stryker.conf.{json,js,mjs,cjs}` / `stryker.config.{json,js,mjs,cjs}` configs plus fallow-compatible `jsonc` and `ts` variants stay alive at the root or inside workspaces; static imports/requires are credited; `plugins` / `appendPlugins` credit explicit package names; `checkers: ["typescript"]` credits `@stryker-mutator/typescript-checker`; known `testRunner` short names credit their runner packages
 - **Nx**: project.json targets.*.executor → deps; targets.*.options.{main, browser, styles, scripts, tsConfig} → entry points; targets.*.options.stylePreprocessorOptions.includePaths → SCSS include paths (with `{projectRoot}`/`{workspaceRoot}` token expansion)
 - **Prisma**: `generator { provider = "..." }` extraction from default `schema.prisma` / `prisma/schema.prisma` files and the multi-file `prisma/schema/*.prisma` layout; credits custom-generator npm packages; skips `datasource` providers, shell-command form (`node ./gen.js`), relative-path form, and commented-out providers. Custom schema paths configured via `prisma.config.ts`'s `schema` field are out of scope (filesystem fallback is non-recursive); users with non-canonical layouts fall back to `ignoreDependencies`.
@@ -1086,10 +1105,24 @@ return exit code 2.
 For built-in changes, add a focused plugin test and an end-to-end fixture that
 proves entry points and usage crediting.
 
+## Package and exact aliases
+
+`crates/core/src/plugins/alias_replacement.rs` decides how an alias of Vite, Vitest or
+webpack is applied.
+
+- An alias from one package to another, such as `react: "preact/compat"`, credits
+  the replacement package. The original name is a provided dependency.
+- An exact key matches one import only. Examples are `react$` in webpack and
+  `/^react$/` in Vite.
+- The resolver matches each path alias as a prefix. An exact key of a declared or
+  installed package therefore gives no path alias. Its replacement file is an
+  entry point, and an import of a subpath still loads the package.
+- An exact key that names no package of the project stays a path alias.
+
 ## Command wrappers in scripts
 
-`crates/core/src/scripts/command_wrappers.rs` holds two tables of commands that run another
-command. The child command gives the credits and the entry files. The options
+`crates/core/src/scripts/command_wrappers.rs` holds two tables of commands that
+run another command. The child command gives the credits and the entry files. The options
 of the wrapper give neither.
 
 - `COMMAND_WRAPPERS`: the child is the argument list after `--`, as in
@@ -1097,6 +1130,9 @@ of the wrapper give neither.
   `c8 --reporter=text <command>`.
 - `INLINE_WRAPPERS`: the child is one quoted argument, as in
   `nodemon --exec "<command>"`. The parser reads it as a script body.
+
+`lerna exec` runs its command in the packages that `--scope` and `--ignore`
+select. `--include-dependents` and `--include-dependencies` select every package.
 
 A new wrapper needs a row in one table. It also needs a row in
 `BINARY_TO_PACKAGE` when the binary and its package have different names.

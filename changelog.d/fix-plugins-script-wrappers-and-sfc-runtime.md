@@ -34,6 +34,9 @@
 - **Fallow credits the target of a package alias in Vite and webpack.** For
   `react: "preact/compat"`, it credits `preact` and does not report `react` as
   unlisted or unresolved.
+- **An exact alias of a package no longer captures its subpaths.** With
+  `/^@scope\/ui$/` in Vite or `react$` in webpack, an import of a subpath such as
+  `@scope/ui/styles.css` still loads the package.
 - **Fallow credits Prettier plugins in `overrides` and the nyc `extends`
   packages.** It reads the nyc config from `package.json`, `.nycrc*` and
   `nyc.config.*`.

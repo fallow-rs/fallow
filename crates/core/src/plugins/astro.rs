@@ -134,6 +134,8 @@ impl Plugin for AstroPlugin {
         result.set_production_output_bundling(super::production_output::astro_package_bundling(
             pkg, root,
         ));
+        // Astro needs no config file, so the config hook can not read the pages.
+        frontmatter_layout::credit_page_layouts(&mut result, root);
         result
     }
 
@@ -155,7 +157,6 @@ impl Plugin for AstroPlugin {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
         super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
-        frontmatter_layout::credit_page_layouts(&mut result, root);
         result.set_config_production_output_bundling(
             config_path,
             root,
@@ -283,6 +284,21 @@ mod tests {
     fn resolve(source: &str) -> PluginResult {
         let root = Path::new("/project");
         AstroPlugin.resolve_fixture(&root.join("astro.config.mjs"), source, root)
+    }
+
+    #[test]
+    fn page_layouts_need_no_astro_config() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pages = dir.path().join("src/pages");
+        std::fs::create_dir_all(&pages).expect("create pages");
+        std::fs::write(
+            pages.join("about.md"),
+            "---\nlayout: ../ui/Page.astro\n---\n# About\n",
+        )
+        .expect("write page");
+        let result =
+            AstroPlugin.resolve_package_json(&fallow_config::PackageJson::default(), dir.path());
+        assert_eq!(result.setup_files, [dir.path().join("src/ui/Page.astro")]);
     }
 
     #[test]

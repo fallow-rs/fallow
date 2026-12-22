@@ -3,7 +3,8 @@
 //! Vite and Rollup accept a string or a regular expression as `find`. The
 //! resolver keeps aliases as `(prefix, replacement)` pairs, so only three regex
 //! shapes map to it:
-//! - An anchored literal, such as `/^node:module$/`. The key is the literal.
+//! - An anchored literal, such as `/^node:module$/`. The key is the literal with
+//!   a trailing `$`, the exact marker of webpack.
 //! - An anchored prefix with one trailing capture, such as `/^@\/(.*)$/`, when
 //!   the replacement ends with `/$1`. The key is the prefix and the replacement
 //!   loses the `/$1` suffix.
@@ -12,9 +13,9 @@
 //!
 //! Every other regex gives no alias.
 //!
-//! Limit: the resolver matches every key as a prefix. Thus an exact key such as
-//! `lodash` from `/^lodash$/` also matches `lodash/fp`, which Vite does not
-//! alias. A capture key also matches `<prefix>` without a rest.
+//! The resolver matches every key as a prefix, so `alias_replacement` decides how
+//! an exact key is applied. A capture key also matches `<prefix>` without a
+//! rest, which Vite does not alias.
 
 use oxc_ast::ast::{
     ArrayExpressionElement, BinaryOperator, Expression, ObjectExpression, Program, RegExpFlags,
@@ -240,7 +241,7 @@ fn regex_alias_pair(regex: &RegExpLiteral<'_>, replacement: &str) -> Option<(Str
 /// `/src/libb`, which the prefix model can not express.
 fn alias_pair_for_key(key: RegexAliasKey, replacement: &str) -> Option<(String, String)> {
     let (key, replacement) = match key {
-        RegexAliasKey::Exact(key) => (key, replacement),
+        RegexAliasKey::Exact(key) => (format!("{key}$"), replacement),
         RegexAliasKey::Prefix(key) => (key, replacement.strip_suffix(CAPTURE_SUFFIX)?),
         RegexAliasKey::SlashPrefix(key) => {
             replacement.strip_suffix('/')?;

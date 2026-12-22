@@ -425,21 +425,7 @@ pub(super) fn add_resolve_aliases(
         else {
             continue;
         };
-        if super::alias_replacement::credit_unrouted_replacement(
-            result,
-            &find,
-            &normalized,
-            config_path,
-            root,
-        ) {
-            let pattern = globset::escape(&normalized);
-            if normalized.starts_with("../") {
-                result.push_parent_relative_entry_pattern(pattern);
-            } else {
-                result.push_entry_pattern(pattern);
-            }
-        }
-        result.path_aliases.push((find, normalized));
+        super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
     }
 }
 
@@ -915,6 +901,50 @@ mod tests {
                 ("regex".to_string(), "dir".to_string()),
             ]
         );
+    }
+
+    /// Vite applies `/^@scope\/ui$/` to `@scope/ui` and loads
+    /// `@scope/ui/styles.css` from the package.
+    #[test]
+    fn exact_regex_alias_of_a_declared_package_captures_no_subpath() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "dependencies": { "@scope/ui": "1.0.0", "react": "1.0.0" } }"#,
+        )
+        .expect("write manifest");
+        std::fs::create_dir_all(root.join("src/ui")).expect("create dir");
+        std::fs::write(root.join("src/ui/index.ts"), "export {};").expect("write file");
+        let result = VitePlugin.resolve_fixture(
+            &root.join("vite.config.ts"),
+            r"export default { resolve: { alias: [
+                { find: /^@scope\/ui$/, replacement: path.resolve(__dirname, 'src/ui') },
+                { find: /^react$/, replacement: 'preact/compat' },
+                { find: /^virtual$/, replacement: path.resolve(__dirname, 'src/virtual.ts') },
+            ] } };",
+            root,
+        );
+        assert_eq!(
+            result.path_aliases,
+            [("virtual".to_string(), "src/virtual.ts".to_string())]
+        );
+        assert_eq!(result.entry_patterns, vec!["src/ui/index.ts"]);
+        assert_eq!(
+            result.entry_export_credits,
+            [crate::plugins::UsedExportRule::new(
+                "src/ui/index.ts",
+                ["*"]
+            )]
+        );
+        let provides = |specifier: &str| {
+            result
+                .provided_dependencies
+                .iter()
+                .any(|rule| rule.covers_specifier(specifier))
+        };
+        assert!(provides("@scope/ui") && provides("react"));
+        assert!(!provides("@scope/ui/styles.css") && !provides("react/jsx-runtime"));
     }
 
     #[test]

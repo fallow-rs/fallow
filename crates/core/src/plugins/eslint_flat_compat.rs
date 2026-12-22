@@ -6,10 +6,11 @@
 //! `.eslintrc` file.
 
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Expression, ImportSpecifier,
-    ObjectExpression, VariableDeclarator,
+    Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, CallExpression,
+    Expression, IdentifierReference, ImportSpecifier, ObjectExpression, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
+use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
 use rustc_hash::FxHashSet;
 
 use super::super::config_parser;
@@ -32,7 +33,14 @@ pub(super) fn flat_compat_names(ast: &config_parser::ParsedConfigAst<'_, '_>) ->
         return FlatCompatNames::default();
     }
     ast.read(|program| {
-        let mut bindings = Bindings::default();
+        let mut bindings = Bindings {
+            scoping: SemanticBuilder::new()
+                .build(program)
+                .semantic
+                .into_scoping(),
+            class_aliases: FxHashSet::default(),
+            instances: FxHashSet::default(),
+        };
         bindings.visit_program(program);
         let mut calls = CompatCalls {
             bindings,
@@ -44,17 +52,25 @@ pub(super) fn flat_compat_names(ast: &config_parser::ParsedConfigAst<'_, '_>) ->
     .unwrap_or_default()
 }
 
-/// The local names of the `FlatCompat` class and of its instances.
-#[derive(Default)]
+/// The bindings of the `FlatCompat` class and of its instances. A binding of
+/// the same name in an inner scope is a different symbol.
 struct Bindings {
-    class_aliases: FxHashSet<String>,
-    instances: FxHashSet<String>,
+    scoping: Scoping,
+    class_aliases: FxHashSet<SymbolId>,
+    instances: FxHashSet<SymbolId>,
 }
 
 impl Bindings {
+    fn refers_to(&self, id: &IdentifierReference<'_>, symbols: &FxHashSet<SymbolId>) -> bool {
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| symbols.contains(&symbol))
+    }
+
     fn is_instance(&self, expr: &Expression<'_>) -> bool {
         match expr.get_inner_expression() {
-            Expression::Identifier(id) => self.instances.contains(id.name.as_str()),
+            Expression::Identifier(id) => self.refers_to(id, &self.instances),
             inner => self.is_construction(inner),
         }
     }
@@ -66,7 +82,7 @@ impl Bindings {
         };
         match &new.callee {
             Expression::Identifier(id) => {
-                id.name == FLAT_COMPAT || self.class_aliases.contains(id.name.as_str())
+                id.name == FLAT_COMPAT || self.refers_to(id, &self.class_aliases)
             }
             Expression::StaticMemberExpression(member) => member.property.name == FLAT_COMPAT,
             _ => false,
@@ -77,7 +93,7 @@ impl Bindings {
 impl<'a> Visit<'a> for Bindings {
     fn visit_import_specifier(&mut self, specifier: &ImportSpecifier<'a>) {
         if specifier.imported.name() == FLAT_COMPAT {
-            self.class_aliases.insert(specifier.local.name.to_string());
+            add_symbol(&mut self.class_aliases, &specifier.local);
         }
     }
 
@@ -86,10 +102,14 @@ impl<'a> Visit<'a> for Bindings {
             && let Some(init) = &declarator.init
             && self.is_construction(init)
         {
-            self.instances.insert(id.name.to_string());
+            add_symbol(&mut self.instances, id);
         }
         walk::walk_variable_declarator(self, declarator);
     }
+}
+
+fn add_symbol(symbols: &mut FxHashSet<SymbolId>, id: &BindingIdentifier<'_>) {
+    symbols.extend(id.symbol_id.get());
 }
 
 struct CompatCalls {
@@ -252,6 +272,17 @@ mod tests {
             let deps = dependencies(source);
             assert!(deps.contains(&"eslint-config-next".to_string()), "{source}");
         }
+    }
+
+    #[test]
+    fn shadowed_instance_name_is_not_a_flat_compat_instance() {
+        let deps = dependencies(
+            r#"import { FlatCompat } from "@eslint/eslintrc";
+               const compat = new FlatCompat();
+               const other = (compat) => compat.extends("other");
+               export default [...compat.extends("next"), ...other(tseslint)];"#,
+        );
+        assert_eq!(deps, ["@eslint/eslintrc", "eslint-config-next"]);
     }
 
     #[test]

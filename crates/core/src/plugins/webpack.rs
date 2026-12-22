@@ -341,11 +341,8 @@ fn config_directory_package(config_path: &Path, root: &Path) -> Option<PathBuf> 
 
 /// Register the `resolve.alias` entries of each config as path aliases.
 ///
-/// Webpack applies an alias before it resolves an import, but fallow applies it
-/// only as a fallback. A replacement file that the fallback never reaches is
-/// made an entry point, because nothing else in the graph imports it. A
-/// trailing `$` marks an exact-match key, such as `react$`, and names the same
-/// package.
+/// A trailing `$` marks an exact-match key, such as `react$`. The key does not
+/// match a subpath, such as `react/jsx-runtime`.
 fn push_path_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -371,22 +368,7 @@ fn push_path_aliases(
                     config_parser::parent_relative_config_path(&replacement_str, config_path, root)
                 })
         {
-            let key = find.strip_suffix('$').unwrap_or(&find);
-            if super::alias_replacement::credit_unrouted_replacement(
-                result,
-                key,
-                &normalized,
-                config_path,
-                root,
-            ) {
-                let pattern = globset::escape(&normalized);
-                if normalized.starts_with("../") {
-                    result.push_parent_relative_entry_pattern(pattern);
-                } else {
-                    result.push_entry_pattern(pattern);
-                }
-            }
-            result.path_aliases.push((find, normalized));
+            super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
         }
     }
 }
@@ -899,6 +881,27 @@ mod tests {
             result.entry_patterns,
             vec!["mocks/clock.js", "mocks/pkg.js", "mocks/[[]exact[]].js"]
         );
+    }
+
+    #[test]
+    fn exact_package_alias_provides_no_subpath() {
+        for (key, provides_subpath) in [("react", true), ("react$", false)] {
+            let result = WebpackPlugin.resolve_fixture(
+                std::path::Path::new("/project/webpack.config.js"),
+                &format!(
+                    r#"module.exports = {{ resolve: {{ alias: {{ "{key}": "preact/compat" }} }} }};"#
+                ),
+                std::path::Path::new("/project"),
+            );
+            assert_eq!(result.provided_dependencies.len(), 1, "{key}");
+            let rule = &result.provided_dependencies[0];
+            assert!(rule.covers_specifier("react"), "{key}");
+            assert_eq!(
+                rule.covers_specifier("react/jsx-runtime"),
+                provides_subpath,
+                "{key}"
+            );
+        }
     }
 
     #[test]

@@ -7,7 +7,8 @@ use std::path::Path;
 
 use super::PluginResult;
 use super::alias_replacement::{
-    alias_target_is_source_file, credit_unrouted_replacement, is_bare_package_specifier,
+    alias_target_is_source_file, credit_exact_package_alias, credit_unrouted_replacement,
+    is_bare_package_specifier, split_exact_key,
 };
 use super::config_parser;
 
@@ -25,7 +26,8 @@ pub(super) fn process_test_alias(
     config_path: &Path,
     root: &Path,
 ) {
-    let find_is_pkg = is_bare_package_specifier(find);
+    let (key, _) = split_exact_key(find);
+    let find_is_pkg = is_bare_package_specifier(key);
 
     if find_is_pkg && replacement_is_bare_string_literal && is_bare_package_specifier(replacement) {
         result
@@ -33,7 +35,7 @@ pub(super) fn process_test_alias(
             .push(crate::resolve::extract_package_name(replacement));
         result
             .referenced_dependencies
-            .push(crate::resolve::extract_package_name(find));
+            .push(crate::resolve::extract_package_name(key));
         return;
     }
 
@@ -43,10 +45,12 @@ pub(super) fn process_test_alias(
         return;
     };
 
-    result
-        .path_aliases
-        .push((find.to_owned(), normalized.clone()));
-    credit_unrouted_replacement(result, find, &normalized, config_path, root);
+    if !credit_exact_package_alias(result, find, &normalized, config_path, root) {
+        result
+            .path_aliases
+            .push((key.to_owned(), normalized.clone()));
+        credit_unrouted_replacement(result, key, &normalized, config_path, root);
+    }
     if alias_target_is_source_file(&normalized) {
         result
             .setup_files
@@ -55,7 +59,7 @@ pub(super) fn process_test_alias(
     if find_is_pkg {
         result
             .referenced_dependencies
-            .push(crate::resolve::extract_package_name(find));
+            .push(crate::resolve::extract_package_name(key));
     }
 
     tracing::debug!(find, target = %normalized, "test alias extracted");

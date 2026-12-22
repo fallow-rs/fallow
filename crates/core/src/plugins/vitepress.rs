@@ -5,7 +5,7 @@
 //! `optimizeDeps` and `ssr` lists credit packages, and its `resolve.alias`
 //! entries resolve imports.
 
-use super::{Plugin, PluginResult, config_parser};
+use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["vitepress"];
 
@@ -50,17 +50,14 @@ define_plugin! {
         ("docs/.vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
     ],
     resolve_config(ast, root) {
-        let config_path = ast.path;
-
         let mut result = PluginResult::default();
         super::vite::credit_dependency_lists(&mut result, ast, &[VITE_BLOCK]);
-        for (find, replacement) in ast.path_aliases(&[VITE_BLOCK, "resolve", "alias"]) {
-            if let Some(normalized) =
-                config_parser::normalize_config_path(&replacement, config_path, root)
-            {
-                result.path_aliases.push((find, normalized));
-            }
-        }
+        super::vite::add_resolve_aliases(
+            &mut result,
+            ast,
+            &[VITE_BLOCK, "resolve", "alias"],
+            root,
+        );
         result
     },
 }

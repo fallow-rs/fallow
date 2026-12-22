@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use super::{
-    CONCURRENTLY, RunLocation, ScriptCatalog, command_args::shell_dash_c_command,
+    CONCURRENTLY, PackageSelector, RunLocation, ScriptCatalog, command_args::shell_dash_c_command,
     concurrently_inline_commands, is_env_assignment, shell, tool_name, vite_plus,
 };
 
@@ -35,36 +35,57 @@ struct CommandWrapperSpec {
 /// next wrapper counts as the command of the segment.
 pub(super) const MAX_COMMAND_WRAPPER_DEPTH: usize = 8;
 
-/// The `c8` and `nyc` options whose value is the next token.
-const COVERAGE_VALUE_FLAGS: &[&str] = &[
+/// The `c8` options whose value is the next token. `-c` names a config file.
+const C8_VALUE_FLAGS: &[&str] = &[
     "-c",
     "--config",
-    "--nycrc-path",
-    "--cwd",
     "-r",
     "--reporter",
     "-o",
     "--reports-dir",
     "--report-dir",
+    "--src",
+    "-n",
+    "--include",
+    "-x",
+    "--exclude",
+    "-e",
+    "--extension",
+    "--branches",
+    "--functions",
+    "--lines",
+    "--statements",
+    "--temp-directory",
+    "--resolve",
+    "--wrapper-length",
+];
+
+/// The `nyc` options whose value is the next token. `-c` is the alias of the
+/// boolean option `--cache`, so it takes no value.
+const NYC_VALUE_FLAGS: &[&str] = &[
+    "--cwd",
+    "--nycrc-path",
+    "-t",
     "--temp-dir",
     "--temp-directory",
-    "-t",
     "-x",
     "--exclude",
     "-n",
     "--include",
     "-e",
     "--extension",
+    "--ignore-class-methods",
+    "--parser-plugins",
     "-i",
     "--require",
-    "--src",
-    "--resolve",
-    "--lines",
     "--branches",
     "--functions",
+    "--lines",
     "--statements",
-    "--watermarks",
-    "--parser-plugins",
+    "-r",
+    "--reporter",
+    "--report-dir",
+    "--cache-dir",
 ];
 
 /// The `c8` and `nyc` subcommands that read a coverage result and run no
@@ -121,14 +142,14 @@ const COMMAND_WRAPPERS: &[CommandWrapperSpec] = &[
         binary: "c8",
         prefix: &[],
         child: ChildStart::FirstArgument {
-            value_flags: COVERAGE_VALUE_FLAGS,
+            value_flags: C8_VALUE_FLAGS,
         },
     },
     CommandWrapperSpec {
         binary: "nyc",
         prefix: &[],
         child: ChildStart::FirstArgument {
-            value_flags: COVERAGE_VALUE_FLAGS,
+            value_flags: NYC_VALUE_FLAGS,
         },
     },
     CommandWrapperSpec {
@@ -174,6 +195,9 @@ const COMMAND_WRAPPERS: &[CommandWrapperSpec] = &[
 
 /// `lerna exec` runs its command in each workspace package.
 const LERNA: &str = "lerna";
+
+/// The `lerna` filter options that add packages outside `--scope`.
+const LERNA_WIDENING_FLAGS: &[&str] = &["--include-dependents", "--include-dependencies"];
 
 /// `cross-env-shell A=1 "<command>"` runs the text after the assignments in a
 /// shell.
@@ -276,9 +300,29 @@ fn cross_env_shell_command(tokens: &[&str], args_start: usize) -> Option<usize> 
 pub(super) fn command_wrapper_location(tokens: &[&str], idx: usize) -> RunLocation {
     let mut location = RunLocation::Here;
     if wrapper_name(tokens[idx]) == LERNA {
-        location.select_all_packages();
+        let args = &tokens[idx + 1..];
+        let end = args.iter().position(|arg| *arg == "--");
+        select_lerna_packages(&args[..end.unwrap_or(args.len())], &mut location);
     }
     location
+}
+
+/// Record the packages that the filter options of `lerna exec` select.
+///
+/// `--include-dependents` and `--include-dependencies` add packages that the
+/// workspace map does not know, so the command can then run in every package.
+/// `--since` and `--no-private` only make a selection smaller, and the packages
+/// that they keep change over time, so they do not change the location.
+fn select_lerna_packages(args: &[&str], location: &mut RunLocation) {
+    location.select_all_packages();
+    if args.iter().any(|arg| LERNA_WIDENING_FLAGS.contains(arg)) {
+        return;
+    }
+    for (flag, exclude) in [("--scope", false), ("--ignore", true)] {
+        for glob in flag_values(args, &[flag]) {
+            location.select_package(PackageSelector::lerna_glob(glob, exclude));
+        }
+    }
 }
 
 /// Return the files that the options of the wrapper at `idx` load, for the
@@ -499,6 +543,7 @@ mod tests {
 
     use rustc_hash::{FxHashMap, FxHashSet};
 
+    use super::super::command_forms_tests::scripts_map;
     use super::super::{
         IgnoredCommandEntries, ScriptCatalog, analyze_scripts_with_dependency_context,
     };
@@ -536,10 +581,7 @@ mod tests {
     }
 
     fn analyze(command: &str) -> super::super::ScriptAnalysis {
-        let scripts = HashMap::from([
-            ("dev".to_string(), "vite".to_string()),
-            ("ci".to_string(), command.to_string()),
-        ]);
+        let scripts = scripts_map(&[("dev", "vite"), ("ci", command)]);
         analyze_scripts_with_dependency_context(
             &scripts,
             Path::new("/nonexistent"),
@@ -557,6 +599,8 @@ mod tests {
             "c8 -r lcov --lines 90 mocha",
             "c8 npx mocha",
             "nyc mocha",
+            "nyc -c mocha",
+            "nyc --cache-dir .cache mocha",
             "nyc --reporter=text mocha",
             "nyc --reporter text -- mocha",
             "./node_modules/.bin/nyc mocha",
@@ -649,10 +693,7 @@ mod tests {
 
     #[test]
     fn wrappers_keep_the_script_references() {
-        let scripts = HashMap::from([
-            ("dev".to_string(), "vite".to_string()),
-            ("e2e".to_string(), "mocha".to_string()),
-        ]);
+        let scripts = scripts_map(&[("dev", "vite"), ("e2e", "mocha")]);
         let catalog = ScriptCatalog::from_scripts(&scripts);
         for command in [
             "start-server-and-test dev 3000 e2e",
