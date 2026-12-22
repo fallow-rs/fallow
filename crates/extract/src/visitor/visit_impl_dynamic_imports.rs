@@ -112,6 +112,14 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// `nested_declaration_stack`.
     pub(in crate::visitor) esbuild_bindings:
         FxHashMap<String, Vec<super::ScopedApiBinding<super::EsbuildBindingKind>>>,
+    /// Bindings of a `createResolver` result, stored per local name as a stack
+    /// of scoped entries aligned with `nested_declaration_stack`.
+    pub(in crate::visitor) kit_resolver_bindings:
+        FxHashMap<String, Vec<super::ScopedApiBinding<super::KitResolverBindingKind>>>,
+    /// The calls whose value an enclosing call reads as a directory or as the
+    /// path of a file, by span.
+    pub(in crate::visitor) kit_resolver_argument_uses:
+        FxHashMap<oxc_span::Span, super::KitResolverArgumentUse>,
 }
 
 impl ConstSpecifierScopes {
@@ -140,6 +148,12 @@ impl ConstSpecifierScopes {
         }
         if !self.esbuild_bindings.is_empty() {
             self.esbuild_bindings.retain(|_, entries| {
+                entries.retain(|entry| entry.depth <= open_frames);
+                !entries.is_empty()
+            });
+        }
+        if !self.kit_resolver_bindings.is_empty() {
+            self.kit_resolver_bindings.retain(|_, entries| {
                 entries.retain(|entry| entry.depth <= open_frames);
                 !entries.is_empty()
             });

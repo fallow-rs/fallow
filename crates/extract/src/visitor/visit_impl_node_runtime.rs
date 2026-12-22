@@ -19,6 +19,8 @@ mod visit_babel_core;
 mod visit_commands;
 #[path = "visit_impl_esbuild_entries.rs"]
 mod visit_esbuild_entries;
+#[path = "visit_impl_kit_resolver.rs"]
+mod visit_kit_resolver;
 #[path = "visit_impl_path_references.rs"]
 mod visit_path_references;
 #[path = "visit_impl_vite_config.rs"]
@@ -26,6 +28,7 @@ mod visit_vite_config;
 
 pub(in crate::visitor) use visit_babel_core::BabelCoreBindingKind;
 pub(in crate::visitor) use visit_esbuild_entries::EsbuildBindingKind;
+pub(in crate::visitor) use visit_kit_resolver::{KitResolverArgumentUse, KitResolverBindingKind};
 pub(in crate::visitor) use visit_vite_config::{ScopedApiBinding, ViteBindingKind};
 
 /// Incremental cache of whether the current module imports or requires
@@ -96,6 +99,7 @@ impl ModuleInfoExtractor {
         self.try_record_esbuild_entry_points(expr);
         self.try_record_command_call(expr);
         self.try_record_require_of_module_path(expr);
+        self.try_record_kit_resolver_reference(expr);
         self.try_record_module_path_reference(expr);
         self.try_record_process_script_arguments(expr);
     }

@@ -29,7 +29,7 @@ mod alias_constant;
 #[path = "config_parser_alias_entry.rs"]
 mod alias_entry;
 #[path = "config_parser_alias_resolve.rs"]
-mod alias_resolve;
+pub(super) mod alias_resolve;
 use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 #[path = "config_parser_path_helper.rs"]
 mod path_helper;

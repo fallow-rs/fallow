@@ -87,8 +87,8 @@ mod visit_module_require;
 #[path = "visit_impl_node_runtime.rs"]
 mod visit_node_runtime;
 pub(in crate::visitor) use visit_node_runtime::{
-    BabelCoreBindingKind, EsbuildBindingKind, NodeRuntimeBindingCache, ScopedApiBinding,
-    ViteBindingKind,
+    BabelCoreBindingKind, EsbuildBindingKind, KitResolverArgumentUse, KitResolverBindingKind,
+    NodeRuntimeBindingCache, ScopedApiBinding, ViteBindingKind,
 };
 #[path = "visit_impl_object_bindings.rs"]
 mod visit_object_bindings;

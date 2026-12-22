@@ -199,6 +199,7 @@ A plugin with more detail also has its own section in this file.
   - A relative directory in `imports.dirs` resolves against the source directory.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
   - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
+  - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
 - **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
   - The nearest manifest gives the version. `nitropack` 2 scans the package root and has no server entry, so it keeps the static entry patterns. Nitro 3 (`nitro`) scans no directory by default.
   - The static patterns stay for Nitro 3 when the plugin cannot read `serverDir`: a dynamic value, a spread, `extends`, an environment block such as `$production`, a `vite.config.*` or `rsbuild.config.*` file, `.nitrorc` or `.config/nitro.*`. The items of `ignorePluginEntries` name these patterns by exact text, so do not change that text.
@@ -1247,11 +1248,25 @@ that file. The plugin makes that file an entry point with the runtime role:
   entry pattern.
 
 The plugin gives no entry for a call that builds no source worker: another
-strategy, `disable` or `selfDestroying` not `false`, or `strategies` not a
-string. It also gives no entry when a value that decides the path is not
-static: a computed `root`, `srcDir` or `filename`, or a spread in the
-options. The plugin does not read the `pwa` key of a Nuxt config
-(`@vite-pwa/nuxt`).
+strategy, a literal `true` for `disable` or `selfDestroying`, or `strategies`
+not a string. A computed value such as `disable: isDev` can be false, so the
+worker keeps its entry. The plugin also gives no entry when a value that
+decides the path is not static: a computed `root`, `srcDir` or `filename`, or
+a spread in the options.
+
+The Nuxt plugin reads the same options from the `pwa` key of a Nuxt config
+(`nuxt/pwa.rs`). The value is an object or a constant. The config can import
+the constant from a relative module. The nearest manifest that declares
+`@vite-pwa/nuxt` or `vite-plugin-pwa` selects the options:
+
+- `vite-plugin-pwa` and `@vite-pwa/nuxt` 1 read `srcDir` and `filename`. The
+  path starts at the Nuxt source directory, which is the Vite root.
+- `@vite-pwa/nuxt` 2 reads `injectManifest.swSrc` and `buildSW.swSrc`. The path
+  starts at the Nuxt root directory or with a directory alias such as `~/`.
+- When the range gives no major, such as `catalog:`, `swSrc` wins over
+  `srcDir`.
+- When no manifest declares a package and `modules` does not name
+  `@vite-pwa/nuxt`, nothing reads the key, and the plugin gives no entry.
 
 ## GNOME Shell extensions
 

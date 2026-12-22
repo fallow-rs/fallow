@@ -34,6 +34,7 @@ mod import_dirs;
 mod layer_names;
 mod layers;
 mod module_runtime;
+mod pwa;
 mod server;
 
 use layer_names::{LayerConfig, add_root_layer_alias};
@@ -343,10 +344,9 @@ impl Plugin for NuxtPlugin {
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
     ) -> PluginResult {
-        let config_path = ast.path;
         let mut result = PluginResult::default();
 
-        if config_path.file_stem().is_some_and(|stem| stem == "module") {
+        if ast.path.file_stem().is_some_and(|stem| stem == "module") {
             resolve_nuxt_module_file(&mut result, ast, root);
             return result;
         }
@@ -401,8 +401,8 @@ fn resolve_nuxt_main_config(
     let css = ast.string_array(&["css"]);
     add_nuxt_css_entries(result, &css, config_path, root, &src_dir);
 
-    let postcss_plugins = ast.object_keys(&["postcss", "plugins"]);
-    add_referenced_packages(result, &postcss_plugins);
+    add_referenced_packages(result, &ast.object_keys(&["postcss", "plugins"]));
+    pwa::add_pwa_entry(result, ast, root, &modules);
 
     let mut plugins = ast.string_array(&["plugins"]);
     plugins.extend(ast.array_object_strings(&["plugins"], "src"));
