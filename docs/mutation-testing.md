@@ -533,12 +533,46 @@ or relational mutant, so it adds little test-strength signal for its run time.
   first write, also when its target is inside the project. The removal of old
   run directories skips each symlink, and the run does not open a lock file
   through a symlink.
-- Mutants in a function whose own body calls a file system, process, network or
-  database sink are pruned (`side-effect-sink`). A mutant in top-level code is
-  pruned when the module calls a sink at the top level. The pruning does not
-  follow calls: a mutant in a function that calls a helper, which then calls a
-  sink, still runs. The sinks come from the security catalogue, which matches
-  injection shapes only. A database write call with safe arguments, such as
+- Mutants of code that can reach a side-effect sink are pruned
+  (`side-effect-sink`). A sink is a call that writes to the file system, starts
+  or stops a process, or reaches the network or a database.
+  - The rule covers the outermost function that holds the sink, with each
+    function in it. In `if (allowed.some((x) => x === path)) fs.rmSync(path)`,
+    a mutant of the callback opens the guard, so the callback is pruned too.
+  - A mutant in top-level code is pruned when the module calls a sink at the top
+    level. A callback that a top-level call gets, such as the argument of
+    `paths.some(...)`, is then pruned too.
+  - The rule reads one module and does not follow calls into project functions.
+    A mutant in a function that calls a helper, which then calls a sink, still
+    runs.
+- The plan has its own analyzer for file system, process, shell and network
+  calls. It follows a callee to the module that it comes from, whatever its
+  local name is, and it ignores whether an argument is a literal.
+  - It follows an `import`, a `require()` call, an `import()` call, an alias, a
+    destructured name, an assignment, and a property that the module sets. A
+    property matches by its name only.
+  - File system: each member of `fs`, `fs/promises`, `fs-extra` and
+    `graceful-fs` is a sink, except the members that only read. `readFile`,
+    `createReadStream` and `open` are sinks when the call can open the file for
+    a write. Examples are `readFileSync(path, { flag: "w+" })` and
+    `open(path, "a")`. Options that the call does not show, such as
+    `readFileSync(path, options)`, count as a write.
+  - Process and shell: `child_process`, `execa`, `zx`, `rimraf` and similar
+    packages, and `process.kill`, `process.exit`, `process.abort` and
+    `process.chdir`.
+  - Network: `fetch`, `XMLHttpRequest`, `WebSocket`, `navigator.sendBeacon`, the
+    clients `axios`, `got`, `ky`, `superagent` and `undici`, and the requests of
+    `node:http`, `node:https` and `node:http2`. A read request is a sink too.
+    `http.createServer` and `axios.isAxiosError` are not.
+  - `Bun` and `Deno`: the members that write a file, run a command or open a
+    connection.
+  - A sink function that a call gets as an argument counts, such as
+    `paths.forEach(fs.unlinkSync)` or `Reflect.apply(fs.openSync, null, args)`.
+  - A value with the name of a file system, such as `this.fs` or the parameter
+    `fsp`, counts as one. So do a parameter `fetch` and a value `axios`.
+- The security catalogue adds other network clients and database calls. The
+  catalogue matches injection shapes only, so the plan also finds database write
+  calls by name. A database write call with safe arguments, such as
   `db.insert(table)`, `db.insertInto("person")` or `prisma.user.create(...)`, is
   a sink too. The call must be a member call or a tagged template with a write
   method name (`insert`, `insertOne`, `update`, `delete`, `del`, `create`,
