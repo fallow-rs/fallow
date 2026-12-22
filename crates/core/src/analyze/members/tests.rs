@@ -32,6 +32,7 @@ fn find_unused_members(
     ignore_decorators: &[String],
 ) -> (Vec<UnusedMember>, Vec<UnusedMember>) {
     let results = find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
+        root: Path::new("/project"),
         graph,
         resolved_modules,
         modules,

@@ -2,6 +2,7 @@ use fallow_config::PathMatcher;
 use fallow_config::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -21,6 +22,7 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 mod ancestor_heritage;
 mod cloudflare_runtime;
+mod declaration_file;
 mod entry_surface;
 mod export_aliases;
 mod external_override;
@@ -33,6 +35,8 @@ mod instance;
 mod lifecycle;
 mod member_probe;
 mod namespace;
+mod package_contracts;
+mod package_declarations;
 mod playwright;
 mod required_members;
 mod typed_property;
@@ -59,6 +63,7 @@ use namespace::{
     credit_namespace_member_uses, drop_members_of_unused_namespaces, enum_member_credited,
     namespace_member_credited,
 };
+use package_contracts::{PackageContract, PackageContracts};
 use playwright::*;
 use required_members::RequiredTypeMemberIndex;
 use typed_property::*;
@@ -827,6 +832,7 @@ impl<'a> MemberPassIndexes<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct UnusedMemberScanInput<'a> {
+    pub(super) root: &'a Path,
     pub(super) graph: &'a ModuleGraph,
     pub(super) resolved_modules: &'a [ResolvedModule],
     pub(super) modules: &'a [ModuleInfo],
@@ -870,6 +876,7 @@ struct PreparedMemberScan<'a> {
     ol_interaction_subclass_keys: FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: FxHashMap<ExportKey, &'static [&'static str]>,
     ancestor_heritage: FxHashMap<ExportKey, AncestorHeritage>,
+    package_contracts: PackageContracts<'a>,
 }
 
 type MemberScanBuckets = (
@@ -1064,13 +1071,14 @@ impl MemberReportContext<'_, '_> {
             namespace_members_exempt,
             lit_active: self.input.lit_active,
         };
+        let package_contract = OnceCell::new();
         for member in export.members() {
             if is_class_member_kind(member.kind)
                 && (member.is_declaration_only || is_declaration_file)
             {
                 continue;
             }
-            self.collect_member(target, member, &skip_context, buckets);
+            self.collect_member(target, member, &skip_context, &package_contract, buckets);
         }
     }
 
@@ -1079,6 +1087,7 @@ impl MemberReportContext<'_, '_> {
         target: &MemberScanTarget<'_>,
         member: &MemberInfo,
         skip_context: &MemberSkipContext<'_>,
+        package_contract: &OnceCell<PackageContract>,
         buckets: &mut MemberScanBuckets,
     ) {
         if target.store_only_scan && member.kind != MemberKind::StoreMember {
@@ -1095,6 +1104,19 @@ impl MemberReportContext<'_, '_> {
             return;
         }
         if should_skip_member_for_unused_report(member, skip_context) {
+            return;
+        }
+        // Last, because the first use of a package type reads its files.
+        if is_class_member_kind(member.kind)
+            && package_contract
+                .get_or_init(|| {
+                    self.prepared.package_contracts.for_class(
+                        skip_context.export_key,
+                        &self.prepared.heritage_context.required_type_members,
+                    )
+                })
+                .keeps(member)
+        {
             return;
         }
 
@@ -1226,6 +1248,18 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         FxHashMap::default()
     };
 
+    let package_contracts = PackageContracts::new(
+        input.root,
+        input.graph,
+        input.modules,
+        indexes,
+        parent_to_children,
+        input
+            .user_class_member_allowlist
+            .iter()
+            .chain(input.semantic_framework_candidates),
+    );
+
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
         class_aliases,
@@ -1240,6 +1274,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         ol_interaction_subclass_keys,
         cloudflare_runtime_handlers,
         ancestor_heritage,
+        package_contracts,
     }
 }
 

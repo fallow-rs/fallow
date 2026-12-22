@@ -101,7 +101,7 @@ pub(super) fn credit_external_override_members(
 /// Whether an import target is code outside the project. An unresolved
 /// specifier counts only with a scheme (`cloudflare:workers`), because a
 /// broken relative import or path alias can name a project file.
-fn is_external_target(target: &ResolveResult, source: &str) -> bool {
+pub(super) fn is_external_target(target: &ResolveResult, source: &str) -> bool {
     match target {
         ResolveResult::NpmPackage(_)
         | ResolveResult::CommonJsNpmPackage(_)
