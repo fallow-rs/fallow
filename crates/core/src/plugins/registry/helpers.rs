@@ -581,14 +581,23 @@ impl ConfigCandidateIndex {
         dir: &Path,
         matcher: &fallow_config::PathMatcher,
     ) -> Vec<PathBuf> {
-        self.dirs.get(dir).map_or_else(Vec::new, |names| {
-            names
-                .iter()
-                .filter(|name| matcher.is_match(Path::new(name)))
-                .map(|name| dir.join(name))
-                .collect()
-        })
+        self.dirs
+            .get(dir)
+            .map_or_else(Vec::new, |names| glob_matches_in_names(dir, names, matcher))
     }
+}
+
+/// The paths in `dir` of the `names` that match `matcher`.
+fn glob_matches_in_names(
+    dir: &Path,
+    names: &FxHashSet<OsString>,
+    matcher: &fallow_config::PathMatcher,
+) -> Vec<PathBuf> {
+    names
+        .iter()
+        .filter(|name| matcher.is_match(Path::new(name)))
+        .map(|name| dir.join(name))
+        .collect()
 }
 
 #[cfg(test)]
@@ -669,11 +678,26 @@ pub fn discover_config_files<'a>(
         })
         .collect();
 
-    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool, &CompiledConfigPattern)> = Vec::new();
+    // Most patterns name a file directly in the root. Look up the names of each
+    // root once, because the lookup hashes the full path of the root.
+    let roots: Vec<ConfigSearchRoot<'_>> = roots
+        .iter()
+        .map(|root| ConfigSearchRoot {
+            path: root,
+            names: candidate_index.and_then(|index| index.names_in_dir(root)),
+        })
+        .collect();
+    let mut pending: Vec<(
+        &'a dyn Plugin,
+        &ConfigSearchRoot<'_>,
+        &str,
+        bool,
+        &CompiledConfigPattern,
+    )> = Vec::new();
     for entry in &expanded_by_plugin {
-        for root in roots {
+        for root in &roots {
             for (expanded, needs_fs, compiled) in &entry.patterns {
-                pending.push((entry.plugin, *root, expanded.as_str(), *needs_fs, compiled));
+                pending.push((entry.plugin, root, expanded.as_str(), *needs_fs, compiled));
             }
         }
     }
@@ -688,7 +712,7 @@ pub fn discover_config_files<'a>(
                 // index; probe the filesystem for those few patterns
                 // even on the fast path so they stay discoverable.
                 Some(index) if !needs_fs => match_compiled_pattern_in_index(root, compiled, index),
-                _ => discover_pattern_matches(root, expanded),
+                _ => discover_pattern_matches(root.path, expanded),
             };
             paths
                 .into_iter()
@@ -794,29 +818,41 @@ fn compile_config_pattern(mut pattern: &str) -> CompiledConfigPattern {
     CompiledConfigPattern::DirGlob { parent, matcher }
 }
 
+/// A directory that config discovery searches.
+struct ConfigSearchRoot<'a> {
+    path: &'a Path,
+    /// The file names that the candidate index holds directly in `path`.
+    names: Option<&'a FxHashSet<OsString>>,
+}
+
 fn match_compiled_pattern_in_index(
-    root: &Path,
+    root: &ConfigSearchRoot<'_>,
     compiled: &CompiledConfigPattern,
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
     match compiled {
         CompiledConfigPattern::ExactRoot(file_name) => {
-            if index.dir_contains(root, OsStr::new(file_name)) {
-                vec![root.join(file_name)]
+            if root
+                .names
+                .is_some_and(|names| names.contains(OsStr::new(file_name)))
+            {
+                vec![root.path.join(file_name)]
             } else {
                 Vec::new()
             }
         }
         CompiledConfigPattern::ExactNested(rel) => {
-            let path = root.join(rel);
+            let path = root.path.join(rel);
             match (path.parent(), path.file_name()) {
                 (Some(dir), Some(name)) if index.dir_contains(dir, name) => vec![path],
                 _ => Vec::new(),
             }
         }
         CompiledConfigPattern::DirGlob { parent, matcher } => match parent {
-            Some(parent) => index.glob_matches_in_dir(&root.join(parent), matcher),
-            None => index.glob_matches_in_dir(root, matcher),
+            Some(parent) => index.glob_matches_in_dir(&root.path.join(parent), matcher),
+            None => root.names.map_or_else(Vec::new, |names| {
+                glob_matches_in_names(root.path, names, matcher)
+            }),
         },
         CompiledConfigPattern::Empty => Vec::new(),
     }
@@ -833,7 +869,11 @@ fn match_pattern_in_index(
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
     let compiled = compile_config_pattern(pattern);
-    match_compiled_pattern_in_index(root, &compiled, index)
+    let root = ConfigSearchRoot {
+        path: root,
+        names: index.names_in_dir(root),
+    };
+    match_compiled_pattern_in_index(&root, &compiled, index)
 }
 
 fn discover_pattern_matches(root: &Path, pattern: &str) -> Vec<PathBuf> {
