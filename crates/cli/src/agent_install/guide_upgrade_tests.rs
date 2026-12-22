@@ -21,6 +21,7 @@ fn ctx(root: &Path, flags: CtxFlags) -> Ctx {
 fn write_old_guide(root: &Path) -> std::path::PathBuf {
     let path = root.join(AGENTS_FILE);
     std::fs::write(&path, OLD_GUIDE).unwrap();
+    upsert_managed_block(&path, "Old checks: `fallow check`.\n", false).unwrap();
     stamp_authored(&path).unwrap();
     path
 }
@@ -42,6 +43,13 @@ fn an_unmodified_guide_of_an_earlier_version_is_replaced_once() {
     let new = std::fs::read_to_string(&path).unwrap();
     assert!(!new.contains("fallow dupes"), "{new}");
     assert!(new.contains("## Fallow checks"), "{new}");
+    for marker in [
+        "<!-- fallow:setup-hooks:start",
+        "<!-- fallow:setup-hooks:end",
+    ] {
+        assert_eq!(new.matches(marker).count(), 1, "{marker}: {new}");
+    }
+    assert!(!new.contains("Old checks"), "{new}");
     assert!(authored_unmodified(&new));
     assert!(!is_outdated(dir.path(), &new));
     assert!(removed_lines(&new).is_empty(), "{new}");

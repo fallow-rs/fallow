@@ -16,8 +16,8 @@ use super::{
 };
 use crate::setup_hooks::{
     AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR,
-    agents_block_body, agents_block_strict, find_managed_block_bounds, remove_managed_block,
-    strip_managed_block, upsert_managed_block,
+    agents_block_body, agents_block_strict, remove_managed_block, strip_managed_block,
+    upsert_managed_block,
 };
 use crate::state_file::read_optional_text;
 
@@ -205,8 +205,9 @@ fn current_guide(root: &Path) -> String {
 }
 
 /// The guide of this version for a file that fallow wrote and nobody edited.
-/// The managed blocks of the file stay, and the caller adds the stamp. `None`
-/// when the user edited the file or when the guide is current.
+/// The import blocks of the file stay. The caller adds the checks block and
+/// the stamp. `None` when the user edited the file or when the guide is
+/// current.
 fn refreshed_guide(root: &Path, existing: &str) -> Option<String> {
     if !authored_unmodified(existing) {
         return None;
@@ -215,12 +216,10 @@ fn refreshed_guide(root: &Path, existing: &str) -> Option<String> {
     if normalized_for_hash(existing).trim_end() == text.trim_end() {
         return None;
     }
-    let blocks = find_managed_block_bounds(existing).into_iter().chain(
-        ALL_IMPORTS
-            .iter()
-            .filter_map(|spec| import_block_bounds(existing, spec.block_key)),
-    );
-    for (start, end) in blocks {
+    let imports = ALL_IMPORTS
+        .iter()
+        .filter_map(|spec| import_block_bounds(existing, spec.block_key));
+    for (start, end) in imports {
         text.push('\n');
         text.push_str(existing[start..end].trim_end());
         text.push('\n');
