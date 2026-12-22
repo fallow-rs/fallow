@@ -269,7 +269,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "hooks-install",
         &["HooksActionOutput"],
-        "`fallow setup hooks install --format json`. The result for each hook file in\n`actions`.",
+        "`fallow setup hooks install --format json`. The result for each changed file\nin `entries`.",
     ),
     (
         "hooks-uninstall",
@@ -284,12 +284,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "cache-status",
         &["CacheStatusOutput"],
-        "`fallow config cache status --format json`. The location and the size of the\nproject cache.",
+        "`fallow config cache status --format json`. The number of reusable audit\ncaches of the project in `found`.",
     ),
     (
         "audit-cache-remove",
         &["AuditCacheRemoveOutput"],
-        "`fallow config cache clear --format json`. The result of the removal of the\nbase snapshot cache of a project.",
+        "`fallow config cache clear --format json`. The number of reusable audit\ncaches that the command found, removed and skipped.",
     ),
     (
         "audit-cache-prune",
@@ -389,7 +389,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "telemetry-inspect-example",
         &["TelemetryInspectExampleOutput"],
-        "`fallow telemetry inspect --example --format json`. A sample event. The\nfields of `event` follow `docs/telemetry.md`.",
+        "`fallow telemetry inspect --example --format json`. A sample event in\n`example`. Its fields follow `docs/telemetry.md`.",
     ),
     (
         "feedback",

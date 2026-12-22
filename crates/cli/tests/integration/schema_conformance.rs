@@ -51,6 +51,16 @@ fn assert_conforms(root: &Value, kind: &str, value: &Value) {
         value.get("kind"),
     );
 
+    let errors = conformance_errors(root, kind, value);
+    assert!(
+        errors.is_empty(),
+        "'{kind}' stdout document does not conform to docs/output-schema.json:\n{}",
+        errors.join("\n"),
+    );
+}
+
+/// The errors of `value` against the `FallowOutput` branch of `kind`.
+fn conformance_errors(root: &Value, kind: &str, value: &Value) -> Vec<String> {
     let definitions = root
         .get("definitions")
         .expect("schema has a definitions object");
@@ -85,15 +95,10 @@ fn assert_conforms(root: &Value, kind: &str, value: &Value) {
     let validator = jsonschema::draft7::new(&branch_schema)
         .unwrap_or_else(|err| panic!("compile draft-07 branch for {kind:?}: {err}"));
 
-    let errors: Vec<String> = validator
+    validator
         .iter_errors(value)
         .map(|err| format!("  at {} : {err}", err.instance_path()))
-        .collect();
-    assert!(
-        errors.is_empty(),
-        "'{kind}' stdout document does not conform to docs/output-schema.json:\n{}",
-        errors.join("\n"),
-    );
+        .collect()
 }
 
 /// A small git-backed project: one entry, a dead export, a suppression marker,
@@ -172,8 +177,18 @@ fn run_and_validate_with(
         )
     });
     assert_conforms(schema, expected_kind, &value);
+    assert_exit_code_matches(&value, output.status);
     VALIDATED_KINDS.with(|kinds| kinds.borrow_mut().insert(expected_kind.to_string()));
     value
+}
+
+/// The `exit_code` of a document is the exit status of the process.
+fn assert_exit_code_matches(value: &Value, status: std::process::ExitStatus) {
+    assert_eq!(
+        value["exit_code"].as_i64(),
+        status.code().map(i64::from),
+        "`exit_code` must be the exit status of the process: {value}"
+    );
 }
 
 /// Command kinds that this suite cannot produce, with the reason.
@@ -445,6 +460,7 @@ fn error_envelope_conforms_to_output_schema() {
     let value: Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|err| panic!("error stdout is not JSON: {err}\nstdout:\n{stdout}"));
 
+    assert_exit_code_matches(&value, output.status);
     assert_eq!(value.get("error").and_then(Value::as_bool), Some(true));
     assert!(
         value.get("kind").is_none(),
@@ -475,6 +491,7 @@ fn help_and_version_documents_conform_to_output_schema() {
             .expect("run fallow binary");
         let mut value: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
         assert_eq!(value["kind"], kind);
+        assert_exit_code_matches(&value, output.status);
         let errors: Vec<String> = validator
             .iter_errors(&value)
             .map(|err| format!("  at {} : {err}", err.instance_path()))
@@ -533,6 +550,7 @@ fn resolved_run_view_conforms_to_output_schema() {
         let value: Value = serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("stdout is not JSON: {err}\nstdout:\n{stdout}"));
         assert_eq!(value["kind"], "resolved-run", "{value}");
+        assert_exit_code_matches(&value, output.status);
         let errors: Vec<String> = validator
             .iter_errors(&value)
             .map(|err| format!("  at {} : {err}", err.instance_path()))
@@ -865,7 +883,9 @@ fn validate_account_reports(run: &RunReport<'_>) {
     );
 }
 
-/// `--format review-github` prints JSON without `--format json`.
+/// `--format review-github` prints JSON without `--format json`. The envelope
+/// gives `exit_code` 0 also when a gate fails (issue #7191), so this function
+/// does not compare it with the exit status.
 #[cfg(feature = "connect")]
 fn validate_review_envelope(schema: &Value, root: &Path, home: &Path) {
     let mut review = Command::new(fallow_bin());
@@ -909,6 +929,96 @@ fn every_schema_kind_has_a_live_document_or_a_reason() {
 
     VALIDATED_KINDS
         .with(|kinds| assert_every_schema_kind_is_accounted_for(&schema, &kinds.borrow()));
+}
+
+/// The schema tells a field that is `null` from a field that is absent. A
+/// field that the command always prints is required, and a field that the
+/// command can omit is never `null`.
+#[cfg(feature = "connect")]
+#[test]
+fn the_schema_tells_a_null_field_from_an_absent_field() {
+    let schema = load_schema_root();
+    let fixture = maintenance_fixture();
+    let home = TempDir::new().expect("home temp dir");
+    let run = |args: &[&str], kind: &str| {
+        run_and_validate_with(&schema, fixture.path(), args, kind, |cmd| {
+            isolate_home(cmd, home.path());
+        })
+    };
+    let license = run(&["license", "status"], "license-status");
+    let removal = run(&["license", "deactivate"], "license-deactivate");
+    let install = run(
+        &["setup", "agent", "install", "--harness", "claude"],
+        "agent-install",
+    );
+    let status = run(&["setup", "agent", "status"], "agent-status");
+    let plugins = run(&["config", "plugins"], "plugin-check");
+
+    for (document, kind, parent, fields) in [
+        (
+            &license,
+            "license-status",
+            "",
+            &["tier", "seats", "days_until_expiry", "days_since_expiry"][..],
+        ),
+        (&install, "agent-install", "/steps/0", &["harness"]),
+    ] {
+        for field in fields {
+            let mut changed = document.clone();
+            let removed = object_at(&mut changed, parent).remove(*field);
+            assert!(
+                removed.is_some(),
+                "`{kind}` must print `{field}`: {document}"
+            );
+            assert!(
+                !conformance_errors(&schema, kind, &changed).is_empty(),
+                "the schema must reject `{kind}` without `{parent}/{field}`"
+            );
+            let mut changed = document.clone();
+            object_at(&mut changed, parent).insert((*field).to_string(), Value::Null);
+            assert_conforms(&schema, kind, &changed);
+        }
+    }
+    for (document, kind, parent, fields) in [
+        (&removal, "license-deactivate", "", &["removed"][..]),
+        (
+            &install,
+            "agent-install",
+            "/steps/0",
+            &["path", "reason", "detail"],
+        ),
+        (
+            &status,
+            "agent-status",
+            "/surfaces/0",
+            &["harness", "detail"],
+        ),
+        (
+            &plugins,
+            "plugin-check",
+            "/plugins/0",
+            &["activation_requirement", "active_in", "manifest_rules"],
+        ),
+    ] {
+        for field in fields {
+            let mut changed = document.clone();
+            object_at(&mut changed, parent).remove(*field);
+            assert_conforms(&schema, kind, &changed);
+            object_at(&mut changed, parent).insert((*field).to_string(), Value::Null);
+            assert!(
+                !conformance_errors(&schema, kind, &changed).is_empty(),
+                "the schema must reject `null` for `{kind}` at `{parent}/{field}`"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "connect")]
+fn object_at<'a>(document: &'a mut Value, pointer: &str) -> &'a mut serde_json::Map<String, Value> {
+    document
+        .pointer_mut(pointer)
+        .and_then(Value::as_object_mut)
+        .unwrap_or_else(|| panic!("no object at `{pointer}`"))
 }
 
 #[cfg(feature = "connect")]

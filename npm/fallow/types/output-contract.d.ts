@@ -29787,22 +29787,19 @@ export interface AgentStepReport {
 /**
  * `null` for harness-neutral files such as `AGENTS.md` or `.agents/skills/`.
  */
-harness?: (AgentHarness | null)
+harness: (AgentHarness | null)
 step: AgentStep
 status: AgentStepStatus
 scope: AgentStepScope
 /**
  * The path, relative to the project root, or `~/...` below the home directory.
  */
-path?: (string | null)
-/**
- * Why the step was skipped or refused.
- */
-reason?: (AgentStepReason | null)
+path?: string
+reason?: AgentStepReason
 /**
  * More information for a person.
  */
-detail?: (string | null)
+detail?: string
 }
 /**
  * A command to run after the setup. Unlike the read-only `next_steps[]` of
@@ -29866,10 +29863,7 @@ exit_code: number
  * One row of the status report.
  */
 export interface AgentSurfaceStatus {
-/**
- * The harness that reads the surface. Absent for a harness-neutral file.
- */
-harness?: (AgentHarness | null)
+harness?: AgentHarness
 step: AgentStep
 state: AgentSurfaceState
 /**
@@ -29879,7 +29873,7 @@ path: string
 /**
  * More information for a person.
  */
-detail?: (string | null)
+detail?: string
 }
 /**
  * The report of `fallow setup hooks status`. It has no `protocol_version` and
@@ -29929,11 +29923,11 @@ path: string
 /**
  * The fallow version that wrote the script, when the script records it.
  */
-script_version?: (string | null)
+script_version: (string | null)
 /**
  * The minimum fallow version that the script accepts.
  */
-min_version_floor?: (string | null)
+min_version_floor: (string | null)
 }
 /**
  * The report of `fallow setup hooks install` and `fallow setup hooks uninstall`.
@@ -29945,22 +29939,16 @@ target: HooksTarget
  * Whether the command only previews the changes.
  */
 dry_run: boolean
-/**
- * The Git hook manager. Present only for the `git` target.
- */
-manager?: (GitHookManager | null)
+manager?: GitHookManager
 /**
  * The Git hook path. Present only for the `git` target.
  */
-path?: (string | null)
-/**
- * The result of the Git hook. Present only for the `git` target.
- */
-outcome?: (GitHookOutcome | null)
+path?: string
+outcome?: GitHookOutcome
 /**
  * The manual step, when the hook manager needs one.
  */
-hint?: (string | null)
+hint?: string
 /**
  * The result for each file.
  */
@@ -29986,12 +29974,12 @@ kind: HookActionKind
 /**
  * The path, relative to the project root when it is below the root.
  */
-path?: (string | null)
+path?: string
 outcome: HookActionOutcome
 /**
  * The outcome as text for a person.
  */
-detail?: (string | null)
+detail?: string
 }
 /**
  * The report of `fallow setup recommend`.
@@ -30043,7 +30031,7 @@ is_monorepo: boolean
 /**
  * The workspace tool.
  */
-workspace_tool?: (string | null)
+workspace_tool: (string | null)
 /**
  * The workspace globs.
  */
@@ -30055,7 +30043,7 @@ has_typescript: boolean
 /**
  * The test framework.
  */
-test_framework?: (string | null)
+test_framework: (string | null)
 /**
  * Whether the project has more than one test framework.
  */
@@ -30063,7 +30051,7 @@ test_framework_ambiguous: boolean
 /**
  * The UI framework.
  */
-ui_framework?: (string | null)
+ui_framework: (string | null)
 /**
  * The frameworks that the dependencies show.
  */
@@ -30079,7 +30067,7 @@ has_storybook: boolean
 /**
  * The package manager.
  */
-package_manager?: (string | null)
+package_manager: (string | null)
 }
 /**
  * One setting that `fallow init` writes with a value different from the
@@ -30125,7 +30113,7 @@ kind: RecommendationDecisionKind
 /**
  * The question for the user. `null` for `auto` and `default`.
  */
-question?: (RecommendationQuestion | null)
+question: (RecommendationQuestion | null)
 }
 /**
  * One question for the user.
@@ -30328,15 +30316,15 @@ reason: string
 /**
  * The days since the last use, when known.
  */
-age_days?: (number | null)
+age_days: (number | null)
 /**
  * The size on disk, when measured.
  */
-size_bytes?: (number | null)
+size_bytes: (number | null)
 /**
  * The project that owns the entry, when known.
  */
-owner_root?: (string | null)
+owner_root: (string | null)
 }
 /**
  * The report of `fallow config baselines prune`.
@@ -30398,11 +30386,11 @@ tightened: BaselineTightenedEntry[]
 /**
  * The stable code of a refusal.
  */
-reason_code?: (string | null)
+reason_code: (string | null)
 /**
  * The text of a refusal or an error.
  */
-reason?: (string | null)
+reason: (string | null)
 }
 /**
  * One baseline entry that matches no current finding.
@@ -30458,11 +30446,11 @@ description: string
 /**
  * The baseline file of the action. Absent when the action covers more files.
  */
-path?: (string | null)
+path?: string
 /**
  * The files to stage. Present only for `stage-baselines`.
  */
-paths?: (string[] | null)
+paths?: string[]
 /**
  * The command to run.
  */
@@ -30507,15 +30495,15 @@ active: boolean
 /**
  * What activates the plugin. Present only for an inactive plugin.
  */
-activation_requirement?: (string | null)
+activation_requirement?: string
 /**
  * The packages with the active plugin. `.` is the project root.
  */
-active_in?: (string[] | null)
+active_in?: string[]
 /**
  * The result of each `manifestEntries` rule. Present only for an active plugin.
  */
-manifest_rules?: (PluginCheckRule[] | null)
+manifest_rules?: PluginCheckRule[]
 }
 /**
  * The result of one `manifestEntries` rule in one package.
@@ -30540,7 +30528,7 @@ warnings: PluginCheckWarning[]
 /**
  * The workspace package of the rule. Absent for the project root.
  */
-package?: (string | null)
+package?: string
 }
 /**
  * One manifest that a plugin rule matched.
@@ -30583,23 +30571,23 @@ kind: string
 /**
  * The `manifests` glob.
  */
-glob?: (string | null)
+glob?: string
 /**
  * The field path of the manifest.
  */
-field_path?: (string | null)
+field_path?: string
 /**
  * The manifest, relative to the project root.
  */
-manifest?: (string | null)
+manifest?: string
 /**
  * The entry pattern or template.
  */
-entry?: (string | null)
+entry?: string
 /**
  * The limit that the rule exceeded.
  */
-limit?: (number | null)
+limit?: number
 }
 /**
  * The report of `fallow config rule-pack init`.
@@ -30624,7 +30612,7 @@ config_updated: boolean
 /**
  * The config file that names the pack or needs the change.
  */
-config_path?: (string | null)
+config_path: (string | null)
 /**
  * Output discriminator. The root envelope always has the value `rule-pack-init`. An envelope nested in another envelope has no `kind`.
  */
@@ -30668,11 +30656,11 @@ name: string
 /**
  * The file of the pack.
  */
-source?: (string | null)
+source: (string | null)
 /**
  * The description of the pack.
  */
-description?: (string | null)
+description: (string | null)
 /**
  * The rules of the pack.
  */
@@ -30709,7 +30697,7 @@ exclude: string[]
 /**
  * The message of the rule author.
  */
-message?: (string | null)
+message: (string | null)
 /**
  * The imported names that a `banned-import` rule still allows.
  */
@@ -30717,19 +30705,19 @@ allowNames?: string[]
 /**
  * The files that can produce a proof. Present only for a proof producer rule.
  */
-allowedFiles?: (string[] | null)
+allowedFiles?: string[]
 /**
  * The proof kinds that the rule limits. Present only for a proof producer rule.
  */
-proofKinds?: (string[] | null)
+proofKinds?: string[]
 /**
  * Whether each proof kind has one producer.
  */
-uniqueKinds?: (boolean | null)
+uniqueKinds?: boolean
 /**
  * Whether the rule needs a known origin for each proof.
  */
-strictProvenance?: (boolean | null)
+strictProvenance?: boolean
 }
 /**
  * The report of `fallow config rule-pack test`.
@@ -30895,7 +30883,7 @@ export interface SourcedFor_NullableString {
 /**
  * The value.
  */
-value?: (string | null)
+value: (string | null)
 source: Source
 scope: Scope
 }
@@ -30950,26 +30938,26 @@ include_entry_exports: SourcedForBoolean
  * The three type-aware decisions are null for invalid inputs. The CLI
  * rejects those inputs before printing the view.
  */
-type_aware?: (SourcedForBoolean | null)
+type_aware: (SourcedForBoolean | null)
 /**
  * How the run handles incomplete type-aware analysis.
  */
-type_aware_require?: (SourcedFor_TypeAwareRequire | null)
+type_aware_require: (SourcedFor_TypeAwareRequire | null)
 /**
  * The TypeScript project configs used for type-aware analysis.
  */
-type_aware_projects?: (SourcedFor_ArrayOfString | null)
+type_aware_projects: (SourcedFor_ArrayOfString | null)
 /**
  * The base ref of an audit that the caller or `FALLOW_AUDIT_BASE`
  * names. `null` when the audit detects the base, and for another
  * command.
  */
-audit_base?: (SourcedForString | null)
+audit_base: (SourcedForString | null)
 /**
  * The base ref of an audit that detects no base: `FALLOW_CHANGED_SINCE`
  * on the MCP server. `null` when there is none.
  */
-audit_base_fallback?: (SourcedForString | null)
+audit_base_fallback: (SourcedForString | null)
 }
 /**
  * A value with the input that gave it and the scope of that input.
@@ -30989,7 +30977,7 @@ export interface SourcedFor_NullableUint64 {
 /**
  * The value.
  */
-value?: (number | null)
+value: (number | null)
 source: Source
 scope: Scope
 }
@@ -31000,7 +30988,7 @@ export interface SourcedFor_NullableUint32 {
 /**
  * The value.
  */
-value?: (number | null)
+value: (number | null)
 source: Source
 scope: Scope
 }
@@ -31073,7 +31061,7 @@ exists: boolean
 /**
  * Boundary zone classification for this file, when any zone matches.
  */
-zone?: (GuardZone | null)
+zone: (GuardZone | null)
 boundary: GuardBoundary
 /**
  * Rule-pack policy rules in scope for this file.
@@ -31162,7 +31150,7 @@ proof_kinds?: string[]
 /**
  * Optional rule-authored remediation message.
  */
-message?: (string | null)
+message: (string | null)
 /**
  * Effective severity for this rule at the target path.
  */
@@ -31244,11 +31232,11 @@ state: LicenseState
 /**
  * The license tier. `null` when there is no license.
  */
-tier?: (string | null)
+tier: (string | null)
 /**
  * The number of seats. `null` when there is no license.
  */
-seats?: (number | null)
+seats: (number | null)
 /**
  * The licensed features.
  */
@@ -31256,11 +31244,11 @@ features: string[]
 /**
  * The days until the license expires. `null` when it is not active.
  */
-days_until_expiry?: (number | null)
+days_until_expiry: (number | null)
 /**
  * The days since the license expired. `null` when it did not expire.
  */
-days_since_expiry?: (number | null)
+days_since_expiry: (number | null)
 /**
  * Whether to run `fallow license refresh` now.
  */
@@ -31280,7 +31268,7 @@ message: string
 /**
  * Whether the command removed a file. Present only for `license-deactivate`.
  */
-removed?: (boolean | null)
+removed?: boolean
 /**
  * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
  */
@@ -31315,7 +31303,7 @@ key_prefix: string
 /**
  * The name of the key, when the API returned one.
  */
-key_name?: (string | null)
+key_name: (string | null)
 /**
  * Where the command saved the key: `keychain`, `credentials_file` or `key_out`.
  */
@@ -31323,7 +31311,7 @@ store: string
 /**
  * The file of `--key-out`.
  */
-key_out?: (string | null)
+key_out: (string | null)
 /**
  * Output discriminator. The root envelope always has the value `cloud-login`. An envelope nested in another envelope has no `kind`.
  */
@@ -31396,7 +31384,7 @@ source: string
 /**
  * The telemetry config file.
  */
-config_path?: (string | null)
+config_path: (string | null)
 /**
  * Whether an administrator setting disables telemetry.
  */
@@ -31593,7 +31581,7 @@ diagnostics_included: boolean
 /**
  * The created issue.
  */
-issue_url?: (string | null)
+issue_url: (string | null)
 /**
  * A link that opens the issue form with the report.
  */
@@ -31605,11 +31593,11 @@ new_issue_url_truncated: boolean
 /**
  * Why the command did not create the issue.
  */
-reason?: (string | null)
+reason: (string | null)
 /**
  * How to create the issue after a preview.
  */
-submit_command?: (string | null)
+submit_command: (string | null)
 }
 /**
  * Single CodeClimate-compatible finding inside [`CodeClimateOutput`].

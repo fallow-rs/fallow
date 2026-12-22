@@ -11092,7 +11092,7 @@
           ]
         },
         {
-          "description": "`fallow setup hooks install --format json`. The result for each hook file in\n`actions`.",
+          "description": "`fallow setup hooks install --format json`. The result for each changed file\nin `entries`.",
           "allOf": [
             {
               "$ref": "#/definitions/HooksActionOutput"
@@ -11152,7 +11152,7 @@
           ]
         },
         {
-          "description": "`fallow config cache status --format json`. The location and the size of the\nproject cache.",
+          "description": "`fallow config cache status --format json`. The number of reusable audit\ncaches of the project in `found`.",
           "allOf": [
             {
               "$ref": "#/definitions/CacheStatusOutput"
@@ -11172,7 +11172,7 @@
           ]
         },
         {
-          "description": "`fallow config cache clear --format json`. The result of the removal of the\nbase snapshot cache of a project.",
+          "description": "`fallow config cache clear --format json`. The number of reusable audit\ncaches that the command found, removed and skipped.",
           "allOf": [
             {
               "$ref": "#/definitions/AuditCacheRemoveOutput"
@@ -11572,7 +11572,7 @@
           ]
         },
         {
-          "description": "`fallow telemetry inspect --example --format json`. A sample event. The\nfields of `event` follow `docs/telemetry.md`.",
+          "description": "`fallow telemetry inspect --example --format json`. A sample event in\n`example`. Its fields follow `docs/telemetry.md`.",
           "allOf": [
             {
               "$ref": "#/definitions/TelemetryInspectExampleOutput"
@@ -42328,7 +42328,12 @@
         "cache_dir",
         "cache_max_size_mb",
         "package_baselines",
-        "include_entry_exports"
+        "include_entry_exports",
+        "type_aware",
+        "type_aware_require",
+        "type_aware_projects",
+        "audit_base",
+        "audit_base_fallback"
       ],
       "description": "The settings of one run."
     },
@@ -42399,6 +42404,7 @@
         }
       },
       "required": [
+        "value",
         "source",
         "scope"
       ],
@@ -42493,6 +42499,7 @@
         }
       },
       "required": [
+        "value",
         "source",
         "scope"
       ],
@@ -42518,6 +42525,7 @@
         }
       },
       "required": [
+        "value",
         "source",
         "scope"
       ],
@@ -50075,32 +50083,20 @@
           "$ref": "#/definitions/AgentStepScope"
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The path, relative to the project root, or `~/...` below the home directory."
         },
         "reason": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AgentStepReason"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Why the step was skipped or refused."
+          "description": "Why the step was skipped or refused.",
+          "$ref": "#/definitions/AgentStepReason"
         },
         "detail": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "More information for a person."
         }
       },
       "required": [
+        "harness",
         "step",
         "status",
         "scope"
@@ -50408,15 +50404,8 @@
       "type": "object",
       "properties": {
         "harness": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AgentHarness"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The harness that reads the surface. Absent for a harness-neutral file."
+          "description": "The harness that reads the surface. Absent for a harness-neutral file.",
+          "$ref": "#/definitions/AgentHarness"
         },
         "step": {
           "description": "The piece of the setup.",
@@ -50431,10 +50420,7 @@
           "description": "The path, relative to the project root, or `~/...` below the home directory."
         },
         "detail": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "More information for a person."
         }
       },
@@ -50629,7 +50615,9 @@
         "installed",
         "managed_block_present",
         "user_edited",
-        "path"
+        "path",
+        "script_version",
+        "min_version_floor"
       ],
       "description": "The state of one hook surface."
     },
@@ -50739,10 +50727,7 @@
           "$ref": "#/definitions/HookActionKind"
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The path, relative to the project root when it is below the root."
         },
         "outcome": {
@@ -50750,10 +50735,7 @@
           "$ref": "#/definitions/HookActionOutcome"
         },
         "detail": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The outcome as text for a person."
         }
       },
@@ -50895,39 +50877,19 @@
           "description": "Whether the command only previews the changes."
         },
         "manager": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/GitHookManager"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The Git hook manager. Present only for the `git` target."
+          "description": "The Git hook manager. Present only for the `git` target.",
+          "$ref": "#/definitions/GitHookManager"
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The Git hook path. Present only for the `git` target."
         },
         "outcome": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/GitHookOutcome"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The result of the Git hook. Present only for the `git` target."
+          "description": "The result of the Git hook. Present only for the `git` target.",
+          "$ref": "#/definitions/GitHookOutcome"
         },
         "hint": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The manual step, when the hook manager needs one."
         },
         "entries": {
@@ -51058,12 +51020,16 @@
       },
       "required": [
         "is_monorepo",
+        "workspace_tool",
         "workspace_patterns",
         "has_typescript",
+        "test_framework",
         "test_framework_ambiguous",
+        "ui_framework",
         "frameworks_present",
         "heterogeneous_frameworks",
-        "has_storybook"
+        "has_storybook",
+        "package_manager"
       ],
       "description": "The project facts behind a recommendation."
     },
@@ -51129,7 +51095,8 @@
         "setting",
         "value",
         "rationale",
-        "kind"
+        "kind",
+        "question"
       ],
       "description": "One entry in the recommendation's decision list."
     },
@@ -51506,7 +51473,10 @@
         "path",
         "pass",
         "disposition",
-        "reason"
+        "reason",
+        "age_days",
+        "size_bytes",
+        "owner_root"
       ],
       "description": "One cache entry that `fallow config cache prune` examined."
     },
@@ -51756,7 +51726,9 @@
         "entries_before",
         "entries_after",
         "removed",
-        "tightened"
+        "tightened",
+        "reason_code",
+        "reason"
       ],
       "description": "The report for one baseline file."
     },
@@ -51857,17 +51829,11 @@
           "description": "What the action does."
         },
         "path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The baseline file of the action. Absent when the action covers more files."
         },
         "paths": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "type": "string"
           },
@@ -51988,27 +51954,18 @@
           "description": "Whether the plugin is active in a package."
         },
         "activation_requirement": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "What activates the plugin. Present only for an inactive plugin."
         },
         "active_in": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "type": "string"
           },
           "description": "The packages with the active plugin. `.` is the project root."
         },
         "manifest_rules": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "$ref": "#/definitions/PluginCheckRule"
           },
@@ -52050,10 +52007,7 @@
           "description": "The problems of the rule."
         },
         "package": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The workspace package of the rule. Absent for the project root."
         }
       },
@@ -52117,38 +52071,23 @@
           "description": "The stable code of the problem."
         },
         "glob": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The `manifests` glob."
         },
         "field_path": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The field path of the manifest."
         },
         "manifest": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The manifest, relative to the project root."
         },
         "entry": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": "string",
           "description": "The entry pattern or template."
         },
         "limit": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "description": "The limit that the rule exceeded."
         }
       },
@@ -52287,6 +52226,7 @@
         "template",
         "rules",
         "config_updated",
+        "config_path",
         "schema_version",
         "protocol_version",
         "type_aware",
@@ -52326,6 +52266,8 @@
       },
       "required": [
         "name",
+        "source",
+        "description",
         "rules"
       ],
       "description": "One configured rule pack."
@@ -52381,37 +52323,25 @@
           "description": "The imported names that a `banned-import` rule still allows."
         },
         "allowedFiles": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "type": "string"
           },
           "description": "The files that can produce a proof. Present only for a proof producer rule."
         },
         "proofKinds": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "type": "string"
           },
           "description": "The proof kinds that the rule limits. Present only for a proof producer rule."
         },
         "uniqueKinds": {
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "type": "boolean",
           "description": "Whether each proof kind has one producer."
         },
         "strictProvenance": {
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "type": "boolean",
           "description": "Whether the rule needs a known origin for each proof."
         }
       },
@@ -52421,7 +52351,8 @@
         "severity",
         "patterns",
         "files",
-        "exclude"
+        "exclude",
+        "message"
       ],
       "description": "One rule of a configured rule pack."
     },
@@ -52641,6 +52572,7 @@
       "required": [
         "path",
         "exists",
+        "zone",
         "boundary",
         "policy_rules",
         "severities",
@@ -52780,6 +52712,7 @@
         "rule_id",
         "kind",
         "patterns",
+        "message",
         "severity",
         "suppress_token"
       ],
@@ -53050,10 +52983,7 @@
           "description": "The state as one sentence for a person."
         },
         "removed": {
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "type": "boolean",
           "description": "Whether the command removed a file. Present only for `license-deactivate`."
         },
         "kind": {
@@ -53097,7 +53027,11 @@
       "required": [
         "schema_version",
         "state",
+        "tier",
+        "seats",
         "features",
+        "days_until_expiry",
+        "days_since_expiry",
         "refresh_suggested",
         "runtime_coverage_enabled",
         "license_path",
@@ -53188,7 +53122,9 @@
         "api_url",
         "key_type",
         "key_prefix",
+        "key_name",
         "store",
+        "key_out",
         "schema_version",
         "protocol_version",
         "type_aware",
@@ -53303,6 +53239,7 @@
       "required": [
         "state",
         "source",
+        "config_path",
         "admin_disabled",
         "explicit_decision",
         "install_grouping_token",
@@ -53638,8 +53575,11 @@
         "body",
         "digest",
         "diagnostics_included",
+        "issue_url",
         "new_issue_url",
-        "new_issue_url_truncated"
+        "new_issue_url_truncated",
+        "reason",
+        "submit_command"
       ],
       "description": "The feedback issue and what happened to it."
     },
