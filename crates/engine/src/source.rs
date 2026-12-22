@@ -106,8 +106,12 @@ pub mod inventory {
     pub struct InventoryEntry {
         /// Beacon-compatible function name.
         pub name: String,
-        /// 1-based source line of the function declaration.
+        /// 1-based source line that identifies the function. An instrumented
+        /// inventory has the line of the function name here.
         pub line: u32,
+        /// 1-based source line where the function node starts. Static analysis
+        /// uses this line.
+        pub declaration_line: u32,
         /// 1-indexed UTF-16 column of the function node start.
         pub start_column: u32,
         /// 1-based source line where the function node ends.
@@ -132,6 +136,7 @@ pub mod inventory {
             Self {
                 name: entry.name,
                 line: entry.line,
+                declaration_line: entry.line,
                 start_column: entry.start_column,
                 end_line: entry.end_line,
                 end_column: entry.end_column,

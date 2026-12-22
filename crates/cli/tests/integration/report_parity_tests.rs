@@ -1130,6 +1130,7 @@ fn truncated_current_audit_envelope_fails_closed_for_every_ci_surface() {
             "kind": "audit",
             "schema_version": fallow_output::AUDIT_SCHEMA_VERSION,
             "protocol_version": fallow_output::wire::REPORT_PROTOCOL_VERSION,
+            "exit_code": 0,
             "type_aware": {"enabled":false, "version":null},
             "summary": {"by_rule":{}},
             "verdict": "pass"

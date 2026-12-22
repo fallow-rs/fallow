@@ -292,6 +292,7 @@ fn sample_entry() -> InventoryEntry {
     InventoryEntry {
         name: "render".to_owned(),
         line: 42,
+        declaration_line: 42,
         start_column: 1,
         end_line: 50,
         end_column: 2,
@@ -612,6 +613,7 @@ fn entry(name: &str, line: u32, hash: &str) -> InventoryEntry {
     InventoryEntry {
         name: name.to_owned(),
         line,
+        declaration_line: line,
         start_column: 1,
         end_line: line + 1,
         end_column: 2,

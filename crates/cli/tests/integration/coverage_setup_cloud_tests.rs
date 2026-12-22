@@ -224,20 +224,35 @@ fn cloud_plan_for_a_node_service_sets_the_commit_sha_and_v8_coverage() {
 }
 
 #[test]
-fn cloud_plan_refuses_a_project_id_that_could_become_a_flag() {
+fn cloud_plan_refuses_invalid_input_in_the_selected_format() {
     let project = vite_project();
-    let output = run(
-        &[
-            "coverage",
-            "setup",
-            "--cloud",
-            "--json",
-            "--project-id=-x/web",
-        ],
-        project.path(),
-    );
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(output.stderr.contains("project id"), "{}", output.stderr);
+    for (flag, message) in [
+        // A leading `-` would read as a flag in the commands of the plan.
+        ("--project-id=-x/web", "project id"),
+        ("--git-sha=<deployed-sha>", "git sha"),
+        // The endpoint goes into a shell command.
+        (r#"--api-endpoint=https://x"; id; echo ""#, "API endpoint"),
+    ] {
+        for json in [&["--json"][..], &["--format", "json"]] {
+            let output = run(
+                &[&["coverage", "setup", "--cloud", flag], json].concat(),
+                project.path(),
+            );
+            assert_eq!(output.code, 2, "stdout: {}", output.stdout);
+            let error = parse_json(&output);
+            assert_eq!(error["error"], true, "{error}");
+            assert_eq!(error["exit_code"], 2, "{error}");
+            assert!(
+                error["message"].as_str().unwrap().contains(message),
+                "{error}"
+            );
+        }
+
+        let output = run(&["coverage", "setup", "--cloud", flag], project.path());
+        assert_eq!(output.code, 2, "stdout: {}", output.stdout);
+        assert!(output.stdout.is_empty(), "{}", output.stdout);
+        assert!(output.stderr.contains(message), "{}", output.stderr);
+    }
 }
 
 #[test]
@@ -466,26 +481,6 @@ fn cloud_plan_leaves_an_unsafe_build_dir_out_of_the_shell_steps() {
 }
 
 #[test]
-fn cloud_plan_refuses_an_endpoint_that_could_break_the_shell() {
-    let project = vite_project();
-    let output = run(
-        &[
-            "coverage",
-            "setup",
-            "--cloud",
-            "--json",
-            "--project-id",
-            "acme/web",
-            "--api-endpoint",
-            r#"https://x"; id; echo ""#,
-        ],
-        project.path(),
-    );
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(output.stderr.contains("API endpoint"), "{}", output.stderr);
-}
-
-#[test]
 fn cloud_plan_sends_every_step_to_a_custom_endpoint() {
     let project = vite_project();
     let output = run(
@@ -516,26 +511,6 @@ fn cloud_plan_sends_every_step_to_a_custom_endpoint() {
         steps.contains("https://staging.example.test/v1/deployments"),
         "{steps}"
     );
-}
-
-#[test]
-fn cloud_plan_refuses_an_invalid_explicit_sha() {
-    let project = vite_project();
-    let output = run(
-        &[
-            "coverage",
-            "setup",
-            "--cloud",
-            "--json",
-            "--project-id",
-            "acme/web",
-            "--git-sha",
-            "<deployed-sha>",
-        ],
-        project.path(),
-    );
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(output.stderr.contains("git sha"), "{}", output.stderr);
 }
 
 #[test]

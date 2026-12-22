@@ -538,11 +538,13 @@ fn instrumenter_function_info(
     context: &ModuleIndexContext,
     reachability: &Reachability<'_>,
 ) -> StaticFunctionInfo {
-    let static_used = !reachability.analysed.is_unused(&context.path, entry.line);
+    let static_used = !reachability
+        .analysed
+        .is_unused(&context.path, entry.declaration_line);
     let stable_id = function_identity_id(&context.rel, &entry.name, entry.line);
     let test_only_reference = reachability
         .full_tree
-        .map(|full| !static_used && !full.is_unused(&context.path, entry.line));
+        .map(|full| !static_used && !full.is_unused(&context.path, entry.declaration_line));
     StaticFunctionInfo {
         path: PathBuf::from(&context.rel),
         name: entry.name,
@@ -555,7 +557,10 @@ fn instrumenter_function_info(
             cognitive: metrics.cognitive,
             cyclomatic: metrics.cyclomatic,
             // `end_line` is inclusive, as in the complexity pass.
-            line_count: entry.end_line.saturating_sub(entry.line).saturating_add(1),
+            line_count: entry
+                .end_line
+                .saturating_sub(entry.declaration_line)
+                .saturating_add(1),
         }),
         caller_count: context.caller_count,
         owner_count: context.owner_count,
@@ -1999,6 +2004,31 @@ export const register = (app: { get: (path: string, handler: () => string) => vo
         };
         let index = build_static_index(&ctx, false).expect("static index should build");
         (dir, index)
+    }
+
+    /// The instrumenter gives a function the line of its name, and the unused
+    /// functions have the line of the `function` keyword.
+    #[test]
+    fn a_multiline_unused_export_stays_unused_at_the_line_of_its_name() {
+        let (_dir, index) = fixture_static_index_at(
+            &[
+                (
+                    "src/index.ts",
+                    "import { used } from './helpers';\nused();\n",
+                ),
+                (
+                    "src/helpers.ts",
+                    "export function\n  orphan() {\n  return 1;\n}\nexport function\n  used() {\n  return 2;\n}\n",
+                ),
+            ],
+            r#"{"name":"fixture","version":"0.0.0","type":"module","main":"src/index.ts"}"#,
+        );
+        for (name, line, static_used) in [("orphan", 2, false), ("used", 6, true)] {
+            let info = &index.by_stable_id[&function_identity_id("src/helpers.ts", name, line)];
+            assert_eq!(info.static_used, static_used, "{name}");
+            let cost = info.cost.as_ref().expect("a function has a cost");
+            assert_eq!(cost.line_count, 4, "{name}");
+        }
     }
 
     /// A module with three exports: one only a test file references, one the

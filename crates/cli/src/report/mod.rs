@@ -1073,8 +1073,9 @@ fn print_grouped_duplication_report(
 /// `exit_code` is the exit code that the gates of the run give. The review
 /// envelope states it.
 ///
-/// Returns `Some` with the result of the print for the four CI comment/review
-/// formats and `None` for every other output format, so callers keep their exhaustive match arms.
+/// Returns `Some` with the result of the print for the four CI comment and
+/// review formats. Returns `None` for each other format, so callers keep their
+/// exhaustive match arms.
 fn print_ci_comment_format_with_status(
     analysis: &str,
     findings: &[fallow_output::CodeClimateFinding],

@@ -189,7 +189,7 @@ struct SavedRender<'a> {
     resolver: Option<&'a crate::report::OwnershipResolver>,
     output: OutputFormat,
     quiet: bool,
-    exit_code: Option<u64>,
+    exit_code: Option<u8>,
 }
 
 /// Print the saved envelope in the format of `target`, with the mutation
@@ -249,9 +249,7 @@ fn print_saved_target(
                 resolver,
                 output,
                 mutation,
-                exit_code
-                    .and_then(|code| u8::try_from(code).ok())
-                    .unwrap_or(EXIT_OK),
+                exit_code.unwrap_or(EXIT_OK),
             )
         }
     }
@@ -846,7 +844,7 @@ struct SavedEnvelope {
     grouped_by: Option<GroupByMode>,
     /// The wire `exit_code` of the saved run, captured before
     /// `wire::read_report` strips top-level wire metadata.
-    exit_code: Option<u64>,
+    exit_code: Option<u8>,
 }
 
 pub const NORMALIZED_GROUPED_DEAD_CODE_MARKER: &str = "_fallow_report_normalized_grouped_dead_code";
@@ -879,10 +877,27 @@ fn prepare_saved_envelope(
     })
 }
 
+/// The `exit_code` of a saved run. Each current report has one. A report
+/// without `protocol_version` can omit it.
+fn saved_exit_code(envelope: &serde_json::Value) -> Result<Option<u8>, String> {
+    let Some(value) = envelope.get("exit_code") else {
+        return if envelope.get("protocol_version").is_some() {
+            Err("saved report is missing required field `exit_code`".to_owned())
+        } else {
+            Ok(None)
+        };
+    };
+    value
+        .as_u64()
+        .and_then(|code| u8::try_from(code).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!("saved report field `exit_code` must be an integer from 0 to 255, got {value}")
+        })
+}
+
 fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnvelope, String> {
-    let exit_code = envelope
-        .get("exit_code")
-        .and_then(serde_json::Value::as_u64);
+    let exit_code = saved_exit_code(&envelope)?;
     fallow_output::wire::read_report(&mut envelope)?;
     if let Some(root) = envelope.as_object_mut() {
         root.remove(NORMALIZED_GROUPED_DEAD_CODE_MARKER);
@@ -1346,7 +1361,7 @@ fn parse_envelope_kind(kind: &str) -> Option<EnvelopeKind> {
 fn prepare_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &mut serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) -> Result<(), String> {
     validate_audit_brief_gate_outcomes(kind, envelope, saved_exit_code)?;
     synthesize_audit_brief_gate_outcomes(kind, envelope, saved_exit_code);
@@ -1358,7 +1373,7 @@ fn prepare_audit_brief_gate_outcomes(
 fn validate_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) -> Result<(), String> {
     if kind != EnvelopeKind::Audit
         || envelope.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief")
@@ -1409,7 +1424,7 @@ fn validate_audit_brief_gate_outcomes(
 fn synthesize_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &mut serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) {
     if kind != EnvelopeKind::Audit
         || envelope.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief")
@@ -1544,6 +1559,23 @@ mod tests {
         ] {
             assert_eq!(validate_mutation_kind(kind), Ok(()), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_exit_code_is_valid_or_refused() {
+        let protocol = fallow_output::wire::REPORT_PROTOCOL_VERSION;
+        let current = |code| serde_json::json!({"protocol_version": protocol, "exit_code": code});
+        assert_eq!(saved_exit_code(&current(serde_json::json!(1))), Ok(Some(1)));
+        for code in [
+            serde_json::json!(300),
+            serde_json::json!(-1),
+            serde_json::json!("1"),
+            serde_json::Value::Null,
+        ] {
+            assert!(saved_exit_code(&current(code.clone())).is_err(), "{code}");
+        }
+        assert!(saved_exit_code(&serde_json::json!({"protocol_version": protocol})).is_err());
+        assert_eq!(saved_exit_code(&serde_json::json!({})), Ok(None));
     }
 
     #[test]

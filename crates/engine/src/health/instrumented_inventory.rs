@@ -32,21 +32,22 @@ pub fn walk_instrumented_source(
     path: &Path,
     source: &str,
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
-    let (mut entries, complexity) =
+    let (entries, complexity) =
         fallow_extract::inventory::walk_source_with_complexity(path, source);
-    if !entries.is_empty()
-        && let Some(functions) = instrumented_functions(path, source)
-    {
-        entries = with_instrumented_identities(entries, &functions);
-    }
+    let functions = if entries.is_empty() {
+        None
+    } else {
+        instrumented_functions(path, source)
+    };
+    let entries = match functions {
+        Some(functions) => with_instrumented_identities(entries, &functions),
+        None => entries.into_iter().map(InventoryEntry::from).collect(),
+    };
     let complexity = complexity
         .into_iter()
         .map(|(hash, metrics)| (hash, InventoryComplexity::from(metrics)))
         .collect();
-    (
-        entries.into_iter().map(InventoryEntry::from).collect(),
-        complexity,
-    )
+    (entries, complexity)
 }
 
 /// The `fnMap` entries of `source`, keyed on the byte offset of the function
@@ -84,12 +85,13 @@ fn parsed_filename(path: &Path) -> String {
 fn with_instrumented_identities(
     entries: Vec<WalkedEntry>,
     functions: &FxHashMap<u32, FnEntry>,
-) -> Vec<WalkedEntry> {
-    let mut kept: Vec<WalkedEntry> = Vec::with_capacity(entries.len());
-    for mut entry in entries {
-        let Some(function) = functions.get(&entry.body_offset) else {
+) -> Vec<InventoryEntry> {
+    let mut kept: Vec<InventoryEntry> = Vec::with_capacity(entries.len());
+    for walked in entries {
+        let Some(function) = functions.get(&walked.body_offset) else {
             continue;
         };
+        let mut entry = InventoryEntry::from(walked);
         let anonymous = is_anonymous(&entry.name);
         if anonymous && is_private_method(function) {
             continue;
@@ -99,6 +101,7 @@ fn with_instrumented_identities(
         }
         // A declaration takes the line of its name, which can be below the
         // `function` keyword. The start column then moves with the line.
+        // `declaration_line` keeps the line of the keyword.
         let start = &function.decl.start;
         if entry.line != start.line {
             entry.line = start.line;
@@ -109,10 +112,15 @@ fn with_instrumented_identities(
     kept
 }
 
-/// `v8_to_istanbul` gives a private method the name `#name`, and the walk
-/// gives it no name. A method with the string key `"#name"` has a name in both.
+/// `v8_to_istanbul` gives a private method the name `#name`, and a private
+/// accessor the name `get #name` or `set #name`. The walk gives them no name. A
+/// method with the string key `"#name"` has a name in both.
 fn is_private_method(function: &FnEntry) -> bool {
-    function.name.starts_with('#')
+    let name = function.name.as_str();
+    name.strip_prefix("get ")
+        .or_else(|| name.strip_prefix("set "))
+        .unwrap_or(name)
+        .starts_with('#')
 }
 
 /// Convert the body position of each function to a byte offset, in one pass
@@ -174,11 +182,16 @@ mod tests {
     #[test]
     fn the_inventory_has_the_identities_of_the_instrumenter() {
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, u32)]);
-        let cases: [Case<'_>; 6] = [
+        let cases: [Case<'_>; 7] = [
             (
                 "private.ts",
                 "class A {\n  #m() { return 1; }\n  run() { return this.#m(); }\n  \"#s\"() {}\n}\n(() => new A().run())();\n",
                 &[("run", 3), ("#s", 4), ("(anonymous_2)", 6)],
+            ),
+            (
+                "private-accessors.js",
+                "class A {\n  get #x() { return 1; }\n  set #x(v) {}\n  static get #y() { return 2; }\n  get \"#s\"() { return 3; }\n}\n(() => new A())();\n",
+                &[("get #s", 5), ("(anonymous_1)", 7)],
             ),
             (
                 "directive.ts",
