@@ -195,6 +195,9 @@ fn build_static_function(input: &BuildStaticFunctionInput<'_>) -> RuntimeStaticF
 }
 
 const SUPPORTED_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
+/// Component files. The walker parses the inline scripts of a Vue or Svelte
+/// file and the frontmatter of an Astro file.
+const COMPONENT_EXTENSIONS: &[&str] = &["vue", "svelte", "astro"];
 /// Whether the inventory walker can parse this file. Shared with the cloud
 /// analyze path, which walks the same tree to index instrumenter names.
 pub fn extension_supported(path: &Path) -> bool {
@@ -208,6 +211,14 @@ pub fn extension_supported(path: &Path) -> bool {
                 .iter()
                 .any(|s| s.eq_ignore_ascii_case(ext))
         })
+        || is_component(path)
+}
+
+/// Whether the file is a component, whose template can call its functions.
+fn is_component(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| COMPONENT_EXTENSIONS.contains(&ext))
 }
 
 fn is_typescript_declaration(path: &Path) -> bool {
