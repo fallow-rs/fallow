@@ -3,7 +3,7 @@
 //! Detects `SvelteKit` projects and marks route files, hooks, and convention files
 //! as entry points. Parses svelte.config.js to extract adapter dependencies.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::config_parser;
 use super::{Plugin, PluginResult};
@@ -238,11 +238,16 @@ impl Plugin for SvelteKitPlugin {
                 result.path_aliases.push(("$lib".to_string(), normalized));
             }
 
-            for (find, replacement) in ast.path_aliases(&["kit", "alias"]) {
+            let aliases = ast.path_aliases(&["kit", "alias"]);
+            for (find, replacement) in &aliases {
+                let replacement = config_parser::path_to_config_string(replacement);
+                let directory = replacement.strip_suffix("/*").unwrap_or(&replacement);
                 if let Some(normalized) =
-                    config_parser::normalize_config_path(&replacement, config_path, root)
+                    config_parser::normalize_config_path(directory, config_path, root)
                 {
-                    result.path_aliases.push((find, normalized));
+                    result
+                        .path_aliases
+                        .push((kit_alias_prefix(find, &aliases), normalized));
                 }
             }
 
@@ -263,6 +268,26 @@ impl Plugin for SvelteKitPlugin {
             result
         })
         .unwrap_or_default()
+    }
+}
+
+/// The path alias prefix of a `kit.alias` key.
+///
+/// `$content/*` matches each path below the directory and not `$content`
+/// itself, so it gives the prefix `$content/`. When the config also has the
+/// key without the wildcard, SvelteKit reads that key as an exact match, which
+/// the trailing `$` marks.
+fn kit_alias_prefix(find: &str, aliases: &[(String, PathBuf)]) -> String {
+    if let Some(directory) = find.strip_suffix("/*") {
+        return format!("{directory}/");
+    }
+    let has_wildcard_sibling = aliases
+        .iter()
+        .any(|(other, _)| other.strip_suffix("/*") == Some(find));
+    if has_wildcard_sibling {
+        format!("{find}$")
+    } else {
+        find.to_owned()
     }
 }
 
@@ -398,7 +423,9 @@ mod tests {
             export default {
                 kit: {
                     alias: {
-                        $utils: "./src/lib/utils"
+                        $utils: "./src/lib/utils",
+                        "$content": "./content.ts",
+                        "$content/*": ".velite/*"
                     }
                 }
             };
@@ -412,7 +439,11 @@ mod tests {
 
         assert_eq!(
             result.path_aliases,
-            vec![("$utils".to_string(), "src/lib/utils".to_string())]
+            vec![
+                ("$utils".to_string(), "src/lib/utils".to_string()),
+                ("$content$".to_string(), "content.ts".to_string()),
+                ("$content/".to_string(), ".velite".to_string()),
+            ]
         );
     }
 

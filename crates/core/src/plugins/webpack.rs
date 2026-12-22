@@ -342,7 +342,8 @@ fn config_directory_package(config_path: &Path, root: &Path) -> Option<PathBuf> 
 /// Register the `resolve.alias` entries of each config as path aliases.
 ///
 /// A trailing `$` marks an exact-match key, such as `react$`. The key does not
-/// match a subpath, such as `react/jsx-runtime`.
+/// match a subpath, such as `react/jsx-runtime`. A wildcard key, such as
+/// `@app/*`, matches each path below the directory.
 fn push_path_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -362,13 +363,14 @@ fn push_path_aliases(
         {
             continue;
         }
+        let (find, target) =
+            super::alias_replacement::split_directory_wildcard(&find, &replacement_str)
+                .unwrap_or((&find, &replacement_str));
         if let Some(normalized) =
-            config_parser::normalize_filesystem_config_path(&replacement, config_path, root)
-                .or_else(|| {
-                    config_parser::parent_relative_config_path(&replacement_str, config_path, root)
-                })
+            config_parser::normalize_filesystem_config_path(target, config_path, root)
+                .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
         {
-            super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
+            super::alias_replacement::push_path_alias(result, find, normalized, config_path, root);
         }
     }
 }
@@ -825,6 +827,7 @@ mod tests {
                     alias: {
                         '@components': path.resolve(__dirname, 'src/components'),
                         '@utils': path.join(__dirname, 'src/utils'),
+                        '@app/*': path.resolve(__dirname, 'src/app/*'),
                     },
                 },
             };
@@ -841,6 +844,7 @@ mod tests {
             vec![
                 ("@components".to_string(), "src/components".to_string()),
                 ("@utils".to_string(), "src/utils".to_string()),
+                ("@app/".to_string(), "src/app".to_string()),
             ]
         );
     }

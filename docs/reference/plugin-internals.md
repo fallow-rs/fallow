@@ -1139,6 +1139,10 @@ webpack is applied.
   installed package therefore gives no path alias. Its replacement file is an
   entry point, and an import of a subpath still loads the package.
 - An exact key that names no package of the project stays a path alias.
+- A wildcard key such as `"@app/*": "./src/*"` in webpack gives the prefix `@app/` and
+  the directory `src`. The option `kit.alias` of SvelteKit has the same form
+  (`sveltekit.rs`). When a SvelteKit config has the key with and without `/*`, the
+  key without `/*` is exact.
 
 ## Command wrappers in scripts
 
