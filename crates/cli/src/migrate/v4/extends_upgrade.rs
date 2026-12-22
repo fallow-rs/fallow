@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::files::{Edit, Plan};
 use super::support::{self, render_config_edits};
 use super::{
-    config, config_format, config_names, config_paths, extract_embedded_regression, parse,
-    promoted, security, take_ignored_clones,
+    config, config_format, config_paths, extract_embedded_regression, parse, promoted, security,
+    shown_path, take_ignored_clones, v4_spelling,
 };
 
 pub(super) struct LocalExtendsState {
@@ -77,7 +77,15 @@ fn upgrade_ancestor(
             .0;
             let mut after = before.clone();
             config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
-            record_ancestor_edit(plan, ancestor, file, &before, after, overrides)?;
+            record_ancestor_edit(
+                plan,
+                ancestor,
+                file,
+                &before,
+                after,
+                &FxHashMap::default(),
+                overrides,
+            )?;
         }
         return Ok(());
     }
@@ -104,6 +112,7 @@ fn upgrade_ancestor(
         config::keep_own_v3_mode(&mut after, &before, &effective)?;
     }
     extract_embedded_regression(plan, ancestor, &before)?;
+    let mut clone_names = FxHashMap::default();
     if let Some(keys) = ignored {
         let mut merged = effective;
         if merged == before {
@@ -120,11 +129,10 @@ fn upgrade_ancestor(
         config_paths::retain_saved(&plan.root, &mut merged);
         let mut settings = support::load_upgraded_settings(&merged)?;
         let mut clones = support::CloneKeys::new(&plan.root);
-        let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;
-        if full != keys {
-            notes.push("Check the recovered clone keys against the original revision.".into());
-        }
-        after["duplication"]["ignoredClones"] = json!(full);
+        let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        notes.extend(recovered.notes(&shown_path(&plan.root, ancestor)));
+        after["duplication"]["ignoredClones"] = json!(recovered.kept);
+        clone_names = recovered.renamed;
     }
     notes.extend(config::test_patterns_note(&pinned));
     for note in notes {
@@ -135,7 +143,15 @@ fn upgrade_ancestor(
     if after.pointer("/duplication/tests/ignore").is_some() {
         plan.note_v4_only_key("duplication.tests.ignore");
     }
-    record_ancestor_edit(plan, ancestor, file, &before, after, overrides)
+    record_ancestor_edit(
+        plan,
+        ancestor,
+        file,
+        &before,
+        after,
+        &clone_names,
+        overrides,
+    )
 }
 
 fn record_ancestor_edit(
@@ -144,6 +160,7 @@ fn record_ancestor_edit(
     mut file: Edit,
     before: &Value,
     after: Value,
+    clone_names: &FxHashMap<String, String>,
     overrides: &mut FxHashMap<PathBuf, Value>,
 ) -> Result<(), String> {
     if before != &after {
@@ -153,12 +170,7 @@ fn record_ancestor_edit(
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
-            &|key| {
-                config_names::v4_name(key)
-                    .or_else(|| support::replacement_rule_code(key))
-                    .or_else(|| support::closest_rule_name(key))
-                    .map(str::to_owned)
-            },
+            &|key| v4_spelling(key, clone_names),
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {

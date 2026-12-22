@@ -2011,6 +2011,169 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
     assert!(resaved["duplication"].is_object());
 }
 
+/// Write two files with one clone group. Return its full v4 key.
+fn write_clone_pair(root: &std::path::Path) -> String {
+    let body = |name: &str| {
+        let lines: String = (0..14)
+            .map(|i| format!("  const v{i} = items.filter((x) => x.id === {i}).length;\n"))
+            .collect();
+        format!("export function {name}(items) {{\n{lines}  return v0 + v13;\n}}\n")
+    };
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app","main":"a.js"}"#).unwrap();
+    fs::write(
+        root.join("a.js"),
+        format!("import {{ two }} from './b.js';\ntwo([]);\n{}", body("one")),
+    )
+    .unwrap();
+    fs::write(root.join("b.js"), body("two")).unwrap();
+    let report = parse_json(&run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]));
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    let fingerprint = report["findings"][0]["details"]["fingerprint"].as_str();
+    format!("{}:2", fingerprint.unwrap())
+}
+
+#[test]
+fn migrate_v4_omits_unmatched_ignored_clones_and_keeps_the_comments() {
+    let extends = "{\n  \"extends\": \"./base.jsonc\"\n}\n";
+    let jsonc = "{\n  \"duplicates\": {\n    // Why mild\n    \"mode\": \"mild\",\n    \"ignoredClones\": [\n      // Collision handle\n      \"HANDLE\", // same handle\n      // Deleted code\n      \"dup:deadbeef:2\",\n      // Shared body\n      \"SHORT\"\n    ]\n  }\n}\n";
+    let toml = "[duplicates]\n# Why mild\nmode = \"mild\" # same line\n# About the list\nignoredClones = [\n  # Collision handle\n  \"HANDLE\", # same handle\n  # Shared body\n  \"SHORT\",\n  # Deleted code\n  \"dup:deadbeef:2\",\n]\n";
+    for (files, edited, root) in [
+        (vec![(".fallowrc.jsonc", jsonc)], ".fallowrc.jsonc", "."),
+        (vec![("fallow.toml", toml)], "fallow.toml", "."),
+        (
+            vec![(".fallowrc.json", extends), ("base.jsonc", jsonc)],
+            "base.jsonc",
+            ".",
+        ),
+        (
+            vec![("packages/app/.fallowrc.jsonc", jsonc)],
+            "packages/app/.fallowrc.jsonc",
+            "packages/app",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(root);
+        let full = write_clone_pair(&root);
+        let short = format!("dup:{}", &full["dup:".len() + 8..]);
+        // V3.59 accepts this handle, but it reports the clone of the handle.
+        let handle = full.replace(":2", "-2:2");
+        for (name, text) in &files {
+            let text = text.replace("SHORT", &short).replace("HANDLE", &handle);
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        let path = root.to_str().unwrap();
+        let shown = edited.rsplit('/').next().unwrap();
+        let migrate = |options: &[&str]| {
+            let args = [&["migrate", "v4", "--root", path, "--quiet"], options].concat();
+            let run = run_fallow_raw(&args);
+            assert_eq!(run.code, 0, "{edited}: {} {}", run.stdout, run.stderr);
+            run
+        };
+        let omitted = |text: &str| {
+            text.contains(&format!(
+                "{shown}: omits 2 keys from duplication.ignoredClones ("
+            )) && text.contains(&handle)
+                && text.contains("dup:deadbeef:2")
+                && text.contains("fallow duplication --format json --quiet")
+        };
+        let before = fs::read_to_string(dir.path().join(edited)).unwrap();
+        for (options, unchanged) in [
+            (&["--format", "human"][..], true),
+            (&["--format", "json"], true),
+            (&["--write", "--format", "json"], false),
+        ] {
+            let run = migrate(options);
+            assert!(omitted(&run.stdout), "{options:?}: {}", run.stdout);
+            let now = fs::read_to_string(dir.path().join(edited)).unwrap();
+            assert_eq!(now == before, unchanged, "{options:?}: {now}");
+        }
+
+        let migrated = fs::read_to_string(dir.path().join(edited)).unwrap();
+        assert!(!migrated.contains("dup:deadbeef"), "{migrated}");
+        assert!(!migrated.contains(&handle), "{migrated}");
+        let lines: Vec<&str> = migrated.lines().map(str::trim).collect();
+        let shared = lines.iter().position(|line| line.ends_with(" Shared body"));
+        assert!(
+            lines[shared.unwrap() + 1].starts_with(&format!("\"{full}\"")),
+            "{migrated}"
+        );
+        for line in before.lines() {
+            if let Some(start) = line.find("# ").or_else(|| line.find("// ")) {
+                assert!(
+                    migrated.contains(&line[start..]),
+                    "lost {line} in {migrated}"
+                );
+            }
+        }
+
+        let run = run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
+        assert_eq!(run.code, 0, "{edited}: {} {}", run.stdout, run.stderr);
+        assert_eq!(parse_json(&run)["findings"], serde_json::json!([]));
+        let again = migrate(&["--write", "--format", "json"]);
+        assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+        assert!(!again.stdout.contains("omits"), "{}", again.stdout);
+    }
+}
+
+#[test]
+fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.to_str().unwrap();
+    write_clone_pair(root);
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":"base.json"},"rules":{"unused-exports":"error"}}"#,
+    )
+    .unwrap();
+    let baseline = r#"{"unused_files":["old.js"],"unused_exports":["b.js:x"],"unused_types":[],"unused_dependencies":["left-pad","isbot"],"unused_dev_dependencies":["react-dom"]}"#;
+    fs::write(root.join("base.json"), baseline).unwrap();
+
+    let args = ["migrate", "v4", "--root", path, "--format", "json"];
+    for options in [&[][..], &["--write"]] {
+        let run = run_fallow_raw(&[&args, options].concat());
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        for text in [
+            "base.json is a v3 dead-code baseline",
+            "2 in unused_dependencies, 1 in unused_dev_dependencies",
+            "fallow dead-code --save-baseline base.json",
+        ] {
+            assert!(run.stdout.contains(text), "{}", run.stdout);
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("base.json")).unwrap(),
+        baseline
+    );
+
+    // The documented step must work on the migrated project.
+    fs::remove_file(root.join("base.json")).unwrap();
+    let save = run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        path,
+        "--save-baseline",
+        root.join("base.json").to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert!(
+        root.join("base.json").exists(),
+        "{} {}",
+        save.stdout,
+        save.stderr
+    );
+    let run = run_fallow_raw(&["dead-code", "--root", path, "--quiet"]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
 #[test]
 fn migrate_v4_omits_unparsed_collision_clone_keys_and_refuses_ambiguous_legacy_shapes() {
     let dir = tempfile::tempdir().unwrap();

@@ -366,13 +366,13 @@ fn plan(
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(&merged)?;
     let mut clones = support::CloneKeys::new(&root);
+    let mut clone_names = rustc_hash::FxHashMap::default();
     if let Some(keys) = ignored {
-        let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;
-        if full != keys {
-            plan.notes
-                .push("Check the recovered clone keys against the original revision.".into());
-        }
-        after["duplication"]["ignoredClones"] = json!(full);
+        let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        plan.notes
+            .extend(recovered.notes(&shown_path(&root, &path)));
+        after["duplication"]["ignoredClones"] = json!(recovered.kept);
+        clone_names = recovered.renamed;
     }
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
@@ -388,12 +388,7 @@ fn plan(
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
-            &|key| {
-                config_names::v4_name(key)
-                    .or_else(|| support::replacement_rule_code(key))
-                    .or_else(|| support::closest_rule_name(key))
-                    .map(str::to_owned)
-            },
+            &|key| v4_spelling(key, &clone_names),
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {
@@ -413,6 +408,23 @@ fn plan(
     config_hints::add(&mut plan, &local_extends.handled);
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
+}
+
+fn shown_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The v4 spelling of a config member or of an ignored clone key.
+fn v4_spelling(name: &str, clone_names: &rustc_hash::FxHashMap<String, String>) -> Option<String> {
+    clone_names.get(name).cloned().or_else(|| {
+        config_names::v4_name(name)
+            .or_else(|| support::replacement_rule_code(name))
+            .or_else(|| support::closest_rule_name(name))
+            .map(str::to_owned)
+    })
 }
 
 /// Keep the v3 normalization of a config that inherits duplication settings.

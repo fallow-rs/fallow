@@ -2,7 +2,7 @@ use super::{
     BOM, ConfigFormat, ConfigWriteError, ConfigWriteResult, json_to_cst_input, json_to_toml_item,
     json_to_toml_value, parse_toml_document, preserve_line_endings,
 };
-use jsonc_parser::cst::{CstObject, CstRootNode};
+use jsonc_parser::cst::{CstNode, CstObject, CstRootNode};
 use serde_json::{Map, Value};
 use toml_edit::{Array, TableLike};
 
@@ -11,9 +11,10 @@ pub type MemberRename<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// Apply object member edits to a config. Keep comments and formatting on
 /// unchanged members, including those in an override. An array that only gets
-/// new entries at its end keeps the comments and layout of its old entries. A
-/// member that `rename` names keeps its place and comments when `after` has
-/// the new name and `before` does not.
+/// new entries at its end keeps the comments and layout of its old entries.
+/// An array of strings also keeps its comments when each entry stays, gets the
+/// name from `rename`, or goes away. A member that `rename` names keeps its
+/// place and comments when `after` has the new name and `before` does not.
 ///
 /// # Errors
 ///
@@ -136,6 +137,28 @@ fn edit_json(
                 let array = object.array_value(key).ok_or_else(invalid_shape)?;
                 for entry in appended(old, new).into_iter().flatten() {
                     array.append(json_to_cst_input(entry));
+                }
+            }
+            (Some(Value::Array(old)), Value::Array(new))
+                if entry_edits(old, new, rename).is_some() =>
+            {
+                let entries = object
+                    .array_value(key)
+                    .ok_or_else(invalid_shape)?
+                    .elements();
+                let edits = entry_edits(old, new, rename).unwrap_or_default();
+                for (entry, edit) in entries.into_iter().zip(edits) {
+                    match edit {
+                        EntryEdit::Keep => {}
+                        EntryEdit::Rename(text) => {
+                            let raw = serde_json::to_string(text).map_err(|_| invalid_shape())?;
+                            entry
+                                .as_string_lit()
+                                .ok_or_else(invalid_shape)?
+                                .set_raw_value(raw);
+                        }
+                        EntryEdit::Remove => remove_json_entry(entry),
+                    }
                 }
             }
             (Some(_), _) => object
@@ -279,12 +302,140 @@ fn edit_table(
                     .ok_or_else(invalid_shape)?;
                 append_toml_entries(array, appended(old, new).unwrap_or_default())?;
             }
-            _ => {
-                table.insert(key, json_to_toml_item(value)?);
+            (Some(Value::Array(old)), Value::Array(new))
+                if entry_edits(old, new, rename).is_some()
+                    && table.get(key).is_some_and(toml_edit::Item::is_array) =>
+            {
+                let array = table
+                    .get_mut(key)
+                    .and_then(toml_edit::Item::as_array_mut)
+                    .ok_or_else(invalid_shape)?;
+                edit_toml_entries(array, entry_edits(old, new, rename).unwrap_or_default());
             }
+            _ => replace_toml_member(table, key, json_to_toml_item(value)?),
         }
     }
     Ok(())
+}
+
+/// Set a member. `TableLike::insert` clears the comments of a key that the
+/// table has, so a plain value changes in place.
+fn replace_toml_member(table: &mut dyn TableLike, key: &str, mut item: toml_edit::Item) {
+    let old = table.get_mut(key).and_then(toml_edit::Item::as_value_mut);
+    if let (Some(old), Some(new)) = (old, item.as_value_mut()) {
+        *new.decor_mut() = old.decor().clone();
+        *old = new.clone();
+    } else {
+        table.insert(key, item);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EntryEdit<'a> {
+    Keep,
+    Rename(&'a str),
+    Remove,
+}
+
+/// The edit of each entry of `old` that gives `new`, or `None` when the
+/// arrays have another type or differ in another way.
+fn entry_edits<'a>(
+    old: &[Value],
+    new: &'a [Value],
+    rename: MemberRename<'_>,
+) -> Option<Vec<EntryEdit<'a>>> {
+    let mut rest = new.iter().peekable();
+    let mut edits = Vec::with_capacity(old.len());
+    for entry in old {
+        let text = entry.as_str()?;
+        let next = rest.peek().and_then(|value| value.as_str());
+        let edit = match next {
+            Some(next) if next == text => EntryEdit::Keep,
+            Some(next) if rename(text).as_deref() == Some(next) => EntryEdit::Rename(next),
+            _ => EntryEdit::Remove,
+        };
+        if !matches!(edit, EntryEdit::Remove) {
+            rest.next();
+        }
+        edits.push(edit);
+    }
+    rest.next().is_none().then_some(edits)
+}
+
+/// Remove a string entry from a JSON array. `CstNode::remove` also removes a
+/// comment at the end of the same line, so keep that comment here.
+fn remove_json_entry(entry: CstNode) {
+    let is_token = |node: &CstNode, value| node.as_token().is_some_and(|t| t.value() == value);
+    let line: Vec<_> = entry
+        .next_siblings()
+        .take_while(|node| !node.is_newline())
+        .collect();
+    let has_comment = line.iter().any(CstNode::is_comment)
+        && line
+            .iter()
+            .all(|node| node.is_trivia() || is_token(node, ',') || is_token(node, ']'));
+    let (true, Some(text)) = (has_comment, entry.as_string_lit()) else {
+        entry.remove();
+        return;
+    };
+    // Without a comma after the last entry, the entry before it loses its own.
+    let comma = line.iter().find(|node| is_token(node, ',')).cloned();
+    let comma = comma.or_else(|| entry.previous_siblings().find(|node| is_token(node, ',')));
+    for node in line.iter().take_while(|node| !node.is_comment()) {
+        if let Some(space) = node.as_whitespace() {
+            space.remove();
+        }
+    }
+    if let Some(comma) = comma.and_then(|node| node.as_token()) {
+        comma.remove();
+    }
+    text.set_raw_value(String::new());
+}
+
+/// Edit the entries of a TOML array in place. TOML keeps a comment in the
+/// text around an entry, so the text of a removed entry moves to the next
+/// entry or to the end of the array.
+fn edit_toml_entries(array: &mut toml_edit::Array, edits: Vec<EntryEdit<'_>>) {
+    fn text(raw: Option<&toml_edit::RawString>) -> &str {
+        raw.and_then(toml_edit::RawString::as_str)
+            .unwrap_or_default()
+    }
+    let mut moved: Option<String> = None;
+    let mut index = 0;
+    for edit in edits {
+        let Some(entry) = array.get_mut(index) else {
+            return;
+        };
+        let mut prefix = text(entry.decor().prefix()).to_owned();
+        if let Some(before) = moved.take() {
+            prefix = before + prefix.trim_start();
+        }
+        match edit {
+            EntryEdit::Remove => {
+                prefix.push_str(text(entry.decor().suffix()).trim_start());
+                moved = Some(prefix);
+                array.remove(index);
+                continue;
+            }
+            EntryEdit::Keep => entry.decor_mut().set_prefix(prefix),
+            EntryEdit::Rename(name) => {
+                let mut value = toml_edit::Value::from(name);
+                *value.decor_mut() = entry.decor().clone();
+                value.decor_mut().set_prefix(prefix);
+                *entry = value;
+            }
+        }
+        index += 1;
+    }
+    if let Some(before) = moved.filter(|text| text.contains('#')) {
+        let trailing = array.trailing().as_str().unwrap_or_default();
+        let trailing = if trailing.contains('#') {
+            before + trailing.trim_start()
+        } else {
+            format!("{}\n", before.trim_end())
+        };
+        array.set_trailing(trailing);
+    }
 }
 
 #[cfg(test)]
@@ -324,7 +475,78 @@ mod tests {
             &rename,
         )
         .unwrap();
-        assert_eq!(toml, "# About old\nnew = { a = 2 }\nlast = true\n");
+        assert_eq!(toml, "# About old\nnew = {a = 2}\nlast = true\n");
+    }
+
+    #[test]
+    fn string_entries_change_in_place_and_keep_every_comment() {
+        let rename = |key: &str| (key == "short").then(|| "full".to_owned());
+        for (format, source, old, new, expected) in [
+            (
+                ConfigFormat::Json,
+                "{\n  \"a\": [\n    // one\n    \"x\", // same x\n    // two\n    \"short\", // same short\n    // three\n    \"y\"\n    // end\n  ]\n}\n",
+                json!(["x", "short", "y"]),
+                json!(["full"]),
+                "{\n  \"a\": [\n    // one\n    // same x\n    // two\n    \"full\" // same short\n    // three\n    // end\n  ]\n}\n",
+            ),
+            (
+                ConfigFormat::Json,
+                "{\"a\": [\"x\", /* short */ \"short\", \"y\" /* y */]}",
+                json!(["x", "short", "y"]),
+                json!(["full"]),
+                "{\"a\": [ /* short */ \"full\" /* y */]}",
+            ),
+            (
+                ConfigFormat::Toml,
+                "a = [\n  # one\n  \"x\", # same x\n  # two\n  \"short\", # same short\n  # three\n  \"y\", # same y\n  # end\n]\n",
+                json!(["x", "short", "y"]),
+                json!(["full"]),
+                "a = [\n  # one\n  # same x\n  # two\n  \"full\", # same short\n  # three\n  # same y\n  # end\n]\n",
+            ),
+            (
+                ConfigFormat::Toml,
+                "a = [\n  \"short\",\n  # gone\n  \"x\" # same x\n]\n",
+                json!(["short", "x"]),
+                json!(["full"]),
+                "a = [\n  \"full\"\n  # gone\n  # same x\n]\n",
+            ),
+            (
+                ConfigFormat::Toml,
+                "# list\na = [\"x\", \"short\"] # after\n",
+                json!(["x", "short"]),
+                json!(["full"]),
+                "# list\na = [\"full\"] # after\n",
+            ),
+            (
+                ConfigFormat::Toml,
+                "a = [\n  # one\n  \"x\",\n]\n",
+                json!(["x"]),
+                json!([]),
+                "a = [\n  # one\n]\n",
+            ),
+            (
+                ConfigFormat::Toml,
+                "# mode\na = \"mild\" # same line\n",
+                json!("mild"),
+                json!("exact"),
+                "# mode\na = \"exact\" # same line\n",
+            ),
+        ] {
+            let rendered = render_config_edits(
+                source,
+                format,
+                &object(json!({"a": old})),
+                &object(json!({"a": new})),
+                &rename,
+            )
+            .unwrap();
+            let parsed: Value = match format {
+                ConfigFormat::Json => crate::jsonc::parse_to_value(&rendered).unwrap(),
+                ConfigFormat::Toml => toml::from_str(&rendered).unwrap(),
+            };
+            assert_eq!(parsed, json!({"a": new}), "{rendered}");
+            assert_eq!(rendered, expected);
+        }
     }
 
     fn append_entry(source: &str, format: ConfigFormat, old: &Value) -> String {

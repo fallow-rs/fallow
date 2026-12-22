@@ -14,6 +14,9 @@ pub(super) enum ConvertError {
     HealthMissingIdentities,
     /// Legacy v3 health baseline has ambiguous file-lines categories.
     HealthAmbiguousCategories,
+    /// Legacy v3 dead-code entries do not name their source file. Each
+    /// category has the number of such entries.
+    DeadCodeMissingSource(Vec<(String, usize)>),
     /// Other conversion error.
     Message(String),
 }
@@ -47,6 +50,24 @@ impl ConvertError {
                 format!(
                     "ambiguous health categories. {}",
                     save_cmd("fallow health --save-baseline")
+                )
+            }
+            Self::DeadCodeMissingSource(categories) => {
+                let guidance = match display_path {
+                    Some(path) => match shell_baseline_arg(path) {
+                        Some(arg) => format!(
+                            "Remove or move {path} first, then from the project root run `fallow dead-code --save-baseline {arg}`, or save to a new path."
+                        ),
+                        None => format!(
+                            "Remove or move {path} first, then save a new dead-code baseline from the project root."
+                        ),
+                    },
+                    None => "Remove or move the legacy file first, or save to a new path with `fallow dead-code --save-baseline <path>`.".into(),
+                };
+                let names: Vec<_> = categories.into_iter().map(|(name, _)| name).collect();
+                format!(
+                    "cannot convert {} without source information. {guidance}",
+                    names.join(", ")
                 )
             }
             Self::Message(message) => message,
@@ -111,7 +132,7 @@ pub(super) fn convert_for_migration(
     let mode = saved_baseline_mode(&data).map_err(ConvertError::Message)?;
     let kind = data["kind"].as_str();
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
-        convert_dead_code(&mut data, mode, display_path).map_err(ConvertError::Message)?;
+        convert_dead_code(&mut data, mode)?;
         BaselineFile::migrate_suppression_targets(&mut data);
         json!({"version":4,"dead_code":data})
     } else if matches!(kind, Some("dupes" | "duplication"))
@@ -228,46 +249,45 @@ fn convert_health(
 fn convert_dead_code(
     data: &mut Value,
     mode: fallow_output::BaselineMode,
-    display_path: Option<&str>,
-) -> Result<(), String> {
-    let fields = data.as_object_mut().ok_or("invalid dead-code baseline")?;
+) -> Result<(), ConvertError> {
+    let invalid = |message: &str| ConvertError::Message(message.to_owned());
+    let fields = data
+        .as_object_mut()
+        .ok_or_else(|| invalid("invalid dead-code baseline"))?;
     fields.remove("kind");
     if !fields.contains_key("identity") {
+        let mut missing_source = Vec::new();
         for (category, entries) in fields.iter_mut() {
             if category == "scope_reasons" || category == "analysis_identity" {
                 continue;
             }
+            let mut unconverted = 0;
             for entry in entries
                 .as_array_mut()
-                .ok_or("expected an array of baseline keys")?
+                .ok_or_else(|| invalid("expected an array of baseline keys"))?
             {
-                let key = entry
+                match entry
                     .as_str()
                     .and_then(|key| canonical_from_legacy(category, key))
-                    .ok_or_else(|| {
-                        let guidance = match display_path {
-                            Some(path) => match shell_baseline_arg(path) {
-                                Some(arg) => format!(
-                                    "Remove or move {path} first, then from the project root run `fallow dead-code --save-baseline {arg}`, or save to a new path."
-                                ),
-                                None => format!(
-                                    "Remove or move {path} first, then save a new dead-code baseline from the project root."
-                                ),
-                            },
-                            None => "Remove or move the legacy file first, or save to a new path with `fallow dead-code --save-baseline <path>`.".into(),
-                        };
-                        format!("cannot convert {category} without source information. {guidance}")
-                    })?;
-                *entry = Value::String(key);
+                {
+                    Some(key) => *entry = Value::String(key),
+                    None => unconverted += 1,
+                }
             }
+            if unconverted > 0 {
+                missing_source.push((category.clone(), unconverted));
+            }
+        }
+        if !missing_source.is_empty() {
+            return Err(ConvertError::DeadCodeMissingSource(missing_source));
         }
         fields.insert("identity".into(), json!(BASELINE_KEY_SCHEME));
     }
     let identity = fields
         .entry("analysis_identity")
         .or_insert_with(|| json!(fallow_types::semantic::SemanticAnalysisIdentity::syntactic()));
-    let semantic =
-        Deserialize::deserialize(&*identity).map_err(|_| "invalid baseline analysis identity")?;
+    let semantic = Deserialize::deserialize(&*identity)
+        .map_err(|_| invalid("invalid baseline analysis identity"))?;
     data["settings"] = json!(BaselineSettings::dead_code(&semantic, mode));
     Ok(())
 }
