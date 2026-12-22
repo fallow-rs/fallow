@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 
 use super::{AnalysisResults, catalog_sort_key, sort_constant_parameters, sort_rows};
+use crate::cmp_paths;
 
 /// A boxed sort unit for one independent finding vector.
 pub type SortTask<'a> = Box<dyn FnOnce() + Send + 'a>;
@@ -160,8 +161,7 @@ impl AnalysisResults {
 
 fn sort_stale_suppressions_slice(rows: &mut [super::StaleSuppression]) {
     sort_rows(rows, |a, b| {
-        a.path
-            .cmp(&b.path)
+        cmp_paths(&a.path, &b.path)
             .then(a.line.cmp(&b.line))
             .then(a.col.cmp(&b.col))
     });
