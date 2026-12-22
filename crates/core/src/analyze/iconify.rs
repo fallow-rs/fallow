@@ -1,5 +1,5 @@
 //! Credit `@iconify-json/<prefix>` packages from static icon strings (issues
-//! #608 and #955).
+//! #608, #955 and #7238).
 //!
 //! Iconify icon components consume an icon set through a build-time string name
 //! (`<Icon name="jam:github" />`) rather than a JavaScript `import`, so the
@@ -11,8 +11,8 @@
 //! collection that unplugin-icons falls back to, and `unplugin-icons` itself.
 //!
 //! The extraction layer records exact collection prefixes seen in markup on
-//! [`ModuleInfo::iconify_prefixes`] and Nuxt UI icon class suffixes seen in Vue
-//! script-side object data on [`ModuleInfo::iconify_icon_names`]. This bridge
+//! [`ModuleInfo::iconify_prefixes`] and icon classes such as `i-lucide-house` on
+//! [`ModuleInfo::iconify_icon_names`]. This bridge
 //! maps those values to declared `@iconify-json/<prefix>` packages and returns
 //! the list of packages to credit as referenced dependencies, GATED on the
 //! project actually declaring an Iconify-ecosystem dependency. Crediting only
@@ -94,7 +94,7 @@ fn declared_iconify_collection_names(declared: &FxHashSet<String>) -> Vec<String
 fn icon_name_matches_collection(icon_name: &str, collection: &str) -> bool {
     icon_name
         .strip_prefix(collection)
-        .is_some_and(|rest| rest.starts_with('-') && rest.len() > 1)
+        .is_some_and(|rest| rest.starts_with('-'))
 }
 
 /// The icon set of an unplugin-icons import: `lucide` for `~icons/lucide/x`.

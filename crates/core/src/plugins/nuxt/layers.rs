@@ -5,9 +5,16 @@ use std::path::{Path, PathBuf};
 use rustc_hash::FxHashMap;
 
 use super::{
-    NUXT_CONFIG_FILES, auto_registered_layer_dirs, config_parser, default_nuxt_src_dir,
-    extract_nuxt_src_dir, has_layer_config, is_local_path, local_layer_dirs, project_read,
+    LAYER_CONFIG_FILES, NUXT_CONFIG_FILES, auto_registered_layer_dirs, config_parser,
+    default_nuxt_src_dir, extract_nuxt_src_dir, is_local_path, local_layer_dirs, project_read,
 };
+
+/// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
+pub(super) fn has_layer_config(root: &Path, dir: &Path) -> bool {
+    LAYER_CONFIG_FILES
+        .iter()
+        .any(|file| project_read::is_probed_project_file(root, &dir.join(file)))
+}
 
 /// Keep the facts from a file for the duration of a layer walk. The local,
 /// outside and package searches can all reach the same file.

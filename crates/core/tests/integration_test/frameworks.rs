@@ -987,13 +987,13 @@ fn nuxt_ui_script_icon_strings_credit_icon_set_packages() {
         .iter()
         .map(|d| d.dep.package_name.as_str())
         .collect();
-    assert!(
-        !unused_dep_names.contains(&"@iconify-json/simple-icons"),
-        "@iconify-json/simple-icons should be credited via the Nuxt UI icon string: {unused_dep_names:?}"
-    );
+    for used in ["simple-icons", "circle-flags", "lucide"] {
+        let name = format!("@iconify-json/{used}");
+        assert!(!unused_dep_names.contains(&name.as_str()), "{name}");
+    }
     assert!(
         unused_dep_names.contains(&"@iconify-json/simple"),
-        "shorter matching Iconify collections should not be credited by a longer icon string: {unused_dep_names:?}"
+        "a longer set name or a commented-out icon must not credit a shorter set: {unused_dep_names:?}"
     );
     assert!(
         unused_dep_names.contains(&"unused-dep"),
