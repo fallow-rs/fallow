@@ -780,6 +780,16 @@ mod tests {
                 "custom-runner -- tool",
                 Some(r#"{"name":"@acme/tool","bin":"./b.js"}"#),
             ),
+            (
+                "runner",
+                "custom-runner build",
+                Some(r#"{"name":"@acme/build","bin":"./b.js"}"#),
+            ),
+            (
+                "@acme/unnamed",
+                "custom-runner unnamed",
+                Some(r#"{"name":"","bin":"./b.js"}"#),
+            ),
             ("wait-on", "with-server 'wait-on http://localhost'", None),
             ("@acme/tool", "a&&RUN=tool custom-runner", None),
             ("tool", "node ./node_modules/.bin/tool", None),

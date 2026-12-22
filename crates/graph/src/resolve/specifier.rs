@@ -96,12 +96,12 @@ pub(super) fn resolve_with_extension_policy(
     style_context: bool,
 ) -> Result<Resolution, ResolveError> {
     if !style_context {
-        super::work::note_oxc_resolve();
+        super::work::note_oxc_resolve(specifier);
         if let Ok(resolved) = ctx.script_resolver.resolve(directory, specifier) {
             return Ok(resolved);
         }
     }
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     ctx.resolver.resolve(directory, specifier)
 }
 

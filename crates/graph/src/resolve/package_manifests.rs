@@ -78,6 +78,23 @@ impl PackageManifests {
             .flat_map(|positions| positions.iter().map(|&pos| &self.list[pos]))
     }
 
+    /// Report the targets of each `imports` map. The resolver follows such a
+    /// target itself, so the import site names only the `#` key.
+    pub(super) fn note_import_map_requests(&self) {
+        fn note(value: &serde_json::Value) {
+            match value {
+                serde_json::Value::String(target) => crate::missed_probes::note_request(target),
+                serde_json::Value::Array(targets) => targets.iter().for_each(note),
+                serde_json::Value::Object(targets) => targets.values().for_each(note),
+                _ => {}
+            }
+        }
+        self.list
+            .iter()
+            .filter_map(|manifest| manifest.package_json.imports.as_ref())
+            .for_each(note);
+    }
+
     /// The manifest whose `root` or `canonical_root` holds `from_file`, with
     /// the most components in `root`. On a tie, the manifest that comes last
     /// in the list wins.

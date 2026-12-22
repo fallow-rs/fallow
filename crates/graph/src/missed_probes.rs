@@ -31,6 +31,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
+use crate::resolve::{extract_package_name, is_bare_specifier};
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Active>>> = const { RefCell::new(None) };
@@ -52,6 +53,9 @@ struct Active {
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
+    /// Requested packages with a dot in the name, such as `foo.css` for
+    /// `foo.css/theme`.
+    dotted_packages: DashSet<String, FxBuildHasher>,
     crossed: CrossedRecorder,
 }
 
@@ -73,6 +77,7 @@ impl MissRecorder {
             scopes,
             paths: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
+            dotted_packages: DashSet::with_hasher(FxBuildHasher),
             crossed: CrossedRecorder::new(root, files),
         })))
     }
@@ -112,7 +117,15 @@ impl MissRecorder {
         let extensions = crate::resolve::build_extensions(&[]);
         for entry in &mut missed.dirs {
             if is_below_node_modules(Path::new(&entry.dir)) {
-                drop_extension_probes(&mut entry.names, &extensions);
+                let scope = entry
+                    .dir
+                    .rsplit('/')
+                    .next()
+                    .filter(|name| name.starts_with('@'));
+                drop_extension_probes(&mut entry.names, &extensions, |name| match scope {
+                    Some(scope) => active.dotted_packages.contains(&format!("{scope}/{name}")),
+                    None => active.dotted_packages.contains(name),
+                });
             }
         }
         let mut package_manifests: Vec<String> = active
@@ -250,8 +263,13 @@ impl MissedProbes {
 /// makes such a file, and the check of each name costs a system call on a warm
 /// run. A name with further extensions, such as `x.ts` with `x.ts.js`, was
 /// itself imported. `.js` is a usual end of a package name, as in `chart.js`,
-/// so those names stay.
-fn drop_extension_probes(names: &mut Vec<String>, extensions: &[String]) {
+/// so those names stay. A name that `is_requested` accepts stays too: for
+/// `foo.css/theme`, the resolver checks only the directory `foo.css`.
+fn drop_extension_probes(
+    names: &mut Vec<String>,
+    extensions: &[String],
+    is_requested: impl Fn(&str) -> bool,
+) {
     let missed = std::mem::take(names);
     let is_missed = |name: &str| {
         missed
@@ -264,12 +282,31 @@ fn drop_extension_probes(names: &mut Vec<String>, extensions: &[String]) {
             .filter(|extension| *extension != ".js")
             .any(|extension| name.strip_suffix(extension.as_str()).is_some_and(is_missed))
             && !is_missed(&format!("{name}.js"))
+            && !is_requested(name)
     };
     *names = missed
         .iter()
         .filter(|name| !is_extension_probe(name))
         .cloned()
         .collect();
+}
+
+/// Report that the resolver looks for `specifier`.
+pub(crate) fn note_request(specifier: &str) {
+    if !specifier.contains('.') || !is_bare_specifier(specifier) {
+        return;
+    }
+    let package = extract_package_name(specifier);
+    if !package.contains('.') {
+        return;
+    }
+    CURRENT.with_borrow(|current| {
+        if let Some(active) = current
+            && !active.dotted_packages.contains(&package)
+        {
+            active.dotted_packages.insert(package);
+        }
+    });
 }
 
 /// Report that a resolution step found nothing at `path`.

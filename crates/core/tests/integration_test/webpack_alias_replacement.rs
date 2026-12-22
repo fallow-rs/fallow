@@ -387,3 +387,116 @@ fn package_alias_import_resolves_to_the_replacement_package() {
         );
     }
 }
+
+/// A manifest covers the files of its own package. The `react` entry of
+/// `packages/other` says nothing about the imports of `apps/web`.
+#[test]
+fn package_alias_applies_when_only_another_workspace_declares_the_package() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{"name":"repro","private":true,"workspaces":["apps/*","packages/*"]}"#,
+    );
+    write(
+        &root.join("apps/web/package.json"),
+        r#"{"name":"web","private":true,"main":"src/index.js","dependencies":{"@acme/shim":"*"},"devDependencies":{"vite":"6"}}"#,
+    );
+    write(
+        &root.join("apps/web/vite.config.js"),
+        r#"export default { resolve: { alias: { react: "@acme/shim" } } };"#,
+    );
+    write(
+        &root.join("apps/web/src/index.js"),
+        "import { h } from 'react';\nconsole.log(h);\n",
+    );
+    write(
+        &root.join("packages/other/package.json"),
+        r#"{"name":"other","private":true,"main":"index.js","dependencies":{"react":"19"}}"#,
+    );
+    write(
+        &root.join("packages/other/index.js"),
+        "import { useState } from 'react';\nconsole.log(useState);\n",
+    );
+    write(
+        &root.join("packages/shim/package.json"),
+        r#"{"name":"@acme/shim","private":true,"exports":"./index.js"}"#,
+    );
+    write(
+        &root.join("packages/shim/index.js"),
+        "export const h = 1;\nexport const dead = 2;\n",
+    );
+    let mut config = create_config(root.to_path_buf());
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
+
+    let results = crate::run(&config).expect("analysis");
+
+    assert_eq!(unlisted_and_unresolved(&results), [""; 0]);
+    assert_eq!(
+        unused_export_keys(&results, root),
+        ["packages/shim/index.js:dead"]
+    );
+    assert!(
+        results.unused_dependencies.is_empty(),
+        "each package uses its own dependency: {:?}",
+        results.unused_dependencies
+    );
+}
+
+/// The member reads of a module object from `require()` are not tracked, so
+/// the namespace re-exports of a required entry stay credited. An alias gives
+/// the same findings as a `require()` of the replacement package itself. The
+/// workspace package `@acme/legacy` has no `lost` file, so that import has no
+/// target before the alias applies.
+#[test]
+fn package_alias_of_a_require_call_keeps_the_commonjs_provenance() {
+    let findings = |specifier: &str| {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        write(
+            &root.join("package.json"),
+            r#"{"name":"repro","private":true,"main":"src/index.js","workspaces":["packages/*"],"dependencies":{"@acme/shim":"*"},"devDependencies":{"webpack":"5"}}"#,
+        );
+        write(
+            &root.join("webpack.config.js"),
+            r#"module.exports = { entry: "./src/index.js", resolve: { alias: { react: "@acme/shim", "@acme/legacy": "@acme/shim" } } };"#,
+        );
+        write(
+            &root.join("src/index.js"),
+            &format!("const shim = require('{specifier}');\nconsole.log(shim.api.used);\n"),
+        );
+        write(
+            &root.join("packages/shim/package.json"),
+            r#"{"name":"@acme/shim","private":true,"exports":{".":"./index.js","./lost":"./index.js"}}"#,
+        );
+        write(
+            &root.join("packages/legacy/package.json"),
+            r#"{"name":"@acme/legacy","private":true}"#,
+        );
+        write(
+            &root.join("packages/shim/index.js"),
+            "export * as api from './api.js';\n",
+        );
+        write(
+            &root.join("packages/shim/api.js"),
+            "export const used = 1;\nexport const other = 2;\n",
+        );
+        let mut config = create_config(root.to_path_buf());
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
+        let results = crate::run(&config).expect("analysis");
+        (
+            unlisted_and_unresolved(&results),
+            unused_export_keys(&results, root),
+        )
+    };
+
+    let direct = findings("@acme/shim");
+    assert_eq!(direct, (Vec::new(), Vec::new()));
+    for alias in ["react", "@acme/legacy/lost"] {
+        assert_eq!(findings(alias), direct, "{alias}");
+    }
+}

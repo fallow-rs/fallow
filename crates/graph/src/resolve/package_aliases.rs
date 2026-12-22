@@ -8,10 +8,13 @@
 
 use std::path::Path;
 
+use fallow_types::discover::FileId;
+use fallow_types::extract::{ImportInfo, ModuleInfo};
+use rustc_hash::FxHashMap;
+
 use super::fallbacks::alias_match_remainder;
 use super::specifier::resolve_specifier;
 use super::types::{ResolveContext, ResolveResult, ResolvedModule};
-use super::wildcard_aliases::is_declared_dependency;
 
 /// Marks the replacement of a plugin path alias as a package specifier. Every
 /// other replacement is a path.
@@ -32,10 +35,15 @@ pub fn is_package_alias_replacement(replacement: &str) -> bool {
 
 /// Point each import that a package alias matches at the replacement package.
 ///
-/// An import of a declared package keeps its target, because the manifest
-/// entry needs that credit. A type-only import also keeps its target: the
-/// types come from the original package or its `@types` package.
-pub(super) fn apply_package_aliases(resolved: &mut [ResolvedModule], ctx: &ResolveContext<'_>) {
+/// An import of a package that an enclosing manifest declares keeps its
+/// target, because the manifest entry needs that credit. A type-only import
+/// also keeps its target: the types come from the original package or its
+/// `@types` package. The target of a `require()` call stays a CommonJS target.
+pub(super) fn apply_package_aliases(
+    resolved: &mut [ResolvedModule],
+    modules: &[ModuleInfo],
+    ctx: &ResolveContext<'_>,
+) {
     let has_package_alias = ctx
         .path_aliases
         .iter()
@@ -49,38 +57,77 @@ pub(super) fn apply_package_aliases(resolved: &mut [ResolvedModule], ctx: &Resol
     if !has_package_alias {
         return;
     }
+    let sources: FxHashMap<FileId, &ModuleInfo> = modules
+        .iter()
+        .filter(|module| !module.require_calls.is_empty())
+        .map(|module| (module.file_id, module))
+        .collect();
     for module in resolved {
-        let imports = module
-            .resolved_imports
-            .iter_mut()
-            .chain(&mut module.resolved_dynamic_imports)
-            .filter(|import| !import.info.is_type_only)
-            .map(|import| (import.info.source.as_str(), &mut import.target));
-        let re_exports = module
-            .re_exports
-            .iter_mut()
-            .filter(|re_export| !re_export.info.is_type_only)
-            .map(|re_export| (re_export.info.source.as_str(), &mut re_export.target));
-        for (specifier, target) in imports.chain(re_exports) {
-            if needs_replacement(ctx, target)
-                && let Some(aliased) = aliased_specifier(ctx, &module.path, specifier)
-                && let Some(replacement) = replacement_target(ctx, &module.path, &aliased)
+        let source = sources.get(&module.file_id).copied();
+        for import in &mut module.resolved_imports {
+            if !import.info.is_type_only
+                && let Some(target) =
+                    aliased_target(ctx, &module.path, &import.info.source, &import.target)
             {
-                *target = replacement;
+                import.target = if source.is_some_and(|source| is_require(source, &import.info)) {
+                    target.into_commonjs_require()
+                } else {
+                    target
+                };
+            }
+        }
+        for import in &mut module.resolved_dynamic_imports {
+            if !import.info.is_type_only
+                && let Some(target) =
+                    aliased_target(ctx, &module.path, &import.info.source, &import.target)
+            {
+                import.target = target;
+            }
+        }
+        for re_export in &mut module.re_exports {
+            if !re_export.info.is_type_only
+                && let Some(target) =
+                    aliased_target(ctx, &module.path, &re_export.info.source, &re_export.target)
+            {
+                re_export.target = target;
             }
         }
     }
 }
 
-fn needs_replacement(ctx: &ResolveContext<'_>, target: &ResolveResult) -> bool {
-    match target {
-        ResolveResult::Unresolvable(_) => true,
+/// True when a `require()` call of `module` gives `import`. An unresolved
+/// target does not hold this fact, so the call spans decide.
+fn is_require(module: &ModuleInfo, import: &ImportInfo) -> bool {
+    module
+        .require_calls
+        .iter()
+        .any(|call| call.span == import.span && call.source == import.source)
+}
+
+/// The target that a package alias gives to `specifier`, or `None` when the
+/// import keeps `target`.
+fn aliased_target(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    target: &ResolveResult,
+) -> Option<ResolveResult> {
+    let package = match target {
+        ResolveResult::Unresolvable(_) => None,
         ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => {
-            !is_declared_dependency(ctx, package)
-                && !is_declared_dependency(ctx, &format!("@types/{package}"))
+            Some(package)
         }
-        _ => false,
+        _ => return None,
+    };
+    let aliased = aliased_specifier(ctx, from_file, specifier)?;
+    let declares = |package: &str| {
+        ctx.package_manifests
+            .declares_dependency(from_file, package)
+    };
+    if package.is_some_and(|package| declares(package) || declares(&format!("@types/{package}"))) {
+        return None;
     }
+    replacement_target(ctx, from_file, &aliased)
 }
 
 /// The package specifier that the longest matching package alias gives. An
@@ -113,8 +160,8 @@ fn aliased_specifier(
         .map(|(_, aliased)| aliased)
 }
 
-/// The target of `aliased`, or `None` when the project neither holds nor
-/// declares the replacement package.
+/// The target of `aliased`, or `None` when the project does not hold the
+/// replacement package and no manifest that encloses `from_file` declares it.
 fn replacement_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -122,9 +169,9 @@ fn replacement_target(
 ) -> Option<ResolveResult> {
     let target = resolve_specifier(ctx, from_file, aliased, false);
     let usable = match &target {
-        ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => {
-            is_declared_dependency(ctx, package)
-        }
+        ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => ctx
+            .package_manifests
+            .declares_dependency(from_file, package),
         ResolveResult::Unresolvable(_) => false,
         _ => true,
     };

@@ -142,7 +142,7 @@ fn try_resolve_scss(
     from_file: &Path,
     specifier: &str,
 ) -> Option<ResolveResult> {
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     let resolved = resolve_file_in_root(ctx, ctx.resolver, from_file, specifier).ok()?;
     let resolved_path = resolved.path();
 

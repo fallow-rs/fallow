@@ -104,13 +104,19 @@ fn words(command: &str) -> impl Iterator<Item = &str> {
 
 /// The binaries that the installed manifest of `package` declares, or the
 /// unscoped package name when the package is not installed.
+///
+/// A string `bin` takes the name of the installed manifest. That name differs
+/// from the dependency key for an alias such as `"runner": "npm:@acme/build@1"`.
 fn binary_names(package_dir: &Path, package: &str) -> Vec<String> {
-    let unscoped = || vec![package.rsplit('/').next().unwrap_or(package).to_owned()];
+    let unscoped = |name: &str| vec![name.rsplit('/').next().unwrap_or(name).to_owned()];
     let Some(manifest) = installed_manifest(package_dir, package) else {
-        return unscoped();
+        return unscoped(package);
     };
     match manifest.get("bin") {
-        Some(serde_json::Value::String(_)) => unscoped(),
+        Some(serde_json::Value::String(_)) => {
+            let name = manifest.get("name").and_then(serde_json::Value::as_str);
+            unscoped(name.filter(|name| !name.is_empty()).unwrap_or(package))
+        }
         Some(serde_json::Value::Object(binaries)) => binaries.keys().cloned().collect(),
         _ => Vec::new(),
     }

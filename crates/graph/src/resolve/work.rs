@@ -121,8 +121,9 @@ pub(super) fn note_specifier(specifier: &str, from_style: bool) {
     });
 }
 
-/// Record one call into `oxc_resolver`.
-pub(super) fn note_oxc_resolve() {
+/// Record one call into `oxc_resolver` for `specifier`.
+pub(super) fn note_oxc_resolve(specifier: &str) {
+    crate::missed_probes::note_request(specifier);
     with_scope(|scope| scope.work.oxc_resolve_calls += 1);
 }
 
@@ -141,7 +142,7 @@ mod tests {
             note_specifier("./a", false);
             note_specifier("./a", false);
             note_specifier("./a", true);
-            note_oxc_resolve();
+            note_oxc_resolve("./a");
             note_canonicalize(2);
         });
         assert_eq!(

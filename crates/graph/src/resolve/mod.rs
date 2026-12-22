@@ -376,6 +376,7 @@ fn resolve_all_imports_inner(
         pattern_root: &pattern_root,
         jsx_rules: &jsx_rules,
     };
+    missed_probes.in_scope(|| session.package_manifests.note_import_map_requests());
     let (resolved_outputs, captured) = resolve_module_outputs(
         input,
         &ctx,
@@ -419,7 +420,7 @@ fn synthesize_project_edges(
 ) {
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
-    apply_package_aliases(resolved, ctx);
+    apply_package_aliases(resolved, input.modules, ctx);
     synthesize_wildcard_alias_edges(resolved, input.wildcard_aliases, ctx);
     synthesize_worker_script_url_edges(resolved, ctx);
     synthesize_auto_import_edges(

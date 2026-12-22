@@ -486,3 +486,44 @@ fn a_new_package_link_in_node_modules_gives_the_cache_free_result() {
     }
     assert!(stale.is_empty(), "stale warm results: {stale:#?}");
 }
+
+/// The resolver checks `foo.css` as a file for an import of `foo`, and as a
+/// package directory for an import of `foo.css/theme`.
+#[test]
+fn a_new_link_of_a_package_named_like_an_extension_probe_gives_the_cache_free_result() {
+    const IMPORTS: &str = r##"{"name":"root","private":true,"main":"src/index.ts","workspaces":["packages/*"],"imports":{"#theme":"foo.css/src/sub"}}"##;
+    let mut stale = Vec::new();
+    for (specifier, neighbor, link, target) in [
+        (
+            "foo.css/src/sub",
+            "foo",
+            "node_modules/foo.css",
+            "../packages/six",
+        ),
+        (
+            "@demo/foo.css/src/sub",
+            "@demo/foo",
+            "node_modules/@demo/foo.css",
+            "../../packages/six",
+        ),
+        ("#theme", "foo", "node_modules/foo.css", "../packages/six"),
+    ] {
+        let importer = format!(
+            "import '{neighbor}';\nimport {{ value }} from '{specifier}';\nconsole.log(value);\n"
+        );
+        let files = [
+            ("package.json", IMPORTS),
+            (
+                "packages/six/package.json",
+                r#"{"name":"@w/six","private":true}"#,
+            ),
+            ("packages/six/src/sub.ts", SOURCE),
+            ("src/index.ts", importer.as_str()),
+            ("node_modules/@demo/keep/package.json", r#"{"name":"keep"}"#),
+        ];
+        if is_stale(specifier, &files, &[], link, &Change::Link(target)) {
+            stale.push(specifier);
+        }
+    }
+    assert!(stale.is_empty(), "stale warm results: {stale:#?}");
+}
