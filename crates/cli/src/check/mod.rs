@@ -360,6 +360,10 @@ pub struct CheckResult {
     /// on the brief path; `None` otherwise. Internal (not serialized).
     pub test_reach_base_exports:
         Option<rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>>,
+    /// Syntactic export contract deltas of the changed files against the base
+    /// ref. Computed from the retained graph on the brief path before the graph
+    /// is dropped; `None` otherwise.
+    pub contract_deltas: Option<fallow_output::ContractDeltas>,
     /// Which configs name which files, dependencies and configuration
     /// exports. The brief reads the framework configuration exports from it.
     pub trace_provenance: fallow_engine::trace::TraceProvenance,
@@ -753,6 +757,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         search_gaps: None,
         test_reach: None,
         test_reach_base_exports: None,
+        contract_deltas: None,
         trace_provenance,
         internal_consumers: None,
         test_adjacency: None,

@@ -880,6 +880,7 @@ mod tests {
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),
             workspace_package_added: Vec::new(),
+            contract_deltas: None,
         }
     }
 

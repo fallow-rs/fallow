@@ -556,6 +556,7 @@ mod tests {
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),
             workspace_package_added: Vec::new(),
+            contract_deltas: None,
         };
         let anchors = vec![BoundaryAnchor {
             zone_pair_key: "ui->-db".to_string(),

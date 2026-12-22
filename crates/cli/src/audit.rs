@@ -1481,7 +1481,7 @@ fn compute_audit_brief_data_with_lookups(
         return AuditBriefData::default();
     }
 
-    let mut review_deltas = review_deltas::compute_review_deltas(&input);
+    let mut review_deltas = Some(review_deltas::compute_review_deltas(&input));
     // Every git-backed pass (security steps, routing, diff evidence, manifest
     // diff) comes from the preloaded package when one exists, so the benchmark
     // path never re-spawns git per iteration.

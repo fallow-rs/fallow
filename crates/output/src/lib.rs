@@ -231,15 +231,17 @@ pub use audit_branching::{
     BranchingSnapshot, CognitiveAttribution, DEFAULT_BRANCHING_TOLERANCE, SplitInPlace,
 };
 pub use audit_brief::{
-    AFFECTED_DIR_CAP, AFFECTED_SAMPLE_CAP, AffectedDirectory, CO_CHANGE_GAP_CAP, CoChangeGapFact,
+    AFFECTED_DIR_CAP, AFFECTED_SAMPLE_CAP, AddedContract, AffectedDirectory, CO_CHANGE_GAP_CAP,
+    ChangedContract, CoChangeGapFact, ContractDeltas, ContractIncompleteReason,
     CoordinationGapFact, DiffTriage, ExportSearchGapFact, GraphFacts, ImpactClosureFacts,
-    PartitionFacts, PublicApiRemoval, PublicApiSignatureCoverage, REVIEW_BRIEF_SCHEMA_VERSION,
-    ReviewBriefHeader, ReviewBriefOutput, ReviewBriefSchemaVersion, ReviewBriefSubtractSections,
-    ReviewBriefWireOutput, ReviewDeltas, ReviewEffort, ReviewUnitFact, RiskClass,
-    SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact, SearchGapFacts, SkippedSignatureEntryPoint,
-    StandardReviewBriefOutput, WorkspaceChangesReport, build_review_brief_json_output,
-    serialize_decision_surface_json_output, serialize_review_brief_json_output,
-    serialize_walkthrough_guide_json_output, serialize_walkthrough_validation_json_output,
+    IncompleteContract, PartitionFacts, PublicApiRemoval, PublicApiSignatureCoverage,
+    REVIEW_BRIEF_SCHEMA_VERSION, RemovedContract, ReviewBriefHeader, ReviewBriefOutput,
+    ReviewBriefSchemaVersion, ReviewBriefSubtractSections, ReviewBriefWireOutput, ReviewDeltas,
+    ReviewEffort, ReviewUnitFact, RiskClass, SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact,
+    SearchGapFacts, SkippedSignatureEntryPoint, StandardReviewBriefOutput, WorkspaceChangesReport,
+    build_review_brief_json_output, serialize_decision_surface_json_output,
+    serialize_review_brief_json_output, serialize_walkthrough_guide_json_output,
+    serialize_walkthrough_validation_json_output,
 };
 pub use audit_cleared_complexity::{
     ClearedComplexity, ClearedComplexityMetric, ClearedComplexityReport,

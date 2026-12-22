@@ -15,6 +15,7 @@ const _: () = {
 };
 
 pub mod analysis_context;
+pub mod contract_deltas;
 pub mod coverage;
 pub mod decision_surface;
 pub mod dependency_deltas;
