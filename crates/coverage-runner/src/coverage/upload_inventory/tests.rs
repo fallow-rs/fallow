@@ -133,10 +133,18 @@ fn extension_supported_handles_all_js_ts_variants() {
 }
 
 #[test]
-fn extension_supported_rejects_non_js_ts() {
-    for ext in ["md", "json", "css", "html", "vue", "svelte", "astro", "mdx"] {
+fn extension_supported_handles_component_files() {
+    for ext in ["vue", "svelte", "astro"] {
         let path = PathBuf::from(format!("a.{ext}"));
-        assert!(!extension_supported(&path), ".{ext} must be skipped in v1");
+        assert!(extension_supported(&path), "missing support for .{ext}");
+    }
+}
+
+#[test]
+fn extension_supported_rejects_files_without_scripts_to_walk() {
+    for ext in ["md", "json", "css", "html", "mdx"] {
+        let path = PathBuf::from(format!("a.{ext}"));
+        assert!(!extension_supported(&path), ".{ext} must be skipped");
     }
 }
 
