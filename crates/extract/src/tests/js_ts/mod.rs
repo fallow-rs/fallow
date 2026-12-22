@@ -19,6 +19,7 @@ mod jsx_assets;
 mod jsx_retry;
 mod jsx_runtime_from_config;
 mod load_data;
+mod log_transport_targets;
 mod member_access;
 mod migration_folders;
 mod module_augmentation;

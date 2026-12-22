@@ -187,6 +187,7 @@ impl ModuleInfoExtractor {
     ) -> ModuleInfo {
         self.finalize_cjs_provenance();
         self.finalize_worker_script_urls();
+        self.finalize_log_transport_targets();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         let exported_factory_returns = self.collect_exported_factory_returns();
@@ -356,6 +357,7 @@ impl ModuleInfoExtractor {
         );
         self.finalize_cjs_provenance();
         self.finalize_worker_script_urls();
+        self.finalize_log_transport_targets();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         info.update_resolver_facts(|facts| {

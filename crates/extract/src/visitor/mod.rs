@@ -780,6 +780,8 @@ pub(crate) struct ModuleInfoExtractor {
     import_load_kind_marks: Vec<(Span, ImportLoadKind)>,
     require_calls: Vec<RequireCallInfo>,
     package_path_references: Vec<String>,
+    /// The `target` strings that can name a pino transport.
+    log_transports: visit_impl::LogTransportTargets,
     type_package_references: Vec<String>,
     bin_path_references: Vec<String>,
     /// Direct `require.resolve('pkg')` calls: the package name and the call
