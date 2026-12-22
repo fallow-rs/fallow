@@ -798,7 +798,9 @@ pub(super) mod end_to_end {
     }
 
     /// The project of issue #5542: `b` waits forever when `a` ran before it
-    /// in the same worker and set a global. Each file passes alone.
+    /// in the same worker and set a global. Each file passes alone. A check
+    /// starts only when it can save setup time, so each file loads slowly. The
+    /// time of the tests is then small in comparison, also on a slow machine.
     fn waiting_pair_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
         let project = tempfile::tempdir().expect("dir");
         let root = dunce::canonicalize(project.path()).expect("root");
@@ -817,11 +819,11 @@ pub(super) mod end_to_end {
             ),
             (
                 "src/a.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
             ),
             (
                 "src/b.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
             ),
             (".gitignore", "node_modules\n"),
         ];
@@ -840,8 +842,8 @@ pub(super) mod end_to_end {
         (project, root)
     }
 
-    /// The companion ends the waiting test with the timeout from the dry run.
-    /// The run has no time budget, because a slow machine can use a fixed
+    /// The wait of the check comes from the dry run and not from the setup
+    /// timeout. The run has no time budget, because a slow machine can use a fixed
     /// budget before the check starts. The scheduler tests cover the budget
     /// with a clock that they control.
     #[test]
@@ -877,16 +879,17 @@ pub(super) mod end_to_end {
             0,
             "the pair runs isolated: {modes:?}"
         );
-        // `>=` changes only the branch of `clamp(3, 3)`, and both branches
-        // give 3, so no test can kill it.
-        let survivors: Vec<_> = report
-            .mutants
-            .iter()
-            .filter(|mutant| mutant.status == MutantStatus::Survived)
-            .filter_map(|mutant| mutant.location.change.as_ref())
-            .map(|change| (change.from.as_str(), change.to.as_str()))
-            .collect();
-        assert_eq!(survivors, [(">", ">=")], "{:#?}", report.mutants);
+        // No call of the two tests gives another result with `>=`.
+        assert!(!report.mutants.is_empty());
+        for mutant in &report.mutants {
+            let change = mutant.location.change.as_ref().expect("a change");
+            let expected = if (change.from.as_str(), change.to.as_str()) == (">", ">=") {
+                MutantStatus::Survived
+            } else {
+                MutantStatus::Killed
+            };
+            assert_eq!(mutant.status, expected, "{mutant:#?}");
+        }
     }
 
     /// A Vitest project where a test reads a value that an earlier test of

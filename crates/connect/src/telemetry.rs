@@ -1169,8 +1169,9 @@ fn parse_spool_line(line: &str) -> serde_json::Result<(serde_json::Value, Option
 /// drain or an over-cap trim does, so at most one process rewrites the spool at a
 /// time. The `.lock` sidecar is intentionally never deleted: an
 /// unlinked-but-flocked inode plus a racer's `open(O_CREAT)` would split the lock
-/// across two inodes. The kernel releases the lock at process exit, so an
-/// abandoned drain never wedges the next run.
+/// across two inodes. The kernel releases the lock when the last copy of the
+/// descriptor closes, also at process exit, so an abandoned drain never wedges
+/// the next run.
 struct SpoolLock {
     file: std::fs::File,
 }

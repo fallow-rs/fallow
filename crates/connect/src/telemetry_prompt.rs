@@ -150,10 +150,10 @@ fn now_secs() -> u64 {
 
 /// An advisory OS lock on `telemetry-prompt.lock`, so that two servers that
 /// claim at the same time cannot both ask. The claim does not wait for the
-/// lock. The kernel releases the lock when the process dies, so a lock file
-/// that a dead process left never blocks a claim. The lock file is never
-/// removed: a racer that opens the path after a removal would lock a
-/// different inode.
+/// lock. The kernel releases the lock when the last copy of the descriptor
+/// closes, also when the process dies, so a leftover lock file never blocks a
+/// claim. The lock file is never removed: a racer that opens the path after a
+/// removal would lock a different inode.
 struct PromptLock {
     file: std::fs::File,
 }
