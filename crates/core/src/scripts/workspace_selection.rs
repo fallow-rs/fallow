@@ -183,6 +183,9 @@ enum SelectorKind {
     ExactName(String),
     /// A package name, or a glob of package names.
     Name(String),
+    /// A glob of package names in which `*` does not match a slash
+    /// (`lerna --scope`).
+    ScopedName(String),
     /// A glob of package names or of package directories relative to the
     /// project root, where `.` is the root package
     /// (`yarn workspaces foreach --include`).
@@ -312,6 +315,7 @@ impl SelectorKind {
         match self {
             Self::ExactName(name) => CompiledSelector::ExactName(name),
             Self::Name(pattern) => CompiledSelector::Name(compile_glob(pattern, false)),
+            Self::ScopedName(pattern) => CompiledSelector::Name(compile_glob(pattern, true)),
             Self::NameOrProjectDir(pattern) => CompiledSelector::NameOrProjectDir {
                 name: compile_glob(pattern, false),
                 dir: compile_glob(pattern, true),
@@ -385,6 +389,20 @@ impl PackageSelector {
         Self {
             kind: SelectorKind::ExactName(strip_quotes(name).to_string()),
             exclude: false,
+        }
+    }
+
+    /// A `lerna --scope <glob>` selection, or with `exclude`, an
+    /// `--ignore <glob>` selection: a glob of package names, where `*` stops at
+    /// the slash of a scope. A leading `!` in a scope excludes the packages.
+    pub fn lerna_glob(glob: &str, exclude: bool) -> Self {
+        let glob = strip_quotes(glob);
+        let (negated, glob) = glob
+            .strip_prefix('!')
+            .map_or((false, glob), |rest| (true, rest));
+        Self {
+            kind: SelectorKind::ScopedName(glob.to_string()),
+            exclude: exclude || negated,
         }
     }
 

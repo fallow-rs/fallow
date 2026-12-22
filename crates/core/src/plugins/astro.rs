@@ -2,7 +2,8 @@
 //!
 //! Detects Astro projects and marks pages, layouts, content, and middleware
 //! as entry points. Parses astro.config to extract referenced dependencies,
-//! and the Starlight `components` overrides and `customCss` entries.
+//! the Vite aliases, and the Starlight `components` overrides and `customCss`
+//! entries. Reads the `layout` of Markdown pages.
 
 use std::path::Path;
 
@@ -12,6 +13,9 @@ use oxc_ast::ast::{
 };
 
 use super::{Plugin, PluginResult, config_parser};
+
+#[path = "astro_frontmatter_layout.rs"]
+mod frontmatter_layout;
 
 const ENABLERS: &[&str] = &["astro"];
 
@@ -31,6 +35,7 @@ const ALWAYS_USED: &[&str] = &[
     "astro.config.{cjs,mts,cts}",
     "src/content/config.{js,ts,mjs,mts,cjs,cts}",
     "src/content.config.{js,ts,mjs,mts,cjs,cts}",
+    "src/live.config.{js,ts,mjs,mts,cjs,cts}",
 ];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["astro", "@astrojs/check", "@astrojs/ts-plugin"];
@@ -118,6 +123,7 @@ impl Plugin for AstroPlugin {
                 "src/content.config.{js,ts,mjs,mts,cjs,cts}",
                 CONTENT_EXPORTS,
             ),
+            ("src/live.config.{js,ts,mjs,mts,cjs,cts}", CONTENT_EXPORTS),
             ("src/actions/index.{js,ts,mjs,mts,cjs,cts}", ACTION_EXPORTS),
             ("**/*.astro", COMPONENT_EXPORTS),
         ]
@@ -128,6 +134,8 @@ impl Plugin for AstroPlugin {
         result.set_production_output_bundling(super::production_output::astro_package_bundling(
             pkg, root,
         ));
+        // Astro needs no config file, so the config hook can not read the pages.
+        frontmatter_layout::credit_page_layouts(&mut result, root);
         result
     }
 
@@ -148,6 +156,7 @@ impl Plugin for AstroPlugin {
         for value in starlight_file_values(ast) {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
+        super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
         result.set_config_production_output_bundling(
             config_path,
             root,
@@ -278,6 +287,21 @@ mod tests {
     }
 
     #[test]
+    fn page_layouts_need_no_astro_config() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pages = dir.path().join("src/pages");
+        std::fs::create_dir_all(&pages).expect("create pages");
+        std::fs::write(
+            pages.join("about.md"),
+            "---\nlayout: ../ui/Page.astro\n---\n# About\n",
+        )
+        .expect("write page");
+        let result =
+            AstroPlugin.resolve_package_json(&fallow_config::PackageJson::default(), dir.path());
+        assert_eq!(result.setup_files, [dir.path().join("src/ui/Page.astro")]);
+    }
+
+    #[test]
     fn default_image_service_is_credited_unless_the_config_uses_passthrough() {
         let default_service = resolve(
             r#"
@@ -301,6 +325,22 @@ mod tests {
             !passthrough
                 .referenced_dependencies
                 .contains(&"sharp".to_string())
+        );
+    }
+
+    #[test]
+    fn vite_aliases_of_the_config_are_path_aliases() {
+        let result = resolve(
+            r#"
+            import { defineConfig } from "astro/config";
+            export default defineConfig({
+                vite: { resolve: { alias: { "@lib": "/src/lib" } } },
+            });
+            "#,
+        );
+        assert_eq!(
+            result.path_aliases,
+            [("@lib".to_string(), "src/lib".to_string())]
         );
     }
 

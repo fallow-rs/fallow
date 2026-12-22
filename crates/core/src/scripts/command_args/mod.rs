@@ -239,7 +239,7 @@ fn command_installs_production_only(tokens: &[&str], depth: u8) -> bool {
     let Some(mut idx) = shell::skip_initial_wrappers(tokens, 0) else {
         return false;
     };
-    if let Some(inner) = shell_dash_c_command(tokens, idx) {
+    if let Some(inner) = shell_dash_c_command(tokens[idx], &tokens[idx + 1..]) {
         return script_installs_production_only_depth(inner, depth + 1);
     }
     if tool_name(tokens[idx]) == "corepack" {
@@ -259,15 +259,19 @@ fn command_installs_production_only(tokens: &[&str], depth: u8) -> bool {
 }
 
 /// Extract the command string passed to `sh -c '<cmd>'` / `bash -lc '<cmd>'`.
-fn shell_dash_c_command<'a>(tokens: &[&'a str], idx: usize) -> Option<&'a str> {
-    let shell_bin = tool_name(tokens[idx]);
-    if !matches!(shell_bin, "sh" | "bash" | "dash" | "ash" | "zsh") {
+pub(super) fn shell_dash_c_command<'a>(shell: &str, args: &[&'a str]) -> Option<&'a str> {
+    if !matches!(tool_name(shell), "sh" | "bash" | "dash" | "ash" | "zsh") {
         return None;
     }
-    let mut i = idx + 1;
-    while let Some(&token) = tokens.get(i) {
+    let mut i = 0;
+    while let Some(&token) = args.get(i) {
         if token == "--" {
             return None;
+        }
+        // `-o pipefail` and `-eo pipefail` take the next token.
+        if token.starts_with(['-', '+']) && !token.starts_with("--") && token.ends_with('o') {
+            i += 2;
+            continue;
         }
         if token.starts_with("--") {
             i += 1;
@@ -275,7 +279,7 @@ fn shell_dash_c_command<'a>(tokens: &[&'a str], idx: usize) -> Option<&'a str> {
         }
         if let Some(short_flags) = token.strip_prefix('-') {
             if short_flags.contains('c') {
-                return tokens.get(i + 1).copied();
+                return args.get(i + 1).copied();
             }
             i += 1;
             continue;

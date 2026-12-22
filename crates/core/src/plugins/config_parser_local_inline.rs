@@ -17,6 +17,7 @@ use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::const_inline::{Inliner, constant_values, literal_value, stable_values};
+use super::merge_config::is_merge_config_callee;
 use super::{
     MAX_CONFIG_BRANCH_DEPTH, MAX_CONFIG_WRAPPER_DEPTH, extract_object_from_expression,
     is_module_exports_target,
@@ -152,7 +153,7 @@ impl<'a> Callback<'_, 'a> {
         let body = match self {
             Callback::Body(body) => body,
             Callback::Expression(expr) => {
-                inliner.inline_value(expr);
+                inline_returned_value(inliner, expr);
                 return;
             }
         };
@@ -167,16 +168,32 @@ impl<'a> Callback<'_, 'a> {
             returns.into_iter().partition(|ret| ret.top_level);
         let mut branch_gives_object = false;
         for ret in branches {
-            inliner.inline_value(ret.value);
+            inline_returned_value(inliner, ret.value);
             branch_gives_object |= extract_object_from_expression(ret.value).is_some();
         }
         for ret in top_level {
             if branch_gives_object && names_a_non_array(ret.value, values) {
                 continue;
             }
-            inliner.inline_value(ret.value);
+            inline_returned_value(inliner, ret.value);
         }
     }
+}
+
+/// Inline a returned value. A returned `mergeConfig(a, b)` gives the config
+/// through its arguments, so each argument that names a local is a value too.
+fn inline_returned_value<'a>(inliner: &mut Inliner<'a, '_>, value: &mut Expression<'a>) {
+    if let Expression::CallExpression(call) = value
+        && is_merge_config_callee(&call.callee)
+    {
+        for argument in &mut call.arguments {
+            if let Some(argument) = argument.as_expression_mut() {
+                inliner.inline_value(argument);
+            }
+        }
+        return;
+    }
+    inliner.inline_value(value);
 }
 
 /// Whether `expr` is an identifier whose known value is not an array literal.

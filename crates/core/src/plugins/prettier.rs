@@ -29,34 +29,46 @@ enum DataFormat {
     Toml,
 }
 
-/// Extract the top-level `plugins` string array from a YAML or TOML prettier
-/// config. Returns an empty vec on parse failure or when `plugins` is absent or
-/// not a string array, so a malformed config never panics analysis.
+/// Extract the `plugins` of a YAML or TOML prettier config and of each entry in
+/// `overrides`. Returns an empty vec on parse failure or when no `plugins` is a
+/// string array, so a malformed config never panics analysis.
 fn extract_data_format_plugins(format: DataFormat, source: &str) -> Vec<String> {
     match format {
-        DataFormat::Yaml => fallow_config::yaml::parse(source)
-            .ok()
-            .and_then(|document| {
-                document
-                    .root()
-                    .get("plugins")
-                    .and_then(|plugins| plugins.as_sequence())
-                    .map(|seq| seq.filter_map(|v| v.as_str().map(str::to_string)).collect())
-            })
-            .unwrap_or_default(),
-        DataFormat::Toml => fallow_config::toml_input::from_str::<toml::Value>(source)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("plugins")
-                    .and_then(toml::Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect()
-                    })
-            })
-            .unwrap_or_default(),
+        DataFormat::Yaml => fallow_config::yaml::parse(source).map_or_else(
+            |_| Vec::new(),
+            |document| {
+                let root = document.root();
+                let overrides = root.get("overrides").and_then(|node| node.as_sequence());
+                std::iter::once(root)
+                    .chain(
+                        overrides
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| entry.get("options")),
+                    )
+                    .filter_map(|options| options.get("plugins")?.as_sequence())
+                    .flatten()
+                    .filter_map(|plugin| plugin.as_str().map(str::to_string))
+                    .collect()
+            },
+        ),
+        DataFormat::Toml => fallow_config::toml_input::from_str::<toml::Value>(source).map_or_else(
+            |_| Vec::new(),
+            |root| {
+                let overrides = root.get("overrides").and_then(toml::Value::as_array);
+                std::iter::once(&root)
+                    .chain(
+                        overrides
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| entry.get("options")),
+                    )
+                    .filter_map(|options| options.get("plugins")?.as_array())
+                    .flatten()
+                    .filter_map(|plugin| plugin.as_str().map(str::to_string))
+                    .collect()
+            },
+        ),
     }
 }
 
@@ -132,10 +144,13 @@ define_plugin! {
             result.referenced_dependencies.push(dep);
         }
 
-        let plugins =
-            ast.shallow_strings("plugins");
-        for plugin in &plugins {
-            let dep = crate::resolve::extract_package_name(plugin);
+        let plugins = ast
+            .shallow_strings("plugins")
+            .into_iter()
+            .chain(ast.array_nested_string_or_array(&["overrides"], &["options", "plugins"]));
+        for plugin in plugins {
+
+            let dep = crate::resolve::extract_package_name(&plugin);
             result.referenced_dependencies.push(dep);
         }
 
@@ -160,6 +175,40 @@ mod tests {
             result.referenced_dependencies,
             vec!["prettier-plugin-yaml-form"]
         );
+    }
+
+    #[test]
+    fn override_plugins_are_credited_in_each_format() {
+        for (file, source) in [
+            (
+                ".prettierrc",
+                r#"{"overrides":[{"files":"*.astro","options":{"plugins":["prettier-plugin-astro"]}}]}"#,
+            ),
+            (
+                ".prettierrc.json",
+                r#"{"overrides":[{"files":"*.astro","options":{"plugins":["prettier-plugin-astro"]}}]}"#,
+            ),
+            (
+                ".prettierrc.yaml",
+                "overrides:\n  - files: '*.astro'\n    options:\n      plugins: [prettier-plugin-astro]\n",
+            ),
+            (
+                ".prettierrc.toml",
+                "[[overrides]]\nfiles = '*.astro'\n[overrides.options]\nplugins = ['prettier-plugin-astro']\n",
+            ),
+            (
+                "prettier.config.js",
+                "export default { overrides: [{ files: '*.astro', options: { plugins: ['prettier-plugin-astro'] } }] };",
+            ),
+        ] {
+            let result =
+                PrettierPlugin.resolve_fixture(Path::new(file), source, Path::new("/project"));
+            assert_eq!(
+                result.referenced_dependencies,
+                ["prettier-plugin-astro"],
+                "{file}"
+            );
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ use super::{
     analyze_commands_with_context,
 };
 
-fn scripts_map(scripts: &[(&str, &str)]) -> HashMap<String, String> {
+pub(super) fn scripts_map(scripts: &[(&str, &str)]) -> HashMap<String, String> {
     scripts
         .iter()
         .map(|(name, body)| ((*name).to_string(), (*body).to_string()))
@@ -455,6 +455,29 @@ fn a_runner_in_every_workspace_package_resolves_its_file_in_each_package() {
             vec!["packages/api/scripts/a.ts", "packages/web/scripts/a.ts"],
             "`{command}`"
         );
+    }
+}
+
+#[test]
+fn lerna_exec_resolves_its_file_in_each_selected_package() {
+    const API: &str = "packages/api/scripts/a.ts";
+    const WEB: &str = "packages/web/scripts/a.ts";
+    let cases: &[(&str, &[&str])] = &[
+        ("", &[API, WEB]),
+        ("--parallel --concurrency 2", &[API, WEB]),
+        ("--since main", &[API, WEB]),
+        ("--scope web", &[WEB]),
+        ("--scope='@acme/*'", &[API]),
+        ("--scope '*'", &[WEB]),
+        ("--scope web --scope @acme/api", &[API, WEB]),
+        ("--scope '!web'", &[API]),
+        ("--ignore web", &[API]),
+        ("--ignore='@acme/*'", &[WEB]),
+        ("--scope web --include-dependencies", &[API, WEB]),
+    ];
+    for (options, expected) in cases {
+        let command = format!("lerna exec {options} -- node scripts/a.ts");
+        assert_eq!(sorted_entries(&command, ""), *expected, "`{command}`");
     }
 }
 

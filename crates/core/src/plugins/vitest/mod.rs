@@ -301,6 +301,7 @@ fn resolve_vitest_config(
 
     add_vitest_environment_dependency(&mut result, ast);
     add_vitest_reporter_dependencies(&mut result, ast, root, &dirs.root);
+    module_options::credit_module_options(&mut result, ast, root, &dirs.root);
     add_vitest_coverage_dependency(&mut result, ast);
     add_vitest_typecheck_dependency(&mut result, ast);
     add_vitest_browser_dependency(&mut result, ast);
@@ -1673,6 +1674,7 @@ fn add_vitest_environment_dependency(
 
     match env.as_str() {
         "node" => {}
+        path if is_path_source(path) => {}
         "jsdom" | "happy-dom" => {
             result.referenced_dependencies.push(env.clone());
             super::credit_environment_optional_peers(&env, result);
@@ -1773,6 +1775,7 @@ fn add_vitest_browser_dependency(
     }
 }
 
+mod module_options;
 mod reexport;
 mod script_flags;
 mod typecheck;

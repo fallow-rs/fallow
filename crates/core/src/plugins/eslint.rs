@@ -10,6 +10,8 @@ use super::config_parser;
 use super::extends_walk::{ExtendsWalk, workspace_package_dir, workspace_package_file};
 use super::{Plugin, PluginResult};
 
+#[path = "eslint_flat_compat.rs"]
+mod flat_compat;
 #[path = "eslint_settings.rs"]
 mod settings;
 #[cfg(test)]
@@ -334,6 +336,23 @@ fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintCon
             .map(|name| resolve_eslint_plugin_name(name)),
     );
 
+    let compat = flat_compat::flat_compat_names(ast);
+    parsers_and_plugins.extend(
+        compat
+            .plugins
+            .iter()
+            .map(|name| resolve_eslint_plugin_name(name)),
+    );
+    parsers_and_plugins.extend(
+        compat
+            .parsers
+            .iter()
+            .filter(|name| !is_path_like_extends(name))
+            .map(|name| crate::resolve::extract_package_name(name)),
+    );
+    let mut override_extends = overrides("extends");
+    override_extends.extend(compat.extends);
+
     EslintConfig {
         imports: ast.imports(),
         plugins: ast
@@ -343,7 +362,7 @@ fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintCon
             .collect(),
         extends: ast.shallow_strings("extends"),
         parsers_and_plugins,
-        override_extends: overrides("extends"),
+        override_extends,
         resolvers: settings::extract_settings_dependencies(ast),
     }
 }

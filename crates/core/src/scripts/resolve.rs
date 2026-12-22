@@ -58,6 +58,12 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("vp", &["vite-plus"]),
     ("vpr", &["vite-plus"]),
     ("vpx", &["vite-plus"]),
+    ("cross-env-shell", &["cross-env"]),
+    ("start-test", &["start-server-and-test"]),
+    ("server-test", &["start-server-and-test"]),
+    ("percy", &["@percy/cli"]),
+    ("chokidar", &["chokidar-cli"]),
+    ("firebase", &["firebase-tools"]),
 ];
 
 /// Binary names that several packages can ship. Each maps to the package
