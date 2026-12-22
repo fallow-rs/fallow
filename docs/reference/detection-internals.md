@@ -2452,7 +2452,13 @@ reads a source again in these cases:
 - The file has a range marker. The range mask needs the line of each token.
 - The mode compares identifier names (`structural`, or a normalization with
   `consistentIdentifiers`). Only the files that the shingle filter keeps, and
-  the files with markers, are tokenized again.
+  the files with markers, are tokenized again. A file whose digest does not
+  match leaves the corpus, because the shingle filter used the old hashes.
+- The entry is malformed. The cache is a file in the checkout, so the run
+  accepts a span only when it is a range of the source.
+
+The key of an entry is the bytes of the path, not its lossy text. Two paths
+that are not UTF-8 can have one lossy text.
 
 Near detection reads the names and the function spans of every file, so a run
 with `duplication.near` does not use the token cache.

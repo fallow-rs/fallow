@@ -39,12 +39,13 @@ pub(super) enum SharedParseEntry {
         line_count: usize,
         source_digest: super::SourceDigest,
     },
-    /// Non-focus file without suppression markers: keeps only hashed tokens
-    /// and line count until shingle prefiltering selects the file as a clone
-    /// candidate.
+    /// Non-focus file without suppression markers: keeps only hashed tokens,
+    /// line count and the content digest until shingle prefiltering selects
+    /// the file as a clone candidate.
     Deferred {
         hashed_tokens: Vec<HashedToken>,
         line_count: usize,
+        source_digest: super::SourceDigest,
     },
     /// Non-focus file without suppression markers and fewer than `min_tokens`
     /// tokens.
@@ -312,6 +313,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                     SharedParseEntry::Deferred {
                         hashed_tokens,
                         line_count,
+                        source_digest: super::SourceDigest::of(program.source),
                     }
                 };
             self.insert(program.path.to_path_buf(), entry);
@@ -437,6 +439,7 @@ pub(super) fn tokenized_file_from_shared(
         SharedParseEntry::Deferred {
             hashed_tokens,
             line_count,
+            source_digest,
         } => {
             if hashed_tokens.len() < min_tokens {
                 return None;
@@ -456,7 +459,7 @@ pub(super) fn tokenized_file_from_shared(
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
-                detail: super::TokenDetail::Deferred,
+                detail: super::TokenDetail::Deferred(source_digest),
                 source_digest: None,
             })))
         }
@@ -469,9 +472,10 @@ pub(super) fn tokenized_file_from_shared(
 /// Hydrate full [`FileTokens`] from disk for surviving deferred candidate
 /// files before clone detection.
 ///
-/// Always recomputes `hashed_tokens` from the hydrated tokens so token hashes
-/// and spans stay consistent with one source snapshot. Runs in parallel when
-/// more than one deferred file remains.
+/// A file that changed after its first read leaves `files`. The shingle filter
+/// and the corpus totals used the hashes of the first read, so the new content
+/// must not enter the report. Runs in parallel when more than one deferred file
+/// remains.
 pub(super) fn hydrate_deferred_files(
     files: &mut Vec<TokenizedFile>,
     type_stripping: TypeStripping,
@@ -480,19 +484,22 @@ pub(super) fn hydrate_deferred_files(
 ) {
     let deferred_count = files
         .iter()
-        .filter(|file| matches!(file.detail, super::TokenDetail::Deferred))
+        .filter(|file| matches!(file.detail, super::TokenDetail::Deferred(_)))
         .count();
     if deferred_count == 0 {
         return;
     }
     let hydrate_one = |file: &mut TokenizedFile| -> bool {
-        if !matches!(file.detail, super::TokenDetail::Deferred) {
+        let super::TokenDetail::Deferred(expected) = file.detail else {
             return true;
-        }
+        };
         let Ok(raw) = std::fs::read_to_string(&file.path) else {
             return false;
         };
         let source = without_byte_order_mark(&raw);
+        if super::SourceDigest::of(source) != expected {
+            return false;
+        }
         let file_tokens =
             tokenize_file_with_options(&file.path, source, type_stripping, skip_imports);
         file.hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, normalization);

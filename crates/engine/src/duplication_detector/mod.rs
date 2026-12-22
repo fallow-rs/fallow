@@ -117,8 +117,9 @@ pub(super) struct TokenizedFile {
 #[derive(Clone)]
 enum TokenDetail {
     Full,
-    /// The focused shared parse keeps hashes until the shingle filter runs.
-    Deferred,
+    /// Only the hashes, until the shingle filter runs. The digest is that of
+    /// the source that gave the hashes.
+    Deferred(SourceDigest),
     /// The worker kept the source and only the token data for exact detection.
     Exact(token_stream::ExactTokens),
 }

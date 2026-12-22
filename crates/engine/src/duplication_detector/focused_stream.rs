@@ -155,7 +155,7 @@ fn tokenize_with_cache(
     let cached: Vec<_> = steps
         .iter()
         .map(|step| match step {
-            FileStep::Cached(file, _) => entries.take(&file.path).map(|entry| (*file, entry)),
+            FileStep::Cached(file, _) => Some((*file, entries.take(&file.path))),
             FileStep::Done(_) => None,
         })
         .collect();
@@ -167,10 +167,10 @@ fn tokenize_with_cache(
         .into_par_iter()
         .map(|cached| {
             let (file, entry) = cached?;
-            if entry.needs_source(min_tokens, reads_names) {
-                return tokenize_uncached_file(file, ctx, None);
-            }
-            entry.into_outcome(&file.path, min_tokens, reads_names)
+            entry
+                .filter(|entry| !entry.needs_source(min_tokens, reads_names))
+                .and_then(|entry| entry.into_outcome(&file.path, min_tokens, reads_names).ok())
+                .unwrap_or_else(|| tokenize_uncached_file(file, ctx, None))
         })
         .collect();
 
