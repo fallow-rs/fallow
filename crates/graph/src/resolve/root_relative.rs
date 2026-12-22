@@ -74,6 +74,22 @@ fn try_html_root_relative_asset(
     })
 }
 
+/// Resolve a URL path to a project file in the public directory of the app at
+/// `app_dir`. Vite, Next.js, Astro, Create React App and similar tools serve
+/// `public/` at the root of the site.
+pub(super) fn resolve_public_dir_file(
+    ctx: &ResolveContext<'_>,
+    app_dir: &Path,
+    url_path: &str,
+) -> Option<ResolveResult> {
+    let relative = url_path.trim_start_matches("./").trim_start_matches('/');
+    if relative.is_empty() || !is_safe_static_dir_relative_path(relative) {
+        return None;
+    }
+    let candidate = app_dir.join("public").join(relative);
+    resolve_filesystem_path(ctx, &candidate).filter(|target| target.internal_file_id().is_some())
+}
+
 fn is_mdx_importer(from_file: &Path) -> bool {
     from_file
         .extension()
@@ -134,7 +150,7 @@ fn is_html_or_mdx_importer(from_file: &Path) -> bool {
 
 /// Return the nearest directory at or above `source_dir` that holds a
 /// `package.json`, when that directory is below the project root.
-fn nearest_package_dir<'p>(root: &Path, source_dir: &'p Path) -> Option<&'p Path> {
+pub(super) fn nearest_package_dir<'p>(root: &Path, source_dir: &'p Path) -> Option<&'p Path> {
     source_dir
         .ancestors()
         .take_while(|dir| *dir != root && dir.starts_with(root))

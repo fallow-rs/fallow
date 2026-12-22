@@ -183,7 +183,7 @@ fn is_storybook_preview_html(from_file: &Path) -> bool {
         == Some(".storybook")
 }
 
-fn static_mount_url_path(specifier: &str) -> Option<String> {
+pub(super) fn static_mount_url_path(specifier: &str) -> Option<String> {
     let lookup = strip_url_suffix(specifier);
     if lookup.starts_with("../") {
         return None;
@@ -243,7 +243,7 @@ pub(super) fn resolve_filesystem_path(
 /// Resolve through a directory served at a URL mount, preferring the longest
 /// matching mount. Neither list holds anything unless something declared a
 /// mount, so this never guesses at a directory name.
-fn resolve_through_mounts(
+pub(super) fn resolve_through_mounts(
     ctx: &ResolveContext<'_>,
     mounts: &[(PathBuf, String)],
     url_path: &str,

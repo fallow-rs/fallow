@@ -1064,18 +1064,33 @@ error by suppressing a downstream detector.
   must keep its unused named exports reportable.
 - A string URL of a `Worker` or `SharedWorker` constructor
   (`new Worker("worker.js")`) resolves against the URL of the document, not
-  of the script. Extraction records it as a `WorkerScriptUrl` fact.
-  `crates/graph/src/resolve/worker_script_urls.rs` resolves the URL from
-  each HTML document that runs the module: the document itself for an inline
-  script, and each document that reaches the module through static imports
-  (a `<script src>` and a `modulepreload` link count). A dynamic `import()`
-  and a worker edge do not count, because a worker runs with its own base
-  URL. Each document that resolves the URL adds an edge, which credits the
-  file and no export. A module that no known document runs gets no edge, and
-  a URL that resolves to no project file is not an `unresolved-import`.
-  A URL without a file extension, a URL with a scheme and a `Worker` binding
-  that the file declares give no fact. Do not resolve the URL from the
-  script file.
+  of the script. The same is true for the URL of
+  `navigator.serviceWorker.register(url)` and of the `Workbox` and `Serwist`
+  classes that register a service worker. Extraction records each URL as a
+  `WorkerScriptUrl` fact. It reads a string, a `const` string, a path after
+  `import.meta.env.BASE_URL` or `process.env.PUBLIC_URL`, and the branches of
+  a conditional.
+  A URL without a file extension and a URL with a scheme give no fact. A
+  binding or a value import with the name of the global (`Worker`,
+  `navigator`) drops the fact.
+- `crates/graph/src/resolve/worker_script_urls.rs` resolves a
+  `WorkerScriptUrl` for each app that runs the module. An app runs the module
+  when it holds the module or a file that reaches the module through runtime
+  imports and re-exports (a `<script src>` and a `modulepreload` link count).
+  A dynamic `import()` and a worker edge do not count, because a worker runs
+  with its own base URL.
+  - When HTML documents of the app run the module, each document resolves the
+    URL: next to the document, or at the URL path of the document in a
+    `public/` directory between the document and the package.
+  - Otherwise, a framework renders the document, and the URL is a path in
+    `public/` of the app.
+  - When no app has the file, the pass tries `public/` of the project root and
+    the static directories that a framework declares. A relative URL of a
+    known document skips this step.
+
+  Each target gets an edge, which credits the file and no export. A URL that
+  resolves to no project file is not an `unresolved-import`. Do not resolve
+  the URL from the script file.
 - `createRequire(<this file>)` gives a `require` function of this file. The
   base is `import.meta.url`, `import.meta.filename`, `__filename` or
   `fileURLToPath(import.meta.url)` (`is_this_file_create_require_call`). The
