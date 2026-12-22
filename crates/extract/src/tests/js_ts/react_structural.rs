@@ -930,6 +930,18 @@ fn renamed_prop_with_default_value_is_harvested() {
 }
 
 #[test]
+fn prop_read_only_in_a_parameter_default_is_used() {
+    let info = parse_tsx("const App = ({ a, b = a, dead }) => <div>{b}</div>;");
+    assert!(
+        typed_prop(&info, "a").used_in_script,
+        "the default of `b` reads `a`",
+    );
+    assert!(typed_prop(&info, "a").used_outside_forward);
+    assert!(typed_prop(&info, "b").used_in_script);
+    assert!(!typed_prop(&info, "dead").used_in_script);
+}
+
+#[test]
 fn string_key_prop_is_harvested() {
     // `harvest_destructured_props` StringLiteral key branch.
     let info = parse_tsx("export const App = ({ 'data-id': dataId }) => <div id={dataId} />;");
