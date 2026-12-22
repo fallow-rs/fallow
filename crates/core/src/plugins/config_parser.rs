@@ -34,12 +34,18 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 #[path = "config_parser_path_helper.rs"]
 mod path_helper;
 use path_helper::local_helper_call_path;
+#[cfg(test)]
+pub(crate) use path_helper::take_helper_lookups;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
     array_element_objects, find_merged_config_objects, object_nested_is_disabled,
     object_nested_string, object_nested_string_or_array,
 };
+#[path = "config_parser_path_values.rs"]
+mod path_values;
+use path_values::{PathScope, is_dirname_constant};
+pub(crate) use path_values::{expression_to_path_values, expression_to_path_values_in_program};
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
 pub(crate) use parent_relative::{parent_relative_config_path, parent_relative_path};
@@ -116,18 +122,6 @@ pub(crate) fn path_to_config_string(path: &Path) -> String {
 /// Convert a path-like expression to a statically recoverable path.
 pub(crate) fn expression_to_path(expr: &Expression<'_>) -> Option<PathBuf> {
     expression_to_path_string(expr).map(|path| path_from_config_string(&path))
-}
-
-/// Convert a path-like expression to zero or more statically recoverable paths.
-pub(crate) fn expression_to_path_values(expr: &Expression<'_>) -> Vec<PathBuf> {
-    match expr {
-        Expression::ArrayExpression(arr) => arr
-            .elements
-            .iter()
-            .filter_map(|element| element.as_expression().and_then(expression_to_path))
-            .collect(),
-        _ => expression_to_path(expr).into_iter().collect(),
-    }
 }
 
 /// True when an expression explicitly disables a config section.
@@ -479,7 +473,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 count: std::sync::Arc::clone(&count),
             };
             let result = read(&ast);
-            const_inline::clear_changed_names();
+            const_inline::clear_program_caches();
             result
         };
         // A bounded parse can run on a worker. Keep the config path on its warnings.
@@ -1154,17 +1148,6 @@ fn is_command_token_char(ch: char) -> bool {
     !ch.is_whitespace() && !matches!(ch, '&' | '|' | ';' | '"' | '\'')
 }
 
-/// The identifiers that a path expression can resolve.
-#[derive(Clone, Copy)]
-enum PathScope<'p> {
-    /// No identifier resolves.
-    Bare,
-    /// A call to a module-level path helper of this program resolves.
-    Program(&'p Program<'p>),
-    /// Inside a helper body, the parameter `name` holds the literal `value`.
-    Param { name: &'p str, value: &'p str },
-}
-
 /// Convert an expression to a path-like string if it's statically recoverable.
 pub(crate) fn expression_to_path_string(expr: &Expression) -> Option<String> {
     path_string_in(expr, PathScope::Bare)
@@ -1224,7 +1207,7 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
     for (index, arg) in call.arguments.iter().enumerate() {
         let expr = arg.as_expression()?;
 
-        if is_dirname_anchor(expr) {
+        if is_dirname_anchor(expr) || is_dirname_constant(expr, scope) {
             if index == 0 {
                 continue;
             }

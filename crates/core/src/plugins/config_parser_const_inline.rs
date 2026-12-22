@@ -528,7 +528,7 @@ pub(super) fn stable_values<'n, 'e, 'a: 'e>(
 
 /// The [`NameCount`] of each name, with the changes through aliases and
 /// through calls to local functions added as mutating calls.
-fn binding_counts<'n>(
+pub(super) fn binding_counts<'n>(
     program: &Program<'_>,
     names: impl IntoIterator<Item = &'n str>,
     require_top_level: bool,
@@ -550,7 +550,7 @@ fn binding_counts<'n>(
 
 /// The identity of one parsed program: its address, its source text and its
 /// number of statements.
-type ProgramKey = (usize, usize, usize, usize);
+pub(super) type ProgramKey = (usize, usize, usize, usize);
 
 thread_local! {
     /// The changed names of the last program that [`changed_names`] read.
@@ -559,7 +559,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn program_key(program: &Program<'_>) -> ProgramKey {
+pub(super) fn program_key(program: &Program<'_>) -> ProgramKey {
     (
         std::ptr::from_ref(program) as usize,
         program.source_text.as_ptr() as usize,
@@ -586,22 +586,24 @@ fn changed_names(program: &Program<'_>) -> Rc<FxHashSet<String>> {
     names
 }
 
-/// The cache key includes arena addresses. Drop it before the arena is freed.
-pub(super) fn clear_changed_names() {
+/// Drop the facts that are cached for one program. The cache keys include arena
+/// addresses, so call this before the arena is freed.
+pub(super) fn clear_program_caches() {
     CHANGED_NAMES.set(None);
+    super::path_values::clear_dirname_constants();
 }
 
-/// Each pass changes the program and invalidates the cached names.
+/// Each pass changes the program and invalidates the cached facts.
 pub(super) fn inline_program<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     source_len: usize,
 ) {
-    clear_changed_names();
+    clear_program_caches();
     inline_value_constants(allocator, program, source_len);
-    clear_changed_names();
+    clear_program_caches();
     super::local_inline::inline_callback_locals(allocator, program, source_len);
-    clear_changed_names();
+    clear_program_caches();
 }
 
 /// Whether a top-level `const` or `let` statement declares `name`. A `var` is
@@ -622,7 +624,7 @@ fn declares_top_level_const_or_let(program: &Program<'_>, name: &str) -> bool {
 /// number of those writes that assign a new value to the name itself, and the
 /// number of calls such as `name.push(...)` that change it.
 #[derive(Default)]
-struct NameCount {
+pub(super) struct NameCount {
     bindings: usize,
     writes: usize,
     rebinds: usize,
@@ -631,8 +633,14 @@ struct NameCount {
 
 impl NameCount {
     /// One binding, no writes, and no mutating calls unless they are allowed.
-    fn is_stable(&self, allow_mutating_calls: bool) -> bool {
+    pub(super) fn is_stable(&self, allow_mutating_calls: bool) -> bool {
         self.bindings == 1 && self.writes == 0 && (allow_mutating_calls || self.mutating_calls == 0)
+    }
+
+    /// No writes and no mutating calls. The name can have more than one
+    /// binding, as an import and a parameter of the same name.
+    pub(super) fn is_unchanged(&self) -> bool {
+        self.writes == 0 && self.mutating_calls == 0
     }
 }
 

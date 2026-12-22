@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, Program};
 
 use super::{Plugin, PluginResult, config_parser};
 
@@ -69,7 +69,7 @@ fn configured_entry_patterns(
         for config in std::iter::once(config).chain(environments) {
             for section in DIRECTORY_SECTIONS {
                 if let Some(object) = config_parser::property_object(config, section) {
-                    push_section_patterns(section, object, ast.path, root, &mut patterns);
+                    push_section_patterns(program, section, object, ast.path, root, &mut patterns);
                 }
             }
         }
@@ -85,6 +85,7 @@ fn configured_entry_patterns(
 /// Knex loads the direct children of a directory. Only `seeds` has an option,
 /// `recursive`, for the files below them.
 fn push_section_patterns(
+    program: &Program<'_>,
     name: &str,
     section: &ObjectExpression<'_>,
     config_path: &Path,
@@ -101,7 +102,7 @@ fn push_section_patterns(
         "*"
     };
     let directories = match config_parser::property_expr(section, "directory") {
-        Some(directory) => config_parser::expression_to_path_values(directory),
+        Some(directory) => config_parser::expression_to_path_values_in_program(directory, program),
         None => vec![PathBuf::from(name)],
     };
     for directory in directories {
@@ -202,6 +203,53 @@ mod tests {
                 "deploy/seeds/*.ts",
             ]
         );
+    }
+
+    #[test]
+    fn reads_a_directory_joined_to_a_dirname_constant() {
+        let source = r#"
+            import path from "node:path";
+            import { fileURLToPath } from "node:url";
+            const dirname = path.dirname(fileURLToPath(import.meta.url));
+            export default {
+                client: "pg",
+                migrations: { directory: path.join(dirname, "db/migrations"), loadExtensions: [".js"] },
+            };
+        "#;
+        assert_eq!(patterns(source), ["db/migrations/*.js"]);
+    }
+
+    #[test]
+    fn ignores_a_local_path_helper() {
+        let source = r#"
+            import path from "node:path";
+            let folder = (x) => path.join(import.meta.dirname, "stale", x);
+            folder = (x) => path.join(import.meta.dirname, "real", x);
+            export default { client: "pg", migrations: { directory: folder("db") } };
+        "#;
+        assert!(patterns(source).is_empty(), "{:?}", patterns(source));
+    }
+
+    /// A helper lookup reads the top-level statements, so one lookup for each
+    /// directory makes the work quadratic in the size of the config.
+    #[test]
+    fn many_directories_look_up_no_local_helper() {
+        let statements = "setup();\n".repeat(200);
+        let directories = r#"resolve("db"), "#.repeat(200);
+        let source = format!(
+            "import {{ resolve }} from \"node:path\";\n{statements}\
+             export default {{ migrations: {{ directory: [{directories}], loadExtensions: [\".js\"] }} }};"
+        );
+        // A large source can parse on another thread, and the count is
+        // thread-local, so the closure reads it.
+        let (patterns, lookups) =
+            config_parser::ParsedConfigAst::with(&source, Path::new("/repo/knexfile.js"), |ast| {
+                config_parser::take_helper_lookups();
+                let patterns = configured_entry_patterns(ast, Path::new("/repo"));
+                (patterns, config_parser::take_helper_lookups())
+            });
+        assert_eq!(patterns, ["db/*.js"]);
+        assert_eq!(lookups, 0);
     }
 
     #[test]

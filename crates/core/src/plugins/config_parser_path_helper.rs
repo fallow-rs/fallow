@@ -12,6 +12,19 @@ pub(super) fn is_process_cwd_call(call: &CallExpression<'_>) -> bool {
             && matches!(&member.object, Expression::Identifier(id) if id.name == "process"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The number of helper lookups on this thread.
+    static HELPER_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of helper lookups on this thread since the last call. The count
+/// starts again at zero.
+#[cfg(test)]
+pub fn take_helper_lookups() -> usize {
+    HELPER_LOOKUPS.replace(0)
+}
+
 /// Evaluate a call to a module-level path helper with one literal argument.
 ///
 /// Configs often declare a small helper such as
@@ -44,6 +57,8 @@ fn find_local_path_helper<'a>(
     program: &'a Program<'a>,
     name: &str,
 ) -> Option<(&'a str, &'a Expression<'a>)> {
+    #[cfg(test)]
+    HELPER_LOOKUPS.set(HELPER_LOOKUPS.get() + 1);
     if let Some(func) = find_function_declaration(program, name) {
         return function_helper_body(func);
     }
