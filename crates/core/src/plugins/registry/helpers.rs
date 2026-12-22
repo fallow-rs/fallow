@@ -303,11 +303,12 @@ fn collect_static_plugin_metadata(
         .extend(plugin.provided_dependencies());
 }
 
-/// Resolve package.json metadata hooks for active plugins.
+/// Resolve package.json metadata hooks for active plugins. `pkg` is the
+/// manifest of `root`, a package inside `project_root`.
 pub fn process_package_json_metadata(
     active: &[&dyn Plugin],
     pkg: &PackageJson,
-    root: &Path,
+    (root, project_root): (&Path, &Path),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
@@ -333,7 +334,9 @@ pub fn process_package_json_metadata(
                     .map(|dep| (pkg_path.clone(), dep)),
             );
         }
-        let plugin_result = plugin.resolve_package_json(pkg, root);
+        let plugin_result = crate::discover::project_read::with_project_root(project_root, || {
+            plugin.resolve_package_json(pkg, root)
+        });
         if plugin_result.is_empty() {
             continue;
         }

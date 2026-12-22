@@ -314,3 +314,132 @@ fn only_a_nitro_server_entry_is_evidence_of_bundled_output() {
         assert_eq!(flagged, expected, "{package} with {server}");
     }
 }
+
+/// The unused devDependencies of each manifest, as `<manifest>:<package>`.
+fn unused_dev_dependencies(files: &[(&str, &str)]) -> Vec<String> {
+    let (_dir, root) = write_project(files);
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
+    let mut unused: Vec<String> = results
+        .unused_dev_dependencies
+        .iter()
+        .map(|finding| {
+            let path = &finding.dep.path;
+            let relative = path.strip_prefix(&root).unwrap_or(path);
+            let manifest = relative.to_string_lossy().replace('\\', "/");
+            format!("{manifest}:{}", finding.dep.package_name)
+        })
+        .collect();
+    unused.sort();
+    unused
+}
+
+/// Issue #6819: Nitro 3 loads its builder by name, so no module imports it.
+/// `unused-control` proves that the rule still reports in each project.
+#[test]
+fn only_the_builder_that_nitro_selects_is_used() {
+    const BUILD: &str = "nitro build";
+    let starter = (
+        "nitro.config.ts",
+        "import { defineConfig } from 'nitro'; export default defineConfig({ serverDir: './server' });",
+    );
+    let vite = (
+        "vite.config.ts",
+        "import { nitro } from 'nitro/vite'; export default { plugins: [nitro()] };",
+    );
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, &str, Files, &[&str]); 8] = [
+        ("nitro", BUILD, &[starter], &["rollup"]),
+        ("nitro", BUILD, &[], &["rollup"]),
+        (
+            "nitro",
+            BUILD,
+            &[("nitro.config.ts", "export default { builder: 'rollup' };")],
+            &["rolldown"],
+        ),
+        (
+            "nitro",
+            "nitro dev",
+            &[("nitro.config.ts", "export default { builder: false };")],
+            &["rolldown", "rollup"],
+        ),
+        ("nitro", "vite build", &[vite], &["rolldown", "rollup"]),
+        (
+            "nitro",
+            "NITRO_BUILDER=rollup nitro build",
+            &[],
+            &["rolldown"],
+        ),
+        (
+            "nitro",
+            BUILD,
+            &[(
+                "nitro.config.ts",
+                "export default { builder: process.env.B };",
+            )],
+            &[],
+        ),
+        ("nitropack", "nitropack build", &[], &["rolldown", "rollup"]),
+    ];
+    for (package, script, configs, unused_builders) in cases {
+        let manifest = format!(
+            r#"{{
+                "name": "app", "private": true, "scripts": {{ "build": "{script}" }},
+                "dependencies": {{ "{package}": "*" }},
+                "devDependencies": {{
+                    "rolldown": "^1", "rollup": "^4", "unused-control": "^1", "vite": "^8"
+                }}
+            }}"#
+        );
+        let mut files = vec![("package.json", manifest.as_str())];
+        files.extend(configs);
+        let mut unused = unused_dev_dependencies(&files);
+        unused.retain(|name| name != "package.json:vite");
+        let expected: Vec<String> = unused_builders
+            .iter()
+            .chain(&["unused-control"])
+            .map(|name| format!("package.json:{name}"))
+            .collect();
+        assert_eq!(unused, expected, "{package} {script} {configs:?}");
+    }
+}
+
+/// A Nitro app credits its own manifest and the root manifest. A sibling
+/// package that declares the same builder gets no credit.
+#[test]
+fn the_builder_credit_stays_in_the_manifests_of_the_app() {
+    const ROOT: &str = r#"{
+        "name": "root", "private": true, "workspaces": ["packages/*"],
+        "devDependencies": { "rolldown": "^1" }
+    }"#;
+    const APP: &str = r#"{
+        "name": "app", "private": true, "scripts": { "build": "nitro build" },
+        "devDependencies": { "nitro": "^3.0.0", "rolldown": "^1" }
+    }"#;
+    const LIB: &str =
+        r#"{ "name": "lib", "private": true, "devDependencies": { "rolldown": "^1" } }"#;
+    let config = ("packages/app/nitro.config.ts", "export default {};");
+    let root_config = ("nitro.config.ts", "export default {};");
+    let nitro_root = ROOT.replace(
+        r#""devDependencies": {"#,
+        r#""devDependencies": { "nitro": "^3.0.0","#,
+    );
+    let packages = [
+        ("packages/app/package.json", APP),
+        ("packages/lib/package.json", LIB),
+    ];
+    for (root, configs) in [
+        (ROOT, &[][..]),
+        (ROOT, &[config]),
+        (&nitro_root, &[]),
+        (&nitro_root, &[config, root_config]),
+    ] {
+        let mut files = vec![("package.json", root)];
+        files.extend(packages);
+        files.extend(configs);
+        assert_eq!(
+            unused_dev_dependencies(&files),
+            ["packages/lib/package.json:rolldown"],
+            "{root} {configs:?}"
+        );
+    }
+}

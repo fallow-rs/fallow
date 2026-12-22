@@ -222,3 +222,199 @@ fn only_a_config_that_can_set_server_dir_keeps_the_defaults() {
         );
     }
 }
+
+/// A project on disk with a `nitro` 3 manifest that declares every builder.
+fn builder_project(scripts: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonicalize tempdir");
+    let manifest = format!(
+        r#"{{ "scripts": {scripts}, "dependencies": {{ "nitro": "^3.0.0" }}, "devDependencies":
+        {{ "rolldown": "1", "rollup": "4", "@rspack/core": "1", "vite": "8" }} }}"#
+    );
+    for (name, source) in files.iter().chain([&("package.json", manifest.as_str())]) {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().expect("parent dir")).expect("create dir");
+        std::fs::write(path, source).expect("write file");
+    }
+    (dir, root)
+}
+
+fn credited(result: &PluginResult) -> Vec<&str> {
+    result
+        .package_referenced_dependencies
+        .iter()
+        .map(|(_, name)| name.as_str())
+        .collect()
+}
+
+const EVERY_BUILDER: &[&str] = &["@rspack/core", "rolldown", "rollup"];
+const NITRO_VITE_CONFIG: (&str, &str) =
+    ("vite.config.ts", "export default { plugins: [nitro()] };");
+
+#[test]
+fn config_selects_the_credited_builder() {
+    for (source, other_file, expected) in [
+        ("export default {};", None, &["rolldown"][..]),
+        (
+            "import { defineConfig } from 'nitro'; export default defineConfig({ serverDir: '.' });",
+            None,
+            &["rolldown"],
+        ),
+        (
+            "export default { builder: 'rolldown' };",
+            None,
+            &["rolldown"],
+        ),
+        ("export default { builder: 'rollup' };", None, &["rollup"]),
+        (
+            "export default { builder: 'rspack' };",
+            None,
+            &["@rspack/core"],
+        ),
+        ("export default { builder: 'vite' };", None, &[]),
+        ("export default { builder: 'bun' };", None, &[]),
+        ("export default { builder: false };", None, &[]),
+        ("export default {};", Some(NITRO_VITE_CONFIG), &[]),
+        (
+            "export default {};",
+            Some(("vite.config.ts", "export default {};")),
+            &["rolldown"],
+        ),
+        (
+            "export default { builder: 'rolldown' };",
+            Some(NITRO_VITE_CONFIG),
+            &["rolldown"],
+        ),
+        (
+            "export default { builder: process.env.B };",
+            None,
+            EVERY_BUILDER,
+        ),
+        ("export default { ...shared };", None, EVERY_BUILDER),
+        ("export default { extends: './base' };", None, EVERY_BUILDER),
+        (
+            "export default { builder: false, $production: { builder: 'rollup' } };",
+            None,
+            EVERY_BUILDER,
+        ),
+        ("export default {};", Some((".nitrorc", "")), EVERY_BUILDER),
+        (
+            "export default {};",
+            Some((".config/nitro.ts", "")),
+            EVERY_BUILDER,
+        ),
+        (
+            "export default { builder: 'rollup' };",
+            Some((".nitrorc", "")),
+            &["rollup"],
+        ),
+    ] {
+        let (_dir, root) = builder_project("{}", other_file.as_slice());
+        let result = NitroPlugin.resolve_fixture(&root.join("nitro.config.ts"), source, &root);
+        assert_eq!(credited(&result), expected, "{source} {other_file:?}");
+    }
+}
+
+/// The package.json hook decides only when no config that the plugin reads
+/// exists, so the two hooks never decide for the same app.
+#[test]
+fn package_json_selects_the_builder_without_a_read_config() {
+    for (files, expected) in [
+        (&[][..], &["rolldown"][..]),
+        (&[NITRO_VITE_CONFIG], &[]),
+        (&[(".nitrorc", "")], EVERY_BUILDER),
+        (&[("nitro.config.yaml", "")], EVERY_BUILDER),
+        (&[("nitro.config.ts", "")], &[]),
+        (
+            &[("nitro.config.json", "{}"), ("nitro.config.yaml", "")],
+            &[],
+        ),
+    ] {
+        let (_dir, root) = builder_project("{}", files);
+        let pkg = project_read::package_json(&root, &root).expect("read manifest");
+        let result = NitroPlugin.resolve_package_json(&pkg, &root);
+        assert_eq!(credited(&result), expected, "{files:?}");
+    }
+}
+
+#[test]
+fn scripts_select_the_builder_of_each_command() {
+    let config = Some("export default { builder: 'rspack' };");
+    for (scripts, config, files, expected) in [
+        (
+            r#"{ "build": "NITRO_BUILDER=rollup nitro build", "preview": "nitro preview" }"#,
+            None,
+            &[][..],
+            &["rollup"][..],
+        ),
+        (
+            r#"{ "build": "cross-env NITRO_BUILDER='rollup' nitro build" }"#,
+            None,
+            &[],
+            &["rollup"],
+        ),
+        (
+            r#"{ "build": "export NITRO_BUILDER=rollup && nitro build" }"#,
+            None,
+            &[],
+            &["rollup"],
+        ),
+        (
+            r#"{ "build": "NITRO_BUILDER=false nitro build" }"#,
+            None,
+            &[],
+            &[],
+        ),
+        (
+            r#"{ "build": "NITRO_BUILDER=$BUILDER nitro build" }"#,
+            None,
+            &[],
+            EVERY_BUILDER,
+        ),
+        (
+            r#"{ "dev": "nitro dev", "build": "NITRO_BUILDER=rollup nitro build" }"#,
+            None,
+            &[],
+            &["rolldown", "rollup"],
+        ),
+        (
+            r#"{ "build": "NITRO_BUILDER=rollup nitro build" }"#,
+            config,
+            &[],
+            &["@rspack/core"],
+        ),
+        (
+            r#"{ "build": "npx nitro build --builder rollup" }"#,
+            config,
+            &[],
+            &["rollup"],
+        ),
+        (
+            r#"{ "build": "nitro build --builder=rollup" }"#,
+            None,
+            &[],
+            &["rollup"],
+        ),
+        (
+            r#"{ "build": "nitro build" }"#,
+            None,
+            &[NITRO_VITE_CONFIG],
+            &[],
+        ),
+        (
+            r#"{ "dev": "nitro dev", "build": "nitro build" }"#,
+            None,
+            &[NITRO_VITE_CONFIG],
+            &["rolldown"],
+        ),
+    ] {
+        let (_dir, root) = builder_project(scripts, files);
+        let result = if let Some(source) = config {
+            NitroPlugin.resolve_fixture(&root.join("nitro.config.ts"), source, &root)
+        } else {
+            let pkg = project_read::package_json(&root, &root).expect("read manifest");
+            NitroPlugin.resolve_package_json(&pkg, &root)
+        };
+        assert_eq!(credited(&result), expected, "{scripts} {files:?}");
+    }
+}

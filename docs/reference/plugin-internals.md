@@ -208,6 +208,11 @@ A plugin with more detail also has its own section in this file.
   - `detect_server_entry` finds `server.<ext>` or `server.node.<ext>` in `serverDir`, then in the package root. Without a config, the same function is evidence of bundled production output.
   - `serverEntry`, `scanDirs`, `handlers`, `routes`, `plugins`, `tasks`, `errorHandler`, `renderer.handler` and relative `modules` name used files.
   - A config below the root adds rules for its own directory and does not replace the defaults of the root.
+  - Nitro 3 loads its builder by name, so the plugin credits the builder package. The rule follows `src/config/resolvers/builder.ts` of `nitrojs/nitro` at `2fd58b9f`. The `--builder` flag wins over the `builder` option, and the option wins over `NITRO_BUILDER`.
+  - Without a choice, the builder is `rolldown`. It is `vite` when the app declares `vite` and a `vite.config.*` contains the text `nitro(`. `nitro dev` does not run Vite, so it still uses `rolldown`.
+  - `rolldown`, `rollup` and `rspack` credit `rolldown`, `rollup` and `@rspack/core`. `vite`, `bun` and `false` credit nothing. An option that the plugin cannot read credits all three packages: a dynamic value, a spread, `extends`, an environment block, `.nitrorc`, `.config/nitro.*`, or a JSON5, YAML or TOML config.
+  - The plugin reads the flag and the variable from each `nitro build`, `nitro dev` and `nitro deploy` command in the package scripts. It does not read `.env` files or CI variables.
+  - The credit goes to the manifest of the app and to each manifest above it. A sibling package gets no credit.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
 - **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
