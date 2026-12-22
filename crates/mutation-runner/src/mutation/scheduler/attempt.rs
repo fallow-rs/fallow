@@ -81,6 +81,12 @@ impl Attempt {
         }
     }
 
+    /// True for a survivor whose tests passed in a process that does not
+    /// isolate the test files. Only a retry with each file alone proves it.
+    pub(super) fn is_unproven_survivor(&self) -> bool {
+        self.status == MutantStatus::Survived && self.flags.contains(AttemptFlags::SHARED_PASS)
+    }
+
     /// The control for these results must use the exact test set of the attempt.
     pub(super) fn needs_exact_control(&self, job: &Job) -> bool {
         (job.flags
@@ -136,7 +142,15 @@ impl Attempt {
                 )
                 .with_value(
                     AttemptFlags::ISOLATED_AFTER_PASS,
-                    result.isolated_after_pass,
+                    result.isolated_after_pass
+                        || decided.status == MutantStatus::Killed
+                            && job.flags.contains(
+                                crate::mutation::scheduler::JobFlags::CONFIRMS_SHARED_PASS,
+                            ),
+                )
+                .with_value(
+                    AttemptFlags::SHARED_PASS,
+                    decided.status == MutantStatus::Survived && result.shared_process,
                 )
                 .with_value(
                     AttemptFlags::SETTLED,

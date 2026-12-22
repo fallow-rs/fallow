@@ -47,7 +47,7 @@ const loadNext = (url, context, nextLoad) => {
  * Calls `stripTypeScriptTypes` without its ExperimentalWarning. The warning
  * goes to stderr of the process, and a test can assert on that stream.
  */
-const stripTypes = (code) => {
+export const stripTypes = (code) => {
   const emitWarning = process.emitWarning;
   process.emitWarning = () => {};
   try {

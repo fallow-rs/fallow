@@ -11,8 +11,10 @@ import { SIDES } from "../runtime/replay.mjs";
 import { subprocessPreloadFlag } from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
+  collectFileResult,
   createWorkDir,
   initTestFiles,
+  namePatternSource,
   spawnWithStderrTail,
   withTestIds,
 } from "./child-process.mjs";
@@ -20,12 +22,14 @@ import {
   addRecords,
   buildOverlay,
   errorMessage,
+  hasRun,
   isSupportedVersion,
   replayEntry,
   unsupportedVersion,
   validateInit,
   validateReplay,
 } from "./common.mjs";
+import { createUnitFiles, createUnitPool, unitRefusal } from "./node-test-pool.mjs";
 
 const RUNNER_NAME = "node-test";
 const PRELOAD = fileURLToPath(new URL("../runtime/node-test-preload.mjs", import.meta.url));
@@ -416,6 +420,11 @@ const newFileState = (file) => ({
   records: new Map(),
 });
 
+const fileResultOf = ({ last: _last, names: _names, stderr: _stderr, ...state }) => ({
+  ...state,
+  tests: withTestIds(state.file, state.tests),
+});
+
 /**
  * Reads the event stream of one test file process: each test in report
  * order with its name parts, status and hits, the errors outside a test,
@@ -429,19 +438,7 @@ const readFileEvents = async (stream, file, stopAtFailure) => {
     handleEvent(state, event);
     if (shouldStop(state, event.type, stopAtFailure)) break;
   }
-  const { tests, errors, loaded, staticHits, shared, timedOut, signalled, durationMs, records } =
-    state;
-  return {
-    records,
-    tests: withTestIds(file, tests),
-    errors,
-    loaded,
-    staticHits,
-    shared,
-    timedOut,
-    signalled,
-    durationMs,
-  };
+  return fileResultOf(state);
 };
 
 const setActiveMutant = (mutantId) => {
@@ -462,11 +459,54 @@ const runOptions = ({ timeoutMs, pattern }) => ({
   ...(pattern === undefined ? {} : { testNamePatterns: [new RegExp(pattern, "u")] }),
 });
 
+const TYPESCRIPT_FILE = /\.[cm]?ts$/u;
+
+/** Joins each run of neighbor groups that satisfy `canJoin`, in the same order. */
+const joinNeighbors = (groups, canJoin) => {
+  const batches = [];
+  let open = null;
+  for (const group of groups) {
+    if (!canJoin(group)) {
+      open = null;
+      batches.push([group]);
+    } else if (open === null) {
+      open = [group];
+      batches.push(open);
+    } else {
+      open.push(group);
+    }
+  }
+  return batches;
+};
+
+/**
+ * True when only runs of each file alone can decide the unit: the child did
+ * not finish, a file failed outside a test, a test failed after another file
+ * ran, or a requested test has no result. An earlier file can leave state that
+ * makes a later file fail. The first file runs before any other file loads,
+ * so a failed test of that file has the same context as in a run alone. That
+ * holds only when `trustsFirst` is true: a mode check ran the file alone.
+ */
+const unitNeedsIsolation = ({ completed, fault, states, entries, bail, trustsFirst }) => {
+  if (fault || states.some((state) => state.errors.length > 0)) return true;
+  const failed = states.map((state) => state.tests.some((test) => test.status === "fail"));
+  if (failed.includes(true, trustsFirst ? 1 : 0)) return true;
+  if (bail && failed[0] === true) return false;
+  const ran = new Set(
+    states.flatMap((state) =>
+      state.tests.filter((test) => hasRun(test.status)).map((test) => test.testId),
+    ),
+  );
+  return !completed || entries.some((entry) => !ran.has(entry.testId));
+};
+
 /**
  * Creates the node:test adapter for an `init` request. The companion runs on
- * Node. Each dry run and each run starts one Node process for each test file
- * through `run()` of `node:test`, with a preload that serves the
- * instrumented files and records the hits of each test.
+ * Node. Each dry run starts one Node process for each test file through
+ * `run()` of `node:test`, with a preload that serves the instrumented files
+ * and records the hits of each test. A mutant run puts the covering files that
+ * passed a mode check in one unit child (see `createUnitFiles`), and it starts
+ * one process for each other file.
  *
  * The companion reads this export from the `import()` namespace that
  * `loadAdapter` returns. The `ignoreExports` entry of the Fallow config
@@ -555,6 +595,135 @@ export const createAdapter = async (init) => {
     return { calls, duration_ms: Math.round(performance.now() - started) };
   };
 
+  const pool = createUnitPool({
+    execArgv: projectArgs,
+    overlayPath: workDir.overlayPath,
+    typescript: [...testFiles, ...Object.keys(init.path_map)].some((path) =>
+      TYPESCRIPT_FILE.test(path),
+    ),
+    cwd: root,
+    // A test file process of `run()` has this value too.
+    env: { ...process.env, NODE_TEST_CONTEXT: "child-v8" },
+  });
+
+  /** Runs `files` in one unit child, and gives the state of each file that started. */
+  const runUnit = async (
+    files,
+    { mutantId, timeoutMs, loopBudgetMs, bail, collectHits },
+    limit,
+  ) => {
+    const errorsPath = overlayErrorsPath(workDir.overlayPath);
+    writeFileSync(errorsPath, "");
+    const states = [];
+    let fault = false;
+    const onEvent = (event) => {
+      if (event.type === "unit:file") {
+        states.push(newFileState(files[event.index].file));
+        return false;
+      }
+      const state = states.at(-1);
+      if (event.type === "unit:fault" || state === undefined) fault = true;
+      else handleEvent(state, event);
+      return bail && (fault || (isResultEvent(event.type) && hasFailed(state)));
+    };
+    const unit = {
+      active: mutantId,
+      loopBudgetMs: loopBudgetMs ?? null,
+      timeoutMs: timeoutMs ?? null,
+      bail,
+      collectHits,
+      files: files.map(({ file, pattern }) => ({ path: resolve(root, file), pattern })),
+    };
+    const { completed } = await pool.run(unit, onEvent, limit);
+    fault ||= readFileSync(errorsPath, "utf8").trim().length > 0;
+    return { completed, fault, states: states.map(fileResultOf) };
+  };
+
+  const unitFiles = createUnitFiles({
+    refusal: unitRefusal(version, projectArgs, process.env.NODE_OPTIONS ?? ""),
+    runCheck: async (names, limit) => {
+      const check = async () => {
+        const inputs = names.map((file) => ({ file, pattern: null }));
+        const options = { mutantId: null, bail: false, collectHits: true };
+        const { completed, fault, states } = await runUnit(inputs, options, limit);
+        return { completed: completed && !fault && states.length === names.length, states };
+      };
+      if (names.length > 1) {
+        const { completed, states } = await check();
+        return { completed, results: states };
+      }
+      let completed = false;
+      const { result } = await collectFileResult(workDir.overlayPath, async () => {
+        const unit = await check();
+        completed = unit.completed;
+        return completed ? unit.states[0] : fileResultOf(newFileState(names[0]));
+      });
+      return { completed, results: [result] };
+    },
+  });
+
+  const units = new WeakSet();
+  const isUnit = (group) => unitFiles.stateOf(group.file) === "unit";
+  const markUnit = (batch) => {
+    if (isUnit(batch[0])) units.add(batch);
+    return batch;
+  };
+
+  /**
+   * Gives the batches of a run one by one. Most kills come from the first
+   * file. So the files after the first batch get their mode check only when
+   * the run goes on, and the first file starts a unit only when a failure in
+   * the unit is a kill with no further run.
+   */
+  const planBatches = async function* (groups, { shareProcess }) {
+    if (!shareProcess) {
+      for (const group of groups) yield [group];
+      return;
+    }
+    await unitFiles.checkDue(groups[0].file);
+    const [first] = unitFiles.checkedAlone(groups[0].file)
+      ? joinNeighbors(groups, isUnit).map(markUnit)
+      : [[groups[0]]];
+    yield first;
+    const rest = groups.slice(first.length);
+    if (rest.length === 0) return;
+    await unitFiles.checkTogether(rest.map((group) => group.file));
+    for (const group of rest) {
+      // oxlint-disable-next-line no-await-in-loop -- one check runs at a time
+      if (!isUnit(group)) await unitFiles.checkDue(group.file);
+    }
+    for (const batch of joinNeighbors(rest, isUnit)) yield markUnit(batch);
+  };
+
+  // A batch that is not a unit has one file. That is a file with no passed
+  // mode check, or a file of a unit that runs again alone.
+  const runBatch = async (batch, options) => {
+    if (!units.has(batch)) {
+      unitFiles.noteColdRun(batch[0].file);
+      return runFile(batch[0].file, options);
+    }
+    const files = batch.map(({ file, entries }) => ({ file, pattern: namePatternSource(entries) }));
+    const unit = await runUnit(files, { ...options, collectHits: false }, null);
+    const entries = batch.flatMap((group) => group.entries);
+    return {
+      inProcess: true,
+      // The runs of each file alone decide a unit with an error, so the
+      // error of the unit itself never counts.
+      needsIsolation: unitNeedsIsolation({
+        ...unit,
+        entries,
+        bail: options.bail,
+        trustsFirst: unitFiles.checkedAlone(batch[0].file),
+      }),
+      // The unit stops at its first failure, so its last file has that failure.
+      suspect: unit.states.at(-1)?.file,
+      tests: unit.states.flatMap((state) => state.tests),
+      errors: [],
+      timedOut: false,
+      signalled: false,
+    };
+  };
+
   const adapter = childProcessAdapter({
     runnerName: RUNNER_NAME,
     init,
@@ -562,6 +731,10 @@ export const createAdapter = async (init) => {
     testFiles,
     workDir,
     runFile,
+    planBatches,
+    runBatch,
+    onDryRunFile: unitFiles.record,
+    close: pool.close,
     records: true,
   });
   return {

@@ -350,7 +350,7 @@ impl Worker<'_> {
             bail: false,
             worker_mode: None,
             confirm_reused_kills: false,
-            isolate_passing_batches: false,
+            shared_pass: SharedPass::Unconfirmed,
         });
         let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);
         let Some(link) = self.link.as_mut() else {
