@@ -243,7 +243,7 @@ impl Plugin for SvelteKitPlugin {
                 let replacement = config_parser::path_to_config_string(replacement);
                 let directory = replacement.strip_suffix("/*").unwrap_or(&replacement);
                 if let Some(normalized) =
-                    config_parser::normalize_config_path(directory, config_path, root)
+                    config_parser::normalize_alias_target(directory, config_path, root)
                 {
                     result
                         .path_aliases

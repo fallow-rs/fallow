@@ -356,6 +356,17 @@ fn normalize_path_value(
     root: &Path,
     leading_slash: LeadingSlash,
 ) -> Option<PathBuf> {
+    resolve_path_value(raw, config_path, root, leading_slash)
+        .filter(|relative| !relative.as_os_str().is_empty())
+}
+
+/// A config path value relative to `root`. The root itself gives an empty path.
+fn resolve_path_value(
+    raw: &Path,
+    config_path: &Path,
+    root: &Path,
+    leading_slash: LeadingSlash,
+) -> Option<PathBuf> {
     if raw.as_os_str().is_empty() {
         return None;
     }
@@ -383,8 +394,33 @@ fn normalize_path_value(
         lexical_normalize(&base.join(raw_path))
     };
 
-    let relative = candidate.strip_prefix(root).ok()?;
-    (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+    candidate.strip_prefix(root).ok().map(Path::to_path_buf)
+}
+
+/// Normalize the target of a path alias, as [`normalize_config_path`] does.
+///
+/// An alias can name the project root, as in `"@": path.resolve(__dirname)`.
+/// The root gives an empty string, which the resolver reads as the root.
+#[must_use]
+pub(crate) fn normalize_alias_target(
+    raw: impl AsRef<Path>,
+    config_path: &Path,
+    root: &Path,
+) -> Option<String> {
+    resolve_path_value(raw.as_ref(), config_path, root, LeadingSlash::RootRelative)
+        .map(|path| path_to_config_string(&path))
+}
+
+/// [`normalize_alias_target`] for a tool that reads a leading `/` as a
+/// filesystem path, such as webpack.
+#[must_use]
+pub(crate) fn normalize_filesystem_alias_target(
+    raw: impl AsRef<Path>,
+    config_path: &Path,
+    root: &Path,
+) -> Option<String> {
+    resolve_path_value(raw.as_ref(), config_path, root, LeadingSlash::Filesystem)
+        .map(|path| path_to_config_string(&path))
 }
 
 /// Vite's `rootInRoot` rule: when `<root>/<root>` is a directory, Vite reads
@@ -1302,9 +1338,29 @@ fn alias_replacement_kinded(expr: &Expression, scope: PathScope<'_>) -> Option<(
             .iter()
             .find_map(ArrayExpressionElement::as_expression)
             .and_then(|element| alias_replacement_kinded(element, scope)),
+        _ if names_config_directory(expr, scope) => Some((".".to_owned(), false)),
         Expression::Identifier(id) => alias_constant::constant_replacement(id.name.as_str(), scope),
         _ => alias_entry::path_value(expr, scope).map(|value| (value, false)),
     }
+}
+
+/// Whether an alias value is the directory of the config: `__dirname` or
+/// another anchor, alone or as the only argument of `resolve` or `join`.
+fn names_config_directory(expr: &Expression, scope: PathScope<'_>) -> bool {
+    let is_anchor = |expr: &Expression| is_dirname_anchor(expr) || is_dirname_constant(expr, scope);
+    if is_anchor(expr) {
+        return true;
+    }
+    let Expression::CallExpression(call) = expr else {
+        return false;
+    };
+    let callee = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        _ => return false,
+    };
+    matches!(callee, "resolve" | "join")
+        && matches!(call.arguments.as_slice(), [only] if only.as_expression().is_some_and(is_anchor))
 }
 
 /// Maximum identifier-indirection hops the alias resolver follows before giving

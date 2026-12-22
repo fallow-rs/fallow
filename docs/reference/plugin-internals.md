@@ -1128,8 +1128,8 @@ proves entry points and usage crediting.
 
 ## Package and exact aliases
 
-`crates/core/src/plugins/alias_replacement.rs` decides how an alias of Vite, Vitest or
-webpack is applied.
+`crates/core/src/plugins/alias_replacement.rs` decides how an alias of Vite, Vitest,
+webpack, Rspack or Rsbuild is applied.
 
 - An alias from one package to another, such as `react: "preact/compat"`, credits
   the replacement package. The original name is a provided dependency.
@@ -1139,10 +1139,14 @@ webpack is applied.
   installed package therefore gives no path alias. Its replacement file is an
   entry point, and an import of a subpath still loads the package.
 - An exact key that names no package of the project stays a path alias.
-- A wildcard key such as `"@app/*": "./src/*"` in webpack gives the prefix `@app/` and
-  the directory `src`. The option `kit.alias` of SvelteKit has the same form
-  (`sveltekit.rs`). When a SvelteKit config has the key with and without `/*`, the
-  key without `/*` is exact.
+- A wildcard key such as `"@app/*": path.resolve(__dirname, "src/*")` in webpack gives
+  the prefix `@app/` and the directory `src`. The option `kit.alias` of SvelteKit has
+  the same form (`sveltekit.rs`). When a SvelteKit config has the key with and without
+  `/*`, the key without `/*` is exact.
+- An alias to the project root, such as `"@": path.resolve(__dirname)`, gives an empty
+  replacement.
+- Rspack and Rsbuild use the webpack reader (`webpack::push_path_aliases`). Rsbuild has
+  the aliases at `resolve.alias` and at `source.alias`.
 
 ## Command wrappers in scripts
 
