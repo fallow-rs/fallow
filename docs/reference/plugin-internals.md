@@ -238,6 +238,9 @@ A plugin with more detail also has its own section in this file.
   - `nitro.imports.dirs` names used files too, by the rules of `imports.dirs` in a Nitro config. For `stores/*` in either option, the installed `unimport` version decides whether it loads only the files in `stores/` or also the files one level below. Fallow keeps both.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
   - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
+  - A path in a nested `nuxt.config.*` starts at the app that holds the config. In the config of a local layer, a directory alias such as `~/` starts at the app that uses the layer, because Nuxt merges the two configs.
+  - The `~`, `~~`, `@` and `@@` aliases of a nested app apply only to the files of that app.
+  - In the source files of a local layer, these aliases point to the layer. With `experimental.localLayerAliases: false`, they point to the app.
 - **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
   - The nearest manifest gives the version. `nitropack` 2 scans the package root and has no server entry, so it keeps the static entry patterns. Nitro 3 (`nitro`) scans no directory by default.
   - Nitro 2 loads each file below `api/`, `routes/`, `middleware/`, `plugins/` and `modules/`, and below `tasks/` with `experimental.tasks`. The `ignore` globs remove files, and test files count. It scans `srcDir`, and it resolves each `scanDirs` directory against `srcDir`.
@@ -608,6 +611,14 @@ pattern also for a plugin that already resolved a config, because the first
 discovery phase never saw these files. A tool config
 that is not at the project root is therefore only correct for the tree it sits
 in, which is what keeps a workspace package from seeding entries for a sibling.
+
+When a plugin is active at the root, its root run also reads the configs of the
+packages below the root. `registry/nested_aliases.rs` gives each path alias of
+such a config the scope of its package. A plugin can set a smaller scope with
+`scoped_path_aliases`. A file outside the scope can also use the alias, for
+example a shared source file that the package bundles. Two cases prevent this:
+a root config declares the same prefix, or the plugin sets the scope and also
+gives the root a default alias with that prefix.
 
 An entry pattern is a glob while a config value is a literal path, so escape a
 value before pushing it as a pattern. Bracketed route filenames and `*` in a

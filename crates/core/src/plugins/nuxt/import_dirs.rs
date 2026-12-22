@@ -1,27 +1,21 @@
 //! The `imports.dirs` option of a Nuxt config.
 
-use std::path::Path;
-
 use super::{
-    PluginResult, config_parser, has_glob_syntax, is_local_path, normalize_nuxt_path,
-    prefix_with_src_dir,
+    ConfigDirs, PluginResult, config_parser, has_glob_syntax, is_local_path, prefix_with_src_dir,
 };
 
 pub(super) fn add_nuxt_import_dirs(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
-    root: &Path,
-    src_dir: &Path,
+    dirs: &ConfigDirs<'_>,
 ) {
-    let config_path = ast.path;
     for dir in ast.string_array(&["imports", "dirs"]) {
         // Nuxt resolves a relative directory against the source directory.
         let below_src_dir = (!is_local_path(&dir) || dir.starts_with('.'))
-            .then(|| imports_dir_pattern(&prefix_with_src_dir(src_dir, &dir)));
-        let normalized = normalize_nuxt_path(&dir, config_path, root, src_dir)
-            .map(|normalized| imports_dir_pattern(&normalized));
-        for pattern in below_src_dir.iter().chain(&normalized) {
-            result.push_entry_pattern(pattern.clone());
+            .then(|| imports_dir_pattern(&prefix_with_src_dir(&dirs.own.src_dir, &dir)));
+        let normalized = dirs.path(&dir).map(|path| imports_dir_pattern(&path));
+        for pattern in below_src_dir.into_iter().chain(normalized) {
+            result.push_entry_pattern(pattern);
         }
     }
 }

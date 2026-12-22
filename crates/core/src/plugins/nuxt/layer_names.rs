@@ -4,11 +4,12 @@ use std::path::Path;
 
 use super::{LAYER_CONFIG_FILES, PluginResult, config_parser};
 
-/// Nuxt treats the project root as a layer too: when the root `nuxt.config`
-/// sets `$meta.name`, `#layers/<name>/` resolves to the project root.
+/// Nuxt treats the app itself as a layer too: when the `nuxt.config` of the app
+/// sets `$meta.name`, `#layers/<name>/` resolves to the app directory.
 pub(super) fn add_root_layer_alias(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
+    app_dir: &Path,
 ) {
     let Some(name) = ast
         .string(&["$meta", "name"])
@@ -16,7 +17,10 @@ pub(super) fn add_root_layer_alias(
     else {
         return;
     };
-    result.push_checked_path_alias(format!("#layers/{name}/"), String::new());
+    result.push_checked_path_alias(
+        format!("#layers/{name}/"),
+        config_parser::path_to_config_string(app_dir),
+    );
 }
 
 /// Facts that Nuxt reads from the config files of one layer.

@@ -285,3 +285,281 @@ fn nuxt_source_alias_does_not_fall_back_to_another_workspace() {
         )]
     );
 }
+
+const NUXT_ROOT_PACKAGE: &str = r#"{"name":"repro","private":true,"type":"module","workspaces":["docs"],"dependencies":{"nuxt":"^4.0.0"}}"#;
+const NUXT_DOCS_PACKAGE: &str =
+    r#"{"name":"docs","private":true,"type":"module","dependencies":{"nuxt":"^4.0.0"}}"#;
+
+/// Issue #7215: the root plugin run also reads `docs/nuxt.config.ts`.
+#[test]
+fn nested_nuxt_config_paths_start_at_the_nested_app() {
+    let dir = tempfile::tempdir().expect("project");
+    write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+    write(
+        dir.path(),
+        "nuxt.config.ts",
+        "export default defineNuxtConfig({});\n",
+    );
+    write(dir.path(), "app/app.vue", "<template><p /></template>\n");
+    write(dir.path(), "docs/package.json", NUXT_DOCS_PACKAGE);
+    write(
+        dir.path(),
+        "docs/nuxt.config.ts",
+        "export default defineNuxtConfig({ srcDir: 'app', css: ['~/assets/css/main.css'] });\n",
+    );
+    write(
+        dir.path(),
+        "docs/app/app.vue",
+        "<template><p /></template>\n",
+    );
+    for css in [
+        "app/assets/css/main.css",
+        "docs/app/assets/css/main.css",
+        "docs/app/assets/css/other.css",
+    ] {
+        write(dir.path(), css, "p { color: red; }\n");
+    }
+
+    assert_eq!(
+        unused_files(dir.path()),
+        vec![
+            "app/assets/css/main.css".to_string(),
+            "docs/app/assets/css/other.css".to_string(),
+        ]
+    );
+}
+
+const LABEL_PAGE: &str = "<script setup lang=\"ts\">\nimport { label } from '~/utils/label';\n</script>\n<template><p>{{ label }}</p></template>\n";
+
+/// The `srcDir` of a nested app or a local layer moves only its own `~/`.
+#[test]
+fn nested_nuxt_source_dir_keeps_the_root_source_alias() {
+    let dir = tempfile::tempdir().expect("project");
+    write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+    write(dir.path(), "docs/package.json", NUXT_DOCS_PACKAGE);
+    write(
+        dir.path(),
+        "nuxt.config.ts",
+        "export default defineNuxtConfig({});\n",
+    );
+    for nested in ["docs", "layers/base"] {
+        write(
+            dir.path(),
+            &format!("{nested}/nuxt.config.ts"),
+            "export default defineNuxtConfig({ srcDir: 'src' });\n",
+        );
+    }
+    for source_dir in ["app", "docs/src", "layers/base/src"] {
+        write(
+            dir.path(),
+            &format!("{source_dir}/pages/index.vue"),
+            LABEL_PAGE,
+        );
+        write(
+            dir.path(),
+            &format!("{source_dir}/utils/label.ts"),
+            "export const label = 'label';\n",
+        );
+    }
+
+    for source_dir in ["app", "docs/src", "layers/base/src"] {
+        assert_eq!(
+            imports_of(dir.path(), &format!("{source_dir}/pages/index.vue")),
+            vec![format!("{source_dir}/utils/label.ts")],
+            "`~/` of {source_dir} must point to {source_dir}"
+        );
+    }
+}
+
+/// With the framework also at the root, one plugin run reads both app configs.
+#[test]
+fn sveltekit_lib_alias_stays_in_its_package_when_the_root_uses_sveltekit() {
+    let dir = tempfile::tempdir().expect("project");
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"repro","private":true,"type":"module","workspaces":["apps/*"],"devDependencies":{"@sveltejs/kit":"^2.16.0"}}"#,
+    );
+    for app in APPS {
+        sveltekit_app(dir.path(), app, false, None);
+    }
+    for app in APPS {
+        assert_eq!(
+            imports_of(dir.path(), &format!("apps/{app}/src/routes/+page.svelte")),
+            vec![
+                format!("apps/{app}/src/lib/shared.svelte.ts"),
+                format!("apps/{app}/src/lib/util.ts"),
+            ],
+            "the {app} page must import only from its own library"
+        );
+    }
+}
+
+/// Nuxt merges the config of a layer into the app, so `~/` in the config names
+/// a file of the app. In a source file of the layer, `~/` names a file of the
+/// layer, unless the app turns `experimental.localLayerAliases` off.
+#[test]
+fn nuxt_layer_config_aliases_point_to_the_app() {
+    for (app_config, layer_aliases) in [
+        ("{}", true),
+        ("{ experimental: { localLayerAliases: false } }", false),
+    ] {
+        let dir = tempfile::tempdir().expect("project");
+        write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+        write(
+            dir.path(),
+            "nuxt.config.ts",
+            &format!("export default defineNuxtConfig({app_config});\n"),
+        );
+        write(
+            dir.path(),
+            "layers/base/nuxt.config.ts",
+            "export default defineNuxtConfig({ css: ['~/assets/main.css'] });\n",
+        );
+        write(
+            dir.path(),
+            "layers/plain/nuxt.config.ts",
+            "export default defineNuxtConfig({});\n",
+        );
+        for layer in ["base", "plain"] {
+            write(
+                dir.path(),
+                &format!("layers/{layer}/app/pages/{layer}.vue"),
+                LABEL_PAGE,
+            );
+        }
+        for source_dir in ["app", "layers/base/app", "layers/plain/app"] {
+            write(
+                dir.path(),
+                &format!("{source_dir}/assets/main.css"),
+                "p { color: red; }\n",
+            );
+            write(
+                dir.path(),
+                &format!("{source_dir}/utils/label.ts"),
+                "export const label = 'label';\n",
+            );
+        }
+
+        for layer in ["base", "plain"] {
+            let imported = if layer_aliases {
+                format!("layers/{layer}/app/utils/label.ts")
+            } else {
+                "app/utils/label.ts".to_string()
+            };
+            assert_eq!(
+                imports_of(dir.path(), &format!("layers/{layer}/app/pages/{layer}.vue")),
+                vec![imported],
+                "app config {app_config}"
+            );
+        }
+        assert_eq!(
+            unused_files(dir.path()),
+            vec![
+                "layers/base/app/assets/main.css".to_string(),
+                "layers/plain/app/assets/main.css".to_string(),
+            ],
+            "app config {app_config}"
+        );
+    }
+}
+
+/// The paths of a nested app can leave the directory of its config. A path
+/// that leaves the project names no file of the project.
+#[test]
+fn nested_nuxt_source_dir_outside_the_config_directory() {
+    let dir = tempfile::tempdir().expect("project");
+    write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+    write(
+        dir.path(),
+        "nuxt.config.ts",
+        "export default defineNuxtConfig({});\n",
+    );
+    write(dir.path(), "app/app.vue", "<template><p /></template>\n");
+    write(
+        dir.path(),
+        "docs/nuxt.config.ts",
+        "export default defineNuxtConfig({ srcDir: '../client', css: ['~~/../used.css', '~~/../../unused.css'] });\n",
+    );
+    write(dir.path(), "client/pages/index.vue", LABEL_PAGE);
+    write(
+        dir.path(),
+        "client/utils/label.ts",
+        "export const label = 'label';\n",
+    );
+    for css in ["used.css", "unused.css"] {
+        write(dir.path(), css, "p { color: red; }\n");
+    }
+
+    assert_eq!(
+        imports_of(dir.path(), "client/pages/index.vue"),
+        vec!["client/utils/label.ts".to_string()]
+    );
+    assert_eq!(unused_files(dir.path()), vec!["unused.css".to_string()]);
+}
+
+/// A shared source file that a package bundles uses the configured alias of
+/// that package, also when the root has the same framework.
+#[test]
+fn shared_source_file_uses_the_configured_alias_of_the_package() {
+    let dir = tempfile::tempdir().expect("project");
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"repro","private":true,"type":"module","workspaces":["apps/*"],"devDependencies":{"@sveltejs/kit":"^2.16.0"}}"#,
+    );
+    sveltekit_app(dir.path(), "alpha", false, Some("library"));
+    write(
+        dir.path(),
+        "apps/alpha/src/routes/+page.svelte",
+        "<script>import { shared } from '../../../../common/shared'; import { alpha } from '$lib/shared.svelte'; shared; alpha;</script>\n",
+    );
+    write(
+        dir.path(),
+        "common/shared.ts",
+        "import { util } from '$lib/util';\nexport const shared = util;\n",
+    );
+
+    assert_eq!(
+        imports_of(dir.path(), "common/shared.ts"),
+        vec!["apps/alpha/library/util.ts".to_string()]
+    );
+    assert_eq!(unresolved_imports(dir.path()), vec![]);
+}
+
+/// A shared alias keeps its check: a missing `#layers/<name>/` target reports
+/// in a file outside the package that names the layer.
+#[test]
+fn shared_source_file_reports_a_missing_layer_target() {
+    let dir = tempfile::tempdir().expect("project");
+    write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+    write(dir.path(), "docs/package.json", NUXT_DOCS_PACKAGE);
+    write(
+        dir.path(),
+        "docs/nuxt.config.ts",
+        "export default defineNuxtConfig({ extends: ['./base'] });\n",
+    );
+    write(
+        dir.path(),
+        "docs/base/nuxt.config.ts",
+        "export default defineNuxtConfig({ $meta: { name: 'demo' } });\n",
+    );
+    write(
+        dir.path(),
+        "docs/app/app.vue",
+        "<script setup>\nimport { shared } from '../../common/shared';\n</script>\n<template><p>{{ shared }}</p></template>\n",
+    );
+    write(
+        dir.path(),
+        "common/shared.ts",
+        "import { gone } from '#layers/demo/gone';\nexport const shared = gone;\n",
+    );
+
+    assert_eq!(
+        unresolved_imports(dir.path()),
+        vec![(
+            "common/shared.ts".to_string(),
+            "#layers/demo/gone".to_string()
+        )]
+    );
+}

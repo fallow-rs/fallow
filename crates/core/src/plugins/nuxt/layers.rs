@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
+use super::config_dirs::{AppDirs, LayerHost};
 use super::{
-    LAYER_CONFIG_FILES, NUXT_CONFIG_FILES, auto_registered_layer_dirs, config_parser,
-    default_nuxt_src_dir, extract_nuxt_src_dir, is_local_path, local_layer_dirs, project_read,
+    AUTO_LAYERS_DIR, LAYER_CONFIG_FILES, NUXT_CONFIG_FILES, auto_registered_layer_dirs,
+    config_parser, default_nuxt_src_dir, extract_nuxt_src_dir, is_local_path, local_layer_dirs,
+    project_read,
 };
 
 /// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
@@ -22,6 +24,7 @@ struct LayerFile {
     entries: Vec<String>,
     configured_src_dir: Option<PathBuf>,
     compatibility_version: Option<f64>,
+    local_layer_aliases: bool,
     settings: Option<super::AutoImportSettings>,
 }
 
@@ -43,6 +46,9 @@ impl LayerFiles {
                         entries: ast.string_array(&["extends"]),
                         configured_src_dir: extract_nuxt_src_dir(ast, root),
                         compatibility_version: ast.number(&["future", "compatibilityVersion"]),
+                        local_layer_aliases: ast
+                            .boolean(&["experimental", "localLayerAliases"])
+                            .unwrap_or(true),
                         settings: read_settings.then(|| super::classify_config(ast)),
                     }
                 }))
@@ -94,6 +100,49 @@ pub(super) fn visit_settings(root: &Path, mut visit: impl FnMut(&super::AutoImpo
             }
         }
     }
+}
+
+/// The app that uses the layer in `layer_dir`, or `None` when the config in
+/// `layer_dir` is an app of its own. The app is a directory between `root` and
+/// the layer. When a layer uses another layer, the outermost app counts,
+/// because Nuxt merges every layer into that app.
+pub(super) fn layer_host(root: &Path, layer_dir: &Path) -> Option<LayerHost> {
+    let mut ancestors: Vec<&Path> = layer_dir
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+        .collect();
+    ancestors.reverse();
+    ancestors.into_iter().find_map(|host| {
+        if !has_layer_config(root, host) {
+            return None;
+        }
+        let mut files = LayerFiles::default();
+        // Nuxt registers each directory in `layers/`, so the layers of the app
+        // need no search.
+        let uses_layer = layer_dir.parent() == Some(&host.join(AUTO_LAYERS_DIR))
+            || local_layer_roots(host, &mut files)
+                .iter()
+                .any(|dir| dir == layer_dir);
+        if !uses_layer {
+            return None;
+        }
+        let app_dir = host.strip_prefix(root).ok()?.to_path_buf();
+        NUXT_CONFIG_FILES.iter().find_map(|file| {
+            let config = files.read(host, &host.join(file))?;
+            let src_dir = config
+                .configured_src_dir
+                .clone()
+                .unwrap_or_else(|| default_nuxt_src_dir(host));
+            Some(LayerHost {
+                dirs: AppDirs {
+                    src_dir: app_dir.join(src_dir),
+                    app_dir: app_dir.clone(),
+                },
+                local_layer_aliases: config.local_layer_aliases,
+            })
+        })
+    })
 }
 
 pub(super) fn all_layer_roots(root: &Path) -> Vec<PathBuf> {
