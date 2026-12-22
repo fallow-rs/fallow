@@ -71,6 +71,20 @@ An authored mutant is an edit that you write, for example a retry that skips its
 - `--typecheck` checks the survivors after their tests. `--typecheck=all` (config `mutation.typecheck: "all"`) checks each covered mutant before its tests: a mutant with a new type error is `compile_error` with `rejected_before_tests: true` and runs no test. Such a mutant makes the evidence of `--kill-matrix` incomplete, so use `--typecheck` without `all` for matrix evidence. `--typecheck=all` also removes type-invalid mutants that a test would kill from the score, so compare scores of the same `typecheck.mode` only.
 - `--mutants` does not combine with `--plan`.
 
+## `mutation tasks`: Read the covering tests and the recheck command
+
+Each entry of `tasks` has two optional fields for the next test:
+
+| Field | Meaning |
+|---|---|
+| `covering_tests` | The test files that reached the mutant, as `{ "file", "tests" }`. The highest `tests` count is first, then the path order. Absent when no test reached the mutant. |
+| `recheck` | The shell command that runs only this mutant again. Absent for a stale task. |
+
+- For a new test, look first at the first file of `covering_tests`. For a mutant with `static_mutant: true`, read `test_reach` instead, because each test that loads the module counts.
+- Write the test, then run `recheck` from the project root. It repeats the `--report`, `--config` and, for an authored task, `--mutants` of the `tasks` call. Add `--format json --quiet` to read the result.
+- A recheck runs the project tests. The result is in `recheck.mutants[0].outcome`. The exit code is `0` also when the mutant survives.
+- `covering_test_files` has the same files in path order.
+
 ## `mutation claims`: Check a defect claim against a control
 
 ```bash

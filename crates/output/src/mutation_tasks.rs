@@ -53,6 +53,18 @@ pub struct MutationTask {
     /// sorted. Empty for `no_coverage`. `fallow mutation inspect` gives the
     /// test ids and the static test files of one mutant.
     pub covering_test_files: Vec<String>,
+    /// The files of `covering_test_files` with the number of tests in each
+    /// one that reached the mutant. The highest `tests` count is first, and
+    /// files with an equal count are sorted by path. Absent when no test
+    /// reached the mutant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covering_tests: Vec<MutationTaskCoveringFile>,
+    /// The shell command that runs this mutant again with the current tests.
+    /// Run it from the project root. It names the report, the authored
+    /// mutants document and the config file that gave the task. Absent for a
+    /// stale task, because a recheck refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recheck: Option<String>,
     /// The test reach of the mutant in the report. A `survived` static
     /// mutant runs while a module loads, so each test that loads the module
     /// covers it. For such a mutant, `test_reach.tests` names the test files
@@ -74,6 +86,16 @@ pub struct MutationTask {
     /// mutant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authored: Option<crate::MutationAuthoredRef>,
+}
+
+/// One test file that reached the mutant of a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationTaskCoveringFile {
+    /// The project-root-relative path of the test file.
+    pub file: String,
+    /// The number of tests in the file that reached the mutant.
+    pub tests: u32,
 }
 
 /// The number of tasks for each status.

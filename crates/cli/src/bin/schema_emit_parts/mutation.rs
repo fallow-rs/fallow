@@ -16,6 +16,7 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationTasksOutput",
     "MutationTasksSchemaVersion",
     "MutationTask",
+    "MutationTaskCoveringFile",
     "MutationTasksSummary",
     "MutationTasksScope",
     "MutationVerdictInput",

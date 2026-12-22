@@ -5478,6 +5478,21 @@ person or a coding agent writes. `tasks` runs no code.
   (`original_lines`, `mutated_lines`), and the `covering_test_files`. A task
   holds no other source text. `inspect` gives the test ids and the static
   test files of one mutant.
+- `covering_tests` has the files of `covering_test_files` with a count: each
+  entry has the `file` and the number of `tests` in it that reached the
+  mutant. The highest count is first, and files with an equal count are
+  sorted by path. The field is absent when no test reached the mutant. The
+  count shows which file already runs the code. It does not show that a test
+  there checks the result.
+- `recheck` is the shell command that runs this one mutant again with the
+  current tests: `fallow mutation --recheck --mutant <id>`. Run it from the
+  project root. The command repeats the `--report` and `--config` of the
+  `tasks` call. For an authored task, it also repeats `--mutants`. A path
+  inside the project root is relative to the root, and each other path is
+  absolute. Fallow quotes a path for the shell when necessary. A stale task
+  has no `recheck`, because a recheck refuses a changed file or patch.
+  `--allow-remote-extends` is not in the command: add it when the config
+  needs it.
 - The source lines come from the current file, with the freshness rule of
   `inspect`. A task whose file changed after the run has a `stale_reason` and
   no lines.
@@ -5508,8 +5523,12 @@ for each task:
 1. src/math/inRange.ts:48, function inRange (survived)
    current: if (minimum >= maximum) {
    changed: if (minimum > maximum) {
-   tests: src/math/inRange.spec.ts
+   tests: src/math/inRange.spec.ts (4 tests)
+   recheck: fallow mutation --recheck --mutant 1f0c5d2ab9e47c36
 ```
+
+The `tests` line shows the first three files of `covering_tests` and the
+number of the other files.
 
 The header says that one test can cover several items, and that an item that
 no input can detect can be skipped. The markdown output puts the two lines in
