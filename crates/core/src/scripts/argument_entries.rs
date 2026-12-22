@@ -26,7 +26,7 @@
 //! their own rules.
 
 #[path = "react_email.rs"]
-mod react_email;
+pub(super) mod react_email;
 
 use super::{
     borp, file_target_tool_loaded_files, is_file_target_tool, looks_like_file_path, node_test,

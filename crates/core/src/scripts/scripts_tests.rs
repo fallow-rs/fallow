@@ -2701,6 +2701,67 @@ fn react_email_binary_credits_the_package_without_node_modules() {
     );
 }
 
+/// Issue #7226: the preview app of `email dev` is a package of its own from
+/// React Email 4.1, with another name from 6.0.
+#[test]
+fn react_email_preview_command_credits_the_package_of_its_version() {
+    let ui = "@react-email/ui";
+    let preview_server = "@react-email/preview-server";
+    for (range, installed, script, expected) in [
+        ("^6.1.0", None, "email dev", vec![ui]),
+        ("^6.1.0", None, "npx react-email dev", vec![ui]),
+        (
+            "5.2.11",
+            None,
+            "email build --dir emails",
+            vec![preview_server],
+        ),
+        ("4.0.17", None, "email dev", vec![]),
+        ("^4.0.17", None, "email dev", vec![preview_server]),
+        ("catalog:", None, "email start", vec![preview_server, ui]),
+        (
+            "^5.2.0 || ^6.0.0",
+            None,
+            "email dev",
+            vec![preview_server, ui],
+        ),
+        ("^5.2.0 || ^6.0.0", Some("6.1.0"), "email dev", vec![ui]),
+        ("^6.1.0", None, "email export", vec![]),
+        (
+            "5.2.11",
+            None,
+            "node -e \"import('@react-email/ui')\"",
+            vec![ui],
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package = dir.path().join("packages/mail");
+        let store = dir.path().join("node_modules/react-email");
+        std::fs::create_dir_all(&package).expect("create package");
+        std::fs::create_dir_all(&store).expect("create store");
+        std::fs::create_dir(dir.path().join(".git")).expect("create .git");
+        std::fs::write(
+            dir.path().join("package.json"),
+            format!(r#"{{ "workspaces": ["packages/*"], "dependencies": {{ "react-email": "{range}" }} }}"#),
+        )
+        .expect("write manifest");
+        if let Some(version) = installed {
+            let manifest = format!(r#"{{ "name": "react-email", "version": "{version}" }}"#);
+            std::fs::write(store.join("package.json"), manifest).expect("write installed manifest");
+        }
+        let result = analyze_command(script, &package, &FxHashMap::default());
+        let mut credited: Vec<&str> = [preview_server, ui]
+            .into_iter()
+            .filter(|name| result.used_packages.contains(*name))
+            .collect();
+        credited.sort_unstable();
+        assert_eq!(
+            credited, expected,
+            "`{script}` with {range} and {installed:?}"
+        );
+    }
+}
+
 #[test]
 fn parsed_command_marks_the_modules_that_a_script_runtime_runs() {
     let runs_modules = |script: &str| parse_script(script).iter().any(|cmd| cmd.runs_modules);
