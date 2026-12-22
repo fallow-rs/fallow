@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root, run_fallow_raw_in_dir_with_env};
+use crate::common::{
+    commit_all, git, parse_json, run_fallow_in_root, run_fallow_raw_in_dir_with_env,
+};
 use tempfile::TempDir;
 
 const BASELINE: &str = "saved-baseline.json";
@@ -128,21 +130,8 @@ fn an_empty_diff_audit_baseline_error_names_the_file() {
     let (project, baseline) = project();
     let root = project.path();
     std::fs::write(root.join(".gitignore"), format!("{BASELINE}\n")).expect("gitignore");
-    let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com")
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?} failed");
-    };
-    git(&["init", "-q"]);
-    git(&["add", ".gitignore", "package.json", "index.ts"]);
-    git(&["commit", "-q", "-m", "init", "--no-gpg-sign"]);
+    git(root, &["init", "-q"]);
+    commit_all(root, "init");
 
     let run = |path: &str| {
         run_fallow_in_root(
