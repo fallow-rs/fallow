@@ -63,7 +63,6 @@ const VITE_SUPERSEDING_FRAMEWORK_PLUGINS: &[&str] = &[
     "gatsby",
     "ionic",
     "kibana",
-    "mintlify",
     "nestjs",
     "nextjs",
     "nitro",

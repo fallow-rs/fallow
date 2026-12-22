@@ -1,10 +1,12 @@
 //! Resolve a specifier that starts with `/` against a project directory.
 //!
 //! Vite, Docusaurus and similar tools read such a specifier from a root
-//! directory, not from the filesystem root.
+//! directory, not from the filesystem root. A plugin that knows the root
+//! directory of a site gives the site folder an alias with the prefix `/`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::package_aliases::is_package_alias_replacement;
 use super::project_root::is_inside_project_root;
 use super::specifier::{
     is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
@@ -25,7 +27,11 @@ pub(super) fn try_root_relative_specifier(
 
     let relative = format!(".{specifier}");
     let source_dir = from_file.parent().unwrap_or(ctx.root);
-    let base_dirs = root_relative_base_dirs(ctx.root, from_file, source_dir);
+    let site_dir = site_dir(ctx, from_file, source_dir);
+    let base_dirs = match &site_dir {
+        Some(site) => [Some(site.as_path()), None, None],
+        None => root_relative_base_dirs(ctx.root, from_file, source_dir),
+    };
     if let Some(result) = base_dirs
         .iter()
         .flatten()
@@ -45,6 +51,29 @@ pub(super) fn try_root_relative_specifier(
         return Some(result);
     }
     Some(ResolveResult::Unresolvable(specifier.to_string()))
+}
+
+/// The target of the `/` alias of the deepest folder that contains
+/// `from_file`, a page or a component of a site. It is the only base directory
+/// of such an import. A package below the site folder is an app of its own.
+fn site_dir(ctx: &ResolveContext<'_>, from_file: &Path, source_dir: &Path) -> Option<PathBuf> {
+    let extension = from_file.extension()?.to_str()?;
+    if !matches!(extension, "mdx" | "jsx" | "tsx") {
+        return None;
+    }
+    let site = ctx
+        .scoped_path_aliases
+        .iter()
+        .filter(|alias| {
+            alias.prefix == "/"
+                && !is_package_alias_replacement(&alias.replacement)
+                && from_file.starts_with(ctx.root.join(&alias.scope))
+        })
+        .max_by_key(|alias| Path::new(&alias.scope).components().count())
+        .map(|alias| ctx.root.join(&alias.replacement))?;
+    let is_other_package = nearest_package_dir(ctx.root, source_dir)
+        .is_some_and(|package| package != site && package.starts_with(&site));
+    (!is_other_package).then_some(site)
 }
 
 fn try_html_root_relative_asset(
@@ -212,11 +241,14 @@ mod tests {
     use super::super::package_manifests::PackageManifests;
     use super::super::react_native;
     use super::super::specifier;
-    use super::super::types::{CanonicalizeCache, ResolveContext, ResolveResult, TsconfigCache};
+    use super::super::types::{
+        CanonicalizeCache, ResolveContext, ResolveResult, ScopedPathAlias, TsconfigCache,
+    };
 
     fn with_indexed_ctx<F: FnOnce(&ResolveContext<'_>)>(
         root: &Path,
         indexed: &[(&Path, FileId)],
+        scoped_path_aliases: &[ScopedPathAlias],
         f: F,
     ) {
         let resolver = specifier::create_resolver(root, &[], &[]);
@@ -252,7 +284,7 @@ mod tests {
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],
-            scoped_path_aliases: &[],
+            scoped_path_aliases,
             scss_include_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
@@ -296,7 +328,7 @@ mod tests {
             (root_only.as_path(), FileId(2)),
             (root_theme.as_path(), FileId(3)),
         ];
-        with_indexed_ctx(root, &indexed, |ctx| {
+        with_indexed_ctx(root, &indexed, &[], |ctx| {
             assert!(
                 matches!(
                     specifier::resolve_specifier(
@@ -360,6 +392,62 @@ mod tests {
                     ),
                     "invalid or missing path {bad} must stay Unresolvable"
                 );
+            }
+        });
+    }
+
+    /// Issue #7216: a page of a site folder without a `package.json` resolves a
+    /// snippet import only from that folder. A nested package and a file outside
+    /// the site do not use the site folder.
+    #[test]
+    fn site_alias_resolves_root_relative_imports_of_its_own_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for file in [
+            "docs/guides/page.mdx",
+            "docs/snippets/note.mdx",
+            "docs/demo/package.json",
+            "docs/demo/src/boot.jsx",
+            "docs/src/boot.jsx",
+            "src/app.jsx",
+            "other/page.mdx",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+        }
+        let note = root.join("docs/snippets/note.mdx");
+        let alias = ScopedPathAlias {
+            scope: "docs".to_string(),
+            prefix: "/".to_string(),
+            replacement: "docs".to_string(),
+        };
+        let demo = root.join("docs/demo/src/boot.jsx");
+        let app = root.join("src/app.jsx");
+        let indexed = [
+            (note.as_path(), FileId(1)),
+            (demo.as_path(), FileId(2)),
+            (app.as_path(), FileId(3)),
+        ];
+        with_indexed_ctx(root, &indexed, &[alias], |ctx| {
+            for (from, specifier, expected) in [
+                ("docs/guides/page.mdx", "/snippets/note.mdx", Some(1)),
+                ("docs/guides/page.mdx", "/src/app.jsx", None),
+                ("docs/demo/index.jsx", "/src/boot.jsx", Some(2)),
+                ("other/page.mdx", "/snippets/note.mdx", None),
+                ("other/page.mdx", "/src/app.jsx", Some(3)),
+            ] {
+                let result = specifier::resolve_specifier(
+                    ctx,
+                    &root.join(from),
+                    specifier,
+                    StyleImport::None,
+                );
+                let file = match result {
+                    ResolveResult::InternalModule(FileId(id)) => Some(id),
+                    _ => None,
+                };
+                assert_eq!(file, expected, "{specifier} in {from}");
             }
         });
     }

@@ -950,6 +950,28 @@ workspace package named `docs` with the default `docs_dir` needs this. The
 flag matters only for a workspace pass that runs without the root pass, for
 example in production mode with no root config.
 
+## Mintlify sites
+
+The `mintlify` plugin reads `docs.json` and the older `mint.json`. It
+activates from a `mint` or `mintlify` dependency, from a config in the package
+root, and from a config in a folder below it whose `$schema` is a Mintlify
+schema. Other tools also use these file names. A config below the root
+therefore needs a Mintlify `$schema`, or a `navigation` object or list and no
+`$schema`. In production mode only a dependency or a config in the package root
+activates the plugin.
+
+Mintlify loads each `.css` and `.js` file of the site folder on every page. The
+plugin keeps these files alive, without the files that `.mintignore` excludes.
+It reads only the patterns after the last negated pattern. For a site in the
+package root it leaves out the `.js` files, because that folder also holds
+other code.
+
+Mintlify resolves an import such as `/snippets/note.mdx` from the folder of the
+config. For a config below the root, the plugin gives that folder a scoped path
+alias with the prefix `/`. `crates/graph/src/resolve/root_relative.rs` resolves
+such an import of an `.mdx`, `.jsx` or `.tsx` file only from the deepest site
+folder. A package below the site folder keeps its own root.
+
 ## VitePress `vite` block
 
 The `vitepress` plugin parses `.vitepress/config.*` and
