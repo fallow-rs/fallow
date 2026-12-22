@@ -549,6 +549,44 @@ fn project_glob_does_not_walk_node_modules_symlinks() {
     );
 }
 
+/// Issue #7209: a glob can name project configs that discovery does not find
+/// by their file name.
+#[test]
+fn project_glob_reads_named_configs_and_skips_the_other_configs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let write = |file: &str, setup: &str| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        let source = format!(
+            "export default {{ test: {{ environment: 'happy-dom', setupFiles: ['{setup}'] }} }};"
+        );
+        std::fs::write(path, source).expect("write config");
+    };
+    write("packages/a/vitest.config.rsc.mts", "config/rsc.ts");
+    write("apps/b/vitest.config.e2e.ts", "config/e2e.ts");
+    write("apps/b/vitest.config.other.ts", "config/other.ts");
+    let result = VitestPlugin.resolve_fixture(
+        &root.join("vitest.config.ts"),
+        "export default { test: { projects: [
+            'packages/*/vitest.config.*.mts',
+            'apps/*/vitest.config.{e2e,unit}.ts',
+        ] } };",
+        root,
+    );
+    let used = |file: &str| result.setup_files.contains(&root.join(file));
+    assert!(used("packages/a/config/rsc.ts"), "{:?}", result.setup_files);
+    assert!(used("apps/b/config/e2e.ts"), "{:?}", result.setup_files);
+    assert!(!used("apps/b/config/other.ts"), "{:?}", result.setup_files);
+    assert!(
+        result
+            .referenced_dependencies
+            .contains(&"happy-dom".to_string()),
+        "{:?}",
+        result.referenced_dependencies
+    );
+}
+
 /// A project glob whose literal base is inside `node_modules` names a
 /// dependency, not a project of the analyzed repository.
 #[test]
@@ -1940,6 +1978,59 @@ fn project_object_in_a_const_credits_its_setup_files() {
             .contains(&std::path::PathBuf::from("/project/test/setup.ts")),
         "the setup file of a project in a const must be credited: {:?}",
         result.setup_files
+    );
+}
+
+/// Issue #7208: a project that a config helper returns, such as
+/// `defineVitestProject` of `@nuxt/test-utils`. The helper can add
+/// settings of its own, so the default include stays.
+#[test]
+fn project_in_a_helper_call_credits_its_setup_files() {
+    for project in [
+        "await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } })",
+        "defineVitestProject(mergeConfig(shared, { test: { setupFiles: ['./test/setup.ts'] } }))",
+        "NUXT",
+    ] {
+        let source = format!(
+            "const NUXT = await defineVitestProject({{ test: {{ setupFiles: ['./test/setup.ts'] }} }});
+            const shared = {{ test: {{ name: 'shared' }} }};
+            export default {{ test: {{ projects: [{project}] }} }};"
+        );
+        let result = resolve(&source);
+        assert_eq!(
+            result.setup_files,
+            [PathBuf::from("/project/test/setup.ts")],
+            "{project}"
+        );
+        assert!(!result.replace_entry_patterns, "{project}");
+    }
+}
+
+/// `@nuxt/test-utils` before 3.22 reads a setup file relative to the Nuxt
+/// `srcDir`, and later versions read it relative to the config directory.
+#[test]
+fn nuxt_setup_file_resolves_from_the_config_or_the_source_directory() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    for file in [
+        "app/app.vue",
+        "app/test/setup.ts",
+        "test/setup.ts",
+        "tests/setup.ts",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, "").expect("write file");
+    }
+    let config = "import { defineVitestProject } from '@nuxt/test-utils/config';
+        export default { test: { projects: [
+            await defineVitestProject({ test: { setupFiles: ['../tests/setup.ts'] } }),
+            await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } }),
+        ] } };";
+    let result = VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), config, root);
+    assert_eq!(
+        result.setup_files,
+        [root.join("tests/setup.ts"), root.join("test/setup.ts")]
     );
 }
 

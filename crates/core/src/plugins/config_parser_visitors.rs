@@ -1,7 +1,10 @@
-use oxc_ast::ast::{Expression, ObjectExpression, Program};
+use oxc_ast::ast::{Argument, Expression, ObjectExpression, Program};
 
 pub use super::merge_config::find_merged_config_objects;
 use super::merge_config::merge_call_objects;
+use super::wrapped_config::{
+    MAX_CONFIG_WRAPPER_DEPTH, awaited_expression, resolve_config_argument, with_budget,
+};
 use super::{
     PathScope, get_nested_expression, get_nested_string_from_object, get_nested_string_or_array,
     is_disabled_expression, read_each_config,
@@ -47,23 +50,48 @@ impl super::ParsedConfigAst<'_, '_> {
         });
     }
 }
-/// The config objects of one array element, and whether they come from a
-/// `mergeConfig(...)` call. An object element gives one object. An element
+
+/// The config objects of one array element, and whether a call or a variable
+/// gives them. An object element gives one object. An element
 /// `mergeConfig(a, b)` gives each argument that resolves to an object, in
 /// argument order. The Vitest projects guide uses this form to share
-/// settings between inline projects. Parentheses and TypeScript `as` or
-/// `satisfies` around the element do not change the result.
+/// settings between inline projects. An element that is another call, such as
+/// `await defineVitestProject({ .. })`, gives the config that the call gets.
+/// `await`, parentheses and TypeScript `as` or `satisfies` around the element
+/// do not change the result.
 pub fn array_element_objects<'a>(
     program: &'a Program<'a>,
     element: &'a Expression<'a>,
 ) -> Option<(Vec<&'a ObjectExpression<'a>>, bool)> {
-    match element.get_inner_expression() {
-        Expression::ObjectExpression(object) => Some((vec![&**object], false)),
-        Expression::CallExpression(call) => {
-            let objects = merge_call_objects(program, call);
-            (!objects.is_empty()).then_some((objects, true))
+    if let Expression::ObjectExpression(object) = element.get_inner_expression() {
+        return Some((vec![&**object], false));
+    }
+    let objects = with_budget(|budget| {
+        let mut objects = wrapped_merge_objects(program, element, MAX_CONFIG_WRAPPER_DEPTH);
+        if objects.is_empty() {
+            objects.extend(resolve_config_argument(program, element, budget));
         }
-        _ => None,
+        objects
+    });
+    (!objects.is_empty()).then_some((objects, true))
+}
+
+/// The objects of the `mergeConfig(...)` call that `expr` is, or that a
+/// config helper gets as its first argument.
+fn wrapped_merge_objects<'a>(
+    program: &'a Program<'a>,
+    expr: &'a Expression<'a>,
+    depth: u8,
+) -> Vec<&'a ObjectExpression<'a>> {
+    let Expression::CallExpression(call) = awaited_expression(expr) else {
+        return Vec::new();
+    };
+    let objects = merge_call_objects(program, call);
+    match call.arguments.first().and_then(Argument::as_expression) {
+        Some(config) if objects.is_empty() && depth > 0 => {
+            wrapped_merge_objects(program, config, depth - 1)
+        }
+        _ => objects,
     }
 }
 

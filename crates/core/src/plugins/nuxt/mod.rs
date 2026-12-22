@@ -1286,6 +1286,11 @@ const fn rank(setting: AutoImportSetting) -> u8 {
     }
 }
 
+/// The absolute source directory of the Nuxt project in `root`.
+pub(super) fn project_src_dir(root: &Path) -> PathBuf {
+    layers::project_src_dir(root)
+}
+
 /// Classify both auto-import surfaces of the `nuxt.config` under `root` and of
 /// each local layer it uses.
 ///

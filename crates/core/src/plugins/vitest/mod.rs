@@ -553,15 +553,20 @@ fn vitest_run_dir(config_path: &Path, root: &Path) -> PathBuf {
     let discovered = config_path
         .file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| {
-            name.strip_prefix("vitest.config.")
-                .or_else(|| name.strip_prefix("vite.config."))
-        })
-        .is_some_and(|extension| VITEST_CONFIG_EXTENSIONS.contains(&extension));
+        .is_some_and(is_discovered_config_name);
     match config_path.parent() {
         Some(dir) if discovered && dir.starts_with(root) => dir.to_path_buf(),
         _ => root.to_path_buf(),
     }
+}
+
+/// Whether Vitest finds a config with this file name without `--config`:
+/// `vitest.config.<ext>` or `vite.config.<ext>`. The config patterns of the
+/// plugin find the same names.
+fn is_discovered_config_name(name: &str) -> bool {
+    name.strip_prefix("vitest.config.")
+        .or_else(|| name.strip_prefix("vite.config."))
+        .is_some_and(|extension| VITEST_CONFIG_EXTENSIONS.contains(&extension))
 }
 
 /// Register each Vitest include glob as an entry pattern below `prefix`. The
@@ -1310,12 +1315,11 @@ fn add_vitest_jsx_import_sources(
 /// Vitest loads such a file as a project config with its own root, and no
 /// import shows that use. The config patterns already find a file with a
 /// standard name, such as `vitest.config.ts`. A file with another name, such
-/// as `vitest.e2e.config.ts`, is read here: the file is credited, its JSX
-/// rules apply, and its include globs and setup files count below its own
-/// directory, which is the root of that project. A glob entry is expanded
-/// on disk. A glob with a brace group is not followed, because the glob
-/// matcher has no brace support. A file outside the project root is not
-/// read.
+/// as `vitest.e2e.config.ts` or `vitest.config.browser.mts`, is read here:
+/// the file is credited, its JSX rules apply, and its include globs, setup
+/// files and module options count below its own directory, which is the root
+/// of that project. A glob entry is expanded on disk. A file that two
+/// entries name is read one time. A file outside the project root is not read.
 fn add_vitest_project_config_files(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -1330,14 +1334,15 @@ fn add_vitest_project_config_files(
         return;
     };
     let entries = ast.string_or_array(&["test", "projects"]);
+    let mut seen = rustc_hash::FxHashSet::default();
     for entry in entries {
         for path in project_config_paths(&entry, config_dir, project_root) {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
             if !is_vitest_config_name(name)
-                || name.starts_with("vitest.config.")
-                || name.starts_with("vite.config.")
+                || is_discovered_config_name(name)
+                || !seen.insert(path.clone())
             {
                 continue;
             }
@@ -1349,6 +1354,7 @@ fn add_vitest_project_config_files(
             config_parser::ParsedConfigAst::with(&project_source, &path, |project| {
                 add_vitest_jsx_import_sources(result, project, project_root, jsx);
                 add_project_file_includes(result, project, root);
+                add_project_file_packages(result, project, root);
             });
             if !result.setup_files.contains(&path) {
                 result.setup_files.push(path);
@@ -1382,6 +1388,27 @@ fn add_project_file_includes(
     add_vitest_setup_files(result, ast, &dirs.root);
 }
 
+/// Credit the packages and the local modules that the options of a project
+/// config file name. Discovery reads a file with a standard name as a config
+/// of its own, and credits the same options there.
+fn add_project_file_packages(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let Some(project_dir) = ast.path.parent() else {
+        return;
+    };
+    let dirs = VitestDirs::read(ast, project_dir);
+    result
+        .referenced_dependencies
+        .extend(ast.vite_plugin_option_dependencies());
+    add_vitest_environment_dependency(result, ast);
+    module_options::credit_module_options(result, ast, root, &dirs.root);
+    add_vitest_typecheck_dependency(result, ast);
+    add_vitest_browser_dependency(result, ast);
+}
+
 /// The files that one `test.projects` string entry names. A plain path gives
 /// itself. A glob gives the files that match it, without `node_modules`. The
 /// glob walk does not enter `node_modules`, `.git`, or a gitignored path. A
@@ -1392,10 +1419,10 @@ fn project_config_paths(entry: &str, config_dir: &Path, project_root: &Path) -> 
     // Vitest configs name project directories, so such an entry is not
     // followed.
     let relative = entry.strip_prefix("./").unwrap_or(entry);
-    if entry.contains('{') || relative.starts_with("**") {
+    if relative.starts_with("**") {
         return Vec::new();
     }
-    if !entry.contains(['*', '?', '[']) {
+    if !entry.contains(['*', '?', '[', '{']) {
         let path = lexical_join(config_dir, entry);
         return if config_parser::is_inside_root(&path, project_root) {
             vec![path]
@@ -1499,16 +1526,42 @@ fn extract_root_and_project_entries(
     let mut entries: Vec<PathBuf> = ast
         .string_or_array(&["test", key])
         .iter()
-        .map(|f| lexical_join(vitest_root, f))
+        .map(|f| test_file_path(ast, vitest_root, f))
         .collect();
     if ast.source.contains("projects") {
         ast.visit_config_array_objects(&["test", "projects"], |project, program| {
             let project_root = inline_project_root(project, vitest_root);
             let files = merged_project_list(project, &["test", key], program);
-            entries.extend(files.iter().map(|f| lexical_join(&project_root, f)));
+            entries.extend(files.iter().map(|f| test_file_path(ast, &project_root, f)));
         });
     }
     entries
+}
+
+/// The module whose helpers give Vitest the Vite config of a Nuxt project.
+const NUXT_TEST_CONFIG_MODULE: &str = "@nuxt/test-utils/config";
+
+/// The path of a setup file, relative to the Vitest root `root`. The Vite
+/// root of a Nuxt project is its `srcDir`. `@nuxt/test-utils` before 3.22
+/// keeps that root, and later versions remove it, so a file that `root` does
+/// not hold can be relative to the `srcDir`.
+fn test_file_path(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    file: &str,
+) -> PathBuf {
+    let path = lexical_join(root, file);
+    if !ast.source.contains(NUXT_TEST_CONFIG_MODULE)
+        || crate::discover::project_read::is_probed_file(&path)
+    {
+        return path;
+    }
+    let in_src_dir = lexical_join(&super::nuxt::project_src_dir(root), file);
+    if crate::discover::project_read::is_probed_file(&in_src_dir) {
+        in_src_dir
+    } else {
+        path
+    }
 }
 
 /// The values at `path` across the objects of one project, as Vite
