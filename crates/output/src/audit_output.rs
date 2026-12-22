@@ -4,7 +4,11 @@ use crate::{AuditCommand, CodeClimateFinding, codeclimate_findings_to_value};
 use fallow_config::{AuditGate, AuditWorsened};
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::output::NextStep;
+use fallow_types::workspace::{
+    WorkspaceDiagnostic, merge_workspace_diagnostics, whole_run_diagnostics,
+};
 use serde::Serialize;
+use std::path::Path;
 
 /// Verdict for the audit command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -161,18 +165,19 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     /// Advisory workspace changes; `None` or an empty report omits the
     /// member.
     pub workspace_changes: Option<crate::WorkspaceChangesReport>,
-    /// The run notices of the audit; an empty list omits the root member.
-    /// See [`audit_run_notices`].
-    pub workspace_diagnostics: Vec<fallow_types::workspace::WorkspaceDiagnostic>,
+    /// The complete list of the run; an empty list omits the root member. The
+    /// list of the dead-code section is not in the report. See
+    /// [`audit_root_diagnostics`].
+    pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
 }
 
 /// The run notices among the workspace diagnostics of the audit sections,
-/// once each, for the root `workspace_diagnostics` of the audit envelope.
+/// once each.
 pub fn audit_run_notices<'a>(
-    sections: impl IntoIterator<Item = &'a [fallow_types::workspace::WorkspaceDiagnostic]>,
-) -> Vec<fallow_types::workspace::WorkspaceDiagnostic> {
+    sections: impl IntoIterator<Item = &'a [WorkspaceDiagnostic]>,
+) -> Vec<WorkspaceDiagnostic> {
     sections
         .into_iter()
         .map(|diagnostics| {
@@ -182,10 +187,77 @@ pub fn audit_run_notices<'a>(
                 .cloned()
                 .collect()
         })
-        .fold(
-            Vec::new(),
-            fallow_types::workspace::merge_workspace_diagnostics,
-        )
+        .fold(Vec::new(), merge_workspace_diagnostics)
+}
+
+/// The workspace diagnostics of each audit section; `None` for an analysis that
+/// did not run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AuditSectionDiagnostics<'a> {
+    /// The diagnostics of the dead-code analysis.
+    pub dead_code: Option<&'a [WorkspaceDiagnostic]>,
+    /// The diagnostics of the duplication analysis.
+    pub duplication: Option<&'a [WorkspaceDiagnostic]>,
+    /// The duplication analysis took its file list from the dead-code analysis.
+    /// Its own list then has no entry for a file walk.
+    pub duplication_reuses_files: bool,
+    /// The diagnostics of the health analysis.
+    pub health: Option<&'a [WorkspaceDiagnostic]>,
+}
+
+impl<'a> AuditSectionDiagnostics<'a> {
+    /// The list of each analysis that ran, in the order of the sections.
+    pub fn ran(self) -> impl Iterator<Item = &'a [WorkspaceDiagnostic]> {
+        [self.dead_code, self.duplication, self.health]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The list of each analysis that has its own file list.
+    fn walked(self) -> impl Iterator<Item = &'a [WorkspaceDiagnostic]> {
+        Self {
+            duplication: self.duplication.filter(|_| !self.duplication_reuses_files),
+            ..self
+        }
+        .ran()
+    }
+}
+
+/// The root `workspace_diagnostics` of the audit report: the complete list of
+/// the run (issue #7028).
+///
+/// The root has `no-source-files-analyzed` only when each analysis that ran has
+/// it, see [`whole_run_diagnostics`].
+///
+/// Two diagnostics are the same when the kind with its payload and the path are
+/// equal, as in [`merge_workspace_diagnostics`]. The run notices come first. The
+/// other entries are sorted by path, kind and message, so their order does not
+/// depend on the selected analyses.
+pub fn audit_root_diagnostics(
+    sections: AuditSectionDiagnostics<'_>,
+    root: &Path,
+) -> Vec<WorkspaceDiagnostic> {
+    let mut at_root = whole_run_diagnostics(sections.walked());
+    let (mut diagnostics, mut others): (Vec<_>, Vec<_>) = sections
+        .ran()
+        .map(|section| {
+            section
+                .iter()
+                .filter(|diagnostic| at_root(diagnostic))
+                .map(|diagnostic| diagnostic.clone().into_root_relative(root))
+                .collect()
+        })
+        .fold(Vec::new(), merge_workspace_diagnostics)
+        .into_iter()
+        .partition(|diagnostic| diagnostic.kind.is_run_notice());
+    others.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.kind.id().cmp(right.kind.id()))
+            .then_with(|| left.message.cmp(&right.message))
+    });
+    diagnostics.append(&mut others);
+    diagnostics
 }
 
 /// Sub-analyses selected for an `audit` SARIF document.
@@ -402,6 +474,15 @@ where
         next_steps: input.next_steps,
     };
     let mut value = crate::serialize_audit_json_output(output, analysis_run_id)?;
+    // The final projection moves the list of a section to the root. That would
+    // state `no-source-files-analyzed` for a run in which only the dead-code
+    // analysis had no source file.
+    if let Some(section) = value
+        .get_mut("dead_code")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        section.shift_remove("workspace_diagnostics");
+    }
     attach_audit_wire_attribution(&mut value);
     Ok(value)
 }

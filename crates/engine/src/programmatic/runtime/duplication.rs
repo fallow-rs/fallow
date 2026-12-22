@@ -191,7 +191,7 @@ fn run_typed_duplication(
                 explicit_dead_code: None,
             },
         )?;
-        run_duplication_inner(options, &resolved, &run, true)
+        run_duplication_inner(options, &resolved, &run)
     })
 }
 
@@ -202,16 +202,16 @@ pub(super) fn run_duplication_in_context(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
-    resolved.install(|| run_duplication_inner(options, resolved, run, false))
+    resolved.install(|| run_duplication_inner(options, resolved, run))
 }
 
-/// With `standalone`, the output also states each `duplication.ignore` glob
-/// that matches no file. In an audit run, the dead-code section states them.
+/// Run duplication on its own session. The output also states each
+/// `duplication.ignore` glob that matches no file, because an audit or a
+/// combined run can have no dead-code section that states them (issue #7028).
 fn run_duplication_inner(
     options: &DuplicationOptions,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
-    standalone: bool,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -219,14 +219,9 @@ fn run_duplication_inner(
     super::dead_code::resolve_package_map_before_analysis(resolved, &session)?;
     let mut result =
         run_duplication_with_session(options, resolved, &session, run.command(), start)?;
-    if standalone {
-        result.output.workspace_diagnostics.extend(
-            crate::ignore_list_notes::duplication_ignore_diagnostics(
-                session.config(),
-                session.files(),
-            ),
-        );
-    }
+    result.output.workspace_diagnostics.extend(
+        crate::ignore_list_notes::duplication_ignore_diagnostics(session.config(), session.files()),
+    );
     Ok(result)
 }
 

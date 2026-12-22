@@ -159,6 +159,23 @@ pub(super) fn unfiltered_for_health(
     })
 }
 
+pub(super) fn result_flags(
+    opts: &DuplicationOptions<'_>,
+    ignore_imports: bool,
+    reuses_files: bool,
+) -> super::DuplicationResultFlags {
+    fallow_types::flag_set!(super::DuplicationResultFlags {
+        IGNORE_IMPORTS: ignore_imports,
+        REUSES_FILES: reuses_files,
+        EXPLAIN_SKIPPED: opts.flags.contains(DuplicationFlags::EXPLAIN_SKIPPED),
+        INCLUDE_FRAGMENTS: opts.flags.contains(DuplicationFlags::INCLUDE_FRAGMENTS),
+        FAIL_ON_STALE_BASELINE: opts
+            .flags
+            .contains(DuplicationFlags::FAIL_ON_STALE_BASELINE),
+        FAIL_ON_FINDINGS: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
+    })
+}
+
 /// Count all errors before the display limit removes any groups.
 pub(super) fn measure_clones(
     report: &mut super::DuplicationReport,
