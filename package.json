@@ -64,7 +64,7 @@
     "@tanstack/intent": "0.5.7",
     "@types/node": "26.6.12",
     "oxfmt": "0.82.0",
-    "oxlint": "1.94.0",
+    "oxlint": "1.98.0",
     "rolldown": "1.5.0",
     "typescript": "7.0.2"
   }
