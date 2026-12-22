@@ -68,7 +68,7 @@ assert_cached_type_size!(fallow_types::extract::AngularFacts, 152);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);
 assert_cached_type_size!(fallow_types::extract::TemplateFacts, 96);
 assert_cached_type_size!(fallow_types::extract::RouteLoaderFacts, 32);
-assert_cached_type_size!(fallow_types::extract::ReactFacts, 96);
+assert_cached_type_size!(fallow_types::extract::ReactFacts, 120);
 assert_cached_type_size!(fallow_types::extract::ResolverExtras, 48);
 assert_cached_type_size!(fallow_types::extract::PackageFacts, 104);
 assert_cached_type_size!(fallow_types::extract::CommandInvocation, 56);

@@ -33,6 +33,7 @@ use std::cell::{Cell, RefCell};
 #[path = "visit_impl_interface_types.rs"]
 mod interface_types;
 pub(crate) mod react;
+mod react_declared_props;
 mod visit_impl;
 #[path = "visit_impl_worker_env.rs"]
 mod worker_env;
@@ -1460,21 +1461,19 @@ pub(crate) struct ModuleInfoExtractor {
     pending_component_arrows: FxHashMap<Span, PendingComponentArrow>,
     /// Same-file object-type declarations eligible to back a React component's
     /// bare-identifier typed props param (`(props: Props) => ...`). Maps the
-    /// type/interface name to its `(prop_name, span_start)` members, populated
+    /// type/interface name to its members, populated
     /// ONLY for a plain object shape: an `interface X { ... }` with no `extends`
     /// and no type parameters, or a `type X = { ... }` whose annotation is a bare
     /// object type literal with no type parameters. An `extends` / intersection /
     /// generic / mapped / imported type never enters this map, so a pending typed
     /// props harvest that misses it abstains (ADR-001, zero-FP). Working state,
     /// not persisted.
-    react_object_type_props: FxHashMap<String, Vec<(String, u32)>>,
-    /// React components whose first param is a bare identifier with a
-    /// same-file-resolvable object-type annotation, deferred to finalize because
-    /// the backing interface/type may hoist (be declared after the component).
-    /// The `props.<name>` member-access usage is computed at capture time (the
-    /// body is in hand then); the prop-name SET is resolved in finalize against
-    /// `react_object_type_props`. Working state, not persisted.
-    pending_typed_react_props: Vec<PendingTypedReactProps>,
+    react_object_type_props: FxHashMap<String, Vec<react_declared_props::ReactTypeMember>>,
+    /// React components with a typed props parameter, resolved after the walk
+    /// because the type can follow the component. Working state, not persisted.
+    pending_typed_react_props: Vec<react_declared_props::PendingTypedReactProps>,
+    /// Members of a same-file props type that no component of the type reads.
+    react_unread_declared_props: Vec<fallow_types::extract::ReactDeclaredProp>,
     /// Angular component/directive inputs harvested from Angular-decorated
     /// classes (`@Input()` decorators and signal `input()` / `model()`
     /// initializers). Accumulated across every Angular class in the module and
@@ -1533,38 +1532,10 @@ struct PendingComponentArrow {
     kind: fallow_types::extract::ComponentFunctionKind,
     /// Whether the binding is exported.
     is_exported: bool,
-    /// For a `forwardRef<Ref, Props>((props, ref) => ...)` wrapper, the bare
-    /// single-name SECOND generic type argument (`Props`). The inner render
-    /// function's `props` param carries no annotation in this shape, so the props
-    /// type lives on the wrapper call's type arguments instead. Resolved against
-    /// `react_object_type_props` in finalize, exactly like an inline
-    /// `(props: Props)` annotation. `None` for every non-generic / unresolvable
-    /// shape (the inner param's own annotation, if any, still wins).
-    props_type_name: Option<String>,
-}
-
-/// A React component whose first param is a bare identifier carrying a
-/// same-file object-type annotation (`(props: Props) => ...`). Captured during
-/// the body walk so `props.<name>` member-access usage is recorded against the
-/// props local while the body is in hand; the prop-name set is resolved in
-/// finalize because the backing interface/type may be declared after the
-/// component (TypeScript hoists type declarations).
-#[derive(Debug, Clone)]
-struct PendingTypedReactProps {
-    /// The enclosing component name (`ComponentProp.component`).
-    component: String,
-    /// The bare-identifier props parameter local (e.g. `props`).
-    props_local: String,
-    /// The annotation type name to resolve against `react_object_type_props`.
-    type_name: String,
-    /// Prop names read via `<props_local>.<name>` member access (or via a
-    /// `const { name } = props` destructure local) anywhere in the body. A name
-    /// in this set is credited `used_in_script = true`.
-    member_uses: FxHashSet<String>,
-    /// `true` when the props binding is consumed as a whole object (passed to a
-    /// call/hook, spread, returned, or assigned). The prop set is then opaque, so
-    /// the whole component abstains (`has_unharvestable_props`).
-    has_whole_object_use: bool,
+    /// The second type argument of a `forwardRef<Ref, Props>((props, ref) => ...)`
+    /// wrapper. The `props` parameter has no annotation in this shape. An
+    /// annotation on the parameter wins over this type.
+    wrapper_props_type: Option<react_declared_props::WrapperPropsType>,
 }
 
 #[derive(Debug, Clone, Copy)]

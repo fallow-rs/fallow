@@ -334,24 +334,12 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// Record the `(prop_name, span_start)` members of a plain object-type
-    /// declaration so a React component typed by it (`(props: X) => ...`) can
-    /// harvest the names in finalize. Only static identifier / string keys with a
-    /// property signature contribute; an index signature, method signature, call
-    /// signature, computed key, or spread is NOT a named prop and is skipped (its
-    /// presence does not abstain the others, mirroring the destructure harvest's
-    /// per-property tolerance).
+    /// Record the members of a plain object-type declaration, so that a React
+    /// component with this props type (`(props: X) => ...`) can resolve them
+    /// after the walk. A member without a static name declares no prop and does
+    /// not make the others abstain.
     fn record_react_object_type_props(&mut self, type_name: &str, members: &[TSSignature<'_>]) {
-        let mut props: Vec<(String, u32)> = Vec::new();
-        for member in members {
-            let TSSignature::TSPropertySignature(prop) = member else {
-                continue;
-            };
-            let Some(property_name) = prop.key.static_name() else {
-                continue;
-            };
-            props.push((property_name.text().into_owned(), prop.span.start));
-        }
+        let props = crate::visitor::react_declared_props::react_type_members(members);
         if !props.is_empty() {
             self.react_object_type_props
                 .insert(type_name.to_string(), props);

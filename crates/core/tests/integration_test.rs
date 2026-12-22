@@ -510,6 +510,8 @@ mod unused_namespace_members;
 mod unused_protected_class_members;
 #[path = "integration_test/unused_react_props.rs"]
 mod unused_react_props;
+#[path = "integration_test/unused_react_props_declared.rs"]
+mod unused_react_props_declared;
 #[path = "integration_test/unused_server_actions.rs"]
 mod unused_server_actions;
 #[path = "integration_test/unused_store_members.rs"]

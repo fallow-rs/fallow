@@ -242,6 +242,18 @@ error by suppressing a downstream detector.
 - Framework and component intelligence:
   `crates/core/src/analyze/react_intel.rs`, route and render analyzers, and
   `crates/core/src/plugins/`.
+- Unread component props: `crates/core/src/analyze/unused_component_prop.rs`.
+  The React arm reads two facts. `react_props` rows with the source `Binding`
+  are destructured props without a reference. `react_unread_declared_props`
+  holds the members of a same-file props type that no component of the type
+  reads. The extractor applies the abstain rules of the second fact, because
+  they need the syntax tree
+  ([extraction internals](extract-internals.md#unread-members-of-a-react-props-type)).
+  The analyzer skips `react_props` rows with the source `TypeMember`, so each
+  prop has one finding. It also skips a component that is exported where it is
+  declared. `unusedComponentProps.ignorePattern` matches the local name: the
+  destructure alias, the prop name, or the props parameter. Prop drilling,
+  duplicate prop shapes and the component context read `react_props` only.
 - Duplication: `crates/engine/src/duplication.rs` and
   `crates/engine/src/duplication_detector/`.
 - Health, hotspots, ownership, targets, coverage gaps, and styling:

@@ -335,6 +335,10 @@ pub struct ReactFacts {
     /// Props of React components. The extractor records reads in the function body in
     /// `used_in_script` and leaves `used_in_template` false.
     pub react_props: Vec<ComponentProp>,
+    /// Members of a same-file props type that no component of the type reads. Kept
+    /// apart from `react_props`, because prop drilling, duplicate prop shapes and the
+    /// component context read only the props that a component binds.
+    pub react_unread_declared_props: Vec<ReactDeclaredProp>,
     /// Calls to built-in and custom React hooks for the complexity analysis.
     pub hook_uses: Vec<HookUse>,
     /// Components that render another component. The graph builder resolves each
@@ -347,6 +351,7 @@ sparse_group!(
     slices {
         component_functions: ComponentFunction,
         react_props: ComponentProp,
+        react_unread_declared_props: ReactDeclaredProp,
         hook_uses: HookUse,
         render_edges: RenderEdge,
     }
