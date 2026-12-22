@@ -1,6 +1,7 @@
 //! Decode and check the data of an API-surface result.
 
 use super::*;
+use serde::Deserialize;
 
 pub(super) fn decode_api_surface(
     query: &SemanticQuery,
@@ -20,7 +21,7 @@ pub(super) fn decode_api_surface_data(
         check_unavailable_entry_points(query, result)?;
         return Ok(None);
     }
-    let data: ApiSurfaceData = serde_json::from_value(result.data.clone()).map_err(|error| {
+    let data: ApiSurfaceData = Deserialize::deserialize(&result.data).map_err(|error| {
         TypeAwareError::from(format!("failed to decode type-aware API surface: {error}"))
     })?;
     validate_api_surface_data(query, result, &data)?;
@@ -92,7 +93,7 @@ fn check_unavailable_entry_points(
     result: &SemanticQueryResponse,
 ) -> Result<(), TypeAwareError> {
     let rows = match result.data.get("entry_points") {
-        Some(rows) => serde_json::from_value(rows.clone()).map_err(|error| {
+        Some(rows) => Deserialize::deserialize(rows).map_err(|error| {
             TypeAwareError::from(format!(
                 "failed to decode type-aware API entry points: {error}"
             ))

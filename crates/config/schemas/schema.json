@@ -1213,7 +1213,7 @@
           "default": 64
         },
         "minCorpusSizeForTokenCache": {
-          "description": "Minimum source file count before the persistent duplication token cache\nactivates (default: `5000`). Below this threshold, loading and saving\nthe cache costs more than re-tokenizing, so the cache stays disabled\neven without `--no-cache`.",
+          "description": "Minimum number of files that duplication analysis reads before the\npersistent duplication token cache activates (default: `5000`). Files\nthat `ignore`, `ignoreDefaults` or `tests.ignore` skips do not count.\nBelow this threshold, loading and saving the cache costs more than\nre-tokenizing, so the cache stays disabled even without `--no-cache`.",
           "type": "integer",
           "format": "uint",
           "minimum": 0,

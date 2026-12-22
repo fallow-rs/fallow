@@ -111,7 +111,7 @@ fn is_valid_v4_config(value: &serde_json::Value) -> bool {
     if let Some(obj) = candidate.as_object_mut() {
         obj.remove("extends");
     }
-    support::load_upgraded_settings(candidate).is_ok()
+    support::load_upgraded_settings(&candidate).is_ok()
 }
 
 fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<PathBuf>) -> bool {

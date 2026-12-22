@@ -342,7 +342,6 @@ mod tests {
                 line_count: 1,
             },
             metadata: None,
-            cache_hit: false,
             suppressions: Vec::new(),
             range_problems: Vec::new(),
             file_suppressed: false,

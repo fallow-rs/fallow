@@ -1130,7 +1130,7 @@ pub fn read_similar_code(bytes: &[u8]) -> Result<crate::SimilarCodeOutput, Strin
     if kind != "similar-code" {
         return Err("candidate document kind must be `similar-code`".into());
     }
-    serde_json::from_value(value)
+    crate::SimilarCodeOutput::deserialize(&value)
         .map_err(|error| format!("invalid similar-code candidate envelope: {error}"))
 }
 

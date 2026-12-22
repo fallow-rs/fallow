@@ -26,6 +26,7 @@ use fallow_types::rules::{Rule, rule_group};
 pub(super) use fallow_types::suppress::{
     closest_known_kind_name, parse_policy_rule_suppression_token,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 pub(super) use crate::agent_install::is_managed_file as is_managed_agent_file;
@@ -64,7 +65,7 @@ pub(super) fn explicit_v4_rules(
     let mut all = effective.as_object().cloned().unwrap_or_default();
     all.retain(|key, _| is_v4_rule_name(key));
     all.extend(rules.clone());
-    serde_json::from_value::<ConfigOverride>(json!({"files":["**"],"rules":all}))
+    ConfigOverride::deserialize(&json!({"files":["**"],"rules":all}))
         .map(|item| json!(item.rules))
         .map_err(|e| e.to_string())
 }
@@ -146,8 +147,8 @@ pub(super) fn shell_path_arg(display_path: &str) -> Option<String> {
     fallow_types::display_text::shell_word(&guarded).map(std::borrow::Cow::into_owned)
 }
 
-pub(super) fn load_upgraded_settings(merged: Value) -> Result<FallowConfig, String> {
-    serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))
+pub(super) fn load_upgraded_settings(merged: &Value) -> Result<FallowConfig, String> {
+    Deserialize::deserialize(merged).map_err(|e| format!("Invalid Fallow config: {e}"))
 }
 
 pub(super) fn load_package_settings(
@@ -156,7 +157,7 @@ pub(super) fn load_package_settings(
     root: &Path,
 ) -> Result<FallowConfig, String> {
     let paths = FallowConfig::project_migration_paths(&mut merged, base, root);
-    let mut settings = load_upgraded_settings(merged)?;
+    let mut settings = load_upgraded_settings(&merged)?;
     settings.paths = paths;
     Ok(settings)
 }
@@ -307,7 +308,7 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
         .get("ignore_symlinks")
         .or_else(|| thresholds.get("ignoreSymlinks"))
         .and_then(Value::as_bool);
-    saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
+    saved.ignore = Deserialize::deserialize(&thresholds["ignore"]).ok();
     saved.tests_ignore = thresholds.pointer("/tests/ignore").and_then(Value::as_bool);
 }
 

@@ -132,7 +132,6 @@ impl AuditDupeDeltaState {
             config,
             extra_ignores: extra_ignores.as_ref(),
             default_skip_counts: &default_skip_counts,
-            token_cache: None,
             token_cache_mode: TokenCacheMode::new(normalization, type_stripping, skip_imports),
             normalization,
             type_stripping,
@@ -217,13 +216,7 @@ fn tokenize_in_memory_file(
     let source = without_byte_order_mark(raw);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
     let entry = token_cache_entry(source, file_tokens, ctx.normalization);
-    super::shared_parse::tokenized_file_from_entry(
-        &file.path,
-        entry,
-        None,
-        false,
-        ctx.config.min_tokens,
-    )
+    super::shared_parse::tokenized_file_from_entry(&file.path, entry, None, ctx.config.min_tokens)
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// The `options` of an `init` request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -73,13 +73,37 @@ pub struct RunRequest {
     /// test files, because repeating the subset alone was not checked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub confirm_reused_kills: bool,
-    /// When a process of more than one test file passes with the mutant
-    /// active, the companion runs each of these files again in a process of
-    /// its own, and these runs decide. An earlier file can leave global
-    /// state that hides a kill in a later file (issue #6280). `false` sends
-    /// no field. A runner that runs each file alone ignores it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub isolate_passing_batches: bool,
+    /// What confirms a pass of a process of more than one test file.
+    #[serde(flatten)]
+    pub shared_pass: SharedPass,
+}
+
+/// What confirms a pass of a process of more than one test file with the
+/// mutant active. An earlier file can leave global state that hides a kill in
+/// a later file (issue #6280).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedPass {
+    /// Nothing confirms it. Sends no field.
+    Unconfirmed,
+    /// The companion runs each of these files again in a process of its own,
+    /// and these runs decide. Sends `isolate_passing_batches`. A runner that
+    /// runs each file alone ignores it.
+    IsolatedNow,
+    /// A retry of the survivor runs each file alone. A companion that runs
+    /// each file alone otherwise can then use one process for the files. Sends
+    /// `share_process`.
+    IsolatedInRetry,
+}
+
+impl Serialize for SharedPass {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let field = match self {
+            Self::Unconfirmed => None,
+            Self::IsolatedNow => Some("isolate_passing_batches"),
+            Self::IsolatedInRetry => Some("share_process"),
+        };
+        serializer.collect_map(field.map(|name| (name, true)))
+    }
 }
 
 /// The body of a `check_workers` request: run `test_ids` with no active
@@ -439,6 +463,10 @@ pub struct RunResult {
     /// asked for.
     #[serde(default)]
     pub isolated_after_pass: bool,
+    /// True when a `survived` status comes from a process that
+    /// `share_process` allowed. A run of each file alone must confirm it.
+    #[serde(default)]
+    pub shared_process: bool,
 }
 
 /// How a run used worker processes.
@@ -639,8 +667,7 @@ pub fn decode_message(
         }
         let error = value
             .get("error")
-            .cloned()
-            .and_then(|error| serde_json::from_value::<RemoteError>(error).ok())
+            .and_then(|error| RemoteError::deserialize(error).ok())
             .ok_or_else(|| LinkFault::Protocol("an error response has no error body".to_owned()))?;
         return Err(LinkFault::Remote(error));
     }
@@ -651,7 +678,7 @@ pub fn decode_message(
         )));
     }
     if header.kind == "dry_run_progress" && expected_type == "dry_run_result" {
-        let progress: DryRunProgress = serde_json::from_value(value).map_err(|error| {
+        let progress: DryRunProgress = Deserialize::deserialize(&value).map_err(|error| {
             LinkFault::Protocol(format!(
                 "a `dry_run_progress` notification does not parse: {error}"
             ))
@@ -679,16 +706,18 @@ pub fn decode_message(
         ))
     };
     let response = match expected_type {
-        "ready" => Response::Ready(serde_json::from_value(value).map_err(body)?),
-        "dry_run_result" => Response::DryRun(serde_json::from_value(value).map_err(body)?),
-        "adopted" => Response::Adopted(serde_json::from_value(value).map_err(body)?),
-        "workers_checked" => Response::WorkersChecked(serde_json::from_value(value).map_err(body)?),
-        "run_result" => Response::Run(serde_json::from_value(value).map_err(body)?),
-        "reloaded" => Response::Reloaded(serde_json::from_value(value).map_err(body)?),
-        "replay_result" => Response::Replay(serde_json::from_value(value).map_err(body)?),
-        "record_result" => Response::Record(serde_json::from_value(value).map_err(body)?),
+        "ready" => Response::Ready(Deserialize::deserialize(&value).map_err(body)?),
+        "dry_run_result" => Response::DryRun(Deserialize::deserialize(&value).map_err(body)?),
+        "adopted" => Response::Adopted(Deserialize::deserialize(&value).map_err(body)?),
+        "workers_checked" => {
+            Response::WorkersChecked(Deserialize::deserialize(&value).map_err(body)?)
+        }
+        "run_result" => Response::Run(Deserialize::deserialize(&value).map_err(body)?),
+        "reloaded" => Response::Reloaded(Deserialize::deserialize(&value).map_err(body)?),
+        "replay_result" => Response::Replay(Deserialize::deserialize(&value).map_err(body)?),
+        "record_result" => Response::Record(Deserialize::deserialize(&value).map_err(body)?),
         "unselected_listed" => {
-            Response::UnselectedListed(serde_json::from_value(value).map_err(body)?)
+            Response::UnselectedListed(Deserialize::deserialize(&value).map_err(body)?)
         }
         other => {
             return Err(LinkFault::Protocol(format!(
@@ -928,7 +957,7 @@ mod tests {
             bail: true,
             worker_mode: None,
             confirm_reused_kills: false,
-            isolate_passing_batches: false,
+            shared_pass: SharedPass::Unconfirmed,
         })
         .to_line(1, 3);
         assert_eq!(
@@ -943,13 +972,26 @@ mod tests {
             bail: true,
             worker_mode: None,
             confirm_reused_kills: false,
-            isolate_passing_batches: false,
+            shared_pass: SharedPass::Unconfirmed,
         })
         .to_line(1, 4);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&control).unwrap(),
             serde_json::json!({"v":1,"id":4,"type":"run","mutant_id":null,"test_ids":["t::a"],"timeout_ms":6500,"bail":true})
         );
+        for (shared_pass, fields) in [
+            (SharedPass::Unconfirmed, serde_json::json!({})),
+            (
+                SharedPass::IsolatedNow,
+                serde_json::json!({"isolate_passing_batches":true}),
+            ),
+            (
+                SharedPass::IsolatedInRetry,
+                serde_json::json!({"share_process":true}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(shared_pass).unwrap(), fields);
+        }
         let shutdown = Request::Shutdown.to_line(1, 5);
         assert!(!shutdown.contains('\n'));
         assert_eq!(

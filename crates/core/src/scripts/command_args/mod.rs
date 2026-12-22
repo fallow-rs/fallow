@@ -351,7 +351,7 @@ fn args_omit_dev_dependencies(pm: &str, args: &[&str]) -> bool {
 
 /// Advance past `corepack` and package-manager binary runners, including direct
 /// `pnpm [flags] <bin>` and `yarn [flags] <bin>` invocations.
-fn invoked_binary_index(tokens: &[&str], start: usize) -> Option<usize> {
+pub fn invoked_binary_index(tokens: &[&str], start: usize) -> Option<usize> {
     let mut idx = shell::skip_initial_wrappers(tokens, start)?;
     if tool_name(tokens[idx]) == "corepack" {
         idx += 1;

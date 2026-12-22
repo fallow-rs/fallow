@@ -56,6 +56,7 @@ fn killed_by_each_always(run: &RunRequest, killers: &[String]) -> Response {
         loop_timeout: false,
         worker_mode: None,
         isolated_after_pass: false,
+        shared_process: false,
     })
 }
 

@@ -100,6 +100,8 @@ pub mod output_format;
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
 /// derive is gated per-struct on the `schema` feature.
 pub mod output_health;
+mod path_cmp;
+pub use path_cmp::cmp_paths;
 /// Cross-platform path classification helpers.
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.

@@ -160,6 +160,14 @@ pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> M
     {
         return MutantStatus::Pending;
     }
+    // A pass in a shared process proves nothing, so the runs of each file
+    // alone decide.
+    if job
+        .flags
+        .contains(crate::mutation::scheduler::JobFlags::CONFIRMS_SHARED_PASS)
+    {
+        return retry.status;
+    }
     if first == MutantStatus::Survived
         && retry.status == MutantStatus::Killed
         && (job.is_new_killer(retry.killed_by.as_ref())

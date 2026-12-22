@@ -84,7 +84,7 @@ impl Worker<'_> {
             bail: true,
             worker_mode,
             confirm_reused_kills: worker_mode == Some(RunWorkerMode::Reused),
-            isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
+            shared_pass: job.shared_pass(false),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let Some(link) = self.link.as_mut() else {
@@ -116,7 +116,7 @@ impl Worker<'_> {
             dropped_tests: attempt.dropped_tests,
             flags: decided.flags.with_value(
                 AttemptFlags::ISOLATED_AFTER_PASS,
-                result.isolated_after_pass,
+                result.isolated_after_pass || job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS),
             ),
             ..decided
         }
@@ -141,6 +141,7 @@ mod tests {
             loop_timeout: true,
             worker_mode: None,
             isolated_after_pass: false,
+            shared_process: false,
         }
     }
 

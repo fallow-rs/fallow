@@ -118,7 +118,7 @@ fn upgrade_ancestor(
             map.remove("extends");
         }
         config_paths::retain_saved(&plan.root, &mut merged);
-        let mut settings = support::load_upgraded_settings(merged)?;
+        let mut settings = support::load_upgraded_settings(&merged)?;
         let mut clones = support::CloneKeys::new(&plan.root);
         let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;
         if full != keys {

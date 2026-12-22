@@ -35,8 +35,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---------------------------------------------------------------------------
-# Project list — same as benchmarks/download-fixtures.mjs
+# Project list
 # ---------------------------------------------------------------------------
+#
+# Columns: name, repository, pinned ref (a tag or a full commit SHA), package
+# manager. The projects with a tag are the ones in
+# benchmarks/download-fixtures.mjs. The projects with a commit SHA are the v4
+# framework corpus. Its split into "tuning" and "held-out" projects is in
+# README.md.
 
 PROJECTS=(
     "preact     preactjs/preact      10.25.4         npm"
@@ -47,6 +53,21 @@ PROJECTS=(
     "query      TanStack/query       v5.90.3         pnpm"
     "vite       vitejs/vite          v8.0.1          pnpm"
     "next.js    vercel/next.js       v16.2.1         pnpm"
+    "shadcn-ui       shadcn-ui/ui          b37b8de86abf8da35698ac8a0249118959330ed6 pnpm"
+    "formbricks      formbricks/formbricks 79c0f56b6e5b443788b0569fcf571ec08ab05036 pnpm"
+    "next-forge      vercel/next-forge     f189de79ceef7c1ef69f61f12e272f99b4cdb699 bun"
+    "nuxt.com        nuxt/nuxt.com         e2d5c7cbbf6cce7609017eb68552d62fbe472e71 pnpm"
+    "elk             elk-zone/elk          8b6ffc779891afa4282fd50545e90719a5e575b7 pnpm"
+    "nitro-starter   nitrojs/starter       a10a45f50905e37a41518cc1bba1833849b8eda9 npm"
+    "tanstack.com    TanStack/tanstack.com 3e80b34c0fa5e6c40d7b8563cf55059c3e379cbe pnpm"
+    "svelte.dev      sveltejs/svelte.dev   31e1cba3a1cdcdead3bda40623a172b9d84708ba pnpm"
+    "shadcn-svelte   huntabyte/shadcn-svelte bca34ee5996de4a66df8be376961b09a1d95cdb2 pnpm"
+    "starlight       withastro/starlight   e70987ff51b5e7f2330b51d9d09173967351ed92 pnpm"
+    "novu            novuhq/novu           227500d60683af1d20cf088fa0ad6e70c470e819 pnpm"
+    "primer-react    primer/react          4dca8fd23d53c4b5686ac9302d999750942f2590 npm"
+    "openstatus      openstatusHQ/openstatus f85be34db187d5470517ea452233419f6024d30e pnpm"
+    "hono-middleware honojs/middleware     38b5fd37d1cd6396a89a92093ff3f2081237242d pnpm"
+    "elysia          elysiajs/elysia       80f63b9ec0d32f5ba85b2ec15c840347073e2dcd bun"
 )
 
 # ---------------------------------------------------------------------------
@@ -107,21 +128,49 @@ timeout_cmd() {
 # Helpers
 # ---------------------------------------------------------------------------
 
+is_commit_sha() {
+    [[ "$1" =~ ^[0-9a-f]{40}$ ]]
+}
+
 clone_project() {
     local repo="$1" tag="$2" dest="$3"
 
-    # A reused checkout must be at the pinned tag, or the run measures another
+    # A reused checkout must be at the pinned ref, or the run measures another
     # revision than the one it reports.
     if [[ -d "${dest}/.git" ]]; then
         local head pinned
         head="$(git -C "${dest}" rev-parse -q --verify HEAD 2>/dev/null || true)"
-        pinned="$(git -C "${dest}" rev-parse -q --verify "refs/tags/${tag}^{commit}" 2>/dev/null || true)"
+        if is_commit_sha "${tag}"; then
+            pinned="${tag}"
+        else
+            pinned="$(git -C "${dest}" rev-parse -q --verify "refs/tags/${tag}^{commit}" 2>/dev/null || true)"
+        fi
         if [[ -z "${head}" || "${head}" != "${pinned}" ]]; then
             echo "    Cached checkout ${dest} is not at ${tag}; remove it to clone again" >&2
             return 1
         fi
         echo "    Already cloned at ${tag}" >&2
         return 0
+    fi
+
+    # The cleanup below removes ${dest}, so ${dest} must not exist before the
+    # clone. An existing path can hold files that this script did not write.
+    if [[ -e "${dest}" || -L "${dest}" ]]; then
+        echo "    ${dest} exists and is not a git clone; remove it to clone again" >&2
+        return 1
+    fi
+
+    # `git clone --branch` does not accept a commit SHA.
+    if is_commit_sha "${tag}"; then
+        if git clone --depth 1 --filter=blob:none --no-checkout --single-branch \
+            "https://github.com/${repo}.git" "${dest}" 2>/dev/null &&
+            git -C "${dest}" fetch --depth 1 origin "${tag}" 2>/dev/null &&
+            git -C "${dest}" checkout -q --detach "${tag}" 2>/dev/null; then
+            return 0
+        fi
+        # A partial checkout would block the next run.
+        rm -rf "${dest}"
+        return 1
     fi
 
     git clone --depth 1 --branch "${tag}" --single-branch \
@@ -139,6 +188,8 @@ install_deps() {
     local status=0
     if [[ "${pm}" == "pnpm" ]]; then
         (cd "${dir}" && pnpm install --no-frozen-lockfile --ignore-scripts >/dev/null 2>&1) || status=$?
+    elif [[ "${pm}" == "bun" ]]; then
+        (cd "${dir}" && bun install --ignore-scripts >/dev/null 2>&1) || status=$?
     else
         (cd "${dir}" && npm install --ignore-scripts --no-audit --no-fund >/dev/null 2>&1) || status=$?
     fi
@@ -147,6 +198,33 @@ install_deps() {
         rm -rf "${dir}/node_modules"
         return "${status}"
     fi
+}
+
+# Knip loads the config files of the project, and some of them print to stdout.
+# Its JSON report is one line with an `issues` array, so keep the last such line.
+# Other JSON lines are log output. An output of only `{}` is an empty report.
+keep_json_report() {
+    python3 - "$1" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path) as f:
+    output = f.read()
+if output.strip() == "{}":
+    sys.exit(0)
+for line in reversed(output.splitlines()):
+    for start in (0, line.find('{"issues"')):
+        try:
+            report = json.loads(line[start:]) if start >= 0 else None
+        except ValueError:
+            continue
+        if isinstance(report, dict) and isinstance(report.get("issues"), list):
+            with open(path, "w") as f:
+                json.dump(report, f)
+            sys.exit(0)
+sys.exit(1)
+PY
 }
 
 run_single_project() {
@@ -180,7 +258,13 @@ run_single_project() {
     # Run knip
     echo "    Running knip..." >&2
     local knip_exit=0
-    (cd "${dir}" && timeout_cmd "${TIMEOUT}" npx --yes "knip@${KNIP_VERSION:-6.32.0}" --reporter json \
+    # npx refuses to start in a project whose `devEngines` names another package
+    # manager. So npx starts in the output directory, and knip starts in the
+    # project, where the config files of the project can resolve their imports.
+    # shellcheck disable=SC2016 # The shell that npx starts expands KNIP_PROJECT.
+    (KNIP_PROJECT="$(cd "${dir}" && pwd -P)" && export KNIP_PROJECT && cd "${out_dir}" &&
+        timeout_cmd "${TIMEOUT}" npx --yes --package "knip@${KNIP_VERSION:-6.32.0}" \
+        --call 'cd "${KNIP_PROJECT}" && knip --reporter json' \
         > "${knip_out}" 2>/dev/null) || knip_exit=$?
 
     if [[ ${knip_exit} -eq 124 ]]; then
@@ -194,7 +278,7 @@ run_single_project() {
     echo "    knip done (exit ${knip_exit})" >&2
 
     # Validate knip output
-    if ! python3 -c "import json; json.load(open('${knip_out}'))" 2>/dev/null; then
+    if ! keep_json_report "${knip_out}"; then
         echo "    knip output is not valid JSON" >&2
         return 1
     fi

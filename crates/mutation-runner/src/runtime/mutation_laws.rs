@@ -19,12 +19,11 @@ use fallow_output::{
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashMap;
 
-use super::mutation::{
-    Planned, ProgrammaticResult, guard_cache_dir, millis, plan_for, take_worktree_snapshot,
-};
+use super::mutation::{Planned, ProgrammaticResult, millis, plan_for};
 use super::mutation_replay::{
     REPLAY_CLOCK_MS, REPLAY_SEED, start_authored_replay_companion, start_replay_companion,
 };
+use super::mutation_worktree::{guard_cache_dir, take_worktree_snapshot};
 use crate::mutation::authored_run_dir::AuthoredRunDir;
 use crate::mutation::laws::{
     Caller, Clocks, Fixed, Law, Observed, calibrate, challenge_result, check_case_verdict,

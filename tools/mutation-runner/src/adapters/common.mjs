@@ -200,6 +200,10 @@ export const validateRun = (request) => {
     "isolate_passing_batches must be a boolean when present",
   );
   expectRequest(
+    request.share_process === undefined || typeof request.share_process === "boolean",
+    "share_process must be a boolean when present",
+  );
+  expectRequest(
     request.worker_mode === undefined || WORKER_MODES.has(request.worker_mode),
     "worker_mode must be isolated, shared or reused when present",
   );
@@ -409,7 +413,8 @@ const runStatus = (tests, errors, requestedCount, runtimeError) => {
  * `loopTimeout` is true when the loop budget failed the first failing test.
  * The body then has `loop_timeout: true` when the status is `timeout`.
  * `runtimeError` is true when a runner fault ended a test process, such as an
- * external signal.
+ * external signal. `sharedProcess` is true when a process that `share_process`
+ * allowed ran a file of the run. A survivor then has `shared_process: true`.
  */
 export const runResult = ({
   mutantId,
@@ -421,11 +426,13 @@ export const runResult = ({
   runtimeError = false,
   switchVisit = "unknown",
   isolatedAfterPass = false,
+  sharedProcess = false,
 }) => {
   const status = runStatus(tests, errors, requestedCount, runtimeError);
   return {
     ...(loopTimeout && status === "timeout" ? { loop_timeout: true } : {}),
     ...(isolatedAfterPass ? { isolated_after_pass: true } : {}),
+    ...(sharedProcess && status === "survived" ? { shared_process: true } : {}),
     mutant_id: mutantId,
     switch_visit: switchVisit,
     status,
