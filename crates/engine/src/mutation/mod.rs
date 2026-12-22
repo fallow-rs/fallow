@@ -51,7 +51,8 @@ pub use authored::{
 pub use fallow_mutation::{
     FunctionRef, IdEpoch, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
     MutationOptions, Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX,
-    RevertSkipReason, SourceKind, function_probe, module_probe, outline, probe_key,
+    RevertSkipReason, SkipReason as EquivalentReason, SourceKind, function_probe, module_probe,
+    outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
@@ -510,6 +511,18 @@ pub struct MutationPlanCounts {
     pub pruned: PruneCounts,
 }
 
+/// A mutant that the plan leaves out, because a syntactic rule proves it
+/// equivalent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EquivalentMutant {
+    /// The root-relative path of the file.
+    pub file: String,
+    /// The mutant.
+    pub mutant: Mutant,
+    /// The rule.
+    pub reason: EquivalentReason,
+}
+
 /// The static mutation plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MutationPlan {
@@ -521,6 +534,10 @@ pub struct MutationPlan {
     /// Each mutant. Ranked mutants come first in rank order, then the other
     /// mutants by file, span and id.
     pub mutants: Vec<PlannedMutant>,
+    /// The equivalent mutants of the selected files, by file and span. They
+    /// are not in `mutants` and not in `counts`.
+    #[serde(skip)]
+    pub equivalents: Vec<EquivalentMutant>,
     /// The union of the static test files of `files`, sorted.
     pub test_files: Vec<String>,
     /// The skipped and todo tests in the runner test files that the diff of a

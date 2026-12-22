@@ -314,6 +314,10 @@ pub struct RunOptions<Operators, Authored> {
     /// `ignored-static` and excluding them from the score. `None` defers to
     /// `mutation.ignoreStatic` (default `false`); `Some(bool)` overrides it.
     pub ignore_static: Option<bool>,
+    /// List the mutants that a syntactic rule proves equivalent. Only a plan
+    /// reads this option.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skipped: bool,
 }
 
 /// One percent-threshold mutation gate, `None` when no minimum applies.

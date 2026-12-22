@@ -49,6 +49,10 @@ pub struct MutationPlanParams {
     /// The opt-in operators, such as `block-statement`, run only when named.
     pub operators: Option<Vec<String>>,
 
+    /// Also list the mutants that a syntactic rule proves equivalent, as
+    /// `skipped`, with `counts.skipped_by_reason`. The plan leaves them out.
+    pub skipped: Option<bool>,
+
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 

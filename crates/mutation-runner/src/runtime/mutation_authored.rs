@@ -157,7 +157,7 @@ pub(super) fn guard_mutant_ids(
     )
     .with_context("mutation.mutantId")
     .with_help(
-        "a mutant id changes when its source changes; run `fallow mutation` again for new ids",
+        "a mutant id changes when its source changes, and a newer Fallow can leave out an equivalent mutant (see `fallow mutation --plan --skipped`); run `fallow mutation` again for new ids",
     ))
 }
 

@@ -157,6 +157,9 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
             value["counts"]["planned"],
             value["counts"]["pending"]
         );
+        if let Some(skipped) = value["skipped"].as_array() {
+            crate::report::sink::outln!("Skipped as equivalent: {}", skipped.len());
+        }
     } else if matches!(input.output, OutputFormat::Human) && value["kind"] == "mutation" {
         let counts = &value["summary"]["counts"];
         crate::report::sink::outln!(

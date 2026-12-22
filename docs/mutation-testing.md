@@ -44,6 +44,7 @@ build.
 | Invocation | Runs project code | Output kind |
 |---|---|---|
 | `fallow mutation --plan` | no | `mutation-plan` |
+| `fallow mutation --plan --skipped` | no | `mutation-plan` with `skipped` |
 | `fallow mutation` | yes | `mutation` |
 | `fallow mutation test-run [scope flags] -- <command>` | yes, the test command of the project | the output of the command |
 | `fallow mutation inspect <mutant_id> [--report <file>]` | no | `mutation-inspect` |
@@ -498,6 +499,54 @@ logging call in a `? :` expression or after `&&` keeps the mutants of its
 test. A test can still have an effect through a getter, a `valueOf` method,
 a Proxy trap that `in` reaches, or a `Symbol.hasInstance` method that
 `instanceof` calls. The rule accepts this risk.
+
+### Equivalent mutants that Fallow leaves out
+
+An equivalent mutant gives the same result as the original for each input, so
+no test can kill it. Six syntactic rules find such mutants. A plan and a run
+leave them out, so they are not in `mutants`, in a count or in the score.
+
+| Reason | Skipped edit | Not skipped |
+|---|---|---|
+| `identity-operand` | `*` and `/` swap when the right operand is `1`, `-1`, `1n` or `-1n`, also in `*=` and `/=`; `<<=` and `>>=` swap when the right operand is `0` or `0n` | a literal on the left (`1 / x`), `x + 0` and `x - 0`, `x >>> 0` |
+| `literal-truth` | an edit of a constant test that keeps its truth, such as `while (1)` to `while (true)`; a literal edit or a `!` removal that gives the same flip as a kept `negate-condition` mutant | a literal whose value leaves the test (`y = a \|\| "x"`), a run with one operator |
+| `void-operand` | an edit of the literal in `void "x"` | an operand with a call, a member read or an assignment |
+| `bare-string` | an edit of a string statement in a function or in a file with `import` or `export` | a directive, each string that starts with `use `, a template with an expression, a top-level statement of a script |
+| `proven-comparison` | an edit that keeps the result of a comparison of two primitive literals of one type, such as `1 < 2` to `1 <= 2` | a name (also `NaN` and `undefined`), an object, a template with an expression, two types |
+| `never-nullish` | the `nullish-fallback` edit when the left operand of `??` is a non-null literal, an object, an array, a function, a class, `new`, a template, an arithmetic or comparison expression, a unary expression other than `void`, an update, or a `? :` with two such branches | the default edit of `??` to `&&`; a name, a call, a member read, `await`, `void x` |
+
+The rules read syntax only. They do not use a type or the value of a name.
+Two edits look equivalent but are not:
+
+- `x + 0` and `x - 0` differ for `x = -0`: the results are `0` and `-0`.
+- `1 / x` and `1 * x` differ for almost each `x`.
+
+A test in this table is the condition of `if`, `while`, `do`, `for` or `? :`,
+the operand of `!`, or an operand of `&&` or `||` in such a position.
+
+A run with one operator, such as `--operators string-literal`, keeps each
+`literal-truth` mutant. Without the other operators, no other mutant makes the
+same flip.
+
+The other mutants keep their ids: Fallow assigns the ids before it applies the
+rules. A saved report of an older version can hold a survivor that Fallow now
+leaves out. `fallow mutation inspect` then shows that mutant as stale, a
+`--recheck` that selects it exits with `FALLOW_MUTATION_UNKNOWN_MUTANT`, and
+`--compare` lists it as removed. Run `fallow mutation` again for a new report.
+
+`fallow mutation --plan --skipped` lists the skipped mutants of the scope. The
+JSON adds two fields, and both are absent without the flag:
+
+- `skipped` has one record for each mutant, by file and position: `mutant_id`,
+  `operator`, `reason`, `location` (`file`, `line`, `column`, `span`) and
+  `change`. A record has no source text.
+- `counts.skipped_by_reason` has the number of records for each reason. The
+  records are not in `counts.total`.
+
+A `prune_reason` is different: a pruned mutant is in `mutants`, because a test
+could kill it. The human output shows the count for each reason and the first
+20 records. `--skipped` without `--plan` exits with code 2. The MCP tool
+`mutation` with kind `plan` has the parameter `skipped`.
 
 No absolute-value operator (`x` to `-x`) is planned. Without types, it applies
 to each operand of an arithmetic or relational expression. The same corpus has
@@ -5840,7 +5889,7 @@ reads files only. It runs no test.
     [Baseline failures](#baseline-failures)).
 - `mutantsPerLine` and `functionScope` are config keys of the shared API, so
   the CLI and the MCP tools select the same mutants for one project. The
-  MCP tool `mutation` with kind `plan` also takes `mutants_per_line` and `function_scope`.
+  MCP tool `mutation` with kind `plan` also takes `mutants_per_line`, `function_scope` and `skipped`.
   The score ignores a `pending` mutant, so `--min-score` judges only the
   mutants that the run executed. A run of
   selected mutant ids (`--recheck`) never samples and never widens, whatever

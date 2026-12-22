@@ -32,7 +32,8 @@ fn run(source: &str, blocks: &[ScriptBlock], options: &MutationOptions) -> Instr
         Ok(result) => result,
         Err(error) => panic!("instrument failed: {error}"),
     };
-    for mutant in &result.mutants {
+    let skipped = result.skipped.iter().map(|entry| &entry.mutant);
+    for mutant in result.mutants.iter().chain(skipped) {
         let start = mutant.span.0 as usize;
         assert_eq!(&source[start..mutant.span.1 as usize], mutant.original);
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
@@ -103,6 +104,18 @@ fn vue_setup_block_is_instrumented_in_place() {
     assert_eq!(bodies.len(), 1);
     assert!(bodies[0].contains("function __fallow_m_a(id)"));
     assert_valid(&bodies[0], SourceKind::Ts);
+}
+
+/// `run` checks the file position of each skipped mutant.
+#[test]
+fn a_skipped_mutant_of_a_block_has_the_position_in_the_file() {
+    let source =
+        "<template />\n<script setup lang=\"ts\">\nconst double = (x) => x * 1\n</script>\n";
+    let span = body(source, "<script setup", "</script>");
+    let blocks = [block(span, SourceKind::Ts, ScriptRole::VueSetup)];
+    let result = run(source, &blocks, &MutationOptions::default());
+    assert_eq!(result.skipped.len(), 1);
+    assert_eq!(result.skipped[0].mutant.line, 3);
 }
 
 #[test]

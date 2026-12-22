@@ -1,7 +1,7 @@
 //! Orchestration entry points of mutation testing for CLI, MCP and NAPI.
 //!
-//! [`plan_mutation`] runs only the static half and never executes user code.
-//! [`run_mutation`] plans through the engine, then runs the tests of the
+//! `plan_mutation` (see `mutation_plan`) runs only the static half and never
+//! executes user code. [`run_mutation`] plans through the engine, then runs the tests of the
 //! project against each planned mutant through the embedded companion.
 
 use crate::mutation::report::CompletionFactsFlags;
@@ -18,10 +18,10 @@ use fallow_engine::mutation::{
 };
 use fallow_engine::session::AnalysisSession;
 use fallow_output::{
-    MutationCacheOutput, MutationPlanOutput, MutationPlanSchemaVersion, MutationReport,
-    MutationResumeOutput, MutationRunnerOutput, MutationRuntimeOutput, MutationSchemaVersion,
-    MutationScopeKind, MutationScopeOutput, MutationTimings, MutationUnmatchedPath,
-    MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes,
+    MutationCacheOutput, MutationReport, MutationResumeOutput, MutationRunnerOutput,
+    MutationRuntimeOutput, MutationSchemaVersion, MutationScopeKind, MutationScopeOutput,
+    MutationTimings, MutationUnmatchedPath, MutationWorkerChecks, MutationWorkerModeUse,
+    MutationWorkerModes,
 };
 use fallow_types::envelope::ElapsedMs;
 
@@ -50,13 +50,13 @@ use crate::mutation::node_args::node_test_args;
 use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::recorded_args::RecordPass;
 use crate::mutation::report::{
-    CompletionFacts, baseline_failures, completion, findings, function_results, kebab, plan_counts,
-    plan_files, plan_mutants, skipped_files, skipped_tests_finding, tool_version, unmatched_paths,
+    CompletionFacts, baseline_failures, completion, findings, function_results, kebab, plan_files,
+    skipped_files, skipped_tests_finding, tool_version, unmatched_paths,
 };
 use crate::mutation::result_cache::ResultCache;
 use crate::mutation::run_dir::{RunDir, RunFile};
 use crate::mutation::runner_select::{Runner, select_runner};
-use crate::mutation::runner_version::{plan_runner, runner_version_help};
+use crate::mutation::runner_version::runner_version_help;
 use crate::mutation::scheduler::clock::SystemClock;
 use crate::mutation::scheduler::modes::ModeUse;
 use crate::mutation::scheduler::{
@@ -292,7 +292,10 @@ fn load_session(options: &MutationRunOptions) -> ProgrammaticResult<AnalysisSess
     )
 }
 
-fn scope_output(options: &MutationRunOptions, base_ref: Option<String>) -> MutationScopeOutput {
+pub(super) fn scope_output(
+    options: &MutationRunOptions,
+    base_ref: Option<String>,
+) -> MutationScopeOutput {
     MutationScopeOutput {
         kind: match options.scope {
             MutationRunScope::Changed { .. } => MutationScopeKind::Changed,
@@ -479,42 +482,6 @@ pub(super) fn plan_with_wraps(
     })
 }
 
-/// Builds the static mutation plan. It runs no user code.
-///
-/// # Errors
-///
-/// Returns an error for invalid options, a base ref that does not resolve,
-/// or a failed analysis.
-pub fn plan_mutation(options: &MutationRunOptions) -> ProgrammaticResult<MutationPlanOutput> {
-    if !options.authored.is_empty() {
-        return Err(crate::mutation::authored::authored_error(
-            "authored mutants need a run; a plan runs no mutant",
-        ));
-    }
-    super::mutation_divergence::refuse_in_plan(options)?;
-    let started = Instant::now();
-    let planned = plan_for(options, |_, _| Ok(()))?;
-    let plan = &planned.plan;
-    Ok(MutationPlanOutput {
-        id_epoch: plan.id_epoch,
-        schema_version: MutationPlanSchemaVersion::V1,
-        version: tool_version(),
-        elapsed_ms: ElapsedMs(millis(started.elapsed())),
-        scope: scope_output(options, planned.base_ref.clone()),
-        counts: plan_counts(plan),
-        mutants: plan_mutants(plan),
-        files: plan_files(plan),
-        test_files: plan.test_files.clone(),
-        no_test_files: plan.no_test_files,
-        framework_config_checked: plan.framework_config_checked,
-        skipped_files: skipped_files(plan),
-        unmatched_paths: unmatched_paths(plan),
-        unmatched_path_reasons: unmatched_path_reasons(plan, planned.resolved.root()),
-        runner: plan_runner(planned.runner, planned.resolved.root())
-            .map_err(|message| mutation_error("FALLOW_MUTATION_PROTOCOL_INVALID", message))?,
-    })
-}
-
 /// Maps a schedule error to its public error. A setup watchdog fault names
 /// `--setup-timeout`, because a slow or busy host is the usual cause. A
 /// runner version error names the supported range of `runner`.
@@ -666,7 +633,10 @@ fn scope_path(root: &Path, path: &Path) -> String {
 
 /// The reason for each path of a `paths` scope that selects no file, in the
 /// order of `unmatched_paths`, with the path relative to the root.
-fn unmatched_path_reasons(plan: &MutationPlan, root: &Path) -> Vec<MutationUnmatchedPath> {
+pub(super) fn unmatched_path_reasons(
+    plan: &MutationPlan,
+    root: &Path,
+) -> Vec<MutationUnmatchedPath> {
     plan.unmatched_paths
         .iter()
         .map(|entry| MutationUnmatchedPath {
@@ -1415,6 +1385,7 @@ pub(super) mod tests {
             id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
+            equivalents: Vec::new(),
             test_files: Vec::new(),
             reach_files: Vec::new(),
             test_file_reach: std::collections::BTreeMap::new(),
@@ -1462,6 +1433,7 @@ pub(super) mod tests {
             id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
+            equivalents: Vec::new(),
             test_files: Vec::new(),
             reach_files: Vec::new(),
             test_file_reach: std::collections::BTreeMap::new(),

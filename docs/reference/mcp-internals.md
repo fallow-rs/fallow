@@ -257,7 +257,8 @@ gets the skill of the same version as the tools, with no separate install.
   `fallow mutation --plan` JSON, with `kind: "mutation-plan"`. Its
   `max_mutants`, `mutants_per_line` and `function_scope` params map to the
   CLI flags of the same name, and an omitted param falls back to the
-  `mutation.mutantsPerLine` and `mutation.functionScope` config keys.
+  `mutation.mutantsPerLine` and `mutation.functionScope` config keys. The
+  `skipped` param maps to `--skipped`.
   The `inspect` and `tasks` actions read a report in process. A relative
   `report` resolves against `root`. Without it, the runner reads
   `<cache dir>/mutation/last-report.json`. The `root`, `config` and

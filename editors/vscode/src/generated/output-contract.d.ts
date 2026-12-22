@@ -4045,6 +4045,11 @@ export type MutationPlanSchemaVersion = 1
  * The status of a mutant in a plan.
  */
 export type MutationPlanDisposition = ("planned" | "pending" | "no_coverage" | "pruned")
+/**
+ * The syntactic rule that proves a mutant equivalent. No test can detect
+ * such a mutant, or another mutant of the plan gives the same program.
+ */
+export type MutationSkipReason = ("identity-operand" | "literal-truth" | "void-operand" | "bare-string" | "proven-comparison" | "never-nullish")
 export type MutationInspectSchemaVersion = 1
 /**
  * Whether the saved report still describes the current file.
@@ -28911,6 +28916,12 @@ counts: MutationPlanCountsOutput
  */
 mutants: MutationPlanMutant[]
 /**
+ * The mutants that a syntactic rule proves equivalent, by file and
+ * position. The plan and a run leave them out. Present only with
+ * `--skipped`.
+ */
+skipped?: (MutationPlanSkipped[] | null)
+/**
  * The instrumented files.
  */
 files: MutationPlanFile[]
@@ -28998,6 +29009,41 @@ pruned_framework_config: number
  * Mutants in files that only tool config files reach. Absent when 0.
  */
 pruned_build_tool_only?: number
+/**
+ * The equivalent mutants of `skipped` for each reason. They are not in
+ * `total`. Present only with `--skipped`.
+ */
+skipped_by_reason?: (MutationSkippedByReason | null)
+}
+/**
+ * The number of equivalent mutants for each reason. Each key is the
+ * `reason` value of the records.
+ */
+export interface MutationSkippedByReason {
+/**
+ * Records with the reason `identity-operand`.
+ */
+"identity-operand": number
+/**
+ * Records with the reason `literal-truth`.
+ */
+"literal-truth": number
+/**
+ * Records with the reason `void-operand`.
+ */
+"void-operand": number
+/**
+ * Records with the reason `bare-string`.
+ */
+"bare-string": number
+/**
+ * Records with the reason `proven-comparison`.
+ */
+"proven-comparison": number
+/**
+ * Records with the reason `never-nullish`.
+ */
+"never-nullish": number
 }
 /**
  * One mutant of a plan.
@@ -29079,6 +29125,47 @@ pending_reason?: (string | null)
  * `no_coverage` mutant has this field.
  */
 test_reach?: (MutantTestReach | null)
+}
+/**
+ * One mutant that the plan leaves out, because a syntactic rule proves it
+ * equivalent. It is in no other list and no other count of the plan.
+ */
+export interface MutationPlanSkipped {
+/**
+ * The mutant id. `mutants` never has this id.
+ */
+mutant_id: string
+/**
+ * The operator name, kebab-case.
+ */
+operator: string
+reason: MutationSkipReason
+location: MutationSkippedLocation
+change: MutantChange
+}
+/**
+ * The source position of a skipped mutant. No source text.
+ */
+export interface MutationSkippedLocation {
+/**
+ * The root-relative path, with forward slashes.
+ */
+file: string
+/**
+ * The 1-based line.
+ */
+line: number
+/**
+ * The 1-based column.
+ */
+column: number
+/**
+ * The byte span in the original file.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+span: [number, number]
 }
 /**
  * The test runner of a plan. The plan reads the `package.json` of the
