@@ -364,6 +364,7 @@ struct TemplateRegionContext {
 impl TemplateRegionContext {
     fn from_frontmatter(extractor: &ModuleInfoExtractor) -> Self {
         let mut script = crate::template_usage::ScriptBindingContext::default();
+        extractor.extend_template_factories(&mut script);
         extractor.extend_script_binding_context(&mut script);
         Self {
             array_element_types: extractor.array_binding_element_types().clone(),

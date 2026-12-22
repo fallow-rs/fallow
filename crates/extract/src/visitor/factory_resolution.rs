@@ -374,6 +374,24 @@ impl ModuleInfoExtractor {
         }
     }
 
+    /// Count a function that returns a typed context value, such as
+    /// `const useConfig = () => ConfigContext.get()`, as a factory of the value
+    /// type.
+    pub(super) fn promote_context_read_functions(&mut self) {
+        for (function, callee) in &self.factory_pass_through_functions {
+            if callee.contains('.')
+                && self.name_has_one_fixed_binding(function)
+                && !self.factory_return_functions.contains_key(function)
+                && let Some(value_type) = self.strict_factory_return_functions.get(callee).cloned()
+            {
+                self.strict_factory_return_functions
+                    .insert(function.clone(), value_type.clone());
+                self.factory_return_functions
+                    .insert(function.clone(), value_type);
+            }
+        }
+    }
+
     /// The end of the wrapper chain that starts at `wrapper`. `None` when the
     /// chain has a cycle, passes the hop limit, or starts at a name that is a
     /// factory itself.
@@ -840,10 +858,27 @@ impl ModuleInfoExtractor {
     /// namespace import). Arbitrary `obj.method` callees return false.
     fn is_imported_factory_callee(&self, callee_name: &str) -> bool {
         if let Some((namespace_local, export_name)) = callee_name.split_once('.') {
-            !export_name.contains('.') && self.has_namespace_import_local(namespace_local)
+            !export_name.contains('.')
+                && (self.has_namespace_import_local(namespace_local)
+                    || (super::visit_impl::visit_di::is_context_read(export_name)
+                        && self.imports_factory_local(namespace_local)))
         } else {
-            self.has_imported_local(callee_name)
+            self.imports_factory_local(callee_name)
         }
+    }
+
+    /// Whether `name` is an import of this script, or of the script of the
+    /// component when this extractor reads a markup snippet.
+    pub(super) fn imports_factory_local(&self, name: &str) -> bool {
+        self.has_imported_local(name) || self.markup_imports_factory(name)
+    }
+
+    /// Whether the script of the component imports `name`, when this extractor
+    /// reads a markup snippet.
+    pub(super) fn markup_imports_factory(&self, name: &str) -> bool {
+        self.markup
+            .script_for(name)
+            .is_some_and(|script| script.factory_import_locals.contains(name))
     }
 
     /// Resolve each captured object-literal factory-return candidate's property

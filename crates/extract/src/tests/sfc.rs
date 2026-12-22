@@ -969,6 +969,101 @@ const counter = $derived(new Counter());
     );
 }
 
+/// A call of an imported factory reads the same class in the script and in the
+/// markup. A parameter with the name of the import hides it.
+#[test]
+fn an_imported_factory_call_in_markup_reads_the_result() {
+    const VUE: &str = "<script setup lang=\"ts\">import { make } from './make'; const kept = make();</script><template>";
+    const SVELTE: &str =
+        "<script module lang=\"ts\">import { make } from './make'; const kept = make();</script>";
+    const ASTRO: &str = "---\nimport { make } from './make'; const kept = make();\n---\n";
+    const SHADOWED: &str = "[() => ({ no() {} })].map((make) => make().no())";
+    for (file, source) in [
+        (
+            "App.vue",
+            format!(
+                "{VUE}{{{{ make().save() }}}}{{{{ kept.load() }}}}{{{{ {SHADOWED} }}}}</template>"
+            ),
+        ),
+        (
+            "App.svelte",
+            format!("{SVELTE}{{make().save()}}{{kept.load()}}{{{SHADOWED}}}"),
+        ),
+        (
+            "App.astro",
+            format!("{ASTRO}<p>{{make().save()}}{{kept.load()}}{{{SHADOWED}}}</p>"),
+        ),
+    ] {
+        let mut reads: Vec<String> = parse_sfc(&source, file)
+            .semantic_facts
+            .iter()
+            .filter_map(|fact| match fact {
+                fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => {
+                    Some(format!("{}.{}", access.callee_name, access.member))
+                }
+                _ => None,
+            })
+            .collect();
+        reads.sort_unstable();
+        reads.dedup();
+        assert_eq!(reads, ["make.load", "make.save"], "{file}");
+    }
+}
+
+/// Markup reads the result of a static factory of an imported class. Each local
+/// with the name of the class or of the result hides it.
+#[test]
+fn a_static_factory_result_in_markup_respects_local_names() {
+    const MODULE: &str = "<script module lang=\"ts\">import { Store } from './lib'; const s = Store.create();</script>";
+    const INSTANCE: &str =
+        "<script lang=\"ts\">import { Store } from './lib'; const s = Store.get();</script>";
+    for (source, reads_store) in [
+        (format!("{MODULE}{{s.value}}"), true),
+        (
+            format!("{MODULE}<script>if (ok) {{ const s = 1; }}</script>{{s.value}}"),
+            true,
+        ),
+        (
+            format!("{MODULE}<script>const s = {{ value: 1 }};</script>{{s.value}}"),
+            false,
+        ),
+        (
+            format!("{MODULE}<script>export let s;</script>{{s.value}}"),
+            false,
+        ),
+        (format!("{INSTANCE}{{s.value}}"), true),
+        (
+            format!(
+                "{INSTANCE}<i onclick={{() => {{ try {{ go(); }} catch (s) {{ log(s.value); }} }}}}></i>"
+            ),
+            false,
+        ),
+        (format!("{INSTANCE}{{Store.create().value()}}"), true),
+        (
+            format!("{INSTANCE}{{#each stores as Store}}{{Store.create().value()}}{{/each}}"),
+            false,
+        ),
+        (
+            format!("{INSTANCE}{{stores.map((Store) => Store.create().value())}}"),
+            false,
+        ),
+    ] {
+        let reads = parse_sfc(&source, "App.svelte")
+            .semantic_facts
+            .iter()
+            .any(|fact| match fact {
+                fallow_types::extract::SemanticFact::FactoryCallMemberAccess(access) => {
+                    access.callee_object == "Store" && access.member == "value"
+                }
+                fallow_types::extract::SemanticFact::FluentChainMemberAccess(chain) => {
+                    chain.root_object == "Store" && chain.steps.iter().any(|step| step == "value")
+                }
+                _ => false,
+            });
+        assert_eq!(reads, reads_store, "{source}");
+    }
+}
+
 #[test]
 fn svelte_effect_and_inspect_runes_credit_import_usage() {
     let info = parse_sfc(
