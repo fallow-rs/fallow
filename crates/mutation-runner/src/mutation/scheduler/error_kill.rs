@@ -149,12 +149,21 @@ impl Worker<'_> {
         if attempt.status == MutantStatus::Killed
             && attempt.flags.contains(AttemptFlags::ISOLATED_AFTER_PASS)
         {
-            return self.confirm_isolated_kill(job, tests, caps, attempt);
+            let check = self.confirm_isolated_kill(job, tests, caps, attempt)?;
+            return Ok(match check {
+                ErrorKillCheck::Kept(attempt) => {
+                    ErrorKillCheck::Kept(self.flag_error_kill(job, attempt, has_error_killer))
+                }
+                ErrorKillCheck::Rerun => ErrorKillCheck::Rerun,
+            });
         }
         if attempt.status == MutantStatus::Killed && job.is_new_killer(attempt.killed_by.as_ref()) {
-            return Ok(ErrorKillCheck::Kept(
-                self.confirm_new_killer(job, tests, caps, attempt)?,
-            ));
+            let attempt = self.confirm_new_killer(job, tests, caps, attempt)?;
+            return Ok(ErrorKillCheck::Kept(self.flag_error_kill(
+                job,
+                attempt,
+                has_error_killer,
+            )));
         }
         let attempt = match self.confirm_partial_kill((job, caps), tests, attempt, bail)? {
             PartialCheck::Kept(attempt) => attempt,
@@ -165,6 +174,16 @@ impl Worker<'_> {
             return self.confirm_error_kill((job, caps), tests, bail, attempt, taken);
         }
         Ok(ErrorKillCheck::Kept(attempt))
+    }
+
+    /// Flags a load-era error kill whose control run already passed. The
+    /// control run proves that the test passes without the mutant. It does not
+    /// prove that the error comes from the mutant, so the kill must repeat.
+    fn flag_error_kill(&self, job: &Job, mut attempt: Attempt, has_error: bool) -> Attempt {
+        if self.should_confirm_error_kill(job, &attempt, has_error) {
+            attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
+        }
+        attempt
     }
 
     /// True when `attempt` has a non-assertion error kill that must be

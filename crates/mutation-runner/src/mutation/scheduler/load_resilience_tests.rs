@@ -453,6 +453,33 @@ fn a_timeout_retry_with_unconfirmed_error_kill_confirms_before_accepting() {
     assert_eq!(spawner.runs().len(), 3);
 }
 
+/// The confirmation of a timeout survivor adds tests, and the first error of an
+/// added test needs its own repeat.
+#[test]
+fn a_new_error_kill_in_the_confirmation_of_a_timeout_survivor_must_repeat() {
+    for (repeats, expected) in [(true, MutantStatus::Killed), (false, MutantStatus::Flaky)] {
+        let journal = Arc::new(FakeJournal::default());
+        let spawner = FakeSpawner::new(script(
+            |_| standard_dry(),
+            move |index, run| match index {
+                0 => Err(LinkFault::Timeout),
+                1 => Ok(run_result(run, RunStatus::Survived, None)),
+                2 => Ok(error_kill(run, &tid("t2"), 1_000_000.0)),
+                _ if repeats => Ok(error_kill(run, &tid("t2"), 1_000_000.0)),
+                _ => Ok(run_result(run, RunStatus::Survived, None)),
+            },
+        ));
+        let mut cfg = config(1);
+        cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+        assert_eq!(status(&outcome, "m1"), expected);
+        assert_eq!(spawner.runs().len(), 4, "{expected:?}");
+        assert_eq!(outcome.results["m1"].attempts.len(), 4, "{expected:?}");
+        assert_eq!(journal.ids().is_empty(), !repeats);
+    }
+}
+
 #[test]
 fn an_assertion_kill_under_load_pays_no_extra_cost() {
     let spawner = FakeSpawner::new(script(

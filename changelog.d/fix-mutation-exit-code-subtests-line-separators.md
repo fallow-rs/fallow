@@ -15,6 +15,10 @@
   run now selects the parent tests too, and a failure of a test that it did
   not request no longer stops it.
   (Closes [#7221](https://github.com/fallow-rs/fallow/issues/7221))
+- **One transient error no longer turns a survivor into a killed mutant.** On a
+  host under load, an error such as a port that is not free could fail one test
+  in the retry of a survivor. The mutant then became `killed`. The kill must now
+  repeat in one more run with the mutant. Otherwise the mutant is `flaky`.
 - **A Unicode line separator in a test name or a file path no longer stops a
   run.** U+2028 and U+2029 are legal in JSON strings, but the mutation companion
   read them as line breaks. The run then stopped with `the request line is not
