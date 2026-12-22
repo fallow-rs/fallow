@@ -126,8 +126,8 @@ const eventData = ({ name, nesting, file, line, column, skip, todo, message, det
 const isFailure = () => process.exitCode !== undefined && process.exitCode !== 0;
 
 /**
- * Runs one test file in this process and sends its events. True when a test
- * or the file failed.
+ * Runs one test file in this process and sends its events. The companion knows
+ * the requested tests, so it alone decides that a failure ends the unit.
  *
  * Each file gets its own `run()`. One `run()` with more files loads all of
  * them before the first test, so a later file could make a test of the first
@@ -137,7 +137,6 @@ const runFile = async (unit, file, index, child) => {
   send({ type: "unit:file", index });
   // A test file process has the test file as its entry.
   process.argv.splice(1, process.argv.length, file.path);
-  let failed = false;
   const events = run({
     files: [file.path],
     isolation: "none",
@@ -149,13 +148,11 @@ const runFile = async (unit, file, index, child) => {
   for await (const { type, data } of events) {
     if (!FORWARDED_EVENTS.has(type)) continue;
     if (type === "test:diagnostic" && !unit.collectHits) continue;
-    failed ||= type === "test:fail";
     send({ type, data: eventData(data) });
   }
   // `node:test` sets the exit code for an error after the end of a test. In
   // a process of its own, the file then fails.
   if (isFailure()) send({ type: "unit:fault", message: `exit code ${process.exitCode}` });
-  return failed || isFailure();
 };
 
 const main = async () => {
@@ -173,13 +170,12 @@ const main = async () => {
   });
   for (const [index, file] of unit.files.entries()) {
     // oxlint-disable-next-line no-await-in-loop -- the files of a unit run in order
-    const failed = await runFile(unit, file, index, child);
+    await runFile(unit, file, index, child);
     clearTimeout(idle);
     idle = null;
     // Node emits `beforeExit` again only after another turn of the event
     // loop. Without that turn, the process can exit before the next file ends.
     setImmediate(() => {});
-    if (failed && unit.bail) break;
   }
   done = true;
   send({ type: "unit:done" });
