@@ -1758,43 +1758,43 @@ receiver_allowlist = ["req", "request"]
 id = "framework-handler-input"
 title = "Framework handler input"
 enabler = "express"
-path_patterns = ["framework.request"]
+path_patterns = ["framework.request-input"]
 
 [[source]]
 id = "framework-handler-input"
 title = "Framework handler input"
 enabler = "fastify"
-path_patterns = ["framework.request"]
+path_patterns = ["framework.request-input"]
 
 [[source]]
 id = "framework-handler-input"
 title = "Framework handler input"
 enabler = "koa"
-path_patterns = ["framework.request"]
+path_patterns = ["framework.request-input"]
 
 [[source]]
 id = "framework-handler-input"
 title = "Framework handler input"
 enabler = "hono"
-path_patterns = ["framework.request"]
+path_patterns = ["framework.request-input"]
 
 [[source]]
 id = "next-handler-input"
 title = "Next.js handler input"
 enabler = "next"
-path_patterns = ["next.request", "next.form-data"]
+path_patterns = ["next.request-input", "next.form-data"]
 
 [[source]]
 id = "queue-job-input"
 title = "Queue job input"
 enabler = "bullmq"
-path_patterns = ["queue.job"]
+path_patterns = ["queue.job-input"]
 
 [[source]]
 id = "queue-job-input"
 title = "Queue job input"
 enabler = "bull"
-path_patterns = ["queue.job"]
+path_patterns = ["queue.job-input"]
 
 [[source]]
 id = "mcp-tool-input"
@@ -1806,43 +1806,49 @@ path_patterns = ["mcp.tool-input"]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "graphql"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "@apollo/server"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "apollo-server"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "apollo-server-express"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "graphql-yoga"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "graphql-resolver-args"
 title = "GraphQL resolver args"
 enabler = "@graphql-yoga/node"
-path_patterns = ["graphql.args"]
+path_patterns = ["graphql.resolver-args"]
 
 [[source]]
 id = "trpc-procedure-input"
 title = "tRPC procedure input"
 enabler = "@trpc/server"
-path_patterns = ["trpc.input"]
+path_patterns = ["trpc.procedure-input"]
+
+[[source]]
+id = "orpc-procedure-input"
+title = "oRPC procedure input"
+enabler = "@orpc/server"
+path_patterns = ["orpc.procedure-input"]
 
 [[source]]
 id = "webhook-raw-body"

@@ -1,0 +1,7 @@
+{
+  "name": "security-orpc-procedures",
+  "main": "src/router.ts",
+  "dependencies": {
+    "@orpc/server": "latest"
+  }
+}

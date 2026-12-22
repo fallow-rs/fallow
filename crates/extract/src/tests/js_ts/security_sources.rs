@@ -296,7 +296,7 @@ fn route_callback_param_records_framework_source() {
         .iter()
         .find(|b| b.local == "req")
         .expect("route callback request param source");
-    assert_eq!(binding.source_path, "framework.request");
+    assert_eq!(binding.source_path, "framework.request-input");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn route_callback_destructured_param_records_framework_source() {
         .iter()
         .find(|b| b.local == "body")
         .expect("route callback destructured request param source");
-    assert_eq!(binding.source_path, "framework.request");
+    assert_eq!(binding.source_path, "framework.request-input");
 }
 
 #[test]
@@ -318,7 +318,7 @@ fn next_route_handler_param_records_next_request_source() {
         .iter()
         .find(|b| b.local == "request")
         .expect("Next route request param source");
-    assert_eq!(binding.source_path, "next.request");
+    assert_eq!(binding.source_path, "next.request-input");
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn queue_process_callback_param_records_job_source() {
         .iter()
         .find(|b| b.local == "job")
         .expect("queue process job param source");
-    assert_eq!(binding.source_path, "queue.job");
+    assert_eq!(binding.source_path, "queue.job-input");
 }
 
 #[test]
@@ -352,7 +352,7 @@ fn queue_worker_constructor_param_records_job_source() {
         .iter()
         .find(|b| b.local == "data")
         .expect("BullMQ worker destructured job param source");
-    assert_eq!(binding.source_path, "queue.job");
+    assert_eq!(binding.source_path, "queue.job-input");
 }
 
 #[test]
@@ -384,7 +384,7 @@ fn graphql_resolver_second_args_param_records_source() {
         .iter()
         .find(|b| b.local == "args")
         .expect("GraphQL resolver args param source");
-    assert_eq!(binding.source_path, "graphql.args");
+    assert_eq!(binding.source_path, "graphql.resolver-args");
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn graphql_resolver_destructured_args_param_records_source() {
         .iter()
         .find(|b| b.local == "id")
         .expect("GraphQL resolver destructured args source");
-    assert_eq!(binding.source_path, "graphql.args");
+    assert_eq!(binding.source_path, "graphql.resolver-args");
 }
 
 #[test]
@@ -431,14 +431,14 @@ fn graphql_type_resolver_args_param_records_source() {
         .iter()
         .find(|b| b.local == "filter")
         .expect("GraphQL type resolver args source");
-    assert_eq!(binding.source_path, "graphql.args");
+    assert_eq!(binding.source_path, "graphql.resolver-args");
 }
 
 fn graphql_args_locals(source: &str) -> Vec<String> {
     parse_ts(source)
         .tainted_bindings()
         .iter()
-        .filter(|b| b.source_path == "graphql.args")
+        .filter(|b| b.source_path == "graphql.resolver-args")
         .map(|b| b.local.clone())
         .collect()
 }
@@ -541,7 +541,7 @@ fn plain_object_method_with_destructured_second_param_is_not_a_resolver() {
     assert!(
         info.tainted_bindings()
             .iter()
-            .all(|b| b.source_path != "graphql.args"),
+            .all(|b| b.source_path != "graphql.resolver-args"),
         "{:?}",
         info.tainted_bindings()
     );
@@ -565,7 +565,29 @@ fn trpc_procedure_destructured_input_records_source() {
         .iter()
         .find(|b| b.local == "input")
         .expect("tRPC input source");
-    assert_eq!(binding.source_path, "trpc.input");
+    assert_eq!(binding.source_path, "trpc.procedure-input");
+}
+
+#[test]
+fn orpc_handler_records_only_the_input_of_its_options() {
+    let info = parse_ts(
+        r"
+        export const save = implement(contract)
+            .links.save.handler(async ({ input: { url }, context }) => {
+                eval(url);
+                eval(context.user);
+            });
+        base.handler(({ input: { a: { b }, list: [first], ...rest } = {} }) => eval(b));
+        export const load = createServerFn().handler(({ data }) => eval(data));
+        ",
+    );
+    let locals: Vec<_> = info
+        .tainted_bindings()
+        .iter()
+        .filter(|binding| binding.source_path == "orpc.procedure-input")
+        .map(|binding| binding.local.as_str())
+        .collect();
+    assert_eq!(locals, ["url", "b", "first", "rest"]);
 }
 
 #[test]
@@ -574,7 +596,7 @@ fn non_trpc_query_callback_does_not_record_input_source() {
     assert!(
         info.tainted_bindings()
             .iter()
-            .all(|b| b.source_path != "trpc.input")
+            .all(|b| b.source_path != "trpc.procedure-input")
     );
 }
 

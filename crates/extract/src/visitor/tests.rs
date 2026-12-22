@@ -1928,6 +1928,57 @@ fn security_control_capture_records_trpc_input_validation() {
 }
 
 #[test]
+fn security_control_capture_records_orpc_input_validation_once() {
+    let orpc_sites = |source: &str| {
+        parse(source)
+            .security_control_sites()
+            .iter()
+            .filter(|control| control.callee_path == "orpc.procedure.input")
+            .count()
+    };
+    assert_eq!(
+        orpc_sites(
+            r#"
+            import { os } from "@orpc/server";
+            export const save = os.input(schema).output(result).handler(({ input }) => input);
+            "#
+        ),
+        1
+    );
+    assert_eq!(
+        orpc_sites(
+            r#"
+            import { oc } from "@orpc/contract";
+            export const contract = oc.route({ method: "GET" }).input(schema);
+            "#
+        ),
+        1
+    );
+    assert_eq!(
+        orpc_sites(
+            r#"
+            import { base } from "./base";
+            const procedure = base.input(schema);
+            export const save = base.$input(schema).handler(one).handler(two);
+            "#
+        ),
+        1
+    );
+    assert_eq!(
+        orpc_sites(
+            r#"
+            import { ORPCError } from "@orpc/server";
+            const rows = new sql.Request().input("id", sql.Int, id).query(text);
+            const load = base.handler(({ input }) => input);
+            const work = queue.input("name", value).handler(({ input }) => input);
+            const named = queue.input("name").handler(({ input }) => input);
+            "#
+        ),
+        0
+    );
+}
+
+#[test]
 fn security_control_capture_records_hono_validator_middleware() {
     assert!(has_validation_control(
         r#"

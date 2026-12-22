@@ -4,7 +4,10 @@ use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_span::Span;
 
-use fallow_types::extract::{SecurityControlKind, SecurityControlSite, SinkLiteralValue};
+use fallow_types::extract::{
+    ORPC_INPUT_CONTROL, SecurityControlKind, SecurityControlSite, SinkLiteralValue,
+    TRPC_INPUT_CONTROL,
+};
 
 use crate::template_usage::StaticSinkValue;
 
@@ -13,6 +16,10 @@ use super::{
     ModuleInfoExtractor, callee_leaf_name, expression_has_boundary_validation_keys,
     expression_has_fastify_schema, unwrap_static_expr,
 };
+
+/// The most member and call steps that the oRPC chain walk reads. The visitor
+/// reads each `.handler(...)` call, so a bound keeps nested chains linear.
+const MAX_PROCEDURE_CHAIN_STEPS: usize = 64;
 
 pub(super) fn security_control_kind_for_callee(callee_path: &str) -> Option<SecurityControlKind> {
     let lower = callee_path.to_ascii_lowercase();
@@ -80,6 +87,17 @@ fn import_source_matches_package(source: &str, package: &str) -> bool {
         || source
             .strip_prefix(package)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether a procedure `.input(...)` call takes one schema. The builders of
+/// SQL drivers take a parameter name and a value: `request.input("id", id)`.
+fn has_schema_argument(call: &CallExpression<'_>) -> bool {
+    matches!(
+        call.arguments.as_slice(),
+        [argument] if argument
+            .as_expression()
+            .is_some_and(|expr| !unwrap_static_expr(expr).is_literal())
+    )
 }
 
 fn route_method_leaf(callee_path: &str) -> Option<&str> {
@@ -185,8 +203,7 @@ impl ModuleInfoExtractor {
             return;
         }
 
-        if self.is_trpc_input_control(&callee_path, expr) {
-            self.record_validation_control_site("trpc.procedure.input", expr.span);
+        if self.capture_procedure_input_control(&callee_path, expr) {
             return;
         }
 
@@ -245,18 +262,78 @@ impl ModuleInfoExtractor {
                 .any(expression_has_fastify_schema)
     }
 
-    fn is_trpc_input_control(&self, callee_path: &str, expr: &CallExpression<'_>) -> bool {
-        if expr.arguments.is_empty()
-            || !callee_path
-                .rsplit('.')
-                .next()
-                .is_some_and(|leaf| leaf.eq_ignore_ascii_case("input"))
-        {
-            return false;
+    /// Record the `.input(schema)` validation of an oRPC or tRPC procedure.
+    ///
+    /// Real projects import the procedure builder from a shared module, so
+    /// this file often has no import of the framework. The site is recorded on
+    /// the shape of the chain, and the security analysis drops it when the
+    /// project does not use the framework
+    /// ([`fallow_types::extract::SecurityControlSite::framework_packages`]).
+    fn capture_procedure_input_control(
+        &mut self,
+        callee_path: &str,
+        expr: &CallExpression<'_>,
+    ) -> bool {
+        match callee_path.rsplit('.').next() {
+            Some("handler") if !expr.arguments.is_empty() => {
+                self.capture_orpc_handler_inputs(&expr.callee);
+                false
+            }
+            Some("input" | "$input") if has_schema_argument(expr) => {
+                // The visitor reads `.handler(...)` before the calls of its
+                // chain, so the oRPC site of this call is already there.
+                if self.orpc_input_call_ends.contains(&expr.span.end) {
+                    return true;
+                }
+                let control = if self.chain_root_is_orpc_import(callee_path) {
+                    ORPC_INPUT_CONTROL
+                } else if callee_path.to_ascii_lowercase().contains("procedure") {
+                    TRPC_INPUT_CONTROL
+                } else {
+                    return false;
+                };
+                self.record_validation_control_site(control, expr.span);
+                true
+            }
+            _ => false,
         }
+    }
 
-        callee_path.to_ascii_lowercase().contains("procedure")
-            && self.has_package_evidence("@trpc/server")
+    /// Record each `.input(schema)` and `.$input(schema)` call in the chain
+    /// before `.handler(...)`.
+    fn capture_orpc_handler_inputs(&mut self, handler_callee: &Expression<'_>) {
+        let mut expr = handler_callee;
+        for _ in 0..MAX_PROCEDURE_CHAIN_STEPS {
+            expr = match unwrap_static_expr(expr) {
+                Expression::StaticMemberExpression(member) => &member.object,
+                Expression::CallExpression(call) => {
+                    if has_schema_argument(call)
+                        && matches!(
+                            callee_leaf_name(&call.callee).as_deref(),
+                            Some("input" | "$input")
+                        )
+                        && self.orpc_input_call_ends.insert(call.span.end)
+                    {
+                        self.record_validation_control_site(ORPC_INPUT_CONTROL, call.span);
+                    }
+                    &call.callee
+                }
+                _ => return,
+            };
+        }
+    }
+
+    /// Whether the first segment of the chain is a value import from an oRPC
+    /// package, such as `os` in `os.route({}).input`.
+    fn chain_root_is_orpc_import(&self, callee_path: &str) -> bool {
+        let root = callee_path.split('.').next().unwrap_or(callee_path);
+        self.imports_for_local(root.trim_end_matches("()"))
+            .any(|import| {
+                !import.is_type_only
+                    && ["@orpc/server", "@orpc/contract"]
+                        .iter()
+                        .any(|package| import_source_matches_package(&import.source, package))
+            })
     }
 
     fn is_hono_validation_middleware(&self, callee_path: &str, expr: &CallExpression<'_>) -> bool {
