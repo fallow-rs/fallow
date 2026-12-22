@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
 
 import { SESSION_TOKEN_ENV, WIRE_PROTOCOL_VERSION } from "../../src/generated-protocol.mjs";
+import { readLines } from "../../src/protocol.mjs";
 
 const COMPANION = fileURLToPath(new URL("../../src/companion.mjs", import.meta.url));
 
@@ -72,7 +72,7 @@ export const startCompanion = ({
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  createInterface({ input: child.stdout }).on("line", (rawLine) => {
+  readLines(child.stdout, (rawLine) => {
     if (!rawLine.startsWith(prefix)) {
       strayLines.push(rawLine);
       return;

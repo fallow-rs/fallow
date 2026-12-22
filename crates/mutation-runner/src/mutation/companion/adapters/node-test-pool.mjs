@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { readLines } from "../protocol.mjs";
 import { parseVersion } from "./common.mjs";
 
 const UNIT_ENTRY = fileURLToPath(new URL("./node-test-unit.mjs", import.meta.url));
@@ -197,17 +198,6 @@ export const createUnitFiles = ({ refusal, runCheck }) => {
       files.get(file).coldRuns += 1;
     },
   };
-};
-
-/** Calls `onLine` for each complete line of `stream`. */
-const readLines = (stream, onLine) => {
-  let rest = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk) => {
-    const lines = (rest + chunk).split("\n");
-    rest = lines.pop();
-    for (const line of lines) onLine(line);
-  });
 };
 
 const parseEvent = (line) => {
