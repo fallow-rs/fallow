@@ -526,8 +526,10 @@ fn resolve_css_in_js_import_targets(
         record_cache_probes: false,
     };
 
+    let project = fallow_graph::resolve::resolve_all_imports(&input);
+    project.log_tsconfig_errors();
     let mut targets = ResolvedCssInJsImportTargets::default();
-    for resolved in fallow_graph::resolve::resolve_all_imports(&input).modules {
+    for resolved in project.modules {
         for import in resolved.resolved_imports {
             let Some(file_id) = import.target.internal_file_id() else {
                 continue;

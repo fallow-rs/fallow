@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use fallow_io::installed_reads::PoolId;
+
 /// Worker stack size for analysis thread pools.
 ///
 /// Recursive AST extraction and analysis overflow the default Rayon worker
@@ -82,13 +84,22 @@ pub fn resolve_worker_threads(requested: Option<usize>) -> usize {
 ///
 /// Each worker registers its stack size, so a bounded parse of an ordinary
 /// file runs on the worker and only a file that needs more stack gets its own
-/// thread (`fallow_extract::parse_bounded`).
+/// thread (`fallow_extract::parse_bounded`). Each worker also knows its pool, so
+/// overlapping runs keep separate records of the installed files that they read.
+/// Use [`try_init_rayon_pool`] for the global pool, which all runs share.
 #[must_use]
 pub fn worker_pool_builder(threads: usize) -> rayon::ThreadPoolBuilder {
+    pool_builder(threads, Some(PoolId::for_new_pool()))
+}
+
+fn pool_builder(threads: usize, pool: Option<PoolId>) -> rayon::ThreadPoolBuilder {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .stack_size(WORKER_STACK_SIZE)
-        .start_handler(|_| fallow_extract::register_thread_stack(WORKER_STACK_SIZE))
+        .start_handler(move |_| {
+            fallow_extract::register_thread_stack(WORKER_STACK_SIZE);
+            PoolId::enter(pool.clone());
+        })
 }
 
 /// Build and install the process-global Rayon analysis pool.
@@ -109,7 +120,8 @@ pub fn try_init_rayon_pool(threads: usize) -> Result<(), ThreadPoolInitError> {
         });
     }
     let resolved = resolve_worker_threads(Some(threads));
-    try_init_global_pool_with(|| worker_pool_builder(resolved).build_global())
+    // Work of any run can reach the global pool, so its workers name no run.
+    try_init_global_pool_with(|| pool_builder(resolved, None).build_global())
 }
 
 /// Run a Rayon global pool initializer and map any failure into

@@ -55,24 +55,8 @@ use super::workspace_alias::{
 };
 use crate::read_trace::{Resolver, TracedPath};
 
-/// Create an `oxc_resolver` instance with standard configuration.
-///
-/// When React Native or Expo plugins are active, platform-specific extensions
-/// (e.g., `.web.tsx`, `.ios.ts`) are prepended to the extension list so that
-/// Metro-style platform resolution works correctly. User-supplied
-/// `extra_conditions` are prepended to the resolver's `condition_names`
-/// list, giving them priority over baseline conditions during package.json
-/// `exports` / `imports` matching.
-pub(super) fn create_resolver(
-    root: &Path,
-    active_plugins: &[String],
-    extra_conditions: &[String],
-) -> Resolver {
-    crate::read_trace::resolver_for_root(
-        root,
-        build_resolve_options(root, active_plugins, extra_conditions),
-    )
-}
+#[cfg(test)]
+pub(super) use super::create_resolver;
 
 /// Derive script extension inference while sharing filesystem and PnP caches.
 ///
@@ -105,7 +89,12 @@ pub(super) fn resolve_with_extension_policy(
     ctx.resolver.resolve(directory, specifier)
 }
 
-/// Build the [`ResolveOptions`] behind [`create_resolver`].
+/// Build the [`ResolveOptions`] of the main resolver.
+///
+/// When React Native or Expo plugins are active, the platform extensions (for
+/// example `.web.tsx` and `.ios.ts`) come first in the extension list, as in
+/// Metro. The `extra_conditions` of the user come before the base conditions
+/// for the `exports` and `imports` of a package.
 ///
 /// Exposed so a second resolver with different conditions can be derived from
 /// an existing one through `Resolver::clone_with_options`, sharing its
@@ -1732,7 +1721,7 @@ mod tests {
         let raw_path_to_id = FxHashMap::default();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -1754,7 +1743,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root: &project_root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };
@@ -2219,7 +2208,7 @@ mod tests {
         let raw_path_to_id = path_to_id.clone();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -2241,7 +2230,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };

@@ -820,7 +820,7 @@ fn read_resolved_inner(
         return Err(too_large());
     }
     if let Some(started) = recorded {
-        crate::installed_reads::record(lookup, resolved, meta, started, &bytes);
+        crate::installed_reads::record(lookup, resolved, &meta, started, &bytes);
     }
     Ok(bytes)
 }

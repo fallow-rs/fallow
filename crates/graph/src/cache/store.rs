@@ -134,6 +134,23 @@ impl GraphCacheStore {
             tracing::debug!("Failed to write graph cache: {error}");
         }
     }
+
+    /// Remove the graph cache from the cache directory of `target`,
+    /// best-effort, for a run whose result must not be stored. Without this,
+    /// each later run reads and decodes an old file that it cannot use.
+    ///
+    /// A symlink that leaves the base of `target` skips the removal.
+    pub fn remove(target: CacheTarget<'_>) {
+        let path = target.dir().join(GRAPH_CACHE_FILE);
+        let result = target
+            .check(&path)
+            .and_then(|()| std::fs::remove_file(&path));
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!("Failed to remove graph cache: {error}");
+        }
+    }
 }
 
 /// Marker written ahead of new graph-cache payload so the format version can

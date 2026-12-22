@@ -27,6 +27,7 @@ mod inline_loaders;
 mod jsx_runtime;
 mod literal_question_mark;
 mod memo;
+mod missing_tsconfigs;
 mod output_entry;
 mod package_aliases;
 mod package_credit;
@@ -96,9 +97,9 @@ use re_exports::resolve_re_exports;
 pub(crate) use react_native::build_extensions;
 use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
-use specifier::{build_resolve_options, create_resolver};
+use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
-use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
+use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext, TsconfigError};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
 use wildcard_aliases::synthesize_wildcard_alias_edges;
 use worker_script_urls::synthesize_worker_script_url_edges;
@@ -157,6 +158,10 @@ pub struct ResolverSession {
     resolver: crate::read_trace::Resolver,
     script_resolver: crate::read_trace::Resolver,
     style_resolver: crate::read_trace::Resolver,
+    /// The tsconfig files that the three resolvers read, and the paths that
+    /// `missing_tsconfigs` adds. The resolvers share one cache, so each file
+    /// is read one time for the session.
+    tsconfig_reads: crate::read_trace::TsconfigReadLog,
     extensions: Vec<String>,
     condition_names: Vec<String>,
     package_manifests: PackageManifests,
@@ -190,7 +195,12 @@ impl ResolverSession {
 
         let extensions = build_extensions(input.active_plugins);
         let condition_names = build_condition_names(input.active_plugins, input.extra_conditions);
-        let resolver = create_resolver(input.root, input.active_plugins, input.extra_conditions);
+        let tsconfig_reads = crate::read_trace::TsconfigReadLog::default();
+        let resolver = crate::read_trace::resolver_for_root(
+            input.root,
+            build_resolve_options(input.root, input.active_plugins, input.extra_conditions),
+            tsconfig_reads.clone(),
+        );
         let script_resolver = specifier::create_script_resolver(&resolver);
         let mut style_conditions = input.extra_conditions.to_vec();
         style_conditions.push("sass".to_string());
@@ -207,6 +217,7 @@ impl ResolverSession {
             resolver,
             script_resolver,
             style_resolver,
+            tsconfig_reads,
             extensions,
             condition_names,
             package_manifests,
@@ -215,6 +226,28 @@ impl ResolverSession {
             root_is_canonical,
         }
     }
+
+    /// Each tsconfig file that this session read, sorted. The list also has
+    /// the directory of each installed package whose config file is missing.
+    #[must_use]
+    pub fn tsconfig_reads(&self) -> Vec<PathBuf> {
+        self.tsconfig_reads.paths()
+    }
+}
+
+/// The main resolver of a [`ResolverSession`], for a test that needs no
+/// session.
+#[cfg(test)]
+fn create_resolver(
+    root: &Path,
+    active_plugins: &[String],
+    extra_conditions: &[String],
+) -> crate::read_trace::Resolver {
+    crate::read_trace::resolver_for_root(
+        root,
+        build_resolve_options(root, active_plugins, extra_conditions),
+        crate::read_trace::TsconfigReadLog::default(),
+    )
 }
 
 /// Reusable resolution state for computing a delta project where only a small
@@ -331,20 +364,11 @@ fn resolve_all_imports_inner(
     });
 
     let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
-    let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
+    let tsconfig_errors: Mutex<FxHashSet<TsconfigError>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
-    // Dynamic import patterns match against canonical file paths when the
-    // root is not canonical, so their root containment check needs the
-    // canonical root too.
-    let pattern_root = if canonical_paths.is_empty() {
-        input.root.to_path_buf()
-    } else {
-        missed_probes.in_scope(|| {
-            crate::read_trace::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf())
-        })
-    };
+    let pattern_root = root_for_patterns(input.root, &canonical_paths, &missed_probes);
     let jsx_rules = compile_jsx_rules(input.jsx_import_sources);
 
     let ctx = ResolveContext {
@@ -365,7 +389,7 @@ fn resolve_all_imports_inner(
         framework_static_dir_mappings: input.framework_static_dir_mappings,
         root: input.root,
         canonical_fallback: canonical_fallback.as_ref(),
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -400,6 +424,10 @@ fn resolve_all_imports_inner(
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
     let probes = missed_probes.finish(input.files);
+    let tsconfig_errors = tsconfig_errors
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    missing_tsconfigs::note(&tsconfig_errors, &session.tsconfig_reads);
 
     (
         ResolvedProject {
@@ -408,9 +436,42 @@ fn resolve_all_imports_inner(
             work,
             missed_probes: probes.missed,
             package_manifests: probes.package_manifests,
+            tsconfig_errors: sorted_messages(tsconfig_errors),
+            tsconfig_reads: reads_for_cache_key(input, session),
         },
         captured,
     )
+}
+
+/// Dynamic import patterns match against canonical file paths when the root is
+/// not canonical, so their root containment check needs the canonical root too.
+fn root_for_patterns(
+    root: &Path,
+    canonical_paths: &[PathBuf],
+    missed_probes: &MissRecorder,
+) -> PathBuf {
+    if canonical_paths.is_empty() {
+        return root.to_path_buf();
+    }
+    missed_probes
+        .in_scope(|| crate::read_trace::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+}
+
+fn reads_for_cache_key(
+    input: &ResolveAllImportsInput<'_>,
+    session: &ResolverSession,
+) -> Vec<PathBuf> {
+    if input.record_cache_probes {
+        session.tsconfig_reads()
+    } else {
+        Vec::new()
+    }
+}
+
+fn sorted_messages(errors: FxHashSet<TsconfigError>) -> Vec<String> {
+    let mut messages: Vec<String> = errors.into_iter().map(|error| error.message).collect();
+    messages.sort_unstable();
+    messages
 }
 
 fn synthesize_project_edges(

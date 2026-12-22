@@ -99,9 +99,7 @@ impl BaselineCommand<'_> {
         // The loader resolves paths from the working directory. Migration uses the project root.
         let absolute = self
             .root_flag()
-            .filter(|root| {
-                path.is_relative() && std::env::current_dir().is_ok_and(|cwd| cwd != *root)
-            })
+            .filter(|root| path.is_relative() && !is_current_dir(root))
             .and_then(|_| std::path::absolute(path).ok());
         append_path(
             &mut command,
@@ -123,6 +121,15 @@ impl BaselineCommand<'_> {
         };
         self.save_hint(instruction, Some(path))
     }
+}
+
+/// True when `root` is the working directory, also through a directory link.
+fn is_current_dir(root: &Path) -> bool {
+    std::env::current_dir().is_ok_and(|cwd| {
+        cwd == root
+            || dunce::canonicalize(root)
+                .is_ok_and(|root| dunce::canonicalize(cwd).is_ok_and(|cwd| cwd == root))
+    })
 }
 
 fn flags_command(retirement: Option<&RetirementArgs>) -> String {

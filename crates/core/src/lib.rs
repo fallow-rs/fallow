@@ -657,8 +657,8 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             declaration_seeding: input.declaration_seeding,
         })
     });
-    let resolved_payload = current_manifest.as_ref().and_then(|_| {
-        graph_cache::cache_resolved_project(&input.config.root, input.files, input.project)
+    let resolved_payload = current_manifest.as_ref().and_then(|(_, input_files)| {
+        graph_cache_manifest::payload(input.config, input.files, input_files, input.project)
     });
     production_scope::neutralize(&mut input.project.modules, input.excluded);
     command_credits::synthesize_command_script_edges(
@@ -682,7 +682,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
     credit_package_path_references(&mut graph, input.modules, input.excluded);
     credit_workspace_package_usage(&mut graph, &input.project.modules, input.workspaces);
 
-    if let Some(manifest) = current_manifest {
+    if let Some((manifest, _)) = current_manifest {
         let Some(resolved_project) = resolved_payload else {
             return graph;
         };
@@ -1713,8 +1713,8 @@ mod tests {
         let symlinks = fallow_types::discover::DiscoveredSymlinks::empty_known();
 
         assert_eq!(
-            resolver_options_hash(&config_a, &[], &[], &symlinks),
-            resolver_options_hash(&config_b, &[], &[], &symlinks),
+            resolver_options_hash(&config_a, &[], &[], &symlinks).0,
+            resolver_options_hash(&config_b, &[], &[], &symlinks).0,
             "root identity is handled separately from resolver options"
         );
     }
