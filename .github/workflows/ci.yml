@@ -162,6 +162,7 @@ jobs:
               - 'crates/extract/src/cache/store.rs'
               - 'crates/extract/src/cache/model.rs'
               - 'crates/graph/src/graph/types.rs'
+              - 'crates/types/src/path_cmp.rs'
               - 'crates/core/src/discover/walk.rs'
               - 'crates/engine/src/type_aware_setup.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'

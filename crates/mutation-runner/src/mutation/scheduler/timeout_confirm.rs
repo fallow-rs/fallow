@@ -96,7 +96,8 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FxHashMap<Strin
 /// unconfirmed `error` kill run a follow-up confirmation pass instead of
 /// finalizing immediately. The retry stays inside the time budget: a mutant
 /// that gets no retry before the deadline keeps its first status and is listed
-/// in [`ScheduleOutcome::unretried`].
+/// in [`ScheduleOutcome::unretried`]. A survivor of a shared process has no
+/// first status to keep, so it stays `pending`.
 pub(super) fn retry_suspects(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
@@ -134,7 +135,9 @@ pub(super) fn retry_suspects(
     let mut confirm = TimeoutConfirmQueue::default();
     for (job, attempt) in retries {
         if attempt.status == MutantStatus::Pending {
-            outcome.unretried.push(job.id);
+            if !job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS) {
+                outcome.unretried.push(job.id);
+            }
             continue;
         }
         let Some(first) = firsts.get(&job.id) else {

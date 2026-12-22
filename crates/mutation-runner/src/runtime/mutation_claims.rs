@@ -19,13 +19,12 @@ use fallow_output::{
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashMap;
 
-use super::mutation::{
-    Planned, ProgrammaticResult, guard_cache_dir, plan_for, take_worktree_snapshot,
-};
+use super::mutation::{Planned, ProgrammaticResult, plan_for};
 use super::mutation_test_sides::{
     DryRun, RunContext, Side, copy_into, create_snapshot, current_snapshot, git_output,
     run_context, stderr_line, worktree_changed_paths,
 };
+use super::mutation_worktree::{guard_cache_dir, take_worktree_snapshot};
 use crate::mutation::claims::{
     Claim, ClaimControl, RUNS_PER_SIDE, authority_matches, claims_error, control_verdict,
     current_verdict, final_verdict, parse_claims, run_outcome, side,

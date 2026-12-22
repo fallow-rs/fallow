@@ -1327,7 +1327,13 @@ fn process_workspace_active_plugins(
     for plugin in active {
         process_static_patterns(*plugin, input.root, result);
     }
-    process_package_json_metadata(active, input.pkg, input.root, result, regex_errors);
+    process_package_json_metadata(
+        active,
+        input.pkg,
+        (input.root, input.project_root),
+        result,
+        regex_errors,
+    );
 }
 
 fn resolve_workspace_plugin_configs(
@@ -1409,7 +1415,7 @@ impl PluginRegistry {
         for plugin in active {
             process_static_patterns(*plugin, root, &mut res);
         }
-        process_package_json_metadata(active, pkg, root, &mut res, &mut errs);
+        process_package_json_metadata(active, pkg, (root, root), &mut res, &mut errs);
         process_external_plugins(
             &self.external_plugins,
             all_deps,

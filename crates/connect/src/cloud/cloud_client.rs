@@ -229,7 +229,7 @@ impl CloudRuntimeContext {
         let value = self.raw_confidence_cap()?;
         let has_cap_shape =
             value.is_object() && value.get("max").is_some_and(serde_json::Value::is_string);
-        let cap = has_cap_shape.then(|| serde_json::from_value(value.clone()).ok());
+        let cap = has_cap_shape.then(|| Deserialize::deserialize(value).ok());
         Some(cap.flatten().unwrap_or_default())
     }
 

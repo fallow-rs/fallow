@@ -218,7 +218,7 @@ With `--format json`, Fallow writes errors to stdout with fields such as `{"erro
 ## Editors and integrations
 
 - The [VS Code extension](https://fallow.tools/docs/integrations/vscode/) shows findings in the editor.
-- `fallow-lsp` gives diagnostics, hover, code actions, and code lenses in any LSP editor. [`editors/`](editors/) has setups for Zed and [Neovim](https://fallow.tools/docs/integrations/neovim/).
+- `fallow-lsp` gives diagnostics, hover, code actions, and code lenses in any LSP editor. [`editors/`](editors/) has setups for [JetBrains IDEs](editors/jetbrains/README.md), Zed, and [Neovim](https://fallow.tools/docs/integrations/neovim/).
 - The Node API [`@fallow-cli/fallow-node`](https://fallow.tools/docs/integrations/node-bindings/) exports `analyze`, `audit`, `guard`, `impactClosure`, `inspect`, `project`, `security`, and `similarCode`. The [package API reference](crates/napi/README.md) has the options and return types.
 - `fallow health --format badge > badge.svg` writes a [health badge](https://fallow.tools/docs/integrations/badges/) for your README.
 

@@ -1328,3 +1328,99 @@ fn a_call_facts_request_does_not_turn_the_constant_parameter_rule_on() {
     assert!(resolved.reads_call_facts());
     assert!(!resolved.constant_parameters_enabled());
 }
+
+/// The reference for [`canonical_json`]: rebuild each object from its sorted
+/// entries. The digest is a cache identity, so both must give equal bytes.
+fn rebuilt_canonical_json(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            entries
+                .into_iter()
+                .map(|(key, value)| (key, rebuilt_canonical_json(value)))
+                .collect()
+        }
+        serde_json::Value::Array(items) => items.into_iter().map(rebuilt_canonical_json).collect(),
+        other => other,
+    }
+}
+
+/// A JSON value from a fixed random sequence: nested objects and arrays, keys
+/// with escapes, non-ASCII letters and shared prefixes, and each scalar kind.
+fn generated_json(next: &mut impl FnMut(usize) -> usize, depth: usize) -> serde_json::Value {
+    const TEXT: &[&str] = &[
+        "",
+        "a",
+        "ab",
+        "a/b",
+        "a-b",
+        "A",
+        "z",
+        "é",
+        "e\u{301}",
+        "日本",
+        "😀",
+        "\"",
+        "\\",
+        "\n",
+        "\t",
+        "\u{0}",
+        "\u{1f}",
+        "\u{7f}",
+        "\u{2028}",
+        "10",
+        "9",
+        "src/**",
+        "ignorePatterns",
+    ];
+    match next(if depth == 0 { 6 } else { 10 }) {
+        0 => serde_json::Value::Null,
+        1 => serde_json::json!(next(2) == 0),
+        2 => serde_json::json!(next(1_000_000)),
+        3 => serde_json::json!(-i64::try_from(next(1_000)).unwrap()),
+        4 => serde_json::json!(next(1_000_000) as f64 / 7.0),
+        5 => serde_json::json!(TEXT[next(TEXT.len())]),
+        6 | 7 => {
+            let len = next(6);
+            std::iter::repeat_with(|| generated_json(next, depth - 1))
+                .take(len)
+                .collect()
+        }
+        _ => {
+            let len = next(24);
+            std::iter::repeat_with(|| {
+                let key = format!("{}{}", TEXT[next(TEXT.len())], TEXT[next(TEXT.len())]);
+                (key, generated_json(next, depth - 1))
+            })
+            .take(len)
+            .collect()
+        }
+    }
+}
+
+#[test]
+fn canonical_json_gives_the_bytes_of_a_rebuilt_sorted_value() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % bound as u64).unwrap()
+    };
+    let mut reordered = 0;
+    for _ in 0..2_000 {
+        let value = generated_json(&mut next, 4);
+        let expected = rebuilt_canonical_json(value.clone()).to_string();
+        let unsorted = value.to_string();
+        reordered += usize::from(unsorted != expected);
+        assert_eq!(canonical_json(value), expected);
+    }
+    assert!(reordered > 100, "only {reordered} values needed a sort");
+
+    let config = serde_json::to_value(make_config(true)).unwrap();
+    assert_eq!(
+        canonical_json(config.clone()),
+        rebuilt_canonical_json(config).to_string()
+    );
+}
