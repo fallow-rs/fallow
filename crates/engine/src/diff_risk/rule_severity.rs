@@ -152,15 +152,24 @@ pub(super) fn is_v3(chain: &ConfigChain) -> bool {
         .any(|(_, map)| FallowConfig::value_needs_v4_upgrade(&Value::Object(map.clone())))
 }
 
-/// Whether a source of the chain names a boundary rule that v3 did not have,
-/// at the top level or in an override. Such a config is not a v3 config.
+/// Whether a source of the chain sets a boundary rule that v3 did not have, by
+/// its name or by a group, at the top level or in an override. Such a config
+/// does not have one severity for all boundary rules.
 fn names_boundary_part(chain: &ConfigChain) -> bool {
-    let names = |rules: Option<&Value>| {
-        rules.and_then(Value::as_object).is_some_and(|rules| {
-            V3_BOUNDARY_PARTS
-                .iter()
-                .any(|part| rules.contains_key(*part))
+    let sets_part = |name: &str| {
+        V3_BOUNDARY_PARTS.iter().any(|part| {
+            name == *part
+                || Rule::from_code(part).is_some_and(|rule| {
+                    RULE_GROUPS
+                        .iter()
+                        .any(|(group, members)| name == *group && members.contains(rule))
+                })
         })
+    };
+    let names = |rules: Option<&Value>| {
+        rules
+            .and_then(Value::as_object)
+            .is_some_and(|rules| rules.keys().any(|name| sets_part(name)))
     };
     chain.local_sources().any(|(_, map)| {
         names(map.get("rules"))
@@ -696,6 +705,19 @@ mod tests {
             names(&config(part, "a/**", only), &config(part, "a/**", split)),
             [
                 "boundary-call-violation: warn -> off for a/**",
+                "boundary-coverage: error -> off for a/**"
+            ]
+        );
+        let group = r#"{"boundaries": "error"}"#;
+        let grouped = |entry: &str| {
+            format!(
+                r#"{{"rules": {group}, "overrides": [{{"files": ["a/**"], "rules": {entry}}}]}}"#
+            )
+        };
+        assert_eq!(
+            names(&grouped(only), &grouped(split)),
+            [
+                "boundary-call-violation: error -> off for a/**",
                 "boundary-coverage: error -> off for a/**"
             ]
         );
