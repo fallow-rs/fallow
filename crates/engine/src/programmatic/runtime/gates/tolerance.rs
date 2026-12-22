@@ -58,7 +58,7 @@ impl Tolerance {
     /// # Errors
     ///
     /// Returns an error if the string is not a valid number or percentage,
-    /// or if a percentage value is negative.
+    /// or if a percentage value is negative or not finite.
     pub fn parse(s: &str) -> Result<Self, String> {
         let s = s.trim();
         if s.is_empty() {
@@ -69,6 +69,9 @@ impl Tolerance {
                 .trim()
                 .parse()
                 .map_err(|_| format!("invalid tolerance percentage: {s}"))?;
+            if !pct.is_finite() {
+                return Err(format!("tolerance percentage must be a finite number: {s}"));
+            }
             if pct < 0.0 {
                 return Err(format!("tolerance percentage must be non-negative: {s}"));
             }
@@ -84,7 +87,7 @@ impl Tolerance {
     /// Check whether the delta exceeds this tolerance.
     #[expect(
         clippy::cast_sign_loss,
-        reason = "parse rejects negative percentages; a NaN percentage saturates to zero allowed findings"
+        reason = "parse rejects a percentage that is negative or not finite"
     )]
     #[expect(
         clippy::cast_possible_truncation,
@@ -178,6 +181,13 @@ mod tests {
     #[test]
     fn parse_negative_percentage() {
         assert!(Tolerance::parse("-1%").is_err());
+    }
+
+    #[test]
+    fn parse_non_finite_percentage() {
+        for text in ["NaN%", "inf%", "+infinity%", "-inf%", "1e999%"] {
+            assert!(Tolerance::parse(text).is_err(), "{text}");
+        }
     }
 
     #[test]

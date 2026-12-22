@@ -8045,6 +8045,31 @@ fn health_min_score_rejects_non_finite_and_out_of_range_values() {
 }
 
 #[test]
+fn max_crap_rejects_non_finite_and_negative_values() {
+    let dir = tempdir().unwrap();
+    write_file(
+        &dir.path().join("package.json"),
+        r#"{"name":"max-crap-validation","main":"src/index.ts"}"#,
+    );
+    for command in ["health", "audit"] {
+        for raw in ["nan", "inf", "-inf", "-1"] {
+            let arg = format!("--max-crap={raw}");
+            let output =
+                run_fallow_in_root(command, dir.path(), &[&arg, "--format", "json", "--quiet"]);
+            assert_eq!(output.code, 2, "{command} {arg}: {}", output.stdout);
+            let body = parse_json(&output);
+            assert_eq!(body["code"], "FALLOW_INVALID_CLI_ARGUMENTS", "{body}");
+            assert!(
+                body["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("--max-crap")),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
 fn health_css_full_scan_reports_near_duplicate_theme_and_css_in_js_tokens() {
     let tailwind_dir = tempdir().unwrap();
     write_file(

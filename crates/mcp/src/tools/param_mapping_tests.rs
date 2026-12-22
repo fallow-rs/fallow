@@ -926,3 +926,23 @@ fn validation_errors_use_the_structured_json_body() {
         }
     }
 }
+
+#[test]
+fn an_option_value_that_cannot_work_is_refused() {
+    for tolerance in ["zz-bogus", "-1", "NaN%"] {
+        let refusal = analyze(json!({ "tolerance": tolerance })).unwrap_err();
+        assert!(message(&refusal).contains("tolerance"), "{refusal}");
+    }
+    assert!(analyze(json!({ "tolerance": "2%" })).is_ok());
+    let env = EnvSnapshot::none;
+    for refusal in [
+        health::health_options_from_params(&parse(json!({ "max_crap": -1.0 })), None, env())
+            .map(|_| ())
+            .unwrap_err(),
+        audit::audit_options_from_params(&parse(json!({ "max_crap": -1.0 })), None, env())
+            .map(|_| ())
+            .unwrap_err(),
+    ] {
+        assert!(message(&refusal).contains("max_crap"), "{refusal}");
+    }
+}

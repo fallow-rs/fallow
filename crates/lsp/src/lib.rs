@@ -32,6 +32,7 @@ mod schedule;
 mod server_capabilities;
 mod session_store;
 mod stderr_log;
+mod stdio_exit;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
@@ -1854,14 +1855,11 @@ pub fn run_stdio_server() -> std::process::ExitCode {
         }
     };
 
-    runtime.block_on(serve_stdio());
-    std::process::ExitCode::SUCCESS
+    runtime.block_on(serve_stdio())
 }
 
-/// Serve the language server over stdin/stdout until the client closes the
-/// stream. Split out of [`run_stdio_server`] so runtime construction stays
-/// synchronous.
-async fn serve_stdio() {
+/// Serve the language server over stdin/stdout until the session ends.
+async fn serve_stdio() -> std::process::ExitCode {
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -1876,7 +1874,8 @@ async fn serve_stdio() {
         ))
         .init();
 
-    let stdin = tokio::io::stdin();
+    let session = stdio_exit::SessionRecord::default();
+    let stdin = session.input(tokio::io::stdin());
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::build(FallowLspServer::new)
@@ -1892,7 +1891,10 @@ async fn serve_stdio() {
         )
         .finish();
 
-    Server::new(stdin, stdout, socket).serve(service).await;
+    Server::new(stdin, stdout, socket)
+        .serve(session.service(service))
+        .await;
+    session.exit_code()
 }
 
 /// Whether `options` let the server analyze `root`. With

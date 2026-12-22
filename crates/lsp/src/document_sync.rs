@@ -308,6 +308,26 @@ impl FallowLspServer {
         // diagnostics of an open document, and a closed document gets only
         // pushes. The next run must push its diagnostics again.
         self.cached_diagnostics.write().await.forget_push(&key);
+        if self.has_diagnostics_of_a_deleted_file(&key).await {
+            // The editor closes the tab of a deleted file, and a client
+            // without watched files sends no other event for it. The run
+            // clears the diagnostics.
+            self.note_workspace_event();
+        }
+    }
+
+    /// Whether the server holds diagnostics for `key` and its file is gone.
+    async fn has_diagnostics_of_a_deleted_file(&self, key: &Uri) -> bool {
+        let is_listed = self.previous_diagnostic_uris.read().await.contains(key);
+        if !is_listed && !self.cached_diagnostics.read().await.contains(key) {
+            return false;
+        }
+        let Some(path) = document_state::file_path(key) else {
+            return false;
+        };
+        tokio::task::spawn_blocking(move || matches!(path.try_exists(), Ok(false)))
+            .await
+            .unwrap_or(false)
     }
 
     /// Read the open buffer for `uri`, preferring the exact client URI spelling
@@ -528,11 +548,15 @@ impl FallowLspServer {
 
     /// Drop the spelling of a closed document without diagnostics: the
     /// client holds nothing under it, so a later message can use the key.
+    ///
+    /// Each check drops its lock before the next one. The order is the one of
+    /// the methods that hold two of these locks: `previous_diagnostic_uris`
+    /// first, then `documents` or `cached_diagnostics`.
     pub(super) async fn forget_unused_spelling(&self, key: &Uri) {
-        if self.documents.read().await.contains_key(key)
-            || self.cached_diagnostics.read().await.contains(key)
-            || self.previous_diagnostic_uris.read().await.contains(key)
-        {
+        let has_previous = self.previous_diagnostic_uris.read().await.contains(key);
+        let is_open = self.documents.read().await.contains_key(key);
+        let is_cached = self.cached_diagnostics.read().await.contains(key);
+        if has_previous || is_open || is_cached {
             return;
         }
         self.client_spellings.write().await.remove(key);

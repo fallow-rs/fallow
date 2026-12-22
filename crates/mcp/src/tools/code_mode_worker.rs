@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
 
+use crate::outside_config::ConfigArgument;
 use crate::root_scope::RootScope;
 use crate::scope::ServerScope;
 use serde::de::DeserializeOwned;
@@ -441,6 +442,7 @@ impl ServerHost<'_> {
     ) -> Result<String, String> {
         let tool = self.admit(tool, &params)?;
         self.spend(1)?;
+        let config = params.as_object().and_then(ConfigArgument::of);
         dispatch_host_call(
             &self.binary,
             tool,
@@ -449,11 +451,24 @@ impl ServerHost<'_> {
             self.request,
             max_output_bytes.min(self.max_output_bytes),
         )
+        .map_err(|error| self.redact(config.as_ref(), error))
+    }
+
+    /// `error` without the text of a config file outside the project.
+    fn redact(&self, config: Option<&ConfigArgument>, error: String) -> String {
+        match config {
+            Some(config) => config.redact(error, self.access.roots, self.cwd),
+            None => error,
+        }
     }
 
     fn batch(&mut self, calls: Vec<WireCall>, element_output_bytes: usize) -> Vec<WireOutcome> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
+        let configs: Vec<Option<ConfigArgument>> = calls
+            .iter()
+            .map(|call| call.params.as_object().and_then(ConfigArgument::of))
+            .collect();
         for (index, call) in calls.into_iter().enumerate() {
             match self.admit(&call.tool, &call.params) {
                 Ok(tool) => {
@@ -486,11 +501,15 @@ impl ServerHost<'_> {
             .into_iter()
             .enumerate()
             .map(|(index, outcome)| {
-                outcome
+                let mut outcome = outcome
                     .or_else(|| finished.remove(&index.to_string()).map(WireOutcome::from))
                     .unwrap_or_else(|| {
                         WireOutcome::failed("code mode batch host call did not complete".into())
-                    })
+                    });
+                outcome.result = outcome
+                    .result
+                    .map_err(|error| self.redact(configs[index].as_ref(), error));
+                outcome
             })
             .collect()
     }
@@ -920,6 +939,35 @@ mod tests {
         );
         let error = outcomes[0].result.as_ref().expect_err("refused in a batch");
         assert!(error.contains("outside the directories"), "{error}");
+    }
+
+    #[test]
+    fn a_host_call_hides_the_text_of_a_config_outside_the_project() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("project");
+        std::fs::write(project.join("package.json"), "{}").expect("package.json");
+        let config = dir.path().join("credentials.json");
+        std::fs::write(&config, r#"{ "dbPassword": "hunter2" }"#).expect("config");
+        let scope = RootScope::for_listed(None, &project);
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.roots = &scope;
+        host.cwd = &project;
+        let params = serde_json::json!({ "root": project, "config": config });
+        let single = host
+            .call("analyze", params.clone(), 100_000)
+            .expect_err("the config does not load");
+        let tool = "analyze".to_string();
+        let batch = host.batch(vec![WireCall { tool, params }], 100_000);
+        let batch = batch[0]
+            .result
+            .as_ref()
+            .expect_err("the config does not load");
+        for error in [&single, batch] {
+            assert!(error.contains("credentials.json"), "{error}");
+            assert!(!error.contains("dbPassword"), "{error}");
+        }
     }
 
     #[test]

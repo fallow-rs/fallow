@@ -212,7 +212,7 @@ pub(super) fn audit_options_from_params(
         worsened,
         fail_on_findings: params.findings.fail_on_findings,
         gate_test_files: params.gate_test_files,
-        max_crap: params.max_crap,
+        max_crap: super::max_crap_from_param(params.max_crap)?,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),
         include_entry_exports: params.include_entry_exports.unwrap_or(false),

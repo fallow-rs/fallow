@@ -57,7 +57,7 @@ for (const name of bindingFunctions) {
 
 const invalid = analyze({ kind: "duplication", root: process.cwd(), minOccurrences: 1 });
 assert.ok(invalid instanceof Promise, "an invalid option returns a promise, not a throw");
-await assert.rejects(invalid, /min_occurrences must be at least 2/);
+await assert.rejects(invalid, /minOccurrences must be at least 2/);
 
 const report = await analyze({ root: process.cwd(), noCache: true });
 assert.equal(typeof report, "object");

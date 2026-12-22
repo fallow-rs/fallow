@@ -100,6 +100,12 @@ fn operation(request: &CallToolRequestParams) -> &'static str {
         .unwrap_or_default()
 }
 
+fn config_argument(
+    request: &CallToolRequestParams,
+) -> Option<crate::outside_config::ConfigArgument> {
+    crate::outside_config::ConfigArgument::of(request.arguments.as_ref()?)
+}
+
 impl FallowMcp {
     /// A server with every tool enabled.
     #[cfg(test)]
@@ -140,10 +146,12 @@ impl FallowMcp {
         let server = self.clone();
         let task = self.tasks.spawn(options, move |task, cancellation| {
             Box::pin(async move {
+                let config = config_argument(&request);
                 let call = ToolCallContext::new(&server, request, context);
                 let work =
                     with_request_cancellation(cancellation.clone(), server.tool_router.call(call));
-                let work = crate::root_scope::with_call_scope(scope, work);
+                let work = crate::root_scope::with_call_scope(scope.clone(), work);
+                let work = crate::outside_config::with_redacted_config(config, &scope, work);
                 let work = track_call(&server.binary, &tool, operation, work);
                 crate::tasks::drive_task(task, &tool, cancellation, work).await
             })
@@ -1033,9 +1041,11 @@ impl ServerHandler for FallowMcp {
             context.client_capabilities().as_ref(),
         );
         let peer = context.peer.clone();
+        let config = config_argument(&request);
         let call = ToolCallContext::new(self, request, context);
         let work = with_request_cancellation(cancellation, self.tool_router.call(call));
-        let work = crate::root_scope::with_call_scope(scope, work);
+        let work = crate::root_scope::with_call_scope(scope.clone(), work);
+        let work = crate::outside_config::with_redacted_config(config, &scope, work);
         let result = track_call(&self.binary, &tool, operation, work).await;
         crate::tools::offer_telemetry_consent(&self.binary, peer, route);
         result

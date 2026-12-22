@@ -85,6 +85,21 @@ fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag(
 }
 
 #[test]
+fn a_tolerance_that_is_not_finite_is_rejected() {
+    let (_dir, root) = write_project();
+    for tolerance in ["NaN%", "inf%"] {
+        let output = run(
+            &root,
+            &["dead-code"],
+            &["--fail-on-regression", "--tolerance", tolerance],
+        );
+        assert_eq!(output.code, 2, "{tolerance}: {}", output.stdout);
+        let message = error_message(&output);
+        assert!(message.contains("finite"), "{tolerance}: {message}");
+    }
+}
+
+#[test]
 fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
     let (_dir, root) = write_project();
     let output = run(&root, &["duplication"], &["--tolerance", "2"]);

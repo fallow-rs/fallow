@@ -226,6 +226,13 @@ fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, S
         .map_err(|err| validation_error_body(err.message))
 }
 
+fn max_crap_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
+    value
+        .map(fallow_engine::resolved_run::validate_max_crap)
+        .transpose()
+        .map_err(|reason| validation_error_body(format!("Invalid max_crap: {reason}")))
+}
+
 /// Reject an empty or whitespace-only required string. The error is the plain
 /// message; the caller picks the response body.
 fn require_non_empty(field: &str, value: &str) -> Result<(), String> {

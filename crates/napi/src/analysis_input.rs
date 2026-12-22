@@ -1,7 +1,29 @@
 //! Input checks shared by analyze and audit.
 
+use fallow_engine::programmatic::gates::health::validate_min_score;
+use fallow_engine::resolved_run::{validate_max_crap, validate_tolerance};
 use napi::Status;
 use serde_json::Value;
+
+fn invalid(message: String) -> napi::Error {
+    napi::Error::new(Status::InvalidArg, message)
+}
+
+pub fn max_crap(value: Option<f64>) -> napi::Result<Option<f64>> {
+    value
+        .map(validate_max_crap)
+        .transpose()
+        .map_err(|reason| invalid(format!("Invalid maxCrap: {reason}")))
+}
+
+pub fn min_score(value: Option<f64>) -> napi::Result<Option<f64>> {
+    validate_min_score(value)
+        .map_err(|error| invalid(error.message.replace("min_score", "minScore")))
+}
+
+pub fn check_tolerance(value: Option<&str>) -> napi::Result<()> {
+    validate_tolerance(value).map(|_| ()).map_err(invalid)
+}
 
 pub fn take_summary(args: &mut Value) -> napi::Result<bool> {
     args.as_object_mut()

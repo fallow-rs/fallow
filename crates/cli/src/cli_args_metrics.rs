@@ -25,7 +25,7 @@ pub struct HealthArgs {
     ///
     /// Without coverage data, fallow estimates the coverage of each
     /// function from the test reachability in the module graph.
-    #[arg(long, help_heading = "Detection")]
+    #[arg(long, value_parser = parse_max_crap, help_heading = "Detection")]
     pub max_crap: Option<f64>,
 
     /// Maximum physical lines per file (overrides `health.maxFileLines`;
@@ -395,7 +395,7 @@ pub struct AuditArgs {
     /// Maximum CRAP score threshold (overrides the config file; default:
     /// 30.0). Functions at or above this score fail the audit; pair with
     /// `--coverage` for measured scores.
-    #[arg(long, help_heading = "Coverage")]
+    #[arg(long, value_parser = parse_max_crap, help_heading = "Coverage")]
     pub max_crap: Option<f64>,
 
     /// Path to Istanbul (`coverage-final.json`) or raw V8 coverage
@@ -665,4 +665,10 @@ fn parse_min_score(s: &str) -> Result<f64, String> {
         ));
     }
     Ok(if value == 0.0 { 0.0 } else { value })
+}
+
+/// Parse `--max-crap` and reject a value that is negative or not finite.
+fn parse_max_crap(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    fallow_engine::resolved_run::validate_max_crap(value)
 }
