@@ -486,10 +486,10 @@ pub fn parse_json(output: &CommandOutput) -> serde_json::Value {
 /// Why `document` breaks the `exit_code` contract, or `None`.
 ///
 /// CI integrations fail a job from the report alone, so a fallow report
-/// must carry the exit code of its process as an integer. A review envelope
-/// always carries 0: `fallow report --from` renders the same bytes from a
-/// saved report and exits 0. A document in a foreign format, such as SARIF,
-/// has no `kind` and no exit code.
+/// must carry the exit code of its process as an integer. `fallow report
+/// --from` exits 0 and renders a review envelope with the exit code of the
+/// saved run, so a process that exits 0 can print each code. A document in a
+/// foreign format, such as SARIF, has no `kind` and no exit code.
 fn report_exit_code_error(document: &serde_json::Value, process_code: i32) -> Option<String> {
     let is_report = document
         .get("kind")
@@ -505,15 +505,9 @@ fn report_exit_code_error(document: &serde_json::Value, process_code: i32) -> Op
             document["exit_code"]
         ));
     };
-    let expected = if document["kind"] == "review-envelope" {
-        0
-    } else {
-        i64::from(process_code)
-    };
-    (reported != expected).then(|| {
-        format!(
-            "the report has exit_code {reported}, expected {expected}, and the process exited with {process_code}"
-        )
+    let can_be_saved_code = document["kind"] == "review-envelope" && process_code == 0;
+    (reported != i64::from(process_code) && !can_be_saved_code).then(|| {
+        format!("the report has exit_code {reported}, and the process exited with {process_code}")
     })
 }
 
@@ -569,8 +563,9 @@ fn the_exit_code_guard_rejects_a_report_that_disagrees_with_the_process() {
         (json!({"kind": "audit"}), 0, false),
         (json!({"kind": "audit", "exit_code": "0"}), 0, false),
         (json!({"error": true}), 2, false),
-        (json!({"kind": "review-envelope", "exit_code": 0}), 2, true),
-        (json!({"kind": "review-envelope", "exit_code": 2}), 2, false),
+        (json!({"kind": "review-envelope", "exit_code": 0}), 2, false),
+        (json!({"kind": "review-envelope", "exit_code": 2}), 2, true),
+        (json!({"kind": "review-envelope", "exit_code": 1}), 0, true),
         (json!({"version": "2.1.0", "runs": []}), 1, true),
     ] {
         assert_eq!(

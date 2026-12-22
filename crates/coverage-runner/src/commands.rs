@@ -45,7 +45,12 @@ impl CoverageCommand {
                 host.json_style,
             ),
             Self::Coverage { subcommand } => coverage::run(
-                map_coverage_subcommand(&subcommand, host.explain, host.changed_since.as_deref()),
+                map_coverage_subcommand(
+                    &subcommand,
+                    host.explain,
+                    host.output,
+                    host.changed_since.as_deref(),
+                ),
                 &coverage::RunContext {
                     root: &host.root,
                     config_path: &host.config_path,
@@ -91,10 +96,11 @@ fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
 fn map_coverage_subcommand(
     sub: &CoverageCli,
     explain: bool,
+    output: fallow_config::OutputFormat,
     base: Option<&str>,
 ) -> coverage::CoverageSubcommand {
     match sub {
-        CoverageCli::Setup { args } => args.to_subcommand(explain),
+        CoverageCli::Setup { args } => args.to_subcommand(explain, output),
         CoverageCli::Analyze(args) => map_coverage_analyze(args),
         CoverageCli::UploadInventory(args) => coverage_upload::map_coverage_upload_inventory(args),
         CoverageCli::UploadSourceMaps(args) => {
@@ -228,8 +234,9 @@ impl CoverageCommand {
     pub const fn payload_json(&self) -> Option<bool> {
         match self {
             Self::Coverage { subcommand } => match subcommand {
-                CoverageCli::Setup { args } => Some(args.json),
-                CoverageCli::ReviewPacket { .. }
+                CoverageCli::Setup { args } if args.json => Some(true),
+                CoverageCli::Setup { .. }
+                | CoverageCli::ReviewPacket { .. }
                 | CoverageCli::DeploymentChanges { .. }
                 | CoverageCli::Analyze(_) => None,
                 _ => Some(false),

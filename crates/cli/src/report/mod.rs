@@ -730,6 +730,7 @@ fn print_results_ci_comment(
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");
@@ -975,6 +976,7 @@ fn print_duplication_ci_comment(
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");
@@ -1068,14 +1070,18 @@ fn print_grouped_duplication_report(
 /// for one release reaches the renderer. A round trip through the CodeClimate
 /// wire shape would drop it.
 ///
-/// Returns `Some(exit_code)` for the four CI comment/review formats and `None`
-/// for every other output format, so callers keep their exhaustive match arms.
+/// `exit_code` is the exit code that the gates of the run give. The review
+/// envelope states it.
+///
+/// Returns `Some` with the result of the print for the four CI comment/review
+/// formats and `None` for every other output format, so callers keep their exhaustive match arms.
 fn print_ci_comment_format_with_status(
     analysis: &str,
     findings: &[fallow_output::CodeClimateFinding],
     output: OutputFormat,
     conclusion: Option<fallow_output::PrDecisionConclusion>,
     status: ci::pr_comment::PrCommentStatus<'_>,
+    exit_code: u8,
 ) -> Option<ExitCode> {
     let provider = match output {
         OutputFormat::PrCommentGithub | OutputFormat::ReviewGithub => {
@@ -1094,22 +1100,16 @@ fn print_ci_comment_format_with_status(
             analysis, provider, findings, conclusion, status,
         )
     } else {
+        let notes = ci::review::ReviewSummaryNotes::from_comment_status(status, exit_code);
         conclusion.map_or_else(
             || {
                 ci::review::print_review_envelope_from_codeclimate_findings(
-                    analysis,
-                    provider,
-                    findings,
-                    status.into(),
+                    analysis, provider, findings, notes,
                 )
             },
             |conclusion| {
                 ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
-                    analysis,
-                    provider,
-                    findings,
-                    conclusion,
-                    status.into(),
+                    analysis, provider, findings, conclusion, notes,
                 )
             },
         )
@@ -1381,6 +1381,7 @@ fn print_health_ci_comment(
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");

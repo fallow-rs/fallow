@@ -275,6 +275,25 @@ fn audit_render_root(result: &AuditResult) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
+/// The status note of the pull request comment and the review envelope.
+fn audit_ci_status_note(
+    result: &AuditResult,
+    incomplete: bool,
+    gates: Option<&fallow_output::GateOutcomes>,
+) -> Option<String> {
+    report::ci_status_note(
+        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
+        audit_baseline_advisory(result).as_deref(),
+        gates,
+        // Audit publishes no `request_outcomes`: it exits 2 rather than widen
+        // when its base ref will not resolve, and it states its own scope
+        // through `base_ref` and `base_description`. It has no `--group-by`
+        // either.
+        None,
+        None,
+    )
+}
+
 fn print_audit_pr_comment(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
@@ -292,18 +311,7 @@ fn print_audit_pr_comment(
         audit_decision_conclusion(result.verdict)
     };
     let gates = audit_gate_outcomes(result);
-    let advisory = audit_baseline_advisory(result);
-    let note = report::ci_status_note(
-        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
-        advisory.as_deref(),
-        gates.as_ref(),
-        // Audit publishes no `request_outcomes`: it exits 2 rather than widen
-        // when its base ref will not resolve, and it states its own scope
-        // through `base_ref` and `base_description`. It has no `--group-by`
-        // either.
-        None,
-        None,
-    );
+    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
     report::ci::pr_comment::print_pr_comment_from_codeclimate_findings(
         "audit",
         provider,
@@ -334,17 +342,8 @@ fn print_audit_review(
     } else {
         audit_decision_conclusion(result.verdict)
     };
-    let note = report::ci_status_note(
-        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
-        audit_baseline_advisory(result).as_deref(),
-        audit_gate_outcomes(result).as_ref(),
-        // Audit publishes no `request_outcomes`: it exits 2 rather than
-        // widen when its base ref will not resolve, and it states its own
-        // scope through `base_ref` and `base_description`. It has no
-        // `--group-by` either.
-        None,
-        None,
-    );
+    let gates = audit_gate_outcomes(result);
+    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
     report::ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
         "audit",
         provider,
@@ -354,6 +353,7 @@ fn print_audit_review(
             message: note.as_deref(),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
+            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
         },
     )
 }

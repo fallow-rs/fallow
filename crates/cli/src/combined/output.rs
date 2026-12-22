@@ -365,8 +365,10 @@ fn print_combined_review(
         check_result,
         duplication_result,
         health_result,
+        gate_flags,
         ..
     } = input;
+    let gates = combined_gate_outcomes(check_result, duplication_result, health_result, gate_flags);
     let status_note = combined_status_note(input, opts.output)?;
     let issues =
         build_combined_codeclimate_findings(check_result, duplication_result, health_result);
@@ -379,6 +381,7 @@ fn print_combined_review(
             config_patterns: check_result
                 .map_or(&[], |check| check.workspace_diagnostics.as_slice()),
             audit_gate: None,
+            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
         },
     );
     combined_machine_success(code)

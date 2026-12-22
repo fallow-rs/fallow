@@ -8,9 +8,8 @@ use std::time::Instant;
 use fallow_config::{OutputFormat, PlannedAnalysis};
 use fallow_cov_protocol::function_identity_id;
 use fallow_engine::health::runtime_inventory::UnusedFunctionIndex;
-use fallow_engine::source::inventory::{
-    InventoryComplexity, InventoryEntry, walk_source_with_complexity,
-};
+use fallow_engine::health::runtime_inventory::instrumented_inventory::walk_instrumented_source;
+use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
 use fallow_types::cloud::{CloudCommand, cloud_api_key_missing_message};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -520,7 +519,7 @@ fn instrumenter_functions_for_file(
     let Ok(source) = std::fs::read_to_string(&context.path) else {
         return Vec::new();
     };
-    let (entries, complexity) = walk_source_with_complexity(&context.path, &source);
+    let (entries, complexity) = walk_instrumented_source(&context.path, &source);
     entries
         .into_iter()
         .map(|entry| {

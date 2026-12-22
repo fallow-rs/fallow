@@ -24,10 +24,9 @@ use std::process::ExitCode;
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
 use fallow_engine::churn::{ChurnResult, ChurnTrend, FileChurn, analyze_churn_cached, parse_since};
+use fallow_engine::health::runtime_inventory::instrumented_inventory::walk_instrumented_source;
 use fallow_engine::programmatic::AnalysisSession;
-use fallow_engine::source::inventory::{
-    InventoryComplexity, InventoryEntry, walk_source_with_complexity,
-};
+use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -434,7 +433,7 @@ fn collect_inventory(
             Some(prefix) => format!("{prefix}/{repo_relative}"),
             None => repo_relative.clone(),
         };
-        let (entries, complexity) = walk_source_with_complexity(&file.path, &source);
+        let (entries, complexity) = walk_instrumented_source(&file.path, &source);
         for entry in merge_same_identity(entries) {
             // Complexity is paired by `source_hash`, which both the inventory
             // walker and the complexity visitor derive from the identical

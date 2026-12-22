@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 pub mod caller_attribution;
 #[path = "coverage_callers.rs"]
 mod coverage_callers;
+#[cfg(feature = "coverage")]
+#[path = "instrumented_inventory.rs"]
+pub mod instrumented_inventory;
 #[path = "runtime_static_signals.rs"]
 mod runtime_static_signals;
 pub use runtime_static_signals::UnusedFunctionIndex;

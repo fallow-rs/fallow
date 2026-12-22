@@ -97,8 +97,6 @@ pub(crate) fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
 pub mod inventory {
     use std::path::Path;
 
-    use rustc_hash::FxHashMap;
-
     /// A single static-inventory entry for one function.
     ///
     /// This is the engine-owned inventory contract exposed to CLI upload
@@ -164,27 +162,11 @@ pub mod inventory {
 
     /// Walk source and emit engine-owned function inventory entries.
     #[must_use]
-    pub fn walk_source(path: &Path, source: &str) -> Vec<InventoryEntry> {
+    pub(crate) fn walk_source(path: &Path, source: &str) -> Vec<InventoryEntry> {
         fallow_extract::inventory::walk_source(path, source)
             .into_iter()
             .map(InventoryEntry::from)
             .collect()
-    }
-
-    /// Walk source once and emit inventory entries plus static complexity by source hash.
-    #[must_use]
-    pub fn walk_source_with_complexity(
-        path: &Path,
-        source: &str,
-    ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
-        let (entries, complexity) =
-            fallow_extract::inventory::walk_source_with_complexity(path, source);
-        let entries = entries.into_iter().map(InventoryEntry::from).collect();
-        let complexity = complexity
-            .into_iter()
-            .map(|(hash, metrics)| (hash, InventoryComplexity::from(metrics)))
-            .collect();
-        (entries, complexity)
     }
 }
 

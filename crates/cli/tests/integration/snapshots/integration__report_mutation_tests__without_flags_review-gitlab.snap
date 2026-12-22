@@ -29,7 +29,7 @@ expression: body
     "schema": "fallow-review-envelope/v3",
     "provider": "gitlab"
   },
-  "exit_code": 0,
+  "exit_code": 1,
   "type_aware": {
     "enabled": false,
     "version": null

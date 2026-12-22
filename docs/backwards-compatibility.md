@@ -1878,8 +1878,9 @@ These reports have a different meaning of `exit_code`:
 
 - `fallow report --from` keeps the `exit_code` of the saved run. The process
   exits 0 when the render succeeds.
-- A `review-github` or `review-gitlab` envelope always has 0, because a render
-  of a saved report gives the same envelope.
+- A `review-github` or `review-gitlab` envelope has the `exit_code` of its run.
+  When `fallow report --from` renders a saved report, the envelope keeps the
+  `exit_code` of the saved run.
 - `audit --brief`, `audit --decisions` and the walkthrough are advisory. A
   `fail` verdict does not change their `exit_code` or the process exit code.
   An incomplete required comparison gives 2, and an unmet

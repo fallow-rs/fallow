@@ -669,7 +669,8 @@ fn attribute_caller_edges_skips_callbacks_named_after_their_callee() {
                   export const save = () => withRetry(async () => 1);\n\
                   export const load = () => withRetry(async () => 2);\n";
     let functions: Vec<InventoryFunction> =
-        fallow_engine::source::inventory::walk_source(Path::new("src/retry.ts"), source)
+        walk_instrumented_source(Path::new("src/retry.ts"), source)
+            .0
             .into_iter()
             .map(|entry| InventoryFunction::from_entry("src/retry.ts", "src/retry.ts", entry, None))
             .collect();
@@ -706,7 +707,8 @@ fn attribute_caller_edges_matches_the_module_binding() {
                   const opts = { default() {}, save() {} };\n\
                   export { opts };\n";
     let functions: Vec<InventoryFunction> =
-        fallow_engine::source::inventory::walk_source(Path::new("src/lib.ts"), source)
+        walk_instrumented_source(Path::new("src/lib.ts"), source)
+            .0
             .into_iter()
             .map(|entry| InventoryFunction::from_entry("src/lib.ts", "src/lib.ts", entry, None))
             .collect();
