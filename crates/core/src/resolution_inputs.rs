@@ -149,9 +149,10 @@ pub fn resolution_inputs(
 /// [`resolution_inputs`] hashes.
 ///
 /// The resolver can read a tsconfig file that the walk of this module does not
-/// find: a config that the `main` field of a package names, or a parent at the
-/// end of a long `extends` chain. An edit to such a file does not change the
-/// hash, so the caller must not store a result that depends on it.
+/// find. The `main` field of a package can name the file, or the file is a
+/// parent at the end of a long `extends` chain. An edit to such a file does not
+/// change the hash. So the caller must not store a result that depends on it.
+/// `reads` also has the directory of a package whose config file is missing.
 pub fn first_uncovered<'a>(
     input_files: &FxHashSet<PathBuf>,
     reads: &'a [PathBuf],

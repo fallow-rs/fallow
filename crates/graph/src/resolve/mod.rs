@@ -27,6 +27,7 @@ mod inline_loaders;
 mod jsx_runtime;
 mod literal_question_mark;
 mod memo;
+mod missing_tsconfigs;
 mod output_entry;
 mod package_aliases;
 mod package_credit;
@@ -98,7 +99,7 @@ use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
 use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
-use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
+use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext, TsconfigError};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
 use wildcard_aliases::synthesize_wildcard_alias_edges;
 use worker_script_urls::synthesize_worker_script_url_edges;
@@ -157,8 +158,9 @@ pub struct ResolverSession {
     resolver: crate::read_trace::Resolver,
     script_resolver: crate::read_trace::Resolver,
     style_resolver: crate::read_trace::Resolver,
-    /// The tsconfig files that the three resolvers read. They share one
-    /// cache, so each file is read one time for the session.
+    /// The tsconfig files that the three resolvers read, and the paths that
+    /// `missing_tsconfigs` adds. The resolvers share one cache, so each file
+    /// is read one time for the session.
     tsconfig_reads: crate::read_trace::TsconfigReadLog,
     extensions: Vec<String>,
     condition_names: Vec<String>,
@@ -225,7 +227,8 @@ impl ResolverSession {
         }
     }
 
-    /// Each tsconfig file that this session read, sorted.
+    /// Each tsconfig file that this session read, sorted. The list also has
+    /// the directory of each installed package whose config file is missing.
     #[must_use]
     pub fn tsconfig_reads(&self) -> Vec<PathBuf> {
         self.tsconfig_reads.paths()
@@ -361,7 +364,7 @@ fn resolve_all_imports_inner(
     });
 
     let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
-    let tsconfig_errors: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
+    let tsconfig_errors: Mutex<FxHashSet<TsconfigError>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
@@ -421,6 +424,10 @@ fn resolve_all_imports_inner(
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
     let probes = missed_probes.finish(input.files);
+    let tsconfig_errors = tsconfig_errors
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    missing_tsconfigs::note(&tsconfig_errors, &session.tsconfig_reads);
 
     (
         ResolvedProject {
@@ -461,11 +468,8 @@ fn reads_for_cache_key(
     }
 }
 
-fn sorted_messages(seen: Mutex<FxHashSet<String>>) -> Vec<String> {
-    let seen = seen
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut messages: Vec<String> = seen.into_iter().collect();
+fn sorted_messages(errors: FxHashSet<TsconfigError>) -> Vec<String> {
+    let mut messages: Vec<String> = errors.into_iter().map(|error| error.message).collect();
     messages.sort_unstable();
     messages
 }

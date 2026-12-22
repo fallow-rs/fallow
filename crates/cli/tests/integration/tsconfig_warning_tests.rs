@@ -28,6 +28,8 @@ struct Run {
     /// Each re-export cycle warning, from the word `Re-export`.
     cycles: Vec<String>,
     graph_hit: bool,
+    /// The JSON report without the fields that differ between equal runs.
+    report: serde_json::Value,
 }
 
 impl Project {
@@ -65,6 +67,11 @@ impl Project {
             .output()
             .expect("run fallow");
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("JSON report");
+        let fields = report.as_object_mut().expect("JSON object");
+        fields.remove("elapsed_ms");
+        fields.remove("_meta");
         Run {
             warnings: stderr
                 .lines()
@@ -81,6 +88,7 @@ impl Project {
                 })
                 .collect(),
             graph_hit: stderr.contains(GRAPH_HIT),
+            report,
         }
     }
 }
@@ -172,6 +180,8 @@ fn a_production_run_repeats_each_tsconfig_warning_with_and_without_a_cache() {
     assert!(cold.warnings[1].ends_with("missing.json"));
     assert_eq!(warm.warnings, cold.warnings);
     assert_eq!(fresh.warnings, cold.warnings);
+    assert_eq!(warm.report, cold.report);
+    assert_eq!(fresh.report, cold.report);
 }
 
 #[test]
@@ -187,6 +197,60 @@ fn a_changed_config_outside_the_cache_key_changes_the_warning() {
 #[test]
 fn a_new_break_in_a_config_outside_the_cache_key_starts_the_warning() {
     assert_change_reaches_the_warning(VALID, BROKEN, Some("missing.json"));
+}
+
+/// The `main` field of an installed package can name a config that does not
+/// exist. No install marker changes when a build step creates the file.
+#[test]
+fn a_created_config_of_an_installed_package_stops_the_warning() {
+    const MAIN: &str = r#""main":"./base.json""#;
+    const EXPORTS: &str = r#""exports":{".":"./base.json"}"#;
+    for (extends, package, entry) in [
+        ("shared", "shared", MAIN),
+        ("shared", "shared", EXPORTS),
+        ("@scope/shared", "@scope/shared", MAIN),
+        ("#config", "shared", MAIN),
+    ] {
+        let project = Project::new(&[
+            (
+                "package.json",
+                r##"{"name":"app","private":true,"main":"src/index.ts","imports":{"#config":"shared"}}"##,
+            ),
+            ("tsconfig.json", &format!(r#"{{"extends":"{extends}"}}"#)),
+            (
+                &format!("node_modules/{package}/package.json"),
+                &format!(r#"{{"name":"{package}","version":"1.0.0",{entry}}}"#),
+            ),
+        ]);
+        assert_one_warning_about(&project.run(&[]).warnings, extends);
+        assert_one_warning_about(&project.run(&[]).warnings, extends);
+
+        project.write(&format!("node_modules/{package}/base.json"), VALID);
+        let warm = project.run(&[]);
+        let fresh = project.run(&["--no-cache"]);
+        assert!(fresh.warnings.is_empty(), "{extends}: {:?}", fresh.warnings);
+        assert!(warm.warnings.is_empty(), "{extends}: {:?}", warm.warnings);
+        assert_eq!(warm.report, fresh.report, "{extends}");
+    }
+}
+
+/// A project without its dependencies keeps the cache. The install of the
+/// package is a miss.
+#[test]
+fn a_config_of_a_package_that_is_not_installed_keeps_the_graph_cache() {
+    let project = Project::new(&[("tsconfig.json", r#"{"extends":"shared"}"#)]);
+    let cold = project.run(&[]);
+    let warm = project.run(&[]);
+    assert!(!cold.graph_hit && warm.graph_hit);
+    assert_one_warning_about(&warm.warnings, "shared");
+
+    project.write(
+        "node_modules/shared/package.json",
+        r#"{"name":"shared","version":"1.0.0","main":"./base.json"}"#,
+    );
+    project.write("node_modules/shared/base.json", VALID);
+    let installed = project.run(&[]);
+    assert!(!installed.graph_hit && installed.warnings.is_empty());
 }
 
 /// The key covers a parent that `extends` names by its path. The runs keep the
@@ -235,6 +299,8 @@ fn a_warm_run_repeats_each_re_export_cycle_warning() {
     assert_ne!(first.contains("cycle"), second.contains("cycle"));
     assert_eq!(warm.cycles, cold.cycles);
     assert_eq!(fresh.cycles, cold.cycles);
+    assert_eq!(warm.report, cold.report);
+    assert_eq!(fresh.report, cold.report);
 }
 
 /// On Unix `src/x\y.ts` and `src/x/y.ts` are two files. One cache key for both
@@ -247,6 +313,10 @@ fn a_literal_backslash_in_a_file_name_keeps_the_graph_cache() {
         ("src/x\\y.ts", "export const literal = 2;\n"),
     ]);
 
-    assert!(!project.run(&[]).graph_hit);
-    assert!(project.run(&[]).graph_hit);
+    let cold = project.run(&[]);
+    let warm = project.run(&[]);
+    let fresh = project.run(&["--no-cache"]);
+    assert!(!cold.graph_hit && warm.graph_hit);
+    assert_eq!(warm.report, cold.report);
+    assert_eq!(fresh.report, cold.report);
 }

@@ -221,7 +221,8 @@ pub(crate) struct ProbeFs {
     tsconfig_reads: TsconfigReadLog,
 }
 
-/// The paths of the tsconfig files that a resolver read.
+/// The paths of the tsconfig files that a resolver read, and the paths that
+/// `resolve::missing_tsconfigs` adds for the missing ones.
 ///
 /// `oxc_resolver` reads only tsconfig files as text. It reads a package
 /// manifest as bytes.
@@ -229,7 +230,7 @@ pub(crate) struct ProbeFs {
 pub(crate) struct TsconfigReadLog(Arc<Mutex<FxHashSet<PathBuf>>>);
 
 impl TsconfigReadLog {
-    fn note(&self, path: &Path) {
+    pub(crate) fn note(&self, path: &Path) {
         let mut paths = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         paths.insert(path.to_path_buf());
     }

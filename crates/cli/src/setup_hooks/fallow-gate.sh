@@ -1254,8 +1254,8 @@ gate_unquote() {
 
 # Sets PARENT to the parent directory of path $1, as dirname does for a path
 # without a trailing slash. The command scan calls this function and gate_join
-# without `$(...)`: a child process that fails gives an empty path, and the
-# gate then misses a tree without a message (issue #6976).
+# without `$(...)`. A child process that fails gives an empty path. The gate
+# then misses a tree without a message (issue #6976).
 gate_parent() {
   local p="$1"
   if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
