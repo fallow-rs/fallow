@@ -501,7 +501,8 @@ test("the command line rejects values that the plan cannot use", () => {
   };
   for (const [flag, value] of [
     ["--tag", "3.58.0"],
-    ["--tag", "v3.58.0-rc.1"],
+    ["--tag", "v3.58.0-rc.0"],
+    ["--tag", "v3.58.0-beta.1"],
     ["--sha", "abc"],
     ["--pgo", "yes"],
     ["--targets", ""],
@@ -511,6 +512,7 @@ test("the command line rejects values that the plan cannot use", () => {
   ]) {
     assert.throws(() => parseOptions(replace(flag, value), {}), undefined, `${flag} ${value}`);
   }
+  assert.equal(parseOptions(replace("--tag", "v3.58.0-rc.1"), {}).tag, "v3.58.0-rc.1");
   assert.throws(() => parseOptions([...valid, "--wait-minutes", "-1"], {}));
   assert.equal(parseOptions(valid.slice(0, -2), { GITHUB_REPOSITORY: REPO }).repo, REPO);
 });

@@ -110,16 +110,21 @@ fn local_publishable_dependencies(
                     .and_then(toml::Value::as_str)
                     .unwrap_or(key);
                 // Cargo can resolve the engine for core tests from crates.io
-                // if the requirement accepts the published 3.58.0 release.
+                // if the requirement accepts the published 3.58.0 release. A
+                // release candidate publishes no crate, so it names its own
+                // version. A stable version must have the first form again.
                 if section == "dev-dependencies"
                     && name == "fallow-engine"
                     && spec
                         .get("version")
                         .and_then(toml::Value::as_str)
                         .is_some_and(|version| {
-                            semver::VersionReq::parse(version)
-                                .expect("valid engine version requirement")
-                                .matches(&semver::Version::new(3, 58, 0))
+                            let workspace = env!("CARGO_PKG_VERSION");
+                            let candidate = workspace.contains("-rc.") && version == workspace;
+                            candidate
+                                || semver::VersionReq::parse(version)
+                                    .expect("valid engine version requirement")
+                                    .matches(&semver::Version::new(3, 58, 0))
                         })
                 {
                     continue;

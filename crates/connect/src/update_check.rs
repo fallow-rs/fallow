@@ -167,14 +167,14 @@ fn should_run(ctx: DisplayContext) -> bool {
 }
 
 /// True when `latest` is a strictly-newer STABLE release than `current`. Both
-/// sides must parse as semver and neither may carry a prerelease tag: we only
-/// advertise stable releases, and we never nudge a prerelease/ahead user
-/// "down" to a stable.
+/// sides must parse as semver, and `latest` must carry no prerelease tag. A
+/// prerelease user gets the notice for its own stable release and for later
+/// ones. Semver order keeps an ahead user from a notice for a lower stable.
 fn is_newer_stable(current: &str, latest: &str) -> bool {
     let (Ok(current), Ok(latest)) = (Version::parse(current), Version::parse(latest)) else {
         return false;
     };
-    current.pre.is_empty() && latest.pre.is_empty() && current < latest
+    latest.pre.is_empty() && current < latest
 }
 
 /// True when the cache is older than the TTL (or has never been fetched).
@@ -349,10 +349,11 @@ mod tests {
     }
 
     #[test]
-    fn prerelease_either_side_is_not_nudged() {
-        // A prerelease/ahead user is not nudged down to a stable, and we never
-        // advertise a prerelease as the latest.
-        assert!(!is_newer_stable("2.88.0-rc.1", "2.88.0"));
+    fn a_prerelease_is_never_advertised_and_moves_only_up_to_a_stable() {
+        assert!(is_newer_stable("2.88.0-rc.1", "2.88.0"));
+        // `latest` stays at the previous stable release during a release
+        // candidate, and the notice must not send the user back to it.
+        assert!(!is_newer_stable("2.88.0-rc.1", "2.87.4"));
         assert!(!is_newer_stable("2.85.0", "2.88.0-rc.1"));
         assert!(!is_newer_stable("2.88.0-rc.1", "2.88.0-rc.2"));
     }
