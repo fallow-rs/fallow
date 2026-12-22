@@ -400,6 +400,7 @@ pub(super) fn plan_with_wraps(
     };
     let operator_names = operators.as_deref().map(operator_names);
     let mutation_config = &session.config().mutation;
+    let cache_key = mutation_config.cache_key.unwrap_or_default();
     // A run of selected mutant ids (a recheck) must run each of them, so it
     // never samples.
     let mutants_per_line = options
@@ -419,6 +420,7 @@ pub(super) fn plan_with_wraps(
             FUNCTION_SCOPE: options.function_scope || mutation_config.function_scope == Some(true),
             RECORD_EXPORTS: variant == PlanVariant::Record,
             OBSERVE: variant == PlanVariant::Observe,
+            CONTENT_FILES: cache_key == MutationCacheKey::Code,
             PROBES: variant == PlanVariant::Run
                 && super::mutation_reach::enabled(options, configured)
                 && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root(),),
@@ -481,7 +483,7 @@ pub(super) fn plan_with_wraps(
         base_ref,
         runner_config,
         runner_projects,
-        cache_key: mutation_config.cache_key.unwrap_or_default(),
+        cache_key,
         operators: operator_names,
         shares_modules_key,
         workspace_patterns,
@@ -1415,6 +1417,7 @@ pub(super) mod tests {
             config_support_files: Vec::new(),
             setup_support_files: Vec::new(),
             imports_root_manifest: false,
+            content_files: Vec::new(),
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
@@ -1463,6 +1466,7 @@ pub(super) mod tests {
             config_support_files: Vec::new(),
             setup_support_files: Vec::new(),
             imports_root_manifest: false,
+            content_files: Vec::new(),
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),

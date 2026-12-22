@@ -36,6 +36,7 @@ fn key_files() -> KeyFiles {
         runner_projects: Vec::new(),
         runner_config: None,
         imports_root_manifest: false,
+        content_files: BTreeSet::new(),
         cache_key: MutationCacheKey::default(),
     }
 }
@@ -1431,25 +1432,33 @@ fn a_code_edit_or_a_file_with_no_code_digest_changes_the_code_key() {
     }
 }
 
-/// A test file that another test file imports is a reached file too.
+/// The plan lists the files whose comments and layout a test can read, and
+/// `text_hash` keys the instrumented code of such a file in the dry-run cache.
 #[test]
-fn a_reached_test_file_keeps_its_content_in_the_code_key() {
+fn a_content_file_of_the_plan_keeps_its_content_in_the_code_key() {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path());
-    let part = || {
-        let mut files = KeyFiles {
+    let parts = || {
+        let files = KeyFiles {
             cache_key: MutationCacheKey::Code,
+            content_files: BTreeSet::from(["src/dep.ts".to_owned()]),
             ..key_files()
         };
-        files
-            .test_file_reach
-            .insert("src/dep.ts".to_owned(), vec![]);
-        ResultCache::keys_only(&dir.path().join(".fallow"), dir.path(), "vitest", files)
-            .test_file_part("test/a.test.ts")
+        let cache =
+            ResultCache::keys_only(&dir.path().join(".fallow"), dir.path(), "vitest", files);
+        let text = fs::read_to_string(dir.path().join("src/dep.ts")).unwrap();
+        (
+            cache.test_file_part("test/a.test.ts"),
+            cache.text_hash("src/dep.ts", &text),
+        )
     };
-    let before = part();
+    let before = parts();
+    edit(dir.path(), "src/a.ts");
+    assert_eq!(before, parts(), "another file keeps its code hash");
     edit(dir.path(), "src/dep.ts");
-    assert_ne!(before, part());
+    let after = parts();
+    assert_ne!(before.0, after.0, "the reach of the test file");
+    assert_ne!(before.1, after.1, "the instrumented code");
 }
 
 /// A text edit can match other code after a comment or a layout edit.

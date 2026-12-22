@@ -15,6 +15,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sha2::{Digest, Sha256};
 
+use super::content_files::content_files;
 use super::layout::Layout;
 use super::manifest_import::imports_root_manifest;
 use super::reach::{ReachedFiles, TestReach};
@@ -297,6 +298,18 @@ impl<'a> Context<'a> {
     }
 }
 
+/// Drops the test entries that the test runner does not execute, and records
+/// each file that then has no entry.
+fn keep_runner_entries(context: &mut Context<'_>) {
+    for (&file_id, entries) in &mut context.test_entries {
+        let before = entries.len();
+        entries.retain(|entry| context.runner_entries.contains(entry));
+        if before > 0 && entries.is_empty() {
+            context.runner_unreached.insert(file_id);
+        }
+    }
+}
+
 pub(super) fn build_staged(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
@@ -310,13 +323,7 @@ pub(super) fn build_staged(
         .filter(|&file_id| graph.is_test_reachable(file_id))
         .collect();
     context.test_entries = graph.test_entry_points_reaching(&reachable);
-    for (&file_id, entries) in &mut context.test_entries {
-        let before = entries.len();
-        entries.retain(|entry| context.runner_entries.contains(entry));
-        if before > 0 && entries.is_empty() {
-            context.runner_unreached.insert(file_id);
-        }
-    }
+    keep_runner_entries(&mut context);
     add_child_entries(&mut context, &candidates);
     let mut outcomes: Vec<FileOutcome> = candidates
         .par_iter()
@@ -373,12 +380,13 @@ pub(super) fn build_staged(
         &test_files,
         &overlay_file_test_files,
     );
-    let plan = MutationPlan {
+    let mut plan = MutationPlan {
         id_epoch: super::IdEpoch::CURRENT.0,
         probes: None,
         config_support_files,
         setup_support_files: support.setup,
         imports_root_manifest,
+        content_files: Vec::new(),
         files,
         counts: count(&mutants),
         mutants,
@@ -398,6 +406,7 @@ pub(super) fn build_staged(
         overlay_sources,
         overlay_file_test_files,
     };
+    plan.content_files = content_files(inputs, request, &context.runner_entries, &plan);
     Ok(StagedPlan {
         plan,
         probe_inputs,

@@ -3260,9 +3260,15 @@ mutants again. To keep their results, set `mutation.cacheKey` to `code`:
 The key then hashes the code of the mutated source file and of each JavaScript
 or TypeScript source file that a covering test file reaches: the syntax tree
 nodes, the tokens, and the types. It leaves out plain comments and the white
-space between tokens. Do not use `code` when a test reads a line position, for
-example from a stack trace, or the text of a function, because an edit that
-moves the line can then give a stale result that Fallow does not detect.
+space between tokens. Do not use `code` when a test reads one of these:
+
+- a line position, for example from a stack trace;
+- the text of a function;
+- a source file in a way that the module graph does not show, for example
+  through `fs`.
+
+A comment or layout edit can then give a stale result that Fallow does not
+detect.
 
 These parts stay in the key with their full text:
 
@@ -3279,10 +3285,21 @@ These parts stay in the key with their full text:
   of Fallow (`fallow-`);
 - each test file, also when another test file imports it, and its snapshot
   file;
-- each setup file, runner config, lockfile and JSON file;
-- a component file such as `.vue`, and a source file that does not parse;
+- each source file that a test file or a reached module imports, but not only
+  as code (`MutationPlan::content_files`). Examples are an import with a query
+  (`./a.ts?raw`) or an inline loader (`raw-loader!./a.ts`), an import
+  attribute other than `type: "json"`, a match of an `import.meta.glob` or of a
+  template `import()`, `new URL("./a.ts", import.meta.url)` and
+  `require.resolve("./a.ts")`. The file keeps its text in the key also when
+  another module imports it as code;
+- each setup file, and a component file such as `.vue`;
+- a source file that does not parse;
 - the source file of an authored mutant (`--mutants`), because the edit finds
   its place by text.
+
+The rules for the lockfiles, the root `package.json`, the runner config and
+the other JSON files are the same in the two modes (see the list of key parts
+in [Result cache](#result-cache)).
 
 A formatter edit that adds or removes a token, for example a semicolon or a
 trailing comma, changes the key. The two modes have different keys, so the

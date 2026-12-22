@@ -21,6 +21,7 @@ mod authored;
 mod build_tool;
 mod child_roots;
 mod constant_condition;
+mod content_files;
 mod database_write;
 mod end_to_end;
 mod function_scope;
@@ -131,6 +132,9 @@ fallow_types::flag_set! {
         /// each other script file that a test file reaches (see
         /// [`MutationPlan::probes`]).
         PROBES,
+        /// Fill [`MutationPlan::content_files`]. Only the cache keys of
+        /// `mutation.cacheKey` set to `code` read it.
+        CONTENT_FILES,
     }
 }
 
@@ -604,6 +608,13 @@ pub struct MutationPlan {
     /// the full manifest, not only the fields that a test run reads.
     #[serde(skip)]
     pub imports_root_manifest: bool,
+    /// The files of the test reach that keep their content in a cache key
+    /// without comments and layout, sorted: each file that a test runner
+    /// executes, also when it is not in `test_files`, and each file that an
+    /// importer can read as text, bytes or a path. Filled only when the
+    /// request asked for it.
+    #[serde(skip)]
+    pub content_files: Vec<String>,
     /// The selected files that the plan did not instrument, sorted by path.
     pub skipped_files: Vec<SkippedFile>,
     /// The paths of a `Paths` scope that select no source file, sorted by

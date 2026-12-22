@@ -34,7 +34,7 @@
 //! [`MAX_ENTRIES`].
 
 use crate::mutation::scheduler::MutantOutcomeFlags;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -306,6 +306,9 @@ pub struct KeyFiles {
     /// True when a keyed module imports the root `package.json`. The key
     /// then hashes the full manifest.
     pub imports_root_manifest: bool,
+    /// The reached files that keep their content hash in a `code` key (see
+    /// [`MutationPlan::content_files`]).
+    pub content_files: BTreeSet<String>,
     /// How the key hashes a source file (`mutation.cacheKey`).
     pub cache_key: MutationCacheKey,
 }
@@ -321,6 +324,7 @@ impl KeyFiles {
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: plan.imports_root_manifest,
+            content_files: plan.content_files.iter().cloned().collect(),
             cache_key: MutationCacheKey::default(),
         }
     }
@@ -568,13 +572,19 @@ impl ResultCache {
         }
     }
 
+    /// True when the key hashes the code of the root-relative `path` without
+    /// comments and layout.
+    fn uses_code_hash(&self, path: &str) -> bool {
+        self.files.cache_key == MutationCacheKey::Code
+            && !self.files.test_file_reach.contains_key(path)
+            && !self.files.content_files.contains(path)
+    }
+
     /// The hash of the root-relative source file `path`: the code hash with a
-    /// `code` key, else the content hash. A test file that another test file
-    /// reaches keeps its content hash.
+    /// `code` key, else the content hash. A file of
+    /// [`KeyFiles::content_files`] always has its content hash.
     fn source_hash_of(&self, path: &str) -> String {
-        if self.files.cache_key == MutationCacheKey::Bytes
-            || self.files.test_file_reach.contains_key(path)
-        {
+        if !self.uses_code_hash(path) {
             return self.hash_of(path);
         }
         if let Ok(hashes) = self.code_hashes.lock()
@@ -591,14 +601,14 @@ impl ResultCache {
     }
 
     /// The hash of the source text `text` of `path`: with a `code` key the
-    /// digest of its code, else the digest of its content. A text that is not
-    /// JavaScript or TypeScript, or that does not parse, always has the digest
-    /// of its content.
+    /// digest of its code, else the digest of its content. A file of
+    /// [`KeyFiles::content_files`], and a text that is not JavaScript or
+    /// TypeScript or that does not parse, always has the digest of its content.
     pub fn text_hash(&self, path: &str, text: &str) -> String {
-        let code = match self.files.cache_key {
-            MutationCacheKey::Bytes => None,
-            MutationCacheKey::Code => fallow_engine::mutation::code_digest(text, path),
-        };
+        let code = self
+            .uses_code_hash(path)
+            .then(|| fallow_engine::mutation::code_digest(text, path))
+            .flatten();
         code.map_or_else(
             || hex(&Sha256::digest(text.as_bytes())),
             |digest| format!("code:{}", hex(&digest)),

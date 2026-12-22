@@ -1451,7 +1451,7 @@
           ]
         },
         "cacheKey": {
-          "description": "How the mutation cache keys hash a source file (`bytes` or `code`).\n\nWith `code`, an edit of a plain comment or of the white space between\ntokens in a JavaScript or TypeScript source file keeps the cached\nresults. A comment that a tool can read (such as `@ts-expect-error` or\n`#__PURE__`) stays in the key, and test files always use `bytes`. Do not\nuse `code` when a test reads a line position, for example from a stack\ntrace, or the text of a function: its cached result can then be wrong.\n\nDefaults to `bytes`.",
+          "description": "How the mutation cache keys hash a source file (`bytes` or `code`).\n\nWith `code`, an edit of a plain comment or of the white space between\ntokens in a JavaScript or TypeScript source file keeps the cached\nresults. A comment that a tool can read (such as `@ts-expect-error` or\n`#__PURE__`) stays in the key. Test files, and files that a module\nimports as text (such as `./a.ts?raw`), always use `bytes`. Do not use\n`code` when a test reads a line position, for example from a stack\ntrace, the text of a function, or a source file through `fs`: its cached\nresult can then be wrong.\n\nDefaults to `bytes`.",
           "anyOf": [
             {
               "$ref": "#/$defs/MutationCacheKey"

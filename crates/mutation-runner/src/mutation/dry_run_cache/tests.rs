@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -46,6 +46,7 @@ fn result_cache_with(root: &Path, cache_key: MutationCacheKey) -> Arc<ResultCach
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: false,
+            content_files: BTreeSet::new(),
             cache_key,
         },
     ))

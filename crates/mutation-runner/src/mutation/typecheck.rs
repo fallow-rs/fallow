@@ -435,6 +435,7 @@ pub mod tests {
             config_support_files: Vec::new(),
             setup_support_files: Vec::new(),
             imports_root_manifest: false,
+            content_files: Vec::new(),
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),

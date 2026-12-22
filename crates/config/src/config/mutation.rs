@@ -454,9 +454,11 @@ pub struct MutationConfig {
     /// With `code`, an edit of a plain comment or of the white space between
     /// tokens in a JavaScript or TypeScript source file keeps the cached
     /// results. A comment that a tool can read (such as `@ts-expect-error` or
-    /// `#__PURE__`) stays in the key, and test files always use `bytes`. Do not
-    /// use `code` when a test reads a line position, for example from a stack
-    /// trace, or the text of a function: its cached result can then be wrong.
+    /// `#__PURE__`) stays in the key. Test files, and files that a module
+    /// imports as text (such as `./a.ts?raw`), always use `bytes`. Do not use
+    /// `code` when a test reads a line position, for example from a stack
+    /// trace, the text of a function, or a source file through `fs`: its cached
+    /// result can then be wrong.
     ///
     /// Defaults to `bytes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
