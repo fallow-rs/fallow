@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs as parseOptions } from "node:util";
 
 import { runCliMain } from "./cli-main.mjs";
+import { parseReleaseVersion } from "./release-channel.mjs";
 
 export const FRAGMENT_DIR = "changelog.d";
 const CHANGELOG = "CHANGELOG.md";
@@ -210,9 +211,14 @@ const checkFragments = (root) => {
 const unreleasedAt = (root, ref) =>
   unreleasedSection(git(root, ["show", `${ref}:${CHANGELOG}`])).body.trim();
 
-const VERSION_HEADING = /^## \[\d+\.\d+\.\d+\]/gmu;
+const VERSION_HEADING = /^## \[(?<version>[^\]]+)\]/gmu;
 
-const versionHeadings = (changelog) => new Set(changelog.match(VERSION_HEADING) ?? []);
+const versionHeadings = (changelog) =>
+  new Set(
+    Array.from(changelog.matchAll(VERSION_HEADING), (match) => match.groups.version).filter(
+      (version) => parseReleaseVersion(version),
+    ),
+  );
 
 const refExists = (root, ref) => {
   try {

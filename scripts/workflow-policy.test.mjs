@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { CHANNEL_SKIPS } from "./release-channel.mjs";
+
 const readWorkflow = (path) => readFileSync(path, "utf8");
 
 const isIgnoredLine = (line) => line.trim() === "" || line.trimStart().startsWith("#");
@@ -1569,11 +1571,17 @@ test("release publication waits for the aggregate verification gate", () => {
     /needs: \[build, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
-  assert.match(publishCrates, /needs: \[release-verified, release-assets, release-approval\]/);
+  assert.match(
+    publishCrates,
+    /needs: \[release-context, release-verified, release-assets, release-approval\]/,
+  );
   assert.match(releaseAssets, /needs: \[release-verified, vscode-prep, vscode-host-smoke, sbom\]/);
   assert.match(releaseAssets, /permissions:\n\s+contents: read/);
   assert.match(releaseAssets, /pattern: fallow-\*/);
-  assert.match(npmPublish, /needs: \[npm-prep, release-assets, release-approval\]/);
+  assert.match(
+    npmPublish,
+    /needs: \[release-context, npm-prep, release-assets, release-approval\]/,
+  );
   assert.match(vscodePrep, /package:variants --/);
   assert.match(vscodePrep, /fallow-vscode-targets/);
   assert.match(vscodePrep, /targets=\(\s+universal/su);
@@ -1608,7 +1616,7 @@ test("release publication waits for the aggregate verification gate", () => {
   ]) {
     assert.match(
       job,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/,
+      /needs: \[release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/,
       registry,
     );
     assert.match(job, /permissions:\n\s+contents: read/, registry);
@@ -1646,7 +1654,7 @@ test("release publication waits for the aggregate verification gate", () => {
 
   assert.match(
     vscodePublicVerify,
-    /needs: \[vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx\]/,
+    /needs: \[release-context, vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx\]/,
   );
   assert.match(vscodePublicVerify, /persist-credentials: false/);
   assert.match(vscodePublicVerify, /timeout-minutes: 45/);
@@ -1654,7 +1662,7 @@ test("release publication waits for the aggregate verification gate", () => {
   assert.doesNotMatch(vscodePublicVerify, /secrets\.|_PAT|npm install|pnpm install/u);
   assert.match(
     releaseReady,
-    /needs: \[publish-crates, npm-publish, npm-root-approved, mcp-registry-publish, vscode-public-verify, release-assets\]/,
+    /needs: \[release-context, publish-crates, npm-publish, npm-root-approved, npm-candidate-tags, mcp-registry-publish, vscode-publish-marketplace, vscode-publish-open-vsx, vscode-public-verify, release-assets\]/,
   );
   assert.match(releaseReady, /permissions:\n\s+contents: read/);
   assert.match(releaseReady, /Release tag .* appeared before the release workflow completed/u);
@@ -1693,7 +1701,7 @@ test("release stages the fallow npm root for maintainer approval", () => {
   assert.equal(stageCalls.length, 1, "npm-publish must make exactly one stage call");
   assert.match(
     npmPublish,
-    /NODE_AUTH_TOKEN="" npm stage publish "\$DEFERRED_FILE" --access public --provenance --ignore-scripts/u,
+    /NODE_AUTH_TOKEN="" npm stage publish "\$DEFERRED_FILE" --access public --provenance --ignore-scripts "\$\{TAG_ARGS\[@\]\}" 2>&1/u,
   );
   assert.notEqual(stagedBranch, -1, "staged names must branch before the direct publish");
   assert.ok(stagedBranch < directPublish, "a staged name must never reach npm publish");
@@ -1802,7 +1810,7 @@ test("release publishes no VSIX before the approved fallow root is public", () =
     // uploads anything, with a short bound instead of a long poll.
     assert.match(
       publisher,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/u,
+      /needs: \[release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/u,
     );
     assert.doesNotMatch(publisher, /needs: \[[^\]]*\bnpm-publish\b/u);
     assert.match(publisher, /^ {4}timeout-minutes: 60$/mu);
@@ -1840,7 +1848,7 @@ test("release publishes server.json to the MCP Registry after the approved root"
 
   // The registry reads the public npm package and requires its mcpName, so
   // the job must start only after the approved fallow root is public.
-  assert.match(job, /^ {4}needs: \[npm-root-approved, release-approval\]$/mu);
+  assert.match(job, /^ {4}needs: \[release-context, npm-root-approved, release-approval\]$/mu);
   assert.match(job, /^ {4}environment: release$/mu);
   assert.match(
     job,
@@ -2111,7 +2119,7 @@ test("release keeps the version tag last and requires curated public notes", () 
   assert.doesNotMatch(workflow, /^  push:\n\s+tags:/mu);
   assert.doesNotMatch(workflow, /github\.ref_name|refs\/tags\/v/mu);
   assert.match(context, /GITHUB_REF.*refs\/heads\/main/su);
-  assert.match(context, /Release tag must match vMAJOR\.MINOR\.PATCH/u);
+  assert.match(context, /node scripts\/release-channel\.mjs outputs --tag "\$TAG_NAME"/u);
   // The immutability gate lives in the maintainer flow: the endpoint is not
   // readable with any grantable GITHUB_TOKEN scope.
   assert.doesNotMatch(context, /\$\{GITHUB_REPOSITORY\}\/immutable-releases/u);
@@ -2204,7 +2212,18 @@ test("publication runs the Action on Linux with binary verification on", () => {
   // makes it pass on a release that is broken for users.
   assert.doesNotMatch(job, /FALLOW_SKIP_BINARY_VERIFY/u);
   assert.doesNotMatch(workflow, /FALLOW_INSTALL_DRY_RUN|use-candidate|fallow-cli/u);
-  assert.doesNotMatch(job, /^\s+version:/mu);
+  // A stable release leaves `version` empty, so the Action resolves its default
+  // range as a user does. The default never selects a release candidate, so only
+  // a release candidate sets its exact version.
+  assert.deepEqual(job.match(/^\s+version:.*$/gmu), [
+    "          version: ${{ steps.release.outputs.channel == 'rc' && steps.release.outputs.version || '' }}",
+  ]);
+  assert.match(job, /node scripts\/release-channel\.mjs outputs --tag "\$TAG_NAME"/u);
+  assert.match(
+    job,
+    /if \[ "\$RELEASE_CHANNEL" = stable \]; then\n\s+echo "fallow_version=/u,
+    "only a stable release moves the plugin release in fallow-skills",
+  );
   const runBlocks = job
     .split(/^\s+run: \|?$/mu)
     .slice(1)
@@ -3215,7 +3234,10 @@ test("release reuses the PGO profiles of the release pull request only through t
     /permissions:\n\s+contents: read\n(?:\s+#.*\n)*\s+actions: read\n\s+outputs:/u,
   );
   assert.doesNotMatch(plan, /^\s+\w+: write$|environment:/mu);
-  assert.match(plan, /sparse-checkout: scripts\/pgo-release-plan\.mjs\n/u);
+  assert.match(
+    plan,
+    /sparse-checkout: \|\n\s+scripts\/pgo-release-plan\.mjs\n\s+scripts\/release-channel\.mjs\n\s+sparse-checkout-cone-mode: false\n/u,
+  );
   assert.match(plan, /--sha "\$GITHUB_SHA"/u);
   assert.match(plan, /--tag "\$TAG_NAME"/u);
   assert.match(plan, /--wait-minutes 75\b/u);
@@ -5126,6 +5148,70 @@ test("no main guard builds a file URL from a string", () => {
   );
 });
 
+/** The only condition that a job of release.yml may have, by its channel. */
+const releaseJobCondition = (name) => {
+  if (name === "release-ready") return "${{ !cancelled() && !inputs.auth_check }}";
+  const channel = CHANNEL_SKIPS.rc.includes(name)
+    ? "stable"
+    : CHANNEL_SKIPS.stable.includes(name)
+      ? "rc"
+      : null;
+  return channel
+    ? `\${{ !inputs.auth_check && needs.release-context.outputs.channel == '${channel}' }}`
+    : "${{ !inputs.auth_check }}";
+};
+
+test("the release channel decides the npm dist-tag and the final gate", () => {
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const context = indentedBlock(workflow, "release-context", 2);
+  const npmPublish = indentedBlock(workflow, "npm-publish", 2);
+  const candidateTags = indentedBlock(workflow, "npm-candidate-tags", 2);
+  const ready = indentedBlock(workflow, "release-ready", 2);
+
+  // One place parses the tag. A copy of the format in a job can differ.
+  assert.match(context, /channel: \$\{\{ steps\.channel\.outputs\.channel \}\}/u);
+  assert.match(context, /npm_tag: \$\{\{ steps\.channel\.outputs\.npm_tag \}\}/u);
+  for (const file of ["release.yml", "release-published.yml"]) {
+    assert.doesNotMatch(
+      readWorkflow(`.github/workflows/${file}`),
+      /\[0-9\]\+\\\.\[0-9\]\+\\\./u,
+      `${file} must read the channel from scripts/release-channel.mjs`,
+    );
+  }
+
+  assert.match(npmPublish, /NPM_TAG: \$\{\{ needs\.release-context\.outputs\.npm_tag \}\}/u);
+  assert.match(
+    npmPublish,
+    /stable:latest\) TAG_ARGS=\(\) ;;\n\s+rc:next\) TAG_ARGS=\(--tag next\) ;;/u,
+  );
+  for (const [line] of npmPublish.matchAll(/^.*\bnpm (?:stage )?publish "\$.*$/gmu)) {
+    assert.match(line, /"\$\{TAG_ARGS\[@\]\}" 2>&1\)$/u, "each publish must pass the dist-tag");
+  }
+  const order = [
+    "npm-release-tags.mjs check",
+    "id: publish",
+    "done < tarballs/manifest.tsv",
+    "npm-release-tags.mjs verify",
+    'npm stage publish "$DEFERRED_FILE"',
+  ].map((text) => npmPublish.indexOf(text));
+  assert.ok(
+    order.every((position, index) => position !== -1 && position > (order[index - 1] ?? -1)),
+    "check before the first publish, and verify `latest` before the root is staged",
+  );
+
+  assert.match(candidateTags, /needs: \[release-context, npm-publish, npm-root-approved\]/u);
+  assert.match(candidateTags, /npm-release-tags\.mjs verify --tag "\$RELEASE_TAG"$/mu);
+  assert.doesNotMatch(candidateTags, /--except|environment:|secrets\.|id-token/u);
+
+  assert.match(ready, /RELEASE_NEEDS: \$\{\{ toJSON\(needs\) \}\}/u);
+  assert.match(ready, /release-channel\.mjs gate --channel "\$RELEASE_CHANNEL"$/mu);
+  assert.doesNotMatch(ready, /continue-on-error/u);
+  const needs = jobNeeds(ready);
+  for (const job of Object.values(CHANNEL_SKIPS).flat()) {
+    assert.ok(needs.includes(job), `release-ready must need ${job}`);
+  }
+});
+
 test("release auth check cannot start any release build or publication job", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   assert.match(
@@ -5143,8 +5229,10 @@ test("release auth check cannot start any release build or publication job", () 
     for (const name of names) {
       if (name === "publisher-auth-check" || name === "release-approval") continue;
       const job = indentedBlock(workflow, name, 2);
-      assert.match(job, /^    if: \$\{\{ !inputs.auth_check \}\}$/mu, name);
-      assert.doesNotMatch(job, /always\(\)|!cancelled\(\)/u);
+      assert.equal(job.match(/^ {4}if: (.*)$/mu)?.[1], releaseJobCondition(name), name);
+      // release-ready runs after a skipped need and then requires the exact
+      // result of each need. Every other job keeps the implicit success().
+      if (name !== "release-ready") assert.doesNotMatch(job, /always\(\)|!cancelled\(\)/u);
       const needs =
         job
           .match(/^    needs: (.+)$/mu)?.[1]

@@ -109,18 +109,11 @@ fn local_publishable_dependencies(
                     .get("package")
                     .and_then(toml::Value::as_str)
                     .unwrap_or(key);
-                // Cargo can resolve the engine for core tests from crates.io
-                // if the requirement accepts the published 3.58.0 release.
+                // Cargo drops a path-only dev-dependency at publish, so it sets
+                // no publish order.
                 if section == "dev-dependencies"
-                    && name == "fallow-engine"
-                    && spec
-                        .get("version")
-                        .and_then(toml::Value::as_str)
-                        .is_some_and(|version| {
-                            semver::VersionReq::parse(version)
-                                .expect("valid engine version requirement")
-                                .matches(&semver::Version::new(3, 58, 0))
-                        })
+                    && spec.get("path").is_some()
+                    && spec.get("version").is_none()
                 {
                     continue;
                 }
@@ -194,12 +187,6 @@ fn release_publish_list_orders_workspace_dependencies_first() {
             continue;
         };
         for dependency in local_publishable_dependencies(&manifest, &publishable) {
-            // A crate can name itself as a path-only dev-dependency to turn on
-            // a test feature. Cargo drops that entry at publish, so it sets no
-            // publish order.
-            if dependency == crate_name {
-                continue;
-            }
             let dependency_index = sequence
                 .iter()
                 .position(|name| name == &dependency)

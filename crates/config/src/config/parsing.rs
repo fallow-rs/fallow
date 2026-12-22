@@ -1103,8 +1103,8 @@ fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::Un
 }
 
 /// `MAJOR.MINOR.PATCH` as a comparable triple. Deliberately not a full semver
-/// parser: the config field mirrors the release tag format, which the release
-/// workflow already constrains to exactly three numbers.
+/// parser: the config field names a stable release, which has exactly three
+/// numbers.
 fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
     let triple = (
@@ -1113,6 +1113,16 @@ fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
         parts.next()?.parse().ok()?,
     );
     parts.next().is_none().then_some(triple)
+}
+
+/// True when the running binary has the fields of the `declared` release. A
+/// release candidate such as `4.0.0-rc.1` has the config fields of `4.0.0`, so
+/// the comparison ignores the prerelease and build parts of `running`.
+fn binary_meets_floor(running: &str, declared: (u64, u64, u64)) -> bool {
+    let core = running
+        .split_once(['-', '+'])
+        .map_or(running, |(core, _)| core);
+    version_triple(core).is_none_or(|current| current >= declared)
 }
 
 /// Refuse a config written for a newer binary before `deny_unknown_fields`
@@ -1143,10 +1153,7 @@ fn assert_binary_meets_minimum_version(
     })?;
 
     let running = env!("CARGO_PKG_VERSION");
-    let Some(current) = version_triple(running) else {
-        return Ok(());
-    };
-    if current >= declared {
+    if binary_meets_floor(running, declared) {
         return Ok(());
     }
 

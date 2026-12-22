@@ -1153,7 +1153,6 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "schemars",
- "semver",
  "serde",
  "serde_json",
  "sha2",

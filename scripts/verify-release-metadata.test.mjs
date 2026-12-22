@@ -61,9 +61,41 @@ const publishedRelease = (overrides = {}) => ({
 
 test("a release tag is reduced to its version, and anything else is refused", () => {
   assert.equal(versionOfTag("v3.21.0"), "3.21.0");
-  for (const rejected of ["3.21.0", "v3.21", "v3.21.0-rc.1", "", undefined]) {
-    assert.throws(() => versionOfTag(rejected), /release tag must match/u);
+  assert.equal(versionOfTag("v3.21.0-rc.1"), "3.21.0-rc.1");
+  for (const rejected of ["3.21.0", "v3.21", "v3.21.0-beta.1", "", undefined]) {
+    assert.throws(() => versionOfTag(rejected), /Release tag must match/u);
   }
+});
+
+/** A changelog with one section and one compare link for each version. */
+const releaseHistory = (...versions) =>
+  [
+    "## [Unreleased]",
+    ...versions.map((version) => `## [${version}] - 2026-12-22\n\n- **Entry of ${version}.**\n`),
+    ...versions
+      .slice(0, -1)
+      .map(
+        (version, index) => `[${version}]: ${COMPARE_ROOT}/v${versions[index + 1]}...v${version}`,
+      ),
+  ].join("\n");
+
+test("a release candidate links to the release directly below it", () => {
+  const first = releaseHistory("4.0.0-rc.1", "3.59.1");
+  assert.equal(assertChangelogRelease(first, "v4.0.0-rc.1").previousTag, "v3.59.1");
+  const second = releaseHistory("4.0.0-rc.2", "4.0.0-rc.1", "3.59.1");
+  assert.equal(assertChangelogRelease(second, "v4.0.0-rc.2").previousTag, "v4.0.0-rc.1");
+  const swapped = releaseHistory("4.0.0-rc.1", "4.0.0-rc.2", "3.59.1");
+  assert.throws(() => assertChangelogRelease(swapped, "v4.0.0-rc.1"), /out of order/u);
+});
+
+test("a stable release holds the entries of its release candidates", () => {
+  const merged = releaseHistory("4.0.0", "3.59.1");
+  assert.equal(assertChangelogRelease(merged, "v4.0.0").previousTag, "v3.59.1");
+  const unmerged = releaseHistory("4.0.0", "4.0.0-rc.2", "4.0.0-rc.1", "3.59.1");
+  assert.throws(
+    () => assertChangelogRelease(unmerged, "v4.0.0"),
+    /merge the 4\.0\.0-rc\.2, 4\.0\.0-rc\.1 entries into the 4\.0\.0 section/u,
+  );
 });
 
 test("a heading inside a fenced block is a code sample, not a section", () => {
@@ -243,6 +275,16 @@ test("the publication gate refuses a draft or a prerelease", () => {
   assert.throws(
     () => assertPublishedRelease(publishedRelease({ isPrerelease: true }), "v3.21.0", compareUrl),
     /marked as a prerelease/u,
+  );
+});
+
+test("the publication gate requires the prerelease mark on a release candidate", () => {
+  const candidate = (isPrerelease) =>
+    publishedRelease({ name: "v3.21.0-rc.1: try the upgrade", isPrerelease });
+  assert.doesNotThrow(() => assertPublishedRelease(candidate(true), "v3.21.0-rc.1", compareUrl));
+  assert.throws(
+    () => assertPublishedRelease(candidate(false), "v3.21.0-rc.1", compareUrl),
+    /v3\.21\.0-rc\.1 is not marked as a prerelease/u,
   );
 });
 

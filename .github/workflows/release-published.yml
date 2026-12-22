@@ -64,6 +64,8 @@ jobs:
     outputs:
       fallow_version: ${{ steps.check.outputs.fallow_version }}
       commit: ${{ steps.check.outputs.commit }}
+    env:
+      TAG_NAME: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,12 +75,18 @@ jobs:
         with:
           node-version: 22
 
-      # No `version` input: the Action installs the latest v4 release,
-      # as a workflow of a user does.
+      # A stable release sets no version, so the Action installs the latest v4
+      # release, as a workflow of a user does. The default range never selects
+      # a release candidate, so a release candidate sets its exact version.
+      - name: Read the release channel
+        id: release
+        run: node scripts/release-channel.mjs outputs --tag "$TAG_NAME"
+
       - name: Run the Action with binary verification
         id: fallow
         uses: ./
         with:
+          version: ${{ steps.release.outputs.channel == 'rc' && steps.release.outputs.version || '' }}
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
@@ -89,7 +97,7 @@ jobs:
         shell: bash
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          TAG_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_CHANNEL: ${{ steps.release.outputs.channel }}
         run: |
           set -euo pipefail
           jq -e '.summary.total_findings' "$RESULTS_PATH" > /dev/null
@@ -98,7 +106,8 @@ jobs:
             echo "::error::The Action installed fallow ${installed}, but the release is ${TAG_NAME}"
             exit 1
           fi
-          if [[ "$installed" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          # Only a stable release moves the plugin release in fallow-skills.
+          if [ "$RELEASE_CHANNEL" = stable ]; then
             echo "fallow_version=${installed}" >> "$GITHUB_OUTPUT"
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

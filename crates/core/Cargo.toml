@@ -61,10 +61,10 @@ codspeed = []
 schema = ["fallow-types/schema"]
 
 [dev-dependencies]
-# Cargo resolves test dependencies when it packages this crate. The engine
-# depends on core and ships after it, so allow an engine that is already on
-# crates.io. The tests and benchmarks use the local path.
-fallow-engine = { version = ">=3.58.0", path = "../engine", default-features = false, features = ["testing"] }
+# The engine depends on core and ships after it. Cargo removes a dev-dependency
+# without a version from the published manifest, so this path-only entry does
+# not need an engine on crates.io.
+fallow-engine = { path = "../engine", default-features = false, features = ["testing"] }
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
 fallow-io = { workspace = true, features = ["testing"] }
