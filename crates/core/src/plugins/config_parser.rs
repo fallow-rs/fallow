@@ -471,7 +471,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 count: std::sync::Arc::clone(&count),
             };
             let result = read(&ast);
-            const_inline::clear_changed_names();
+            const_inline::clear_program_caches();
             result
         };
         // A bounded parse can run on a worker. Keep the config path on its warnings.

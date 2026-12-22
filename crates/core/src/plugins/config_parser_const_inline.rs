@@ -550,7 +550,7 @@ fn binding_counts<'n>(
 
 /// The identity of one parsed program: its address, its source text and its
 /// number of statements.
-type ProgramKey = (usize, usize, usize, usize);
+pub(super) type ProgramKey = (usize, usize, usize, usize);
 
 thread_local! {
     /// The changed names of the last program that [`changed_names`] read.
@@ -559,7 +559,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn program_key(program: &Program<'_>) -> ProgramKey {
+pub(super) fn program_key(program: &Program<'_>) -> ProgramKey {
     (
         std::ptr::from_ref(program) as usize,
         program.source_text.as_ptr() as usize,
@@ -586,22 +586,24 @@ fn changed_names(program: &Program<'_>) -> Rc<FxHashSet<String>> {
     names
 }
 
-/// The cache key includes arena addresses. Drop it before the arena is freed.
-pub(super) fn clear_changed_names() {
+/// Drop the facts that are cached for one program. The cache keys include arena
+/// addresses, so call this before the arena is freed.
+pub(super) fn clear_program_caches() {
     CHANGED_NAMES.set(None);
+    super::path_values::clear_dirname_constants();
 }
 
-/// Each pass changes the program and invalidates the cached names.
+/// Each pass changes the program and invalidates the cached facts.
 pub(super) fn inline_program<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     source_len: usize,
 ) {
-    clear_changed_names();
+    clear_program_caches();
     inline_value_constants(allocator, program, source_len);
-    clear_changed_names();
+    clear_program_caches();
     super::local_inline::inline_callback_locals(allocator, program, source_len);
-    clear_changed_names();
+    clear_program_caches();
 }
 
 /// Whether a top-level `const` or `let` statement declares `name`. A `var` is

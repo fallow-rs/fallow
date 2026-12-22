@@ -69,14 +69,7 @@ fn configured_entry_patterns(
         for config in std::iter::once(config).chain(environments) {
             for section in DIRECTORY_SECTIONS {
                 if let Some(object) = config_parser::property_object(config, section) {
-                    push_section_patterns(
-                        program,
-                        section,
-                        object,
-                        ast.path,
-                        root,
-                        &mut patterns,
-                    );
+                    push_section_patterns(program, section, object, ast.path, root, &mut patterns);
                 }
             }
         }
