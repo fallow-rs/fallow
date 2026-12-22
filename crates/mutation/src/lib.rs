@@ -116,6 +116,10 @@ pub struct MutationOptions {
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
     pub excluded: std::collections::BTreeSet<MutantId>,
+    /// The ids of mutants that the caller names. No [`SkipReason`] leaves out
+    /// such a mutant, so a mutant of a saved report can run again whatever the
+    /// operators of the run that found it.
+    pub requested: std::collections::BTreeSet<MutantId>,
     /// The text of the file at the base ref. With [`Operator::RevertedChange`],
     /// each changed function of a whole file gets a mutant that replaces its
     /// body with the base body. `None`, a script block of a component and a
@@ -136,6 +140,7 @@ impl Default for MutationOptions {
             record_exports: false,
             observe: false,
             excluded: std::collections::BTreeSet::new(),
+            requested: std::collections::BTreeSet::new(),
             base_source: None,
             authored: Vec::new(),
         }
@@ -665,7 +670,8 @@ fn select_sites(
                 continue;
             }
             let id = MutantId(format!("{hash:016x}"));
-            let reason = skip_reason(&candidate, &kept_flips, options);
+            let reason = skip_reason(&candidate, &kept_flips, options)
+                .filter(|_| !options.requested.contains(&id));
             let excluded = options.excluded.contains(&id);
             let (emit_mutant, mutant) =
                 site_mutant(source, input.line_starts, &site, candidate, id);

@@ -119,6 +119,7 @@ pub fn instrument_blocks(
             record_exports: false,
             observe: false,
             excluded: options.excluded.clone(),
+            requested: options.requested.clone(),
             base_source: None,
             authored: Vec::new(),
         };

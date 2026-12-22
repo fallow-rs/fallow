@@ -4,4 +4,8 @@
 
 ### Changed
 
-- **`fallow mutation` no longer runs mutants that no test can kill.** Six syntactic rules find them, for example `x * 1` to `x / 1` and `while (1)` to `while (true)`. The default number of mutants decreases in a project with such code, so the score can increase. The other mutants keep their ids. After the upgrade, run `fallow mutation` again before `--recheck` if a saved report has such a survivor. (Closes [#6810](https://github.com/fallow-rs/fallow/issues/6810))
+- **`fallow mutation` no longer runs mutants that a syntactic rule proves equivalent.** Examples are `x * 1` to `x / 1` and `while (1)` to `while (true)`. The rules also leave out an edit that repeats the flip of a kept `negate-condition` mutant. The default number of mutants decreases in a project with such code, and the score can increase. The other mutants keep their ids, and `inspect` and `--recheck` still accept a mutant of a saved report that a new plan leaves out. (Closes [#6810](https://github.com/fallow-rs/fallow/issues/6810))
+
+### Fixed
+
+- **`fallow mutation test-run` rejects `--plan`.** Before, the command ignored the flag and ran the tests, although a plan runs no code. It now exits with code 2. (Closes [#6810](https://github.com/fallow-rs/fallow/issues/6810))

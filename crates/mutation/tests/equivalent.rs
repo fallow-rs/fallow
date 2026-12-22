@@ -197,11 +197,11 @@ fn proven_comparison_skips_only_literals_of_one_type() {
 fn never_nullish_skips_only_the_fallback_of_a_non_nullish_operand() {
     for left in [
         "1",
+        "(function named() {})",
+        "class Named {}",
         "\"\"",
         "{}",
         "[]",
-        "(() => {})",
-        "class {}",
         "new C()",
         "`${x}`",
         "x + 1",
@@ -225,6 +225,9 @@ fn never_nullish_skips_only_the_fallback_of_a_non_nullish_operand() {
     }
     for left in [
         "x",
+        "(() => {})",
+        "(function () {})",
+        "class {}",
         "null",
         "f()",
         "x.y",
@@ -243,6 +246,67 @@ fn never_nullish_skips_only_the_fallback_of_a_non_nullish_operand() {
                 .all(|entry| entry.reason != SkipReason::NeverNullish),
             "{source}"
         );
+    }
+}
+
+/// `const C = class {} ?? 0` gives the class the name `""`, and
+/// `const C = class {}` gives it the name `"C"`. The declaration with a named
+/// class is the control: the removal of its fallback changes no name.
+#[test]
+fn the_removal_of_a_fallback_that_names_a_function_is_no_skip() {
+    let fallback = |declaration: &str| {
+        let source = format!("{declaration}\nconsole.log(v.n ?? v.name);");
+        let options = MutationOptions {
+            operators: vec![Operator::NullishFallback],
+            ..MutationOptions::default()
+        };
+        let result = run_with(&source, JS, &options);
+        // The second `??` is in the `console.log` call, which gives no mutant.
+        assert_eq!(result.mutants.len() + result.skipped.len(), 1, "{source}");
+        let skipped = result.skipped.first().map(|entry| &entry.mutant);
+        let mutant = skipped.or_else(|| result.mutants.first());
+        let mutated = mutant
+            .map(|mutant| apply(&source, mutant))
+            .unwrap_or_default();
+        let same = run_node(&source) == run_node(&mutated);
+        (skipped.is_some(), same)
+    };
+    for declaration in [
+        "const v = class { static n = this.name } ?? 0;",
+        "const v = (() => {}) ?? 0;",
+        "const v = function () {} ?? 0;",
+        "const { v = class {} ?? 0 } = {};",
+    ] {
+        let (skipped, same) = fallback(declaration);
+        assert!(!skipped, "{declaration}");
+        assert!(!same || run_node("").is_none(), "{declaration}");
+    }
+    assert_eq!(
+        fallback("const v = class Named { static n = this.name } ?? 0;"),
+        (true, true)
+    );
+}
+
+/// A saved report names a mutant by its id. The operators of the run that
+/// found it can differ from the operators of the next run.
+#[test]
+fn a_requested_mutant_is_never_skipped() {
+    let source = "if (\"a\") { f(); }\ny = x * 1;";
+    let before = run_all(source);
+    assert_eq!(before.skipped.len(), 3);
+    for entry in &before.skipped {
+        let id = &entry.mutant.id;
+        let result = run_with(
+            source,
+            JS,
+            &MutationOptions {
+                requested: std::iter::once(id.clone()).collect(),
+                ..all_operators()
+            },
+        );
+        assert_eq!(result.skipped.len(), 2);
+        assert!(result.mutants.contains(&entry.mutant), "{id}");
+        assert!(result.code.contains(id.as_str()), "{id}");
     }
 }
 

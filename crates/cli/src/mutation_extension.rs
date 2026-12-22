@@ -9,6 +9,7 @@ use fallow_engine::programmatic::mutation::{
 };
 use fallow_output::ProgrammaticError;
 use fallow_process::extension::{ClientOptions, ExtensionEnv, VerifiedExtension};
+use serde::Deserialize as _;
 use serde_json::Value;
 
 #[path = "mutation_options.rs"]
@@ -157,8 +158,12 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
             value["counts"]["planned"],
             value["counts"]["pending"]
         );
-        if let Some(skipped) = value["skipped"].as_array() {
-            crate::report::sink::outln!("Skipped as equivalent: {}", skipped.len());
+        if let Ok(skipped) = Vec::deserialize(&value["skipped"]) {
+            let mut section = String::new();
+            crate::mutation_human_skipped::write_skipped(&mut section, &skipped);
+            for line in section.lines() {
+                crate::report::sink::outln!("{line}");
+            }
         }
     } else if matches!(input.output, OutputFormat::Human) && value["kind"] == "mutation" {
         let counts = &value["summary"]["counts"];

@@ -270,6 +270,13 @@ impl<'a> Context<'a> {
                     .flags
                     .contains(MutationPlanRequestFlags::RECORD_EXPORTS),
                 observe: request.flags.contains(MutationPlanRequestFlags::OBSERVE),
+                requested: request
+                    .mutant_ids
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .map(super::MutantId)
+                    .collect(),
                 ..MutationOptions::default()
             },
             test_entries: FxHashMap::default(),

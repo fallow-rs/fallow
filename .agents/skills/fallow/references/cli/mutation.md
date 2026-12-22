@@ -224,6 +224,7 @@ fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
 fallow mutation --plan --skipped --format json --quiet
 ```
 
-A plan and a run leave out the mutants that a syntactic rule proves equivalent, such as `x * 1` to `x / 1`. No test can kill them, so do not write a test for them.
+A plan and a run leave out the mutants that a syntactic rule proves equivalent, such as `x * 1` to `x / 1`. No test can kill these mutants, so do not write a test for them.
+The reason `literal-truth` also has duplicates: the edit of `if ("a")` to `if ("")` gives the same program as the kept `negate-condition` mutant `if (false)`. A test can kill both. Write the test for the kept mutant in `mutants`.
 This command runs no code. It adds `skipped` (`mutant_id`, `operator`, `reason`, `location`, `change`) and `counts.skipped_by_reason`. The records are not in `mutants` or `counts.total`.
 The reasons are `identity-operand`, `literal-truth`, `void-operand`, `bare-string`, `proven-comparison`, and `never-nullish`. `--skipped` without `--plan` exits with code 2.
