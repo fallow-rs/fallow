@@ -20,6 +20,7 @@ pub(crate) mod mutation_evidence;
 pub(crate) mod notices;
 pub(crate) mod request_outcome_text;
 pub(crate) mod sarif;
+pub(crate) mod sarif_mutation;
 mod shared;
 mod status;
 pub(crate) mod suggestions;

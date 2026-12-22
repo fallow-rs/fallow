@@ -174,12 +174,8 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     if let Some(MutationSubcommand::Export { report }) = &input.subcommand {
         return run_export(input, report.as_deref());
     }
-    if !matches!(output, OutputFormat::Human | OutputFormat::Json) {
-        return crate::error::emit_input_error_with_style(
-            "`fallow mutation` supports only human and json output",
-            output,
-            style,
-        );
+    if let Err(message) = check_output_format(input) {
+        return crate::error::emit_input_error_with_style(message, output, style);
     }
     if input.args.plan
         && let Some(
@@ -316,24 +312,17 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     // envelope replaces the report on stdout only when the report is in a
     // file: the saved report or the `--output-file`.
     let envelope_only = blocked.is_some() && json && input.output_file.is_none() && saved;
+    // A SARIF run without test results would close the alert of each live
+    // survivor, so a blocked run writes no SARIF.
+    let no_sarif = blocked.is_some() && matches!(input.output, OutputFormat::Sarif);
+    let written_report = input.output_file.filter(|_| !no_sarif);
     let blocked = blocked
-        .map(|error| with_report_locations(error, saved_path.as_deref(), input.output_file, json));
-    if !envelope_only {
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::redirect_report_to_file(path, input.output)
-        {
-            return Ok(code);
-        }
-        if json {
-            emit_json(value, input.json_style)?;
-        } else {
-            emit_human(input, &report, thresholds, saved);
-        }
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::finalize_report_file(path, input.quiet, input.output)
-        {
-            return Ok(code);
-        }
+        .map(|error| with_report_locations(error, saved_path.as_deref(), written_report, json));
+    if !envelope_only
+        && !no_sarif
+        && let Err(code) = write_run(input, &report, value, thresholds, saved)?
+    {
+        return Ok(code);
     }
     if let Some(error) = &blocked {
         // A JSON report on stdout keeps stdout one document, so the error
@@ -362,6 +351,33 @@ const fn concurrency_source(input: &MutationCliInput<'_>) -> Option<&'static str
     } else {
         None
     }
+}
+
+/// Writes the report of a run in the output format to stdout or to the
+/// `--output-file`. `value` is the JSON document of `report`. The inner error
+/// is the exit code of a file error that is already on stderr.
+fn write_run(
+    input: &MutationCliInput<'_>,
+    report: &MutationReport,
+    value: serde_json::Value,
+    thresholds: MutationThresholds,
+    saved: bool,
+) -> Result<Result<(), ExitCode>, ProgrammaticError> {
+    if let Some(path) = input.output_file
+        && let Err(code) = crate::redirect_report_to_file(path, input.output)
+    {
+        return Ok(Err(code));
+    }
+    match input.output {
+        OutputFormat::Json => emit_json(value, input.json_style)?,
+        OutputFormat::Sarif => {
+            crate::report::sarif_mutation::print_mutation_sarif(value, input.root)?;
+        }
+        _ => emit_human(input, report, thresholds, saved),
+    }
+    Ok(input.output_file.map_or(Ok(()), |path| {
+        crate::finalize_report_file(path, input.quiet, input.output)
+    }))
 }
 
 /// Prints the human run report, then the recheck or compare section.

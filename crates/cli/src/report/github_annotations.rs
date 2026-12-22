@@ -171,7 +171,7 @@ fn survivor_annotation(finding: &CodeClimateFinding) -> Annotation {
         line: Some(u64::from(finding.location.lines.begin)),
         end_line: None,
         col: None,
-        rule_id: crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+        rule_id: fallow_output::MUTATION_SURVIVED_RULE,
         title: "Survived mutant".to_owned(),
         message: fallow_output::unwrap_code_spans(&finding.description),
         introduced: None,
@@ -1824,7 +1824,7 @@ mod tests {
 
     fn survivor(path: &str, line: u32) -> CodeClimateFinding {
         build_codeclimate_finding(CodeClimateFindingInput {
-            check_name: crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+            check_name: fallow_output::MUTATION_SURVIVED_RULE,
             description: "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.",
             severity: CodeClimateSeverity::Minor,
             category: "Bug Risk",

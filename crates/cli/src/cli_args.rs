@@ -259,8 +259,8 @@ pub enum Command {
         /// Path to a saved `fallow mutation --format json` report (or
         /// failed-run JSON error output) to include in the rendered report.
         /// Supported by `pr-comment`, `review`, `github-summary`,
-        /// `github-annotations`, and `codeclimate` formats. Paths in the report
-        /// must be relative to the same `--root`.
+        /// `github-annotations`, `codeclimate`, and `sarif` formats. Paths in the
+        /// report must be relative to the same `--root`.
         #[arg(long, value_name = "PATH")]
         mutation_report: Option<PathBuf>,
         /// Reason why mutation testing did not run in this job, shown in the
