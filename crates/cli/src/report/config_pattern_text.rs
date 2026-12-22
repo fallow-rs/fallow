@@ -32,6 +32,7 @@
 
 use fallow_config::{OutputFormat, WorkspaceDiagnostic};
 use fallow_output::markdown_code_span;
+use fallow_types::workspace::short_rule_names;
 
 /// Replace each run of control characters and line separators with one space,
 /// so a config value stays on its line and cannot send a terminal escape code.
@@ -234,12 +235,19 @@ pub fn stderr_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
         })
         .map(|note| format!("Note: {}", single_line(&note.message)));
     let requested_notes = diagnostics.iter().filter_map(|diagnostic| {
-        let (rule, flag) = diagnostic.kind.requested_rule_off()?;
+        let (rule, flag, rules) = diagnostic.kind.requested_rule_off()?;
+        let flag = single_line(flag);
+        if rules.is_empty() {
+            return Some(format!(
+                "Note: {} is off in config, so {flag} did not check it. Set the rule to \"error\" \
+                 or \"warn\" to run this check.",
+                single_line(rule),
+            ));
+        }
         Some(format!(
-            "Note: {} is off in config, so {} did not check it. Set the rule to \"error\" or \
-             \"warn\" to run this check.",
-            single_line(rule),
-            single_line(flag),
+            "Note: each rule that {flag} can report is off in config ({}), so {flag} did not \
+             check them. Set a rule to \"error\" or \"warn\" to run its check.",
+            single_line(&short_rule_names(rules).join(", ")),
         ))
     });
     let candidates: Vec<String> = diagnostics
@@ -354,24 +362,7 @@ pub fn markdown_section(diagnostics: &[WorkspaceDiagnostic]) -> Option<String> {
             ));
         }
     }
-    let requested: Vec<String> = diagnostics
-        .iter()
-        .filter_map(|diagnostic| {
-            let (rule, flag) = diagnostic.kind.requested_rule_off()?;
-            Some(format!(
-                "- {} is off in config, so {} did not check it.",
-                markdown_value(rule),
-                markdown_value(flag),
-            ))
-        })
-        .collect();
-    if !requested.is_empty() {
-        sections.push(format!(
-            "\n## Requested checks that did not run\n\n{}\n\nSet each rule to \"error\" or \
-             \"warn\" to run the check.",
-            requested.join("\n")
-        ));
-    }
+    sections.extend(requested_section(diagnostics));
     let overrides: Vec<String> = diagnostics
         .iter()
         .filter_map(|diagnostic| {
@@ -410,6 +401,40 @@ pub fn markdown_section(diagnostics: &[WorkspaceDiagnostic]) -> Option<String> {
     }
     sections.extend(candidate_section(diagnostics));
     (!sections.is_empty()).then(|| sections.join("\n"))
+}
+
+/// The Markdown section that lists the requested checks that did not run, or
+/// `None` when there are none.
+fn requested_section(diagnostics: &[WorkspaceDiagnostic]) -> Option<String> {
+    let requested: Vec<String> = diagnostics
+        .iter()
+        .filter_map(|diagnostic| {
+            let (rule, flag, rules) = diagnostic.kind.requested_rule_off()?;
+            let flag = markdown_value(flag);
+            if rules.is_empty() {
+                return Some(format!(
+                    "- {} is off in config, so {flag} did not check it.",
+                    markdown_value(rule),
+                ));
+            }
+            let rules: Vec<String> = short_rule_names(rules)
+                .iter()
+                .map(|rule| markdown_value(rule))
+                .collect();
+            Some(format!(
+                "- Each rule that {flag} can report is off in config ({}), so {flag} did not \
+                 check them.",
+                rules.join(", "),
+            ))
+        })
+        .collect();
+    (!requested.is_empty()).then(|| {
+        format!(
+            "\n## Requested checks that did not run\n\n{}\n\nSet each rule to \"error\" or \
+             \"warn\" to run the check.",
+            requested.join("\n")
+        )
+    })
 }
 
 /// The Markdown section that lists the workspace packages that look
@@ -683,6 +708,7 @@ mod tests {
         diagnostic(WorkspaceDiagnosticKind::RequestedRuleOff {
             rule: rule.to_owned(),
             flag: flag.to_owned(),
+            rules: Vec::new(),
         })
     }
 

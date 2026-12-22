@@ -356,6 +356,52 @@ mod tests {
         assert!(err.contains("Invalid effort"));
     }
 
+    /// A family request has the same entry on the typed route as on the CLI.
+    #[tokio::test]
+    async fn typed_route_reports_a_health_run_with_every_rule_off() {
+        let project = tempfile::tempdir().expect("project");
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"name":"fixture","type":"module","main":"index.ts"}"#,
+        )
+        .expect("write package");
+        std::fs::write(project.path().join("index.ts"), "export const used = 1;\n")
+            .expect("write source");
+        for (config, expected) in [
+            (r#"{"rules":{"coverage-gaps":"off"}}"#, 1),
+            (r#"{"rules":{"untested-export":"off"}}"#, 0),
+        ] {
+            std::fs::write(project.path().join(".fallowrc.json"), config).expect("write config");
+            let result = run_health(HealthParams {
+                root: Some(project.path().display().to_string()),
+                coverage_gaps: Some(true),
+                no_cache: Some(true),
+                ..HealthParams::default()
+            })
+            .await
+            .expect("api result");
+            assert_eq!(result.is_error, Some(false));
+            let ContentBlock::Text(text) = &result.content[0] else {
+                panic!("expected text content");
+            };
+            let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+            let entries: Vec<_> = json["workspace_diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["kind"] == "requested-rule-off")
+                .collect();
+            assert_eq!(entries.len(), expected, "{config} {json}");
+            if let Some(entry) = entries.first() {
+                assert_eq!(entry["flag"], "--coverage-gaps");
+                assert_eq!(
+                    entry["rules"],
+                    serde_json::json!(["untested-file", "untested-export"])
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn run_health_api_path_returns_json_without_cli_binary() {
         let project = tempfile::tempdir().expect("project");

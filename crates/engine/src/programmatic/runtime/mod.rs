@@ -306,7 +306,9 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
                     explicit_dead_code: None,
                 },
             )?;
-            run_programmatic_health_on_engine(&resolved, options, &run)
+            let mut health = derive_programmatic_health_execution_options(&resolved, options);
+            health.flags = health.flags.with(HealthExecutionFlags::STANDALONE);
+            run_programmatic_health_on_engine(&resolved, options, &health, &run)
         })
     }
 
@@ -334,11 +336,11 @@ pub(super) fn health_config_load_error() -> ProgrammaticError {
 fn run_programmatic_health_on_engine(
     resolved: &ProgrammaticAnalysisContext,
     options: &ComplexityOptions,
+    health_options: &crate::health::HealthExecutionOptions<'_>,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
-    let health_options = derive_programmatic_health_execution_options(resolved, options);
     let health = run::runnable(run, PlannedAnalysis::Health)?;
-    let loaded = crate::health::UngroupedHealthSession::load(&health_options, &health)
+    let loaded = crate::health::UngroupedHealthSession::load(health_options, &health)
         .map_err(|error| programmatic_health_error("health", error))?;
     let workspace_roots = crate::programmatic::analysis_context::workspace_roots_for_workspaces(
         resolved,
@@ -356,7 +358,7 @@ fn run_programmatic_health_on_engine(
         None => &crate::programmatic::extensions::ExtensionCoverageProvider,
     };
     let mut result = loaded
-        .run_with_scope_and_provider(&health_options, workspace_roots, provider)
+        .run_with_scope_and_provider(health_options, workspace_roots, provider)
         .map_err(|error| programmatic_health_error("health", error))?;
     // The result holds no file list, so the project walk checks each glob.
     let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
@@ -554,6 +556,9 @@ fn health_execution_options<'a>(
             COMPLEXITY_BREAKDOWN: run.complexity_breakdown,
             PRODUCTION: resolved.production_override().unwrap_or(false),
             ALLOW_REMOTE_EXTENDS: resolved.allow_remote_extends(),
+            SECTION_SELECTED: run
+                .sections
+                .contains(crate::programmatic::DerivedComplexityOptions::ANY_SECTION),
             COMPLEXITY: run
                 .sections
                 .contains(crate::programmatic::DerivedComplexityOptions::COMPLEXITY),
@@ -669,7 +674,9 @@ pub(super) fn run_health_in_run(
         &options.analysis,
         "health analysis",
     )?;
-    let health = resolved.install(|| run_programmatic_health_on_engine(resolved, options, run))?;
+    let health_options = derive_programmatic_health_execution_options(resolved, options);
+    let health = resolved
+        .install(|| run_programmatic_health_on_engine(resolved, options, &health_options, run))?;
     Ok(assemble_health_programmatic_output(options, health))
 }
 

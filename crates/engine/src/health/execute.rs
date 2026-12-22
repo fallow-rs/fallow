@@ -88,10 +88,11 @@ where
         workspaces,
         mut workspace_diagnostics,
     } = input;
-    workspace_diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
+    workspace_diagnostics.extend(crate::requested_rule_off::health_run_diagnostics(
         &config,
-        opts.selection.explicit(),
-        true,
+        opts,
+        &files,
+        modules.as_ref(),
     ));
     apply_selection(opts, &mut config);
     let modules = modules.as_ref();

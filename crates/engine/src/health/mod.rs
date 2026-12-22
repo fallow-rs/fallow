@@ -591,6 +591,11 @@ fallow_types::flag_set! {
         USE_SHARED_DIFF_INDEX,
         /// Whether the caller selected identity matching explicitly.
         BASELINE_MODE_EXPLICIT,
+        /// The run is the health command itself, not a section of a combined
+        /// run, an audit or another command.
+        STANDALONE,
+        /// The request selects one or more sections by name.
+        SECTION_SELECTED,
         /// Render the complexity findings section.
         COMPLEXITY,
         /// Render the per-file health scores section.

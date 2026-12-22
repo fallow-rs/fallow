@@ -117,12 +117,14 @@ impl WorkspaceDiagnosticKind {
         })
     }
 
-    /// The rule and the selector of a `requested-rule-off` entry. `None` for
-    /// every other kind.
+    /// The rule, the selector and the family members of a
+    /// `requested-rule-off` entry. `None` for every other kind.
     #[must_use]
-    pub fn requested_rule_off(&self) -> Option<(&str, &str)> {
+    pub fn requested_rule_off(&self) -> Option<(&str, &str, &[String])> {
         match self {
-            Self::RequestedRuleOff { rule, flag } => Some((rule.as_str(), flag.as_str())),
+            Self::RequestedRuleOff { rule, flag, rules } => {
+                Some((rule.as_str(), flag.as_str(), rules.as_slice()))
+            }
             _ => None,
         }
     }
@@ -219,9 +221,16 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
             "Fallow did not check the duplication threshold because rules.code-duplication is off."
                 .to_owned()
         }
-        WorkspaceDiagnosticKind::RequestedRuleOff { rule, flag } => format!(
-            "{rule} is off in config, so {flag} did not check it. Set the rule to \"error\" or \
-             \"warn\" to run this check."
+        WorkspaceDiagnosticKind::RequestedRuleOff { rule, flag, rules } if rules.is_empty() => {
+            format!(
+                "{rule} is off in config, so {flag} did not check it. Set the rule to \"error\" or \
+                 \"warn\" to run this check."
+            )
+        }
+        WorkspaceDiagnosticKind::RequestedRuleOff { flag, rules, .. } => format!(
+            "Each rule that {flag} can report is off in config ({}), so {flag} did not check them. \
+             Set a rule to \"error\" or \"warn\" to run its check.",
+            short_rule_names(rules).join(", ")
         ),
         _ => String::new(),
     }
@@ -262,4 +271,31 @@ fn ineffective_override_message(rule: &str, files: &[String], reason: &str) -> S
         "{prefix}: {rule} is a project-level rule, so fallow reads only the top-level severity. \
          {remedy}"
     )
+}
+
+/// The most names that a note lists before it gives a count.
+const MAX_LISTED_RULES: usize = 6;
+
+/// The names of `rules` for a one-line note. A group stands for its rules when
+/// the list has all of them. A long list ends with the count of the rest.
+#[must_use]
+pub fn short_rule_names(rules: &[String]) -> Vec<String> {
+    let mut rest: Vec<&str> = rules.iter().map(String::as_str).collect();
+    let mut names = Vec::new();
+    for (group, members) in crate::rules::RULE_GROUPS {
+        let is_member = |code: &str| {
+            crate::rules::Rule::from_code(code).is_some_and(|rule| members.contains(rule))
+        };
+        let count = rest.iter().filter(|code| is_member(code)).count();
+        if count > 1 && count == members.iter().count() {
+            names.push(format!("all {group} rules"));
+            rest.retain(|code| !is_member(code));
+        }
+    }
+    names.extend(rest.into_iter().map(str::to_owned));
+    if names.len() > MAX_LISTED_RULES {
+        let more = names.split_off(MAX_LISTED_RULES - 1).len();
+        names.push(format!("and {more} more"));
+    }
+    names
 }
