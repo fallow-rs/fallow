@@ -3,16 +3,18 @@
 //! Detects Nitro server engine projects. Credits the config files, the server
 //! entry, the scan directories below `serverDir` and `scanDirs`, and the
 //! modules that `nitro.config.*` names. The rules follow `nitro` 3 (`loadOptions`
-//! and `scanHandlers`). The defaults for a config without `serverDir` also cover
-//! `nitropack` 2, which scans the package root.
+//! and `scanHandlers`). Nitro 3 scans no directory by default. `nitropack` 2
+//! scans the package root, so the static entry patterns are its defaults.
 
 use std::path::{Path, PathBuf};
 
 use fallow_config::PackageJson;
+use oxc_ast::ast::ObjectPropertyKind;
 
 use crate::discover::project_read;
 
 use super::config_parser::{self, ParsedConfigAst};
+use super::production_output::strict_static_config_object;
 use super::registry::EmptyEntryPatterns;
 use super::{PathRule, Plugin, PluginResult};
 
@@ -35,14 +37,30 @@ const SCAN_IGNORE: &[&str] = &[
 /// them. Nitro tries `server.<ext>` and then `server.node.<ext>` for each one.
 const SERVER_ENTRY_EXTENSIONS: &[&str] = &["ts", "js", "mts", "mjs", "tsx", "jsx"];
 
-/// The scan directories when no config sets `serverDir`. `nitropack` 2 also
-/// loads test files from them, so these patterns exclude nothing.
+/// The scan directories of `nitropack` 2. They also stay for a Nitro 3 package
+/// whose `serverDir` the plugin cannot read. `ignorePluginEntries` items name
+/// these patterns by their exact text.
 const ENTRY_PATTERNS: &[&str] = &[
-    concat!("server/**/*.", scan_extensions!()),
-    concat!("routes/**/*.", scan_extensions!()),
-    concat!("api/**/*.", scan_extensions!()),
-    concat!("middleware/**/*.", scan_extensions!()),
+    "server/**/*.{ts,js}",
+    "routes/**/*.{ts,js}",
+    "api/**/*.{ts,js}",
+    "middleware/**/*.{ts,js}",
 ];
+
+/// Files that can also set Nitro 3 options: the config of a bundler that runs
+/// the `nitro()` plugin, and the other files that c12 merges.
+const OTHER_OPTION_SOURCES: &[(&str, &[&str])] = &[
+    ("vite.config", MODULE_CONFIG_EXTENSIONS),
+    ("rsbuild.config", MODULE_CONFIG_EXTENSIONS),
+    (".config/nitro", MODULE_CONFIG_EXTENSIONS),
+    (
+        ".config/nitro",
+        &["json", "jsonc", "json5", "yaml", "yml", "toml"],
+    ),
+    ("", &["nitrorc"]),
+];
+
+const MODULE_CONFIG_EXTENSIONS: &[&str] = &["js", "ts", "mjs", "cjs", "mts", "cts"];
 
 const CONFIG_PATTERNS: &[&str] = &[
     "nitro.config.{js,ts,mjs,cjs,mts,cts}",
@@ -102,16 +120,24 @@ impl Plugin for NitroPlugin {
         TOOLING_DEPENDENCIES
     }
 
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        self.resolve_config_in_project(ast, root, root)
+    }
+
     /// Nitro reads the config of the directory that it runs in. The root run
     /// also reads the config of a nested app, so each path resolves against the
     /// config directory, and only a config at `root` replaces the defaults.
-    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+    fn resolve_config_in_project(
+        &self,
+        ast: &ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
-        let Some(app_dir) = ast
-            .path
-            .parent()
-            .and_then(|dir| dir_below_root(dir, root))
-            .filter(|_| is_active_config(ast.path))
+        let Some(config_dir) = ast.path.parent() else {
+            return result;
+        };
+        let Some(app_dir) = dir_below_root(config_dir, root).filter(|_| is_active_config(ast.path))
         else {
             return result;
         };
@@ -120,45 +146,15 @@ impl Plugin for NitroPlugin {
         for module in configured_modules(ast) {
             push_module_entry(&mut result, &module, ast.path, root);
         }
-
-        let server_dir = ServerDir::read(ast, root);
-        let server_entry = ServerEntry::read(ast);
-        let scan_names = ScanNames::read(ast);
+        let scan = ScanOptions::read(ast);
         for dir in ast.string_array(&["scanDirs"]) {
             if let Some(dir) = config_dir_value(Path::new(&dir), ast.path, root) {
-                result.entry_patterns.extend(scan_names.rules(&dir));
+                result.entry_patterns.extend(scan.rules(&dir));
             }
         }
-
-        if server_dir != ServerDir::Unset || server_entry != ServerEntry::Detect {
-            let is_root_config = app_dir.is_empty();
-            if is_root_config {
-                result.replace_entry_patterns = true;
-                result.empty_entry_patterns = EmptyEntryPatterns::RemoveDefaults;
-            }
-            match &server_dir {
-                ServerDir::Unset if is_root_config => {
-                    result.entry_patterns.extend(default_scan_rules());
-                }
-                ServerDir::Unset | ServerDir::NotInPackage => {}
-                ServerDir::Path(dir) => result.entry_patterns.extend(scan_names.rules(dir)),
-            }
-            match server_entry {
-                ServerEntry::Disabled => {}
-                ServerEntry::Handler(handler) => {
-                    push_module_entry(&mut result, &handler, ast.path, root);
-                }
-                ServerEntry::Detect => {
-                    let configured = match &server_dir {
-                        ServerDir::Path(dir) => Some(dir.as_str()),
-                        ServerDir::Unset | ServerDir::NotInPackage => None,
-                    };
-                    result.entry_patterns.extend(
-                        detect_server_entry(root, configured, &app_dir)
-                            .map(|entry| PathRule::new(globset::escape(&entry))),
-                    );
-                }
-            }
+        let version = NitroVersion::nearest(config_dir, project_root);
+        if version != NitroVersion::Two {
+            push_server_options(&mut result, ast, root, &app_dir, version, &scan);
         }
 
         for rule in &mut result.entry_patterns {
@@ -170,14 +166,12 @@ impl Plugin for NitroPlugin {
     /// Nitro compiles production builds into a self-contained `.output`
     /// directory by bundling code and tracing external runtime packages.
     ///
-    /// Without a config, Nitro 3 looks for the server entry in the package
-    /// root. `nitropack` 2 has no server entry.
+    /// Without a config, Nitro 3 looks for the server entry in the package root
+    /// and scans no directory.
     fn resolve_package_json(&self, pkg: &PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        let deps = pkg.all_dependency_names();
-        let is_nitropack_only =
-            deps.iter().any(|dep| dep == "nitropack") && !deps.iter().any(|dep| dep == "nitro");
-        let server_entry = (!is_nitropack_only)
+        let version = NitroVersion::of_manifest(pkg);
+        let server_entry = (version != NitroVersion::Two)
             .then(|| detect_server_entry(root, None, ""))
             .flatten();
         result.set_production_output_bundling(super::production_output::nitro_package_bundling(
@@ -190,15 +184,108 @@ impl Plugin for NitroPlugin {
                 package_relative: true,
                 ..PathRule::new(entry)
             }));
+        if version == NitroVersion::Three
+            && !has_any_file(root, CONFIG_FILES.iter().copied())
+            && !has_other_option_source(root)
+        {
+            result.replace_entry_patterns = true;
+            result.empty_entry_patterns = EmptyEntryPatterns::RemoveDefaults;
+        }
         result
+    }
+}
+
+/// The Nitro major version that a manifest declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NitroVersion {
+    /// Only `nitropack`: it scans the package root and has no server entry.
+    Two,
+    /// `nitro`: it detects a server entry and scans no directory by default.
+    Three,
+    /// No manifest names either package, so the defaults of both apply.
+    Unknown,
+}
+
+impl NitroVersion {
+    fn of_manifest(pkg: &PackageJson) -> Self {
+        let deps = pkg.all_dependency_names();
+        if deps.iter().any(|dep| dep == "nitro") {
+            Self::Three
+        } else if deps.iter().any(|dep| dep == "nitropack") {
+            Self::Two
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// The version in the nearest manifest that names a Nitro package, from
+    /// `dir` up to `project_root`.
+    fn nearest(dir: &Path, project_root: &Path) -> Self {
+        dir.ancestors()
+            .take_while(|dir| dir.starts_with(project_root))
+            .filter_map(|dir| {
+                let source =
+                    project_read::read_project_file(project_root, &dir.join("package.json"))?;
+                PackageJson::parse(&source).ok()
+            })
+            .map(|pkg| Self::of_manifest(&pkg))
+            .find(|version| *version != Self::Unknown)
+            .unwrap_or(Self::Unknown)
+    }
+}
+
+/// Add the entries that `serverDir` and `serverEntry` select for the app in
+/// `app_dir`, which is relative to `root`.
+fn push_server_options(
+    result: &mut PluginResult,
+    ast: &ParsedConfigAst<'_, '_>,
+    root: &Path,
+    app_dir: &str,
+    version: NitroVersion,
+    scan: &ScanOptions,
+) {
+    let server_dir = ServerDir::read(ast, root);
+    let server_entry = ServerEntry::read(ast);
+    let keeps_defaults = match server_dir {
+        ServerDir::Unreadable => true,
+        ServerDir::Unset => {
+            version == NitroVersion::Unknown || has_other_option_source(&root.join(app_dir))
+        }
+        ServerDir::NotInPackage | ServerDir::Path(_) => false,
+    };
+    let is_default = keeps_defaults && server_entry == ServerEntry::Detect;
+    if app_dir.is_empty() && !is_default {
+        result.replace_entry_patterns = true;
+        result.empty_entry_patterns = EmptyEntryPatterns::RemoveDefaults;
+        if keeps_defaults {
+            result.entry_patterns.extend(default_scan_rules());
+        }
+    }
+
+    let server_dir = match &server_dir {
+        ServerDir::Path(dir) => Some(dir.as_str()),
+        ServerDir::Unset | ServerDir::Unreadable | ServerDir::NotInPackage => None,
+    };
+    if let Some(dir) = server_dir {
+        result.entry_patterns.extend(scan.rules(dir));
+    }
+    match server_entry {
+        ServerEntry::Disabled => {}
+        ServerEntry::Handler(handler) => push_module_entry(result, &handler, ast.path, root),
+        ServerEntry::Detect => result.entry_patterns.extend(
+            detect_server_entry(root, server_dir, app_dir)
+                .map(|entry| PathRule::new(globset::escape(&entry))),
+        ),
     }
 }
 
 /// The `serverDir` option, relative to the package root.
 #[derive(Debug, PartialEq, Eq)]
 enum ServerDir {
-    /// The config does not set the option, or the value is not static.
+    /// The config object is static and does not have the option.
     Unset,
+    /// The option can have a value that the plugin cannot read.
+    Unreadable,
     /// `false`, or a directory outside the package. No file of the package is
     /// in it.
     NotInPackage,
@@ -208,16 +295,46 @@ enum ServerDir {
 
 impl ServerDir {
     fn read(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Self {
-        let raw = match ast.boolean(&["serverDir"]) {
+        const KEY: &str = "serverDir";
+        let raw = match ast.boolean(&[KEY]) {
             Some(false) => return Self::NotInPackage,
             Some(true) => PathBuf::from("server"),
-            None => match ast.path(&["serverDir"]) {
+            None => match ast.path(&[KEY]) {
                 Some(raw) => raw,
-                None => return Self::Unset,
+                None if is_option_absent(ast, KEY) => return Self::Unset,
+                None => return Self::Unreadable,
             },
         };
         config_dir_value(&raw, ast.path, root).map_or(Self::NotInPackage, Self::Path)
     }
+}
+
+/// Whether the config sets no `key`. A spread, a dynamic key, `extends` and an
+/// environment block such as `$production` can each set it, so they give
+/// `false`.
+fn is_option_absent(ast: &ParsedConfigAst<'_, '_>, key: &str) -> bool {
+    let is_json = ast
+        .path
+        .extension()
+        .is_some_and(|ext| ext == "json" || ext == "jsonc");
+    ast.read(|program| {
+        let config = if is_json {
+            config_parser::find_config_object(program)?
+        } else {
+            strict_static_config_object(program, &["defineConfig", "defineNitroConfig"])?
+        };
+        let can_set_key = config.properties.iter().any(|property| {
+            let ObjectPropertyKind::ObjectProperty(property) = property else {
+                return true;
+            };
+            property.key.static_name().is_none_or(|name| {
+                name.as_str()
+                    .is_none_or(|name| name == key || name == "extends" || name.starts_with('$'))
+            })
+        });
+        Some(!can_set_key)
+    })
+    .unwrap_or(false)
 }
 
 /// The `serverEntry` option.
@@ -241,11 +358,16 @@ impl ServerEntry {
     }
 }
 
-/// The names of the directories that Nitro scans recursively below each scan
-/// directory.
-struct ScanNames(Vec<String>);
+/// The options that select the files of each scan directory.
+struct ScanOptions {
+    /// The directories that Nitro scans recursively.
+    names: Vec<String>,
+    /// The `ignore` globs, relative to each scan directory. A glob also ignores
+    /// the files below a directory that it matches.
+    ignore: Vec<String>,
+}
 
-impl ScanNames {
+impl ScanOptions {
     fn read(ast: &ParsedConfigAst<'_, '_>) -> Self {
         let configured = |key: &str, default: &str| {
             ast.string(&[key])
@@ -261,7 +383,16 @@ impl ScanNames {
         if ast.boolean(&["experimental", "tasks"]) == Some(true) {
             names.push("tasks".to_owned());
         }
-        Self(names)
+        let ignore = ast
+            .string_array(&["ignore"])
+            .iter()
+            // Nitro drops each glob that names a parent directory.
+            .filter(|glob| !glob.contains("../"))
+            .map(|glob| glob.trim_start_matches("./").trim_end_matches('/'))
+            .filter(|glob| !glob.is_empty() && !glob.starts_with('/'))
+            .flat_map(|glob| [glob.to_owned(), format!("{glob}/**")])
+            .collect();
+        Self { names, ignore }
     }
 
     /// The rules for one scan directory, which is relative to the package root.
@@ -273,19 +404,29 @@ impl ScanNames {
             let dir = globset::escape(&config_parser::path_to_config_string(&dir));
             join_relative(&dir, glob)
         };
-        self.0
+        let ignore: Vec<String> = self
+            .ignore
+            .iter()
+            .map(|glob| join_relative(&globset::escape(scan_dir), glob))
+            .collect();
+        self.names
             .iter()
             .map(|name| below(name, concat!("**/*.", scan_extensions!())))
             .chain([
                 below("modules", concat!("*.", scan_extensions!())),
                 below("modules", concat!("*/index.", scan_extensions!())),
             ])
-            .map(|pattern| PathRule::new(pattern).with_excluded_globs(SCAN_IGNORE.iter().copied()))
+            .map(|pattern| {
+                PathRule::new(pattern)
+                    .with_excluded_globs(SCAN_IGNORE.iter().copied())
+                    .with_excluded_extglobs(&ignore)
+            })
             .collect()
     }
 }
 
-/// The static defaults, for a config that changes only the server entry.
+/// The static defaults, for a config that changes only the server entry. They
+/// keep their names, so `ignorePluginEntries` still removes them.
 fn default_scan_rules() -> impl Iterator<Item = PathRule> {
     ENTRY_PATTERNS.iter().map(|pattern| PathRule {
         default_name: Some((*pattern).to_owned()),
@@ -309,8 +450,8 @@ fn detect_server_entry(root: &Path, server_dir: Option<&str>, app_dir: &str) -> 
         .find(|entry| project_read::is_probed_file(&root.join(entry)))
 }
 
-/// The modules that a config names by path. A `modules` value without a leading
-/// `.` or `/` can name a package, so it is not a path.
+/// The modules that a config names by path. A `modules` value that is not
+/// relative or absolute can name a package, so it is not a path.
 fn configured_modules(ast: &ParsedConfigAst<'_, '_>) -> Vec<PathBuf> {
     let mut modules = ast.array_object_strings(&["handlers"], "handler");
     modules.extend(ast.array_object_strings(&["devHandlers"], "handler"));
@@ -323,7 +464,7 @@ fn configured_modules(ast: &ParsedConfigAst<'_, '_>) -> Vec<PathBuf> {
     modules.extend(
         ast.string_array(&["modules"])
             .into_iter()
-            .filter(|module| module.starts_with(['.', '/'])),
+            .filter(|module| module.starts_with(['.', '/']) || Path::new(module).is_absolute()),
     );
     modules.into_iter().map(PathBuf::from).collect()
 }
@@ -338,10 +479,30 @@ fn push_module_entry(result: &mut PluginResult, module: &Path, config_path: &Pat
 /// in the same directory.
 fn is_active_config(config_path: &Path) -> bool {
     let own_name = config_path.file_name();
-    !CONFIG_FILES
+    let higher_priority = CONFIG_FILES
         .iter()
-        .take_while(|name| Some(std::ffi::OsStr::new(name)) != own_name)
-        .any(|name| project_read::is_probed_file(&config_path.with_file_name(name)))
+        .copied()
+        .take_while(|name| Some(std::ffi::OsStr::new(name)) != own_name);
+    !config_path
+        .parent()
+        .is_some_and(|dir| has_any_file(dir, higher_priority))
+}
+
+/// Whether a file next to the Nitro config can set options that the plugin
+/// does not read.
+fn has_other_option_source(dir: &Path) -> bool {
+    has_any_file(
+        dir,
+        OTHER_OPTION_SOURCES.iter().flat_map(|(stem, extensions)| {
+            extensions.iter().map(move |ext| format!("{stem}.{ext}"))
+        }),
+    )
+}
+
+fn has_any_file(dir: &Path, names: impl IntoIterator<Item = impl AsRef<Path>>) -> bool {
+    names
+        .into_iter()
+        .any(|name| project_read::is_probed_file(&dir.join(name)))
 }
 
 /// A directory option of the config, relative to `root`: empty for `root`

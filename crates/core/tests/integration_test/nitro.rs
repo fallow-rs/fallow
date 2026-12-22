@@ -4,6 +4,8 @@ use super::common::{create_config, create_production_config};
 
 const NITRO: &str =
     r#"{ "name": "app", "private": true, "devDependencies": { "nitro": "^3.0.0" } }"#;
+const NITROPACK: &str =
+    r#"{ "name": "app", "private": true, "devDependencies": { "nitropack": "^2.0.0" } }"#;
 const HANDLER: &str = "export default () => 'ok';";
 
 fn write_project(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -101,7 +103,8 @@ fn server_options_select_the_entry_and_the_scan_directory() {
         "src/backend/plugins/live.ts",
         "outside/plugins/unused.ts",
     ];
-    let cases: [(&str, &str, &[&str]); 6] = [
+    let cases: [(&str, &str, &[&str]); 7] = [
+        ("nitro.config.ts", "export default {};", &["server.ts"]),
         (
             "nitro.config.ts",
             r#"export default { serverDir: "src/backend" };"#,
@@ -115,7 +118,7 @@ fn server_options_select_the_entry_and_the_scan_directory() {
         (
             "nitro.config.ts",
             "export default { serverEntry: false };",
-            &["routes/drop.mjs"],
+            &[],
         ),
         (
             "nitro.config.ts",
@@ -172,9 +175,80 @@ fn nested_config_applies_only_below_its_own_directory() {
             !unused.contains(&"src/backend/plugins/live.ts".to_owned()),
             "{nested}: {unused:?}"
         );
+        assert!(
+            !unused.contains(&"zzz/plugins/nested.ts".to_owned()),
+            "{nested}: {unused:?}"
+        );
         for file in ["plugins/wrong.ts", "zzz/lib/orphan.ts"] {
             assert!(unused.contains(&file.to_owned()), "{nested}: {unused:?}");
         }
+    }
+}
+
+/// Nitro detects the server entry of a nested app whose config sets no option.
+#[test]
+fn nested_config_without_options_detects_its_server_entry() {
+    let unused = unused_files(&[
+        ("package.json", NITRO),
+        ("zzz/nitro.config.ts", "export default {};"),
+        ("zzz/server.ts", HANDLER),
+        ("zzz/server.js", HANDLER),
+    ]);
+    assert!(!unused.contains(&"zzz/server.ts".to_owned()), "{unused:?}");
+    assert!(unused.contains(&"zzz/server.js".to_owned()), "{unused:?}");
+}
+
+/// `nitropack` 2 scans the package root and has no server entry. Nitro 3 scans
+/// nothing unless an option names a directory.
+#[test]
+fn each_nitro_version_has_its_own_defaults() {
+    let sources = ["server.ts", "routes/drop.ts", "server/view.tsx"];
+    let config = ("nitro.config.ts", "export default {};");
+    let vite = (
+        "vite.config.ts",
+        "import { nitro } from 'nitro/vite'; export default { plugins: [nitro({ serverDir: '.' })] };",
+    );
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, Files, &[&str]); 5] = [
+        (NITRO, &[], &["routes/drop.ts", "server/view.tsx"]),
+        (NITRO, &[config], &["routes/drop.ts", "server/view.tsx"]),
+        (NITRO, &[vite], &["server/view.tsx"]),
+        (NITROPACK, &[], &["server.ts", "server/view.tsx"]),
+        (NITROPACK, &[config], &["server.ts", "server/view.tsx"]),
+    ];
+    for (manifest, configs, expected) in cases {
+        let mut files = vec![("package.json", manifest)];
+        files.extend(configs);
+        files.extend(sources.map(|source| (source, HANDLER)));
+        let mut unused = unused_files(&files);
+        unused.retain(|path| sources.contains(&path.as_str()));
+        assert_eq!(unused, expected, "{manifest} {configs:?}");
+    }
+}
+
+/// Nitro matches each `ignore` glob against the path below the scan directory.
+#[test]
+fn ignored_files_in_a_scan_directory_are_unused() {
+    let sources = [
+        "app/api/skipped.ts",
+        "app/modules/sample.ts",
+        "app/plugins/initialize.ts",
+        "app/routes/deep/a.ts",
+        "app/routes/live.ts",
+    ];
+    for (ignore, expected) in [
+        (
+            r#"["plugins/**", "./modules/", "**/deep", "@(api)/**"]"#,
+            &sources[..4],
+        ),
+        (r#"["app/plugins/**", "*.ts", "../app/routes/**"]"#, &[]),
+    ] {
+        let config = format!(r#"{{ "serverDir": "app", "ignore": {ignore} }}"#);
+        assert_eq!(
+            unused_with_config(("nitro.config.json", &config), &sources),
+            expected,
+            "{ignore}"
+        );
     }
 }
 

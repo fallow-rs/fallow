@@ -668,7 +668,7 @@ fn is_html_entry_path(path: &str) -> bool {
 /// callbacks, and unmutated top-level `const` bindings. Rejects conditionals,
 /// multi-branch functions, `mergeConfig` / unknown wrappers, and mutated
 /// bindings so callers fail closed.
-fn strict_static_config_object<'a>(
+pub(super) fn strict_static_config_object<'a>(
     program: &'a Program<'a>,
     transparent_wrappers: &[&str],
 ) -> Option<&'a ObjectExpression<'a>> {
