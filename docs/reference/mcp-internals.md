@@ -48,7 +48,9 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
   outside the roots. An error about such a file must not show its text.
   `crates/mcp/src/outside_config.rs` replaces the error of a `config` outside
   the roots and the project, for a direct call and for a host call. It keeps
-  the path and the position. With `FALLOW_MCP_ALLOW_ANY_ROOT=1` it keeps the
+  the path and the position, or the name of the setting that is not valid. A
+  new error code that quotes only an argument of the call goes in
+  `ARGUMENT_CODES`. With `FALLOW_MCP_ALLOW_ANY_ROOT=1` it keeps the
   error. The coverage reader of the engine has the same rule for a file
   outside the project, on every surface.
 - The fix runner checks write access to each file in an approved fix plan.

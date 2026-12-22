@@ -58,6 +58,8 @@ struct V8Script {
     functions: Vec<V8FunctionCoverage>,
 }
 
+use super::scoring::coverage_error;
+
 mod probe;
 pub(super) use probe::{dump_files_in, is_v8_dump};
 
@@ -86,7 +88,7 @@ pub(super) fn load_v8_coverage_map(
     let mut first_error = None;
     let mut parsed_dumps = 0usize;
     for (dump_index, dump_file) in dump_files.iter().enumerate() {
-        let dump = match read_dump(dump_file) {
+        let dump = match read_dump(dump_file, scope.project_root) {
             Ok(dump) => dump,
             Err(error) => {
                 first_error.get_or_insert(error);
@@ -154,7 +156,7 @@ pub(super) fn load_v8_coverage_map(
         .collect())
 }
 
-fn read_dump(dump_file: &Path) -> Result<V8Dump, String> {
+fn read_dump(dump_file: &Path, project_root: Option<&Path>) -> Result<V8Dump, String> {
     let json = fallow_io::read_guard::read_to_string_bounded(
         dump_file,
         super::coverage_input::MAX_COVERAGE_FILE_BYTES,
@@ -165,12 +167,8 @@ fn read_dump(dump_file: &Path) -> Result<V8Dump, String> {
             dump_file.display()
         )
     })?;
-    serde_json::from_str(&json).map_err(|e| {
-        format!(
-            "failed to parse V8 coverage file {}: {e}",
-            dump_file.display()
-        )
-    })
+    serde_json::from_str(&json)
+        .map_err(|e| coverage_error::parse_error("V8 coverage file", dump_file, project_root, &e))
 }
 
 /// Identifies one script of one dump.
@@ -566,6 +564,24 @@ mod tests {
             error.contains("failed to parse V8 coverage file"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_dump_outside_the_project_shows_the_position_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let dump = dir.path().join("secret.json");
+        std::fs::write(&dump, r#"{"result": ["HUNTER2SECRET"]}"#).unwrap();
+        let scope = V8ScriptScope {
+            coverage_root: None,
+            project_root: Some(&root),
+            discovered_sources: None,
+        };
+        let error = load_v8_coverage_map(&[dump], &scope).unwrap_err();
+        assert!(!error.contains("HUNTER2SECRET"), "{error}");
+        assert!(error.contains("secret.json"), "{error}");
+        assert!(error.contains("line 1 column"), "{error}");
     }
 
     #[test]

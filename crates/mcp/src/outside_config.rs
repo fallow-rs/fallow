@@ -15,14 +15,26 @@ use serde_json::{Map, Value};
 
 use crate::root_scope::RootScope;
 
-/// The start of the error codes that the server or the engine gives before it
-/// reads the config file, so the error holds no text of that file.
-const CODES_BEFORE_THE_READ: [&str; 2] = ["FALLOW_MCP_", "FALLOW_INVALID_"];
+/// The error codes that only quote an argument of the call. Other
+/// `FALLOW_INVALID_` codes can quote a value of the config file, for example
+/// `FALLOW_INVALID_COVERAGE_ROOT` for `health.coverageRoot`.
+const ARGUMENT_CODES: [&str; 8] = [
+    "FALLOW_INVALID_ROOT",
+    "FALLOW_INVALID_CONFIG_PATH",
+    "FALLOW_INVALID_THREADS",
+    "FALLOW_INVALID_DIFF_FILE",
+    "FALLOW_INVALID_FINDING_ID",
+    "FALLOW_INVALID_TRACE_OPTIONS",
+    "FALLOW_INVALID_GUARD_TARGET",
+    "FALLOW_INVALID_INSPECT_TARGET",
+];
 
-/// The `config` and the `root` of one tool call.
+/// The `config` argument of one tool call, with the arguments that decide
+/// what an error can quote.
 pub struct ConfigArgument {
     config: String,
     root: String,
+    has_coverage: bool,
 }
 
 impl ConfigArgument {
@@ -34,24 +46,38 @@ impl ConfigArgument {
         Some(Self {
             config: config.to_owned(),
             root: root.unwrap_or(".").to_owned(),
+            has_coverage: text("coverage").is_some(),
         })
     }
 
     /// The error body to send for `error`, the error body of the call. `cwd`
     /// is the working directory of the server.
     pub fn redact(&self, error: String, scope: &RootScope, cwd: &Path) -> String {
-        if !self.can_quote_the_file(&error) || self.is_inside(scope, cwd) {
+        let body = match serde_json::from_str(&error) {
+            Ok(Value::Object(body)) => Some(body),
+            _ => None,
+        };
+        if !self.can_quote_the_file(&error, body.as_ref()) || self.is_inside(scope, cwd) {
             return error;
         }
-        let position = position_in(&error)
-            .map(|(line, column)| format!(" at line {line} column {column}"))
-            .unwrap_or_default();
-        let message = format!(
-            "failed to load config: `{}` does not load{position}. The text of a config file \
-             outside the project is not shown",
-            self.config
-        );
-        let Ok(Value::Object(mut body)) = serde_json::from_str(&error) else {
+        let code = body.as_ref().and_then(|body| body.get("code"));
+        let problem = if code.is_none_or(|code| code == "FALLOW_CONFIG_LOAD_FAILED") {
+            let position = position_in(&error)
+                .map(|(line, column)| format!(" at line {line} column {column}"))
+                .unwrap_or_default();
+            format!(
+                "failed to load config: `{}` does not load{position}",
+                self.config
+            )
+        } else {
+            format!(
+                "a setting of the config file `{}` is not valid",
+                self.config
+            )
+        };
+        let message =
+            format!("{problem}. The text of a config file outside the project is not shown");
+        let Some(mut body) = body else {
             return crate::tools::validation_error_body(message);
         };
         body.retain(|key, value| {
@@ -62,20 +88,22 @@ impl ConfigArgument {
     }
 
     /// Whether `error` can hold text of the config file: it speaks of a
-    /// config, or it names the file.
-    fn can_quote_the_file(&self, error: &str) -> bool {
-        let code = serde_json::from_str::<Value>(error)
-            .ok()
-            .and_then(|body| body["code"].as_str().map(str::to_owned));
-        if code.is_some_and(|code| {
-            CODES_BEFORE_THE_READ
-                .iter()
-                .any(|start| code.starts_with(start))
-        }) {
+    /// config, it names the file, or it is about a setting of the file.
+    fn can_quote_the_file(&self, error: &str, body: Option<&Map<String, Value>>) -> bool {
+        let field = |name| body.and_then(|body| body.get(name)).and_then(Value::as_str);
+        if field("code")
+            .is_some_and(|code| code.starts_with("FALLOW_MCP_") || ARGUMENT_CODES.contains(&code))
+        {
             return false;
         }
+        let is_setting = match field("context") {
+            Some("health.coverageRoot") => true,
+            Some("health.coverage") => !self.has_coverage,
+            _ => false,
+        };
         let name = Path::new(&self.config).file_name();
-        error.to_ascii_lowercase().contains("config")
+        is_setting
+            || error.to_ascii_lowercase().contains("config")
             || name.is_some_and(|name| error.contains(&*name.to_string_lossy()))
     }
 
@@ -203,6 +231,21 @@ mod tests {
         ] {
             let shown = Fixture::new().redact("../secret.json", &error);
             assert_eq!(shown, error.to_string());
+        }
+    }
+
+    #[test]
+    fn a_value_of_a_config_setting_is_not_shown() {
+        for (code, context) in [
+            ("FALLOW_INVALID_COVERAGE_ROOT", "health.coverageRoot"),
+            ("FALLOW_INVALID_COVERAGE_PATH", "health.coverage"),
+        ] {
+            let error = json!({
+                "error": true, "message": "got 'HUNTER2'", "code": code, "context": context
+            });
+            let shown = Fixture::new().redact("../secret.json", &error);
+            assert!(!shown.contains("HUNTER2"), "{shown}");
+            assert!(shown.contains(context), "{shown}");
         }
     }
 

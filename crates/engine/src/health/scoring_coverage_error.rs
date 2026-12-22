@@ -8,7 +8,8 @@ use std::path::Path;
 /// the file and the position only, because the message of the parser can show
 /// a value or a field name of that file. The config loader has the same
 /// policy for a file outside the project.
-pub(super) fn parse_error(
+pub(in crate::health) fn parse_error(
+    kind: &str,
     file: &Path,
     project_root: Option<&Path>,
     error: &serde_json::Error,
@@ -19,10 +20,10 @@ pub(super) fn parse_error(
     });
     let file = file.display();
     if !outside {
-        return format!("failed to parse coverage data from {file}: {error}");
+        return format!("failed to parse {kind} {file}: {error}");
     }
     format!(
-        "failed to parse coverage data from {file}: the file is not a valid coverage map at line \
+        "failed to parse {kind} {file}: the file is not a valid coverage map at line \
          {} column {}. The text of a file outside the project is not shown",
         error.line(),
         error.column()
