@@ -1799,6 +1799,8 @@ mod lexical;
 mod lingui;
 mod lint_staged;
 mod lit;
+mod lunaria;
+mod markdoc;
 mod markdownlint;
 mod mintlify;
 mod mkdocs;

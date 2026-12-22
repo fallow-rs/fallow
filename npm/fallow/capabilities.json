@@ -12311,7 +12311,7 @@
     ]
   },
   "plugins": {
-    "count": 168,
+    "count": 170,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12368,6 +12368,8 @@
       "mintlify",
       "mkdocs",
       "velite",
+      "lunaria",
+      "markdoc",
       "ember",
       "eve",
       "vite",
