@@ -367,6 +367,26 @@ error by suppressing a downstream detector.
   that a second local helper builds again
   (`const setup = () => { const { ctx } = newService(); return { ctx }; }`)
   needs type inference and gives no credit.
+- A typed Svelte context counts as a factory of its value type (issue #7232).
+  `new Context<T>(name)` of `runed` gives `T` for `Ctx.get()`,
+  `Ctx.getOr(fallback)` and `Ctx.set(value)`. `createContext<T>()` of `svelte`
+  gives `T` for both functions of the pair. The context must be a
+  module-scope declaration with an explicit type argument. The dotted name
+  `Ctx.get` is the callee name in the facts, and it resolves through
+  re-exports of `Ctx`. A function that only returns such a read is a factory
+  too, when it is in the module that declares the context. A subclass of
+  `Context`, `import * as runed` and `$derived(Ctx.get())` are not followed.
+  A static method that returns `Ctx.set(new Self(...))` gives an instance of
+  its class when `Ctx` is an import or a runed context of the module. The `set`
+  of another local object can return a different value.
+- Markup of a component reads a factory result in two forms: a top-level local
+  of the script (`const c = make()` or `const c = Store.create()`, then
+  `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,
+  Vue with `<script setup>` and Astro. The callee must be a named or default
+  import. A template local, a parameter or a catch parameter with the name of
+  the import hides it, in a script too. A type-only import has no value to
+  hide. A name that the Svelte instance script declares hides the same name of
+  the module script.
 - A name with different bindings in a module resolves in lexical scope, so the
   result of `const store = createStore()` in one function does not credit the
   reads on `store` in another function. One exception prevents a false positive

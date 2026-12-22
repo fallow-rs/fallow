@@ -31,9 +31,14 @@ pub struct MarkupContext {
 
 impl MarkupContext {
     /// The script context for `name`, when no template local shadows it.
-    pub(super) fn script_for(&self, name: &str) -> Option<&ScriptBindingContext> {
+    pub(in crate::visitor) fn script_for(&self, name: &str) -> Option<&ScriptBindingContext> {
         let script = self.script.as_deref()?;
-        (!self.locals.iter().any(|local| local == name)).then_some(script)
+        (!self.has_local(name)).then_some(script)
+    }
+
+    /// Whether a template local has the name `name`.
+    pub(super) fn has_local(&self, name: &str) -> bool {
+        self.locals.iter().any(|local| local == name)
     }
 
     /// Whether `name` is a `createEventDispatcher()` binding of the script.

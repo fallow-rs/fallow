@@ -396,16 +396,19 @@ pub(super) fn function_body_returns_call_of(
     if call.optional {
         return None;
     }
-    let Expression::Identifier(callee) = &call.callee else {
-        return None;
+    let callee = match &call.callee {
+        Expression::Identifier(callee) => callee.name.to_string(),
+        _ => super::visit_di::context_read_callee(call)?,
     };
-    let callee = callee.name.as_str();
-    if formal_params_bind_identifier(params, callee)
-        || statements_declare_identifier(body.statements(), callee)
+    let root = callee
+        .split_once('.')
+        .map_or(callee.as_str(), |(root, _)| root);
+    if formal_params_bind_identifier(params, root)
+        || statements_declare_identifier(body.statements(), root)
     {
         return None;
     }
-    Some(callee.to_string())
+    Some(callee)
 }
 
 /// The properties of an object literal a function returns, flattened to dotted
@@ -579,7 +582,7 @@ pub(super) fn first_return_arg_in_statements<'b, 'a>(
 }
 
 /// Whether a parameter list binds `name` (including via destructuring / defaults).
-fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> bool {
+pub(super) fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> bool {
     let binds = |pattern: &BindingPattern<'_>| {
         pattern
             .get_binding_identifiers()
@@ -592,7 +595,7 @@ fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> b
 /// Whether any local declaration in `statements` (recursively through control
 /// flow, not into nested functions) binds `name`, a local that would shadow a
 /// module binding of the same name, making a `return name` untrustworthy. #1441.
-fn statements_declare_identifier(statements: &[Statement<'_>], name: &str) -> bool {
+pub(super) fn statements_declare_identifier(statements: &[Statement<'_>], name: &str) -> bool {
     statements
         .iter()
         .any(|stmt| statement_declares_identifier(stmt, name))

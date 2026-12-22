@@ -139,6 +139,16 @@ impl<'a> ModuleInfoExtractor {
                     returns_array: false,
                 });
             }
+            // `export const Ctx = new Context<Config>('key')`: `Ctx.get()` in
+            // another module gives a `Config`.
+            for (reader, class_local_name) in self.context_readers(local_name) {
+                out.push(FactoryReturnExport {
+                    export_name: format!("{}.{reader}", export.name),
+                    class_local_name: class_local_name.clone(),
+                    is_async: false,
+                    returns_array: false,
+                });
+            }
             // `export const make = (): Sheet[] => ...`: a consumer in another
             // module reads `Sheet` on an element of `make()`.
             if let Some(class_local_name) = self.local_function_array_return_types.get(local_name) {
@@ -151,6 +161,17 @@ impl<'a> ModuleInfoExtractor {
             }
         }
         out
+    }
+
+    /// The methods of the typed context `local_name`, with the value type.
+    fn context_readers(&self, local_name: &str) -> impl Iterator<Item = (&'static str, &String)> {
+        super::visit_di::CONTEXT_READS
+            .iter()
+            .filter_map(move |(method, _)| {
+                self.strict_factory_return_functions
+                    .get(&crate::visitor::join_dot(local_name, method))
+                    .map(|value_type| (*method, value_type))
+            })
     }
 
     /// The element class of a call of a top-level function that declares an

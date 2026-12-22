@@ -1391,10 +1391,13 @@ fn catch_parameter_shadowing_namespace_import_does_not_emit_factory_fact() {
 fn plain_object_calls_do_not_exhaust_factory_candidate_cap() {
     use std::fmt::Write;
     let mut source = String::from(
-        "import { string } from './zod';\nconst obj = { get: () => 1 };\nexport function run() {\n",
+        "import { store, string } from './zod';\nconst obj = { get: () => 1 };\nexport function run() {\n",
     );
     for i in 0..4100 {
-        let _ = writeln!(source, "  const v{i} = obj.get();");
+        let _ = writeln!(
+            source,
+            "  const v{i} = obj.get();\n  const {{ a: a{i}, b: b{i}, c: c{i} }} = store.get();"
+        );
     }
     source.push_str("  const s = string();\n  s.email();\n}\n");
     let info = parse_source(&source);
