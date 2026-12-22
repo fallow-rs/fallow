@@ -9,8 +9,8 @@
 )]
 
 use fallow_report_protocol::{
-    ErrorOutput, GateFile, GateFileReason, GateOutcome, GateOutcomes, GateStatus,
-    REPORT_PROTOCOL_VERSION, exit_code,
+    ErrorOutput, GateFile, GateFileReason, GateOutcome, GateOutcomes, GateStatus, InfoKind,
+    InfoOutput, REPORT_PROTOCOL_VERSION, exit_code,
 };
 
 fn to_json<T: serde::Serialize>(value: &T) -> String {
@@ -133,4 +133,16 @@ fn the_contract_constants_keep_their_values() {
     assert_eq!(exit_code::EXIT_OK, 0);
     assert_eq!(exit_code::EXIT_GATE_FAILED, 1);
     assert_eq!(exit_code::EXIT_INVALID_INPUT, 2);
+}
+
+#[test]
+fn an_info_document_is_a_success_document_with_a_kind() {
+    assert_eq!(
+        to_json(&InfoOutput::new(InfoKind::Version, "tool 1.2.3")),
+        concat!(
+            r#"{"kind":"version","protocol_version":1,"schema_version":1,"#,
+            r#""type_aware":{"enabled":false,"version":null},"#,
+            r#""message":"tool 1.2.3","exit_code":0}"#
+        )
+    );
 }

@@ -14,6 +14,7 @@ use crate::base_worktree::{
     apply_reusable_cache_size_cap, log_sweep_entries, resolve_cache_limits,
     sweep_reusable_caches_with_report,
 };
+use crate::report::sink::outln;
 use crate::report::{format_bytes, plural};
 use crate::{emit_input_error, report};
 
@@ -239,20 +240,20 @@ fn print_prune_human(
     counts: &PruneCounts,
 ) {
     if entries.is_empty() {
-        println!(
+        outln!(
             "audit cache prune: no cache entries found in {}",
             scan_root.display()
         );
         return;
     }
-    println!("{}", header_line(scan_root, limits));
+    outln!("{}", header_line(scan_root, limits));
     for entry in entries {
         // Lock-only leftovers can number in the thousands (issue #2169); they
         // collapse into one trailing count line instead of one row each.
         if matches!(entry.disposition.reason(), "lock-only" | "orphaned-lock") {
             continue;
         }
-        println!("{}", entry_row(entry, opts.dry_run));
+        outln!("{}", entry_row(entry, opts.dry_run));
     }
     if counts.lock_reclaimed > 0 {
         let verb = if opts.dry_run {
@@ -261,14 +262,14 @@ fn print_prune_human(
             "removed"
         };
         let s = plural(counts.lock_reclaimed);
-        println!(
+        outln!(
             "  {verb} {} lock file{s} with no cache",
             counts.lock_reclaimed,
         );
     }
     if counts.lock_only > 0 {
         let s = plural(counts.lock_only);
-        println!(
+        outln!(
             "  {} lock file{s} with no cache remain (harmless)",
             counts.lock_only,
         );
@@ -279,7 +280,7 @@ fn print_prune_human(
         } else {
             "entries"
         };
-        println!(
+        outln!(
             "  kept {} {plural_entries} owned by other live projects; run `fallow config cache clear --root <path> --yes` in a project to clear its own cache",
             counts.owner_live,
         );
@@ -291,7 +292,7 @@ fn print_prune_human(
             "deregistered"
         };
         let s = plural(counts.deregistered);
-        println!(
+        outln!(
             "  {verb} {} legacy git registration{s}; the cache stays warm on disk (not counted as reclaimed)",
             counts.deregistered,
         );
@@ -306,7 +307,7 @@ fn print_prune_human(
     let lock_entries = counts.lock_only + counts.lock_reclaimed;
     let found = counts.found - lock_entries;
     let plural_entries = if found == 1 { "entry" } else { "entries" };
-    println!(
+    outln!(
         "{verb} {} across {} of {found} {plural_entries}",
         format_bytes(counts.reclaimed_bytes),
         counts.removed - counts.lock_reclaimed,

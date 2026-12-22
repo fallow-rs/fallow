@@ -19,6 +19,7 @@ use fallow_output::{
 use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 
 /// Options for the `fallow project suppressions` subcommand.
 pub struct SuppressionsOptions<'a> {
@@ -218,9 +219,9 @@ fn print_file_path(display: &str) {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         if parent_str.is_empty() {
-            println!("  {}", file_name.bold());
+            outln!("  {}", file_name.bold());
         } else {
-            println!(
+            outln!(
                 "  {}{}{}",
                 parent_str.dimmed(),
                 "/".dimmed(),
@@ -228,7 +229,7 @@ fn print_file_path(display: &str) {
             );
         }
     } else {
-        println!("  {}", display.bold());
+        outln!("  {}", display.bold());
     }
 }
 
@@ -252,15 +253,15 @@ fn print_suppressions_human(
     }
 
     let label = format!("Suppression inventory ({})", output.summary.total);
-    println!("{} {}", "\u{25cf}".cyan(), label.cyan().bold());
+    outln!("{} {}", "\u{25cf}".cyan(), label.cyan().bold());
     for file in &output.files {
         print_suppression_file(file);
     }
 
-    println!();
-    println!("{} {}", "\u{25cf}".cyan(), "Totals by kind".cyan().bold());
+    outln!();
+    outln!("{} {}", "\u{25cf}".cyan(), "Totals by kind".cyan().bold());
     for row in &output.summary.by_kind {
-        println!("  {}: {}", kind_label(row.kind.as_deref()), row.count);
+        outln!("  {}: {}", kind_label(row.kind.as_deref()), row.count);
     }
 
     if !quiet {
@@ -350,7 +351,7 @@ fn print_suppression_file(file: &SuppressionInventoryFile) {
                 .as_deref()
                 .map_or_else(|| "reason: missing".to_string(), |r| format!("reason: {r}")),
         };
-        println!(
+        outln!(
             "    {} {}{} {}",
             format!(":{}", entry.line).dimmed(),
             kind_label(entry.kind.as_deref()).bold(),
@@ -390,7 +391,7 @@ fn print_suppressions_json(
     )
     .expect("JSON serialization should not fail");
 
-    println!(
+    outln!(
         "{}",
         json_style
             .serialize_report(value)

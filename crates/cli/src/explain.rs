@@ -77,22 +77,22 @@ fn render_explain_json(
 }
 
 fn print_explain_human(explanation: &ExplainOutput) -> ExitCode {
-    println!("{}", explanation.name.bold());
-    println!("{}", explanation.id.dimmed());
-    println!();
-    println!("{}", explanation.summary);
-    println!();
-    println!("{}", "Why it matters".bold());
-    println!("{}", explanation.rationale);
-    println!();
-    println!("{}", "Example".bold());
-    println!("{}", explanation.example);
-    println!();
+    outln!("{}", explanation.name.bold());
+    outln!("{}", explanation.id.dimmed());
+    outln!();
+    outln!("{}", explanation.summary);
+    outln!();
+    outln!("{}", "Why it matters".bold());
+    outln!("{}", explanation.rationale);
+    outln!();
+    outln!("{}", "Example".bold());
+    outln!("{}", explanation.example);
+    outln!();
     print_example_human(explanation);
-    println!("{}", "How to fix".bold());
-    println!("{}", explanation.how_to_fix);
-    println!();
-    println!("{} {}", "Docs:".dimmed(), explanation.docs.dimmed());
+    outln!("{}", "How to fix".bold());
+    outln!("{}", explanation.how_to_fix);
+    outln!();
+    outln!("{} {}", "Docs:".dimmed(), explanation.docs.dimmed());
     ExitCode::SUCCESS
 }
 
@@ -120,15 +120,15 @@ fn example_groups(
 fn print_example_human(explanation: &ExplainOutput) {
     for (title, files) in example_groups(explanation) {
         if let Some(title) = title {
-            println!("{title}:");
-            println!();
+            outln!("{title}:");
+            outln!();
         }
         for file in files {
-            println!("  {}", file.path.dimmed());
+            outln!("  {}", file.path.dimmed());
             for line in file.code.lines() {
-                println!("    {line}");
+                outln!("    {line}");
             }
-            println!();
+            outln!();
         }
     }
 }
@@ -142,49 +142,51 @@ fn fence_language(path: &str) -> &str {
 fn print_example_markdown(explanation: &ExplainOutput) {
     for (title, files) in example_groups(explanation) {
         if let Some(title) = title {
-            println!("**{title}**");
-            println!();
+            outln!("**{title}**");
+            outln!();
         }
         for file in files {
-            println!("`{}`", file.path);
-            println!();
-            println!("```{}", fence_language(&file.path));
-            println!("{}", file.code.trim_end());
-            println!("```");
-            println!();
+            outln!("`{}`", file.path);
+            outln!();
+            outln!("```{}", fence_language(&file.path));
+            outln!("{}", file.code.trim_end());
+            outln!("```");
+            outln!();
         }
     }
 }
 
 fn print_explain_compact(explanation: &ExplainOutput) -> ExitCode {
-    println!(
+    outln!(
         "explain:{}:{}:{}",
-        explanation.id, explanation.summary, explanation.docs
+        explanation.id,
+        explanation.summary,
+        explanation.docs
     );
     ExitCode::SUCCESS
 }
 
 fn print_explain_markdown(explanation: &ExplainOutput) -> ExitCode {
-    println!("# {}", explanation.name);
-    println!();
-    println!("`{}`", explanation.id);
-    println!();
-    println!("{}", explanation.summary);
-    println!();
-    println!("## Why it matters");
-    println!();
-    println!("{}", explanation.rationale);
-    println!();
-    println!("## Example");
-    println!();
-    println!("{}", explanation.example);
-    println!();
+    outln!("# {}", explanation.name);
+    outln!();
+    outln!("`{}`", explanation.id);
+    outln!();
+    outln!("{}", explanation.summary);
+    outln!();
+    outln!("## Why it matters");
+    outln!();
+    outln!("{}", explanation.rationale);
+    outln!();
+    outln!("## Example");
+    outln!();
+    outln!("{}", explanation.example);
+    outln!();
     print_example_markdown(explanation);
-    println!("## How to fix");
-    println!();
-    println!("{}", explanation.how_to_fix);
-    println!();
-    println!("[Docs]({})", explanation.docs);
+    outln!("## How to fix");
+    outln!();
+    outln!("{}", explanation.how_to_fix);
+    outln!();
+    outln!("[Docs]({})", explanation.docs);
     ExitCode::SUCCESS
 }
 

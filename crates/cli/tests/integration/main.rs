@@ -99,6 +99,7 @@ mod ci_template_tests;
 mod circular_dependencies_allow_tests;
 mod circular_dependency_edge_tests;
 mod claude_code_hint_tests;
+mod cli_output_contract_tests;
 mod cli_small_defects_tests;
 #[cfg(feature = "connect")]
 mod cloud_login_key_type_tests;

@@ -5,6 +5,7 @@ use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, RulePackRuleKind
 use serde_json::json;
 
 use super::RulePackContext;
+use crate::report::sink::outln;
 
 pub fn run(ctx: &RulePackContext<'_>) -> ExitCode {
     let run = match ctx.run() {
@@ -72,8 +73,8 @@ fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) 
 
 fn emit_human(config: &ResolvedConfig) -> ExitCode {
     if config.rule_packs.is_empty() {
-        println!("No rule packs configured.");
-        println!("Next: fallow config rule-pack init");
+        outln!("No rule packs configured.");
+        outln!("Next: fallow config rule-pack init");
         return ExitCode::SUCCESS;
     }
 
@@ -82,14 +83,14 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             .rule_pack_sources
             .get(index)
             .map_or_else(|| "<unknown>".to_string(), |path| path_to_string(path));
-        println!(
+        outln!(
             "{} ({source}): {} rule{}",
             pack.name,
             pack.rules.len(),
             crate::report::plural(pack.rules.len())
         );
         if let Some(description) = &pack.description {
-            println!("  {description}");
+            outln!("  {description}");
         }
         for rule in &pack.rules {
             let severity = effective_severity(rule, config.rules.policy_violation);
@@ -104,7 +105,7 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             } else {
                 format!(" (allowed names: {})", rule.allow_names.join(", "))
             };
-            println!(
+            outln!(
                 "  - {} [{}] {}: {}{}",
                 rule.id,
                 severity,
@@ -113,11 +114,11 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
                 allowed_names
             );
             if let Some(message) = &rule.message {
-                println!("    {message}");
+                outln!("    {message}");
             }
             if rule.kind.is_proof_producer() {
-                println!("    Allowed producers: {}", rule.allowed_files.join(", "));
-                println!(
+                outln!("    Allowed producers: {}", rule.allowed_files.join(", "));
+                outln!(
                     "    Proof kinds: {}",
                     if rule.proof_kinds.is_empty() {
                         "all, including dynamic labels".to_owned()

@@ -84,6 +84,9 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 /// A part of the message for a format that a command does not support for
 /// `--output-file`.
 const FORMATS_MESSAGE_PART: &str = "writes the file of `--output-file` only with";
+/// The message part of a command that rejects the format without a file
+/// option too. The `--format` row of the table comes first.
+const COMMAND_FORMATS_MESSAGE_PART: &str = "supports only `--format human`";
 
 /// Subcommand forms that the file test runs besides the command paths that
 /// the table names. Each form has the support of its parent command.
@@ -692,7 +695,7 @@ fn check_rejected_format(
             output.status
         ));
     }
-    if text.contains(FORMATS_MESSAGE_PART) {
+    if text.contains(FORMATS_MESSAGE_PART) || text.contains(COMMAND_FORMATS_MESSAGE_PART) {
         FileCheck::Pass
     } else {
         FileCheck::Problem(format!(

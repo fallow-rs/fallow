@@ -4,13 +4,15 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use fallow_engine::validate;
+use fallow_output::host::error_emit::{InfoKind, emit_info_with_style};
 use fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 
 use crate::cli_format::{
-    Format, FormatConfig, format_from_env, parse_format_arg, resolve_format_with_matches,
+    Format, FormatConfig, format_from_env, format_was_explicit, parse_format_arg,
+    resolve_format_with_matches, unknown_env_format_error,
 };
-use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
+use crate::exit_codes::INVALID_INPUT;
 use crate::run_facts::{TelemetryRun, record_run_epilogue};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
@@ -890,6 +892,18 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         root,
         matches,
     } = parse_command_line().map_err(|err| handle_cli_parse_error(&err))?;
+    // `--format` overrides the variable, so its value matters only without
+    // the option. The installed gate reads a byte protocol without a format
+    // and hides the error of a failed probe, so the gate must still start.
+    if !format_was_explicit(&matches)
+        && !matches!(cli.command, Some(Command::Hooks(_)))
+        && let Some(message) = unknown_env_format_error()
+    {
+        return Err(handle_cli_parse_error(&clap::Error::raw(
+            clap::error::ErrorKind::InvalidValue,
+            message,
+        )));
+    }
     warn_deprecated_options(&deprecated_options, cli.quiet);
     if let Some(workspaces) = cli.workspace.as_ref()
         && !workspaces.is_empty()
@@ -1184,7 +1198,14 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             crate::subcommand_help::subcommand_help_request(std::env::args_os().skip(1))
     {
         if let Some(curated) = curated_subcommand_help(&request.command_path) {
-            print!("{curated}");
+            if parse_error_uses_json_envelope(std::env::args_os(), 0) {
+                return emit_info_with_style(
+                    InfoKind::Help,
+                    curated.trim(),
+                    parse_error_json_style(std::env::args_os().skip(1)),
+                );
+            }
+            report::sink::write_stdout_str(&curated);
             return ExitCode::SUCCESS;
         }
         filtered_err = crate::subcommand_help::filtered_help_error(&request);
@@ -1205,7 +1226,9 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
         first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
             .as_deref(),
         Some("config" | "project" | "setup")
-    ) {
+    ) && !(parse_error_uses_json_envelope(std::env::args_os(), exit_code)
+        && crate::subcommand_help::names_nested_command(std::env::args_os().skip(1)))
+    {
         eprint!("{err}");
         return crate::exit_codes::exit_invalid_input();
     }
@@ -1222,10 +1245,14 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
                 parse_error_json_style(std::env::args_os().skip(1)),
             );
         }
-        return crate::error::emit_error_with_style(
+        let kind = if err.kind() == clap::error::ErrorKind::DisplayVersion {
+            InfoKind::Version
+        } else {
+            InfoKind::Help
+        };
+        return emit_info_with_style(
+            kind,
             err.to_string().trim(),
-            ErrorExitCode::passthrough(exit_code),
-            fallow_config::OutputFormat::Json,
             parse_error_json_style(std::env::args_os().skip(1)),
         );
     }

@@ -74,6 +74,25 @@ pub fn format_from_env() -> Option<Format> {
     parse_format_arg(&val)
 }
 
+/// The error text for a `FALLOW_FORMAT` value that names no format. An empty
+/// value counts as unset.
+pub fn unknown_env_format_error() -> Option<String> {
+    let value = std::env::var_os("FALLOW_FORMAT").filter(|value| !value.is_empty())?;
+    let value = value.to_string_lossy();
+    if parse_format_arg(&value).is_some() {
+        return None;
+    }
+    let names: Vec<String> = Format::value_variants()
+        .iter()
+        .filter_map(Format::to_possible_value)
+        .map(|format| format.get_name().to_owned())
+        .collect();
+    Some(format!(
+        "invalid value '{value}' for 'FALLOW_FORMAT'\n  [possible values: {}]\n",
+        names.join(", ")
+    ))
+}
+
 pub fn parse_format_arg(value: &str) -> Option<Format> {
     Format::from_str(value, true).ok()
 }

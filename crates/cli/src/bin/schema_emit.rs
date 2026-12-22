@@ -31,6 +31,7 @@ use fallow_output::duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
     CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
 };
+use fallow_output::host::sink::{finish_stdout, stdoutln};
 use fallow_output::output_contracts::{
     AuditOutput, BoundariesListLogicalGroup, BoundariesListing, CombinedOutput, FallowOutput,
     ImpactOutput, ListBoundariesOutput, ReviewBriefWireOutput, SecurityGate, SecurityOutput,
@@ -177,7 +178,7 @@ fn committed_schema_source() -> Result<String, String> {
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => finish_stdout(ExitCode::SUCCESS),
         Err(err) => {
             eprintln!("fallow-schema-emit: {err}");
             ExitCode::from(fallow_output::exit_code::EXIT_INVALID_INPUT)
@@ -196,7 +197,7 @@ fn run() -> Result<(), String> {
             &fallow_output::SimilarCodeCandidateSnapshot::json_schema(),
         )
         .map_err(|err| format!("failed to serialize snapshot schema: {err}"))?;
-        println!("{pretty}");
+        stdoutln!("{pretty}");
         return Ok(());
     }
     let derived = derived_definitions();
@@ -206,7 +207,7 @@ fn run() -> Result<(), String> {
     normalize_output_punctuation(&mut merged);
     let pretty = serde_json::to_string_pretty(&merged)
         .map_err(|err| format!("failed to serialize merged schema: {err}"))?;
-    println!("{pretty}");
+    stdoutln!("{pretty}");
     Ok(())
 }
 

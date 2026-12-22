@@ -111,6 +111,20 @@ pub fn render_subcommand_help(request: &SubcommandHelpRequest) -> String {
     filtered_help_error(request).map_or_else(String::new, |err| err.to_string())
 }
 
+/// Whether the arguments name a command below a top-level command, for example
+/// `config cache`.
+#[must_use]
+pub fn names_nested_command<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    walk_subcommands(&<Cli as CommandFactory>::command(), &collect_args(args))
+        .tokens
+        .len()
+        > 1
+}
+
 /// Build a filtered `DisplayHelpOnMissingArgumentOrSubcommand` error for a
 /// subcommand invocation that omitted a required nested subcommand (for
 /// example `fallow coverage`).

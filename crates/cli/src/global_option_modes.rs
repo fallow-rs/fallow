@@ -139,16 +139,17 @@ pub(super) fn format_rejection(
     leaf: &ArgMatches,
     output: OutputFormat,
 ) -> Option<String> {
-    if command == "duplication"
-        && leaf.value_source("trace") == Some(clap::parser::ValueSource::CommandLine)
-        && !matches!(output, OutputFormat::Human | OutputFormat::Json)
-    {
-        return Some(
-            "`fallow duplication --trace` supports only `--format human` or `--format json`."
-                .to_owned(),
-        );
+    if matches!(output, OutputFormat::Human | OutputFormat::Json) {
+        return None;
     }
-    None
+    let mode = match command {
+        "duplication" => "trace",
+        "audit" => "decisions",
+        _ => return None,
+    };
+    (leaf.value_source(mode) == Some(clap::parser::ValueSource::CommandLine)).then(|| {
+        format!("`fallow {command} --{mode}` supports only `--format human` or `--format json`.")
+    })
 }
 
 pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Option<String> {

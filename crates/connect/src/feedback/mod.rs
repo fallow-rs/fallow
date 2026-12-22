@@ -134,20 +134,17 @@ pub fn run(args: &FeedbackArgs, output: OutputFormat, json_style: JsonStyle) -> 
         Outcome::Preview
     };
     let code = match outcome {
-        Outcome::Manual { .. } => ExitCode::from(RESOURCE_UNAVAILABLE_EXIT_CODE),
-        Outcome::Preview | Outcome::Created { .. } => ExitCode::SUCCESS,
+        Outcome::Manual { .. } => RESOURCE_UNAVAILABLE_EXIT_CODE,
+        Outcome::Preview | Outcome::Created { .. } => fallow_output::exit_code::EXIT_OK,
     };
     if matches!(output, OutputFormat::Json) {
         let value = to_json(&issue, &outcome, diagnostics);
-        let emitted = fallow_output::host::emit_report_json(value, "feedback", json_style);
-        return if emitted == ExitCode::SUCCESS {
-            code
-        } else {
-            emitted
-        };
+        return fallow_output::host::emit_report_json_with_exit(
+            value, "feedback", json_style, code,
+        );
     }
     print_human(&issue, &outcome);
-    code
+    ExitCode::from(code)
 }
 
 fn read_report(args: &FeedbackArgs) -> Result<Report, String> {
@@ -454,6 +451,7 @@ fn to_json(issue: &Issue, outcome: &Outcome, diagnostics: bool) -> serde_json::V
         Outcome::Manual { reason } => ("manual", None, Some(reason.as_str())),
     };
     serde_json::json!({
+        "kind": "feedback",
         "feedback": {
             "status": status,
             "repository": FEEDBACK_REPOSITORY,

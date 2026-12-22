@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::{InitArgs, RulePackContext};
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 use crate::setup_hooks::symlink_guard::refusal_message;
 
 pub fn run(args: &InitArgs, ctx: &RulePackContext<'_>) -> ExitCode {
@@ -297,7 +298,7 @@ fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyl
 }
 
 fn emit_human_result(result: &InitResult) {
-    println!(
+    outln!(
         "Created {} (template: {}, {} rule{})",
         result.pack_path,
         result.template,
@@ -306,37 +307,37 @@ fn emit_human_result(result: &InitResult) {
     );
     match &result.config {
         ConfigUpdateResult::Updated(path) => {
-            println!("Added \"{}\" to rulePacks in {path}", result.pack_path);
+            outln!("Added \"{}\" to rulePacks in {path}", result.pack_path);
         }
         ConfigUpdateResult::AlreadyPresent(path) => {
-            println!(
+            outln!(
                 "rulePacks in {path} already includes \"{}\"",
                 result.pack_path
             );
         }
         ConfigUpdateResult::Skipped => {
-            println!("Config update skipped (--no-config)");
+            outln!("Config update skipped (--no-config)");
             print_snippet(&result.pack_path);
         }
         ConfigUpdateResult::Missing => {
-            println!("No fallow config file found.");
+            outln!("No fallow config file found.");
             print_snippet(&result.pack_path);
         }
         ConfigUpdateResult::ManualSnippet {
             config_path,
             reason,
         } => {
-            println!("Could not update {config_path}: {reason}");
+            outln!("Could not update {config_path}: {reason}");
             print_snippet(&result.pack_path);
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
     }
-    println!("Next: fallow config rule-pack test {}", result.pack_path);
+    outln!("Next: fallow config rule-pack test {}", result.pack_path);
 }
 
 fn print_snippet(rel_path: &str) {
-    println!("Add this to your fallow config:");
-    println!("  \"rulePacks\": [\"{rel_path}\"]");
+    outln!("Add this to your fallow config:");
+    outln!("  \"rulePacks\": [\"{rel_path}\"]");
 }
 
 /// Refusal for a rule-pack template name that is not registered.

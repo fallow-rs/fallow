@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use crate::cli_args::CacheCli;
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 use crate::{DispatchContext, audit_cache_prune, base_worktree, report};
 
 pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> ExitCode {
@@ -45,7 +46,7 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
                             code,
                         );
                     } else if !dispatch.quiet {
-                        println!(
+                        outln!(
                             "audit cache: {action} {}, skipped {} for {}",
                             if *dry_run {
                                 report.found.saturating_sub(report.skipped)
@@ -103,7 +104,7 @@ fn status(dispatch: &DispatchContext<'_>) -> ExitCode {
         );
     }
     if !dispatch.quiet {
-        println!(
+        outln!(
             "Reusable audit caches for {}: {}",
             dispatch.root.display(),
             report.found

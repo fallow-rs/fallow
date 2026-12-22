@@ -27,11 +27,8 @@ pub fn run_decision_surface(
     match execute_audit_for_host(&brief_opts, type_aware, opts.root, head) {
         Ok(result) => {
             super::notes::record_incomplete_comparison(&brief_opts, &result);
-            let report_exit = crate::audit_brief::print_decision_surface_result(
-                &result,
-                opts.flags.contains(AuditFlags::QUIET),
-                opts.json_style,
-            );
+            let report_exit =
+                crate::audit_brief::print_decision_surface_result(&result, opts.json_style);
             if result.shallow_clone_without_base {
                 super::notes::note_empty_audit_scope(&result);
                 return crate::exit_codes::exit_invalid_input();

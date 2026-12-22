@@ -109,3 +109,16 @@ pub(super) fn gate_hook_status(
         handler_stale,
     )
 }
+
+pub(super) fn render_hooks_status_json(
+    report: &HooksStatusReport,
+    json_style: crate::json_style::JsonStyle,
+) -> Result<String, serde_json::Error> {
+    // `serialize_report` adds `protocol_version` and `schema_version` to a
+    // document with a `kind`. The contract of this report has neither.
+    json_style.serialize_document(&serde_json::json!({
+        "kind": "hooks-status",
+        "hooks": report,
+        "exit_code": fallow_output::exit_code::EXIT_OK,
+    }))
+}

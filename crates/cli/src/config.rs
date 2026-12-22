@@ -89,7 +89,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
             }
             if input.path_only {
                 // Machine payload for `--path`: the config file path on stdout.
-                println!("{}", path.display());
+                crate::report::sink::outln!("{}", path.display());
             } else {
                 // The resolved config JSON is the machine payload on stdout; the
                 // provenance line is chrome and goes to stderr so `fallow config show

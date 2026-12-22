@@ -568,6 +568,18 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             supported_with_formats("init", &[Format::Human], FORMAT_MESSAGE),
             supported_with_formats("setup ci-template", &[Format::Human], FORMAT_MESSAGE),
             supported_with_formats("watch", WATCH_FORMATS, WATCH_FORMAT_MESSAGE),
+            supported_with_formats(
+                "fix",
+                &[Format::Human, Format::Json, Format::GithubSummary],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats("setup recommend", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("config plugins", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats(
+                "config rule-pack list",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
             supported_with_formats("config cache", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
             supported_with_formats("license", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
             supported_with_formats("telemetry", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),

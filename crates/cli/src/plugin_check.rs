@@ -21,6 +21,7 @@ use fallow_engine::plugins::{
 };
 
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 
 /// Caveat surfaced at the JSON root: `path_exists` is a filesystem check, not a
 /// reachability proof (the command deliberately skips the discovery walk to stay
@@ -53,7 +54,7 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
     }
     match render_plugin_check_json(doc, json_style) {
         Ok(json) => {
-            println!("{json}");
+            outln!("{json}");
             ExitCode::SUCCESS
         }
         Err(e) => crate::error::emit_input_error_with_style(
@@ -421,7 +422,7 @@ fn print_human(doc: &Value) {
         return;
     };
     if plugins.is_empty() {
-        println!("No external plugins found in the resolved config.");
+        outln!("No external plugins found in the resolved config.");
         return;
     }
     let mut total_warnings = 0usize;
@@ -436,13 +437,13 @@ fn print_human(doc: &Value) {
                 .get("activation_requirement")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            println!("plugin '{name}': INACTIVE ({reason})");
+            outln!("plugin '{name}': INACTIVE ({reason})");
             continue;
         }
         let rules = plugin.get("manifest_rules").and_then(Value::as_array);
         let rules = rules.map_or(&[][..], |r| r.as_slice());
         if rules.is_empty() {
-            println!("plugin '{name}': active, 0 manifestEntries rules");
+            outln!("plugin '{name}': active, 0 manifestEntries rules");
             continue;
         }
         for rule in rules {
@@ -467,13 +468,13 @@ fn print_human(doc: &Value) {
                 None | Some(".") => "the root".to_owned(),
                 Some(package) => package.to_owned(),
             };
-            println!(
+            outln!(
                 "plugin '{name}' in {package}: rule '{glob}' matched {matched} manifest(s), \
                  seeded {seeded} entry pattern(s), {warn_count} warning(s)"
             );
             if let Some(warnings) = warnings {
                 for warning in warnings {
-                    println!("    ! {}", human_warning(warning));
+                    outln!("    ! {}", human_warning(warning));
                 }
             }
         }
@@ -481,10 +482,10 @@ fn print_human(doc: &Value) {
     if total_warnings == 0 {
         // Colored for the TTY human (impossible-to-miss pass/fail); `colored`
         // auto-disables on non-TTY / NO_COLOR, so the agent-pipe stays plain.
-        println!("\n{}", "0 warnings.".green());
+        outln!("\n{}", "0 warnings.".green());
     } else {
         let plural = if total_warnings == 1 { "" } else { "s" };
-        println!(
+        outln!(
             "\n{}",
             format!(
                 "{total_warnings} warning{plural} above. Fix them so your plugin seeds what you \
