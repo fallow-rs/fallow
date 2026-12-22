@@ -142,7 +142,7 @@ Open a JavaScript or TypeScript file. The first analysis starts when you open th
 - **Diagnostics:** Fallow analyzes the files on disk. Save a file to update its results. While a file has unsaved changes, its diagnostics, hover text, and code lenses can be absent.
 - **Code actions:** Put the caret on a diagnostic and press **Alt+Enter** (**Option+Enter** on macOS).
 - **Hover:** Point to the name of an export.
-- **Code lenses:** The lenses are text only. LSP4IJ has no handler for the `fallow.showReferences` and `fallow.noop` commands, so a click on a lens shows a command error. Use hover to see the files that import an export. To change the position of the lenses or to hide them, open **Settings | Editor | Inlay Hints** and find **LSP CodeLens**.
+- **Code lenses:** The lenses are text only. With `fallow-lsp` 4.0.0, a click on a lens shows a command error, because LSP4IJ has no handler for the `fallow.showReferences` and `fallow.noop` commands. Later versions send these commands only to a client that supports them. Use hover to see the files that import an export. To change the position of the lenses or to hide them, open **Settings | Editor | Inlay Hints** and find **LSP CodeLens**.
 
 For the full Health and Security reports, run `npx fallow health` and `npx fallow security` in the terminal of the IDE.
 
