@@ -842,8 +842,10 @@ A project element can also be a call of another config helper, such as
 variable that holds one. The plugin reads the config that the helper gets.
 The helper can add settings of its own, so such a scope is never complete.
 `@nuxt/test-utils` before 3.22 resolves a setup file from the Nuxt
-`srcDir`, and later versions resolve it from the project directory. The plugin
-uses the project directory first, and the `srcDir` when no file is there.
+`srcDir`, and later versions resolve it from the project directory. The
+installed version decides which directory goes first. Without an installed
+version, that is the project directory. The other directory counts when the
+first one does not hold the file.
 
 The merge rules are:
 
@@ -860,7 +862,9 @@ config exports `mergeConfig(...)`, the `test.projects` lists of all
 arguments concatenate.
 
 A `test.projects` string entry can name project config files by path or by
-glob, also with a brace group such as `vitest.config.{e2e,unit}.ts`. Config
+glob, also with a brace group such as `vitest.config.{e2e,unit}.ts`. The entry
+is relative to the Vitest root, which `<rootDir>` also names. A negated glob
+removes matches of the other globs, and no path without a glob. Config
 discovery finds only `vitest.config.<ext>` and `vite.config.<ext>`. The plugin
 reads each other match, such as `vitest.unit.config.ts` or
 `vitest.config.browser.mts`. That file is the root of its project: its

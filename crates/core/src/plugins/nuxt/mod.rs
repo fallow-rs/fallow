@@ -32,7 +32,7 @@ mod dirs;
 mod i18n;
 mod import_dirs;
 mod layer_names;
-mod layers;
+pub(super) mod layers;
 mod module_runtime;
 mod server;
 
@@ -1284,11 +1284,6 @@ const fn rank(setting: AutoImportSetting) -> u8 {
         AutoImportSetting::Disabled => 1,
         AutoImportSetting::Custom => 2,
     }
-}
-
-/// The absolute source directory of the Nuxt project in `root`.
-pub(super) fn project_src_dir(root: &Path) -> PathBuf {
-    layers::project_src_dir(root)
 }
 
 /// Classify both auto-import surfaces of the `nuxt.config` under `root` and of

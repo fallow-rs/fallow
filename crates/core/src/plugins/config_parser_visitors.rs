@@ -6,8 +6,8 @@ use super::wrapped_config::{
     MAX_CONFIG_WRAPPER_DEPTH, awaited_expression, resolve_config_argument, with_budget,
 };
 use super::{
-    PathScope, get_nested_expression, get_nested_string_from_object, get_nested_string_or_array,
-    is_disabled_expression, read_each_config,
+    PathScope, find_variable_init_expression, get_nested_expression, get_nested_string_from_object,
+    get_nested_string_or_array, is_disabled_expression, read_each_config,
 };
 
 impl super::ParsedConfigAst<'_, '_> {
@@ -58,13 +58,17 @@ impl super::ParsedConfigAst<'_, '_> {
 /// settings between inline projects. An element that is another call, such as
 /// `await defineVitestProject({ .. })`, gives the config that the call gets.
 /// `await`, parentheses and TypeScript `as` or `satisfies` around the element
-/// do not change the result.
+/// do not change the result. `Object.assign(a, b)` gives nothing, because the
+/// values of `b` replace the values of `a`.
 pub fn array_element_objects<'a>(
     program: &'a Program<'a>,
     element: &'a Expression<'a>,
 ) -> Option<(Vec<&'a ObjectExpression<'a>>, bool)> {
     if let Expression::ObjectExpression(object) = element.get_inner_expression() {
         return Some((vec![&**object], false));
+    }
+    if gets_object_assign(program, element) {
+        return None;
     }
     let objects = with_budget(|budget| {
         let mut objects = wrapped_merge_objects(program, element, MAX_CONFIG_WRAPPER_DEPTH);
@@ -76,14 +80,49 @@ pub fn array_element_objects<'a>(
     (!objects.is_empty()).then_some((objects, true))
 }
 
+/// The init of the module-level variable that `expr` names, or `expr`.
+fn variable_value<'a>(program: &'a Program<'a>, expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    let value = awaited_expression(expr);
+    let Expression::Identifier(id) = value else {
+        return value;
+    };
+    find_variable_init_expression(program, id.name.as_str()).map_or(value, awaited_expression)
+}
+
+/// Whether `expr` is an `Object.assign(..)` call, or a config helper gets one
+/// as its first argument.
+fn gets_object_assign<'a>(program: &'a Program<'a>, expr: &'a Expression<'a>) -> bool {
+    let mut value = variable_value(program, expr);
+    for _ in 0..=MAX_CONFIG_WRAPPER_DEPTH {
+        if is_object_assign_call(value) {
+            return true;
+        }
+        let Expression::CallExpression(call) = value else {
+            return false;
+        };
+        let Some(config) = call.arguments.first().and_then(Argument::as_expression) else {
+            return false;
+        };
+        value = variable_value(program, config);
+    }
+    false
+}
+
+fn is_object_assign_call(expr: &Expression<'_>) -> bool {
+    matches!(expr, Expression::CallExpression(call)
+        if matches!(&call.callee, Expression::StaticMemberExpression(member)
+            if member.property.name == "assign"
+                && matches!(&member.object, Expression::Identifier(id) if id.name == "Object")))
+}
+
 /// The objects of the `mergeConfig(...)` call that `expr` is, or that a
-/// config helper gets as its first argument.
+/// config helper gets as its first argument. A variable can hold the call.
 fn wrapped_merge_objects<'a>(
     program: &'a Program<'a>,
     expr: &'a Expression<'a>,
     depth: u8,
 ) -> Vec<&'a ObjectExpression<'a>> {
-    let Expression::CallExpression(call) = awaited_expression(expr) else {
+    let Expression::CallExpression(call) = variable_value(program, expr) else {
         return Vec::new();
     };
     let objects = merge_call_objects(program, call);

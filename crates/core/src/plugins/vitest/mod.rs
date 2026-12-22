@@ -295,7 +295,7 @@ fn resolve_vitest_config(
             }
         }
         add_vitest_jsx_import_sources(&mut result, ast, project_root, jsx);
-        add_vitest_project_config_files(&mut result, ast, (root, project_root), jsx);
+        add_vitest_project_config_files(&mut result, ast, (root, project_root), &dirs.root, jsx);
     }
     add_vitest_setup_files(&mut result, ast, &dirs.root);
 
@@ -692,13 +692,17 @@ fn vitest_inherits_by_default(config_path: &Path, root: &Path) -> bool {
     major.is_none_or(|major| major >= VITEST_INHERIT_BY_DEFAULT_MAJOR)
 }
 
-/// The major of the Vitest that is installed below `dir`. The manifest read
-/// is bounded and must resolve inside the project scope base `scope`.
 fn installed_vitest_major(scope: &Path, dir: &Path) -> Option<u64> {
-    let manifest = dir.join("node_modules/vitest/package.json");
+    leading_major(&installed_version(scope, dir, "vitest")?)
+}
+
+/// The version of the package that is installed below `dir`. The manifest
+/// read is bounded and must resolve inside the project scope base `scope`.
+fn installed_version(scope: &Path, dir: &Path, package: &str) -> Option<String> {
+    let manifest = dir.join("node_modules").join(package).join("package.json");
     let source = fallow_config::PackageJson::read_source_in_scope(scope, &manifest).ok()?;
     let value: serde_json::Value = serde_json::from_str(&source).ok()?;
-    leading_major(value.get("version")?.as_str()?)
+    Some(value.get("version")?.as_str()?.to_owned())
 }
 
 fn declared_vitest_major(dir: &Path) -> Option<u64> {
@@ -1318,25 +1322,24 @@ fn add_vitest_jsx_import_sources(
 /// as `vitest.e2e.config.ts` or `vitest.config.browser.mts`, is read here:
 /// the file is credited, its JSX rules apply, and its include globs, setup
 /// files and module options count below its own directory, which is the root
-/// of that project. A glob entry is expanded on disk. A file that two
-/// entries name is read one time. A file outside the project root is not read.
+/// of that project. Vitest resolves an entry from its root, `vitest_root`. A
+/// glob entry is expanded on disk. A file that two entries name is read one
+/// time. A file outside the project root is not read.
 fn add_vitest_project_config_files(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     (root, project_root): (&Path, &Path),
+    vitest_root: &Path,
     jsx: JsxContext,
 ) {
-    let config_path = ast.path;
     if !ast.source.contains("projects") {
         return;
     }
-    let Some(config_dir) = config_path.parent() else {
-        return;
-    };
     let entries = ast.string_or_array(&["test", "projects"]);
+    let excluded = excluded_project_globs(&entries);
     let mut seen = rustc_hash::FxHashSet::default();
-    for entry in entries {
-        for path in project_config_paths(&entry, config_dir, project_root) {
+    for entry in entries.iter().filter(|entry| !entry.starts_with('!')) {
+        for path in project_config_paths(entry, vitest_root, project_root, &excluded) {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
@@ -1409,31 +1412,55 @@ fn add_project_file_packages(
     add_vitest_browser_dependency(result, ast);
 }
 
+/// The negated globs of a `test.projects` list, such as `!packages/old/**`.
+fn excluded_project_globs(entries: &[String]) -> Vec<globset::GlobMatcher> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.strip_prefix('!'))
+        .filter_map(|glob| fallow_config::compile_path_glob(relative_project_entry(glob)).ok())
+        .map(|glob| glob.compile_matcher())
+        .collect()
+}
+
+/// A `test.projects` entry relative to the Vitest root. Vitest replaces
+/// `<rootDir>` with that root.
+fn relative_project_entry(entry: &str) -> &str {
+    let entry = entry
+        .strip_prefix("<rootDir>")
+        .map_or(entry, |rest| rest.trim_start_matches('/'));
+    entry.strip_prefix("./").unwrap_or(entry)
+}
+
 /// The files that one `test.projects` string entry names. A plain path gives
-/// itself. A glob gives the files that match it, without `node_modules`. The
-/// glob walk does not enter `node_modules`, `.git`, or a gitignored path. A
+/// itself. A glob gives the files that match it, without `node_modules` and
+/// without the paths that a glob of `excluded` matches. The glob walk does not enter `node_modules`, `.git`, or a gitignored path. A
 /// path outside `project_root` gives nothing, because the config comes from
 /// the analyzed repository.
-fn project_config_paths(entry: &str, config_dir: &Path, project_root: &Path) -> Vec<PathBuf> {
+fn project_config_paths(
+    entry: &str,
+    vitest_root: &Path,
+    project_root: &Path,
+    excluded: &[globset::GlobMatcher],
+) -> Vec<PathBuf> {
     // A glob that starts with `**` walks the whole source tree on each run.
     // Vitest configs name project directories, so such an entry is not
     // followed.
-    let relative = entry.strip_prefix("./").unwrap_or(entry);
+    let relative = relative_project_entry(entry);
     if relative.starts_with("**") {
         return Vec::new();
     }
-    if !entry.contains(['*', '?', '[', '{']) {
-        let path = lexical_join(config_dir, entry);
+    if !relative.contains(['*', '?', '[', '{']) {
+        let path = lexical_join(vitest_root, relative);
         return if config_parser::is_inside_root(&path, project_root) {
             vec![path]
         } else {
             Vec::new()
         };
     }
-    if !config_parser::glob_base_is_inside_root(config_dir, relative, project_root) {
+    if !config_parser::glob_base_is_inside_root(vitest_root, relative, project_root) {
         return Vec::new();
     }
-    super::project_glob::expand(config_dir, relative, project_root)
+    super::project_glob::expand(vitest_root, relative, project_root)
         .paths
         .into_iter()
         .filter(|path| {
@@ -1442,6 +1469,12 @@ fn project_config_paths(entry: &str, config_dir: &Path, project_root: &Path) -> 
                 && !super::project_glob::is_in_node_modules(path, project_root)
         })
         .map(|path| config_parser::lexical_normalize(&path))
+        .filter(|path| {
+            let relative = path.strip_prefix(vitest_root).unwrap_or(path);
+            !relative
+                .ancestors()
+                .any(|path| excluded.iter().any(|glob| glob.is_match(path)))
+        })
         .take(MAX_PROJECT_GLOB_CONFIGS)
         .collect()
 }
@@ -1541,27 +1574,48 @@ fn extract_root_and_project_entries(
 /// The module whose helpers give Vitest the Vite config of a Nuxt project.
 const NUXT_TEST_CONFIG_MODULE: &str = "@nuxt/test-utils/config";
 
+/// The first `@nuxt/test-utils` version that removes the Vite root of Nuxt.
+const NUXT_TEST_UTILS_WITHOUT_ROOT: (u64, u64) = (3, 22);
+
 /// The path of a setup file, relative to the Vitest root `root`. The Vite
 /// root of a Nuxt project is its `srcDir`. `@nuxt/test-utils` before 3.22
-/// keeps that root, and later versions remove it, so a file that `root` does
-/// not hold can be relative to the `srcDir`.
+/// keeps that root, and later versions remove it. The installed version
+/// decides which directory goes first. The other directory counts when the
+/// first one does not hold the file, because the version can be unknown.
 fn test_file_path(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     file: &str,
 ) -> PathBuf {
     let path = lexical_join(root, file);
-    if !ast.source.contains(NUXT_TEST_CONFIG_MODULE)
-        || crate::discover::project_read::is_probed_file(&path)
-    {
+    if !ast.source.contains(NUXT_TEST_CONFIG_MODULE) {
         return path;
     }
-    let in_src_dir = lexical_join(&super::nuxt::project_src_dir(root), file);
-    if crate::discover::project_read::is_probed_file(&in_src_dir) {
-        in_src_dir
+    let in_src_dir = lexical_join(&super::nuxt::layers::project_src_dir(root), file);
+    let keeps_src_dir =
+        installed_nuxt_test_utils(root).is_some_and(|v| v < NUXT_TEST_UTILS_WITHOUT_ROOT);
+    let candidates = if keeps_src_dir {
+        [&in_src_dir, &path]
     } else {
-        path
-    }
+        [&path, &in_src_dir]
+    };
+    candidates
+        .into_iter()
+        .find(|file| crate::discover::project_read::is_probed_project_file(root, file))
+        .unwrap_or(&path)
+        .clone()
+}
+
+/// The major and minor of the `@nuxt/test-utils` that a package in `root`
+/// loads. The search stays inside the project scope.
+fn installed_nuxt_test_utils(root: &Path) -> Option<(u64, u64)> {
+    let scope = fallow_config::project_scope_base(root);
+    let version = root
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&scope))
+        .find_map(|dir| installed_version(&scope, dir, "@nuxt/test-utils"))?;
+    let mut parts = version.split('.').map(|part| part.parse().ok());
+    Some((parts.next()??, parts.next()??))
 }
 
 /// The values at `path` across the objects of one project, as Vite

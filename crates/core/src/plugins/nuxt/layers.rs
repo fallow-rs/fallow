@@ -45,7 +45,7 @@ impl LayerFiles {
 
 /// The source directory of the Nuxt project in `root`: the `srcDir` of its
 /// config, or the default of Nuxt.
-pub(super) fn project_src_dir(root: &Path) -> PathBuf {
+pub(in crate::plugins) fn project_src_dir(root: &Path) -> PathBuf {
     let mut files = LayerFiles::default();
     let src_dir = NUXT_CONFIG_FILES
         .iter()

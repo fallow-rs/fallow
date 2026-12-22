@@ -566,18 +566,30 @@ fn project_glob_reads_named_configs_and_skips_the_other_configs() {
     write("packages/a/vitest.config.rsc.mts", "config/rsc.ts");
     write("apps/b/vitest.config.e2e.ts", "config/e2e.ts");
     write("apps/b/vitest.config.other.ts", "config/other.ts");
-    let result = VitestPlugin.resolve_fixture(
-        &root.join("vitest.config.ts"),
-        "export default { test: { projects: [
-            'packages/*/vitest.config.*.mts',
-            'apps/*/vitest.config.{e2e,unit}.ts',
-        ] } };",
-        root,
+    write("packages/old/vitest.config.rsc.mts", "config/old.ts");
+    write("web/packages/c/vitest.config.rsc.mts", "config/web.ts");
+    let read = |root_dir: &str| {
+        let source = format!(
+            "export default {{ root: '{root_dir}', test: {{ projects: [
+                'packages/*/vitest.config.*.mts',
+                '<rootDir>/apps/*/vitest.config.{{e2e,unit}}.ts',
+                '!packages/old',
+            ] }} }};"
+        );
+        VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), &source, root)
+    };
+    let web = read("web").setup_files;
+    assert!(
+        web.contains(&root.join("web/packages/c/config/web.ts"))
+            && !web.contains(&root.join("packages/a/config/rsc.ts")),
+        "an entry resolves from the Vitest root: {web:?}"
     );
+    let result = read(".");
     let used = |file: &str| result.setup_files.contains(&root.join(file));
     assert!(used("packages/a/config/rsc.ts"), "{:?}", result.setup_files);
     assert!(used("apps/b/config/e2e.ts"), "{:?}", result.setup_files);
     assert!(!used("apps/b/config/other.ts"), "{:?}", result.setup_files);
+    assert!(!used("packages/old/config/old.ts"), "a negated glob");
     assert!(
         result
             .referenced_dependencies
@@ -596,9 +608,17 @@ fn project_glob_with_a_node_modules_base_gives_nothing() {
     let config = root.join("node_modules/pkg/a/vitest.config.ts");
     std::fs::create_dir_all(config.parent().expect("parent")).expect("create dir");
     std::fs::write(&config, "").expect("write config");
-    assert!(project_config_paths("node_modules/pkg/*/vitest.config.ts", root, root).is_empty());
     assert!(
-        project_config_paths("*/vitest.config.ts", &root.join("node_modules/pkg"), root).is_empty()
+        project_config_paths("node_modules/pkg/*/vitest.config.ts", root, root, &[]).is_empty()
+    );
+    assert!(
+        project_config_paths(
+            "*/vitest.config.ts",
+            &root.join("node_modules/pkg"),
+            root,
+            &[]
+        )
+        .is_empty()
     );
 }
 
@@ -1990,10 +2010,12 @@ fn project_in_a_helper_call_credits_its_setup_files() {
         "await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } })",
         "defineVitestProject(mergeConfig(shared, { test: { setupFiles: ['./test/setup.ts'] } }))",
         "NUXT",
+        "MERGED",
     ] {
         let source = format!(
             "const NUXT = await defineVitestProject({{ test: {{ setupFiles: ['./test/setup.ts'] }} }});
             const shared = {{ test: {{ name: 'shared' }} }};
+            const MERGED = defineProject(mergeConfig(shared, {{ test: {{ setupFiles: ['./test/setup.ts'] }} }}));
             export default {{ test: {{ projects: [{project}] }} }};"
         );
         let result = resolve(&source);
@@ -2008,6 +2030,7 @@ fn project_in_a_helper_call_credits_its_setup_files() {
 
 /// `@nuxt/test-utils` before 3.22 reads a setup file relative to the Nuxt
 /// `srcDir`, and later versions read it relative to the config directory.
+/// Without an installed version, the config directory goes first.
 #[test]
 fn nuxt_setup_file_resolves_from_the_config_or_the_source_directory() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -2027,11 +2050,23 @@ fn nuxt_setup_file_resolves_from_the_config_or_the_source_directory() {
             await defineVitestProject({ test: { setupFiles: ['../tests/setup.ts'] } }),
             await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } }),
         ] } };";
-    let result = VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), config, root);
-    assert_eq!(
-        result.setup_files,
-        [root.join("tests/setup.ts"), root.join("test/setup.ts")]
-    );
+    let manifest = root.join("node_modules/@nuxt/test-utils/package.json");
+    std::fs::create_dir_all(manifest.parent().expect("parent")).expect("create dir");
+    for (version, setup) in [
+        (None, "test/setup.ts"),
+        (Some("3.19.2"), "app/test/setup.ts"),
+        (Some("4.4.0"), "test/setup.ts"),
+    ] {
+        if let Some(version) = version {
+            std::fs::write(&manifest, format!(r#"{{ "version": "{version}" }}"#)).expect("write");
+        }
+        let result = VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), config, root);
+        assert_eq!(
+            result.setup_files,
+            [root.join("tests/setup.ts"), root.join(setup)],
+            "{version:?}"
+        );
+    }
 }
 
 #[test]
