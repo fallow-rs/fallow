@@ -127,8 +127,12 @@ fn process_package_dependency_removals(
         }
         let package_name = removal.package_name;
         let location = removal.location;
+        let specifier = parsed
+            .get(location)
+            .and_then(|section| section.get(package_name))
+            .and_then(serde_json::Value::as_str);
         if !properties.is_empty()
-            && let Some(named) = scripts.naming_binary_of(package_name)
+            && let Some(named) = scripts.naming_binary_of(package_name, specifier)
         {
             push_script_binary_entry(input, pkg_path, removal, &named);
             continue;
@@ -769,34 +773,45 @@ mod tests {
 
     #[test]
     fn a_dependency_whose_binary_a_script_names_is_withheld() {
-        for (package, script, installed) in [
+        for (package, specifier, script, installed) in [
             (
                 "@acme/cli",
+                "1.0.0",
                 "custom-runner acme-build --watch",
                 Some(r#"{"name":"@acme/cli","bin":{"acme-build":"./b.js"}}"#),
             ),
             (
                 "@acme/tool",
+                "1.0.0",
                 "custom-runner -- tool",
                 Some(r#"{"name":"@acme/tool","bin":"./b.js"}"#),
             ),
             (
                 "runner",
+                "npm:@acme/build@1",
                 "custom-runner build",
                 Some(r#"{"name":"@acme/build","bin":"./b.js"}"#),
             ),
             (
                 "@acme/unnamed",
+                "1.0.0",
                 "custom-runner unnamed",
                 Some(r#"{"name":"","bin":"./b.js"}"#),
             ),
-            ("wait-on", "with-server 'wait-on http://localhost'", None),
-            ("@acme/tool", "a&&RUN=tool custom-runner", None),
-            ("tool", "node ./node_modules/.bin/tool", None),
+            (
+                "wait-on",
+                "1.0.0",
+                "with-server 'wait-on http://localhost'",
+                None,
+            ),
+            ("@acme/tool", "1.0.0", "a&&RUN=tool custom-runner", None),
+            ("tool", "1.0.0", "node ./node_modules/.bin/tool", None),
+            ("runner", "npm:@acme/build@1", "custom-runner build", None),
+            ("runner", "npm:@acme/build@1", "custom-runner runner", None),
         ] {
             let manifest = serde_json::json!({
                 "scripts": { "build": script },
-                "dependencies": { package: "1.0.0", "react": "1.0.0" },
+                "dependencies": { package: specifier, "react": "1.0.0" },
             })
             .to_string();
             let (fix, removed) =
@@ -805,6 +820,10 @@ mod tests {
             assert_eq!(fix["applied"], false, "{script}: {fix}");
             assert_eq!(fix["skipped"], true, "{script}: {fix}");
             assert_eq!(fix["skip_reason"], "low_confidence_off_graph", "{script}");
+            let count = super::super::confidence::count_withheld_dependency_fixes(
+                std::slice::from_ref(&fix),
+            );
+            assert_eq!(count, 1, "{script}: {fix}");
             let help = fix["help"].as_str().unwrap();
             assert!(help.contains("`build`"), "{help}");
         }

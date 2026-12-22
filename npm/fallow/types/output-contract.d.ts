@@ -4201,7 +4201,8 @@ skipped_mixed_line_endings: number
 skipped_low_confidence_exports: number
 /**
  * Dependency removals withheld because the finding carried a
- * reachability caveat. Counted separately from the export withholding
+ * reachability caveat, or because a package script names a binary of
+ * the package. Counted separately from the export withholding
  * so the two names stay honest; both are intentional and neither moves
  * the exit code.
  */

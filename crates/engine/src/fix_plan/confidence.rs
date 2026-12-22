@@ -340,16 +340,19 @@ pub fn count_fix_skips(records: &[serde_json::Value]) -> FixSkipCounts {
     }
 }
 
-/// Count the `remove-dependency` writes withheld because the finding carried a
-/// reachability caveat. These never reach the plan (the withholding is per
-/// package, not per file), so they are counted off the emitted entries.
+/// Count the withheld `remove-dependency` writes: the finding carried a
+/// reachability caveat, or a package script names a binary of the package.
+/// These never reach the plan (the withholding is per package, not per file),
+/// so they are counted off the emitted entries.
 pub fn count_withheld_dependency_fixes(fixes: &[serde_json::Value]) -> usize {
     fixes
         .iter()
         .filter(|fix| {
             fix.get("type").and_then(serde_json::Value::as_str) == Some("remove_dependency")
-                && fix.get("skip_reason").and_then(serde_json::Value::as_str)
-                    == Some("low_confidence_incomplete_analysis")
+                && matches!(
+                    fix.get("skip_reason").and_then(serde_json::Value::as_str),
+                    Some("low_confidence_incomplete_analysis" | "low_confidence_off_graph")
+                )
         })
         .count()
 }

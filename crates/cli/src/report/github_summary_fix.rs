@@ -23,7 +23,7 @@ const SKIP_CLAUSES: [(&str, &str, &str); 10] = [
     (
         "skipped_low_confidence_dependencies",
         "kept ",
-        " declared package(s) whose only import may sit in a file this run did not fully read",
+        " declared package(s) that a file this run did not fully read or a package script may still need",
     ),
     (
         "skipped_low_confidence_members",
