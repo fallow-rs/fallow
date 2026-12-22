@@ -428,6 +428,25 @@ The CLI flags and JSON fields stay the same.
 - **Validate the setup and maintenance reports against the output schema.** `docs/output-schema.json` and the TypeScript types now describe the JSON reports of `guard`, `feedback`, `migrate v4`, `setup agent`, `setup hooks` and `setup recommend`. They also describe the reports of `config`, `license`, `cloud` and `telemetry`. `docs/backwards-compatibility.md` lists the JSON documents outside the schema.
 - **Identify the result of `telemetry enable` and `telemetry disable`.** The JSON report now has the `kind` `telemetry-enable` or `telemetry-disable`, a `schema_version` and an `exit_code`. The `telemetry` object does not change.
 
+- **WebStorm, IntelliJ IDEA, and PhpStorm have a setup guide for `fallow-lsp`.**
+  The [guide](https://github.com/fallow-rs/fallow/blob/v4.0.0/editors/jetbrains/README.md)
+  uses the LSP4IJ plugin to show Fallow diagnostics, hover information, quick
+  fixes, and code lenses in the IDE.
+  (Refs [#6754](https://github.com/fallow-rs/fallow/issues/6754))
+
+- **The function inventory lists the functions of Vue, Svelte and Astro components.**
+  `fallow coverage upload-inventory` reads each inline `<script>` block of a `.vue` or `.svelte` file and the frontmatter of an `.astro` file. Each function has its name and its line in the component file. Functions in the template and in an Astro `<script>` are not in the inventory.
+  `fallow coverage analyze` and the `cloud` section of `fallow inspect` use the same list, so they pair component functions with production data.
+  A component that imports a module now counts as a production importer in `caller_count`.
+  To keep components out of the upload, use `--exclude-paths`.
+  Production data for these functions needs a version of `@fallow-cli/beacon` later than 0.16.0.
+
+- **`fallow audit --brief` reports syntactic export contract deltas in `deltas.contract_deltas`.**
+  For each changed TypeScript, JavaScript, Vue, Svelte, or Astro file, the brief lists exports whose shape changed with normalized old and new signatures, declaration line, uncapped non-diff consumer files in `consumers`, and optional in-diff consumer files in `consumers_in_diff`.
+  Added and removed exports appear in separate lists, and deleted files report unchanged consumers that still import them.
+  Body-only, comment-only, and formatting-only edits produce zero changed contracts.
+  Incomplete is the default when syntactic analysis cannot prove an export stayed unchanged (inferred return types, unannotated values, indirect or multi-hop referenced type changes, CommonJS exports, or unmodeled export forms), reported in `incomplete` with a reason.
+
 ### Changed
 
 - **Use one v4 baseline file for dead code, architecture, duplication and health.** Each analysis checks its saved settings before it hides findings. Health compares function identities. Dead code and architecture keep the `dc1` keys. Run `fallow migrate v4 --write` for old baseline files, `audit.*Baseline` keys and embedded `regression.baseline` counts.
@@ -526,6 +545,13 @@ The CLI flags and JSON fields stay the same.
 
 - **`fallow audit --decisions` prints the human decision list on stdout.** Earlier versions wrote the list to stderr, so `--output-file` wrote an empty file. `--quiet` no longer hides the list.
 - **`--help` and `--version` with `--format json` print a success document.** The document has `kind: "help"` or `kind: "version"` and `exit_code: 0`. It no longer has `error: true`. `docs/output-schema.json` describes it as `InfoOutput`. The help of `similar-code` and of the `security` subcommands uses the same document.
+
+- **`duplication.minCorpusSizeForTokenCache` counts only the files that the
+  duplication analysis reads.** It counted all discovered files, also the files
+  that `duplication.ignore`, `duplication.ignoreDefaults` or
+  `duplication.tests.ignore` skips. A project with fewer than 5,000 files after
+  these filters no longer uses the token cache by default.
+  (Refs [#7069](https://github.com/fallow-rs/fallow/issues/7069))
 
 ### Fixed
 
@@ -1120,6 +1146,17 @@ The CLI flags and JSON fields stay the same.
   report and records the finding count without panicking.
   (Closes [#6557](https://github.com/fallow-rs/fallow/issues/6557))
 
+- **`fallow dead-code` no longer reports the builder package of a Nitro 3 app as an unused dependency.** Nitro 3 loads its builder by name, so no module imports the package. The Nitro plugin now credits `rolldown` when nothing selects another builder.
+
+  The plugin credits `rollup` or `@rspack/core` when the project selects that builder. It reads the `builder` option, the `--builder` flag and `NITRO_BUILDER` in package scripts. When fallow cannot read the `builder` option, it credits each of the three packages that the project declares.
+
+  `rolldown` stays reportable when the app selects another builder, sets `builder: false`, or builds with Vite. It also stays reportable when the scripts only run `nitro serve` or `nitro start`. For a script such as `nitro build --dir packages/app`, the config in `packages/app` selects the builder. `nitropack` 2 does not change.
+  (Closes [#6819](https://github.com/fallow-rs/fallow/issues/6819))
+
+- **`fallow audit` now reports the diagnostics of each analysis that it ran.** The JSON report had only the run notices and the diagnostics of the dead-code analysis. With `--only-analyses health`, for example, the `parse-error` gate could fail on a file for which the report had no diagnostic. The root `workspace_diagnostics` array is now the complete list of the run. The MCP `audit` tool and the programmatic API give the same result. (Closes [#7028](https://github.com/fallow-rs/fallow/issues/7028))
+- **`fallow` and `fallow audit` no longer report an empty run when an analysis did read a source file.** With `--production-dead-code` on a project of test files, for example, the JSON report had `no-source-files-analyzed`. The `fail-on-empty-analysis` input of the GitHub Action and `FALLOW_FAIL_ON_EMPTY_ANALYSIS` of the GitLab template then failed the job. The report now has this diagnostic only when no analysis of the run had a source file. ([#7028](https://github.com/fallow-rs/fallow/issues/7028))
+- **The MCP tools and the programmatic API now report an unmatched `health.ignore` or `duplication.ignore` glob without the dead-code analysis.** An audit or a combined run that skipped the dead-code analysis did not have the entry. The CLI reported it. ([#7028](https://github.com/fallow-rs/fallow/issues/7028))
+
 ### Performance
 
 - **Fallow runs faster and uses less memory.** On four public projects,
@@ -1137,9 +1174,10 @@ The CLI flags and JSON fields stay the same.
   graph caches.
 
 - **Linux release builds of the Fallow CLI are smaller.** Stripped Linux
-  musl binaries shrink by about 24% (minimal) and 13% (default) against
-  3.59.0. Reports share code
-  to sort rows, assign finding IDs and write compact and indented JSON.
+  musl binaries shrink by more than 23% (minimal) and 12% (default) against
+  3.59.0. Reports share code to sort rows, assign finding IDs and write
+  compact and indented JSON. Fallow reads most parsed JSON values through one
+  deserializer type.
 
 - **SARIF reports of `fallow dead-code` use less memory.** Fallow writes each
   SARIF result directly to the output and keeps no list of all results. With
@@ -1151,6 +1189,32 @@ The CLI flags and JSON fields stay the same.
   made a temporary copy of the whole parsed `package.json`. A lookup now reads
   the name, the dependency names and the local link targets without a copy.
   Warm sessions also sort and copy report rows faster.
+
+- **Fallow sorts file paths faster.** The paths of one project share a long
+  root. On Linux and macOS, Fallow now finds the first difference between two
+  paths eight bytes at a time. The digest of the configuration also needs fewer
+  copies. The order of reports and the cache identity do not change.
+  (Refs [#7066](https://github.com/fallow-rs/fallow/issues/7066))
+
+- **`fallow mutation` starts fewer Node processes on `node:test` projects.**
+  The first run of a mutant can put its test files in one process, and the next
+  process starts before its mutant is known. A survivor with many test files
+  gains the most. On one public project with 40 test files, the first run of a
+  survivor with more than 10 test files took 0.9 s instead of 8.3 s on a busy
+  host. A project where most mutants die in the first test file gains little.
+  The retry of a survivor still runs each test file in its own process, and
+  that retry decides the result. This needs Node.js 24.23 or a later 24
+  release, or Node.js 26.12 or a later 26 release. Other versions, and test
+  scripts with `--require`, `--import` or a loader flag, run as before.
+  (Closes [#6866](https://github.com/fallow-rs/fallow/issues/6866))
+
+- **The duplication token cache is smaller and uses less memory.** The cache
+  stored the source and the text of each token of every file. It now stores only
+  the data that the clone search reads, and the run reads the source again only
+  for the files that need it. A warm run also moves the tokens out of the cache
+  and keeps no second copy. The first run after an upgrade builds the cache
+  again. A run with `duplication.near` does not use the token cache.
+  (Refs [#7069](https://github.com/fallow-rs/fallow/issues/7069))
 
 ### Security
 
