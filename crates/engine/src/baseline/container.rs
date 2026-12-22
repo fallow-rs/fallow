@@ -13,6 +13,11 @@ use super::{
 
 const VERSION: u32 = 4;
 
+/// The advice for a baseline that no migration can read. A save does not
+/// replace such a file, so the user deletes it first.
+const RESTORE: &str =
+    "Restore the file, or delete it and save a new baseline with `--save-baseline <path>`.";
+
 /// Effective options that determine which identities a run can compare.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,6 +260,14 @@ impl BaselineFile {
     /// Validate every section before a comparison or a rewrite.
     pub fn parse(content: &str) -> Result<Self, String> {
         let file: Self = serde_json::from_str(content).map_err(|error| {
+            // A cut-off file can fail on a field name before its end, so the
+            // class of `error` does not show that the text is incomplete.
+            if let Err(syntax) = serde_json::from_str::<serde::de::IgnoredAny>(content) {
+                return format!(
+                    "the baseline is not valid JSON ({}). {RESTORE}",
+                    crate::saved_file::json_error_position(&syntax)
+                );
+            }
             if error.to_string().starts_with("unknown field `dupes`") {
                 return format!("The baseline section `dupes` is now `duplication`. {MIGRATE}");
             }
@@ -462,6 +475,25 @@ struct LegacyHealthBaseline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_with_valid_json_gets_the_migration_advice() {
+        for text in [
+            "",
+            "{",
+            r#"{"kind":"fallow-baseline","sche"#,
+            r#"{"dupes":{}"#,
+        ] {
+            let error = BaselineFile::parse(text).err().unwrap();
+            assert!(error.contains("not valid JSON"), "{text}: {error}");
+            assert!(error.contains("Restore the file"), "{text}: {error}");
+            assert!(!error.contains("migrate"), "{text}: {error}");
+        }
+        for text in ["{}", r#"{"dupes":{}}"#, r#"{"unused_files":["a.ts"]}"#] {
+            let error = BaselineFile::parse(text).err().unwrap();
+            assert!(error.contains(MIGRATE), "{text}: {error}");
+        }
+    }
 
     #[test]
     fn for_update_allows_overwriting_matching_legacy_health_and_duplication_baselines() {

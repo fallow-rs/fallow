@@ -267,8 +267,10 @@ fn baseline_error(kind: BaselineKind, display_path: &str, error: &str) -> String
     if message.contains(MIGRATE_V4_HINT) {
         let command = baseline_save_command(kind);
         let advice = match super::baseline::shell_baseline_arg(display_path) {
-            Some(arg) => format!("Restore the file, or save it again with `{command} {arg}`."),
-            None => "Restore the file, or save it again.".to_owned(),
+            Some(arg) => {
+                format!("Restore the file, or delete it and save it again with `{command} {arg}`.")
+            }
+            None => "Restore the file, or delete it and save it again.".to_owned(),
         };
         message = message.replace(MIGRATE_V4_HINT, &advice);
     }

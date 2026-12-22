@@ -56,6 +56,14 @@ impl Resolved {
     const fn default(severity: Severity) -> Self {
         Self::Known(severity, None)
     }
+
+    /// The severity that a file sets, `None` for a default.
+    const fn authored(&self) -> Option<Severity> {
+        match self {
+            Self::Known(severity, Some(_)) => Some(*severity),
+            Self::Known(_, None) | Self::Unknown => None,
+        }
+    }
 }
 
 /// The value that one source gives a rule, with the group name that gives it.
@@ -112,6 +120,26 @@ fn rule_lookup(chain: &ConfigChain, key: &str, v3: bool) -> (Resolved, Option<&'
 /// The boundary rules that v3 did not have. The v3 `boundary-violation`
 /// severity applied to these findings too.
 const V3_BOUNDARY_PARTS: [&str; 2] = ["boundary-coverage", "boundary-call-violation"];
+
+/// Whether the change only splits the boundary rule of the base into the three
+/// v4 rules with an equal severity, as `fallow migrate v4` does.
+///
+/// `boundary-violation` is a name in v3 and in v4. A base with no other v3 name
+/// does not show its version, so the comparison reads this exact split as a
+/// migration. `base` and `head` give the severity that a config sets.
+fn is_boundary_split(
+    key: &str,
+    base: impl Fn(&str) -> Option<Severity>,
+    head: impl Fn(&str) -> Option<Severity>,
+) -> bool {
+    V3_BOUNDARY_PARTS.contains(&key)
+        && base("boundary-violation").is_some_and(|level| {
+            head("boundary-violation") == Some(level)
+                && V3_BOUNDARY_PARTS
+                    .iter()
+                    .all(|part| base(part).is_none() && head(part) == Some(level))
+        })
+}
 
 /// The rule that v3 left off and v4 reports. The other v3 defaults are equal
 /// or stricter, and the upgrade itself lowers them, not the config change.
@@ -228,7 +256,14 @@ fn top_level_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
         else {
             continue;
         };
-        if strictness(head_severity) >= strictness(base_severity) {
+        let split = || {
+            is_boundary_split(
+                key,
+                |rule| base.rule(rule).0.authored(),
+                |rule| rule_lookup(head, rule, false).0.authored(),
+            )
+        };
+        if strictness(head_severity) >= strictness(base_severity) || split() {
             continue;
         }
         // One group setting can change many rules. It gives one finding.
@@ -289,11 +324,17 @@ fn override_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
     let mut changes = Vec::new();
     for entry in &head_overrides {
         for (key, head_severity) in &entry.rules {
-            let base_entry = base_overrides
-                .iter()
-                .rev()
-                .filter(|base_entry| base_entry.files == entry.files)
-                .find_map(|base_entry| base.override_severity(base_entry, key));
+            let base_severity_of = |rule: &str| {
+                base_overrides
+                    .iter()
+                    .rev()
+                    .filter(|base_entry| base_entry.files == entry.files)
+                    .find_map(|base_entry| base.override_severity(base_entry, rule))
+            };
+            if is_boundary_split(key, base_severity_of, |rule| entry.severity(rule)) {
+                continue;
+            }
+            let base_entry = base_severity_of(key);
             let (base_severity, from) = match base_entry {
                 Some(severity) => (severity, base_file.clone()),
                 None => match base.rule(key).0 {
@@ -540,6 +581,14 @@ mod tests {
                 r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "off"}}"#,
             ),
             (
+                r#"{"rules": {"boundary-violation": "off"}}"#,
+                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "off"}}"#,
+            ),
+            (
+                r#"{"overrides": [{"files": ["a/**"], "rules": {"boundary-violation": "off"}}]}"#,
+                r#"{"overrides": [{"files": ["a/**"], "rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "off"}}]}"#,
+            ),
+            (
                 r#"{"overrides": [{"files": ["a/**"], "rules": {"unused-exports": "off", "boundary-violations": "off"}}]}"#,
                 r#"{"overrides": [{"files": ["a/**"], "rules": {"unused-export": "off", "boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "off"}}]}"#,
             ),
@@ -575,6 +624,16 @@ mod tests {
             (
                 r#"{"duplicates": {}, "rules": {"boundary-violation": "error"}}"#,
                 r#"{"rules": {"boundary-violation": "error", "boundary-coverage": "off", "boundary-call-violation": "error"}}"#,
+                "boundary-coverage: error -> off",
+            ),
+            (
+                r#"{"rules": {"boundary-violation": "off"}}"#,
+                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off"}}"#,
+                "boundary-coverage: warn -> off",
+            ),
+            (
+                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "error"}}"#,
+                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "warn"}}"#,
                 "boundary-coverage: error -> off",
             ),
             (

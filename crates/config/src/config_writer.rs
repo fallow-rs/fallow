@@ -163,24 +163,15 @@ pub fn render_ignore_exports_edit(
     let had_bom = content.starts_with(BOM);
     let body = content.strip_prefix(BOM).unwrap_or(content);
     let config_dir = path.parent().unwrap_or_else(|| Path::new(""));
-    let append = |text: &str, rules: &mut Vec<IgnoreExportRule>| {
-        if is_json_config(path) {
-            append_json_ignore_exports(text, rules, config_dir)
-        } else {
-            append_toml_ignore_exports(text, rules, config_dir)
-        }
-    };
-    let mut inherited = inherited_ignore_exports(path, body)?;
-    let rendered = if inherited.is_empty() {
-        append(body, &mut entries)?
+    let inherited = inherited_ignore_exports(path, body)?;
+    let rendered = if is_json_config(path) {
+        append_json_ignore_exports(body, &inherited, &mut entries, config_dir)?
     } else {
-        let copied = append(body, &mut inherited)?;
-        let rendered = append(&copied, &mut entries)?;
-        if entries.is_empty() {
-            return Ok((content.to_owned(), entries));
-        }
-        rendered
+        append_toml_ignore_exports(body, &inherited, &mut entries, config_dir)?
     };
+    if entries.is_empty() && !inherited.is_empty() {
+        return Ok((content.to_owned(), entries));
+    }
     let with_endings = preserve_line_endings(&rendered, body);
     let content = if had_bom {
         let mut out = String::with_capacity(with_endings.len() + BOM.len_utf8());
@@ -234,8 +225,23 @@ fn is_json_config(path: &Path) -> bool {
     )
 }
 
+/// Remove the entries for a file that already has a rule. The inherited rules
+/// all stay, because two of them can name different exports of one file.
+fn retain_new_files(
+    entries: &mut Vec<IgnoreExportRule>,
+    inherited: &[IgnoreExportRule],
+    mut seen: FxHashSet<String>,
+    config_dir: &Path,
+) {
+    for rule in inherited {
+        record_existing_file(&mut seen, &rule.file, config_dir);
+    }
+    entries.retain(|entry| seen.insert(entry.file.clone()));
+}
+
 fn append_json_ignore_exports(
     content: &str,
+    inherited: &[IgnoreExportRule],
     entries: &mut Vec<IgnoreExportRule>,
     config_dir: &Path,
 ) -> ConfigWriteResult<String> {
@@ -263,8 +269,8 @@ fn append_json_ignore_exports(
         }
     }
 
-    entries.retain(|entry| seen.insert(entry.file.clone()));
-    for entry in entries {
+    retain_new_files(entries, inherited, seen, config_dir);
+    for entry in inherited.iter().chain(entries.iter()) {
         array.append(CstInputValue::Object(vec![
             ("file".to_owned(), CstInputValue::String(entry.file.clone())),
             (
@@ -327,6 +333,7 @@ pub(crate) fn parse_toml_document(content: &str) -> ConfigWriteResult<DocumentMu
 
 fn append_toml_ignore_exports(
     content: &str,
+    inherited: &[IgnoreExportRule],
     entries: &mut Vec<IgnoreExportRule>,
     config_dir: &Path,
 ) -> ConfigWriteResult<String> {
@@ -338,18 +345,20 @@ fn append_toml_ignore_exports(
     {
         Item::None => {
             let mut tables = ArrayOfTables::new();
-            let mut seen = FxHashSet::default();
-            append_to_array_of_tables(&mut tables, entries, &mut seen);
+            retain_new_files(entries, inherited, FxHashSet::default(), config_dir);
+            append_to_array_of_tables(&mut tables, inherited.iter().chain(entries.iter()));
             doc.as_table_mut()
                 .insert("ignoreExports", Item::ArrayOfTables(tables));
         }
         Item::ArrayOfTables(tables) => {
-            let mut seen = files_from_array_of_tables(tables, config_dir);
-            append_to_array_of_tables(tables, entries, &mut seen);
+            let seen = files_from_array_of_tables(tables, config_dir);
+            retain_new_files(entries, inherited, seen, config_dir);
+            append_to_array_of_tables(tables, inherited.iter().chain(entries.iter()));
         }
         Item::Value(Value::Array(array)) => {
-            let mut seen = files_from_inline_array(array, config_dir);
-            append_to_inline_array(array, entries, &mut seen);
+            let seen = files_from_inline_array(array, config_dir);
+            retain_new_files(entries, inherited, seen, config_dir);
+            append_to_inline_array(array, inherited.iter().chain(entries.iter()));
         }
         _ => {
             return Err(ConfigWriteError::InvalidShape(
@@ -393,12 +402,10 @@ fn files_from_array_of_tables(tables: &ArrayOfTables, config_dir: &Path) -> FxHa
     seen
 }
 
-fn append_to_array_of_tables(
+fn append_to_array_of_tables<'a>(
     tables: &mut ArrayOfTables,
-    entries: &mut Vec<IgnoreExportRule>,
-    seen: &mut FxHashSet<String>,
+    entries: impl Iterator<Item = &'a IgnoreExportRule>,
 ) {
-    entries.retain(|entry| seen.insert(entry.file.clone()));
     for entry in entries {
         tables.push(toml_ignore_export_table(entry));
     }
@@ -446,12 +453,10 @@ fn record_existing_file(seen: &mut FxHashSet<String>, file: &str, config_dir: &P
     }
 }
 
-fn append_to_inline_array(
+fn append_to_inline_array<'a>(
     array: &mut Array,
-    entries: &mut Vec<IgnoreExportRule>,
-    seen: &mut FxHashSet<String>,
+    entries: impl Iterator<Item = &'a IgnoreExportRule>,
 ) {
-    entries.retain(|entry| seen.insert(entry.file.clone()));
     for entry in entries {
         array.push(Value::InlineTable(toml_ignore_export_inline_table(entry)));
     }
@@ -830,6 +835,40 @@ mod tests {
             let (content, added) =
                 render_ignore_exports_edit(&path, source, vec![rule("src/z.ts")]).unwrap();
             assert_eq!((content.as_str(), added.len()), (source, 0));
+        }
+    }
+
+    #[test]
+    fn inherited_rules_for_one_file_keep_all_their_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = |file: &str, export: &str| IgnoreExportRule {
+            file: file.to_owned(),
+            exports: vec![export.to_owned()],
+        };
+        std::fs::write(
+            dir.path().join("base.json"),
+            r#"{"ignoreExports":[{"file":"src/z.ts","exports":["a"]},{"file":"src/z.ts","exports":["b"]}]}"#,
+        )
+        .unwrap();
+        for (name, source) in [
+            (".fallowrc.json", "{\n  \"extends\": \"./base.json\"\n}\n"),
+            ("fallow.toml", "extends = [\"./base.json\"]\n"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, source).unwrap();
+            let new = [rule("src/a.ts", "x"), rule("src/a.ts", "x")];
+            let (content, added) = render_ignore_exports_edit(&path, source, new.to_vec()).unwrap();
+            assert_eq!(added, [rule("src/a.ts", "x")], "{name}");
+            std::fs::write(&path, &content).unwrap();
+            assert_eq!(
+                crate::FallowConfig::load(&path).unwrap().ignore_exports,
+                [
+                    rule("src/z.ts", "a"),
+                    rule("src/z.ts", "b"),
+                    rule("src/a.ts", "x")
+                ],
+                "{name}"
+            );
         }
     }
 

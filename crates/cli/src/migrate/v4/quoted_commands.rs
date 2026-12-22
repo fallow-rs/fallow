@@ -6,27 +6,173 @@ use super::{
     rewrite_command_inner,
 };
 
-/// Programs that run each quoted argument as a command line.
-const RUNNERS: &[&str] = &[
-    "bash",
-    "chokidar",
-    "cmd",
-    "concurrently",
-    "cross-env-shell",
-    "dash",
-    "nodemon",
-    "npm-run-all",
-    "npm-run-all2",
-    "onchange",
-    "powershell",
-    "pwsh",
-    "run-p",
-    "run-s",
-    "sh",
-    "start-server-and-test",
-    "watchexec",
-    "zsh",
+/// The arguments that a program runs as a command line.
+#[derive(Clone, Copy)]
+enum Commands {
+    /// The word after an option cluster with `c`, as in `sh -ec "..."`.
+    ShellScript,
+    /// The value of one of these options.
+    Option(&'static [&'static str]),
+    /// Each positional argument. The listed options take no value.
+    Each(&'static [&'static str]),
+    /// The first positional argument. The listed options take no value.
+    First(&'static [&'static str]),
+}
+
+const RUNNERS: &[(&[&str], Commands)] = &[
+    (&["bash", "dash", "sh", "zsh"], Commands::ShellScript),
+    (&["cmd"], Commands::Option(&["/c", "/k", "//c", "//k"])),
+    (
+        &["powershell", "pwsh"],
+        Commands::Option(&["-c", "-command"]),
+    ),
+    (&["nodemon"], Commands::Option(&["-x", "--exec"])),
+    (&["chokidar"], Commands::Option(&["-c", "--command"])),
+    (
+        &["concurrently"],
+        Commands::Each(&[
+            "-g",
+            "--group",
+            "-i",
+            "--handle-input",
+            "-k",
+            "--kill-others",
+            "--kill-others-on-fail",
+            "--no-color",
+            "--pad-prefix",
+            "-r",
+            "--raw",
+            "--timings",
+        ]),
+    ),
+    (
+        &["npm-run-all", "npm-run-all2", "run-p", "run-s"],
+        Commands::Each(&[
+            "--aggregate-output",
+            "-c",
+            "--continue-on-error",
+            "-l",
+            "--print-label",
+            "-n",
+            "--print-name",
+            "-p",
+            "--parallel",
+            "-r",
+            "--race",
+            "-s",
+            "--sequential",
+            "--serial",
+            "--silent",
+        ]),
+    ),
+    (&["start-server-and-test"], Commands::Each(&[])),
+    (&["cross-env-shell"], Commands::First(&[])),
+    (
+        &["watchexec"],
+        Commands::First(&["-c", "--clear", "-q", "--quiet", "-r", "--restart"]),
+    ),
 ];
+
+impl Commands {
+    fn of(program: &str) -> Option<Self> {
+        RUNNERS
+            .iter()
+            .find(|(names, _)| names.contains(&program))
+            .map(|(_, commands)| *commands)
+    }
+
+    /// The indexes of the quoted words that the program runs. Another word can
+    /// be a label, a file or data, so the rewrite does not edit it.
+    fn indexes(self, args: &[Token<'_>]) -> Vec<usize> {
+        let positionals = |switches: &'static [&'static str]| {
+            args.iter()
+                .enumerate()
+                .take_while(|(_, token)| token.text != "--")
+                .filter(move |&(index, token)| {
+                    !token.text.starts_with('-')
+                        && !index
+                            .checked_sub(1)
+                            .is_some_and(|before| takes_value(args[before].text, switches))
+                })
+                .map(|(index, _)| index)
+        };
+        let mut found: Vec<usize> = match self {
+            Self::ShellScript => shell_script(args).into_iter().collect(),
+            Self::Option(names) => option_command(args, names).into_iter().collect(),
+            Self::Each(switches) => positionals(switches).collect(),
+            Self::First(switches) => positionals(switches)
+                .find(|&index| !is_assignment(args[index].text))
+                .into_iter()
+                .collect(),
+        };
+        // Quotes later in a word are a part of a value, as in `label="..."`.
+        // Only an option such as `--exec="..."` has its command there.
+        let option = matches!(self, Self::Option(_));
+        found.retain(|&index| {
+            args.get(index).is_some_and(|token| {
+                token.text.starts_with(['"', '\'']) || (option && token.text.starts_with('-'))
+            })
+        });
+        found
+    }
+}
+
+/// Whether the next word can be the value of this option or the target of
+/// this redirection.
+fn takes_value(word: &str, switches: &[&str]) -> bool {
+    word.ends_with(['<', '>'])
+        || (word.starts_with('-') && !word.contains('=') && !switches.contains(&word))
+}
+
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    })
+}
+
+/// The script of `sh -c`. The words after it are `$0`, `$1` and so on.
+fn shell_script(args: &[Token<'_>]) -> Option<usize> {
+    let mut index = 0;
+    loop {
+        let cluster = args.get(index)?.text.strip_prefix('-')?;
+        let named = cluster.starts_with('-');
+        let option_name = !named && cluster.ends_with(['o', 'O']);
+        if !named && cluster.contains('c') {
+            let plain = cluster.bytes().all(|byte| byte.is_ascii_alphabetic());
+            return (plain && !cluster.contains(['o', 'O'])).then_some(index + 1);
+        }
+        index += if option_name { 2 } else { 1 };
+    }
+}
+
+/// The value of the option that takes a command, or the word that has both.
+/// The options after a script file belong to the script.
+fn option_command(args: &[Token<'_>], names: &[&str]) -> Option<usize> {
+    let slashes = names.contains(&"/c");
+    let is_option = |word: &str| word.starts_with('-') || (slashes && word.starts_with('/'));
+    // The patterns of `chokidar` come before its command option.
+    let patterns_first = names.contains(&"--command");
+    for (index, token) in args.iter().enumerate() {
+        let word = token.text;
+        let name = word.split_once('=').map_or(word, |(name, _)| name);
+        if names.iter().any(|want| want.eq_ignore_ascii_case(name)) {
+            return Some(if name.len() < word.len() {
+                index
+            } else {
+                index + 1
+            });
+        }
+        let script = !is_option(word)
+            && !index
+                .checked_sub(1)
+                .is_some_and(|at| is_option(args[at].text));
+        if word == "--" || word.eq_ignore_ascii_case("-file") || (script && !patterns_first) {
+            return None;
+        }
+    }
+    None
+}
 
 /// Programs that print or store a quoted argument.
 const TEXT_PROGRAMS: &[&str] = &["echo", "gh", "git", "grep", "printf", "rg", "sed"];
@@ -60,8 +206,9 @@ impl Mode {
     }
 }
 
-/// The name of the program that a command starts, without its path.
-fn program<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+/// The position and the name of the program that a command starts, without its
+/// path.
+fn program<'a>(tokens: &[Token<'a>]) -> Option<(usize, &'a str)> {
     let index = (0..tokens.len()).find(|&index| {
         let word = tokens[index].text;
         !word.starts_with('-')
@@ -69,11 +216,11 @@ fn program<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
             && !command_position(&tokens[..=index])
     })?;
     let name = tokens[index].text.rsplit(['/', '\\']).next()?;
-    Some(
-        name.strip_suffix(".cmd")
-            .or_else(|| name.strip_suffix(".exe"))
-            .unwrap_or(name),
-    )
+    let name = name
+        .strip_suffix(".cmd")
+        .or_else(|| name.strip_suffix(".exe"))
+        .unwrap_or(name);
+    Some((index, name))
 }
 
 /// The range of the text inside the quotes that end a word.
@@ -100,12 +247,13 @@ pub(super) fn check(
     if tokens.iter().any(|token| is_fallow(token.text)) {
         return;
     }
-    let program = program(tokens).unwrap_or_default();
-    if TEXT_PROGRAMS.contains(&program) {
+    let (args_start, name) = program(tokens).map_or((0, ""), |(index, name)| (index + 1, name));
+    if TEXT_PROGRAMS.contains(&name) {
         return;
     }
-    let runner = RUNNERS.contains(&program);
-    for token in tokens {
+    let run: Vec<usize> = Commands::of(name)
+        .map_or_else(Vec::new, |commands| commands.indexes(&tokens[args_start..]));
+    for (index, token) in tokens.iter().enumerate() {
         let Some((start, end)) = quoted(line, token) else {
             continue;
         };
@@ -117,22 +265,29 @@ pub(super) fn check(
         let escaped = inner.contains('\\');
         let plain = inner.replace("\\\"", "\"");
         let found = rewrite_command_inner(&plain, mode);
-        // An unknown program can print the text, so a note needs a removed name.
-        if !runner && !is_old_command(&plain, &found) {
+        let runs = index
+            .checked_sub(args_start)
+            .is_some_and(|index| run.contains(&index));
+        // The program can print other text, so a note needs a removed name.
+        if !runs && !is_old_command(&plain, &found) {
             continue;
         }
         let quote = &line[end..=end];
         match found.text {
-            Some(text) if runner && !escaped && !text.contains(quote) => {
+            Some(text) if runs && !escaped && !text.contains(quote) => {
                 changes.push((start, end, text));
             }
-            Some(text) => out.skipped.push(format!(
+            Some(text) if runs => out.skipped.push(format!(
                 "`{}` has a Fallow command in quotes. Use `{text}` there",
+                invocation_text(line, tokens)
+            )),
+            Some(text) => out.skipped.push(format!(
+                "`{}` has the quoted text `{inner}`. If it runs as a command, use `{text}` there",
                 invocation_text(line, tokens)
             )),
             None => {}
         }
-        if runner {
+        if runs {
             out.notices.extend(found.notices);
         }
         out.skipped.extend(found.skipped);
@@ -310,6 +465,62 @@ mod tests {
             "REPORT=$(fallow dead-code --format json)",
         ] {
             assert_eq!(rewrite_command(line), Rewrite::default(), "{line}");
+        }
+    }
+
+    #[test]
+    fn only_the_command_arguments_of_a_runner_are_rewritten() {
+        for (line, expected) in [
+            (
+                "bash -eo pipefail -c \"fallow check\" _ \"fallow dupes\"",
+                Some("bash -eo pipefail -c \"fallow dead-code\" _ \"fallow dupes\""),
+            ),
+            (
+                "concurrently -k -n \"fallow check\" \"fallow check\"",
+                Some("concurrently -k -n \"fallow check\" \"fallow dead-code\""),
+            ),
+            (
+                "chokidar \"src/**\" -c \"fallow check\"",
+                Some("chokidar \"src/**\" -c \"fallow dead-code\""),
+            ),
+            (
+                "cmd /d /c \"fallow check\"",
+                Some("cmd /d /c \"fallow dead-code\""),
+            ),
+            (
+                "pwsh -NoProfile -Command \"fallow check\"",
+                Some("pwsh -NoProfile -Command \"fallow dead-code\""),
+            ),
+            (
+                "watchexec -e ts \"fallow check\"",
+                Some("watchexec -e ts \"fallow dead-code\""),
+            ),
+            (
+                "cross-env-shell CI=1 \"fallow check\"",
+                Some("cross-env-shell CI=1 \"fallow dead-code\""),
+            ),
+            ("sh -c 'printf \"%s\" \"$1\"' _ \"fallow check\"", None),
+            ("sh -c -e \"fallow check\"", None),
+            ("bash run.sh -c \"fallow check\"", None),
+            ("bash -e run.sh -c \"fallow check\"", None),
+            ("LABEL=\"fallow check\" concurrently \"tsc\" \"vite\"", None),
+            ("concurrently --names=\"fallow check\" \"tsc\"", None),
+            ("run-p build -- \"fallow check\"", None),
+            ("nodemon app.js \"fallow check\"", None),
+            ("nodemon app.js --exec \"fallow check\"", None),
+            ("pwsh -File run.ps1 -Command \"fallow check\"", None),
+            ("watchexec node \"fallow check\"", None),
+            ("onchange \"src/**\" \"fallow check\"", None),
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text.as_deref(), expected, "{line}");
+            let notes = line.matches("fallow").count() - usize::from(expected.is_some());
+            assert_eq!(
+                rewrite.skipped.len(),
+                notes,
+                "{line}: {:?}",
+                rewrite.skipped
+            );
         }
     }
 

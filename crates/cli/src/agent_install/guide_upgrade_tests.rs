@@ -119,3 +119,27 @@ fn install_removes_the_skill_files_that_no_longer_exist() {
         assert!(references.join("audit.md").is_file(), "{host}");
     }
 }
+
+#[test]
+fn a_file_with_a_retired_name_stays_without_a_managed_skill() {
+    if skill::EMBEDDED_SKILLS.is_empty() {
+        return;
+    }
+    let foreign = "---\nname: fallow\n---\nmy skill\n";
+    for (skill_md, flags) in [(None, CtxFlags::empty()), (Some(foreign), CtxFlags::FORCE)] {
+        let dir = tempfile::tempdir().unwrap();
+        let skill_dir = dir.path().join(".claude/skills/fallow");
+        let mine = skill_dir.join("references/cli/dupes.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "my notes\n").unwrap();
+        if let Some(text) = skill_md {
+            std::fs::write(skill_dir.join("SKILL.md"), text).unwrap();
+            skill::uninstall(&ctx(dir.path(), flags), &[Harness::Claude]);
+            assert!(mine.is_file(), "uninstall");
+            std::fs::write(skill_dir.join("SKILL.md"), text).unwrap();
+        }
+        let steps = skill::install(&ctx(dir.path(), flags), &[Harness::Claude]);
+        assert!(skill_dir.join("SKILL.md").is_file(), "{steps:?}");
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my notes\n");
+    }
+}
