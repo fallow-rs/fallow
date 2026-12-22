@@ -1406,7 +1406,7 @@ exception (see [Timeouts](#timeouts)).
 | `timeout` | `timeout` | `timeout` |
 | `timeout` | `killed` | `killed` (after confirmation when an error kill occurs under load) |
 | `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
-| `survived` | `killed` by a test that the first run did not execute | `killed` |
+| `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
 | `killed` (non-assertion error under load) | `killed` | `killed` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
@@ -1508,7 +1508,10 @@ exception (see [Timeouts](#timeouts)).
   tests (or reports `no_coverage` when none remain). If the control run
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
-  `killed` verdict.
+  `killed` verdict. The same rule applies to such a kill in the retry of a
+  timeout or a survivor, also after a pass in a shared process. The two kills
+  must have the same first killing test, or in kill-matrix mode the same
+  killing tests. Otherwise the mutant is `flaky`.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active

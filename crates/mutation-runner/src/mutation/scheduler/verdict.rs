@@ -13,10 +13,10 @@ pub(super) enum ConfirmKind {
     /// `survived` on all covering tests. Runs confirmation tests (widened to
     /// whole files when available) with at least doubled timeout.
     TimeoutSurvivor,
-    /// Unsettled first-pass `timeout` whose doubled-timeout retry returned a
-    /// load-era `error` kill that passed its control check and needs a repeat
-    /// under the mutant.
-    TimeoutErrorKill(KillEvidence),
+    /// Retry that returned a load-era `error` kill after a first run that did
+    /// not kill the mutant. The kill passed its control check and needs a
+    /// repeat under the mutant.
+    ErrorKill(KillEvidence),
 }
 
 /// Evidence from the first run and doubled-timeout retry of a mutant awaiting
@@ -56,26 +56,19 @@ pub(super) struct Verdict {
 
 impl FirstRun {
     pub(super) fn retry(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
-        if self.status == MutantStatus::Timeout {
-            if attempt.status == MutantStatus::Survived
-                && !job.flags.contains(JobFlags::PARTIAL_STAGES)
-                && attempt.dropped_tests.is_empty()
-            {
-                return RetryDecision::Confirm(ConfirmKind::TimeoutSurvivor);
-            }
-            if attempt.status == MutantStatus::Killed
-                && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
-            {
-                return RetryDecision::Confirm(ConfirmKind::TimeoutErrorKill(KillEvidence {
-                    killed_by: attempt.killed_by.clone(),
-                    killing_tests: attempt.killing_tests.clone(),
-                    kill_matrix_complete: attempt
-                        .flags
-                        .contains(AttemptFlags::KILL_MATRIX_COMPLETE),
-                }));
-            }
+        if self.status == MutantStatus::Timeout
+            && attempt.status == MutantStatus::Survived
+            && !job.flags.contains(JobFlags::PARTIAL_STAGES)
+            && attempt.dropped_tests.is_empty()
+        {
+            return RetryDecision::Confirm(ConfirmKind::TimeoutSurvivor);
         }
         let status = retry_status(self.status, job, attempt);
+        if self.status != MutantStatus::Killed
+            && let Some(kind) = unconfirmed_kill(status, attempt)
+        {
+            return RetryDecision::Confirm(kind);
+        }
         let verdict = if self.status == MutantStatus::Killed {
             self.kill.confirm(status, self.duration_ms, attempt)
         } else {
@@ -85,11 +78,29 @@ impl FirstRun {
     }
 }
 
+/// The confirmation that `attempt` needs when `status` counts its load-era
+/// `error` kill as a detection.
+fn unconfirmed_kill(status: MutantStatus, attempt: &Attempt) -> Option<ConfirmKind> {
+    (status == MutantStatus::Killed && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED))
+        .then(|| {
+            ConfirmKind::ErrorKill(KillEvidence {
+                killed_by: attempt.killed_by.clone(),
+                killing_tests: attempt.killing_tests.clone(),
+                kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+            })
+        })
+}
+
 impl PendingConfirm {
-    pub(super) fn confirm(&self, job: &Job, attempt: &Attempt) -> Verdict {
-        match &self.kind {
+    /// A timeout survivor can get a new `error` kill here, and that kill needs
+    /// one more confirmation. The confirmation of an `error` kill is final.
+    pub(super) fn confirm(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
+        let verdict = match &self.kind {
             ConfirmKind::TimeoutSurvivor => {
                 let status = timeout_confirmation_status(job, attempt);
+                if let Some(kind) = unconfirmed_kill(status, attempt) {
+                    return RetryDecision::Confirm(kind);
+                }
                 let duration = if status == MutantStatus::Survived {
                     self.retry_duration.or(attempt.duration_ms)
                 } else {
@@ -97,11 +108,12 @@ impl PendingConfirm {
                 };
                 Verdict::new(status, duration, attempt)
             }
-            ConfirmKind::TimeoutErrorKill(kill) => {
+            ConfirmKind::ErrorKill(kill) => {
                 let status = retried_status(MutantStatus::Killed, attempt.status);
                 kill.confirm(status, self.first_duration, attempt)
             }
-        }
+        };
+        RetryDecision::Final(verdict)
     }
 }
 

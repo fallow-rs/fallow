@@ -214,6 +214,45 @@ fn a_pass_in_a_shared_process_never_decides_a_mutant() {
     }
 }
 
+/// A transient error, such as a port that is not free, can fail one test of
+/// the retry on a loaded host. The control run then passes, so only a repeat
+/// with the mutant shows that the mutant causes the error.
+#[test]
+fn a_slow_error_kill_after_a_shared_pass_must_repeat() {
+    for (repeats, expected) in [(true, MutantStatus::Killed), (false, MutantStatus::Flaky)] {
+        let retries = AtomicUsize::new(0);
+        let (runs, result) = shared_survivor(&config(1), move |run| {
+            if repeats || retries.fetch_add(1, Ordering::SeqCst) == 0 {
+                super::load_resilience_tests::error_kill(run, B_TEST, 1_000_000.0)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            }
+        });
+        assert_eq!(result.status, expected);
+        assert_eq!(runs.len(), 3, "{expected:?}");
+    }
+}
+
+#[test]
+fn an_error_kill_that_the_budget_leaves_unconfirmed_decides_no_mutant() {
+    let clock = FakeClock::new();
+    let config = budgeted_config(&clock, Duration::from_secs(60));
+    let (runs, outcome) = shared_survivor_with(
+        &config,
+        |_| two_file_dry(),
+        move |_, run| {
+            if run.mutant_id.is_none() && run.test_ids == [B_TEST] {
+                clock.advance(Duration::from_secs(120));
+            }
+            Ok(default_control(run))
+        },
+        |run| super::load_resilience_tests::error_kill(run, B_TEST, 1_000_000.0),
+    );
+    assert_eq!(runs.len(), 2, "the budget leaves no confirmation");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert!(outcome.unretried.is_empty(), "{:?}", outcome.unretried);
+}
+
 #[test]
 fn a_run_with_no_retry_of_its_survivor_does_not_allow_a_shared_process() {
     let static_run = FakeSpawner::new(script(
