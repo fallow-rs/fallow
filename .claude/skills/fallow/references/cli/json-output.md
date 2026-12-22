@@ -186,13 +186,51 @@ The `mirrored_directories` array lists directory pairs whose same-named files ar
 
 ```json
 {
-  "changes": [
-    { "path": "src/utils.ts", "action": "remove_export", "name": "unusedFn", "line": 42 },
-    { "path": "package.json", "action": "remove_dependency", "name": "lodash" }
+  "kind": "fix",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
+  "dry_run": true,
+  "plan": {
+    "version": 1,
+    "analysis_fingerprint": "af1:ebfb58600899045f",
+    "policy_hash": "22958b16da63867c28b171634fb932fea49860a03b61aa6b7bce77d1130ac516",
+    "finding_ids": [
+      "dc1:unused-dependency:e2f217ff5a209568",
+      "dc1:unused-export:9efdb65aac4f32e3"
+    ],
+    "files": [
+      {
+        "path": "package.json",
+        "resolved_path": "package.json",
+        "content_hash": "8a3c4f9b7e2d1a0c5b6e7f8a9d0c1b2a3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b",
+        "result_hash": "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+        "edits": [
+          { "start": 48, "end": 73, "text": "" }
+        ]
+      },
+      {
+        "path": "src/utils.ts",
+        "resolved_path": "src/utils.ts",
+        "content_hash": "f419f0aefbc5e8012cf7440f87312993b9ee2275722e2a7b0e5edabc258e6332",
+        "result_hash": "202e49b3b454a0d5892ea6e395a9c97676ab8b93408387ba953424599584cf02",
+        "edits": [
+          { "start": 29, "end": 62, "text": "const unusedFn = () => 2;\n" }
+        ]
+      }
+    ]
+  },
+  "fixes": [
+    { "type": "remove_export", "path": "src/utils.ts", "line": 2, "name": "unusedFn" },
+    { "type": "remove_dependency", "package": "lodash", "location": "dependencies", "file": "package.json" }
   ],
-  "total_changes": 2
+  "total_fixed": 0,
+  "skipped": 0,
+  "exit_code": 0
 }
 ```
+
+In a `--dry-run` preview, `fixes[]` lists each evaluated fix, including planned edits and skipped entries (which carry `skip_reason`), `plan.files[].edits` holds the exact byte-range replacements for `fallow fix --plan <file>`, and `total_fixed` is `0` because Fallow writes no files during a preview.
 
 ## Combined output (`fallow` with no subcommand)
 
@@ -216,9 +254,15 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 
 Each section (`dead_code`, `architecture`, `duplication`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
 
-Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
+Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them.
 
-With `--score`, the combined output's `health` section includes a `health_score` object (same schema as `health --score`). With `--trend`, it includes a `health_trend` object comparing against the most recent saved snapshot. With `--save-snapshot`, a vital signs snapshot is persisted for future trend comparisons.
+For a combined run, set `FALLOW_COVERAGE` to the path of the Istanbul or raw V8 coverage data. If the checkout path differs, set `FALLOW_COVERAGE_ROOT` to the original absolute path. Only `fallow health` and `fallow audit` accept `--coverage` and `--coverage-root`.
+
+Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combined run rejects these flags with exit code 2.
+
+- `fallow health --score` includes `health_score` in the JSON report.
+- `fallow health --save-snapshot` saves the current metrics for future comparisons.
+- `fallow health --trend` compares the current metrics with the latest saved snapshot and includes `health_score` and `health_trend`. When no saved snapshot exists, Fallow exits 0 and omits `health_trend`.
 
 ## Error output (exit code 2)
 

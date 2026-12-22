@@ -121,16 +121,16 @@ Full command catalogue, one row per command: **[references/cli-reference.md](ref
 
 | Scope | Include | Exclude |
 |---|---|---|
-| Analyses on the bare run, `audit` and `config --resolved` | `--only-analyses` | `--skip-analyses` |
+| Analyses on the bare run, `audit` and `config show --resolved` | `--only-analyses` | `--skip-analyses` |
 | Rules on `dead-code` and `architecture` | `--only-rules` | `--skip-rules` |
 
-Use one option from a row. Repeat the option or separate names with commas. Use `baselines prune --only-analyses` for a subset of baselines. Do not pass rule lists to a bare run or to `audit`.
+Use one option from a row. Repeat the option or separate names with commas. Use `config baselines prune --only-analyses dead-code` to prune only the dead-code baseline. Do not pass rule lists to a bare run or to `audit`.
 
 Copy the exact code from `findings[].rule`, for example `--only-rules unused-export`. For a group, use `unused-deps`, `misplaced-deps` or `suppressions` on `dead-code`, and `cycles` or `boundaries` on `architecture`. Use `complexity` and `coverage-gaps` on `health`, and `security-sinks` and `server-leaks` on `security`. Groups also work in `rules` and `overrides[].rules`. A code beats a group within one object. Use `--only-rules unused-deps,misplaced-deps` for the v3 dependency selection. An empty `--only-rules=` reports nothing. An empty `--skip-rules=` excludes nothing. A positive request can enable an opt-in rule. Exclusions leave the other rules at their configured settings.
 
 Run `fallow architecture --only-rules cycles,boundaries,policy-violation` to report import cycles, boundaries and rule-pack policy violations. The JSON output has `kind: "architecture"` and a `findings` array. The `dead-code` command excludes these rules. To gate both sets of findings, run bare `fallow` or run both commands. Run `fallow guard <files>` before an edit and `fallow architecture` after it. In bare `fallow`, `--only-analyses architecture` reports only these findings and `--skip-analyses architecture` removes them.
 
-Use a rule code or group in each suppression comment. Put `// fallow-ignore-next-line <rule-code>` above the finding or `// fallow-ignore-file <rule-code>` at the top of the file. Check the catalogue for the supported placement. Omit the code to suppress all matching findings. Add `-- <reason>` after the codes. Each unknown token produces a `stale-suppression` finding with a suggested code. Other tokens still apply. Always give a reason on a security suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow project suppressions --format json` and select `reason_present: false`.
+Use a rule code or group in each suppression comment. Put `// fallow-ignore-next-line <rule-code>` above the finding or `// fallow-ignore-file <rule-code>` at the top of the file. Check the catalogue for the supported placement. Omit the code to suppress all matching findings. Add `-- <reason>` after the codes. Fallow reports each unknown token as a `stale-suppression` finding. For a close typo, Fallow suggests the closest rule code. For a retired alias, Fallow suggests its replacement. Other tokens still apply. Always give a reason on a security suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow project suppressions --format json` and select `reason_present: false`.
 
 `fallow explain <rule>` describes one rule without running analysis, and the MCP server serves the same catalogue as the `fallow://rules` resource.
 
@@ -186,14 +186,14 @@ fallow audit --walkthrough-guide --format json --quiet > "$review/fallow-guide.j
 fallow audit --walkthrough-file "$review/fallow-judgment.json" --format json --quiet  # 4. fallow checks the judgment
 ```
 
-Step 3 is your review. Read `digest.decisions[]` and `change_anchors[]` in the guide, then write `fallow-judgment.json` in the same folder:
+Step 3 is your review. Read `digest.decisions.decisions[].signal_id` and `change_anchors[].change_anchor` in the guide, then write `fallow-judgment.json` in the same folder:
 
 ```json
 {
   "graph_snapshot_hash": "<copy from the guide>",
   "judgments": [
-    { "signal_id": "sig:<from digest.decisions>", "framing": "Callers keep their imports.", "action": "fyi" },
-    { "change_anchor": "chg:<from change_anchors>", "framing": "unusedHelper has no caller.", "action": "address" }
+    { "signal_id": "<copy from digest.decisions.decisions[].signal_id>", "framing": "Callers keep their imports.", "action": "fyi" },
+    { "change_anchor": "<copy from change_anchors[].change_anchor>", "framing": "unusedHelper has no caller.", "action": "address" }
   ]
 }
 ```
@@ -216,11 +216,13 @@ Start the run when the user asks for better tests or for mutation testing. In ea
 `rules.code-duplication` defaults to `warn`. Each group uses the highest
 severity of its files. The `duplication-findings` gate counts groups at
 `error` after the baseline and suppressions. Use `--fail-on-findings` to
-promote warnings. If the rule is `off` or excluded, Fallow hides its
-findings. The findings gate and any configured threshold gate report
-`skipped`. Audit uses `introduced-clone-group` for its verdict. The rule
-does not change audit, the health score or `--trace`. Use
-`duplication.ignore` to exclude files from detection.
+promote warnings.
+
+If the rule is `off` or excluded, Fallow hides its findings, and the findings
+gate and any configured threshold gate report `skipped`. Audit uses
+`introduced-clone-group` for its verdict. The rule does not change audit, the
+health score or `--trace`. Use `duplication.ignore` to exclude files from
+detection.
 
 ```bash
 fallow duplication --format json --quiet
@@ -345,12 +347,12 @@ Adds a per-decision-point `contributions[]` array to every complexity finding (e
 
 ### Gate CI on regressions (baselines)
 ```bash
-# 1. Save the current finding counts as a regression baseline
-fallow dead-code --format json --quiet --save-regression-baseline counts.json
+# 1. Save the current finding counts as a regression baseline (--report-only exits 0 on an existing backlog)
+fallow dead-code --format json --quiet --report-only --save-regression-baseline counts.json
 # 2. In CI: fail only if findings increase beyond tolerance
-fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --tolerance 0
+fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --no-findings-gate --tolerance 0
 # Compare finding identities to detect new findings
-fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
+fallow dead-code --format json --quiet --report-only --save-baseline fallow-baselines/dead-code.json
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json
 ```
 
@@ -364,7 +366,7 @@ fallow explain unused-export --format json
 fallow explain code-duplication
 ```
 
-The rule is a positional argument and accepts forms like `unused-export`, `fallow/unused-export`, `unused exports`, or `code duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
+The rule is a positional argument and accepts canonical kebab-case rule codes or their `fallow/`-prefixed form, such as `unused-export`, `fallow/unused-export`, `code-duplication`, or `fallow/code-duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
 
 ### Show what fallow has surfaced over time (Impact)
 ```bash

@@ -47,5 +47,5 @@ This skill sets up the code-quality toolchain of a JavaScript or TypeScript repo
 
 ## References
 - [Tooling detection](references/tooling-detection.md): the files to inspect, the responsibility split, and the parity check.
-- [Configure and install](references/configure-and-install.md): the `recommend` decision tiers, config migration, the dev dependency, and `agent install`.
+- [Configure and install](references/configure-and-install.md): the `setup recommend` decision tiers, config migration, the dev dependency, and `setup agent install`.
 - [CI gate](references/ci-gate.md): the GitHub Action, the GitLab template, the CLI gate, and baselines.

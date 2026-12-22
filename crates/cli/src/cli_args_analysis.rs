@@ -273,8 +273,8 @@ pub struct ListArgs {
     #[arg(long, help_heading = "Sections")]
     pub entry_weight: bool,
 
-    /// List the test files that reach a file changed since `--base <REF>`
-    /// through imports.
+    /// List the test files that reach a file changed since `--changed-since <REF>`
+    /// (alias `--base <REF>`) through imports.
     ///
     /// A fast advisory subset for a local run or a pre-push check, not a
     /// replacement for the full suite in CI. Stdout gets one test path per
@@ -283,7 +283,7 @@ pub struct ListArgs {
     /// or a module that one of them imports, a `.env` file, a deleted
     /// source file, or a source file with an unresolved or computed import,
     /// stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
-    /// listed. Requires `--base`; the other listing flags are refused.
+    /// listed. Requires `--changed-since` (alias `--base`); the other listing flags are refused.
     ///
     /// With `--workspace <NAME>`, stdout gets only the test files of that
     /// package, relative to the package root, for a runner that starts in

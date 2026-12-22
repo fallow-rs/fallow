@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 import { cliReferenceFiles } from "./generate-agent-docs.mjs";
 import {
-  KNOWN_STALE_SCHEMA_VERSIONS,
   auditEmittedVersions,
   auditSchemaVersions,
   expectedSchemaVersion,
@@ -389,26 +388,23 @@ test("each root kind gets its version from its root branch", () => {
   }
 });
 
-test("the check accepts a known stale version only in its file", () => {
-  const root = mkdtempSync(join(tmpdir(), "fallow-known-stale-"));
+test("the check reports a stale schema_version in a skill file", () => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-stale-schema-"));
   try {
-    const [known] = KNOWN_STALE_SCHEMA_VERSIONS;
-    const example = (raw) =>
-      `\`\`\`json\n{ "kind": "${known.kind}", "schema_version": ${raw} }\n\`\`\`\n`;
+    const file = "npm/fallow/skills/fallow/references/cli/agent.md";
     mkdirSync(join(root, "docs"), { recursive: true });
-    mkdirSync(dirname(join(root, known.file)), { recursive: true });
+    mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, "docs/output-schema.json"), JSON.stringify(schema));
-    writeFileSync(join(root, known.file), example(known.raw));
-    assert.deepEqual(auditSchemaVersions({ root }).drift, []);
+    writeFileSync(
+      join(root, file),
+      '```json\n{ "kind": "agent-install", "schema_version": 3 }\n```\n',
+    );
 
-    const other = join(dirname(known.file), "other.md");
-    writeFileSync(join(root, other), example(known.raw));
-    writeFileSync(join(root, known.file), example("2"));
+    const { drift } = auditSchemaVersions({ root });
+
     assert.deepEqual(
-      auditSchemaVersions({ root })
-        .drift.map((site) => site.file)
-        .toSorted(),
-      [known.file, other],
+      drift.map((site) => [site.file, site.raw, site.expected.raw]),
+      [[file, "3", "1"]],
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
