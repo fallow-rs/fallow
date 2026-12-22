@@ -208,21 +208,23 @@ fn populate_head_brief_facts(
         )
     });
     check.contract_deltas = changed_since.and_then(|base_ref| {
-        let graph = check
-            .shared_parse
-            .as_ref()
-            .and_then(|sp| sp.analysis_output.as_ref())
-            .and_then(|out| out.graph.as_ref())?;
+        let sp = check.shared_parse.as_ref()?;
+        let out = sp.analysis_output.as_ref()?;
+        let graph = out.graph.as_ref()?;
         Some(
             fallow_engine::programmatic::contract_deltas::compute_contract_deltas(
-                opts.root,
-                base_ref,
-                graph,
-                changed_files,
-                diff_evidence
-                    .as_ref()
-                    .and_then(|evidence| evidence.diff_index.as_ref()),
-                shared_diff().is_some(),
+                fallow_engine::programmatic::contract_deltas::ContractDeltaInput {
+                    root: opts.root,
+                    base_ref,
+                    graph,
+                    changed_files,
+                    unresolved_imports: &out.results.unresolved_imports,
+                    parsed_modules: Some(sp.modules.as_ref()),
+                    diff_index: diff_evidence
+                        .as_ref()
+                        .and_then(|evidence| evidence.diff_index.as_ref()),
+                    scope_to_diff: shared_diff().is_some(),
+                },
             ),
         )
     });

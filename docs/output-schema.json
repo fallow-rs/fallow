@@ -53816,6 +53816,13 @@
             "type": "string"
           },
           "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        },
+        "consumers_in_diff": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of consumer files that are also in\nthe diff. Omitted when empty."
         }
       },
       "required": [
@@ -53858,6 +53865,13 @@
             "type": "string"
           },
           "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        },
+        "consumers_in_diff": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of consumer files that are also in\nthe diff. Omitted when empty."
         }
       },
       "required": [
@@ -53899,6 +53913,13 @@
             "type": "string"
           },
           "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        },
+        "consumers_in_diff": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of consumer files that are also in\nthe diff. Omitted when empty."
         }
       },
       "required": [
@@ -53954,6 +53975,13 @@
             "type": "string"
           },
           "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        },
+        "consumers_in_diff": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of consumer files that are also in\nthe diff. Omitted when empty."
         }
       },
       "required": [

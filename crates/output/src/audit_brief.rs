@@ -596,6 +596,10 @@ pub struct ChangedContract {
     pub consumer_count: usize,
     /// Uncapped, sorted root-relative paths of non-diff consumer files.
     pub consumers: Vec<String>,
+    /// Uncapped, sorted root-relative paths of consumer files that are also in
+    /// the diff. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers_in_diff: Vec<String>,
 }
 
 /// One exported symbol added at head.
@@ -614,6 +618,10 @@ pub struct AddedContract {
     pub consumer_count: usize,
     /// Uncapped, sorted root-relative paths of non-diff consumer files.
     pub consumers: Vec<String>,
+    /// Uncapped, sorted root-relative paths of consumer files that are also in
+    /// the diff. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers_in_diff: Vec<String>,
 }
 
 /// One exported symbol present at base and removed at head.
@@ -632,6 +640,10 @@ pub struct RemovedContract {
     pub consumer_count: usize,
     /// Uncapped, sorted root-relative paths of non-diff consumer files.
     pub consumers: Vec<String>,
+    /// Uncapped, sorted root-relative paths of consumer files that are also in
+    /// the diff. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers_in_diff: Vec<String>,
 }
 
 /// Why an export's shape could not be decided syntactically.
@@ -673,6 +685,10 @@ pub struct IncompleteContract {
     pub consumer_count: usize,
     /// Uncapped, sorted root-relative paths of non-diff consumer files.
     pub consumers: Vec<String>,
+    /// Uncapped, sorted root-relative paths of consumer files that are also in
+    /// the diff. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers_in_diff: Vec<String>,
 }
 
 /// Advisory workspace changes of an audit: new workspace packages and new

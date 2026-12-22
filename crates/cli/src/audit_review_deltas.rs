@@ -15,21 +15,28 @@ use crate::check::CheckResult;
 pub(super) fn compute_review_deltas(
     input: &super::AuditBriefDataInput<'_>,
 ) -> Option<ReviewDeltas> {
-    input.check.zip(input.base_snapshot).map(|(check, base)| {
-        let head_public_api = check.public_api_keys.clone().unwrap_or_default();
-        let mut deltas = build_review_deltas(
-            &boundary_edge_keys(&check.results.boundary_violations),
-            &cycle_keys(&check.results.circular_dependencies, &check.config.root),
-            &head_public_api,
-            check.public_api_signatures.side(),
-            base,
-        );
-        deltas.contract_deltas = check.contract_deltas.clone();
-        if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
-            mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
+    match (input.check, input.base_snapshot) {
+        (Some(check), Some(base)) => {
+            let head_public_api = check.public_api_keys.clone().unwrap_or_default();
+            let mut deltas = build_review_deltas(
+                &boundary_edge_keys(&check.results.boundary_violations),
+                &cycle_keys(&check.results.circular_dependencies, &check.config.root),
+                &head_public_api,
+                check.public_api_signatures.side(),
+                base,
+            );
+            deltas.contract_deltas = check.contract_deltas.clone();
+            if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
+                mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
+            }
+            Some(deltas)
         }
-        deltas
-    })
+        (Some(check), None) if check.contract_deltas.is_some() => Some(ReviewDeltas {
+            contract_deltas: check.contract_deltas.clone(),
+            ..ReviewDeltas::default()
+        }),
+        _ => None,
+    }
 }
 
 /// Build the deltas from head sets vs the base snapshot, sorted for

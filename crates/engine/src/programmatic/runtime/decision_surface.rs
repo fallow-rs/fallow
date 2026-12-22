@@ -159,6 +159,9 @@ pub(super) struct DecisionAnalysis {
     branching: fallow_output::BranchingSnapshot,
     root: PathBuf,
     pub(super) results: fallow_types::results::AnalysisResults,
+    /// Unfiltered unresolved imports captured before `changed_files` scoping so
+    /// deleted files still surface unchanged callers importing them.
+    pub(super) all_unresolved_imports: Vec<fallow_types::output_dead_code::UnresolvedImportFinding>,
     public_api: FxHashSet<String>,
     public_api_consumers: FxHashMap<String, Vec<String>>,
     impact_closure: Option<crate::module_graph::ImpactClosurePaths>,
@@ -287,6 +290,11 @@ fn analyze(
     let severity = severity_config.unwrap_or_else(|| session.config());
     crate::dead_code::apply_rule_severities(&mut output.results, severity);
 
+    let all_unresolved_imports = if brief {
+        output.results.unresolved_imports.clone()
+    } else {
+        Vec::new()
+    };
     let workspace_roots = workspace_roots_for_session(resolved, &session)?;
     filter_decision_results(&mut output.results, workspace_roots.as_ref(), changed_files);
 
@@ -316,6 +324,7 @@ fn analyze(
         branching,
         root,
         results: output.results,
+        all_unresolved_imports,
         public_api: graph_signals.public_api,
         public_api_consumers: graph_signals.public_api_consumers,
         impact_closure: graph_signals.impact_closure,

@@ -24548,6 +24548,11 @@ consumer_count: number
  * Uncapped, sorted root-relative paths of non-diff consumer files.
  */
 consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One exported symbol added at head.
@@ -24577,6 +24582,11 @@ consumer_count: number
  * Uncapped, sorted root-relative paths of non-diff consumer files.
  */
 consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One exported symbol present at base and removed at head.
@@ -24606,6 +24616,11 @@ consumer_count: number
  * Uncapped, sorted root-relative paths of non-diff consumer files.
  */
 consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One exported symbol whose contract status could not be decided syntactically.
@@ -24640,6 +24655,11 @@ consumer_count: number
  * Uncapped, sorted root-relative paths of non-diff consumer files.
  */
 consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short
