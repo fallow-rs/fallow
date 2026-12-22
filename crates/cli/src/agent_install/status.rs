@@ -294,7 +294,7 @@ pub fn run_agent_status(
             ),
         },
         fallow_config::OutputFormat::Human => {
-            print!("{}", render_human(&report));
+            crate::report::sink::write_stdout_str(&render_human(&report));
             ExitCode::SUCCESS
         }
         _ => crate::error::emit_input_error(

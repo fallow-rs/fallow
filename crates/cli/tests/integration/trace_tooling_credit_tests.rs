@@ -463,6 +463,55 @@ fn write_temp_project(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
+/// The compiled code of a component file imports the framework runtime. The
+/// trace names the first reachable component in path order. An unreachable
+/// component gives no credit, the same as in the unused-dependency report.
+#[test]
+fn a_component_runtime_credit_names_the_component_file() {
+    for (package, extension) in [("vue", "vue"), ("svelte", "svelte")] {
+        let manifest = format!(
+            r#"{{"name":"component-runtime","private":true,"main":"src/index.ts","dependencies":{{"{package}":"*"}}}}"#
+        );
+        let component = |name: &str| format!("src/{name}.{extension}");
+        let trace_with_entry = |entry: &str| {
+            let project = write_temp_project(&[
+                ("package.json", &manifest),
+                ("src/index.ts", entry),
+                (&component("Unreached"), "<p>unreached</p>\n"),
+                (&component("Widget"), "<p>widget</p>\n"),
+                (&component("Zebra"), "<p>zebra</p>\n"),
+            ]);
+            parse_json(&run_fallow_in_root(
+                "dead-code",
+                project.path(),
+                &[
+                    "--trace-dependency",
+                    package,
+                    "--format",
+                    "json",
+                    "--quiet",
+                    "--no-cache",
+                ],
+            ))
+        };
+
+        let credited = trace_with_entry(&format!(
+            "import Zebra from './Zebra.{extension}';\nimport Widget from './Widget.{extension}';\nconsole.log(Zebra, Widget);\n"
+        ));
+        assert_eq!(credited["is_used"], true, "{credited:#}");
+        assert_eq!(
+            credited["tooling_credit"],
+            json!({ "reason": "component-runtime", "reference": component("Widget") }),
+            "{credited:#}"
+        );
+
+        let unused = trace_with_entry("console.log('no component');\n");
+        assert_eq!(unused["is_used"], false, "{unused:#}");
+        assert!(unused.get("tooling_credit").is_none(), "{unused:#}");
+        assert_eq!(unused["unused_in"], json!(["package.json"]), "{unused:#}");
+    }
+}
+
 /// When Next.js is activated in a workspace manifest while `react` is declared
 /// in the root manifest, the credit names the workspace manifest that enabled
 /// Next.js, not the root manifest that declares `react`.

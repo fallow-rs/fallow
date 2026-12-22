@@ -1,5 +1,4 @@
 #![expect(
-    clippy::print_stdout,
     clippy::print_stderr,
     reason = "CLI binary produces intentional terminal output"
 )]

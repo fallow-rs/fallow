@@ -16667,6 +16667,8 @@ export interface ToolingCredit {
  * a source file imports a virtual module that the package provides, such
  * as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
  * and no runtime pragma uses the automatic JSX runtime,
+ * `component-runtime` when a reachable `.vue` or `.svelte` component file
+ * compiles against its framework runtime package,
  * `config-reference` when a config or a package.json key that an active
  * plugin reads names the package, `platform-binary` for a platform binary
  * package such as `@esbuild/darwin-arm64` in `optionalDependencies`,
@@ -16702,7 +16704,9 @@ config?: (string | null)
  * `plugin-reference`, or the package that a `@types/` package types,
  * for `types-target`. For `virtual-module-import`, the imported
  * specifier. For `jsx-runtime`, the first JSX file in path order that
- * uses the automatic runtime. For `config-reference`, the package that
+ * uses the automatic runtime. For `component-runtime`, the first
+ * reachable component file in path order that relies on the framework
+ * runtime. For `config-reference`, the package that
  * the config needs, when the traced package is another package that
  * also provides it.
  */

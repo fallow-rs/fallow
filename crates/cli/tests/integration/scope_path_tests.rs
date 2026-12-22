@@ -200,6 +200,38 @@ fn check_dir_scope_narrows_to_the_directory() {
     );
 }
 
+/// A `PATH` with a `..` part names the same folder as the short spelling, so
+/// each command gives the same report for both (issue #7176).
+#[test]
+fn a_parent_part_in_the_scope_gives_the_report_of_the_plain_path() {
+    let tmp = create_scope_fixture();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src/api")).unwrap();
+    fs::create_dir_all(dir.join("src/lib")).unwrap();
+    fs::write(dir.join("src/api/d.ts"), "export const api = 1;\n").unwrap();
+    fs::write(dir.join("src/lib/e.ts"), DUPLICATED_MODULE).unwrap();
+
+    for command in [
+        &["dead-code"][..],
+        &["duplication"],
+        &["health", "--file-scores"],
+        &["project info", "--files"],
+    ] {
+        let report = |scope: &str| {
+            let mut args = command[1..].to_vec();
+            args.extend(["--format", "json", "--quiet", "--no-cache", scope]);
+            let output = run_fallow_in_root(command[0], dir, &args);
+            crate::common::canonical_report(&output)
+        };
+        let lib = report("src/lib");
+        assert!(lib.contains("src/lib/e.ts"), "{command:?}: {lib}");
+        assert_eq!(report("src/api/../lib"), lib, "{command:?}");
+        assert_eq!(report("src/lib/.."), report("src"), "{command:?}");
+        let root = dir.to_str().expect("UTF-8 path");
+        assert_eq!(report("src/.."), report(root), "{command:?}");
+    }
+}
+
 #[test]
 fn bare_combined_path_scope_narrows_report() {
     let tmp = create_scope_fixture();

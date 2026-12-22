@@ -213,6 +213,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "lingui",
     "mocha",
     "nodemonConfig",
+    "nyc",
     "prettier",
     "release-it",
     "stylelint",

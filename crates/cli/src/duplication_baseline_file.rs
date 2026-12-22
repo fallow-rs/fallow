@@ -43,7 +43,8 @@ pub(super) fn apply_duplication_baseline(
         ),
     )
     .map_err(|position| {
-        let message = format!("failed to apply duplication baseline: {position}");
+        let shown = fallow_output::display_path(path);
+        let message = format!("failed to apply duplication baseline {shown}: {position}");
         emit_input_error(&message, opts.output)
     })?;
     if !opts
