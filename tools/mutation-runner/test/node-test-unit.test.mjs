@@ -57,6 +57,14 @@ const FILES = {
       'test("sum", () => assert.equal(add(2, 3), 5));',
     ].join("\n"),
   ),
+  "project/test/subtests.test.mjs": testFile(
+    [
+      'test("outer", async (t) => {',
+      '  await t.test("sum", () => assert.equal(add(1, 1), 2));',
+      '  await t.test("flag", () => assert.ok(typeof flag() === "boolean"));',
+      "});",
+    ].join("\n"),
+  ),
   // The test waits on timers for as long as the mutant flag1 is active.
   "project/test/wait.test.mjs": testFile(
     'test("waits", async () => { while (!flag()) await sleep(25); });',
@@ -210,6 +218,14 @@ describe("node-test units", { skip: REFUSAL === null ? false : REFUSAL }, () => 
     assert.match(result.tests[0].message, /^AssertionError: /u);
     assert.match(result.tests[0].message, /test\/b\.test\.mjs:\d+/u);
     assert.equal(processes.length, 1);
+  });
+
+  test("a failed test that the run did not request does not end the unit", async () => {
+    const tests = [id("subtests", "outer > flag"), id("a", "runs")];
+    await runner.warm(tests);
+    const { result, processes } = await runner.run("add1", tests);
+    assert.equal(result.status, "survived", JSON.stringify(result));
+    assert.deepEqual(processes, [["subtests.test.mjs", "a.test.mjs"]]);
   });
 
   test("a failure that an earlier file causes is no kill", async () => {

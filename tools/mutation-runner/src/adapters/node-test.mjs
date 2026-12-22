@@ -286,6 +286,7 @@ const testEntry = (names, type, data) => {
     loopTimeout: testLoopTimeout(status, data),
     error: testError(status, data),
     hits: [],
+    parents: [],
   };
 };
 
@@ -342,9 +343,28 @@ const RESULT_ACTIONS = {
   },
 };
 
+/**
+ * Notes the result that just came. Node gives the results inside a test or a
+ * suite before its own result, so the results at the end of the list with a
+ * deeper nesting are inside this one. Only a test is a parent test: the body of
+ * a suite always runs, and a name pattern that selects a suite selects each
+ * test in it.
+ */
+const noteNesting = (state, kind, data) => {
+  const { nesting } = data;
+  for (let index = state.nested.length - 1; index >= 0; index -= 1) {
+    if (state.nested[index].nesting <= nesting) break;
+    if (kind === "test") state.nested[index].test?.parents.unshift(state.last.parts);
+  }
+  if (nesting === 0) state.nested.length = 0;
+  else state.nested.push({ nesting, test: state.last });
+};
+
 const recordResult = (state, type, data) => {
   state.last = null;
-  RESULT_ACTIONS[resultKind(type, data)](state, type, data);
+  const kind = resultKind(type, data);
+  RESULT_ACTIONS[kind](state, type, data);
+  noteNesting(state, kind, data);
 };
 
 const isHitsDiagnostic = (message) =>
@@ -396,16 +416,25 @@ const handleEvent = (state, { type, data }) => EVENT_HANDLERS[type]?.(state, dat
 
 const isResultEvent = (type) => type === "test:pass" || type === "test:fail";
 
-const hasFailed = (state) =>
-  state.last?.status === "fail" || state.timedOut || state.signalled || state.errors.length > 0;
+/**
+ * True when the last result is a failure of a test in `wanted`. The pattern of
+ * a subtest also runs its parent test and the other subtests of that parent.
+ * A failure of a test that the run did not request decides nothing, so the
+ * requested tests after it must still run.
+ */
+const wantedTestFailed = (state, wanted) =>
+  state.last?.status === "fail" && wanted.has(withTestIds(state.file, state.tests).at(-1).testId);
 
-/** True when a failure ends the read: `stopAtFailure()` stopped the process. */
-const shouldStop = (state, type, stopAtFailure) =>
-  isResultEvent(type) && hasFailed(state) && stopAtFailure();
+const hasFailed = (state, wanted) =>
+  wantedTestFailed(state, wanted) || state.timedOut || state.signalled || state.errors.length > 0;
+
+/** True when a failure ends the read: `stopAtFailure(state)` stopped the process. */
+const shouldStop = (state, type, stopAtFailure) => isResultEvent(type) && stopAtFailure(state);
 
 const newFileState = (file) => ({
   file,
   names: [],
+  nested: [],
   tests: [],
   errors: [],
   loaded: new Set(),
@@ -419,7 +448,13 @@ const newFileState = (file) => ({
   records: new Map(),
 });
 
-const fileResultOf = ({ last: _last, names: _names, stderr: _stderr, ...state }) => ({
+const fileResultOf = ({
+  last: _last,
+  names: _names,
+  nested: _nested,
+  stderr: _stderr,
+  ...state
+}) => ({
   ...state,
   tests: withTestIds(state.file, state.tests),
 });
@@ -428,7 +463,7 @@ const fileResultOf = ({ last: _last, names: _names, stderr: _stderr, ...state })
  * Reads the event stream of one test file process: each test in report
  * order with its name parts, status and hits, the errors outside a test,
  * the source files that the process loaded, and the file duration. After a
- * failure, `stopAtFailure()` can end the read; it is true when it stopped
+ * result, `stopAtFailure(state)` can end the read; it is true when it stopped
  * the process.
  */
 const readFileEvents = async (stream, file, stopAtFailure) => {
@@ -480,15 +515,18 @@ const joinNeighbors = (groups, canJoin) => {
 
 /**
  * True when only runs of each file alone can decide the unit: the child did
- * not finish, a file failed outside a test, a test failed after another file
- * ran, or a requested test has no result. An earlier file can leave state that
+ * not finish, a file failed outside a test, a requested test failed after
+ * another file ran, or a requested test has no result. An earlier file can leave state that
  * makes a later file fail. The first file runs before any other file loads,
  * so a failed test of that file has the same context as in a run alone. That
  * holds only when `trustsFirst` is true: a mode check ran the file alone.
  */
 const unitNeedsIsolation = ({ completed, fault, states, entries, bail, trustsFirst }) => {
   if (fault || states.some((state) => state.errors.length > 0)) return true;
-  const failed = states.map((state) => state.tests.some((test) => test.status === "fail"));
+  const requested = new Set(entries.map((entry) => entry.testId));
+  const failed = states.map((state) =>
+    state.tests.some((test) => test.status === "fail" && requested.has(test.testId)),
+  );
   if (failed.includes(true, trustsFirst ? 1 : 0)) return true;
   if (bail && failed[0] === true) return false;
   const ran = new Set(
@@ -536,9 +574,10 @@ export const createAdapter = async (init) => {
     const errorsPath = overlayErrorsPath(workDir.overlayPath);
     writeFileSync(errorsPath, "");
     const controller = new AbortController();
-    const stopAtFailure = () => {
-      if (options.bail === true) controller.abort();
-      return options.bail === true;
+    const stopAtFailure = (state) => {
+      const stops = options.bail === true && hasFailed(state, options.wanted);
+      if (stops) controller.abort();
+      return stops;
     };
     process.env[CHILD_ENV.overlay] = workDir.overlayPath;
     if (options.recordArgs === true) process.env[CHILD_ENV.record] = "1";
@@ -608,7 +647,7 @@ export const createAdapter = async (init) => {
   /** Runs `files` in one unit child, and gives the state of each file that started. */
   const runUnit = async (
     files,
-    { mutantId, timeoutMs, loopBudgetMs, bail, collectHits },
+    { mutantId, timeoutMs, loopBudgetMs, wanted, bail, collectHits },
     limit,
   ) => {
     const errorsPath = overlayErrorsPath(workDir.overlayPath);
@@ -623,13 +662,12 @@ export const createAdapter = async (init) => {
       const state = states.at(-1);
       if (event.type === "unit:fault" || state === undefined) fault = true;
       else handleEvent(state, event);
-      return bail && (fault || (isResultEvent(event.type) && hasFailed(state)));
+      return bail && (fault || (isResultEvent(event.type) && hasFailed(state, wanted)));
     };
     const unit = {
       active: mutantId,
       loopBudgetMs: loopBudgetMs ?? null,
       timeoutMs: timeoutMs ?? null,
-      bail,
       collectHits,
       files: files.map(({ file, pattern }) => ({ path: resolve(root, file), pattern })),
     };

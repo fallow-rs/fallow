@@ -687,6 +687,10 @@ or relational mutant, so it adds little test-strength signal for its run time.
 | `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
 
+The `exit_code` of the JSON report is the exit code of the process, also when
+a run that fails with code `2` or that a signal stops writes a report. The
+report on stdout, the `-o` file and `last-report.json` have the same value.
+
 Each flag wins over its config key, and both minimums use percent (0 to 100).
 A run with a minimum writes the results into the report as
 `gate_outcomes["mutation-min-score"]` and
@@ -2580,7 +2584,12 @@ itself, so the next mutant run gets the same process.
 - A run selects the requested tests with a name pattern. Each whitespace
   run in the pattern matches any whitespace, because a Node test process
   matches a name without its trailing whitespace.
-- With `bail`, a run stops the test process at the first failure. Node 22
+- The pattern also selects each parent test of a requested `node:test`
+  subtest, because a parent test registers its subtests when its body runs.
+  `node:test` then runs each subtest of that parent. The run reads only the
+  results of the requested tests.
+- With `bail`, a run stops the test process at the first failure of a
+  requested test. Node 22
   applies the run timeout to the whole test file process. A requested test
   with no result after that timeout counts as a timeout.
 - The `node:test` preload adds `--require` of a start file to
