@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Deserialize;
 
 use super::FallowConfig;
 
@@ -1432,14 +1433,14 @@ impl FallowConfig {
         let production_sources = std::mem::take(&mut resolver.production_sources);
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
-            return Self::from_merged(path, merged, &resolver.local_values, production_sources);
+            return Self::from_merged(path, &merged, &resolver.local_values, production_sources);
         }
         // Validate the authored document first. Projection must not hide a
         // malformed glob or an unknown key in a rule outside this package.
         let mut authored = merged.clone();
         super::path_base::normalize_anchors(&mut authored);
         let original =
-            Self::from_merged(path, authored, &resolver.local_values, production_sources)?;
+            Self::from_merged(path, &authored, &resolver.local_values, production_sources)?;
         let paths = super::path_base::project(
             &mut merged,
             base,
@@ -1447,7 +1448,7 @@ impl FallowConfig {
             &policy_base,
             &original.outside_keys,
         );
-        let mut config: Self = serde_json::from_value(merged)
+        let mut config = Self::deserialize(&merged)
             .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
         config.outside_keys = original.outside_keys;
         config.type_aware.require_explicit = original.type_aware.require_explicit;
@@ -1495,17 +1496,17 @@ impl FallowConfig {
 
     fn from_merged(
         path: &Path,
-        merged: serde_json::Value,
+        merged: &serde_json::Value,
         local_values: &[super::outside_root::LocalValue],
         production_sources: super::ProductionSources,
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
-        assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
-        removed_keys::check(path, &merged, local_values)?;
-        validate_rule_names(path, &merged, local_values)?;
+        assert_binary_meets_minimum_version(path, merged, &outside_keys)?;
+        removed_keys::check(path, merged, local_values)?;
+        validate_rule_names(path, merged, local_values)?;
 
         let require_explicit = merged.pointer("/typeAware/require").is_some();
-        let mut config: Self = serde_json::from_value(merged).map_err(|e| {
+        let mut config = Self::deserialize(merged).map_err(|e| {
             if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
             }

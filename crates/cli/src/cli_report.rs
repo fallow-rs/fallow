@@ -29,6 +29,7 @@ use std::process::ExitCode;
 use fallow_config::OutputFormat;
 use fallow_engine::project_config::load_config_file;
 use fallow_output::{GroupByMode, PrDecisionConclusion};
+use serde::Deserialize;
 
 use crate::cli_args::MutationNotRunArg;
 use crate::exit_codes::INVALID_INPUT;
@@ -1020,7 +1021,7 @@ fn validate_current_grouped_dead_code(
                 )
             })?;
         let results =
-            serde_json::from_value::<fallow_types::results::AnalysisResults>(group.clone())
+            fallow_types::results::AnalysisResults::deserialize(group)
                 .map_err(|error| {
                     format!(
                         "saved grouped dead-code envelope group {index} is incompatible with this Fallow version: {error}"
@@ -1097,9 +1098,7 @@ fn normalize_historical_component_counts(envelope: &mut serde_json::Value) -> Re
     else {
         return Ok(());
     };
-    let Ok(results) =
-        serde_json::from_value::<fallow_types::results::AnalysisResults>(envelope.clone())
-    else {
+    let Ok(results) = fallow_types::results::AnalysisResults::deserialize(&*envelope) else {
         return Ok(());
     };
     let (current, previous, historical) = saved_component_totals(&results);

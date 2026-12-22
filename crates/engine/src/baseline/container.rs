@@ -395,8 +395,7 @@ impl BaselineFile {
         }
         match kind {
             BaselineKind::Duplication => {
-                let Ok(parsed) = serde_json::from_value::<LegacyDuplicationBaseline>(value.clone())
-                else {
+                let Ok(parsed) = LegacyDuplicationBaseline::deserialize(value) else {
                     return false;
                 };
                 if parsed
@@ -412,8 +411,7 @@ impl BaselineFile {
                     || parsed.normalized_clone_fingerprints.is_some()
             }
             BaselineKind::Health => {
-                let Ok(parsed) = serde_json::from_value::<LegacyHealthBaseline>(value.clone())
-                else {
+                let Ok(parsed) = LegacyHealthBaseline::deserialize(value) else {
                     return false;
                 };
                 if parsed.kind.as_deref().is_some_and(|k| k != "health") {

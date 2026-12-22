@@ -46,7 +46,7 @@ where
     };
     Ok(items
         .iter()
-        .filter_map(|item| serde_json::from_value::<ErrorCandidate>(item.clone()).ok())
+        .filter_map(|item| ErrorCandidate::deserialize(item).ok())
         .collect())
 }
 
