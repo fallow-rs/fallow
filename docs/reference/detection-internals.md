@@ -1435,6 +1435,12 @@ always resolves. A workspace package directory resolves script calls with the
 scripts of that package. Composite actions under `.github/actions/` and the
 root `action.yml` are CI files too.
 
+The command keys of a workflow or a composite action are `run`, and those of
+`.gitlab-ci.yml` are `script`, `before_script` and `after_script`. Each value
+can be a plain, quoted or block scalar. A list item is a command too, also as
+a block scalar (`- |`). A word with an unbalanced brace, such as a part of a
+JSON text, is never a file path (`could_be_file_path`).
+
 Three CI forms name a script outside a plain `run:` value
 (`crates/core/src/scripts/ci_references.rs` and `ci.rs`):
 

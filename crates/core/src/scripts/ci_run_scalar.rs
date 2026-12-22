@@ -107,14 +107,32 @@ pub(super) fn push_multiline_run_command(
     false
 }
 
-pub(super) fn yaml_run_value(trimmed: &str) -> Option<&str> {
-    strip_yaml_key(trimmed, "run")
-        .or_else(|| {
-            trimmed
-                .strip_prefix("- ")
-                .and_then(|rest| strip_yaml_key(rest.trim(), "run"))
+/// The value of a line whose key, with or without a leading `- `, is one of
+/// `keys`. The value is empty when a list or nothing follows the key.
+pub(super) fn yaml_command_value<'a>(trimmed: &'a str, keys: &[&str]) -> Option<&'a str> {
+    let entry = trimmed.strip_prefix("- ").map_or(trimmed, str::trim);
+    keys.iter()
+        .find_map(|key| strip_yaml_key(entry, key))
+        .map(|value| {
+            let value = strip_node_properties(value);
+            if value.starts_with(['#', '[', '{', '*']) {
+                ""
+            } else {
+                value
+            }
         })
-        .map(str::trim)
+}
+
+/// `value` without its leading YAML anchor (`&name`) and tag (`!name`). A
+/// plain scalar cannot start with either character.
+pub(super) fn strip_node_properties(value: &str) -> &str {
+    let mut value = value.trim();
+    while value.starts_with(['&', '!']) {
+        value = value
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    value
 }
 
 /// Recognize a YAML block scalar header on a `run:` value.
@@ -143,7 +161,7 @@ pub(super) fn is_multiline_run_marker(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::extract_ci_commands;
+    use super::super::{GITLAB_COMMAND_KEYS, extract_ci_commands, extract_ci_steps};
 
     #[test]
     fn github_actions_quoted_run_values() {
@@ -197,5 +215,64 @@ build:
             commands,
             ["node scripts/single.js", "node scripts/double.js"]
         );
+    }
+
+    #[test]
+    fn gitlab_ci_scalar_script_forms() {
+        let content = r#"
+build:
+  before_script: node scripts/inline.js
+  script:
+    - |
+      node scripts/block.js
+      npx tool
+    - npm test
+  after_script: |-
+    node scripts/after.js
+  variables:
+    SCRIPT: node scripts/variable.js
+lint:
+  script: ["node scripts/flow.js"]
+anchored:
+  before_script: # the setup
+    - node scripts/commented.js
+  script: &shared
+    - node scripts/anchored.js
+    - &block |
+      node scripts/anchored-block.js
+  after_script: !reference [.shared, script]
+"#;
+        let commands: Vec<String> = extract_ci_steps(content, GITLAB_COMMAND_KEYS)
+            .into_iter()
+            .map(|command| command.text)
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "node scripts/inline.js",
+                "node scripts/block.js",
+                "npx tool",
+                "npm test",
+                "node scripts/after.js",
+                "node scripts/commented.js",
+                "node scripts/anchored.js",
+                "node scripts/anchored-block.js",
+            ]
+        );
+    }
+
+    /// The `script` input of `actions/github-script` is JavaScript.
+    #[test]
+    fn workflow_script_input_is_not_a_command() {
+        let content = r"
+jobs:
+  comment:
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: node scripts/not-a-command.js
+      - run: npm test
+";
+        assert_eq!(extract_ci_commands(content), ["npm test"]);
     }
 }

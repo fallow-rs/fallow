@@ -2516,13 +2516,30 @@ fn is_env_assignment(token: &str) -> bool {
     })
 }
 
+/// Whether each `}` in `token` closes an earlier `{` and no `{` stays open.
+/// The word splitter cuts JSON text such as `{file: "a/b"},` into words, and
+/// a word with an unbalanced brace is a part of that text, not a path or a
+/// brace pattern.
+fn has_balanced_braces(token: &str) -> bool {
+    let mut open = 0usize;
+    for byte in token.bytes() {
+        match byte {
+            b'{' => open += 1,
+            b'}' if open == 0 => return false,
+            b'}' => open -= 1,
+            _ => {}
+        }
+    }
+    open == 0
+}
+
 /// Reject tokens whose syntax precludes a Unix path (GHA expressions,
-/// backslash escapes, malformed `[...]`). Used as a pre-filter before
+/// backslash escapes, malformed `[...]`, unbalanced braces). Used as a pre-filter before
 /// globset compilation and as a shared single-source-of-truth negative
 /// guard for sibling script extractors. Lenient: passes bare names
 /// without extensions (e.g. `deploy.log`, `Makefile`).
 pub fn could_be_file_path(token: &str) -> bool {
-    if token.contains("${{") || (token.contains("}}") && !token.contains("{{")) {
+    if token.contains("${{") || !has_balanced_braces(token) {
         return false;
     }
 
