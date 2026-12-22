@@ -2,19 +2,19 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-08T17:30:18.851Z",
+      "generated_at": "2026-12-22T12:57:44.141Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 3.55.0",
-        "sha256": "56fcf65a743f495aece6a360effccbb68d711dc9bf71541d5460bb2de59d1fd6"
+        "version": "fallow 3.59.1",
+        "sha256": "82c597db3efab98689772cc3ea174c0bfc416b053231aa1c2b085e62333b3b4a"
       },
       "sidecar": {
-        "sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697"
+        "sha256": "df93bd834471169afe553b3dfeab90263c3077433374ec4b4d7ea7daba752f98"
       },
       "runtime": {
         "platform": "darwin",
         "architecture": "arm64",
-        "node": "v26.13.0"
+        "node": "v26.15.1"
       },
       "dependency_environments": {
         "svelte": {
@@ -162,14 +162,14 @@
       ]
     },
     "evidence_producer": {
-      "protocol_version": 14,
-      "sidecar_sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697",
-      "request_set_sha256": "9d8751c8b33b1f29508fe5dd99627e05ddb6b407eca0d030201a9a5917770c02",
-      "response_set_sha256": "7e183e258ef5ac9b52a74210342f9ecebf5319d518527251f434874de909cc23"
+      "protocol_version": 21,
+      "sidecar_sha256": "df93bd834471169afe553b3dfeab90263c3077433374ec4b4d7ea7daba752f98",
+      "request_set_sha256": "7da6e00d04c1334bdcf42b8280269aeea0c129245e831f15d656a59fa1afd441",
+      "response_set_sha256": "4f835c48bf217d9064e41652124508f35e0d327a04ee5ddd12784c4b27735e4f"
     },
     "adjudication": {
-      "decisions_sha256": "e0e32e9160ddba82284da91ddf489e7d81b563b7cbefded2e23c84846aa77966",
-      "reviewed_on": "2026-12-08",
+      "decisions_sha256": "8506b7072b37c33af5621007474fcb833e01fa5fc1e75c033d796e82047306a1",
+      "reviewed_on": "2026-12-22",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -195,18 +195,18 @@
           },
           {
             "project_id": "typescript",
-            "candidate_count": 73,
-            "candidate_set_sha256": "024ff506045ea306893669dc0e971a8ed3ec891c7f1877c80a3ba4029a5683ba",
-            "evidence_sha256": "838ac6e4c40a42599a0974e5b45c2ed72c7f9c50deab7bc44d0393fa830040c1",
+            "candidate_count": 72,
+            "candidate_set_sha256": "c7125f01dee6cb0bf40f7ac72c6ae4df6adcc8fc89d8310b11876335db712f55",
+            "evidence_sha256": "1015cf110e253d65377a44067cb89755b311f5e1ee6ad6d83219a3f8449aed2f",
             "reviewer": "independent-source-review-typescript",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
           },
           {
             "project_id": "next.js",
-            "candidate_count": 67,
-            "candidate_set_sha256": "5a77405dca3f326c80a22aab3397a0feecf95dad1da40a738c1f09e1e14668b9",
-            "evidence_sha256": "cc8a7c06a9354e3a3ada2cd3652306eb0333c4702530f4a48827bb38e27b0232",
+            "candidate_count": 63,
+            "candidate_set_sha256": "2fb305aad8c34007a288a35702c84a911e91d4b3b8cf52b4979ecf8607257212",
+            "evidence_sha256": "e85df9724f6a9bf49ed6ec9cd7e1fba16a2b88d2d8b7ea24b2010c2d2ec5f2ab",
             "reviewer": "independent-source-review-next.js",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -268,36 +268,120 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 428,
-      "confirmed_used_count": 169,
+      "candidate_count": 417,
+      "confirmed_used_count": 164,
       "contract_preserved_count": 72,
-      "retained_count": 187,
+      "retained_count": 181,
       "truth_counts": {
-        "used": 169,
+        "used": 164,
         "preserved": 72,
         "unused": 2,
-        "indeterminate": 185
+        "indeterminate": 179
       },
       "confirmation_precision": 1,
-      "correct_confirmed_count": 169,
-      "confirmation_yield": 0.39486,
-      "checked_candidate_count": 418,
-      "checked_confirmation_yield": 0.404306,
+      "correct_confirmed_count": 164,
+      "confirmation_yield": 0.393285,
+      "checked_candidate_count": 407,
+      "checked_confirmation_yield": 0.402948,
       "blocking_diagnostics_count": 10,
-      "blocking_diagnostics_share": 0.023364,
-      "no_type_evidence_count": 187,
-      "no_type_evidence_share": 0.436916,
+      "blocking_diagnostics_share": 0.023981,
+      "no_type_evidence_count": 181,
+      "no_type_evidence_share": 0.434053,
       "blocked_projects": [
         {
           "project_id": "astro",
           "blocked_candidate_count": 5,
           "programs": [
             {
+              "config": "packages/astro/e2e/fixtures/actions-blog/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/e2e/fixtures/actions-react-19/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/e2e/fixtures/client-only/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/e2e/fixtures/cloudflare/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/alias-tsconfig/tsconfig.json",
+              "blocking_diagnostic_count": 7
+            },
+            {
+              "config": "packages/astro/test/fixtures/astro-env-content-collections/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/content-collections-type-inference/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/core-image-deletion/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "packages/astro/test/fixtures/core-image-ssg/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "packages/astro/test/fixtures/core-image-svg-in-island/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/core-image-svg/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "packages/astro/test/fixtures/core-image/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "packages/astro/test/fixtures/css-deduplication/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/custom-renderer/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "packages/astro/test/fixtures/live-loaders/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/react-and-solid/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/astro/test/fixtures/tsconfig-handling/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
               "config": "packages/astro/tsconfig.test.json",
               "blocking_diagnostic_count": 1
             },
             {
+              "config": "packages/language-tools/astro-check/tsconfig.build.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
               "config": "packages/language-tools/language-server/tsconfig.build.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/language-tools/ts-plugin/tsconfig.build.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/language-tools/vscode/tsconfig.build.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "packages/language-tools/yaml2ts/tsconfig.build.json",
               "blocking_diagnostic_count": 1
             }
           ]
@@ -306,6 +390,14 @@
           "project_id": "next.js",
           "blocked_candidate_count": 4,
           "programs": [
+            {
+              "config": "crates/next-core/js/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "test/lib/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
             {
               "config": "tsconfig.json",
               "blocking_diagnostic_count": 2
@@ -327,15 +419,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.563084,
-      "adjudicated_truth_count": 243,
-      "adjudicated_truth_coverage": 0.567757,
+      "safe_resolution_yield": 0.565947,
+      "adjudicated_truth_count": 238,
+      "adjudicated_truth_coverage": 0.570743,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
-      "abstained_count": 153,
-      "abstention": 0.357477,
-      "unresolved_count": 34,
-      "unresolved": 0.079439
+      "abstained_count": 108,
+      "abstention": 0.258993,
+      "unresolved_count": 73,
+      "unresolved": 0.17506
     },
     "ignored_paths": [
       {
@@ -379,84 +471,376 @@
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 237.617,
-        "p95": 1979.62
+        "median": 651.657,
+        "p95": 3132.495
       },
       "refined_wall_ms": {
-        "median": 519.73,
-        "p95": 4392.505
+        "median": 3097.399,
+        "p95": 14098.078
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 585,
-        "p95": 5287.5
+        "median": 3235,
+        "p95": 10287.5
       },
       "marginal_wall_overhead_ms": {
-        "median": 241.246,
-        "p95": 2550.088
+        "median": 2525.429,
+        "p95": 12014.14
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 622258.4,
-        "refined_p95": 1823820
+        "baseline_p95": 525688,
+        "refined_p95": 2018246.4
       },
       "program_counts": [
-        1,
-        1,
-        1,
-        1,
-        6,
-        6,
-        6,
-        6,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
         2,
         2,
         2,
         2,
-        3,
-        3,
-        3,
-        3,
-        3,
-        3,
-        3,
-        3
+        78,
+        78,
+        78,
+        78,
+        4,
+        4,
+        4,
+        4,
+        19,
+        19,
+        19,
+        19,
+        2,
+        2,
+        2,
+        2,
+        84,
+        84,
+        84,
+        84,
+        18,
+        18,
+        18,
+        18
       ],
       "source_files_per_program": [
         3502,
+        96,
         3502,
+        96,
         3502,
+        96,
         3502,
+        96,
+        223,
+        223,
+        223,
+        226,
+        537,
+        92,
+        88,
+        84,
+        89,
+        83,
+        84,
+        83,
+        83,
+        84,
+        83,
+        84,
+        83,
+        84,
+        84,
+        83,
+        86,
+        86,
+        84,
+        82,
+        239,
         842,
         1265,
-        237,
-        210,
-        227,
+        234,
+        246,
+        253,
+        266,
         221,
-        842,
-        1265,
+        224,
+        243,
+        267,
         237,
-        210,
+        251,
+        231,
+        258,
+        228,
+        238,
+        232,
+        253,
+        222,
+        229,
+        233,
+        225,
+        228,
+        244,
+        225,
         227,
+        227,
+        234,
+        248,
+        228,
+        227,
+        227,
+        226,
+        83,
+        187,
+        231,
+        249,
+        210,
+        185,
+        222,
+        181,
+        223,
+        182,
+        235,
+        242,
+        227,
+        229,
+        224,
+        227,
+        227,
+        231,
+        230,
         221,
+        223,
+        223,
+        223,
+        226,
+        537,
+        92,
+        88,
+        84,
+        89,
+        83,
+        84,
+        83,
+        83,
+        84,
+        83,
+        84,
+        83,
+        84,
+        84,
+        83,
+        86,
+        86,
+        84,
+        82,
+        239,
         842,
         1265,
-        237,
-        210,
-        227,
+        234,
+        246,
+        253,
+        266,
         221,
+        224,
+        243,
+        267,
+        237,
+        251,
+        231,
+        258,
+        228,
+        238,
+        232,
+        253,
+        222,
+        229,
+        233,
+        225,
+        228,
+        244,
+        225,
+        227,
+        227,
+        234,
+        248,
+        228,
+        227,
+        227,
+        226,
+        83,
+        187,
+        231,
+        249,
+        210,
+        185,
+        222,
+        181,
+        223,
+        182,
+        235,
+        242,
+        227,
+        229,
+        224,
+        227,
+        227,
+        231,
+        230,
+        221,
+        223,
+        223,
+        223,
+        226,
+        537,
+        92,
+        88,
+        84,
+        89,
+        83,
+        84,
+        83,
+        83,
+        84,
+        83,
+        84,
+        83,
+        84,
+        84,
+        83,
+        86,
+        86,
+        84,
+        82,
+        239,
         842,
         1265,
+        234,
+        246,
+        253,
+        266,
+        221,
+        224,
+        243,
+        267,
         237,
-        210,
+        251,
+        231,
+        258,
+        228,
+        238,
+        232,
+        253,
+        222,
+        229,
+        233,
+        225,
+        228,
+        244,
+        225,
         227,
+        227,
+        234,
+        248,
+        228,
+        227,
+        227,
+        226,
+        83,
+        187,
+        231,
+        249,
+        210,
+        185,
+        222,
+        181,
+        223,
+        182,
+        235,
+        242,
+        227,
+        229,
+        224,
+        227,
+        227,
+        231,
+        230,
+        221,
+        223,
+        223,
+        223,
+        226,
+        537,
+        92,
+        88,
+        84,
+        89,
+        83,
+        84,
+        83,
+        83,
+        84,
+        83,
+        84,
+        83,
+        84,
+        84,
+        83,
+        86,
+        86,
+        84,
+        82,
+        239,
+        842,
+        1265,
+        234,
+        246,
+        253,
+        266,
+        221,
+        224,
+        243,
+        267,
+        237,
+        251,
+        231,
+        258,
+        228,
+        238,
+        232,
+        253,
+        222,
+        229,
+        233,
+        225,
+        228,
+        244,
+        225,
+        227,
+        227,
+        234,
+        248,
+        228,
+        227,
+        227,
+        226,
+        83,
+        187,
+        231,
+        249,
+        210,
+        185,
+        222,
+        181,
+        223,
+        182,
+        235,
+        242,
+        227,
+        229,
+        224,
+        227,
+        227,
+        231,
+        230,
         221,
         251,
         447,
@@ -475,21 +859,81 @@
         296,
         261,
         136,
+        93,
+        89,
+        61,
+        221,
+        186,
         69,
+        413,
+        241,
+        20,
+        218,
+        279,
         2110,
+        184,
+        49,
+        463,
         2684,
+        91,
+        102,
         136,
+        93,
+        89,
+        61,
+        221,
+        186,
         69,
+        413,
+        241,
+        20,
+        218,
+        279,
         2110,
+        184,
+        49,
+        463,
         2684,
+        91,
+        102,
         136,
+        93,
+        89,
+        61,
+        221,
+        186,
         69,
+        413,
+        241,
+        20,
+        218,
+        279,
         2110,
+        184,
+        49,
+        463,
         2684,
+        91,
+        102,
         136,
+        93,
+        89,
+        61,
+        221,
+        186,
         69,
+        413,
+        241,
+        20,
+        218,
+        279,
         2110,
+        184,
+        49,
+        463,
         2684,
+        91,
+        102,
         84,
         40,
         84,
@@ -498,53 +942,450 @@
         40,
         84,
         40,
+        64,
+        64,
+        64,
+        65,
+        65,
+        64,
+        64,
+        65,
+        65,
+        64,
+        62,
+        53,
+        92,
+        48,
+        48,
+        50,
+        48,
+        48,
+        48,
+        92,
+        93,
+        96,
+        94,
+        99,
+        51,
+        17,
+        17,
+        92,
+        48,
+        93,
+        97,
+        56,
+        56,
+        50,
+        48,
+        56,
+        53,
+        86,
+        48,
+        48,
+        48,
+        49,
+        112,
+        86,
+        88,
+        85,
+        86,
+        86,
+        96,
+        90,
+        89,
+        50,
+        91,
+        50,
+        91,
+        66,
+        94,
+        97,
+        92,
+        50,
+        120,
+        68,
+        97,
+        69,
+        68,
+        121,
         112,
         81,
+        72,
+        68,
+        69,
+        72,
+        69,
+        70,
+        124,
+        68,
+        68,
+        96,
+        65,
+        68,
+        95,
+        66,
+        106,
         61,
+        64,
+        64,
+        64,
+        65,
+        65,
+        64,
+        64,
+        65,
+        65,
+        64,
+        62,
+        53,
+        92,
+        48,
+        48,
+        50,
+        48,
+        48,
+        48,
+        92,
+        93,
+        96,
+        94,
+        99,
+        51,
+        17,
+        17,
+        92,
+        48,
+        93,
+        97,
+        56,
+        56,
+        50,
+        48,
+        56,
+        53,
+        86,
+        48,
+        48,
+        48,
+        49,
+        112,
+        86,
+        88,
+        85,
+        86,
+        86,
+        96,
+        90,
+        89,
+        50,
+        91,
+        50,
+        91,
+        66,
+        94,
+        97,
+        92,
+        50,
+        120,
+        68,
+        97,
+        69,
+        68,
+        121,
         112,
         81,
+        72,
+        68,
+        69,
+        72,
+        69,
+        70,
+        124,
+        68,
+        68,
+        96,
+        65,
+        68,
+        95,
+        66,
+        106,
         61,
+        64,
+        64,
+        64,
+        65,
+        65,
+        64,
+        64,
+        65,
+        65,
+        64,
+        62,
+        53,
+        92,
+        48,
+        48,
+        50,
+        48,
+        48,
+        48,
+        92,
+        93,
+        96,
+        94,
+        99,
+        51,
+        17,
+        17,
+        92,
+        48,
+        93,
+        97,
+        56,
+        56,
+        50,
+        48,
+        56,
+        53,
+        86,
+        48,
+        48,
+        48,
+        49,
+        112,
+        86,
+        88,
+        85,
+        86,
+        86,
+        96,
+        90,
+        89,
+        50,
+        91,
+        50,
+        91,
+        66,
+        94,
+        97,
+        92,
+        50,
+        120,
+        68,
+        97,
+        69,
+        68,
+        121,
         112,
         81,
+        72,
+        68,
+        69,
+        72,
+        69,
+        70,
+        124,
+        68,
+        68,
+        96,
+        65,
+        68,
+        95,
+        66,
+        106,
         61,
+        64,
+        64,
+        64,
+        65,
+        65,
+        64,
+        64,
+        65,
+        65,
+        64,
+        62,
+        53,
+        92,
+        48,
+        48,
+        50,
+        48,
+        48,
+        48,
+        92,
+        93,
+        96,
+        94,
+        99,
+        51,
+        17,
+        17,
+        92,
+        48,
+        93,
+        97,
+        56,
+        56,
+        50,
+        48,
+        56,
+        53,
+        86,
+        48,
+        48,
+        48,
+        49,
+        112,
+        86,
+        88,
+        85,
+        86,
+        86,
+        96,
+        90,
+        89,
+        50,
+        91,
+        50,
+        91,
+        66,
+        94,
+        97,
+        92,
+        50,
+        120,
+        68,
+        97,
+        69,
+        68,
+        121,
         112,
         81,
+        72,
+        68,
+        69,
+        72,
+        69,
+        70,
+        124,
+        68,
+        68,
+        96,
+        65,
+        68,
+        95,
+        66,
+        106,
         61,
+        71,
+        73,
+        336,
         370,
+        90,
         347,
         243,
+        214,
+        199,
+        84,
+        84,
+        92,
+        83,
+        90,
+        90,
+        90,
+        95,
+        591,
+        71,
+        73,
+        336,
         370,
+        90,
         347,
         243,
+        214,
+        199,
+        84,
+        84,
+        92,
+        83,
+        90,
+        90,
+        90,
+        95,
+        591,
+        71,
+        73,
+        336,
         370,
+        90,
         347,
         243,
+        214,
+        199,
+        84,
+        84,
+        92,
+        83,
+        90,
+        90,
+        90,
+        95,
+        591,
+        71,
+        73,
+        336,
         370,
+        90,
         347,
-        243
+        243,
+        214,
+        199,
+        84,
+        84,
+        92,
+        83,
+        90,
+        90,
+        90,
+        95,
+        591
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 24.5,
-          "p95": 271.9
+          "median": 206.5,
+          "p95": 1059.85
         },
         "project_setup": {
-          "median": 46.5,
-          "p95": 1089.95
+          "median": 318.5,
+          "p95": 3347.2
         },
         "symbol_scan": {
-          "median": 149.5,
-          "p95": 1462.15
+          "median": 1743,
+          "p95": 7787.5
         }
       },
       "reason_counts": {
+        "abstract_declaration": 0,
+        "accessor_pair": 16,
         "ambiguous_project": 0,
         "blocking_diagnostics": 40,
         "capacity": 0,
+        "decorated_declaration": 0,
+        "dynamic_behavior": 0,
+        "dynamic_member_access": 356,
+        "evidence_limit": 0,
+        "framework_contract_provenance": 0,
+        "incomplete_project_coverage": 252,
         "no_project": 0,
+        "non_crediting_evidence": 48,
+        "optional_contract": 12,
+        "other": 0,
+        "overload_set": 0,
         "svelte_virtual_module_exports": 0,
         "unknown_symbol": 0,
-        "unsupported_syntax": 0
+        "unsupported_syntax": 0,
+        "virtual_dispatch": 0
       }
     }
   },
@@ -668,25 +1509,6 @@
       ]
     },
     {
-      "key": "tac_00d317b0352f7b2c6468",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/image-optimizer.ts",
-        "line": 340,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/next/src/server/next-server.ts",
-          "line": 1077,
-          "col": 43
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_04ef7fe280650856d2cf",
       "project_id": "svelte",
       "declaration": {
@@ -747,25 +1569,6 @@
           "path": "src/server/project.ts",
           "line": 2195,
           "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_095401647d78d3084fa6",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/image-optimizer.ts",
-        "line": 178,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/next/src/server/next-server.ts",
-          "line": 1064,
-          "col": 47
         }
       ],
       "feature_buckets": [
@@ -985,6 +1788,7 @@
         }
       ],
       "feature_buckets": [
+        "callback-inference",
         "plugin-api"
       ]
     },
@@ -1426,7 +2230,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -1799,25 +2603,6 @@
       ]
     },
     {
-      "key": "tac_5e7c3cee7f8558cca448",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/next-server.ts",
-        "line": 1388,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/next/src/server/next.ts",
-          "line": 277,
-          "col": 18
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_61db0ea00b463ad893dc",
       "project_id": "typescript",
       "declaration": {
@@ -1976,25 +2761,6 @@
       ]
     },
     {
-      "key": "tac_6cc04bfa7bc6be1e6c5e",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/shared/lib/bloom-filter.ts",
-        "line": 42,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/next/src/lib/create-client-router-filter.ts",
-          "line": 78,
-          "col": 31
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_6f66c791819ba29dacaa",
       "project_id": "next.js",
       "declaration": {
@@ -2029,7 +2795,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "callback-inference",
+        "generics"
       ]
     },
     {
@@ -2198,6 +2965,7 @@
         }
       ],
       "feature_buckets": [
+        "callback-inference",
         "plugin-api"
       ]
     },
@@ -2467,7 +3235,7 @@
         }
       ],
       "feature_buckets": [
-        "generics"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2772,7 +3540,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "callback-inference",
+        "generics"
       ]
     },
     {
@@ -3080,220 +3849,6 @@
       ]
     },
     {
-      "key": "tac_b11c8c4f45919737905c",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/services/textChanges.ts",
-        "line": 503,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/services/codefixes/addConvertToUnknownForNonOverlappingTypes.ts",
-          "line": 28,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addEmptyExportDeclaration.ts",
-          "line": 19,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addMissingAsync.ts",
-          "line": 59,
-          "col": 93
-        },
-        {
-          "path": "src/services/codefixes/addMissingAwait.ts",
-          "line": 93,
-          "col": 93
-        },
-        {
-          "path": "src/services/codefixes/addMissingConst.ts",
-          "line": 36,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addMissingDeclareProperty.ts",
-          "line": 25,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addMissingInvocationForDecorator.ts",
-          "line": 22,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addMissingResolutionModeImportAttribute.ts",
-          "line": 37,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addNameToNamelessParameter.ts",
-          "line": 29,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/addOptionalPropertyUndefined.ts",
-          "line": 51,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/annotateWithTypeFromJSDoc.ts",
-          "line": 57,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertFunctionToEs6Class.ts",
-          "line": 75,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertLiteralTypeToMappedType.ts",
-          "line": 32,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertToAsyncFunction.ts",
-          "line": 94,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertToEsModule.ts",
-          "line": 88,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertToTypeOnlyExport.ts",
-          "line": 32,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/convertToTypeOnlyImport.ts",
-          "line": 39,
-          "col": 54
-        },
-        {
-          "path": "src/services/codefixes/convertTypedefToType.ts",
-          "line": 46,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/correctQualifiedNameToIndexedAccessType.ts",
-          "line": 27,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/fixAddMissingConstraint.ts",
-          "line": 60,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/fixClassIncorrectlyImplementsInterface.ts",
-          "line": 52,
-          "col": 54
-        },
-        {
-          "path": "src/services/codefixes/fixImplicitThis.ts",
-          "line": 34,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/fixNoPropertyAccessFromIndexSignature.ts",
-          "line": 32,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/fixOverrideModifier.ts",
-          "line": 133,
-          "col": 50
-        },
-        {
-          "path": "src/services/codefixes/importFixes.ts",
-          "line": 213,
-          "col": 67
-        },
-        {
-          "path": "src/services/codeFixProvider.ts",
-          "line": 114,
-          "col": 46
-        },
-        {
-          "path": "src/services/getEditsForFileRename.ts",
-          "line": 67,
-          "col": 37
-        },
-        {
-          "path": "src/services/refactors/addOrRemoveBracesToArrowFunction.ts",
-          "line": 119,
-          "col": 44
-        },
-        {
-          "path": "src/services/refactors/convertArrowFunctionOrFunctionExpression.ts",
-          "line": 265,
-          "col": 37
-        },
-        {
-          "path": "src/services/refactors/convertExport.ts",
-          "line": 107,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/convertImport.ts",
-          "line": 100,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/convertOverloadListToSingleSignature.ts",
-          "line": 155,
-          "col": 44
-        },
-        {
-          "path": "src/services/refactors/convertParamsToDestructuredObject.ts",
-          "line": 146,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/convertStringOrTemplateLiteral.ts",
-          "line": 118,
-          "col": 41
-        },
-        {
-          "path": "src/services/refactors/convertToOptionalChainExpression.ts",
-          "line": 89,
-          "col": 44
-        },
-        {
-          "path": "src/services/refactors/extractType.ts",
-          "line": 145,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/inferFunctionReturnType.ts",
-          "line": 54,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/inlineVariable.ts",
-          "line": 122,
-          "col": 48
-        },
-        {
-          "path": "src/services/refactors/moveToFile.ts",
-          "line": 213,
-          "col": 52
-        },
-        {
-          "path": "src/services/refactors/moveToNewFile.ts",
-          "line": 73,
-          "col": 48
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_b316254a46a867fec29e",
       "project_id": "typescript",
       "declaration": {
@@ -3562,7 +4117,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference"
       ]
     },
     {
@@ -3600,7 +4155,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "callback-inference",
+        "generics"
       ]
     },
     {

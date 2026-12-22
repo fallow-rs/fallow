@@ -5,16 +5,13 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -92,6 +89,7 @@ import { WIRE_PROTOCOL_VERSION } from "../tools/type-aware-sidecar/src/generated
 import { cargoFallowBin } from "./cargo-target.mjs";
 import { findCandidates, machineTypeAware } from "./type-aware-corpus/machine-output.mjs";
 import { comparePopulation, validatePopulationMetadata } from "./type-aware-corpus/population.mjs";
+import { runSolutionConfigCliSmoke } from "./type-aware-corpus/solution-smoke.mjs";
 
 export { summarizeAdjudicatedFeatureBuckets };
 
@@ -129,7 +127,7 @@ const REQUIRED_FOCUSED_CASES = [
   "retains Astro template-only members without claiming a checker use",
   "retains Vue template-only members without claiming a checker use",
   "finds a class member used only from an explicitly opened consumer project",
-  "full CLI safely abstains for an explicit solution tsconfig",
+  "full CLI expands an explicit solution tsconfig and abstains when it has no leaf projects",
   "protocol v7 discovers public entry points from a nested package project",
   "protocol v7 includes a direct test consumer in targeted tests",
   "protocol v7 finds semantic consumers and tests across selected projects",
@@ -922,98 +920,6 @@ const measure = async (manifest, projects, options) => {
   return report;
 };
 
-const writeSolutionConfigFixture = (root) => {
-  writeFileSync(
-    resolve(root, "package.json"),
-    `${JSON.stringify({ type: "module", main: "src/index.ts" })}\n`,
-  );
-  writeFileSync(
-    resolve(root, "tsconfig.json"),
-    `${JSON.stringify({ files: [], references: [{ path: "packages/lib" }] })}\n`,
-  );
-  mkdirSync(resolve(root, "packages/lib/src"), { recursive: true });
-  mkdirSync(resolve(root, "src"), { recursive: true });
-  writeFileSync(
-    resolve(root, "packages/lib/tsconfig.json"),
-    `${JSON.stringify({ compilerOptions: { composite: true, strict: true }, include: ["src"] })}\n`,
-  );
-  writeFileSync(
-    resolve(root, "packages/lib/src/client.ts"),
-    "export class Client {\n  used(): void {}\n  execute(): void {}\n}\nnew Client().used();\n",
-  );
-  writeFileSync(
-    resolve(root, "src/index.ts"),
-    'import { Client } from "../packages/lib/src/client.js";\nnew Client().used();\n',
-  );
-};
-
-const isEmptyArray = (value) => Array.isArray(value) && value.length === 0;
-
-const validateSolutionConfigOutput = (output) => {
-  const findings = findCandidates(output).length;
-  const metadata = Object(output._meta).type_aware;
-  const meta = Object(metadata);
-  const valid = [
-    findings === 1,
-    isEmptyArray(meta.selected_tsconfigs),
-    isEmptyArray(meta.projects),
-    meta.unresolved_count === 1,
-    meta.abstained_count === 0,
-    Object(meta.abstention_reasons).no_project === 1,
-    arrayOrEmpty(meta.candidate_decisions).some(
-      ({ decision, reason_code: reasonCode }) =>
-        decision === "retained-unresolved" && reasonCode === "no-project",
-    ),
-  ].every(Boolean);
-  if (!valid) {
-    fail(
-      `solution-tsconfig full CLI smoke did not fail closed with an unresolved no-project decision: ${JSON.stringify(
-        { findings, metadata },
-      )}`,
-    );
-  }
-};
-
-const runSolutionConfigCliSmoke = (options) => {
-  ensureFile(options.fallowBin, "fallow binary");
-  const root = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-solution-"));
-  try {
-    writeSolutionConfigFixture(root);
-    const result = spawnSync(
-      options.fallowBin,
-      [
-        "dead-code",
-        "--root",
-        root,
-        "--only-rules",
-        "unused-class-member",
-        "--type-aware",
-        "--type-aware-project",
-        "tsconfig.json",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-      ],
-      {
-        cwd: root,
-        encoding: "utf8",
-        env: minimalEnvironment(options.sidecarBin),
-        maxBuffer: 16 * 1024 * 1024,
-      },
-    );
-    if (![0, 1].includes(result.status)) {
-      fail(
-        `solution-tsconfig full CLI smoke failed with exit ${result.status}: stdout=${result.stdout.trim()} stderr=${result.stderr.trim()}`,
-      );
-    }
-    const output = JSON.parse(result.stdout);
-    validateSolutionConfigOutput(output);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-};
-
 const focused = (options) => {
   if (!options.sidecarBin) fail("--sidecar-bin is required for focused verification");
   ensureFile(options.sidecarBin, "type-aware sidecar");
@@ -1031,8 +937,10 @@ const focused = (options) => {
   const completedCases = new Set(
     [...result.stdout.matchAll(/^# Subtest: (.+)$/gm)].map((match) => match[1]),
   );
-  runSolutionConfigCliSmoke(options);
-  completedCases.add("full CLI safely abstains for an explicit solution tsconfig");
+  runSolutionConfigCliSmoke(options, { ensureFile, fail });
+  completedCases.add(
+    "full CLI expands an explicit solution tsconfig and abstains when it has no leaf projects",
+  );
   const missingCases = REQUIRED_FOCUSED_CASES.filter((name) => !completedCases.has(name));
   if (missingCases.length > 0) {
     fail(`focused suite is missing required cases: ${missingCases.join(", ")}`);
