@@ -22,6 +22,8 @@ pub mod command_args;
 #[cfg(test)]
 mod command_forms_tests;
 mod command_wrappers;
+mod concurrently;
+use concurrently::{CONCURRENTLY, concurrently_inline_commands};
 mod expansion;
 use expansion::{ExpansionBudget, ScriptExpansion};
 mod config_tasks;
@@ -57,7 +59,10 @@ pub use command_args::TscEmitOverride;
 use command_args::extract_config_arg;
 pub use command_args::{IgnoredCommandEntries, script_externalizes_packages, script_program_files};
 use command_args::{command_path_args, wrapped_command_args};
-use command_wrappers::{command_wrapper_child_index, skip_command_wrappers};
+use command_wrappers::{
+    command_wrapper_child_index, command_wrapper_config_args, command_wrapper_location,
+    inline_commands, skip_command_wrappers,
+};
 pub use config_tasks::config_task_scripts;
 pub use file_target_tools::{file_target_tool_loaded_files, is_file_target_tool};
 pub use resolve::{
@@ -84,7 +89,7 @@ fn tool_name(binary: &str) -> &str {
 /// Script multiplexer commands whose positional arguments are script names, not binaries.
 /// `concurrently "npm:dev"` and `run-p server worker` reference other package.json scripts.
 /// `concurrently` also takes full commands (`concurrently "tsx watch src/api.ts"`),
-/// see [`concurrently_inline_commands`].
+/// see [`concurrently::concurrently_inline_commands`].
 const SCRIPT_MULTIPLEXERS: &[&str] = &[
     "concurrently",
     "npm-run-all",
@@ -94,86 +99,6 @@ const SCRIPT_MULTIPLEXERS: &[&str] = &[
     "run-s2",
     "run-p2",
 ];
-
-/// The multiplexer that runs a positional argument as a shell command,
-/// unless the argument is a package-manager shortcut such as `npm:dev`.
-const CONCURRENTLY: &str = "concurrently";
-
-/// `concurrently` argument prefixes that name a package.json script.
-const CONCURRENTLY_SCRIPT_SHORTCUTS: &[&str] =
-    &["npm:", "pnpm:", "yarn:", "bun:", "node:", "deno:"];
-
-/// `concurrently` options whose value is the next token.
-const CONCURRENTLY_VALUE_FLAGS: &[&str] = &[
-    "-m",
-    "--max-processes",
-    "-n",
-    "--names",
-    "--name-separator",
-    "-s",
-    "--success",
-    "--hide",
-    "-p",
-    "--prefix",
-    "-c",
-    "--prefix-colors",
-    "-l",
-    "--prefix-length",
-    "-t",
-    "--timestamp-format",
-    "--kill-signal",
-    "--ks",
-    "--kill-timeout",
-    "--restart-tries",
-    "--restart-after",
-    "--default-input-target",
-];
-
-/// The `concurrently` option whose value is a command that runs after the others.
-const CONCURRENTLY_TEARDOWN_FLAG: &str = "--teardown";
-
-/// The `concurrently` options that make the arguments after `--` placeholder
-/// values instead of commands.
-const CONCURRENTLY_PASSTHROUGH_FLAGS: &[&str] = &["-P", "--passthrough-arguments"];
-
-/// Return the shell commands that `concurrently` runs, from the arguments
-/// after the binary. A package-manager shortcut such as `npm:dev` is a script
-/// name and not a command, and an option value is not a command, except the
-/// value of `--teardown`.
-fn concurrently_inline_commands<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let passthrough = args
-        .iter()
-        .any(|arg| CONCURRENTLY_PASSTHROUGH_FLAGS.contains(arg));
-    let mut commands = Vec::new();
-    let mut options_done = false;
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        if !options_done && arg == "--" {
-            if passthrough {
-                break;
-            }
-            options_done = true;
-            continue;
-        }
-        if !options_done && arg.starts_with('-') {
-            if arg == CONCURRENTLY_TEARDOWN_FLAG {
-                commands.extend(iter.next());
-            } else if let Some(value) = arg.strip_prefix("--teardown=") {
-                commands.push(value);
-            } else if CONCURRENTLY_VALUE_FLAGS.contains(&arg) {
-                iter.next();
-            }
-            continue;
-        }
-        let is_script_shortcut = CONCURRENTLY_SCRIPT_SHORTCUTS
-            .iter()
-            .any(|prefix| arg.starts_with(prefix));
-        if !is_script_shortcut && !arg.trim().is_empty() {
-            commands.push(arg);
-        }
-    }
-    commands
-}
 
 /// pnpm commands and shorthands whose next token is not a dependency binary.
 const PNPM_BUILTIN_COMMANDS: &[&str] = &[
@@ -1350,10 +1275,11 @@ pub fn referenced_package_scripts(command: &str, catalog: &ScriptCatalog) -> FxH
                     names.insert(name.to_string());
                 }
             }
-            if binary == CONCURRENTLY {
-                for inline in concurrently_inline_commands(&tokens[idx + 1..]) {
-                    names.extend(referenced_package_scripts(inline, catalog));
-                }
+        }
+        if let Some(inline) = inline_commands(tokens[idx], &tokens[idx + 1..], catalog) {
+            names.extend(inline.script_names.iter().map(ToString::to_string));
+            for command in inline.commands {
+                names.extend(referenced_package_scripts(command, catalog));
             }
             continue;
         }
@@ -1384,12 +1310,12 @@ pub fn referenced_workspace_scripts(
     for segment in shell::split_shell_operators(command) {
         let words = shell::split_words(segment);
         let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
-        let Some(idx) = shell::skip_initial_wrappers(&tokens, 0) else {
+        let Some(idx) = skip_command_wrappers(&tokens) else {
             continue;
         };
-        if tokens[idx] == CONCURRENTLY {
-            for inline in concurrently_inline_commands(&tokens[idx + 1..]) {
-                references.extend(referenced_workspace_scripts(inline, catalog));
+        if let Some(inline) = inline_commands(tokens[idx], &tokens[idx + 1..], catalog) {
+            for command in inline.commands {
+                references.extend(referenced_workspace_scripts(command, catalog));
             }
             continue;
         }
@@ -1473,9 +1399,14 @@ fn parse_script_internal(
                     );
                 }
                 SegmentOutcome::InlineCommand { command, location } => {
+                    if state.substitution_depth >= MAX_SUBSTITUTION_DEPTH {
+                        continue;
+                    }
                     let start = out.commands.len();
                     let extra_start = out.extra_bin_paths.len();
+                    state.substitution_depth += 1;
                     parse_script_internal(&command, advance_package_manager, catalog, state, out);
+                    state.substitution_depth -= 1;
                     rebase_location_slice(out, start, extra_start, &location, catalog);
                 }
                 SegmentOutcome::ScriptCall {
@@ -2212,7 +2143,10 @@ pub fn invoked_command(
             };
         location = location.nest(binary_location);
         match command_wrapper_child_index(tokens, binary_idx) {
-            Some(child_idx) => idx = child_idx,
+            Some(child_idx) => {
+                location = location.nest(command_wrapper_location(tokens, binary_idx));
+                idx = child_idx;
+            }
             None => {
                 return Some(InvokedCommand {
                     index: binary_idx,
@@ -2238,7 +2172,10 @@ fn wrapped_command_target(
             PackageManagerTarget::Binary(binary_idx, binary_location) => {
                 location = location.nest(binary_location);
                 match command_wrapper_child_index(tokens, binary_idx) {
-                    Some(child_idx) => idx = child_idx,
+                    Some(child_idx) => {
+                        location = location.nest(command_wrapper_location(tokens, binary_idx));
+                        idx = child_idx;
+                    }
                     None => return Some(PackageManagerTarget::Binary(binary_idx, location)),
                 }
             }
@@ -2265,11 +2202,12 @@ enum SegmentOutcome {
         /// Where the package manager runs the script.
         location: RunLocation,
     },
-    /// A full command that a multiplexer receives as one argument
-    /// (`concurrently "tsx watch src/api.ts"`), parsed like a script body.
+    /// A full command that a multiplexer or an inline wrapper receives as one
+    /// argument (`concurrently "tsx watch src/api.ts"`, `sh -c "tsc -b"`),
+    /// parsed like a script body.
     InlineCommand {
         command: String,
-        /// Where the multiplexer runs the command.
+        /// Where the command runs.
         location: RunLocation,
     },
 }
@@ -2350,6 +2288,16 @@ fn parse_command_segment(
         let Some(command_start) = command_wrapper_child_index(seg.tokens, idx) else {
             break;
         };
+        let config_args = command_wrapper_config_args(seg.tokens, idx, command_start);
+        if !config_args.is_empty() {
+            outcomes.push(SegmentOutcome::Command(ScriptCommand {
+                binary: seg.tokens[idx].to_string(),
+                config_args: location.resolve_all(config_args, catalog),
+                file_args_command: seg.tokens[idx].to_string(),
+                ..ScriptCommand::default()
+            }));
+        }
+        location = location.nest(command_wrapper_location(seg.tokens, idx));
         let mut wrapper_flag_packages = Vec::new();
         if matches!(tool_name(seg.tokens[idx]), "vp" | "vpx") {
             collect_runner_package_flags(
@@ -2413,7 +2361,14 @@ fn push_leaf_outcomes(
         return;
     }
 
-    let path_args = command_path_args(&binary, seg, idx);
+    let mut path_args = command_path_args(&binary, seg, idx);
+    let inline = inline_commands(&binary, &seg.tokens[idx + 1..], catalog);
+    if let Some(inline) = &inline {
+        // A quoted command that ends in a file name looks like a path.
+        let is_own = |arg: &String| inline.own_files && !inline.commands.contains(&arg.as_str());
+        path_args.file_args.retain(is_own);
+        path_args.config_args.retain(is_own);
+    }
     let mut flag_packages = runner_packages;
     for pkg in flag_credits::flag_referenced_packages(&binary, &seg.tokens[idx + 1..]) {
         if !flag_packages.contains(&pkg) {
@@ -2435,6 +2390,15 @@ fn push_leaf_outcomes(
         runs_modules: path_args.runs_modules,
         tsc_emit_override: path_args.tsc_emit_override,
     }));
+    outcomes.extend(
+        inline
+            .into_iter()
+            .flat_map(|inline| inline.commands)
+            .map(|command| SegmentOutcome::InlineCommand {
+                command: command.to_string(),
+                location: location.clone(),
+            }),
+    );
 }
 
 fn push_prefix_bin_paths(

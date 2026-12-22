@@ -7,6 +7,12 @@ use super::{
     PluginResult, add_default_used_export, add_prefixed_default_used_exports, config_parser,
     extend_prefixed_patterns, normalize_nuxt_path, prefix_with_src_dir,
 };
+use crate::discover::project_read;
+
+/// Nuxt 4 reads the router options from the source directory.
+const ROUTER_OPTIONS_PATTERN: &str = "router.options.{ts,js,mts,cts,mjs,cjs}";
+/// Nuxt 3 reads the router options from `app/` in the source directory.
+const APP_DIR_ROUTER_OPTIONS_PATTERN: &str = "app/router.options.{ts,js,mts,cts,mjs,cjs}";
 
 const SRC_DIR_ENTRY_PATTERNS: &[&str] = &[
     "pages/**/*.{vue,ts,tsx,js,jsx}",
@@ -20,6 +26,8 @@ const SRC_DIR_ENTRY_PATTERNS: &[&str] = &[
     "components/**/*.{vue,ts,tsx,js,jsx}",
     "components/global/**/*.{vue,ts,tsx,js,jsx}",
     "components/**/*.global.{vue,ts,tsx,js,jsx}",
+    ROUTER_OPTIONS_PATTERN,
+    APP_DIR_ROUTER_OPTIONS_PATTERN,
 ];
 
 const SRC_DIR_ALWAYS_USED: &[&str] = &["app.vue", "app.config.{ts,js}", "error.vue"];
@@ -35,14 +43,42 @@ const SRC_DIR_DEFAULT_EXPORT_PATTERNS: &[&str] = &[
     "plugins/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "middleware/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "middleware/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+    ROUTER_OPTIONS_PATTERN,
+    APP_DIR_ROUTER_OPTIONS_PATTERN,
 ];
 
 pub(super) fn default_nuxt_src_dir(root: &Path) -> PathBuf {
-    if root.join("app").is_dir() {
-        PathBuf::from("app")
-    } else {
-        PathBuf::new()
-    }
+    let app_dir = root.join("app");
+    let is_src_dir = app_dir.is_dir()
+        && !(holds_only_router_options(root, &app_dir)
+            && ROOT_SOURCE_MARKERS
+                .iter()
+                .any(|name| project_read::probed_exists(&root.join(name))));
+    PathBuf::from(if is_src_dir { "app" } else { "" })
+}
+
+/// The files and directories that make the project directory the source
+/// directory of a Nuxt 3 project whose `app/` holds only the router options.
+const ROOT_SOURCE_MARKERS: &[&str] = &[
+    "app.vue",
+    "App.vue",
+    "assets",
+    "layouts",
+    "middleware",
+    "pages",
+    "plugins",
+];
+
+/// Whether `app/` holds no source file except the files that Nuxt 3 reads
+/// from it. Nuxt makes the same check.
+fn holds_only_router_options(root: &Path, app_dir: &Path) -> bool {
+    project_read::read_project_dir(root, app_dir).is_some_and(|entries| {
+        entries.flatten().all(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("router.options") || name == "spa-loading-template.html"
+        })
+    })
 }
 
 pub(super) fn extract_nuxt_src_dir(
@@ -201,6 +237,19 @@ mod tests {
     use crate::plugins::Plugin;
 
     const DIR_SCRIPT_EXTS: &str = "{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
+
+    #[test]
+    fn app_dir_with_only_router_options_is_not_the_source_dir() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir(root.join("app")).expect("create app");
+        std::fs::write(root.join("app/router.options.ts"), "").expect("write options");
+        assert_eq!(super::super::default_nuxt_src_dir(root), Path::new("app"));
+        std::fs::write(root.join("app.vue"), "").expect("write app.vue");
+        assert_eq!(super::super::default_nuxt_src_dir(root), Path::new(""));
+        std::fs::write(root.join("app/other.ts"), "").expect("write source");
+        assert_eq!(super::super::default_nuxt_src_dir(root), Path::new("app"));
+    }
 
     #[test]
     fn resolve_config_dir_keys_resolve_against_src_dir_and_root_dir() {

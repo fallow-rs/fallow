@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::PluginResult;
+use super::{PluginResult, ProvidedDependencyRule};
 
 /// Source-file extensions an alias replacement may name. A mock alias always
 /// points at a JS/TS file; directory targets (`@` -> `src`) have no extension
@@ -21,6 +21,49 @@ pub(super) fn is_bare_package_specifier(spec: &str) -> bool {
     crate::resolve::is_bare_specifier(spec)
         && crate::resolve::is_valid_package_name(spec)
         && !crate::resolve::is_path_alias(spec)
+}
+
+/// Credit an alias that replaces one package with another, such as
+/// `react: "preact/compat"`. Returns `false` for every other alias.
+///
+/// The bundler loads the replacement package, so the package is used. The code
+/// can import the original name without a dependency on it, so the original
+/// package counts as provided. The replacement is no path alias: a path alias
+/// gives a project file.
+pub(super) fn credit_package_alias(
+    result: &mut PluginResult,
+    find: &str,
+    replacement: &str,
+    config_path: &Path,
+    root: &Path,
+) -> bool {
+    let find = find.strip_suffix('$').unwrap_or(find);
+    // A scope without a name, such as `@utils`, is a path alias.
+    let is_package = |name: &str| {
+        is_bare_package_specifier(name) && (!name.starts_with('@') || name.contains('/'))
+    };
+    if !is_package(find) || !is_package(replacement) {
+        return false;
+    }
+    // A bare replacement such as `src/lib` can name a project path.
+    let names_project_path = config_path.parent().into_iter().chain([root]).any(|dir| {
+        let path = super::module_request::resolve_local_module(dir, replacement);
+        path.exists()
+    });
+    if names_project_path {
+        return false;
+    }
+    result
+        .referenced_dependencies
+        .push(crate::resolve::extract_package_name(replacement));
+    result
+        .provided_dependencies
+        .push(ProvidedDependencyRule::new(
+            "**/*",
+            [find.to_owned()],
+            [format!("{find}/")],
+        ));
+    true
 }
 
 /// True when a normalized alias replacement names a local source file (by

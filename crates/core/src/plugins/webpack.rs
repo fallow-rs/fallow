@@ -352,8 +352,19 @@ fn push_path_aliases(
     root: &Path,
 ) {
     let config_path = ast.path;
-    for (find, replacement) in ast.each_config_path_aliases(&["resolve", "alias"]) {
+    for (find, replacement, is_bare) in ast.each_config_path_aliases(&["resolve", "alias"]) {
         let replacement_str = config_parser::path_to_config_string(&replacement);
+        if is_bare
+            && super::alias_replacement::credit_package_alias(
+                result,
+                &find,
+                &replacement_str,
+                config_path,
+                root,
+            )
+        {
+            continue;
+        }
         if let Some(normalized) =
             config_parser::normalize_filesystem_config_path(&replacement, config_path, root)
                 .or_else(|| {

@@ -22,6 +22,10 @@
 //! route directory inside its build. Those specifiers credit the provider
 //! package a plugin declares through `Plugin::virtual_module_package`.
 //!
+//! The compiler of a component format emits imports of the framework runtime:
+//! a compiled `.vue` file imports `vue`, and a compiled `.svelte` file imports
+//! `svelte`. A reachable file with that extension credits the package.
+//!
 //! The credit goes to one manifest only, as for an import: the nearest
 //! manifest in the chain of the file (its workspace, the ancestor workspaces,
 //! then the root) that declares the package. Thus a JSX file or virtual-module
@@ -58,6 +62,19 @@ const DEFAULT_JSX_IMPORT_SOURCE: &str = "react";
 /// runtime by default.
 const AUTOMATIC_JSX_FRAMEWORK_PLUGINS: &[&str] = &["nextjs"];
 
+/// The component file extensions and the package that the compiled code of
+/// each one imports.
+const COMPONENT_RUNTIMES: &[(&str, &str)] = &[("vue", "vue"), ("svelte", "svelte")];
+
+/// The package that the compiled code of the component file `path` imports.
+fn component_runtime(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    COMPONENT_RUNTIMES
+        .iter()
+        .find(|(candidate, _)| *candidate == extension)
+        .map(|(_, package)| *package)
+}
+
 /// What selects an automatic JSX runtime package for a source file.
 #[derive(Clone, Copy)]
 enum JsxRuntimeSelector<'a> {
@@ -85,8 +102,9 @@ fn compile_jsx_credit_rules(rules: &[JsxPackageCreditRule]) -> Vec<CompiledJsxCr
         .collect()
 }
 
-/// The `(package.json path, package)` credits of the automatic JSX runtime
-/// and the plugin virtual/generated module providers. The result is sorted.
+/// The `(package.json path, package)` credits of the automatic JSX runtime,
+/// the component runtimes and the plugin virtual/generated module providers.
+/// The result is sorted.
 pub(super) fn collect_implicit_package_credits<'a>(
     plugin_result: Option<&AggregatedPluginResult>,
     modules: impl IntoIterator<Item = &'a ModuleInfo>,
@@ -94,9 +112,37 @@ pub(super) fn collect_implicit_package_credits<'a>(
     root: &Path,
     workspaces: &[WorkspaceInfo],
 ) -> Vec<(PathBuf, String)> {
-    let Some(plugin_result) = plugin_result else {
-        return Vec::new();
-    };
+    let modules: Vec<&ModuleInfo> = modules.into_iter().collect();
+    let mut manifests = ManifestChain::new(root, workspaces);
+    let mut credited: FxHashSet<(PathBuf, String)> = FxHashSet::default();
+    for module in &modules {
+        if let Some(node) = graph.module(module.file_id)
+            && let Some(package) = component_runtime(&node.path)
+            && node.is_reachable()
+        {
+            let manifest = manifests.credited_manifest(&node.path, package);
+            credited.insert((manifest, package.to_string()));
+        }
+    }
+    if let Some(plugin_result) = plugin_result {
+        for_each_plugin_package(plugin_result, &modules, graph, root, |path, package| {
+            let manifest = manifests.credited_manifest(path, package);
+            credited.insert((manifest, package.to_string()));
+        });
+    }
+    let mut credits: Vec<(PathBuf, String)> = credited.into_iter().collect();
+    credits.sort_unstable();
+    credits
+}
+
+/// Give `credit` each package that the active plugins credit for a module.
+fn for_each_plugin_package(
+    plugin_result: &AggregatedPluginResult,
+    modules: &[&ModuleInfo],
+    graph: &ModuleGraph,
+    root: &Path,
+    mut credit: impl FnMut(&Path, &str),
+) {
     let framework_scopes = FrameworkScopeIndex::new(plugin_result, root);
     let tsconfig_jsx = TsconfigJsxIndex::new(plugin_result);
     let has_virtual_module_providers = !plugin_result.virtual_module_providers.is_empty();
@@ -105,7 +151,7 @@ pub(super) fn collect_implicit_package_credits<'a>(
         && framework_scopes.is_empty()
         && !has_virtual_module_providers
     {
-        return Vec::new();
+        return;
     }
     let rules = compile_jsx_credit_rules(&plugin_result.jsx_package_credits);
     let packages_of = |module: &ModuleInfo, path: &Path| -> FxHashSet<&str> {
@@ -130,31 +176,22 @@ pub(super) fn collect_implicit_package_credits<'a>(
         }
         packages
     };
-    let candidates: Vec<&ModuleInfo> = modules
-        .into_iter()
-        .filter(|module| module.jsx_runtime_from_config() || has_virtual_module_providers)
-        .collect();
     // The packages of each module come from read-only rules, so the modules
-    // run in parallel. The manifest lookup below keeps a cache and runs in
-    // order, and the result is a sorted set.
-    let module_packages: Vec<(&Path, FxHashSet<&str>)> = candidates
+    // run in parallel. The manifest lookup of the caller keeps a cache and
+    // runs in order.
+    let module_packages: Vec<(&Path, FxHashSet<&str>)> = modules
         .par_iter()
+        .filter(|module| module.jsx_runtime_from_config() || has_virtual_module_providers)
         .filter_map(|module| {
             let path = graph.module(module.file_id)?.path.as_path();
             Some((path, packages_of(module, path)))
         })
         .collect();
-    let mut manifests = ManifestChain::new(root, workspaces);
-    let mut credited: FxHashSet<(PathBuf, String)> = FxHashSet::default();
     for (path, packages) in module_packages {
         for package in packages {
-            let manifest = manifests.credited_manifest(path, package);
-            credited.insert((manifest, package.to_string()));
+            credit(path, package);
         }
     }
-    let mut credits: Vec<(PathBuf, String)> = credited.into_iter().collect();
-    credits.sort_unstable();
-    credits
 }
 
 /// Record, for each runtime package that the automatic JSX runtime credits in

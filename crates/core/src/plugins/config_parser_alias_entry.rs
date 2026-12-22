@@ -17,14 +17,14 @@
 //! alias. A capture key also matches `<prefix>` without a rest.
 
 use oxc_ast::ast::{
-    ArrayExpressionElement, Expression, ObjectExpression, Program, RegExpFlags, RegExpLiteral,
-    TemplateLiteral,
+    ArrayExpressionElement, BinaryOperator, Expression, ObjectExpression, Program, RegExpFlags,
+    RegExpLiteral, TemplateLiteral,
 };
 
 use super::{
     MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, expression_to_string,
-    find_property, find_variable_init_expression, get_nested_expression, is_package_specifier,
-    path_string_in, read_each_config,
+    find_property, find_variable_init_expression, get_nested_expression, is_dirname_anchor,
+    is_package_specifier, path_string_in, read_each_config,
 };
 
 /// The capture group text that matches the rest of the specifier.
@@ -174,10 +174,21 @@ fn regex_find_package(obj: &ObjectExpression<'_>, scope: PathScope<'_>) -> Optio
 /// Evaluate an alias replacement path. A template literal that starts with a
 /// path call, such as `${path.resolve(__dirname, 'src')}/$1`, is read too,
 /// because regex aliases use it to append a capture reference to a directory.
+/// A concatenation, such as `path.resolve(__dirname, 'src') + '/'`, is read the
+/// same way.
 pub(super) fn path_value(expr: &Expression<'_>, scope: PathScope<'_>) -> Option<String> {
     match expr {
         Expression::TemplateLiteral(template) if !template.expressions.is_empty() => {
             path_template_string(template, scope)
+        }
+        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+            let left = if is_dirname_anchor(&binary.left) {
+                ".".to_owned()
+            } else {
+                path_value(&binary.left, scope)?
+            };
+            let right = path_value(&binary.right, scope)?;
+            Some(format!("{left}{right}"))
         }
         _ => path_string_in(expr, scope),
     }

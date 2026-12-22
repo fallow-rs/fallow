@@ -10,6 +10,7 @@
 use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::wrapped_config::find_function_declaration;
 use super::{
     MAX_CONFIG_WRAPPER_DEPTH, extract_object_from_arrow_function, extract_object_from_function,
     find_config_object, find_variable_init, get_nested_expression, is_module_exports_target,
@@ -106,10 +107,14 @@ pub fn merge_call_objects<'a>(
 
 fn find_exported_merge_call<'a>(program: &'a Program<'a>) -> Option<&'a CallExpression<'a>> {
     program.body.iter().find_map(|stmt| match stmt {
-        Statement::ExportDefaultDeclaration(decl) => decl
-            .declaration
-            .as_expression()
-            .and_then(|expr| find_merge_call(program, expr, MAX_CONFIG_WRAPPER_DEPTH)),
+        Statement::ExportDefaultDeclaration(decl) => match &decl.declaration {
+            ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
+                returned_merge_call(program, func.body.as_deref()?, MAX_CONFIG_WRAPPER_DEPTH)
+            }
+            kind => kind
+                .as_expression()
+                .and_then(|expr| find_merge_call(program, expr, MAX_CONFIG_WRAPPER_DEPTH)),
+        },
         Statement::ExpressionStatement(expr_stmt) => match &expr_stmt.expression {
             Expression::AssignmentExpression(assign) if is_module_exports_target(&assign.left) => {
                 find_merge_call(program, &assign.right, MAX_CONFIG_WRAPPER_DEPTH)
@@ -121,8 +126,8 @@ fn find_exported_merge_call<'a>(program: &'a Program<'a>) -> Option<&'a CallExpr
 }
 
 /// Find the `mergeConfig(...)` call that `expr` exports, directly, through a
-/// wrapper call such as `defineConfig(mergeConfig(...))`, or through a local
-/// variable.
+/// wrapper call such as `defineConfig(mergeConfig(...))`, through a local
+/// variable, or as the value that a config callback returns.
 fn find_merge_call<'a>(
     program: &'a Program<'a>,
     expr: &'a Expression<'a>,
@@ -145,10 +150,37 @@ fn find_merge_call<'a>(
             .iter()
             .filter_map(Argument::as_expression)
             .find_map(|arg| find_merge_call(program, arg, depth - 1)),
-        _ => unwrap_to_identifier_name(expr)
-            .and_then(|name| find_variable_init(program, name))
-            .and_then(|init| find_merge_call(program, init, depth - 1)),
+        Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
+            ArrowFunctionBody::FunctionBody(body) => returned_merge_call(program, body, depth),
+            body => find_merge_call(program, body.as_expression()?, depth - 1),
+        },
+        Expression::FunctionExpression(func) => {
+            returned_merge_call(program, func.body.as_deref()?, depth)
+        }
+        _ => {
+            let name = unwrap_to_identifier_name(expr)?;
+            match find_variable_init(program, name) {
+                Some(init) => find_merge_call(program, init, depth - 1),
+                None => {
+                    let func = find_function_declaration(program, name)?;
+                    returned_merge_call(program, func.body.as_deref()?, depth - 1)
+                }
+            }
+        }
     }
+}
+
+/// The `mergeConfig(...)` call that a config callback returns at its own level.
+fn returned_merge_call<'a>(
+    program: &'a Program<'a>,
+    body: &'a FunctionBody<'a>,
+    depth: u8,
+) -> Option<&'a CallExpression<'a>> {
+    let depth = depth.checked_sub(1)?;
+    body.statements.iter().find_map(|stmt| match stmt {
+        Statement::ReturnStatement(ret) => find_merge_call(program, ret.argument.as_ref()?, depth),
+        _ => None,
+    })
 }
 
 /// The maximum number of local variables that one path through a
@@ -293,7 +325,7 @@ impl<'a> MergeCollector<'a> {
 }
 
 /// `mergeConfig(...)` or a namespace call such as `vite.mergeConfig(...)`.
-fn is_merge_config_callee(callee: &Expression<'_>) -> bool {
+pub(super) fn is_merge_config_callee(callee: &Expression<'_>) -> bool {
     callee_name(callee) == Some(MERGE_CONFIG)
 }
 

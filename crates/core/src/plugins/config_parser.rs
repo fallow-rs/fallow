@@ -31,6 +31,9 @@ mod alias_entry;
 #[path = "config_parser_alias_resolve.rs"]
 mod alias_resolve;
 use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
+#[path = "config_parser_path_helper.rs"]
+mod path_helper;
+use path_helper::local_helper_call_path;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
@@ -1236,94 +1239,10 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
     (!segments.is_empty()).then(|| join_path_segments(&segments))
 }
 
-/// Evaluate a call to a module-level path helper with one literal argument.
-///
-/// Configs often declare a small helper such as
-/// `const p = (rel) => fileURLToPath(new URL(rel, import.meta.url))` and call
-/// it as `p("./src/main.ts")`. The helper body is evaluated with its parameter
-/// bound to the literal argument. The body can not call another helper.
-fn local_helper_call_path(program: &Program, name: &str, call: &CallExpression) -> Option<String> {
-    let [argument] = call.arguments.as_slice() else {
-        return None;
-    };
-    let value = expression_to_string(argument.as_expression()?)?;
-    let (param, body) = find_local_path_helper(program, name)?;
-    path_string_in(
-        body,
-        PathScope::Param {
-            name: param,
-            value: &value,
-        },
-    )
-}
-
-/// Find a module-level function `name` with one simple parameter and a body
-/// that only returns one expression. Return the parameter name and that
-/// expression.
-fn find_local_path_helper<'a>(
-    program: &'a Program<'a>,
-    name: &str,
-) -> Option<(&'a str, &'a Expression<'a>)> {
-    let declared = program.body.iter().find_map(|stmt| {
-        let func = match stmt {
-            Statement::FunctionDeclaration(func) => func,
-            Statement::ExportDeclaration(export) => match &export.declaration {
-                Declaration::FunctionDeclaration(func) => func,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        func.id
-            .as_ref()
-            .is_some_and(|id| id.name == name)
-            .then_some(&**func)
-    });
-    if let Some(func) = declared {
-        return function_helper_body(func);
-    }
-    match find_variable_init_expression(program, name)?.without_parentheses() {
-        Expression::ArrowFunctionExpression(arrow) => {
-            let param = single_simple_param(&arrow.params)?;
-            let body = match &arrow.body {
-                ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
-                body => body.as_expression()?,
-            };
-            Some((param, body))
-        }
-        Expression::FunctionExpression(func) => function_helper_body(func),
-        _ => None,
-    }
-}
-
-fn function_helper_body<'a>(func: &'a Function<'a>) -> Option<(&'a str, &'a Expression<'a>)> {
-    let param = single_simple_param(&func.params)?;
-    let body = single_returned_expression(func.body.as_ref()?)?;
-    Some((param, body))
-}
-
-fn single_simple_param<'a>(params: &'a FormalParameters<'a>) -> Option<&'a str> {
-    let [param] = params.items.as_slice() else {
-        return None;
-    };
-    if params.rest.is_some() || param.initializer.is_some() {
-        return None;
-    }
-    match &param.pattern {
-        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
-        _ => None,
-    }
-}
-
-fn single_returned_expression<'a>(body: &'a FunctionBody<'a>) -> Option<&'a Expression<'a>> {
-    match body.statements.as_slice() {
-        [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
-        _ => None,
-    }
-}
-
 /// True when an expression is a "current directory" anchor (`__dirname`,
-/// `import.meta.dirname`, or Bun's `import.meta.dir`). Dropped as the leading
-/// argument of `resolve(...)` / `join(...)` to yield a config-relative path.
+/// `import.meta.dirname`, Bun's `import.meta.dir`, or `process.cwd()`, which is
+/// the config directory in the usual run). Dropped as the leading argument of
+/// `resolve(...)` / `join(...)` to yield a config-relative path.
 pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
     match expr {
         Expression::Identifier(id) => id.name == "__dirname",
@@ -1331,6 +1250,7 @@ pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
             matches!(member.property.name.as_str(), "dirname" | "dir")
                 && is_import_meta_expression(&member.object)
         }
+        Expression::CallExpression(call) => path_helper::is_process_cwd_call(call),
         _ => false,
     }
 }

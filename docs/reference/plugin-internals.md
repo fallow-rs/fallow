@@ -165,23 +165,26 @@ the verdict.
 
 A plugin with more detail also has its own section in this file.
 
-- **ESLint**: Legacy plugin/extends/parser short-name resolution (top-level AND inside `overrides[*]`), flat config plugin keys, JSON config, shared config following (reads imported config packages' entry points one level deep to discover peer deps), relative-path `extends` chain following (`./config/base.js`, `../shared/eslintrc.json`) with cycle protection and depth cap, settings["import/resolver"] (string/array/object formats)
-- **Vite**: rollupOptions.input (top-level `build` and each `environments.<name>.build`), lib.entry, optimizeDeps include/exclude, ssr.external/noExternal, package replacements of regex `resolve.alias` entries
-- **Jest**: preset, setupFiles, globalSetup/Teardown, moduleNameMapper (`<rootDir>` file targets and package targets), testMatch, transform, reporters, testEnvironment, watchPlugins, resolver, snapshotSerializers, testRunner, runner, JSON config
-- **Storybook**: addons, framework (string/object), stories, core.builder, typescript.reactDocgen
+- **ESLint**: Legacy plugin/extends/parser short-name resolution (top-level AND inside `overrides[*]`), the same names in the `extends`, `plugins` and `config` calls of a `FlatCompat` instance, flat config plugin keys, JSON config, shared config following (reads imported config packages' entry points one level deep to discover peer deps), relative-path `extends` chain following (`./config/base.js`, `../shared/eslintrc.json`) with cycle protection and depth cap, settings["import/resolver"] (string/array/object formats)
+- **Vite**: rollupOptions.input (top-level `build` and each `environments.<name>.build`), lib.entry, optimizeDeps include/exclude, ssr.external/noExternal, package replacements of regex `resolve.alias` entries, package-to-package `resolve.alias` entries (the replacement package is credited and the original name is a provided dependency)
+- **Jest**: preset, setupFiles, globalSetup/Teardown, moduleNameMapper (`<rootDir>` file targets and package targets), testMatch, and the module options in `jest_modules.rs` (transform, reporters, testEnvironment, watchPlugins, resolver, snapshotSerializers, snapshotResolver, dependencyExtractor, testRunner, runner, testSequencer, testResultsProcessor), where a `<rootDir>` or relative value is a used file and another value is a package; JSON config
+- **Storybook**: addons, framework (string/object), stories, core.builder, typescript.reactDocgen; a call such as `getAbsolutePath("<package>")` or `dirname(require.resolve(join("<package>", "package.json")))` in addons, framework and core.builder names the package
 - **Tailwind**: content globs, plugins (require/strings), presets
-- **Webpack**: entry (string/array/object/descriptor with context), resolve.alias mappings, plugins require(), externals, module.rules loader extraction
+- **Webpack**: entry (string/array/object/descriptor with context), resolve.alias mappings (package-to-package entries as in Vite), plugins require(), externals, module.rules loader extraction
 - **TypeScript**: extends (string/array TS 5.0+), compilerOptions.types → @types/*, jsxImportSource, plugins, references, JSONC
 - **Babel**: presets/plugins with short-name resolution, extends, JSON/.babelrc
 - **Rollup**: input entries, external deps
 - **Electron**: electron-vite `main` / `preload` / `renderer` `build.rollupOptions.input` (string/array/object forms, path-helper calls resolved) seeded as entry points relative to `electron.vite.config.*`, so multi-window renderer HTML entries keep their `<script src>` trees reachable; static main/preload globs cover `{ts,tsx,js,jsx,mts,mjs}`
 - **Playwright**: `globalSetup` / `globalTeardown` and custom `reporter` paths (each branch of `a ? x : y`, `a || x`, `a ?? x`) credited as loaded modules with their default export used; reporter package names credited; `webServer.command` (object or array form, with `cwd`) analyzed for packages and entry files; `testDir` / `testMatch` of the top level and each `projects[]` element turned into test entry patterns, with `defineConfig(a, b, ...)` merge order; named `playwright.<name>.config.*` configs and configs passed with `--config` / `-c` in package scripts
 - **PostCSS**: plugins (object keys, require() calls, string arrays)
-- **Prettier**: plugins array (JSON/.prettierrc and JS configs)
-- **Nuxt**: modules, css, plugins, extends, postcss plugins; path aliases (`~`, `~~`, `#shared`)
+- **Prettier**: plugins array and `overrides[].options.plugins` (JSON, YAML, TOML and JS configs)
+- **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
+- **Next.js**: pageExtensions, transpilePackages, swcPlugins; the local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers`
+- **Astro**: Starlight `components` and `customCss`, `vite.resolve.alias`, and the `layout` in the frontmatter of the Markdown and MDX pages
+- **Nuxt**: modules, css, plugins, extends, postcss plugins; path aliases (`~`, `~~`, `#shared`); `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` files; `imports.dirs`, where a relative directory resolves against the source directory; with `@nuxtjs/i18n` in `modules`, `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`, also after `restructureDir`, `langDir`, `vueI18n` or `experimental.localeDetector` moves them
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
-- **Vitest**: test.include, setupFiles, globalSetup, environment, reporters, coverage.provider, typecheck.checker, browser.provider; projects[*] nested extraction
+- **Vitest**: test.include, setupFiles, globalSetup, environment, reporters, coverage.provider, typecheck.checker, browser.provider; local files and packages of `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`; projects[*] nested extraction
 - **Stryker**: documented default `stryker.conf.{json,js,mjs,cjs}` / `stryker.config.{json,js,mjs,cjs}` configs plus fallow-compatible `jsonc` and `ts` variants stay alive at the root or inside workspaces; static imports/requires are credited; `plugins` / `appendPlugins` credit explicit package names; `checkers: ["typescript"]` credits `@stryker-mutator/typescript-checker`; known `testRunner` short names credit their runner packages
 - **Nx**: project.json targets.*.executor → deps; targets.*.options.{main, browser, styles, scripts, tsConfig} → entry points; targets.*.options.stylePreprocessorOptions.includePaths → SCSS include paths (with `{projectRoot}`/`{workspaceRoot}` token expansion)
 - **Prisma**: `generator { provider = "..." }` extraction from default `schema.prisma` / `prisma/schema.prisma` files and the multi-file `prisma/schema/*.prisma` layout; credits custom-generator npm packages; skips `datasource` providers, shell-command form (`node ./gen.js`), relative-path form, and commented-out providers. Custom schema paths configured via `prisma.config.ts`'s `schema` field are out of scope (filesystem fallback is non-recursive); users with non-canonical layouts fall back to `ignoreDependencies`.
@@ -960,7 +963,9 @@ The plugin has no tooling dependencies. The Egg binaries (`egg-bin`,
 A Vite, Vitest or Vite+ config can export `mergeConfig(defaults, overrides)`.
 Each argument can be an object literal, a `defineConfig(...)` or
 `defineProject(...)` call, a local variable, or a nested `mergeConfig(...)`.
-The `extract_config_*` readers in `config_parser.rs` read every argument
+The call can also be the value that a config callback returns, and an argument
+can name a local of that callback. The `extract_config_*` readers in
+`config_parser.rs` read every argument
 that resolves to an object, as Vite merges them:
 
 - A list value concatenates in argument order.
@@ -1080,6 +1085,21 @@ return exit code 2.
 
 For built-in changes, add a focused plugin test and an end-to-end fixture that
 proves entry points and usage crediting.
+
+## Command wrappers in scripts
+
+`crates/core/src/scripts/command_wrappers.rs` holds two tables of commands that run another
+command. The child command gives the credits and the entry files. The options
+of the wrapper give neither.
+
+- `COMMAND_WRAPPERS`: the child is the argument list after `--`, as in
+  `percy exec -- <command>`, or after the options, as in
+  `c8 --reporter=text <command>`.
+- `INLINE_WRAPPERS`: the child is one quoted argument, as in
+  `nodemon --exec "<command>"`. The parser reads it as a script body.
+
+A new wrapper needs a row in one table. It also needs a row in
+`BINARY_TO_PACKAGE` when the binary and its package have different names.
 
 ## dotenv CLI
 

@@ -80,8 +80,12 @@ impl ParsedConfigAst<'_, '_> {
         })
     }
 
-    /// The path aliases of all configs, without duplicate pairs.
-    pub(crate) fn each_config_path_aliases(&self, prop_path: &[&str]) -> Vec<(String, PathBuf)> {
+    /// The path aliases of all configs, without duplicate pairs. The flag is
+    /// true for a replacement that is a string without a leading `.` or `/`.
+    pub(crate) fn each_config_path_aliases(
+        &self,
+        prop_path: &[&str],
+    ) -> Vec<(String, PathBuf, bool)> {
         let pairs = self.each_config(|program, object| {
             let Some(expr) = get_nested_expression(object, prop_path) else {
                 return Vec::new();
@@ -93,7 +97,9 @@ impl ParsedConfigAst<'_, '_> {
         pairs
             .into_iter()
             .filter(|(find, replacement, _)| seen.insert((find.clone(), replacement.clone())))
-            .map(|(find, replacement, _)| (find, path_from_config_string(&replacement)))
+            .map(|(find, replacement, is_bare)| {
+                (find, path_from_config_string(&replacement), is_bare)
+            })
             .collect()
     }
 

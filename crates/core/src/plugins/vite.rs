@@ -344,7 +344,7 @@ fn resolve_vite(
         "vite",
     );
 
-    add_resolve_aliases(&mut result, ast, config_path, root);
+    add_resolve_aliases(&mut result, ast, &["resolve", "alias"], root);
 
     super::test_alias::credit_regex_alias_packages(&mut result, ast, &["resolve", "alias"]);
     super::test_alias::apply_test_block_aliases(&mut result, ast, root);
@@ -396,13 +396,27 @@ fn resolve_vite(
     result
 }
 
-fn add_resolve_aliases(
+/// Read the alias entries at `alias_path`, such as `resolve.alias`.
+pub(super) fn add_resolve_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
-    config_path: &std::path::Path,
+    alias_path: &[&str],
     root: &std::path::Path,
 ) {
-    for (find, replacement) in ast.path_aliases(&["resolve", "alias"]) {
+    let config_path = ast.path;
+    for (find, raw, is_bare) in ast.aliases_kinded(alias_path) {
+        if is_bare
+            && super::alias_replacement::credit_package_alias(
+                result,
+                &find,
+                &raw,
+                config_path,
+                root,
+            )
+        {
+            continue;
+        }
+        let replacement = config_parser::path_from_config_string(&raw);
         let replacement_str = config_parser::path_to_config_string(&replacement);
         let Some(normalized) =
             config_parser::normalize_config_path(&replacement, config_path, root).or_else(|| {
@@ -741,6 +755,57 @@ mod tests {
             result.path_aliases,
             vec![("@".to_string(), "src".to_string())]
         );
+    }
+
+    #[test]
+    fn package_aliases_credit_the_replacement_and_provide_the_original() {
+        let result = VitePlugin.resolve_fixture(
+            std::path::Path::new("/project/vite.config.ts"),
+            r#"export default {
+                resolve: { alias: { react: "preact/compat", "@": "./src" } },
+            };"#,
+            std::path::Path::new("/project"),
+        );
+        assert_eq!(result.referenced_dependencies, ["preact"]);
+        assert_eq!(result.path_aliases, [("@".to_string(), "src".to_string())]);
+        assert_eq!(result.provided_dependencies.len(), 1);
+    }
+
+    #[test]
+    fn resolve_config_reads_alias_shapes_behind_functions_and_calls() {
+        for source in [
+            r#"export default defineConfig(() => {
+                const base = { resolve: { alias: { "@": "/src" } } };
+                return mergeConfig(base, {});
+            });"#,
+            r#"function config() { return { resolve: { alias: { "@": "/src" } } }; }
+               export default defineConfig(config);"#,
+            r#"export default defineConfig({
+                resolve: { alias: { "@": path.join(process.cwd(), "src") } },
+            });"#,
+            r#"export default defineConfig({
+                resolve: { alias: { "@": __dirname + "/src" } },
+            });"#,
+        ] {
+            let result = VitePlugin.resolve_fixture(
+                std::path::Path::new("/project/vite.config.ts"),
+                source,
+                std::path::Path::new("/project"),
+            );
+            assert_eq!(
+                result.path_aliases,
+                [("@".to_string(), "src".to_string())],
+                "{source}"
+            );
+        }
+        let regex = VitePlugin.resolve_fixture(
+            std::path::Path::new("/project/vite.config.ts"),
+            r#"export default defineConfig({ resolve: { alias: [
+                { find: /^~\//, replacement: path.resolve(__dirname, "src") + "/" },
+            ] } });"#,
+            std::path::Path::new("/project"),
+        );
+        assert_eq!(regex.path_aliases, [("~/".to_string(), "src".to_string())]);
     }
 
     #[test]
