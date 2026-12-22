@@ -1,5 +1,3 @@
-import { createInterface } from "node:readline";
-
 import { RUNNERS, SESSION_TOKEN_ENV } from "./generated-protocol.mjs";
 import {
   CompanionError,
@@ -7,6 +5,7 @@ import {
   expectRequest,
   isPlainObject,
   parseRequestLine,
+  readLines,
   response,
 } from "./protocol.mjs";
 
@@ -212,9 +211,8 @@ const main = () => {
     }
   };
 
-  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   let shutdownReceived = false;
-  input.on("line", (line) => {
+  readLines(process.stdin, (line) => {
     const parsed = parseRequestLine(line);
     if (parsed.ok && parsed.request.type === "shutdown") shutdownReceived = true;
     queue = queue.then(() => handleParsed(parsed));
@@ -224,7 +222,7 @@ const main = () => {
   // the companion ends its runner workers and itself at once. After
   // `shutdown`, a request that does not end gets the same treatment after
   // the grace period.
-  input.on("close", () => {
+  process.stdin.on("end", () => {
     if (!shutdownReceived) abandon();
     setTimeout(abandon, 2 * SHUTDOWN_GRACE_MS).unref();
     queue = queue.then(stop);
