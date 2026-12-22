@@ -16,14 +16,15 @@
 - **A default import of a CommonJS module credits the exports that it reads.**
   When the whole object escapes, as in `Object.keys(e)`, every export counts as
   used. A re-export of that default also credits the module.
+  This also applies when the module sets `exports.default`.
 - **An aliased workspace dependency gets the same credit with and without
   `node_modules`.** An example is `"aliased": "workspace:@acme/lib@*"`.
 - **CSS Modules classes that the same file composes or extends count as
   used.** This applies to `composes: base` and to `@extend .base`.
 - **`import T = ns.T` credits the type `T`.** Fallow reported the type as
   unused before.
-- **A Vue template in another language, such as Pug, credits the imports of
-  `<script setup>`.** Fallow cannot read such a template, so it reports none of
-  these imports.
+- **A Vue template in another language, such as Pug, credits the bindings of
+  `<script setup>` that it names.** This applies to imports, props, and store
+  members. When the template loads another file, every binding counts as used.
 - **`fallow fix` edits a `package.json` that starts with a byte order mark.**
   The fix keeps the mark. Before, the run planned no edit and gave no reason.

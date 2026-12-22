@@ -84,7 +84,12 @@ pub(super) fn credit_namespace_member_uses(
                 // The namespace import itself escapes: every export of the
                 // target module can be read.
                 if namespace_use.whole {
-                    credit_whole_module_namespaces(graph, &namespace_files, accessed_members);
+                    credit_whole_modules(
+                        graph,
+                        &namespace_files,
+                        &EVERY_MEMBER_USE,
+                        accessed_members,
+                    );
                 }
                 continue;
             }
@@ -113,12 +118,17 @@ pub(super) fn credit_namespace_member_uses(
 /// `(await import('./e')).Status.Closed`, or a glob over many modules. The
 /// extractor does not record which members such an expression reads, so each
 /// member of the export can be in use.
+///
+/// A glob matches a folder and not one known module. It credits the enums and
+/// the static class members, but no namespace member: most of those are types,
+/// which code cannot read from a module object.
 fn credit_unbound_imports(
     graph: &ModuleGraph,
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
     let mut whole_modules: Vec<FileId> = Vec::new();
+    let mut globbed_modules: Vec<FileId> = Vec::new();
     for module in indexes.module_by_id.values() {
         for import in module.all_resolved_imports() {
             if import.info.is_type_only || !import.info.local_name().is_empty() {
@@ -133,14 +143,24 @@ fn credit_unbound_imports(
             ) {
                 whole_modules.push(target);
             } else if let Some(name) = imported_export_name(import.info.imported_name()) {
-                credit_escaped_value(accessed_members, ExportKey::new(target, name));
+                credit_export(
+                    accessed_members,
+                    ExportKey::new(target, name),
+                    &EVERY_MEMBER_USE,
+                );
             }
         }
         for (_, targets) in &module.resolved_dynamic_patterns {
-            whole_modules.extend(targets);
+            globbed_modules.extend(targets);
         }
     }
-    credit_whole_module_namespaces(graph, &whole_modules, accessed_members);
+    credit_whole_modules(graph, &whole_modules, &EVERY_MEMBER_USE, accessed_members);
+    credit_whole_modules(
+        graph,
+        &globbed_modules,
+        &[VALUE_ESCAPE_USE],
+        accessed_members,
+    );
 }
 
 /// Credit every member of a class that code constructs directly from an
@@ -165,16 +185,19 @@ pub(super) fn credit_constructed_loads(
     }
 }
 
-/// Credit each namespace, enum, and static class member of an export whose
-/// whole value leaves the code that the analysis can follow.
-fn credit_escaped_value(
+/// The markers that credit each namespace, enum, and static class member of an
+/// export whose whole value leaves the code that the analysis can follow.
+const EVERY_MEMBER_USE: [&str; 2] = [NAMESPACE_WHOLE_USE, VALUE_ESCAPE_USE];
+
+fn credit_export(
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
     key: ExportKey,
+    markers: &[&str],
 ) {
-    accessed_members.entry(key).or_default().extend([
-        NAMESPACE_WHOLE_USE.to_string(),
-        VALUE_ESCAPE_USE.to_string(),
-    ]);
+    accessed_members
+        .entry(key)
+        .or_default()
+        .extend(markers.iter().map(ToString::to_string));
 }
 
 /// Credit each namespace member that a module augmentation merges into:
@@ -394,12 +417,13 @@ fn import_type_targets<'r>(
         .filter_map(|import| import.target.internal_file_id())
 }
 
-/// Credit every member that an escaping module namespace can read: the
-/// namespaces, the enums, and the static class members of the target modules,
-/// also behind their re-exports.
-fn credit_whole_module_namespaces(
+/// Add `markers` to each export with members of the target modules, also
+/// behind their re-exports. Code that holds a whole module object can read
+/// every one of these exports.
+fn credit_whole_modules(
     graph: &ModuleGraph,
     files: &[FileId],
+    markers: &[&str],
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
     let mut pending = files.to_vec();
@@ -413,9 +437,10 @@ fn credit_whole_module_namespaces(
         };
         for export in &module.exports {
             if !export.members().is_empty() {
-                credit_escaped_value(
+                credit_export(
                     accessed_members,
                     ExportKey::new(file_id, export.name.to_string()),
+                    markers,
                 );
             }
         }
@@ -423,9 +448,10 @@ fn credit_whole_module_namespaces(
             if edge.imports_star() {
                 pending.push(edge.source_file);
             } else {
-                credit_escaped_value(
+                credit_export(
                     accessed_members,
                     ExportKey::new(edge.source_file, edge.imported_name(graph).to_owned()),
+                    markers,
                 );
             }
         }

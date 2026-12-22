@@ -9,9 +9,12 @@
 //!   Every member below the chain then counts as used;
 //! - a reference inside the namespace body: `export const b = a`.
 //!
-//! The pass follows a `const` alias (`const M = N.Inner; M.x`), a `const`
-//! destructuring pattern (`const { Inner } = N; Inner.x`) and an import alias
-//! (`import M = N.Inner; M.x`), and records their reads as reads of the root.
+//! The pass records the reads of three aliases as reads of the root:
+//!
+//! - a `const` alias: `const M = N.Inner; M.x`;
+//! - a `const` destructuring pattern: `const { Inner } = N; Inner.x`;
+//! - an import alias: `import M = N.Inner; M.x`.
+//!
 //! A component template can read each top-level binding of its script, and this
 //! pass does not see the template, so such an alias is an escape.
 //!
@@ -22,11 +25,14 @@
 //! records a read of an imported holder under its key. The member pass joins
 //! the two across the module graph.
 //!
-//! The analysis does not know at extraction time which binding is a
-//! namespace or an enum, so the pass records these uses for every import
-//! binding, and for every binding of an `import()` or a `require()` call. Analysis reads them for namespace members, reads the escape of
-//! a whole enum (`use(E)`) for enum members, and reads the escape of a
-//! class value (`use(C)`) and `C.prototype.member` for class members.
+//! At extraction time, the pass does not know which binding is a namespace or
+//! an enum. It records these uses for every import binding, and for every
+//! binding of an `import()` or a `require()` call. The analysis then reads:
+//!
+//! - each use for namespace members;
+//! - the escape of a whole enum (`use(E)`) for enum members;
+//! - the escape of a class value (`use(C)`) and `C.prototype.member` for
+//!   class members.
 
 use fallow_types::extract::{
     ExportInfo, HolderValueFact, ImportInfo, ImportedName, MemberKind, NamespaceMemberUseFact,

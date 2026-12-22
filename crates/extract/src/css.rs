@@ -70,7 +70,7 @@ static CSS_CLASS_RE: LazyLock<regex::Regex> =
 
 /// Regex to strip quoted strings and `url(...)` content from CSS before class extraction.
 /// Prevents false positives from `content: ".foo"` and `url(./path/file.ext)`.
-static CSS_NON_SELECTOR_RE: LazyLock<regex::Regex> =
+pub(crate) static CSS_NON_SELECTOR_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"(?s)"[^"]*"|'[^']*'|(?i:url)\([^)]*\)"#));
 
 /// Regex to strip the prelude of `@layer` and `@import` at-rules before

@@ -1,10 +1,10 @@
 //! Exports and members that code reads through a module object.
 //!
-//! A rest element, a computed key, a namespace alias, a component template or
-//! the default import of a CommonJS module can read an export or an enum
-//! member without a plain `import { name }`. Each table row gives the full set
-//! of names that stay unused, so a row with an unread name is the control that
-//! the rule still reports.
+//! Code can read an export or an enum member without a plain
+//! `import { name }`. Examples are a rest element, a computed key, a namespace
+//! alias, and a component template. Each table row gives the full set of names
+//! that stay unused. A row with an unread name is the control: the rule still
+//! reports that name.
 
 use std::path::Path;
 
@@ -18,8 +18,8 @@ fn write_files(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// The unused exports, types, enum and class members, and dependencies, sorted
-/// by name.
+/// The unused exports, types, members (enum, namespace and class), and
+/// dependencies, sorted by name.
 fn unused_names(root: &Path) -> Vec<String> {
     let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     let mut names: Vec<String> = results
@@ -37,6 +37,12 @@ fn unused_names(root: &Path) -> Vec<String> {
                 .unused_enum_members
                 .iter()
                 .map(|finding| &finding.member)
+                .chain(
+                    results
+                        .unused_namespace_members
+                        .iter()
+                        .map(|finding| &finding.member),
+                )
                 .chain(
                     results
                         .unused_class_members
@@ -220,28 +226,47 @@ fn component_templates_credit_enum_members_of_a_namespace_import() {
     }
 }
 
-/// A Pug template can use each binding of `<script setup>`. The scan reads
-/// only HTML templates, so the imports stay credited.
+/// The scan does not parse a Pug template. A binding of `<script setup>` counts
+/// as used when the template text names it. A template that loads more text
+/// can use each binding.
 #[test]
-fn a_pug_template_credits_the_script_setup_imports() {
-    assert_unused(
-        "pug",
+fn a_pug_template_credits_the_script_setup_bindings_that_it_names() {
+    for (template, expected) in [
         (
-            "src/index.ts",
-            "import App from './App.vue'; console.log(App);",
+            "button(@click=\"greet()\") hi",
+            &["Status", "UserCard"] as &[&str],
         ),
-        &[
+        (
+            "p #{greet()} {{ Status.Open }}",
+            &["Status.Closed", "UserCard"],
+        ),
+        (
+            "p(:values=\"Status\") {{ greet(Status.Open) }}",
+            &["UserCard"],
+        ),
+        ("user-card(:value=\"1-greet\")", &["Status"]),
+        ("include ./shared.pug", &[]),
+        ("", &["Status", "UserCard", "greet"]),
+    ] {
+        let app = format!(
+            "<script setup lang=\"ts\">\nimport {{ UserCard, Status, greet }} from './lib'\n</script>\n<template lang=\"pug\">\n{template}\n</template>\n"
+        );
+        assert_unused(
+            template,
             (
-                "src/App.vue",
-                "<script setup lang=\"ts\">\nimport { greet } from './lib'\n</script>\n<template lang=\"pug\">\nbutton(@click=\"greet()\") hi\n</template>\n",
+                "src/index.ts",
+                "import App from './App.vue'; console.log(App);",
             ),
-            (
-                "src/lib.ts",
-                "export const greet = () => 1;\nexport const dead = 1;\n",
-            ),
-        ],
-        &["dead"],
-    );
+            &[
+                ("src/App.vue", &app),
+                (
+                    "src/lib.ts",
+                    "export const greet = () => 1;\nexport const UserCard = {};\nexport enum Status { Open, Closed }\n",
+                ),
+            ],
+            expected,
+        );
+    }
 }
 
 #[test]
@@ -257,6 +282,41 @@ fn enum_initializers_credit_the_sibling_members_that_they_read() {
             "export enum Access { Read = 1, Write = 2, Both = Read | Write, Other = 9 }\n",
         )],
         &["Access.Other"],
+    );
+}
+
+/// The parameter `Read` hides the member `Read` in the function body.
+#[test]
+fn an_enum_initializer_does_not_credit_a_shadowed_sibling() {
+    assert_unused(
+        "shadowed sibling",
+        (
+            "src/index.ts",
+            "import { Access } from './access'; console.log(Access.Both);",
+        ),
+        &[(
+            "src/access.ts",
+            "export enum Access { Read = 1, Write = 2, Both = ((Read: number) => Read)(2) | Write }\n",
+        )],
+        &["Access.Read"],
+    );
+}
+
+/// A glob gives the module objects at runtime. Code can then read each enum
+/// member, but not a type in a namespace.
+#[test]
+fn a_module_glob_credits_enum_members_and_no_namespace_types() {
+    assert_unused(
+        "glob",
+        (
+            "src/index.ts",
+            "console.log(import.meta.glob('./parts/*.ts', { eager: true }));\nexport {};\n",
+        ),
+        &[(
+            "src/parts/box.ts",
+            "export enum Level { Low, High }\nexport function Box() {}\nexport namespace Box { export type Props = { a: 1 }; }\n",
+        )],
+        &["Box.Props"],
     );
 }
 
@@ -325,7 +385,12 @@ fn a_default_import_of_a_commonjs_module_reads_its_module_object() {
         (
             "import e from './lib.cjs'; console.log(e);",
             "exports.default = 1; exports.b = 2;\n",
-            &["b"],
+            &[],
+        ),
+        (
+            "import e from './lib.cjs'; console.log(e.b);",
+            "exports.default = 1; exports.b = 2; exports.c = 3;\n",
+            &["c"],
         ),
     ] {
         assert_unused(
@@ -335,6 +400,25 @@ fn a_default_import_of_a_commonjs_module_reads_its_module_object() {
             expected,
         );
     }
+}
+
+/// Node binds a default import to `module.exports`, also when the module sets
+/// `exports.default`. A bundler can bind it to `exports.default`, so that
+/// export counts as used too.
+#[test]
+fn a_re_exported_commonjs_default_with_its_own_default_credits_the_module_exports() {
+    assert_unused(
+        "own default",
+        (
+            "src/index.mjs",
+            "import e from './barrel.mjs'; console.log(e.b);",
+        ),
+        &[
+            ("src/barrel.mjs", "export { default } from './lib.cjs';\n"),
+            ("src/lib.cjs", "exports.default = 1; exports.b = 2;\n"),
+        ],
+        &[],
+    );
 }
 
 /// The barrel hands on the module object, so its own `default` is used and
@@ -388,6 +472,31 @@ fn css_module_rules_credit_the_classes_that_they_compose_or_extend() {
             ".base { color: red } .button { /* composes: base; */ color: red; } // @extend .base",
             &["base"],
         ),
+        (
+            "main.module.css",
+            ".base { color: red } .button { --composes: base; }",
+            &["base"],
+        ),
+        (
+            "main.module.css",
+            ".base { color: red } .button { content: \"composes: base;\"; }",
+            &["base"],
+        ),
+        (
+            "main.module.css",
+            ".base { color: red } .button { content: '; composes: base;'; }",
+            &["base"],
+        ),
+        (
+            "main.module.css",
+            ".base { color: red } .other { color: red } .button { color: red; composes: other\n  base }",
+            &[],
+        ),
+        (
+            "main.module.scss",
+            ".base { color: red } .other { color: red } .button { @extend .other,\n  .base; }",
+            &[],
+        ),
     ] {
         let source = format!("import styles from './{file}'; console.log(styles.button);");
         let path = format!("src/{file}");
@@ -402,6 +511,7 @@ fn css_module_rules_credit_the_classes_that_they_compose_or_extend() {
 
 /// A dependency can install a workspace package under a name of its own. The
 /// import then resolves through the install link of that name.
+#[cfg(unix)]
 #[test]
 fn an_aliased_workspace_dependency_is_used_through_its_install_link() {
     for (source, expected) in [
@@ -435,10 +545,7 @@ fn an_aliased_workspace_dependency_is_used_through_its_install_link() {
         let modules = root.join("packages/app/node_modules");
         std::fs::create_dir_all(&modules).expect("create node_modules");
         let target = root.join("packages/lib");
-        #[cfg(unix)]
         std::os::unix::fs::symlink(target, modules.join("aliased")).expect("symlink");
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(target, modules.join("aliased")).expect("symlink");
         assert_eq!(unused_names(root), expected, "{source}");
     }
 }

@@ -4,14 +4,14 @@
 //! declaration AST nodes, binding patterns, and require/import patterns.
 
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, ArrayPattern, AssignmentTarget, AssignmentTargetMaybeDefault,
-    AssignmentTargetProperty, BindingPattern, CallExpression, Declaration, Expression,
-    IdentifierReference, ObjectAssignmentTarget, ObjectPattern, Statement, TSEnumMemberName,
-    TSImportEqualsDeclaration, TSModuleReference, TSNamespaceDeclaration,
-    TSNamespaceDeclarationBody, VariableDeclarator,
+    Argument, ArrayExpressionElement, ArrayPattern, ArrowFunctionExpression, AssignmentTarget,
+    AssignmentTargetMaybeDefault, AssignmentTargetProperty, BindingPattern, CallExpression,
+    Declaration, Expression, Function, IdentifierReference, ObjectAssignmentTarget, ObjectPattern,
+    Statement, TSEnumMemberName, TSImportEqualsDeclaration, TSModuleReference,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody, VariableDeclarator,
 };
 
-use oxc_ast_visit::Visit;
+use oxc_ast_visit::{Visit, walk};
 use rustc_hash::FxHashSet;
 
 use crate::js_text::JsText;
@@ -51,7 +51,8 @@ pub(super) struct ModuleRelativePath {
     pub(super) parts: Vec<String>,
 }
 
-/// Collects the identifiers in enum initializers that name an enum member.
+/// Collects the identifiers in enum initializers that name an enum member. A
+/// binding of a function in the initializer hides the member of that name.
 struct EnumSiblingReads {
     members: FxHashSet<String>,
     read: Vec<String>,
@@ -62,6 +63,22 @@ impl<'a> Visit<'a> for EnumSiblingReads {
         if self.members.contains(identifier.name.as_str()) {
             self.read.push(identifier.name.to_string());
         }
+    }
+
+    fn visit_binding_identifier(&mut self, identifier: &oxc_ast::ast::BindingIdentifier<'a>) {
+        self.members.remove(identifier.name.as_str());
+    }
+
+    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        let outer = self.members.clone();
+        walk::walk_function(self, function, flags);
+        self.members = outer;
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        let outer = self.members.clone();
+        walk::walk_arrow_function_expression(self, arrow);
+        self.members = outer;
     }
 }
 

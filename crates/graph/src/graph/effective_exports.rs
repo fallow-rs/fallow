@@ -755,14 +755,18 @@ impl EffectiveExportIndex {
             .map_or(&[], Box::as_ref)
     }
 
-    /// Whether the default export of `module` is its CommonJS module object.
-    /// A read of a member of that default then reads the named export.
+    /// Whether a default import of `module` can bind its CommonJS module
+    /// object. A read of a member of that default then reads the named export.
+    ///
+    /// Node binds `module.exports`, also when the module sets
+    /// `exports.default`. A module that only forwards a `default` does not
+    /// count: its default is the value of the other module.
     pub(super) fn defaults_to_module_object(&self, module: &super::ModuleNode) -> bool {
         module.has_cjs_exports()
             && matches!(
                 self.resolve(module.file_id, "default", ExportNamespace::Value),
                 EffectiveExportResolution::Unique(binding)
-                    if binding.is_implicit_default() && binding.origin_file() == module.file_id
+                    if binding.origin_file() == module.file_id
             )
     }
 

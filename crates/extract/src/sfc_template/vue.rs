@@ -4,6 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::template_usage::TemplateUsage;
 
+use super::non_html_text::{NonHtmlTemplateText, credit_bindings_in_text};
 use super::recovery::RecoveryScanner;
 use super::scanners::{
     is_html_tag_start, scan_bracket_section, scan_curly_section, scan_html_tag, scan_paren_section,
@@ -24,6 +25,11 @@ use super::shared::{
 /// `unused-export` on `<template #slot>` + later `<Component>`).
 static TEMPLATE_OPEN_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"(?is)<template\b(?:[^>"']|"[^"]*"|'[^']*')*>"#));
+
+/// The `src` attribute of a `<template>` open tag, which loads the template
+/// from another file.
+static TEMPLATE_SRC_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r"(?i)\ssrc\s*="));
 
 /// The `lang` attribute value of a `<template>` open tag. The attribute name
 /// must follow whitespace, so `xml:lang` and `data-lang` do not match.
@@ -106,8 +112,13 @@ pub(super) fn collect_template_usage_seeded(
     let effective_bound_targets = augmented.as_ref().unwrap_or(bound_targets);
 
     let mut usage = seed;
-    if has_non_html_template(source) {
-        credit_every_binding(imported_bindings, bound_targets, &mut usage);
+    if let Some(open) = non_html_template_open(source) {
+        credit_bindings_in_text(
+            &NonHtmlTemplateText::new(source, &body_ranges, TEMPLATE_SRC_RE.is_match(open)),
+            imported_bindings,
+            bound_targets,
+            &mut usage,
+        );
     }
     for &(body_start, body_end) in &body_ranges {
         let body = scan_template_body(
@@ -131,40 +142,24 @@ pub(super) fn collect_template_usage_seeded(
     usage
 }
 
-/// Credit each name that the template can read. The scan cannot read a
-/// template in another language, so any of these names can be in use.
-fn credit_every_binding(
-    imported_bindings: &FxHashSet<String>,
-    bound_targets: &FxHashMap<String, String>,
-    usage: &mut TemplateUsage,
-) {
-    let mut whole: Vec<&String> = imported_bindings
-        .iter()
-        .chain(bound_targets.values())
-        .collect();
-    whole.sort_unstable();
-    whole.dedup();
-    usage.whole_object_uses.extend(whole.into_iter().cloned());
-    usage
-        .used_bindings
-        .extend(imported_bindings.iter().cloned());
-}
-
 /// Whether the root `<template>` uses a language other than HTML
 /// (`lang="pug"`). The template scan reads only HTML tags, so it cannot see
 /// the expressions of such a template.
 pub(super) fn has_non_html_template(source: &str) -> bool {
+    non_html_template_open(source).is_some()
+}
+
+/// The open tag of a root `<template>` in a language other than HTML.
+fn non_html_template_open(source: &str) -> Option<&str> {
     let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
         .find_iter(source)
         .map(|m| (m.start(), m.end()))
         .collect();
-    let Some(open) = TEMPLATE_OPEN_RE.find_iter(source).find(|open| {
+    let open = TEMPLATE_OPEN_RE.find_iter(source).find(|open| {
         !comment_ranges
             .iter()
             .any(|&(start, end)| open.start() >= start && open.start() < end)
-    }) else {
-        return false;
-    };
+    })?;
     TEMPLATE_LANG_RE
         .captures(open.as_str())
         .and_then(|caps| caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)))
@@ -172,6 +167,7 @@ pub(super) fn has_non_html_template(source: &str) -> bool {
             let lang = lang.as_str().trim();
             !lang.is_empty() && !lang.eq_ignore_ascii_case("html")
         })
+        .then_some(open.as_str())
 }
 
 /// Compute the `(start, end)` byte ranges of each root `<template>` body, mirroring

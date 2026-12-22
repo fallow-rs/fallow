@@ -527,9 +527,8 @@ fn records_whole_object_use(module: &ResolvedModule, local_name: &str) -> bool {
         .any(|name| name == local_name)
 }
 
-/// Whether the code reads `ns.default` of a CommonJS module without a default
-/// of its own. That value is the module object, so the code can read each
-/// export through it.
+/// Whether the code reads `ns.default` of a CommonJS module. That value can be
+/// the module object, so the code can read each export through it.
 fn reads_cjs_module_object(
     module: &ModuleNode,
     read_members: &[String],
@@ -732,7 +731,7 @@ fn has_whole_value_escape(module: &ResolvedModule, local_name: &str) -> bool {
     })
 }
 
-/// Credit a default import of a CommonJS module that declares no default.
+/// Credit the named exports behind a default import of a CommonJS module.
 ///
 /// `import e from './e.cjs'` binds the module object, so `e.a` reads the
 /// export `a`. An import without a local name (`(await import('./e.cjs')).default`)
