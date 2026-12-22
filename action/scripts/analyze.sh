@@ -173,12 +173,12 @@ if [ "$INPUT_COMMAND" != health ] && [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVER
   echo "::error::Use min-score and min-severity with command: health."
   exit 2
 fi
-if [ -z "$INPUT_COMMAND" ]; then
+if [ "$INPUT_COMMAND" != health ]; then
   if [ "${INPUT_SCORE:-}" = true ] || [ "${INPUT_TREND:-}" = true ] || [ -n "${INPUT_SAVE_SNAPSHOT:-}" ]; then
     echo "::error::Use score, trend and save-snapshot with command: health."
     exit 2
   fi
-  if [ -n "${INPUT_COVERAGE:-}${INPUT_COVERAGE_ROOT:-}" ]; then
+  if [ "$INPUT_COMMAND" != audit ] && [ -n "${INPUT_COVERAGE:-}${INPUT_COVERAGE_ROOT:-}" ]; then
     echo "::error::Use coverage and coverage-root with command: health or command: audit."
     exit 2
   fi

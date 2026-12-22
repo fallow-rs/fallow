@@ -124,17 +124,33 @@ done
 
 check_health_inputs() {
   local health_error=$1 coverage_error=$2 setting expected command out
-  for setting in SCORE=true TREND=true SAVE_SNAPSHOT=true SAVE_SNAPSHOT=report.json COVERAGE=coverage.json COVERAGE_ROOT=/src; do
-    expected=$health_error
-    if [[ "$setting" == COVERAGE* ]]; then expected=$coverage_error; fi
-    rm -f "$RUNNER_TMP/argv"
-    out=$(run_health_gate "$RUNNER_TMP/0.json" "" "${prefix}$setting")
-    if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
-      assert_contains "$out" "$expected" "combined run rejects $setting"
-    else
-      fail "combined run rejects $setting before analysis" "$out"
-    fi
+  # The empty command is the combined run.
+  for command in "" dead-code architecture duplication security fix audit; do
+    for setting in SCORE=true TREND=true SAVE_SNAPSHOT=true SAVE_SNAPSHOT=report.json COVERAGE=coverage.json COVERAGE_ROOT=/src; do
+      expected=$health_error
+      if [[ "$setting" == COVERAGE* ]]; then
+        if [ "$command" = audit ]; then continue; fi
+        expected=$coverage_error
+      fi
+      rm -f "$RUNNER_TMP/argv"
+      out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${prefix}$setting")
+      if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+        assert_contains "$out" "$expected" "${command:-combined run} rejects $setting"
+      else
+        fail "${command:-combined run} rejects $setting before analysis" "$out"
+      fi
+    done
   done
+
+  # The default values of the inputs request nothing.
+  rm -f "$RUNNER_TMP/argv"
+  out=$(run_health_gate "$RUNNER_TMP/0.json" dead-code "${prefix}SCORE=false" \
+    "${prefix}TREND=false" "${prefix}SAVE_SNAPSHOT=" "${prefix}COVERAGE=" "${prefix}COVERAGE_ROOT=")
+  if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
+    pass "dead-code accepts the default health inputs"
+  else
+    fail "dead-code accepts the default health inputs" "$out"
+  fi
 
   for command in health audit; do
     local inputs=("${prefix}COVERAGE=coverage.json" "${prefix}COVERAGE_ROOT=/src")
