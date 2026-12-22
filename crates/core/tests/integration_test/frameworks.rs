@@ -1811,6 +1811,14 @@ fn wrangler_config_main_entries_keep_worker_files_alive() {
         "export default { fetch() { return new Response('preview'); } };\n",
     )
     .expect("preview worker");
+    // Issue #7229: this folder holds no source file.
+    std::fs::create_dir_all(root.join("workers/og")).expect("config dir");
+    std::fs::write(
+        root.join("workers/og/wrangler.jsonc"),
+        r#"{ "main": "../../src/og.ts" }"#,
+    )
+    .expect("nested wrangler config");
+    std::fs::write(root.join("src/og.ts"), "export default {};\n").expect("nested worker");
     std::fs::write(root.join("src/orphan.ts"), "export const orphan = true;\n").expect("orphan");
 
     let config = create_config(root.to_path_buf());
@@ -1835,6 +1843,10 @@ fn wrangler_config_main_entries_keep_worker_files_alive() {
     assert!(
         !unused_files.iter().any(|path| path == "worker/entry.ts"),
         "wrangler env main should be an entry point: {unused_files:?}"
+    );
+    assert!(
+        !unused_files.iter().any(|path| path == "src/og.ts"),
+        "the main of a nested wrangler config should be an entry point: {unused_files:?}"
     );
     assert!(
         unused_files.iter().any(|path| path == "src/orphan.ts"),

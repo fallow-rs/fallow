@@ -1122,7 +1122,7 @@ fn run_plugins(
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let registry = plugins::PluginRegistry::for_config(config);
-    let mut file_paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
+    let mut file_paths = plugins::wrangler::plugin_file_paths(config, files, config_candidates);
     let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::for_project(
             config,
