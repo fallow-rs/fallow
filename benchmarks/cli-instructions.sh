@@ -33,6 +33,13 @@
 #   --walltime          Add the walltime-only benchmarks, and send the report
 #                       of each benchmark to a file in WORK_DIR/reports. The
 #                       `walltime-cli` job passes it to each subcommand.
+#   --suite NAME        `ci` (default) or `challenge`. The challenge suite is
+#                       cold `dead-code` on four projects of different sizes,
+#                       with the default thread count of the CLI. It always
+#                       measures walltime. No CI job runs it.
+#   --base-bin PATH     For check-reports: run this fallow binary on each
+#                       project too. Fails when a measured report differs from
+#                       its report in more than the run time and the run ID.
 
 set -euo pipefail
 
@@ -48,6 +55,16 @@ PROJECTS=(
     "vue-core vuejs/core       fdd863f617f98c3d41cb8b2401d8e550d8a44d34"
 )
 
+# The challenge suite, from about 500 to about 20,000 source files. The commits
+# are the release tags of benchmarks/download-fixtures.mjs, except vue-core,
+# which keeps the commit of the ci suite.
+CHALLENGE_PROJECTS=(
+    "vue-core vuejs/core       fdd863f617f98c3d41cb8b2401d8e550d8a44d34"
+    "query    TanStack/query   4d8da1e29e97ad5b0c151822d4962849515b4478"
+    "astro    withastro/astro  868892ba788369128a09ba7640f0364678190431"
+    "next.js  vercel/next.js   ed7d2cef246dcb3e2955c018fd8b2027e0ff8eed"
+)
+
 # Commands per project.
 COMMANDS=("dead-code")
 # Commands that start a child process, so only the walltime job runs them.
@@ -56,18 +73,25 @@ COMMANDS=("dead-code")
 # commit of its vital signs.
 WALLTIME_COMMANDS=("bare")
 CACHE_STATES=("cold" "warm")
+# One thread keeps the instruction count stable: rayon splits work on steals.
+# The CLI does not read RAYON_NUM_THREADS, so the flag is explicit.
+THREAD_ARGS=(--threads 1)
+# Shell code that runs before a walltime command.
+WALLTIME_SETUP=""
 
 # The measured run must start no child process. See the header.
 export FALLOW_SUGGESTIONS=off
 
 # "simulation" or "walltime".
 MEASURE="simulation"
+SUITE="ci"
 FALLOW_BIN=""
+BASE_BIN=""
 WORK_DIR="${REPO_ROOT}/target/cli-instructions"
 
 subcommand="${1:-}"
 if [[ -z "${subcommand}" ]]; then
-    echo "Usage: $0 prepare|config|commands|check-reports --fallow-bin PATH [--work-dir DIR]" >&2
+    echo "Usage: $0 prepare|config|commands|check-reports --fallow-bin PATH [--work-dir DIR] [--walltime] [--suite ci|challenge] [--base-bin PATH]" >&2
     exit 2
 fi
 shift
@@ -76,12 +100,35 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --fallow-bin)   FALLOW_BIN="$2"; shift 2 ;;
         --fallow-bin=*) FALLOW_BIN="${1#*=}"; shift ;;
+        --base-bin)     BASE_BIN="$2"; shift 2 ;;
+        --base-bin=*)   BASE_BIN="${1#*=}"; shift ;;
         --work-dir)     WORK_DIR="$2"; shift 2 ;;
         --work-dir=*)   WORK_DIR="${1#*=}"; shift ;;
-        --walltime)     MEASURE="walltime"; COMMANDS+=("${WALLTIME_COMMANDS[@]}"); shift ;;
+        --walltime)     MEASURE="walltime"; shift ;;
+        --suite)        SUITE="$2"; shift 2 ;;
+        --suite=*)      SUITE="${1#*=}"; shift ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+case "${SUITE}" in
+    ci)
+        if [[ "${MEASURE}" == "walltime" ]]; then
+            COMMANDS+=("${WALLTIME_COMMANDS[@]}")
+        fi
+        ;;
+    challenge)
+        MEASURE="walltime"
+        PROJECTS=("${CHALLENGE_PROJECTS[@]}")
+        CACHE_STATES=("cold")
+        THREAD_ARGS=()
+        # The command sets the environment itself, because another harness can
+        # start it. Without it, fallow starts git to find the next steps and
+        # the project identity. See the header.
+        WALLTIME_SETUP="export CI=true FALLOW_SUGGESTIONS=off; "
+        ;;
+    *) echo "Unknown suite: ${SUITE}" >&2; exit 2 ;;
+esac
 
 if [[ -z "${FALLOW_BIN}" ]]; then
     echo "Error: --fallow-bin is required" >&2
@@ -97,6 +144,9 @@ absolute_path() {
 }
 
 FALLOW_BIN="$(absolute_path "${FALLOW_BIN}")"
+if [[ -n "${BASE_BIN}" ]]; then
+    BASE_BIN="$(absolute_path "${BASE_BIN}")"
+fi
 WORK_DIR="$(absolute_path "${WORK_DIR}")"
 CONFIG_FILE="${WORK_DIR}/fallow-bench.json"
 REPORT_DIR="${WORK_DIR}/reports"
@@ -108,8 +158,6 @@ report_file() {
 }
 
 # Set BENCH_ARGS to the argument list for one benchmark.
-# One thread keeps the instruction count stable: rayon splits work on steals.
-# The CLI does not read RAYON_NUM_THREADS, so the flag is explicit.
 BENCH_ARGS=()
 benchmark_args() {
     local project_dir="$1" command="$2" state="$3"
@@ -117,7 +165,8 @@ benchmark_args() {
     if [[ "${command}" != "bare" ]]; then
         BENCH_ARGS+=("${command}")
     fi
-    BENCH_ARGS+=(--quiet --format json --threads 1
+    # The "+" form keeps an empty array valid under `set -u` in bash 3.2.
+    BENCH_ARGS+=(--quiet --format json ${THREAD_ARGS[@]+"${THREAD_ARGS[@]}"}
         --config "${CONFIG_FILE}" --root "${project_dir}")
     if [[ "${state}" == "cold" ]]; then
         BENCH_ARGS+=(--no-cache)
@@ -129,7 +178,7 @@ benchmark_args() {
     # `exec` replaces the shell, so the measured process is fallow. The
     # simulation does not count a wait, so its command stays without the shell.
     if [[ "${MEASURE}" == "walltime" ]]; then
-        BENCH_ARGS=(sh -c 'report=$1; shift; exec "$@" > "$report"' sh
+        BENCH_ARGS=(sh -c "${WALLTIME_SETUP}"'report=$1; shift; exec "$@" > "$report"' sh
             "$(report_file "${project_dir}" "${command}" "${state}")" "${BENCH_ARGS[@]}")
     fi
 }
@@ -161,7 +210,8 @@ clone_project() {
         git -C "${dest}" fetch -q --depth 1 "https://github.com/${repo}.git" "${sha}"
         git -C "${dest}" -c advice.detachedHead=false checkout -q FETCH_HEAD
     fi
-    # Start each prepare from a clean tree and an empty cache.
+    # Start each prepare from the pinned contents and an empty cache.
+    git -C "${dest}" reset -q --hard
     git -C "${dest}" clean -q -fdx
 }
 
@@ -241,12 +291,47 @@ cmd_prepare() {
     for_each_benchmark run_checked
 }
 
+# Fail when the measured report differs from the report of BASE_BIN. A binary
+# that skips work only in the measured run fails here.
+check_against_base() {
+    local name="$1" project_dir="$2" command="$3" state="$4" base_report
+    base_report="$(mktemp)"
+    # The base run must not replace the measured report.
+    (
+        REPORT_DIR="$(mktemp -d)"
+        FALLOW_BIN="${BASE_BIN}"
+        benchmark_args "${project_dir}" "${command}" "${state}"
+        "${BENCH_ARGS[@]}"
+        mv "$(report_file "${project_dir}" "${command}" "${state}")" "${base_report}"
+        rmdir "${REPORT_DIR}"
+    )
+    python3 - "${name}" "$(report_file "${project_dir}" "${command}" "${state}")" "${base_report}" >&2 <<'PYTHON'
+import json, sys
+name, measured, base = sys.argv[1:]
+
+def read(path):
+    with open(path, "rb") as file:
+        report = json.load(file)
+    del report["elapsed_ms"]
+    report.get("_meta", {}).get("telemetry", {}).pop("analysis_run_id", None)
+    return report
+
+if read(measured) != read(base):
+    sys.exit(f"Error: '{name}' reported other results than the base binary: {measured}, {base}")
+print(f"  same results as the base binary: {name}")
+PYTHON
+    rm -f "${base_report}"
+}
+
 cmd_check_reports() {
     if [[ "${MEASURE}" != "walltime" ]]; then
         echo "Error: check-reports needs --walltime; the simulation writes no report files" >&2
         exit 2
     fi
     for_each_benchmark check_report
+    if [[ -n "${BASE_BIN}" ]]; then
+        for_each_benchmark check_against_base
+    fi
 }
 
 print_config_entry() {
