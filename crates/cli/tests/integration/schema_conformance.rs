@@ -191,6 +191,53 @@ fn assert_exit_code_matches(value: &Value, status: std::process::ExitStatus) {
     );
 }
 
+/// A review envelope states the exit code of its run. A render of a saved
+/// report gives the same envelope, so it keeps the code of the saved run.
+#[test]
+fn review_envelopes_state_the_exit_code_of_the_run() {
+    let fixture = git_fixture();
+    let root = fixture.path();
+    let library = root.join("src/lib.ts");
+    let mut source = std::fs::read_to_string(&library).unwrap();
+    source.push_str("export const added = () => 2;\n");
+    std::fs::write(&library, source).unwrap();
+    let saved = root.join("saved.json");
+    let run = |args: &[&str], format: &str| {
+        let output = Command::new(fallow_bin())
+            .env("RUST_LOG", "")
+            .args(args)
+            .args(["--format", format, "--quiet", "--root"])
+            .arg(root)
+            .output()
+            .expect("run fallow binary");
+        let document: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{args:?} {format}: {error}: {output:?}"));
+        (document, output)
+    };
+
+    for (args, code) in [
+        (&["dead-code"][..], 1),
+        (&["dead-code", "--report-only"], 0),
+        (&["dead-code", "--base", "missing-ref"], 2),
+        (&[], 1),
+        (&["audit", "--base", "HEAD"], 1),
+    ] {
+        let (report, output) = run(args, "json");
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {report}");
+        std::fs::write(&saved, &output.stdout).unwrap();
+        for format in ["review-github", "review-gitlab"] {
+            let (review, output) = run(args, format);
+            assert_eq!(output.status.code(), Some(code), "{args:?} {format}");
+            assert_exit_code_matches(&review, output.status);
+
+            let from = ["report", "--from", saved.to_str().unwrap()];
+            let (render, output) = run(&from, format);
+            assert!(output.status.success(), "{args:?} {format}: {output:?}");
+            assert_eq!(render["exit_code"], code, "saved {args:?} {format}");
+        }
+    }
+}
+
 /// Command kinds that this suite cannot produce, with the reason.
 const CONFORMANCE_EXEMPT_KINDS: &[(&str, &str)] = &[
     (
@@ -764,7 +811,7 @@ fn validate_read_only_reports(run: &RunReport<'_>) {
         "review-walkthrough-guide",
     );
 
-    run(&["coverage", "setup", "--json"], "coverage-setup");
+    run(&["coverage", "setup"], "coverage-setup");
 }
 
 #[cfg(feature = "connect")]
@@ -890,15 +937,16 @@ fn validate_account_reports(run: &RunReport<'_>) {
 fn validate_review_envelope(schema: &Value, root: &Path, home: &Path) {
     let mut review = Command::new(fallow_bin());
     isolate_home(&mut review, home);
-    let review = review
+    let output = review
         .args(["dead-code", "--format", "review-github", "--quiet"])
         .arg("--root")
         .arg(root)
         .env("RUST_LOG", "")
         .output()
         .expect("run fallow binary");
-    let review: Value = serde_json::from_slice(&review.stdout).expect("review envelope is JSON");
+    let review: Value = serde_json::from_slice(&output.stdout).expect("review envelope is JSON");
     assert_conforms(schema, "review-envelope", &review);
+    assert_exit_code_matches(&review, output.status);
     VALIDATED_KINDS.with(|kinds| kinds.borrow_mut().insert("review-envelope".to_string()));
 }
 

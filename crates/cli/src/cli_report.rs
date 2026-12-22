@@ -32,7 +32,7 @@ use fallow_output::{GroupByMode, PrDecisionConclusion};
 use serde::Deserialize;
 
 use crate::cli_args::MutationNotRunArg;
-use crate::exit_codes::INVALID_INPUT;
+use crate::exit_codes::{EXIT_OK, INVALID_INPUT};
 use crate::report::ci::pr_comment::{MutationSurface, Provider};
 use crate::report::github_annotations::{self, EnvelopeKind};
 use crate::report::github_summary;
@@ -127,7 +127,7 @@ pub fn run_report(
         return invalid_report_input(&error, output, telemetry::FailureReason::UnsupportedFormat);
     }
     if let Err(error) = validate_saved_report_envelope(kind, &saved.envelope).and_then(|()| {
-        prepare_audit_brief_gate_outcomes(kind, &mut saved.envelope, saved.audit_brief_exit_code)
+        prepare_audit_brief_gate_outcomes(kind, &mut saved.envelope, saved.exit_code)
     }) {
         return invalid_report_input(&error, output, telemetry::FailureReason::Validation);
     }
@@ -175,6 +175,7 @@ pub fn run_report(
             resolver: resolver.as_ref(),
             output,
             quiet,
+            exit_code: saved.exit_code,
         },
         mutation,
     )
@@ -188,6 +189,7 @@ struct SavedRender<'a> {
     resolver: Option<&'a crate::report::OwnershipResolver>,
     output: OutputFormat,
     quiet: bool,
+    exit_code: Option<u8>,
 }
 
 /// Print the saved envelope in the format of `target`, with the mutation
@@ -205,6 +207,7 @@ fn print_saved_target(
         resolver,
         output,
         quiet,
+        exit_code,
     } = *saved;
     match target {
         ReportTarget::GithubAnnotations => {
@@ -246,6 +249,7 @@ fn print_saved_target(
                 resolver,
                 output,
                 mutation,
+                exit_code.unwrap_or(EXIT_OK),
             )
         }
     }
@@ -418,6 +422,7 @@ pub fn render_live_combined_pr_comment(
         None,
         output,
         None,
+        EXIT_OK,
     )
 }
 
@@ -435,6 +440,7 @@ fn render_saved_ci_target(
     resolver: Option<&crate::report::OwnershipResolver>,
     output: OutputFormat,
     mutation: Option<MutationSurface<'_>>,
+    exit_code: u8,
 ) -> ExitCode {
     let findings = match crate::report::codeclimate::envelope_codeclimate_findings_with_config(
         kind,
@@ -487,6 +493,7 @@ fn render_saved_ci_target(
         message: status_message,
         config_patterns: &config_patterns,
         audit_gate,
+        exit_code,
     };
     match target {
         ReportTarget::PrComment(_) => {
@@ -835,9 +842,9 @@ const fn report_target_label(target: ReportTarget) -> &'static str {
 struct SavedEnvelope {
     envelope: serde_json::Value,
     grouped_by: Option<GroupByMode>,
-    /// Original wire `exit_code` of a saved `audit-brief` envelope, captured
-    /// before `wire::read_report` strips top-level wire metadata.
-    audit_brief_exit_code: Option<u64>,
+    /// The wire `exit_code` of the saved run, captured before
+    /// `wire::read_report` strips top-level wire metadata.
+    exit_code: Option<u8>,
 }
 
 pub const NORMALIZED_GROUPED_DEAD_CODE_MARKER: &str = "_fallow_report_normalized_grouped_dead_code";
@@ -870,15 +877,27 @@ fn prepare_saved_envelope(
     })
 }
 
+/// The `exit_code` of a saved run. Each current report has one. A report
+/// without `protocol_version` can omit it.
+fn saved_exit_code(envelope: &serde_json::Value) -> Result<Option<u8>, String> {
+    let Some(value) = envelope.get("exit_code") else {
+        return if envelope.get("protocol_version").is_some() {
+            Err("saved report is missing required field `exit_code`".to_owned())
+        } else {
+            Ok(None)
+        };
+    };
+    value
+        .as_u64()
+        .and_then(|code| u8::try_from(code).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!("saved report field `exit_code` must be an integer from 0 to 255, got {value}")
+        })
+}
+
 fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnvelope, String> {
-    let audit_brief_exit_code = (envelope.get("kind").and_then(serde_json::Value::as_str)
-        == Some("audit-brief"))
-    .then(|| {
-        envelope
-            .get("exit_code")
-            .and_then(serde_json::Value::as_u64)
-    })
-    .flatten();
+    let exit_code = saved_exit_code(&envelope)?;
     fallow_output::wire::read_report(&mut envelope)?;
     if let Some(root) = envelope.as_object_mut() {
         root.remove(NORMALIZED_GROUPED_DEAD_CODE_MARKER);
@@ -906,7 +925,7 @@ fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnve
         return Ok(SavedEnvelope {
             envelope,
             grouped_by,
-            audit_brief_exit_code,
+            exit_code,
         });
     };
     let strict_schema =
@@ -961,7 +980,7 @@ fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnve
     Ok(SavedEnvelope {
         envelope,
         grouped_by: Some(grouped_by),
-        audit_brief_exit_code: None,
+        exit_code,
     })
 }
 
@@ -1342,7 +1361,7 @@ fn parse_envelope_kind(kind: &str) -> Option<EnvelopeKind> {
 fn prepare_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &mut serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) -> Result<(), String> {
     validate_audit_brief_gate_outcomes(kind, envelope, saved_exit_code)?;
     synthesize_audit_brief_gate_outcomes(kind, envelope, saved_exit_code);
@@ -1354,7 +1373,7 @@ fn prepare_audit_brief_gate_outcomes(
 fn validate_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) -> Result<(), String> {
     if kind != EnvelopeKind::Audit
         || envelope.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief")
@@ -1405,7 +1424,7 @@ fn validate_audit_brief_gate_outcomes(
 fn synthesize_audit_brief_gate_outcomes(
     kind: EnvelopeKind,
     envelope: &mut serde_json::Value,
-    saved_exit_code: Option<u64>,
+    saved_exit_code: Option<u8>,
 ) {
     if kind != EnvelopeKind::Audit
         || envelope.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief")
@@ -1540,6 +1559,23 @@ mod tests {
         ] {
             assert_eq!(validate_mutation_kind(kind), Ok(()), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_exit_code_is_valid_or_refused() {
+        let protocol = fallow_output::wire::REPORT_PROTOCOL_VERSION;
+        let current = |code| serde_json::json!({"protocol_version": protocol, "exit_code": code});
+        assert_eq!(saved_exit_code(&current(serde_json::json!(1))), Ok(Some(1)));
+        for code in [
+            serde_json::json!(300),
+            serde_json::json!(-1),
+            serde_json::json!("1"),
+            serde_json::Value::Null,
+        ] {
+            assert!(saved_exit_code(&current(code.clone())).is_err(), "{code}");
+        }
+        assert!(saved_exit_code(&serde_json::json!({"protocol_version": protocol})).is_err());
+        assert_eq!(saved_exit_code(&serde_json::json!({})), Ok(None));
     }
 
     #[test]

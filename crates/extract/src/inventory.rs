@@ -35,9 +35,9 @@
 //!    opt-in `name_callback_arguments` (which `@fallow-cli/beacon` enables).
 //!    Only parentheses may be between the call and the function: an array
 //!    element, an object property or a `??` operand inside an argument takes
-//!    no callee name. An optional call on a callee that is not a member access
-//!    (`foo?.(cb)`) gives no callee name, because the instrumenter wraps that
-//!    callee in its optional-chain helper. `a.b?.(cb)` still gives "b".
+//!    no callee name. An optional call names the callback as a plain call does
+//!    (`foo?.(cb)` -> "foo"), because the beacon turns off the optional-chain
+//!    helper of the instrumenter.
 //!
 //! 4. `(anonymous_N)` with the current counter value; counter then increments.
 //!    Only genuinely unnamed functions reach this: an immediately-invoked
@@ -47,6 +47,12 @@
 //! Each parent and callee name is keyed on the start of the function node, as
 //! in the instrumenter's `inferred_names`, so a name never reaches a nested
 //! function.
+//!
+//! The walk counts every function with a body. The instrumenter gives no entry
+//! to a `#private` method or to a function behind an ignore directive, so the
+//! two counters differ in a file with such a function. A consumer that joins
+//! production data removes these functions, through
+//! [`InventoryEntry::body_offset`].
 //!
 //! Counter scope is per-file, and per script in a component file.
 //!
@@ -68,7 +74,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::ScopeFlags;
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::FxHashMap;
 
 use crate::js_text::JsText;
@@ -120,6 +126,11 @@ pub struct InventoryEntry {
     /// function expression passed as an argument. Differs from [`Self::name`],
     /// which follows the instrumenter naming rules.
     pub module_binding: Option<String>,
+    /// UTF-8 byte offset of the start of the function body, without the
+    /// parentheses around the body of a concise arrow. The instrumenter
+    /// writes the same position into `fnMap[N].loc.start`, so a consumer can
+    /// join an entry to its `fnMap` entry.
+    pub body_offset: u32,
 }
 
 /// Rolling state for [`InventoryVisitor::line_col_utf16`]: the last resolved
@@ -293,7 +304,7 @@ impl<'a> InventoryVisitor<'a> {
         self.module_bindings.entry(start).or_insert(name);
     }
 
-    fn record(&mut self, resolved: ResolvedName, span: Span) {
+    fn record(&mut self, resolved: ResolvedName, span: Span, body_offset: u32) {
         let module_binding = self.module_bindings.remove(&span.start);
         let mut start_cols = self.start_cols;
         let (line, start_column) = self.line_col_utf16(&mut start_cols, span.start);
@@ -315,6 +326,7 @@ impl<'a> InventoryVisitor<'a> {
             source_hash: None,
             is_callback: resolved.is_callback,
             module_binding,
+            body_offset,
         });
     }
 
@@ -390,10 +402,10 @@ impl<'a> InventoryVisitor<'a> {
 
 impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     fn visit_function(&mut self, func: &Function<'ast>, flags: ScopeFlags) {
-        if func.body.is_none() {
+        let Some(body) = &func.body else {
             walk::walk_function(self, func, flags);
             return;
-        }
+        };
         if func.is_declaration()
             && self.open.is_empty()
             && let Some(id) = &func.id
@@ -404,14 +416,18 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
         }
         let resolved =
             self.resolve_name(func.span.start, func.id.as_ref().map(|id| id.name.as_str()));
-        self.record(resolved, func.span);
+        self.record(resolved, func.span, body.span.start);
         walk::walk_function(self, func, flags);
         self.leave_function();
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'ast>) {
         let resolved = self.resolve_name(arrow.span.start, None);
-        self.record(resolved, arrow.span);
+        let body_span = arrow.body.as_expression().map_or_else(
+            || arrow.body.span(),
+            |body| body.without_parentheses().span(),
+        );
+        self.record(resolved, arrow.span, body_span.start);
         walk::walk_arrow_function_expression(self, arrow);
         self.leave_function();
     }
@@ -555,15 +571,11 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     /// argument function, so a chained call (`a.b().c(cb)`) never gives `b`
     /// to the callback of `c`.
     ///
-    /// An optional call on a callee that is not a member access (`foo?.(cb)`)
-    /// gives no name. The instrumenter wraps that callee in its optional-chain
-    /// helper (`enter_call_expression`), so its `callee_name` then sees a call.
-    /// A member callee (`a.b?.(cb)`, `a?.b?.(cb)`) stays native to keep `this`,
-    /// so it keeps its property name.
+    /// An optional call (`foo?.(cb)`) gives the same name as a plain call. The
+    /// beacon sets `trackOptionalChainBranches` to `false`, so the instrumenter
+    /// does not wrap the callee in its optional-chain helper.
     fn visit_call_expression(&mut self, call: &CallExpression<'ast>) {
-        if !(call.optional && call.callee.get_member_expr().is_none()) {
-            self.name_callback_arguments(&call.callee, &call.arguments);
-        }
+        self.name_callback_arguments(&call.callee, &call.arguments);
         walk::walk_call_expression(self, call);
     }
 
@@ -1059,11 +1071,11 @@ mod tests {
     }
 
     #[test]
-    fn optional_call_on_a_non_member_callee_gives_no_callee_name() {
-        // The instrumenter wraps a non-member callee of an optional call in its
-        // optional-chain helper, so the callback sees a call as its callee.
-        assert_eq!(walk("foo?.(() => 1);")[0].name, "(anonymous_0)");
-        assert_eq!(walk("(foo)?.(() => 1);")[0].name, "(anonymous_0)");
+    fn optional_call_on_a_non_member_callee_gives_the_callee_name() {
+        // A type assertion around the callee gives no name, also in a plain
+        // call.
+        assert_eq!(walk("foo?.(() => 1);")[0].name, "foo");
+        assert_eq!(walk("(foo)?.(() => 1);")[0].name, "foo");
         assert_eq!(walk("(foo as any)?.(() => 1);")[0].name, "(anonymous_0)");
         assert_eq!(walk("foo!?.(() => 1);")[0].name, "(anonymous_0)");
         assert_eq!(walk("a?.b?.c?.(() => 1);")[0].name, "c");
@@ -1071,8 +1083,6 @@ mod tests {
 
     #[test]
     fn optional_call_on_a_member_callee_keeps_the_callee_name() {
-        // A receiver-bound optional call stays native in the instrumenter, so
-        // the callee keeps its property name.
         assert_eq!(walk("a.b?.(() => 1);")[0].name, "b");
         assert_eq!(walk("a?.b?.(() => 1);")[0].name, "b");
         assert_eq!(walk("a['k']?.(() => 1);")[0].name, "k");
@@ -1082,11 +1092,10 @@ mod tests {
     }
 
     #[test]
-    fn optional_call_without_callee_name_still_names_a_nested_call_argument() {
-        // Only the direct arguments of the optional call lose the callee name.
+    fn optional_call_and_a_nested_call_each_name_their_own_argument() {
         let entries = walk("foo?.(() => 1, bar(() => 2));");
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["(anonymous_0)", "bar"]);
+        assert_eq!(names, vec!["foo", "bar"]);
     }
 
     #[test]
