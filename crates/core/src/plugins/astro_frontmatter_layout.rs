@@ -11,11 +11,16 @@ use super::super::{PluginResult, project_glob};
 
 const MARKDOWN_PAGES: &str = "src/pages/**/*.{md,mdx}";
 
+/// The maximum number of entries that [`may_hold_markdown`] reads.
+const MARKDOWN_PROBE_ENTRIES: usize = 1_000;
+
 const FENCE: &str = "---";
 
 /// Mark the layout component of each Markdown page as used.
 pub(super) fn credit_page_layouts(result: &mut PluginResult, root: &Path) {
-    if !root.join("src").join("pages").is_dir() {
+    let src = root.join("src");
+    let pages = src.join("pages");
+    if !pages.is_dir() || !(src.is_symlink() || may_hold_markdown(pages)) {
         return;
     }
     for page in project_glob::expand(root, MARKDOWN_PAGES, root).paths {
@@ -28,6 +33,48 @@ pub(super) fn credit_page_layouts(result: &mut PluginResult, root: &Path) {
             result.setup_files.push(path);
         }
     }
+}
+
+/// Whether the glob expansion of [`MARKDOWN_PAGES`] can find a page.
+///
+/// The expansion compiles a glob and loads the ignore rules above the pages
+/// for each workspace, and most Astro packages of a monorepo have no Markdown
+/// page. This probe only lists directories. It never follows a symlink, so it
+/// reads nothing outside the project root. A symlink, a read error or a large
+/// directory gives `true`, and the expansion then decides.
+fn may_hold_markdown(pages: PathBuf) -> bool {
+    if pages.is_symlink() {
+        return true;
+    }
+    let mut visited = 0;
+    let mut pending = vec![pages];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return true;
+        };
+        for entry in entries {
+            let Ok((entry, kind)) = entry.and_then(|entry| {
+                let kind = entry.file_type()?;
+                Ok((entry, kind))
+            }) else {
+                return true;
+            };
+            visited += 1;
+            let name = entry.file_name();
+            let name = name.as_encoded_bytes();
+            if visited > MARKDOWN_PROBE_ENTRIES
+                || kind.is_symlink()
+                || name.ends_with(b".md")
+                || name.ends_with(b".mdx")
+            {
+                return true;
+            }
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 /// The `layout` string in the YAML frontmatter of `source`.
@@ -100,5 +147,35 @@ mod tests {
             .collect();
         files.sort();
         assert_eq!(files, ["Aliased.astro", "Page.astro", "Root.astro"]);
+    }
+
+    /// The probe must not hide a page that the expansion finds, so each case
+    /// that it does not read to the end goes to the expansion.
+    #[test]
+    fn the_markdown_probe_gives_false_only_for_pages_without_markdown() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pages = |name: &str, files: &[&str]| {
+            let pages = dir.path().join(name);
+            for file in files {
+                let path = pages.join(file);
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+                std::fs::write(path, "").expect("write file");
+            }
+            pages
+        };
+        let plain = pages("plain", &["index.astro", "a/b/api.ts", "readme.mdoc"]);
+        assert!(!may_hold_markdown(plain));
+        assert!(may_hold_markdown(pages("md", &["index.astro", "a/b/c.md"])));
+        assert!(may_hold_markdown(pages("mdx", &["a/b/c.mdx"])));
+        #[cfg(unix)]
+        {
+            let linked = pages("linked", &["index.astro"]);
+            std::os::unix::fs::symlink(dir.path().join("md"), linked.join("docs"))
+                .expect("create symlink");
+            assert!(may_hold_markdown(linked));
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path().join("plain"), &link).expect("create symlink");
+            assert!(may_hold_markdown(link));
+        }
     }
 }
