@@ -364,6 +364,35 @@ fn review_packet_posts_explicit_files_and_functions() {
 }
 
 #[test]
+fn a_cloud_read_error_does_not_repeat_the_api_key() {
+    let (endpoint, _captured, handle) = serve(vec![MockResponse {
+        status: 403,
+        gzip: false,
+        body: r#"{"error":true,"message":"key fallow\u005flive_test broke fallow%5Flive%5Ftest","code":"forbidden"}"#
+            .to_owned(),
+    }]);
+    let output = run(
+        &[
+            "coverage",
+            "review-packet",
+            "--repo",
+            "acme/web",
+            "--api-endpoint",
+            &endpoint,
+            "--file",
+            "src/a.ts",
+        ],
+        &fixture_path("coverage-gaps"),
+        None,
+    );
+    handle.join().expect("server joins");
+    let text = format!("{}{}", output.stdout, output.stderr);
+    assert_eq!(output.code, 3, "{text}");
+    assert!(text.contains("key *** broke ***"), "{text}");
+    assert!(!text.contains("fallow_live_test"), "{text}");
+}
+
+#[test]
 fn review_packet_defaults_to_files_changed_against_the_base() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();

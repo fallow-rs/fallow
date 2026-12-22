@@ -34,6 +34,7 @@ pub mod http;
 #[cfg(feature = "license")]
 pub mod license;
 mod retry_policy;
+mod server_text;
 pub use background::wait_for_background_tls;
 mod ci;
 mod ci_input_file;

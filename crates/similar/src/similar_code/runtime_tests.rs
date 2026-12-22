@@ -178,7 +178,14 @@ fn run_with_fixture_and_diff(
 ) -> ProgrammaticResult<SimilarCodeOutput> {
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
-        run_similar_code_inner_with_embedder(options, &resolved, preloaded_diff, status, embedder)
+        run_similar_code_inner_with_embedder(
+            options,
+            &resolved,
+            preloaded_diff,
+            None,
+            status,
+            embedder,
+        )
     })
 }
 
@@ -259,6 +266,66 @@ fn similar_code_runtime_covers_cold_warm_corrupt_cache_scope_and_output_contract
     assert_eq!(recovered.completion.cache.invalid_entries, 1);
     assert!(recovered.completion.cache.writes > 0);
     assert!(state.lock().unwrap().spawns > cold_spawns);
+}
+
+#[test]
+fn a_directory_scope_applies_before_the_top_cap() {
+    let (_temp, project, status) = similar_code_fixture();
+    for name in ["x", "y", "z"] {
+        let dir = project.join(if name == "z" { "zeta-extra" } else { "zeta" });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.ts")),
+            format!("export function {name}(input: number) {{\n  const {name}1 = input;\n  return {name}1;\n}}\n"),
+        )
+        .unwrap();
+    }
+    let mut embedder = FixtureEmbedder {
+        provider_cache_dir: PathBuf::from(&status.cache_dir),
+        run_timeout: Duration::from_secs(5),
+        factory: FakeEmbeddingFactory {
+            state: Arc::new(Mutex::new(FakeProviderState::default())),
+            dimensions: status.dimensions,
+        },
+    };
+    let touches_zeta = |candidate: &SimilarCodeCandidate| {
+        candidate.left.path.starts_with("zeta/") || candidate.right.path.starts_with("zeta/")
+    };
+    let mut run = |directory: Option<&Path>, top: Option<usize>| {
+        let mut options = fixture_options(&project);
+        options.top = top;
+        let resolved = resolve_programmatic_analysis_context(&options.analysis).unwrap();
+        resolved
+            .install(|| {
+                run_similar_code_inner_with_embedder(
+                    &options,
+                    &resolved,
+                    None,
+                    directory,
+                    &status,
+                    &mut embedder,
+                )
+            })
+            .unwrap()
+    };
+
+    let project_top = run(None, Some(1));
+    assert!(
+        !project_top.candidates.iter().any(touches_zeta),
+        "the best pair of the project is outside the directory"
+    );
+
+    let all = run(Some(Path::new("zeta")), None);
+    assert!(all.candidates.len() > 1);
+    assert!(all.candidates.iter().all(touches_zeta));
+    assert_eq!(all.generation.scope.paths, ["zeta/x.ts", "zeta/y.ts"]);
+
+    let top = run(Some(Path::new("zeta")), Some(1));
+    assert_eq!(top.candidates.len(), 1);
+    assert_eq!(
+        top.candidates[0].candidate_id,
+        all.candidates[0].candidate_id
+    );
 }
 
 #[test]

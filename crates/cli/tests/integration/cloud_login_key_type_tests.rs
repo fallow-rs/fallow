@@ -64,8 +64,6 @@ fn a_live_login_writes_the_key_only_to_the_key_out_file() {
             "deploy",
             "--key-out",
             key_out_arg,
-            "--format",
-            "json",
         ],
         dir.path(),
         &env(&endpoint, home.path()),
@@ -77,11 +75,11 @@ fn a_live_login_writes_the_key_only_to_the_key_out_file() {
         !login.stdout.contains(LIVE_KEY) && !login.stderr.contains(LIVE_KEY),
         "the key is never printed"
     );
-    let report = parse_json(&login);
-    assert_eq!(report["kind"], "cloud-login");
-    assert_eq!(report["key_type"], "live");
-    assert_eq!(report["store"], "key_out");
-    assert_eq!(report["key_out"], key_out_arg);
+    assert!(
+        login.stderr.contains("Wrote a live API key") && login.stderr.contains(key_out_arg),
+        "{}",
+        login.stderr
+    );
 
     assert_eq!(
         std::fs::read_to_string(&key_out).unwrap(),
@@ -102,6 +100,33 @@ fn a_live_login_writes_the_key_only_to_the_key_out_file() {
     assert!(request.contains(r#""keyType":"live""#), "{request}");
     assert!(request.contains(r#""keyName":"deploy""#), "{request}");
     assert!(request.contains(r#""machineName":"ci-box""#), "{request}");
+}
+
+#[test]
+fn a_json_login_without_a_terminal_stops_before_the_device_request() {
+    let (dir, home) = project();
+    let (listener, endpoint) = silent_endpoint();
+    let key_out = home.path().join("live.key");
+    for key_args in [
+        &[][..],
+        &["--key-type", "live", "--key-out", key_out.to_str().unwrap()][..],
+    ] {
+        let login = run_with(
+            &[&["cloud", "login", "--format", "json"], key_args].concat(),
+            dir.path(),
+            &env(&endpoint, home.path()),
+            |_| {},
+        );
+        assert_eq!(login.code, 2, "stderr={}", login.stderr);
+        let error = parse_json(&login);
+        assert_eq!(error["error"], true);
+        assert_eq!(error["exit_code"], 2);
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("in a terminal"), "{message}");
+        assert!(message.contains("FALLOW_API_KEY"), "{message}");
+    }
+    assert!(!key_out.exists());
+    assert_no_connection(&listener);
 }
 
 #[test]

@@ -202,12 +202,19 @@ pub fn run(mut input: SimilarCodeCliInput<'_>) -> ExitCode {
                     );
                 }
             }
-            match similar_code_with_preloaded_diff(&similar_code_options, input.diff_index) {
-                Ok(output) => emit_discovery(
-                    filter_discovery_to_scope(output, &input),
-                    input.output,
-                    input.json_style,
-                ),
+            let directory = input
+                .scope
+                .as_ref()
+                .filter(|scope| scope.is_dir)
+                .map(|scope| scope_relative_to_root(scope, input.root))
+                // The project root is the full scope.
+                .filter(|directory| !directory.as_os_str().is_empty());
+            match similar_code_with_preloaded_diff(
+                &similar_code_options,
+                input.diff_index,
+                directory.as_deref(),
+            ) {
+                Ok(output) => emit_discovery(output, input.output, input.json_style),
                 Err(error) => programmatic_failure(&error, input.output, input.json_style),
             }
         }
@@ -297,10 +304,8 @@ fn review_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticE
 
 fn options(input: &SimilarCodeCliInput<'_>) -> SimilarCodeOptions {
     let mut files = input.files.clone();
-    if let Some(scope) = input.scope.as_ref().filter(|scope| !scope.is_dir)
-        && let Ok(relative) = scope.absolute.strip_prefix(input.root)
-    {
-        files.push(relative.to_path_buf());
+    if let Some(scope) = input.scope.as_ref().filter(|scope| !scope.is_dir) {
+        files.push(scope_relative_to_root(scope, input.root));
     }
     SimilarCodeOptions {
         analysis: AnalysisOptions {
@@ -327,34 +332,30 @@ fn options(input: &SimilarCodeCliInput<'_>) -> SimilarCodeOptions {
     }
 }
 
-/// Retain only discovery candidates touching a directory scope.
-///
-/// File scopes narrow inference through `files` in [`options`] instead, so
-/// they never reach this filter. The full corpus is still compared; only
-/// reported pairs are narrowed, mirroring every other positional scope.
-fn filter_discovery_to_scope(
-    mut output: SimilarCodeOutput,
-    input: &SimilarCodeCliInput<'_>,
-) -> SimilarCodeOutput {
-    let Some(scope) = input.scope.as_ref().filter(|scope| scope.is_dir) else {
-        return output;
-    };
-    output
-        .candidates
-        .retain(|candidate| candidate_touches_scope(candidate, input.root, &scope.absolute));
-    output
-}
-
-/// True when either side of a candidate lives inside the scope. Candidate
-/// paths are root-relative; the scope is a canonical absolute path.
-fn candidate_touches_scope(
-    candidate: &fallow_output::SimilarCodeCandidate,
-    root: &std::path::Path,
-    scope: &std::path::Path,
-) -> bool {
-    [&candidate.left.path, &candidate.right.path]
-        .iter()
-        .any(|relative| crate::scope_path::scope_covers(scope, &root.join(relative)))
+/// The scope target relative to the project root. A scope that was given
+/// through another spelling of the root starts with the canonical root.
+fn scope_relative_to_root(scope: &crate::scope_path::ScopePath, root: &Path) -> PathBuf {
+    // A `..` part stays in the scope, but no source path has one.
+    let has_parent_part = scope
+        .absolute
+        .components()
+        .any(|part| part == std::path::Component::ParentDir);
+    let absolute = has_parent_part
+        .then(|| dunce::canonicalize(&scope.absolute).ok())
+        .flatten()
+        .unwrap_or_else(|| scope.absolute.clone());
+    absolute
+        .strip_prefix(dunce::simplified(root))
+        .map(Path::to_path_buf)
+        .or_else(|error| {
+            dunce::canonicalize(root)
+                .ok()
+                .and_then(|root| absolute.strip_prefix(root).ok().map(Path::to_path_buf))
+                .ok_or(error)
+        })
+        // An absolute path matches no root-relative source, so the scope
+        // stays closed.
+        .unwrap_or_else(|_| absolute.clone())
 }
 
 fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
@@ -636,7 +637,7 @@ fn run_cache_clear(
                 ExitCode::SUCCESS
             }
         }
-        Err(error) => failure(&error, INVALID_INPUT, output, json_style),
+        Err(error) => programmatic_failure(&error, output, json_style),
     }
 }
 
@@ -1046,9 +1047,9 @@ mod tests {
     };
 
     use super::{
-        MAX_CANDIDATE_INPUT_BYTES, candidate_touches_scope, inspect_command,
-        read_bounded_candidate_file, read_bounded_verdict_file, render_posix_argument,
-        render_powershell_argument, render_reviewed_candidate, review_summary,
+        MAX_CANDIDATE_INPUT_BYTES, inspect_command, read_bounded_candidate_file,
+        read_bounded_verdict_file, render_posix_argument, render_powershell_argument,
+        render_reviewed_candidate, review_summary, scope_relative_to_root,
     };
 
     #[test]
@@ -1324,33 +1325,33 @@ mod tests {
     }
 
     #[test]
-    fn scope_matches_candidates_touching_either_side() {
-        let reviewed = reviewed_candidate(
-            None,
-            SimilarCodeVerdictMatch::CandidateId,
-            SimilarCodeDomainOutcome::NeedsHumanReview,
+    fn a_scope_is_relative_to_each_spelling_of_the_root() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let canonical = dunce::canonicalize(dir.path()).expect("canonical root");
+        let scope = |absolute| crate::scope_path::ScopePath {
+            absolute,
+            is_dir: true,
+        };
+        for absolute in [dir.path().join("src/api"), canonical.join("src/api")] {
+            assert_eq!(
+                scope_relative_to_root(&scope(absolute), dir.path()),
+                std::path::Path::new("src/api")
+            );
+        }
+        std::fs::create_dir_all(canonical.join("src/api")).expect("api folder");
+        std::fs::create_dir_all(canonical.join("src/lib")).expect("lib folder");
+        for (path, expected) in [("src/api/../lib", "src/lib"), ("src/..", "")] {
+            assert_eq!(
+                scope_relative_to_root(&scope(dir.path().join(path)), dir.path()),
+                std::path::Path::new(expected)
+            );
+        }
+        let outside = canonical.with_file_name("outside");
+        assert_eq!(
+            scope_relative_to_root(&scope(outside.clone()), dir.path()),
+            outside,
+            "a scope outside the root matches no source"
         );
-        let root = std::path::Path::new("/project");
-        assert!(candidate_touches_scope(
-            &reviewed.candidate,
-            root,
-            &root.join("src")
-        ));
-        assert!(candidate_touches_scope(
-            &reviewed.candidate,
-            root,
-            &root.join("src/left.ts")
-        ));
-        assert!(!candidate_touches_scope(
-            &reviewed.candidate,
-            root,
-            &root.join("other")
-        ));
-        assert!(!candidate_touches_scope(
-            &reviewed.candidate,
-            root,
-            &root.join("src-extra")
-        ));
     }
 
     #[test]

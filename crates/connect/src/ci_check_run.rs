@@ -65,7 +65,7 @@ pub(super) fn post_check_run(
                 }
             },
             Err(e) => {
-                return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+                return emit_error_with_style(e.message(), e.exit_code(), output, json_style);
             }
         }
     }

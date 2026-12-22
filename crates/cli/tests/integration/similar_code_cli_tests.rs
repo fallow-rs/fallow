@@ -284,3 +284,27 @@ fn similar_code_missing_diff_file_still_exits_2_with_invalid_diff_file() {
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("json error envelope");
     assert_eq!(json["code"], "FALLOW_INVALID_DIFF_FILE", "{json}");
 }
+
+#[test]
+fn similar_code_commands_exit_3_without_the_companion() {
+    let dir = create_fixture_project();
+    let home = tempfile::tempdir().expect("isolated home");
+    for args in [
+        &["similar-code", "--format", "json"][..],
+        &["similar-code", "status", "--format", "json"][..],
+        &[
+            "similar-code",
+            "cache",
+            "clear",
+            "--yes",
+            "--format",
+            "json",
+        ][..],
+    ] {
+        let (code, stdout, stderr) =
+            run_fallow_isolated(dir.path(), home.path(), args, false, None);
+        assert_eq!(code, 3, "args={args:?}\nstdout={stdout}\nstderr={stderr}");
+        let json: serde_json::Value = serde_json::from_str(&stdout).expect("json error envelope");
+        assert_eq!(json["exit_code"], 3, "{json}");
+    }
+}

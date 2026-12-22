@@ -79,7 +79,14 @@ fn json_list(extra_headers: &str) -> String {
 }
 
 fn unauthorized() -> String {
-    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+    refusal("401 Unauthorized", "")
+}
+
+fn refusal(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 fn redirect(status: &str, location: &str) -> String {
@@ -88,22 +95,48 @@ fn redirect(status: &str, location: &str) -> String {
     )
 }
 
+fn target_args(provider: &str) -> [&'static str; 4] {
+    match provider {
+        "gitlab" => ["--mr", "7", "--project-id", "group/repo"],
+        _ => ["--pr", "7", "--repo", "owner/repo"],
+    }
+}
+
 /// Run `ci post-pr-comment --dry-run` for one provider against `api_url`.
 fn dry_run_comment(provider: &str, api_url: &str) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let body = dir.path().join("comment.md");
     std::fs::write(&body, "<!-- fallow-id: summary -->\nnew body").expect("write body");
-    let target = match provider {
-        "gitlab" => ["--mr", "7", "--project-id", "group/repo"],
-        _ => ["--pr", "7", "--repo", "owner/repo"],
-    };
-    Command::new(fallow_bin())
-        .args(["--format", "json", "--quiet", "ci", "post-pr-comment"])
-        .args(["--provider", provider])
-        .args(target)
-        .args(["--marker-id", "summary", "--dry-run", "--api-url", api_url])
-        .arg("--body")
+    ci_command(provider, "post-pr-comment", api_url)
+        .args(["--marker-id", "summary", "--dry-run", "--body"])
         .arg(&body)
+        .output()
+        .expect("run fallow post-pr-comment")
+}
+
+/// Run `ci post-review` or `ci reconcile-review` with an empty review.
+fn review(provider: &str, subcommand: &str, api_url: &str) -> Output {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let envelope = dir.path().join("envelope.json");
+    std::fs::write(
+        &envelope,
+        r#"{"event":"COMMENT","body":"Review body","comments":[]}"#,
+    )
+    .expect("write envelope");
+    ci_command(provider, subcommand, api_url)
+        .arg("--envelope")
+        .arg(&envelope)
+        .output()
+        .expect("run fallow ci review command")
+}
+
+fn ci_command(provider: &str, subcommand: &str, api_url: &str) -> Command {
+    let mut command = Command::new(fallow_bin());
+    command
+        .args(["--format", "json", "--quiet", "ci", subcommand])
+        .args(["--provider", provider])
+        .args(target_args(provider))
+        .args(["--api-url", api_url])
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
         .env("FALLOW_API_RETRIES", "1")
@@ -111,9 +144,8 @@ fn dry_run_comment(provider: &str, api_url: &str) -> Output {
         .env("GITLAB_TOKEN", GITLAB_TOKEN)
         .env("GH_TOKEN", GITHUB_TOKEN)
         .env("NO_PROXY", "127.0.0.1,localhost")
-        .env("no_proxy", "127.0.0.1,localhost")
-        .output()
-        .expect("run fallow post-pr-comment")
+        .env("no_proxy", "127.0.0.1,localhost");
+    command
 }
 
 fn describe(output: &Output) -> String {
@@ -214,4 +246,49 @@ fn a_same_host_redirect_keeps_the_authorization() {
 
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     assert!(!target_requests.is_empty(), "{}", describe(&output));
+}
+
+/// A refused token exits 3, as in the cloud commands. A rate limit and a
+/// server error stay network failures. A provider that repeats the token in
+/// its answer does not bring it into the output.
+#[test]
+fn a_refused_token_exits_3_and_is_not_printed() {
+    for (provider, token) in [("gitlab", GITLAB_TOKEN), ("github", GITHUB_TOKEN)] {
+        for (status, reason, exit_code) in [
+            ("401 Unauthorized", "Bad credentials", 3),
+            ("403 Forbidden", "Insufficient scope", 3),
+            ("403 Forbidden", "API rate limit exceeded", 7),
+            ("403 Forbidden", "Too many requests", 7),
+            ("403 Forbidden\r\nX-RateLimit-Remaining: 0", "Denied", 7),
+            ("403 Forbidden\r\nRetry-After: 30", "Denied", 7),
+            ("500 Internal Server Error", "Oops", 7),
+        ] {
+            let escaped = token.replacen('-', "%2D", 1).replacen('_', "\\u005f", 1);
+            let body = format!(
+                r#"{{"message":"{reason}: {token}, {escaped}, Bearer {}"}}"#,
+                &token[..8]
+            );
+            let stub = Stub::start(move |_| refusal(status, &body));
+            let api_url = format!("http://127.0.0.1:{}", stub.port);
+            let outputs = [
+                dry_run_comment(provider, &api_url),
+                review(provider, "post-review", &api_url),
+                review(provider, "reconcile-review", &api_url),
+            ];
+            stub.requests();
+            for output in outputs {
+                let text = describe(&output);
+                assert_eq!(output.status.code(), Some(exit_code), "{provider}: {text}");
+                assert!(
+                    text.contains(&format!("{reason}: ***, ***, Bearer ***")),
+                    "{text}"
+                );
+                assert!(!text.contains(token), "{text}");
+                let json: serde_json::Value =
+                    serde_json::from_slice(&output.stdout).expect("one JSON document");
+                assert_eq!(json["exit_code"], exit_code);
+                assert_eq!(json["code"], "FALLOW_CI_DEDUP_LOOKUP_FAILED");
+            }
+        }
+    }
 }

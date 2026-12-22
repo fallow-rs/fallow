@@ -7,6 +7,7 @@ use crate::http::{
     ResponseBodyReader, SendCompactJson, parse_error_envelope, response_message_suffix,
     sanitize_network_error, try_api_agent_with_timeout,
 };
+use crate::server_text::{redact_known_secret, redact_server_text};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 #[derive(Clone, Copy)]
@@ -112,7 +113,8 @@ fn send_source_map(
         return response
             .read_json::<SourceMapUploadEnvelope>()
             .map_err(|err| {
-                let message = sanitize_network_error(&format!("malformed response body: {err}"));
+                let message =
+                    redact_server_text(&format!("malformed response body: {err}"), auth.api_key);
                 let failure = SourceMapFailure {
                     kind: FailureKind::Http,
                     message: message.clone(),
@@ -131,9 +133,11 @@ fn send_source_map(
 
     let retry_after = retry_after_header(&response);
     let body = response.body_mut().read_to_string().unwrap_or_default();
+    let body = redact_known_secret(&body, auth.api_key);
     let failure = SourceMapFailure {
         kind: FailureKind::Http,
-        message: classify_http_error(status, &body),
+        // The parse decodes the message, so it can hold a credential again.
+        message: redact_server_text(&classify_http_error(status, &body), auth.api_key),
     };
     Err(match status_delivery(status) {
         Some(delivery) => AttemptFailure::Transient {
