@@ -951,6 +951,60 @@ fn the_recheck_command_of_a_task_reaches_its_mutant() {
     );
 }
 
+/// A file name that starts with `-` reads as a flag, so the `recheck`
+/// command names such a file with a leading `./`.
+#[cfg(unix)]
+#[test]
+fn the_recheck_command_accepts_file_names_that_start_with_a_dash() {
+    let project = untested_project();
+    let root = project.path();
+    fs::write(root.join(".git/info/exclude"), "/--*.json\n").expect("exclude");
+    fs::write(root.join("--config.json"), "{}").expect("config");
+    fs::write(
+        root.join("--authored.json"),
+        r#"[{"id":"zero","source":"src/math.ts","find":"n > 0","replace":"n >= 0","intent":"zero is positive","author":"reviewer"}]"#,
+    )
+    .expect("document");
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let document = path("--authored.json");
+    let (output, report) = json_mutation(root, &["--all", "--mutants", &document]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    fs::write(root.join("--saved.json"), report.to_string()).expect("report");
+
+    let (output, batch) = json_mutation(
+        root,
+        &[
+            "tasks",
+            "--report",
+            &path("--saved.json"),
+            "--config",
+            &path("--config.json"),
+            "--mutants",
+            &document,
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let task = batch["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["operator"] == "authored")
+        .expect("the authored task");
+    let command = task["recheck"].as_str().expect("a recheck command");
+    let (code, result) = run_printed_command(root, command);
+    assert_eq!(code, Some(0), "{command}: {result}");
+    assert_eq!(
+        result["recheck"]["mutants"][0]["mutant_id"],
+        task["mutant_id"]
+    );
+    assert!(
+        command.ends_with(
+            " --report ./--saved.json --config ./--config.json --mutants ./--authored.json"
+        ),
+        "{command}"
+    );
+}
+
 /// A source file whose mutants the recheck fixture marks as killed, so no
 /// recheck selects them.
 const EXTRA: &str = "export function double(n: number): number {\n  return n * 2;\n}\n";

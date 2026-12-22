@@ -286,6 +286,30 @@ fn the_text_batch_has_a_header_and_one_dedented_item_per_task() {
     );
 }
 
+/// Markdown reads `\'` in plain text as `'`, so a copied command would have
+/// an open quote.
+#[test]
+fn the_markdown_batch_fences_the_recheck_command() {
+    let plus = find(SOURCE, "+", "-");
+    let report = report(&[entry(&plus, "add", "survived", &[])], "complete");
+    let dir = project(SOURCE);
+    let mut batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
+    for (path, fence) in [
+        (r"'it'\''s saved/report.json'", "```"),
+        ("'a```b.json'", "````"),
+    ] {
+        let command = format!("fallow mutation --recheck --mutant m1 --report {path}");
+        batch.tasks[0].recheck = Some(command.clone());
+        let markdown = render_markdown(&batch);
+        assert!(
+            markdown.ends_with(&format!(
+                "\n\n   recheck:\n\n   {fence}sh\n   {command}\n   {fence}\n"
+            )),
+            "{markdown}"
+        );
+    }
+}
+
 #[test]
 fn the_markdown_batch_fences_the_code_longer_than_its_backticks() {
     let source = "export const quote = (a: number) => a > 1 && `x`;\n";
