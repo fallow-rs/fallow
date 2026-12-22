@@ -12,6 +12,7 @@
 //! function does not count. A missed change can only hide an unused file, but
 //! a change that is not real reports a used file as unused.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use oxc_ast::ast::*;
@@ -114,6 +115,26 @@ pub(super) fn changed_names(program: &Program<'_>) -> FxHashSet<String> {
     propagate(&edges, &changes, keep).unwrap_or_default()
 }
 
+/// The names in `lists` that the program changes in another way than with a
+/// mutating call on the name itself, for example with `alias.push(...)`. The
+/// limits are those of [`changed_names`].
+pub(super) fn names_changed_elsewhere(
+    program: &Program<'_>,
+    lists: &FxHashSet<&str>,
+) -> FxHashSet<String> {
+    let Some((edges, mut changes)) = collect(program) else {
+        return FxHashSet::default();
+    };
+    changes.retain(|(name, change)| {
+        !matches!(change, Change::Mutation(chain) if chain.is_empty())
+            || !lists.contains(name.as_str())
+    });
+    let keep = chain_keep(&edges);
+    let mut changed = propagate(&edges, &changes, keep).unwrap_or_default();
+    changed.retain(|name| lists.contains(name.as_str()));
+    changed
+}
+
 /// The aliases and the direct changes of the program. Returns `None` when
 /// the program has more than [`MAX_EDGES`] aliases.
 fn collect(program: &Program<'_>) -> Option<(Vec<Edge>, Vec<NamedChange>)> {
@@ -126,7 +147,9 @@ fn collect(program: &Program<'_>) -> Option<(Vec<Edge>, Vec<NamedChange>)> {
         .collect();
     let mut collector = Collector {
         local: &local,
+        function_locals: &functions.locals,
         scopes: Vec::new(),
+        functions: Vec::new(),
         next_function: None,
         edges: Vec::new(),
         changes: Vec::new(),
@@ -365,11 +388,15 @@ fn propagate(
 }
 
 /// The functions of the program that a name binds, with the argument index
-/// of the rest parameter, and the number of bindings of each name.
+/// of the rest parameter, the number of bindings of each name, and the
+/// variables that a function declares.
 #[derive(Default)]
 struct FunctionFinder {
     functions: Vec<(String, Option<usize>)>,
     bindings: FxHashMap<String, usize>,
+    locals: FxHashSet<String>,
+    /// The number of functions that the walk is in.
+    depth: usize,
 }
 
 impl<'a> Visit<'a> for FunctionFinder {
@@ -387,7 +414,15 @@ impl<'a> Visit<'a> for FunctionFinder {
             self.functions
                 .push((id.name.to_string(), rest_index(&func.params)));
         }
+        self.depth += 1;
         walk::walk_function(self, func, flags);
+        self.depth -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        self.depth += 1;
+        walk::walk_arrow_function_expression(self, arrow);
+        self.depth -= 1;
     }
 
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
@@ -397,6 +432,11 @@ impl<'a> Visit<'a> for FunctionFinder {
         {
             self.functions
                 .push((id.name.to_string(), rest_index(params)));
+        }
+        if self.depth > 0
+            && let BindingPattern::BindingIdentifier(id) = &declarator.id
+        {
+            self.locals.insert(id.name.to_string());
         }
         walk::walk_variable_declarator(self, declarator);
     }
@@ -421,6 +461,11 @@ fn argument_name(function: &str, index: usize) -> String {
     format!("{function}#{index}")
 }
 
+/// The name of the value that a call of a function gives.
+fn returned_name(function: &str) -> String {
+    format!("{function}#return")
+}
+
 /// Collects the aliases and the direct changes of the program.
 ///
 /// Inside the body of a local function, each parameter name stands for the
@@ -429,12 +474,20 @@ fn argument_name(function: &str, index: usize) -> String {
 /// argument name to the argument value. So a body that changes its parameter
 /// changes the value that each call passes, and a body that only reads it
 /// changes nothing.
+///
+/// A call stands for the value that the function returns, so a change of
+/// `getList()` changes the list that the function returns. A variable of the
+/// function itself is a new value in each call, so it does not count.
 struct Collector<'l> {
     /// The rest argument index of each local function, by name.
     local: &'l FxHashMap<String, Option<usize>>,
+    /// The variables that a function declares.
+    function_locals: &'l FxHashSet<String>,
     /// The name that each parameter stands for, one map for each function
     /// that the walk is in.
     scopes: Vec<FxHashMap<String, String>>,
+    /// The local function name of each function that the walk is in.
+    functions: Vec<Option<String>>,
     /// The name of the local function that the next function value binds.
     next_function: Option<String>,
     edges: Vec<Edge>,
@@ -550,7 +603,7 @@ impl Collector<'_> {
             }
             other => {
                 if let Some((root, keys)) = member_chain(other) {
-                    let root = self.resolve(root);
+                    let root = self.resolve(&root);
                     self.push_edge(Edge {
                         name: name.to_owned(),
                         root,
@@ -579,7 +632,7 @@ impl Collector<'_> {
 
     fn record_mutation(&mut self, expr: &Expression<'_>) {
         if let Some((root, chain)) = member_chain(expr) {
-            self.push_change(root, Change::Mutation(chain));
+            self.push_change(&root, Change::Mutation(chain));
         }
     }
 
@@ -588,7 +641,23 @@ impl Collector<'_> {
             return;
         };
         chain.push(member_key(member));
-        self.push_change(root, Change::Write(chain));
+        self.push_change(&root, Change::Write(chain));
+    }
+
+    /// Record the value that the current function returns.
+    fn bind_returned(&mut self, value: &Expression<'_>) {
+        let Some(Some(function)) = self.functions.last() else {
+            return;
+        };
+        let name = returned_name(function);
+        let start = self.edges.len();
+        self.bind_held(&name, &Vec::new(), value, &mut Vec::new(), &[]);
+        let returned = self.edges.split_off(start);
+        self.edges.extend(
+            returned
+                .into_iter()
+                .filter(|edge| !self.function_locals.contains(&edge.root)),
+        );
     }
 
     /// A call of a local function binds each argument name to its value.
@@ -684,15 +753,29 @@ impl<'a> Visit<'a> for Collector<'_> {
         let own = func.id.as_ref().filter(|_| func.is_declaration());
         let local = self.local_name(own);
         self.enter_function(local.as_deref(), &func.params);
+        self.functions.push(local);
         walk::walk_function(self, func, flags);
+        self.functions.pop();
         self.scopes.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
         let local = self.local_name(None);
         self.enter_function(local.as_deref(), &arrow.params);
+        self.functions.push(local);
+        if let Some(value) = arrow.body.as_expression() {
+            self.bind_returned(value);
+        }
         walk::walk_arrow_function_expression(self, arrow);
+        self.functions.pop();
         self.scopes.pop();
+    }
+
+    fn visit_return_statement(&mut self, statement: &ReturnStatement<'a>) {
+        if let Some(value) = &statement.argument {
+            self.bind_returned(value);
+        }
+        walk::walk_return_statement(self, statement);
     }
 
     fn visit_assignment_expression(&mut self, assign: &AssignmentExpression<'a>) {
@@ -916,16 +999,25 @@ fn static_property_key<'p>(property: &'p ObjectProperty<'_>) -> Option<&'p str> 
 }
 
 /// The root name of a member chain and its keys in source order, such as
-/// `config` and `[entry, admin]` for `config.entry.admin`. A computed key with
-/// a string literal is a static key, and another computed key is `None`.
-fn member_chain<'e>(expr: &'e Expression<'_>) -> Option<(&'e str, Chain)> {
+/// `config` and `[entry, admin]` for `config.entry.admin`. The root can also be
+/// a call such as `getConfig()`, with the name of the value that it gives. A
+/// computed key with a string literal is a static key, and another computed key
+/// is `None`.
+fn member_chain<'e>(expr: &'e Expression<'_>) -> Option<(Cow<'e, str>, Chain)> {
     let mut keys = Vec::new();
     let mut current = expr.without_parentheses().get_inner_expression();
     loop {
         let member = match current {
             Expression::Identifier(identifier) => {
                 keys.reverse();
-                return Some((identifier.name.as_str(), keys));
+                return Some((Cow::Borrowed(identifier.name.as_str()), keys));
+            }
+            Expression::CallExpression(call) => {
+                let Expression::Identifier(function) = call.callee.without_parentheses() else {
+                    return None;
+                };
+                keys.reverse();
+                return Some((Cow::Owned(returned_name(&function.name)), keys));
             }
             Expression::ChainExpression(chain) => chain.expression.as_member_expression()?,
             other => other.as_member_expression()?,

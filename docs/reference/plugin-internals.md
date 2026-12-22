@@ -1019,11 +1019,39 @@ Before a reader runs, the constant inline pass replaces a list element
 `value` names a local constant.
 
 The same pass replaces a list element `...[a, b]` with `a, b`. A spread of
-`test ? [a] : [b]` gives `a, b`, because the reader cannot know the test. A
-branch that is not an array literal stays a spread. A `test.projects` list
+`test ? [a] : [b]` gives `a, b`, and `test && [a]` gives `a`, because the
+reader cannot know the test. A branch without a known array stays a spread. A `test.projects` list
 of `...(flag === false ? [] : [defineProject(value)])` then gives each
 project object. The rule applies to each list in a config, not only to
 `test.projects`.
+
+## Constants and functions in a script config
+
+A config can keep a part of its value under a name. Before a reader runs, the
+constant inline pass puts the literal value in each property value, list
+element and spread that names it. `config_parser_literals.rs` holds the rules:
+
+- A top-level `const` or `let`, or a local of an exported callback or of a
+  top-level function, gives its object, array or string literal. The name must
+  have one binding in the file and no writes.
+- An array that `push` and `unshift` statements extend gives its own entries
+  and the added entries, also from an `if` branch. When the file changes the
+  array in another way, for example through an alias, in a loop or with
+  `splice`, the array has no known value.
+- A call to a top-level function, such as `presets: makePresets()`, gives the
+  literal that the function returns. When the function has more than one
+  `return` with an array, the call gives the entries of each one. As a list
+  element, each `return` is an element of its own.
+- `[...].filter(Boolean)` gives the array.
+
+A list holds the entries of each run of the config. The pass does not follow
+the value of an argument or a condition, or the order of a `push` and a copy.
+
+The pass does not run code. A value that depends on a parameter, an import or
+a computed member stays as it is. A function that nothing calls gives no
+value. The pass limits the number of copied nodes and the nesting of copies.
+Copies for spreads and calls have their own limit, so an unused list does not
+stop the copies for a name in the config.
 
 The options object of another call, such as a plugin call, is not a config.
 An imported argument gives no object, because the parser does not follow

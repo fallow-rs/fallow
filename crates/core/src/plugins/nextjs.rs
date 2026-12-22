@@ -931,8 +931,9 @@ mod tests {
     #[test]
     fn resolve_config_page_extensions_replace_static_defaults() {
         let source = r#"
+            const routes = ["page.tsx"];
             export default {
-                pageExtensions: ["page.tsx", "mdx"]
+                pageExtensions: [...routes, "mdx"]
             };
         "#;
         let plugin = NextJsPlugin;
@@ -987,7 +988,7 @@ mod tests {
             r#"["mdx", `${prefix}.tsx`]"#,
         ] {
             let source = format!(
-                "const defaultExtensions = [\"tsx\", \"ts\"];\n\
+                "import {{ defaultExtensions }} from \"./extensions\";\n\
                  export default {{ pageExtensions: {page_extensions} }};"
             );
             let plugin = NextJsPlugin;
@@ -1011,6 +1012,28 @@ mod tests {
                 "the readable extensions still add patterns: {page_extensions}: {:?}",
                 result.entry_patterns
             );
+        }
+    }
+
+    /// A list with a change that the reader cannot follow is not complete, so
+    /// it must not replace the defaults.
+    #[test]
+    fn resolve_config_page_extensions_with_unknown_changes_keep_static_defaults() {
+        for changes in [
+            "const alias = list; alias.push('tsx');",
+            "for (const extension of extra) list.push(extension);",
+            "list.splice(0, 1, 'tsx');",
+        ] {
+            let source = format!(
+                "const list = ['page.tsx']; list.push('mdx'); {changes}\n\
+                 export default {{ pageExtensions: list }};"
+            );
+            let result = NextJsPlugin.resolve_fixture(
+                Path::new("next.config.ts"),
+                &source,
+                Path::new("/project"),
+            );
+            assert!(!result.replace_entry_patterns, "{changes}");
         }
     }
 
