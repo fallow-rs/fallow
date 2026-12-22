@@ -1752,6 +1752,29 @@ export const App = () => <Card label=\"a\" nonce=\"n\" />;",
 }
 
 #[test]
+fn memo_comparator_makes_a_component_in_an_inner_wrapper_abstain() {
+    for definition in [
+        "const Card = ({ label, nonce }: CardProps) => <div>{label}</div>;
+export default memo(memo(Card), (prev, next) => prev.nonce === next.nonce);",
+        "const Card = memo(memo(function Card({ label, nonce }: CardProps) {
+  return <div>{label}</div>;
+}), (prev, next) => prev.nonce === next.nonce);",
+        "const Card = memo(forwardRef(function Card({ label, nonce }: CardProps, ref) {
+  return <div>{label}</div>;
+}), (prev, next) => prev.nonce === next.nonce);",
+    ] {
+        let info = parse_tsx(&format!(
+            "type CardProps = {{ label: string; nonce: string }};\n{definition}"
+        ));
+        assert_eq!(
+            unharvestable_components(&info),
+            vec!["Card"],
+            "{definition}"
+        );
+    }
+}
+
+#[test]
 fn memo_without_comparator_keeps_props_harvestable() {
     let info = parse_tsx(
         "import React from 'react';

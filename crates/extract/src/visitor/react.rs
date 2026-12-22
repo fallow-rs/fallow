@@ -27,7 +27,7 @@ use crate::function_body::BodyRef;
 use crate::js_text::JsText;
 
 /// The callee name of the React `memo` wrapper.
-pub(super) const MEMO_WRAPPER: &str = "memo";
+const MEMO_WRAPPER: &str = "memo";
 
 impl ModuleInfoExtractor {
     /// Pre-scan a variable declaration for named arrow / function-expression
@@ -552,7 +552,7 @@ impl ModuleInfoExtractor {
         let Some(first) = call.arguments.first().and_then(Argument::as_expression) else {
             return;
         };
-        match first.without_parentheses() {
+        match unwrap_component(first).component {
             Expression::Identifier(component) => {
                 self.mark_named_component_unharvestable(component.name.as_str());
             }
@@ -871,8 +871,38 @@ fn classify_component_init(
     }
 }
 
+/// What the `memo` and `forwardRef` calls of an expression wrap.
+pub(super) struct UnwrappedComponent<'b, 'a> {
+    /// The innermost argument: a component name, a function, or another
+    /// expression.
+    pub(super) component: &'b Expression<'a>,
+    /// A `memo` call in the chain has a comparator, which can read any prop.
+    pub(super) has_comparator: bool,
+}
+
+/// Follow `memo(forwardRef(C))` to `C`. Parentheses and type casts are skipped.
+pub(super) fn unwrap_component<'b, 'a>(
+    expression: &'b Expression<'a>,
+) -> UnwrappedComponent<'b, 'a> {
+    let mut unwrapped = UnwrappedComponent {
+        component: expression.get_inner_expression(),
+        has_comparator: false,
+    };
+    while let Expression::CallExpression(call) = unwrapped.component
+        && matches!(
+            wrapper_callee_name(&call.callee),
+            Some(MEMO_WRAPPER | "forwardRef")
+        )
+        && let Some(argument) = call.arguments.first().and_then(Argument::as_expression)
+    {
+        unwrapped.has_comparator |= is_memo_call_with_comparator(call);
+        unwrapped.component = argument.get_inner_expression();
+    }
+    unwrapped
+}
+
 /// Whether `call` is `memo(...)` or `React.memo(...)` with a comparator.
-pub(super) fn is_memo_call_with_comparator(call: &CallExpression<'_>) -> bool {
+fn is_memo_call_with_comparator(call: &CallExpression<'_>) -> bool {
     wrapper_callee_name(&call.callee) == Some(MEMO_WRAPPER) && call.arguments.len() > 1
 }
 
@@ -924,7 +954,7 @@ fn forward_ref_second_type_arg(
 
 /// Extract the trailing identifier of a wrapper callee: `forwardRef` from a bare
 /// call, or `forwardRef` / `memo` from `React.forwardRef` / `React.memo`.
-pub(super) fn wrapper_callee_name<'a>(callee: &'a Expression<'_>) -> Option<&'a str> {
+fn wrapper_callee_name<'a>(callee: &'a Expression<'_>) -> Option<&'a str> {
     match callee {
         Expression::Identifier(ident) => Some(ident.name.as_str()),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),

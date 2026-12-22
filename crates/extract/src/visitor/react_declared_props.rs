@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_types::extract::ReactDeclaredProp;
 
 use super::ModuleInfoExtractor;
-use super::react::{MEMO_WRAPPER, is_memo_call_with_comparator, wrapper_callee_name};
+use super::react::unwrap_component;
 use crate::js_text::JsText;
 
 /// A component with a typed props parameter, captured when the walk enters it.
@@ -122,9 +122,9 @@ pub(super) struct ReactTypeMember {
     pub(super) span_start: u32,
     /// `onSelect(): void` and not `onSelect: () => void`.
     pub(super) is_method: bool,
-    /// The type accepts no value, or the member only names an arm of a union:
-    /// `onExport?: never`, `paged?: false`. It guides the caller and needs no
-    /// reader.
+    /// The member only guides the caller to an arm of a union, and it needs no
+    /// reader. `onExport?: never` forbids the prop. `paged?: false` accepts
+    /// `false` or `undefined`.
     pub(super) is_marker: bool,
 }
 
@@ -192,7 +192,7 @@ impl ModuleInfoExtractor {
             return;
         }
         let pending = &self.pending_typed_react_props;
-        let mut references = ReferenceScan::new(pending, &groups);
+        let mut references = ReferenceScan::new(pending, &groups, program);
         references.visit_program(program);
         references.arguments_uses.sort_unstable();
 
@@ -202,6 +202,11 @@ impl ModuleInfoExtractor {
                 continue;
             }
             let anchor = &pending[group.anchor];
+            let components: Vec<String> = group
+                .components
+                .iter()
+                .map(|&index| pending[index].component.clone())
+                .collect();
             for (name, span_start) in &group.unread {
                 unread.push(ReactDeclaredProp {
                     component: anchor.component.clone(),
@@ -212,6 +217,7 @@ impl ModuleInfoExtractor {
                     name: name.clone(),
                     span_start: *span_start,
                     props_type: group.type_name.clone(),
+                    type_components: components.clone(),
                 });
             }
         }
@@ -288,31 +294,50 @@ struct NameUses {
     has_unknown_use: bool,
 }
 
+impl NameUses {
+    fn is_known(&self) -> bool {
+        self.bindings == 1 && !self.has_unknown_use
+    }
+}
+
 /// Classifies each use of the captured components and of their props types.
 struct ReferenceScan<'p> {
+    /// The captured components and the bindings of `memo_bindings`.
     components: FxHashMap<&'p str, NameUses>,
     types: FxHashMap<&'p str, NameUses>,
+    /// `const M = memo(C)` gives `("M", "C")`: a use of `M` is a use of `C`.
+    memo_bindings: Vec<(&'p str, &'p str)>,
     /// Component functions by start offset.
     component_names: FxHashMap<u32, &'p str>,
     /// Offsets of the own names of component function expressions.
     inner_names: FxHashSet<u32>,
+    /// The references to a component in `const M = memo(C)` and
+    /// `export default memo(C)`.
+    wrapped_names: FxHashSet<u32>,
+    /// Component functions that only `memo` without a comparator and
+    /// `forwardRef` wrap. Another wrapper can read any prop.
+    bound_functions: FxHashSet<u32>,
     /// The references that give a captured component its props type.
     props_positions: FxHashSet<u32>,
-    /// Inline components that `memo` compares with a function of the author.
-    compared_components: FxHashSet<u32>,
     /// Offsets of `arguments`, which can read any prop.
     arguments_uses: Vec<u32>,
 }
 
 impl<'p> ReferenceScan<'p> {
-    fn new(pending: &'p [PendingTypedReactProps], groups: &'p [DeclaredPropGroup]) -> Self {
+    fn new(
+        pending: &'p [PendingTypedReactProps],
+        groups: &'p [DeclaredPropGroup],
+        program: &'p Program<'_>,
+    ) -> Self {
         let mut scan = Self {
             components: FxHashMap::default(),
             types: FxHashMap::default(),
+            memo_bindings: Vec::new(),
             component_names: FxHashMap::default(),
             inner_names: FxHashSet::default(),
+            wrapped_names: FxHashSet::default(),
+            bound_functions: FxHashSet::default(),
             props_positions: FxHashSet::default(),
-            compared_components: FxHashSet::default(),
             arguments_uses: Vec::new(),
         };
         for group in groups {
@@ -327,25 +352,84 @@ impl<'p> ReferenceScan<'p> {
                 scan.props_positions.extend(&entry.type_references);
             }
         }
+        scan.collect_memo_bindings(program);
         scan
     }
 
+    /// Follow each module-scope `const M = memo(C)`. The walk needs these names
+    /// first, because a function can use `M` above its declaration. In another
+    /// scope, `memo(C)` stays an unknown use of `C`.
+    fn collect_memo_bindings(&mut self, program: &'p Program<'_>) {
+        for statement in &program.body {
+            let declaration = match statement {
+                Statement::VariableDeclaration(declaration) => declaration,
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => declaration,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(binding) = &declarator.id
+                    && !self.is_component(&binding.name)
+                    && let Some(init) = &declarator.init
+                    && let Some(wrapped) = self.memo_of_component(init)
+                {
+                    self.wrapped_names.insert(wrapped.span.start);
+                    self.memo_bindings
+                        .push((binding.name.as_str(), wrapped.name.as_str()));
+                    self.components.entry(binding.name.as_str()).or_default();
+                }
+            }
+        }
+    }
+
+    /// The component name in `memo(C)` or `memo(memo(C))` without a comparator.
+    fn memo_of_component<'b, 'a>(
+        &self,
+        expression: &'b Expression<'a>,
+    ) -> Option<&'b IdentifierReference<'a>> {
+        if !matches!(
+            expression.get_inner_expression(),
+            Expression::CallExpression(_)
+        ) {
+            return None;
+        }
+        let unwrapped = unwrap_component(expression);
+        match unwrapped.component {
+            Expression::Identifier(id)
+                if !unwrapped.has_comparator && self.is_component(&id.name) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
     fn allows(&self, group: &DeclaredPropGroup, pending: &[PendingTypedReactProps]) -> bool {
-        let is_known = |uses: Option<&NameUses>| {
-            uses.is_some_and(|uses| uses.bindings == 1 && !uses.has_unknown_use)
-        };
         group
             .type_name
             .as_deref()
-            .is_none_or(|name| is_known(self.types.get(name)))
+            .is_none_or(|name| self.types.get(name).is_some_and(NameUses::is_known))
             && group.components.iter().all(|&index| {
                 let entry = &pending[index];
-                is_known(self.components.get(entry.component.as_str()))
-                    && !self
-                        .compared_components
-                        .contains(&entry.component_span.start)
+                self.has_known_uses(&entry.component)
+                    && self.bound_functions.contains(&entry.component_span.start)
                     && !self.uses_arguments(entry.component_span)
             })
+    }
+
+    /// Whether each use of the component, and of each binding that holds a
+    /// `memo` of it, is known.
+    fn has_known_uses(&self, component: &str) -> bool {
+        self.components
+            .get(component)
+            .is_some_and(NameUses::is_known)
+            && self
+                .memo_bindings
+                .iter()
+                .filter(|(_, wrapped)| *wrapped == component)
+                .all(|(binding, _)| self.has_known_uses(binding))
     }
 
     fn uses_arguments(&self, component: Span) -> bool {
@@ -390,7 +474,9 @@ impl<'a> Visit<'a> for ReferenceScan<'_> {
         if name == "arguments" {
             self.arguments_uses.push(id.span.start);
         }
-        if let Some(uses) = self.components.get_mut(name) {
+        if !self.wrapped_names.contains(&id.span.start)
+            && let Some(uses) = self.components.get_mut(name)
+        {
             uses.has_unknown_use = true;
         }
         if !self.props_positions.contains(&id.span.start)
@@ -401,6 +487,9 @@ impl<'a> Visit<'a> for ReferenceScan<'_> {
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        if !function.is_expression() {
+            self.bound_functions.insert(function.span.start);
+        }
         // `const Card = forwardRef(function Card() {})` binds the name again,
         // but only inside the function, and to the same component.
         if function.is_expression()
@@ -445,36 +534,35 @@ impl<'a> Visit<'a> for ReferenceScan<'_> {
             ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) => {
                 self.mark_exported_type(&iface.id.name);
             }
-            _ => {}
+            kind => {
+                if let Some(wrapped) = kind
+                    .as_expression()
+                    .and_then(|expression| self.memo_of_component(expression))
+                {
+                    self.wrapped_names.insert(wrapped.span.start);
+                }
+            }
         }
         walk::walk_export_default_declaration(self, export);
     }
 
-    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if is_memo_call_with_comparator(call) {
-            let first = call.arguments.first().and_then(Argument::as_expression);
-            match first.map(Expression::without_parentheses) {
-                Some(Expression::ArrowFunctionExpression(arrow)) => {
-                    self.compared_components.insert(arrow.span.start);
-                }
-                Some(Expression::FunctionExpression(function)) => {
-                    self.compared_components.insert(function.span.start);
-                }
-                _ => {}
-            }
-        } else if wrapper_callee_name(&call.callee) == Some(MEMO_WRAPPER)
-            && let [argument] = call.arguments.as_slice()
-            && argument
-                .as_expression()
-                .is_some_and(|component| self.names_component(component))
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if declarator.id.is_binding_identifier()
+            && let Some(init) = &declarator.init
         {
-            self.visit_expression(&call.callee);
-            if let Some(type_arguments) = &call.type_arguments {
-                self.visit_ts_type_parameter_instantiation(type_arguments);
+            let unwrapped = unwrap_component(init);
+            let function = match unwrapped.component {
+                Expression::ArrowFunctionExpression(arrow) => Some(arrow.span),
+                Expression::FunctionExpression(function) => Some(function.span),
+                _ => None,
+            };
+            if let Some(span) = function
+                && !unwrapped.has_comparator
+            {
+                self.bound_functions.insert(span.start);
             }
-            return;
         }
-        walk::walk_call_expression(self, call);
+        walk::walk_variable_declarator(self, declarator);
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {

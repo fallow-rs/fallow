@@ -251,7 +251,8 @@ error by suppressing a downstream detector.
   ([extraction internals](extract-internals.md#unread-members-of-a-react-props-type)).
   The analyzer skips `react_props` rows with the source `TypeMember`, so each
   prop has one finding. It also skips a component that is exported where it is
-  declared. `unusedComponentProps.ignorePattern` matches the local name: the
+  declared. For the second fact, one such component in `type_components` is
+  sufficient, in each source order. `unusedComponentProps.ignorePattern` matches the local name: the
   destructure alias, the prop name, or the props parameter. Prop drilling,
   duplicate prop shapes and the component context read `react_props` only.
 - Duplication: `crates/engine/src/duplication.rs` and

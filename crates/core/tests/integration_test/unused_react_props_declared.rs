@@ -22,7 +22,9 @@ fn findings(config: &fallow_config::ResolvedConfig) -> Vec<(String, u32, String,
 }
 
 /// `Quiet.tsx` holds the shapes that must stay quiet. The exported component
-/// in `Exported.tsx` keeps its public contract.
+/// in `Exported.tsx` keeps its public contract. So does the exported component
+/// that shares its props type with a local component, in both source orders
+/// (`LocalFirst.tsx` and `ExportedFirst.tsx`).
 #[test]
 fn reports_each_declared_prop_without_a_read() {
     let config = create_config(fixture_path("unused-react-prop-declared"));
