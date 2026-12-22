@@ -3660,6 +3660,10 @@ export type FocusLabel = ("review-here" | "not-prioritized" | "skip")
  */
 export type ConfidenceFlag = ("dynamic-dispatch" | "re-export-indirection")
 /**
+ * Why an export's shape could not be decided syntactically.
+ */
+export type ContractIncompleteReason = ("inferred_return_type" | "inferred_type" | "referenced_type_changed" | "unsupported_syntax" | "parse_error")
+/**
  * The kind of guardrail that a change weakened.
  */
 export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed")
@@ -24419,6 +24423,14 @@ workspace_dependency_added?: string[]
  * base, as `<manifest>::<name>` keys. Omitted when empty.
  */
 workspace_package_added?: string[]
+/**
+ * Syntactic export contract changes for changed files against the base
+ * ref. Present on the review brief whenever the run compared changed
+ * files against a base ref. Empty lists with no `incomplete` entries mean
+ * every compared export kept its syntactic shape. Omitted off the brief
+ * path or when no base comparison ran.
+ */
+contract_deltas?: (ContractDeltas | null)
 }
 /**
  * One public export that a change removed from a published package.
@@ -24488,6 +24500,176 @@ head?: (string | null)
  * before base. Omitted when no such project exists.
  */
 project?: (string | null)
+}
+/**
+ * Syntactic export contract changes for changed files against the base ref.
+ */
+export interface ContractDeltas {
+/**
+ * Exports present on both base and head whose syntactic shape changed,
+ * sorted by file, line, and export name.
+ */
+changed: ChangedContract[]
+/**
+ * Exports present on head and absent on base, sorted by file, line, and
+ * export name.
+ */
+added: AddedContract[]
+/**
+ * Exports present on base and absent on head, sorted by file, line, and
+ * export name.
+ */
+removed: RemovedContract[]
+/**
+ * Exports whose shape could not be decided syntactically, sorted by file,
+ * line, and export name. Never silently reported as unchanged.
+ */
+incomplete: IncompleteContract[]
+}
+/**
+ * One exported symbol whose syntactic shape changed between base and head.
+ */
+export interface ChangedContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at the base ref.
+ */
+old_signature: string
+/**
+ * Normalized signature text at head.
+ */
+new_signature: string
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol added at head.
+ */
+export interface AddedContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at head.
+ */
+signature: string
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol present at base and removed at head.
+ */
+export interface RemovedContract {
+/**
+ * Root-relative path of the file at head, or base path if deleted.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration at base.
+ */
+line: number
+/**
+ * Normalized signature text at base.
+ */
+old_signature: string
+/**
+ * Total number of non-diff consumer files still importing this export.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol whose contract status could not be decided syntactically.
+ */
+export interface IncompleteContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at head, when available.
+ */
+signature?: (string | null)
+reason: ContractIncompleteReason
+/**
+ * Optional detail naming the referenced type or syntax construct.
+ */
+detail?: (string | null)
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short
