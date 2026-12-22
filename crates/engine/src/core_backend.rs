@@ -235,20 +235,22 @@ impl DeadCodeBackendPrelude<'_> {
         provenance
     }
 
-    /// Record automatic JSX runtime credits using the same production
-    /// exclusion set as the unused-dependency report (issue #5738).
-    pub fn push_jsx_runtime_trace_credits(
+    /// Record the component and automatic JSX runtime credits using the same
+    /// production exclusion set as the unused-dependency report (issue #5738).
+    pub fn push_runtime_trace_credits(
         &self,
         provenance: &mut fallow_types::trace::TraceProvenance,
         modules: &[fallow_types::extract::ModuleInfo],
         entry_points: &DeadCodeEntryPoints,
         resolved: &[fallow_graph::resolve::ResolvedModule],
+        graph: &DeadCodeGraphRun,
     ) {
-        self.inner.push_jsx_runtime_trace_credits(
+        self.inner.push_runtime_trace_credits(
             provenance,
             modules,
             &entry_points.inner,
             resolved,
+            graph.graph.as_graph(),
         );
     }
 

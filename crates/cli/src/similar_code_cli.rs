@@ -335,15 +335,7 @@ fn options(input: &SimilarCodeCliInput<'_>) -> SimilarCodeOptions {
 /// The scope target relative to the project root. A scope that was given
 /// through another spelling of the root starts with the canonical root.
 fn scope_relative_to_root(scope: &crate::scope_path::ScopePath, root: &Path) -> PathBuf {
-    // A `..` part stays in the scope, but no source path has one.
-    let has_parent_part = scope
-        .absolute
-        .components()
-        .any(|part| part == std::path::Component::ParentDir);
-    let absolute = has_parent_part
-        .then(|| dunce::canonicalize(&scope.absolute).ok())
-        .flatten()
-        .unwrap_or_else(|| scope.absolute.clone());
+    let absolute = &scope.absolute;
     absolute
         .strip_prefix(dunce::simplified(root))
         .map(Path::to_path_buf)
@@ -1341,8 +1333,11 @@ mod tests {
         std::fs::create_dir_all(canonical.join("src/api")).expect("api folder");
         std::fs::create_dir_all(canonical.join("src/lib")).expect("lib folder");
         for (path, expected) in [("src/api/../lib", "src/lib"), ("src/..", "")] {
+            let resolved =
+                crate::scope_path::resolve_scope_path(dir.path(), std::path::Path::new(path))
+                    .expect("scope resolves");
             assert_eq!(
-                scope_relative_to_root(&scope(dir.path().join(path)), dir.path()),
+                scope_relative_to_root(&resolved, dir.path()),
                 std::path::Path::new(expected)
             );
         }

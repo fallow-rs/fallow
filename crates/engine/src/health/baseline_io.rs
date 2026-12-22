@@ -102,18 +102,25 @@ pub(super) fn load_health_baseline(
     let quiet = flags.contains(super::HealthExecutionFlags::QUIET);
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
+    let shown = display_path(baseline_path);
+    let not_applied = |error: String| {
+        HealthError::message(
+            format!("failed to apply health baseline {shown}: {error}"),
+            2,
+        )
+    };
     let baseline = BaselineFile::parse(&json)
         .map_err(|error| {
-            let detail = unupgradable_legacy_health_error(&json, baseline_path, root)
-                .unwrap_or_else(|| format!("failed to parse health baseline: {error}"));
-            HealthError::message(detail, 2)
+            let detail =
+                unupgradable_legacy_health_error(&json, baseline_path, root).unwrap_or(error);
+            HealthError::message(
+                format!("failed to parse health baseline {shown}: {detail}"),
+                2,
+            )
         })?
         .health
-        .ok_or_else(|| HealthError::message(BaselineFile::missing(BaselineKind::Health), 2))?;
-    baseline
-        .settings
-        .check(settings)
-        .map_err(|error| HealthError::message(error, 2))?;
+        .ok_or_else(|| not_applied(BaselineFile::missing(BaselineKind::Health)))?;
+    baseline.settings.check(settings).map_err(not_applied)?;
     let scope_reasons = scope_reasons.without(fallow_output::ScopeReason::Production);
     let baseline_entries = baseline.finding_entry_count();
     let before = findings.len();
@@ -126,10 +133,7 @@ pub(super) fn load_health_baseline(
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
-        eprintln!(
-            "Comparing against health baseline: {}",
-            display_path(baseline_path)
-        );
+        eprintln!("Comparing against health baseline: {shown}");
     }
     let counts = StalenessCounts {
         baseline_entries,
@@ -230,10 +234,10 @@ fn unupgradable_legacy_health_error(
     };
     match fallow_types::display_text::shell_word(&guarded) {
         Some(arg) => Some(format!(
-            "failed to parse health baseline: {reason}. {prefix} a v4 identity baseline with `fallow health --save-baseline {arg}`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+            "{reason}. {prefix} a v4 identity baseline with `fallow health --save-baseline {arg}`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
         )),
         None => Some(format!(
-            "failed to parse health baseline: {reason}. {prefix} a new v4 identity baseline with `fallow health --save-baseline <path>`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+            "{reason}. {prefix} a new v4 identity baseline with `fallow health --save-baseline <path>`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
         )),
     }
 }

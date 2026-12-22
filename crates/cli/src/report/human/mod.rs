@@ -80,12 +80,11 @@ fn print_explain_tip_if_tty(has_findings: bool, quiet: bool) {
         && std::io::stdout().is_terminal()
         && !crate::report::sink::is_redirected()
     {
-        println!(
-            "{}",
+        crate::report::sink::stdoutln!(
+            "{}\n",
             "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
-        println!();
     }
 }
 

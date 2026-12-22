@@ -10,7 +10,6 @@ use fallow_config::PackageJson;
 use super::config_parser::ParsedConfigAst;
 use super::module_request::{is_local_module_specifier, push_local_module};
 use super::{Plugin, PluginResult};
-use crate::discover::project_read::read_project_file;
 
 const ENABLERS: &[&str] = &["nyc"];
 
@@ -49,11 +48,9 @@ impl Plugin for NycPlugin {
     }
 
     /// Read the `nyc` key of the manifest. nyc merges it with a config file.
-    fn resolve_package_json(&self, _pkg: &PackageJson, root: &Path) -> PluginResult {
+    fn resolve_package_json(&self, pkg: &PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        let manifest = read_project_file(root, &root.join("package.json"))
-            .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok());
-        if let Some(config) = manifest.as_ref().and_then(|manifest| manifest.get("nyc")) {
+        if let Some(config) = pkg.inline_tool_config("nyc") {
             for value in MODULE_KEYS.iter().filter_map(|key| config.get(key)) {
                 let items = value
                     .as_array()
@@ -135,18 +132,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_extends_is_credited() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"nyc":{"extends":"@istanbuljs/nyc-config-typescript"}}"#,
+    fn the_modules_of_the_parsed_manifest_are_credited() {
+        let root = std::env::temp_dir().join("fallow-nyc-manifest");
+        let manifest: PackageJson = serde_json::from_str(
+            r#"{"nyc":{"extends":"@istanbuljs/nyc-config-typescript","require":["./hooks.js"]}}"#,
         )
-        .expect("write manifest");
-        let result = NycPlugin.resolve_package_json(&PackageJson::default(), dir.path());
+        .expect("parse manifest");
+        let result = NycPlugin.resolve_package_json(&manifest, &root);
         assert_eq!(
             result.referenced_dependencies,
             ["@istanbuljs/nyc-config-typescript"]
         );
+        assert_eq!(result.setup_files, [root.join("hooks.js")]);
     }
 
     #[test]

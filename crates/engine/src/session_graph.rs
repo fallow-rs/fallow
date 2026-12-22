@@ -334,11 +334,12 @@ fn discover_entry_points_and_graph_inner(
     };
     // Only a dependency trace reads these credits.
     if retain_traces {
-        prelude.push_jsx_runtime_trace_credits(
+        prelude.push_runtime_trace_credits(
             &mut out.trace_provenance,
             modules,
             &out.entry_points,
             &out.resolved.project.modules,
+            &out.graph,
         );
     }
     Ok((out, delta_resolve))

@@ -73,6 +73,7 @@ mod base_root_link_tests;
 mod baseline_cache_dir_tests;
 mod baseline_growth_tests;
 mod baseline_install_state_tests;
+mod baseline_load_error_tests;
 mod baseline_prune_advice_tests;
 mod baseline_scope_comparison_tests;
 mod baselines_prune_tests;

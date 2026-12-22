@@ -31,9 +31,13 @@ pub(super) fn load_and_compare_baseline(
         !comparison.reasons.is_empty(),
     )
     .map_err(|err| match err {
-        DeadCodeBaselineError::Parse(message) => {
-            emit_input_error(&format!("failed to parse baseline: {message}"), io.output)
-        }
+        DeadCodeBaselineError::Parse(message) => emit_input_error(
+            &format!(
+                "failed to parse baseline {}: {message}",
+                fallow_output::display_path(baseline_path)
+            ),
+            io.output,
+        ),
         DeadCodeBaselineError::IncompatibleIdentity(fields) => emit_input_error(
             &format!(
                 "baseline analysis identity is incompatible in: {}.{} Regenerate it with: {}",
