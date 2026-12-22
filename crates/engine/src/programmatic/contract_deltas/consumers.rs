@@ -107,6 +107,21 @@ fn walk_named_reexport_consumers(
     split
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum StarScope {
+    Any,
+    Named(String),
+}
+
+impl StarScope {
+    fn as_name(&self) -> Option<&str> {
+        match self {
+            Self::Any => None,
+            Self::Named(name) => Some(name.as_str()),
+        }
+    }
+}
+
 fn star_reexport_consumers(
     graph: &ModuleGraph,
     root: &Path,
@@ -115,11 +130,11 @@ fn star_reexport_consumers(
 ) -> ConsumerSplit {
     let mut split = ConsumerSplit::default();
     let mut seen_consumers: FxHashSet<FileId> = FxHashSet::default();
-    let mut visited: FxHashSet<(FileId, Option<String>)> = FxHashSet::default();
-    let mut stack: Vec<(FileId, Option<String>)> = vec![(file_id, None)];
+    let mut visited: FxHashSet<(FileId, StarScope)> = FxHashSet::default();
+    let mut stack: Vec<(FileId, StarScope)> = vec![(file_id, StarScope::Any)];
 
-    while let Some((exposer_id, exposed_name)) = stack.pop() {
-        if !visited.insert((exposer_id, exposed_name.clone())) {
+    while let Some((exposer_id, scope)) = stack.pop() {
+        if !visited.insert((exposer_id, scope.clone())) {
             continue;
         }
         for &importer_id in graph.reverse_deps(exposer_id) {
@@ -127,14 +142,14 @@ fn star_reexport_consumers(
                 graph,
                 importer_id,
                 exposer_id,
-                exposed_name.as_deref(),
+                scope.as_name(),
                 &mut stack,
             );
             let imports = importer_uses_star_export(
                 graph,
                 importer_id,
                 exposer_id,
-                exposed_name.as_deref(),
+                scope.as_name(),
                 forwards,
             );
             if imports && seen_consumers.insert(importer_id) {
@@ -152,7 +167,7 @@ fn push_star_forwarded_reexports(
     importer_id: FileId,
     exposer_id: FileId,
     exposed_name: Option<&str>,
-    stack: &mut Vec<(FileId, Option<String>)>,
+    stack: &mut Vec<(FileId, StarScope)>,
 ) -> bool {
     let Some(importer) = graph.module(importer_id) else {
         return false;
@@ -164,20 +179,21 @@ fn push_star_forwarded_reexports(
         }
         let imp = re.imported_name(graph);
         let exp = re.exported_name(graph);
-        if let Some(target_name) = forward_star_target(exposed_name, imp, exp) {
+        if let Some(target_scope) = forward_star_target(exposed_name, imp, exp) {
             forwards = true;
-            stack.push((importer_id, target_name));
+            stack.push((importer_id, target_scope));
         }
     }
     forwards
 }
 
-fn forward_star_target(exposed_name: Option<&str>, imp: &str, exp: &str) -> Option<Option<String>> {
+fn forward_star_target(exposed_name: Option<&str>, imp: &str, exp: &str) -> Option<StarScope> {
     match exposed_name {
-        None => Some((!(imp == "*" && exp == "*")).then(|| exp.to_string())),
-        Some(name) if imp == name => Some(Some(exp.to_string())),
-        Some(name) if imp == "*" && exp == "*" => Some(Some(name.to_string())),
-        Some(_) if imp == "*" => Some(Some(exp.to_string())),
+        None if imp == "*" && exp == "*" => Some(StarScope::Any),
+        None => Some(StarScope::Named(exp.to_string())),
+        Some(name) if imp == name => Some(StarScope::Named(exp.to_string())),
+        Some(name) if imp == "*" && exp == "*" => Some(StarScope::Named(name.to_string())),
+        Some(_) if imp == "*" => Some(StarScope::Named(exp.to_string())),
         Some(_) => None,
     }
 }

@@ -440,84 +440,127 @@ fn is_all_empty(cd: &serde_json::Value) -> bool {
         && cd["incomplete"].as_array().is_some_and(Vec::is_empty)
 }
 
+struct ExportFormCase {
+    label: &'static str,
+    initial_files: &'static [(&'static str, &'static str)],
+    edit_path: &'static str,
+    edit_content: &'static str,
+}
+
+fn assert_export_form_cases(cases: &[ExportFormCase]) {
+    use std::fmt::Write as _;
+
+    for case in cases {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "case-app", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        let mut index_imports = String::new();
+        for (rel, content) in case.initial_files {
+            fs::write(root.join(rel), content).unwrap();
+            let spec = rel
+                .trim_start_matches("src/")
+                .trim_end_matches(".ts")
+                .trim_end_matches(".js");
+            let _ = writeln!(index_imports, "import \"./{spec}\";");
+        }
+        fs::write(root.join("src/index.ts"), &index_imports).unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(root.join(case.edit_path), case.edit_content).unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        assert!(
+            !is_all_empty(cd),
+            "case `{}` must not return four empty arrays: {cd}",
+            case.label
+        );
+    }
+}
+
 #[test]
-fn all_export_forms_with_edits_never_give_four_empty_arrays() {
-    let cases: &[(&str, &[(&str, &str)], &str, &str)] = &[
-        (
-            "export-star-target",
-            &[
+fn reexport_and_namespace_forms_never_give_four_empty_arrays() {
+    assert_export_form_cases(&[
+        ExportFormCase {
+            label: "export-star-target",
+            initial_files: &[
                 ("src/a.ts", "export const x: number = 1;\n"),
                 ("src/b.ts", "export const x: string = \"b\";\n"),
                 ("src/barrel.ts", "export * from \"./a\";\n"),
             ],
-            "src/barrel.ts",
-            "export * from \"./b\";\n",
-        ),
-        (
-            "export-star-as-ns",
-            &[
+            edit_path: "src/barrel.ts",
+            edit_content: "export * from \"./b\";\n",
+        },
+        ExportFormCase {
+            label: "export-star-as-ns",
+            initial_files: &[
                 ("src/a.ts", "export const x: number = 1;\n"),
                 ("src/b.ts", "export const x: string = \"b\";\n"),
                 ("src/barrel.ts", "export * as ns from \"./a\";\n"),
             ],
-            "src/barrel.ts",
-            "export * as ns from \"./b\";\n",
-        ),
-        (
-            "export-type-star",
-            &[
+            edit_path: "src/barrel.ts",
+            edit_content: "export * as ns from \"./b\";\n",
+        },
+        ExportFormCase {
+            label: "export-type-star",
+            initial_files: &[
                 ("src/a.ts", "export type T = number;\n"),
                 ("src/b.ts", "export type T = string;\n"),
                 ("src/barrel.ts", "export type * from \"./a\";\n"),
             ],
-            "src/barrel.ts",
-            "export type * from \"./b\";\n",
-        ),
-        (
-            "export-namespace-member",
-            &[(
+            edit_path: "src/barrel.ts",
+            edit_content: "export type * from \"./b\";\n",
+        },
+        ExportFormCase {
+            label: "export-namespace-member",
+            initial_files: &[(
                 "src/ns.ts",
                 "export namespace NS { export function f(a: number): void {} }\n",
             )],
-            "src/ns.ts",
-            "export namespace NS { export function f(a: string): void {} }\n",
-        ),
-        (
-            "fn-namespace-merge",
-            &[(
+            edit_path: "src/ns.ts",
+            edit_content: "export namespace NS { export function f(a: string): void {} }\n",
+        },
+        ExportFormCase {
+            label: "fn-namespace-merge",
+            initial_files: &[(
                 "src/ns.ts",
                 "export function f(a: number): void {}\nexport namespace f { export const tag: string = \"v1\"; }\n",
             )],
-            "src/ns.ts",
-            "export function f(a: number): void {}\nexport namespace f { export const tag: number = 2; }\n",
-        ),
-        (
-            "export-equals",
-            &[("src/eq.ts", "const api = { a: 1 };\nexport = api;\n")],
-            "src/eq.ts",
-            "const api = { a: \"str\" };\nexport = api;\n",
-        ),
-        (
-            "export-import-equals",
-            &[(
+            edit_path: "src/ns.ts",
+            edit_content: "export function f(a: number): void {}\nexport namespace f { export const tag: number = 2; }\n",
+        },
+        ExportFormCase {
+            label: "export-equals",
+            initial_files: &[("src/eq.ts", "const api = { a: 1 };\nexport = api;\n")],
+            edit_path: "src/eq.ts",
+            edit_content: "const api = { a: \"str\" };\nexport = api;\n",
+        },
+        ExportFormCase {
+            label: "export-import-equals",
+            initial_files: &[(
                 "src/ns.ts",
                 "namespace Inner { export type X = number; export type Y = string; }\nexport import T = Inner.X;\n",
             )],
-            "src/ns.ts",
-            "namespace Inner { export type X = number; export type Y = string; }\nexport import T = Inner.Y;\n",
-        ),
-        (
-            "reexport-value-to-type",
-            &[
+            edit_path: "src/ns.ts",
+            edit_content: "namespace Inner { export type X = number; export type Y = string; }\nexport import T = Inner.Y;\n",
+        },
+        ExportFormCase {
+            label: "reexport-value-to-type",
+            initial_files: &[
                 ("src/a.ts", "export function f(): void {}\n"),
                 ("src/barrel.ts", "export { f } from \"./a\";\n"),
             ],
-            "src/barrel.ts",
-            "export type { f } from \"./a\";\n",
-        ),
-        (
-            "import-then-reexport-source-switch",
-            &[
+            edit_path: "src/barrel.ts",
+            edit_content: "export type { f } from \"./a\";\n",
+        },
+        ExportFormCase {
+            label: "import-then-reexport-source-switch",
+            initial_files: &[
                 ("src/a.ts", "export function f(): number { return 1; }\n"),
                 (
                     "src/c.ts",
@@ -528,182 +571,163 @@ fn all_export_forms_with_edits_never_give_four_empty_arrays() {
                     "import { f } from \"./a\";\nexport { f };\n",
                 ),
             ],
-            "src/barrel.ts",
-            "import { f } from \"./c\";\nexport { f };\n",
-        ),
-        (
-            "helper-inference-local",
-            &[(
+            edit_path: "src/barrel.ts",
+            edit_content: "import { f } from \"./c\";\nexport { f };\n",
+        },
+    ]);
+}
+
+#[test]
+fn inference_and_class_export_forms_never_give_four_empty_arrays() {
+    assert_export_form_cases(&[
+        ExportFormCase {
+            label: "helper-inference-local",
+            initial_files: &[(
                 "src/h.ts",
                 "function build() { return { a: 1 }; }\nexport const thing = build();\n",
             )],
-            "src/h.ts",
-            "function build() { return { a: \"str\" }; }\nexport const thing = build();\n",
-        ),
-        (
-            "typeof-local-const",
-            &[(
+            edit_path: "src/h.ts",
+            edit_content: "function build() { return { a: \"str\" }; }\nexport const thing = build();\n",
+        },
+        ExportFormCase {
+            label: "typeof-local-const",
+            initial_files: &[(
                 "src/h.ts",
                 "const cfg = { port: 80 };\nexport function useCfg(c: typeof cfg): void {}\n",
             )],
-            "src/h.ts",
-            "const cfg = { port: \"80\" };\nexport function useCfg(c: typeof cfg): void {}\n",
-        ),
-        (
-            "return-type-typeof-fn",
-            &[(
+            edit_path: "src/h.ts",
+            edit_content: "const cfg = { port: \"80\" };\nexport function useCfg(c: typeof cfg): void {}\n",
+        },
+        ExportFormCase {
+            label: "return-type-typeof-fn",
+            initial_files: &[(
                 "src/h.ts",
                 "function make() { return 1; }\nexport type Made = ReturnType<typeof make>;\n",
             )],
-            "src/h.ts",
-            "function make() { return \"x\"; }\nexport type Made = ReturnType<typeof make>;\n",
-        ),
-        (
-            "import-type-inline",
-            &[
+            edit_path: "src/h.ts",
+            edit_content: "function make() { return \"x\"; }\nexport type Made = ReturnType<typeof make>;\n",
+        },
+        ExportFormCase {
+            label: "import-type-inline",
+            initial_files: &[
                 ("src/t.ts", "export interface T { a: number; }\n"),
                 (
                     "src/h.ts",
                     "export function f(x: import(\"./t\").T): void {}\n",
                 ),
             ],
-            "src/t.ts",
-            "export interface T { a: string; }\n",
-        ),
-        (
-            "enum-from-const",
-            &[("src/e.ts", "const BASE = 1;\nexport enum E { A = BASE }\n")],
-            "src/e.ts",
-            "const BASE = 2;\nexport enum E { A = BASE }\n",
-        ),
-        (
-            "class-readonly-ctor-param",
-            &[(
+            edit_path: "src/t.ts",
+            edit_content: "export interface T { a: string; }\n",
+        },
+        ExportFormCase {
+            label: "enum-from-const",
+            initial_files: &[("src/e.ts", "const BASE = 1;\nexport enum E { A = BASE }\n")],
+            edit_path: "src/e.ts",
+            edit_content: "const BASE = 2;\nexport enum E { A = BASE }\n",
+        },
+        ExportFormCase {
+            label: "class-readonly-ctor-param",
+            initial_files: &[(
                 "src/c.ts",
                 "export class C { constructor(readonly x: number) {} }\n",
             )],
-            "src/c.ts",
-            "export class C { constructor(x: number) {} }\n",
-        ),
-        (
-            "class-private-ctor-added",
-            &[("src/c.ts", "export class C { public ok(): void {} }\n")],
-            "src/c.ts",
-            "export class C { private constructor() {} public ok(): void {} }\n",
-        ),
-        (
-            "class-protected-method",
-            &[(
+            edit_path: "src/c.ts",
+            edit_content: "export class C { constructor(x: number) {} }\n",
+        },
+        ExportFormCase {
+            label: "class-private-ctor-added",
+            initial_files: &[("src/c.ts", "export class C { public ok(): void {} }\n")],
+            edit_path: "src/c.ts",
+            edit_content: "export class C { private constructor() {} public ok(): void {} }\n",
+        },
+        ExportFormCase {
+            label: "class-protected-method",
+            initial_files: &[(
                 "src/c.ts",
                 "export class C { protected run(a: number): void {} }\n",
             )],
-            "src/c.ts",
-            "export class C { protected run(a: string): void {} }\n",
-        ),
-        (
-            "js-class-this-field",
-            &[(
+            edit_path: "src/c.ts",
+            edit_content: "export class C { protected run(a: string): void {} }\n",
+        },
+        ExportFormCase {
+            label: "js-class-this-field",
+            initial_files: &[(
                 "src/c.js",
                 "export class C { constructor() { this.x = 1; } }\n",
             )],
-            "src/c.js",
-            "export class C { constructor() { this.x = \"str\"; this.y = 2; } }\n",
-        ),
-        (
-            "overloads-merged-with-interface",
-            &[(
+            edit_path: "src/c.js",
+            edit_content: "export class C { constructor() { this.x = \"str\"; this.y = 2; } }\n",
+        },
+    ]);
+}
+
+#[test]
+fn merge_destructure_cjs_and_regex_forms_never_give_four_empty_arrays() {
+    assert_export_form_cases(&[
+        ExportFormCase {
+            label: "overloads-merged-with-interface",
+            initial_files: &[(
                 "src/o.ts",
                 "export function f(a: string): void;\nexport function f(a: number): void;\nexport function f(a: string | number): void {}\nexport interface f { tag: string; }\n",
             )],
-            "src/o.ts",
-            "export function f(a: string): void;\nexport function f(a: number): void;\nexport function f(a: string | number): void {}\nexport interface f { tag: number; }\n",
-        ),
-        (
-            "two-merged-local-interfaces",
-            &[(
+            edit_path: "src/o.ts",
+            edit_content: "export function f(a: string): void;\nexport function f(a: number): void;\nexport function f(a: string | number): void {}\nexport interface f { tag: number; }\n",
+        },
+        ExportFormCase {
+            label: "two-merged-local-interfaces",
+            initial_files: &[(
                 "src/m.ts",
                 "interface A { x: number; }\ninterface A { y: string; }\nexport function f(a: A): void {}\n",
             )],
-            "src/m.ts",
-            "interface A { x: string; }\ninterface A { y: string; }\nexport function f(a: A): void {}\n",
-        ),
-        (
-            "destructured-nested-and-default",
-            &[(
+            edit_path: "src/m.ts",
+            edit_content: "interface A { x: string; }\ninterface A { y: string; }\nexport function f(a: A): void {}\n",
+        },
+        ExportFormCase {
+            label: "destructured-nested-and-default",
+            initial_files: &[(
                 "src/d.ts",
                 "const obj = { a: { f: 1 }, g: 2 };\nexport const { a: { f }, g = 1 } = obj;\n",
             )],
-            "src/d.ts",
-            "const obj = { a: { f: \"x\" }, g: \"y\" };\nexport const { a: { f }, g = \"z\" } = obj;\n",
-        ),
-        (
-            "cjs-computed-and-define-property",
-            &[(
+            edit_path: "src/d.ts",
+            edit_content: "const obj = { a: { f: \"x\" }, g: \"y\" };\nexport const { a: { f }, g = \"z\" } = obj;\n",
+        },
+        ExportFormCase {
+            label: "cjs-computed-and-define-property",
+            initial_files: &[(
                 "src/cjs.js",
                 "exports[\"f\"] = function(a) { return a; };\n",
             )],
-            "src/cjs.js",
-            "exports[\"f\"] = function(a, b) { return a + b; };\n",
-        ),
-        (
-            "cjs-define-property",
-            &[(
+            edit_path: "src/cjs.js",
+            edit_content: "exports[\"f\"] = function(a, b) { return a + b; };\n",
+        },
+        ExportFormCase {
+            label: "cjs-define-property",
+            initial_files: &[(
                 "src/cjs.js",
                 "Object.defineProperty(exports, \"f\", { value: 1 });\n",
             )],
-            "src/cjs.js",
-            "Object.defineProperty(exports, \"f\", { value: \"two\" });\n",
-        ),
-        (
-            "cjs-nested-module-exports",
-            &[(
+            edit_path: "src/cjs.js",
+            edit_content: "Object.defineProperty(exports, \"f\", { value: \"two\" });\n",
+        },
+        ExportFormCase {
+            label: "cjs-nested-module-exports",
+            initial_files: &[(
                 "src/cjs.js",
                 "const f = module.exports = function(a) { return a; };\n",
             )],
-            "src/cjs.js",
-            "const f = module.exports = function(a, b) { return a + b; };\n",
-        ),
-        (
-            "regex-double-slash-in-inferred-body",
-            &[(
+            edit_path: "src/cjs.js",
+            edit_content: "const f = module.exports = function(a, b) { return a + b; };\n",
+        },
+        ExportFormCase {
+            label: "regex-double-slash-in-inferred-body",
+            initial_files: &[(
                 "src/r.ts",
                 "export function strip(s: string) { return s.replace(/^\\/\\//, \"\").length; }\n",
             )],
-            "src/r.ts",
-            "export function strip(s: string) { return s.replace(/^\\/\\//, \"\").split(\"\"); }\n",
-        ),
-    ];
-
-    for (label, initial_files, edit_path, edit_content) in cases {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "case-app", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        let mut index_imports = String::new();
-        for (rel, content) in *initial_files {
-            fs::write(root.join(rel), content).unwrap();
-            let spec = rel
-                .trim_start_matches("src/")
-                .trim_end_matches(".ts")
-                .trim_end_matches(".js");
-            index_imports.push_str(&format!("import \"./{spec}\";\n"));
-        }
-        fs::write(root.join("src/index.ts"), &index_imports).unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
-
-        fs::write(root.join(edit_path), edit_content).unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        assert!(
-            !is_all_empty(cd),
-            "case `{label}` must not return four empty arrays: {cd}"
-        );
-    }
+            edit_path: "src/r.ts",
+            edit_content: "export function strip(s: string) { return s.replace(/^\\/\\//, \"\").split(\"\"); }\n",
+        },
+    ]);
 }
 
 #[test]
@@ -930,216 +954,184 @@ fn consumers_in_diff_are_reported_separately() {
     );
 }
 
+fn run_reexport_case(
+    name: &str,
+    files: &[(&str, &str)],
+    edit_path: &str,
+    edit_content: &str,
+) -> serde_json::Value {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        format!(
+            r#"{{"name": "{name}", "version": "1.0.0", "type": "module", "main": "src/index.ts"}}"#
+        ),
+    )
+    .unwrap();
+    for (rel, content) in files {
+        fs::write(root.join(rel), content).unwrap();
+    }
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    fs::write(root.join(edit_path), edit_content).unwrap();
+    run_brief(root)
+}
+
 #[test]
-fn star_reexport_changes_report_consumers_through_barrels() {
-    // 1. Direct `export * from "./a.ts"` -> `"./b.ts"`
-    {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "star-app", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/a.ts"),
-            "export function f(): number { return 1; }\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/b.ts"),
-            "export function f(): string { return \"x\"; }\n",
-        )
-        .unwrap();
-        fs::write(root.join("src/lib.ts"), "export * from \"./a.ts\";\n").unwrap();
-        fs::write(
-            root.join("src/index.ts"),
-            "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
-        )
-        .unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
+fn star_reexport_switch_reports_consumers() {
+    let json = run_reexport_case(
+        "star-app",
+        &[
+            ("src/a.ts", "export function f(): number { return 1; }\n"),
+            (
+                "src/b.ts",
+                "export function f(): string { return \"x\"; }\n",
+            ),
+            ("src/lib.ts", "export * from \"./a.ts\";\n"),
+            (
+                "src/index.ts",
+                "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
+            ),
+        ],
+        "src/lib.ts",
+        "export * from \"./b.ts\";\n",
+    );
+    let cd = &json["deltas"]["contract_deltas"];
+    let added = cd["added"].as_array().expect("added");
+    let removed = cd["removed"].as_array().expect("removed");
+    assert_eq!(added.len(), 1, "star added: {cd}");
+    assert_eq!(added[0]["consumer_count"], 1, "star added consumers: {cd}");
+    assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    assert_eq!(removed.len(), 1, "star removed: {cd}");
+    assert_eq!(
+        removed[0]["consumer_count"], 1,
+        "star removed consumers: {cd}"
+    );
+    assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+}
 
-        fs::write(root.join("src/lib.ts"), "export * from \"./b.ts\";\n").unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        let added = cd["added"].as_array().expect("added");
-        let removed = cd["removed"].as_array().expect("removed");
-        assert_eq!(added.len(), 1, "star added: {cd}");
-        assert_eq!(added[0]["consumer_count"], 1, "star added consumers: {cd}");
-        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
-        assert_eq!(removed.len(), 1, "star removed: {cd}");
-        assert_eq!(
-            removed[0]["consumer_count"], 1,
-            "star removed consumers: {cd}"
-        );
-        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
-    }
+#[test]
+fn star_as_namespace_reexport_switch_reports_consumers() {
+    let json = run_reexport_case(
+        "star-ns",
+        &[
+            ("src/a.ts", "export function f(): number { return 1; }\n"),
+            (
+                "src/b.ts",
+                "export function f(): string { return \"x\"; }\n",
+            ),
+            ("src/lib.ts", "export * as ns from \"./a.ts\";\n"),
+            (
+                "src/index.ts",
+                "import { ns } from \"./lib.ts\";\nconsole.log(ns.f());\n",
+            ),
+        ],
+        "src/lib.ts",
+        "export * as ns from \"./b.ts\";\n",
+    );
+    let cd = &json["deltas"]["contract_deltas"];
+    let changed = cd["changed"].as_array().expect("changed");
+    assert_eq!(changed.len(), 1, "star-as-ns changed: {cd}");
+    assert_eq!(
+        changed[0]["consumer_count"], 1,
+        "star-as-ns consumers: {cd}"
+    );
+    assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+}
 
-    // 2. `export * as ns from "./a.ts"` -> `"./b.ts"`
-    {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "star-ns", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/a.ts"),
-            "export function f(): number { return 1; }\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/b.ts"),
-            "export function f(): string { return \"x\"; }\n",
-        )
-        .unwrap();
-        fs::write(root.join("src/lib.ts"), "export * as ns from \"./a.ts\";\n").unwrap();
-        fs::write(
-            root.join("src/index.ts"),
-            "import { ns } from \"./lib.ts\";\nconsole.log(ns.f());\n",
-        )
-        .unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
+#[test]
+fn type_star_reexport_switch_reports_consumers() {
+    let json = run_reexport_case(
+        "star-type",
+        &[
+            ("src/a.ts", "export type T = number;\n"),
+            ("src/b.ts", "export type T = string;\n"),
+            ("src/lib.ts", "export type * from \"./a.ts\";\n"),
+            (
+                "src/index.ts",
+                "import type { T } from \"./lib.ts\";\nexport const x: T = 1 as T;\n",
+            ),
+        ],
+        "src/lib.ts",
+        "export type * from \"./b.ts\";\n",
+    );
+    let cd = &json["deltas"]["contract_deltas"];
+    let added = cd["added"].as_array().expect("added");
+    let removed = cd["removed"].as_array().expect("removed");
+    assert_eq!(added.len(), 1, "type-star added: {cd}");
+    assert_eq!(
+        added[0]["consumer_count"], 1,
+        "type-star added consumers: {cd}"
+    );
+    assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    assert_eq!(removed.len(), 1, "type-star removed: {cd}");
+    assert_eq!(
+        removed[0]["consumer_count"], 1,
+        "type-star removed consumers: {cd}"
+    );
+    assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+}
 
-        fs::write(root.join("src/lib.ts"), "export * as ns from \"./b.ts\";\n").unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        let changed = cd["changed"].as_array().expect("changed");
-        assert_eq!(changed.len(), 1, "star-as-ns changed: {cd}");
-        assert_eq!(
-            changed[0]["consumer_count"], 1,
-            "star-as-ns consumers: {cd}"
-        );
-        assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
-    }
+#[test]
+fn two_barrel_star_chain_switch_reports_consumers() {
+    let json = run_reexport_case(
+        "star-chain",
+        &[
+            ("src/a.ts", "export function f(): number { return 1; }\n"),
+            (
+                "src/b.ts",
+                "export function f(): string { return \"x\"; }\n",
+            ),
+            ("src/mid.ts", "export * from \"./a.ts\";\n"),
+            ("src/lib.ts", "export * from \"./mid.ts\";\n"),
+            (
+                "src/index.ts",
+                "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
+            ),
+        ],
+        "src/mid.ts",
+        "export * from \"./b.ts\";\n",
+    );
+    let cd = &json["deltas"]["contract_deltas"];
+    let added = cd["added"].as_array().expect("added");
+    let removed = cd["removed"].as_array().expect("removed");
+    assert_eq!(added.len(), 1, "chain added: {cd}");
+    assert_eq!(added[0]["consumer_count"], 1, "chain added consumers: {cd}");
+    assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    assert_eq!(removed.len(), 1, "chain removed: {cd}");
+    assert_eq!(
+        removed[0]["consumer_count"], 1,
+        "chain removed consumers: {cd}"
+    );
+    assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+}
 
-    // 3. `export type * from "./a.ts"` -> `"./b.ts"`
-    {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "star-type", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        fs::write(root.join("src/a.ts"), "export type T = number;\n").unwrap();
-        fs::write(root.join("src/b.ts"), "export type T = string;\n").unwrap();
-        fs::write(root.join("src/lib.ts"), "export type * from \"./a.ts\";\n").unwrap();
-        fs::write(
-            root.join("src/index.ts"),
-            "import type { T } from \"./lib.ts\";\nexport const x: T = 1 as T;\n",
-        )
-        .unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
-
-        fs::write(root.join("src/lib.ts"), "export type * from \"./b.ts\";\n").unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        let added = cd["added"].as_array().expect("added");
-        let removed = cd["removed"].as_array().expect("removed");
-        assert_eq!(added.len(), 1, "type-star added: {cd}");
-        assert_eq!(
-            added[0]["consumer_count"], 1,
-            "type-star added consumers: {cd}"
-        );
-        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
-        assert_eq!(removed.len(), 1, "type-star removed: {cd}");
-        assert_eq!(
-            removed[0]["consumer_count"], 1,
-            "type-star removed consumers: {cd}"
-        );
-        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
-    }
-
-    // 4. Two-barrel star chain: a/b -> mid -> lib -> index
-    {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "star-chain", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/a.ts"),
-            "export function f(): number { return 1; }\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("src/b.ts"),
-            "export function f(): string { return \"x\"; }\n",
-        )
-        .unwrap();
-        fs::write(root.join("src/mid.ts"), "export * from \"./a.ts\";\n").unwrap();
-        fs::write(root.join("src/lib.ts"), "export * from \"./mid.ts\";\n").unwrap();
-        fs::write(
-            root.join("src/index.ts"),
-            "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
-        )
-        .unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
-
-        fs::write(root.join("src/mid.ts"), "export * from \"./b.ts\";\n").unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        let added = cd["added"].as_array().expect("added");
-        let removed = cd["removed"].as_array().expect("removed");
-        assert_eq!(added.len(), 1, "chain added: {cd}");
-        assert_eq!(added[0]["consumer_count"], 1, "chain added consumers: {cd}");
-        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
-        assert_eq!(removed.len(), 1, "chain removed: {cd}");
-        assert_eq!(
-            removed[0]["consumer_count"], 1,
-            "chain removed consumers: {cd}"
-        );
-        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
-    }
-
-    // 5. Named re-export `export { x } from "./dep.ts"` -> `export type { x } from "./dep.ts"`
-    {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("package.json"),
-            r#"{"name": "named-reexp", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
-        )
-        .unwrap();
-        fs::write(root.join("src/dep.ts"), "export class x {}\n").unwrap();
-        fs::write(root.join("src/lib.ts"), "export { x } from \"./dep.ts\";\n").unwrap();
-        fs::write(
-            root.join("src/index.ts"),
-            "import { x } from \"./lib.ts\";\nconsole.log(new x());\n",
-        )
-        .unwrap();
-        git(root, &["init", "-b", "main"]);
-        commit_all(root, "base");
-
-        fs::write(
-            root.join("src/lib.ts"),
-            "export type { x } from \"./dep.ts\";\n",
-        )
-        .unwrap();
-        let json = run_brief(root);
-        let cd = &json["deltas"]["contract_deltas"];
-        let changed = cd["changed"].as_array().expect("changed");
-        assert_eq!(changed.len(), 1, "named re-export changed: {cd}");
-        assert_eq!(changed[0]["export_name"], "x");
-        assert_eq!(
-            changed[0]["consumer_count"], 1,
-            "named re-export consumers: {cd}"
-        );
-        assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
-    }
+#[test]
+fn named_reexport_value_to_type_reports_consumers() {
+    let json = run_reexport_case(
+        "named-reexp",
+        &[
+            ("src/dep.ts", "export class x {}\n"),
+            ("src/lib.ts", "export { x } from \"./dep.ts\";\n"),
+            (
+                "src/index.ts",
+                "import { x } from \"./lib.ts\";\nconsole.log(new x());\n",
+            ),
+        ],
+        "src/lib.ts",
+        "export type { x } from \"./dep.ts\";\n",
+    );
+    let cd = &json["deltas"]["contract_deltas"];
+    let changed = cd["changed"].as_array().expect("changed");
+    assert_eq!(changed.len(), 1, "named re-export changed: {cd}");
+    assert_eq!(changed[0]["export_name"], "x");
+    assert_eq!(
+        changed[0]["consumer_count"], 1,
+        "named re-export consumers: {cd}"
+    );
+    assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
 }
 
 #[test]
