@@ -644,6 +644,10 @@ fn guide_row(
     let text = read_optional_text(path).ok().flatten();
     let (state, detail) = match text.as_deref() {
         None => (SurfaceState::Absent, None),
+        Some(text) if super::guide::is_outdated(root, text) => (
+            SurfaceState::Stale,
+            Some("the fallow task map is not current".to_string()),
+        ),
         Some(text) if find_managed_block_bounds(text).is_some() => {
             let detail = if super::guide::is_authored(text) {
                 "authored by fallow, checks block present"

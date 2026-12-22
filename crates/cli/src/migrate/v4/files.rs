@@ -12,11 +12,16 @@ pub(in crate::migrate) enum OptionalEdit {
 
 pub(in crate::migrate) struct Edit {
     pub path: PathBuf,
-    pub before: String,
+    /// The text on disk. `None` for a file that the migration creates.
+    before: Option<String>,
     pub after: String,
 }
 
 impl Edit {
+    pub(in crate::migrate) fn before(&self) -> &str {
+        self.before.as_deref().unwrap_or_default()
+    }
+
     pub(in crate::migrate) fn read(root: &Path, path: &Path) -> Result<Self, String> {
         if outside_link(root, path).is_some() {
             return Err(format!("Unsafe migration path: {}", path.display()));
@@ -33,7 +38,7 @@ impl Edit {
             .to_owned();
         Ok(Self {
             path,
-            before,
+            before: Some(before),
             after: String::new(),
         })
     }
@@ -61,7 +66,7 @@ impl Edit {
         match String::from_utf8(bytes) {
             Ok(before) => Ok(OptionalEdit::Text(Self {
                 path: rel,
-                before,
+                before: Some(before),
                 after: String::new(),
             })),
             Err(_) => Ok(OptionalEdit::NonUtf8(rel)),
@@ -70,7 +75,7 @@ impl Edit {
 
     fn check(&self, root: &Path) -> Result<(), String> {
         let path = root.join(&self.path);
-        let same = if self.before.is_empty() {
+        let same = if self.before.is_none() {
             !path.try_exists().map_err(|e| e.to_string())? && outside_link(root, &path).is_none()
         } else {
             let current = Self::read(root, &path)?;
@@ -95,6 +100,8 @@ pub(super) struct Change {
 pub(in crate::migrate) struct Plan {
     pub root: PathBuf,
     pub notes: Vec<String>,
+    /// Steps that the user must complete before v4 can run.
+    pub required: Vec<String>,
     edits: Vec<Edit>,
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     regression_source: Option<PathBuf>,
@@ -108,6 +115,7 @@ impl Plan {
             notes: vec![
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
+            required: Vec::new(),
             edits: Vec::new(),
             noted_baselines: rustc_hash::FxHashSet::default(),
             regression_source: None,
@@ -149,7 +157,7 @@ impl Plan {
     pub(super) fn create(&mut self, path: PathBuf, after: String) -> Result<(), String> {
         let edit = Edit {
             path,
-            before: String::new(),
+            before: None,
             after,
         };
         edit.check(&self.root)?;
@@ -172,7 +180,7 @@ impl Plan {
     pub(super) fn introduces(&self, text: &str) -> bool {
         self.edits
             .iter()
-            .any(|edit| edit.after.contains(text) && !edit.before.contains(text))
+            .any(|edit| edit.after.contains(text) && !edit.before().contains(text))
     }
 
     pub(in crate::migrate) fn read_optional(
@@ -212,7 +220,7 @@ impl Plan {
             .map(|edit| {
                 let path = edit.path.to_string_lossy().replace('\\', "/");
                 let diff = super::support::unified_diff(
-                    &edit.before,
+                    edit.before(),
                     &edit.after,
                     &format!("v3/{path}"),
                     &format!("v4/{path}"),
@@ -247,7 +255,7 @@ impl Plan {
     fn write(&self, edit: &Edit) -> Result<(), String> {
         edit.check(&self.root)?;
         let path = self.root.join(&edit.path);
-        if edit.before.is_empty() {
+        if edit.before.is_none() {
             let mut file =
                 tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
             file.write_all(edit.after.as_bytes())
@@ -263,14 +271,13 @@ impl Plan {
     fn restore(&self, edit: &Edit) -> Result<(), String> {
         let path = self.root.join(&edit.path);
         let current = Edit::read(&self.root, &path)?;
-        let contents_changed = current.before != edit.after;
+        let contents_changed = current.before() != edit.after;
         if current.path != edit.path || contents_changed {
             return Err("File changed".into());
         }
-        if edit.before.is_empty() {
-            std::fs::remove_file(path)
-        } else {
-            fallow_io::atomic_file::replace_user_file(&path, edit.before.as_bytes())
+        match &edit.before {
+            None => std::fs::remove_file(path),
+            Some(before) => fallow_io::atomic_file::replace_user_file(&path, before.as_bytes()),
         }
         .map_err(|e| e.to_string())
     }

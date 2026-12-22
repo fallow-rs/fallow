@@ -82,37 +82,54 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     }
 }
 
+/// The JSON report has one list of notes. The required steps come last.
 fn json_plan(plan: &Plan, write: bool) -> Value {
-    json!({"kind":"migrate-v4","dry_run":!write,"changes":plan.changes(),"notes":plan.notes})
+    let notes: Vec<&String> = plan.notes.iter().chain(&plan.required).collect();
+    json!({"kind":"migrate-v4","dry_run":!write,"changes":plan.changes(),"notes":notes})
+}
+
+/// The human report. The required steps have their own heading at the end.
+fn human_report(plan: &Plan, write: bool) -> String {
+    let mut out = String::new();
+    for note in &plan.notes {
+        out.extend(["Note: ", note, "\n"]);
+    }
+    let changes = plan.changes();
+    for change in &changes {
+        out.push_str(&change.diff);
+    }
+    let manual = plan
+        .notes
+        .iter()
+        .any(|note| note.contains(": left unchanged."));
+    out.push_str(match (changes.is_empty(), write) {
+        (true, _) if manual || !plan.required.is_empty() => {
+            "No automatic changes. Complete the manual steps in the notes.\n"
+        }
+        (true, _) => "No v4 migration changes required.\n",
+        (false, true) => "Applied the v4 migration.\n",
+        (false, false) => {
+            "Preview only. Review the changes, then repeat the command with --write.\n"
+        }
+    });
+    if !plan.required.is_empty() {
+        out.push_str("\nRequired steps after the migration:\n");
+        for step in &plan.required {
+            out.extend(["- ", step, "\n"]);
+        }
+    }
+    out
 }
 
 fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
     if matches!(dispatch.output, OutputFormat::Json) {
-        let output = json_plan(plan, write);
-        println!(
-            "{}",
-            dispatch
-                .json_style
-                .serialize_report(output)
-                .map_err(|e| e.to_string())?
-        );
+        let report = dispatch
+            .json_style
+            .serialize_report(json_plan(plan, write))
+            .map_err(|e| e.to_string())?;
+        support::stdoutln!("{report}");
     } else {
-        let changes = plan.changes();
-        for note in &plan.notes {
-            println!("Note: {note}");
-        }
-        if changes.is_empty() {
-            println!("No v4 migration changes required.");
-            return Ok(());
-        }
-        for change in changes {
-            print!("{}", change.diff);
-        }
-        if write {
-            println!("Applied the v4 migration.");
-        } else {
-            println!("Preview only. Review the changes, then repeat the command with --write.");
-        }
+        support::stdoutln!("{}", human_report(plan, write).trim_end());
     }
     Ok(())
 }
@@ -262,7 +279,7 @@ fn plan_below_config(
     let name = path.file_name().ok_or("Missing config file name")?;
     let path = dir.join(name);
     let file = Edit::read(dir, &path)?;
-    let effective = config_paths::merged(dir, &path, &file.before)?;
+    let effective = config_paths::merged(dir, &path, file.before())?;
     let settings = config_paths::root_sensitive(&effective)?;
     plan.notes
         .push(config_paths::owner_note(&plan.root, &path, &settings));
@@ -313,7 +330,7 @@ fn plan(
     }
     let mut file = Edit::read(&root, &path)?;
     let format = config_format(&path);
-    let before = parse(&file.before, format)?;
+    let before = parse(file.before(), format)?;
     let local_extends = extends_upgrade::upgrade_local_extends(&mut plan, &path, &before)?;
     let (effective, coverage_parent) =
         effective_config(&mut plan, &path, &before, &local_extends.overrides)?;
@@ -322,12 +339,7 @@ fn plan(
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
     let mut pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
-    if !local_extends.overrides.is_empty()
-        && let Ok(canonical) = dunce::canonicalize(&path)
-        && let Some(pre_upgrade) = local_extends.pre_upgrade_merged.get(&canonical)
-    {
-        config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
-    }
+    keep_normalization(&mut after, &before, &effective, &path, &local_extends)?;
     extract_embedded_regression(&mut plan, &path, &before)?;
     add_regressions(&mut plan, regression)?;
     let mut merged = effective;
@@ -373,7 +385,7 @@ fn plan(
     }
     if before != after {
         file.after = render_config_edits(
-            &file.before,
+            file.before(),
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
@@ -402,6 +414,23 @@ fn plan(
     config_hints::add(&mut plan, &local_extends.handled);
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
+}
+
+/// Keep the v3 normalization of a config that inherits duplication settings.
+fn keep_normalization(
+    after: &mut Value,
+    before: &Value,
+    effective: &Value,
+    path: &Path,
+    local_extends: &extends_upgrade::LocalExtendsState,
+) -> Result<(), String> {
+    if !local_extends.overrides.is_empty()
+        && let Ok(canonical) = dunce::canonicalize(path)
+        && let Some(pre_upgrade) = local_extends.pre_upgrade_merged.get(&canonical)
+    {
+        return config::reconcile_inherited_normalization(after, effective, pre_upgrade);
+    }
+    config::keep_own_v3_mode(after, before, effective)
 }
 
 fn extract_embedded_regression(plan: &mut Plan, path: &Path, before: &Value) -> Result<(), String> {
@@ -451,7 +480,7 @@ fn add_regression(plan: &mut Plan, path: &Path) -> Result<(), String> {
     if plan.has(&edit.path) {
         return Ok(());
     }
-    if let Some(content) = crate::regression::upgrade_external_baseline(&edit.before)
+    if let Some(content) = crate::regression::upgrade_external_baseline(edit.before())
         .map_err(|error| format!("{}: {error}", edit.path.display()))?
     {
         edit.after = content;

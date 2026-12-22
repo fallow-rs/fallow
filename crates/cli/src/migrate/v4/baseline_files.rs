@@ -85,7 +85,7 @@ pub(super) fn note_unconverted<'a>(
             {
                 continue;
             }
-            let Some((key, command)) = version_three(&file.before) else {
+            let Some((key, command)) = version_three(file.before()) else {
                 continue;
             };
             let display = |path: &Path| path.to_string_lossy().replace('\\', "/");

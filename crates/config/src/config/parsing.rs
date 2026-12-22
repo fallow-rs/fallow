@@ -362,12 +362,13 @@ fn resolve_package_exports(pkg: &serde_json::Value, package_dir: &Path) -> Optio
 }
 
 fn find_config_in_npm_package(
+    config_dir: &Path,
     package_dir: &Path,
     source_config: &Path,
 ) -> Result<PathBuf, miette::Report> {
     let pkg_json_path = package_dir.join("package.json");
     if pkg_json_path.exists() {
-        let scope = crate::project_scope_base(source_config.parent().unwrap_or(package_dir));
+        let scope = crate::project_scope_base(config_dir);
         let content = crate::PackageJson::read_source_in_scope(&scope, &pkg_json_path)
             .map_err(|e| miette::miette!("Failed to read {}: {}", pkg_json_path.display(), e))?;
         let pkg: serde_json::Value = serde_json::from_str(&content)
@@ -486,7 +487,7 @@ fn resolve_npm_package_in(
                     ))
                 }
             } else {
-                find_config_in_npm_package(&candidate, source_config)
+                find_config_in_npm_package(config_dir, &candidate, source_config)
             };
         }
         dir = d.parent();
@@ -654,6 +655,8 @@ struct ExtendsResolver {
     overrides: FxHashMap<PathBuf, serde_json::Value>,
     /// When set, refuse any `extends` target outside this canonical root before reading it.
     confined_root: Option<PathBuf>,
+    /// The project root of the load, when the caller knows it.
+    project_root: Option<PathBuf>,
     /// Per-analysis `production` provenance of the most recently resolved config.
     production_sources: super::ProductionSources,
 }
@@ -709,6 +712,7 @@ impl ExtendsResolver {
             local_topo: Vec::new(),
             overrides: FxHashMap::default(),
             confined_root: None,
+            project_root: None,
             production_sources: super::ProductionSources::default(),
         }
     }
@@ -721,6 +725,18 @@ impl ExtendsResolver {
     fn with_confined_root(mut self, root: PathBuf) -> Self {
         self.confined_root = Some(root);
         self
+    }
+
+    /// The directory where the search for an `npm:` package of a remote config
+    /// starts. A remote config has no directory of its own, so the project
+    /// owns the package. The process directory can be another project.
+    fn npm_base(&self) -> Result<PathBuf, miette::Report> {
+        let config_dir = || Some(self.local_files.first()?.parent()?.to_path_buf());
+        if let Some(base) = self.project_root.clone().or_else(config_dir) {
+            return Ok(base);
+        }
+        std::env::current_dir()
+            .map_err(|e| miette::miette!("Cannot find the directory for an npm: config: {e}"))
     }
 
     /// Record the merge order of the walk. A normal load does not need it.
@@ -1008,14 +1024,9 @@ impl ExtendsResolver {
                     url_display
                 ));
             } else if let Some(npm_specifier) = entry.strip_prefix(NPM_PREFIX) {
-                let cwd = std::env::current_dir().map_err(|e| {
-                    miette::miette!(
-                        "Cannot resolve npm: specifier from URL-sourced config: \
-                         failed to determine current directory: {e}"
-                    )
-                })?;
                 let path_placeholder = PathBuf::from(&url_display);
-                let npm_path = resolve_npm_package(&cwd, npm_specifier, &path_placeholder)?;
+                let npm_path =
+                    resolve_npm_package(&self.npm_base()?, npm_specifier, &path_placeholder)?;
                 self.resolve_local(&npm_path, depth + 1)?
             } else {
                 return Err(miette::miette!(
@@ -1191,13 +1202,21 @@ fn validate_rule_names(
             |name| format!(" (did you mean '{name}'?)"),
         )
     };
+    let update = if removed_keys::in_package(path) {
+        " Update the npm package that has this file."
+    } else {
+        ""
+    };
     Err(miette::miette!(
-        "unknown rule '{}' in {} of {}{hint}",
+        "unknown rule '{}' in {} of {}{hint}{update}",
         finding.key.escape_debug(),
         finding.context,
         path.display()
     ))
 }
+
+#[path = "parsing_removed_keys.rs"]
+mod removed_keys;
 
 /// Return the lower-precedence config names from [`CONFIG_NAMES`] that ALSO
 /// exist in `dir`, given that `chosen_index` is the index of the first-match
@@ -1406,7 +1425,9 @@ impl FallowConfig {
         let source_root = options.head_root.as_deref().unwrap_or(&root);
         let policy_base = super::config_path_base(source_root, path);
         let base = super::path_base::checkout_base(&root, source_root, &policy_base);
+        let source_root = source_root.to_path_buf();
         let mut resolver = ExtendsResolver::new(options);
+        resolver.project_root = Some(source_root);
         let mut merged = resolver.resolve_local(path, 0)?;
         let production_sources = std::mem::take(&mut resolver.production_sources);
         if base == root {
@@ -1480,31 +1501,7 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
-        if merged.get("duplicates").is_some() {
-            return Err(miette::miette!(
-                "duplicates was removed in v4. Use duplication. {}",
-                fallow_types::MIGRATE_V4_HINT
-            ));
-        }
-        for (section, key, replacement) in [
-            ("audit", "dupes", "audit.duplication"),
-            ("production", "dupes", "production.duplication"),
-            ("baselines", "dupes", "baselines.duplication"),
-            ("workspaces", "packages", "workspaces.patterns"),
-            ("audit", "failOnWarnings", "audit.failOnFindings"),
-            ("audit", "deadCodeBaseline", "baselines.dead_code"),
-            ("audit", "healthBaseline", "baselines.health"),
-            ("audit", "dupesBaseline", "baselines.duplication"),
-            ("regression", "baseline", "the --regression-baseline option"),
-            ("baselines", "deadCode", "baselines.dead_code"),
-        ] {
-            if merged[section].get(key).is_some() {
-                return Err(miette::miette!(
-                    "{section}.{key} was removed in v4. Use {replacement}. {}",
-                    fallow_types::MIGRATE_V4_HINT
-                ));
-            }
-        }
+        removed_keys::check(path, &merged, local_values)?;
         validate_rule_names(path, &merged, local_values)?;
 
         let require_explicit = merged.pointer("/typeAware/require").is_some();

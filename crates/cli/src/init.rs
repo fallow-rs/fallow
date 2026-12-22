@@ -420,7 +420,7 @@ fn run_init_decline(root: &Path, quiet: bool) -> ExitCode {
         }
     };
     if !quiet {
-        println!(
+        crate::report::sink::stdoutln!(
             "{}",
             if newly {
                 "Fallow setup hints disabled for this project."
@@ -562,7 +562,21 @@ run_fallow audit --staged --quiet --gate-marker pre-commit
 "#;
 
 /// Hint message when an existing pre-commit hook prevents installation.
-fn existing_hook_conflict_message(hook_path: &str, prune_baselines: bool) -> String {
+fn existing_hook_conflict_message(
+    hook_path: &str,
+    existing: &[u8],
+    prune_baselines: bool,
+) -> String {
+    if std::str::from_utf8(existing).is_ok_and(is_managed_git_hook) {
+        let prune = if prune_baselines {
+            " --prune-baselines"
+        } else {
+            ""
+        };
+        return format!(
+            "{hook_path} already exists, and Fallow generated it. Run `fallow setup hooks install --target git{prune} --force` to replace it. This removes your edits in the file."
+        );
+    }
     let body = indent_block(&hook_body(prune_baselines), "  ");
     format!(
         "{hook_path} already exists. Add the following block to your existing hook:\n\n{}",
@@ -577,7 +591,7 @@ fn existing_hook_conflict_message(hook_path: &str, prune_baselines: bool) -> Str
 fn existing_hook_hint(hook_path: &str, prune_baselines: bool) -> String {
     format!(
         "Error: {}",
-        existing_hook_conflict_message(hook_path, prune_baselines)
+        existing_hook_conflict_message(hook_path, b"", prune_baselines)
     )
 }
 
@@ -823,7 +837,11 @@ fn install_hook_file(
                 });
             }
         } else if !opts.force {
-            return Err(existing_hook_conflict_message(label, opts.prune_baselines));
+            return Err(existing_hook_conflict_message(
+                label,
+                &existing,
+                opts.prune_baselines,
+            ));
         }
     }
     if !opts.dry_run {

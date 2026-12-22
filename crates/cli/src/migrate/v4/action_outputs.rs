@@ -19,7 +19,7 @@ pub(super) fn old_pin(reference: &str) -> bool {
     }
 }
 
-fn is_v3_action_ref(reference: &str) -> bool {
+pub(super) fn is_v3_action_ref(reference: &str) -> bool {
     reference == "v3" || reference.starts_with("v3.")
 }
 

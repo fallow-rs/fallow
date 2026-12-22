@@ -59,7 +59,7 @@ fn upgrade_ancestor(
 ) -> Result<(), String> {
     let file = Edit::read(&plan.root, ancestor)?;
     let format = config_format(ancestor);
-    let before = parse(&file.before, format)?;
+    let before = parse(file.before(), format)?;
     if before.pointer("/duplication/tests/ignore").is_some() {
         plan.note_v4_only_key("duplication.tests.ignore");
     }
@@ -100,6 +100,8 @@ fn upgrade_ancestor(
         && let Some(pre_upgrade) = pre_upgrade_merged.get(ancestor)
     {
         config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
+    } else {
+        config::keep_own_v3_mode(&mut after, &before, &effective)?;
     }
     extract_embedded_regression(plan, ancestor, &before)?;
     if let Some(keys) = ignored {
@@ -147,7 +149,7 @@ fn record_ancestor_edit(
     if before != &after {
         let format = config_format(ancestor);
         file.after = render_config_edits(
-            &file.before,
+            file.before(),
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,

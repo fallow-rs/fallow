@@ -201,7 +201,7 @@ fn duplicate_options_from_jscpd(
 /// `consistentIdentifiers`. `"blind"` lets any name match any name, which
 /// needs an explicit `false` because `consistentIdentifiers` is on by default.
 /// `ignoreLiterals` blinds both string and numeric literals. Without it,
-/// `mode: "weak"` keeps string values, which fallow's `weak` mode blinds.
+/// `mode: "weak"` keeps string values, as the source tool does.
 fn insert_jscpd_normalization(
     obj: &serde_json::Map<String, serde_json::Value>,
     duplication: &mut serde_json::Map<String, serde_json::Value>,
@@ -233,7 +233,7 @@ fn insert_jscpd_normalization(
         normalization.insert("ignoreNumericValues".to_string(), true.into());
     } else if obj.get("mode").and_then(serde_json::Value::as_str) == Some("weak") {
         // The source tool's weak mode only skips comments and still compares
-        // strings, while fallow's weak mode blinds them.
+        // strings.
         normalization.insert("ignoreStringValues".to_string(), false.into());
     }
     if !normalization.is_empty() {
@@ -289,11 +289,12 @@ fn insert_jscpd_mode(
                 warnings.push(MigrationWarning {
                     source: "jscpd",
                     field: "mode".to_string(),
-                    message: "jscpd's \"weak\" mode may differ semantically from fallow's \"weak\" \
-                              mode. jscpd uses lexer-based tokens while fallow uses AST-based tokens."
+                    message: "Fallow has no \"weak\" mode. The Fallow modes are exact, structural and loose. \
+                              jscpd compares lexer tokens, and Fallow compares AST tokens."
                         .to_string(),
                     suggestion: Some(
-                        "check the matches in exact mode".to_string(),
+                        "Fallow uses exact mode. Check the matches, or set duplication.mode to structural or loose"
+                            .to_string(),
                     ),
                 });
                 Some("exact")
@@ -417,7 +418,11 @@ mod tests {
         let duplication = config.get("duplication").unwrap().as_object().unwrap();
         assert_eq!(duplication.get("mode").unwrap(), "exact");
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message.contains("differ semantically"));
+        assert!(
+            warnings[0].message.contains("exact, structural and loose"),
+            "{}",
+            warnings[0].message
+        );
     }
 
     #[test]

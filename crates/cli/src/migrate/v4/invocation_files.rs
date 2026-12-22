@@ -10,6 +10,8 @@ use super::support;
 mod clone_gates;
 use clone_gates::CloneStep;
 
+#[path = "removed_inputs.rs"]
+mod removed_inputs;
 #[path = "script_files.rs"]
 mod script_files;
 #[path = "threshold_notes.rs"]
@@ -112,18 +114,18 @@ impl Invocation {
         let mut mode = CommandMode {
             health_gates,
             pipeline: pipeline.clone(),
-            format_from_env: edit.before.contains("FALLOW_FORMAT"),
+            format_from_env: edit.before().contains("FALLOW_FORMAT"),
             gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
             notices: Vec::new(),
         };
         let after = match kind {
-            Kind::PackageJson => package_json(&edit.before, &mut notes, &mut mode),
-            Kind::Workflow => workflow(&edit.before, &mut notes, &mut mode),
+            Kind::PackageJson => package_json(edit.before(), &mut notes, &mut mode),
+            Kind::Workflow => workflow(edit.before(), &mut notes, &mut mode),
             Kind::GitLab => yaml.map_or_else(
-                || edit.before.clone(),
+                || edit.before().to_owned(),
                 |document| {
                     gitlab_document(
-                        &edit.before,
+                        edit.before(),
                         document.root(),
                         shared.get(&display),
                         &mut notes,
@@ -133,7 +135,7 @@ impl Invocation {
             ),
         };
         add_file_notes(plan, &display, mode.notices, notes);
-        if after == edit.before {
+        if after == edit.before() {
             return Ok(false);
         }
         edit.after = after;
@@ -157,7 +159,7 @@ fn collect_audit_jobs(root: &std::path::Path, files: &[Invocation]) -> gitlab_au
             continue;
         };
         jobs.collect(
-            &file.edit.before,
+            file.edit.before(),
             &display_path(root, path),
             document.root(),
         );
@@ -202,11 +204,11 @@ pub(super) fn add(
             continue;
         };
         if disabled.needs_check() {
-            disabled.check(&edit.path, selections(&edit.before, kind))?;
+            disabled.check(&edit.path, selections(edit.before(), kind))?;
         }
         let mut notes = Vec::new();
         plan.shared
-            .collect(&root, &path, kind, &edit.before, &mut notes);
+            .collect(&root, &path, kind, edit.before(), &mut notes);
         let mut file = Invocation {
             edit,
             kind,
@@ -224,7 +226,7 @@ pub(super) fn add(
             continue;
         }
         if matches!(kind, Kind::GitLab) {
-            let source = &file.edit.before;
+            let source = &file.edit.before();
             file.yaml = yaml_document(source, &mut file.notes);
             if let Some(document) = &file.yaml {
                 pipeline.collect(document.root());
@@ -373,10 +375,25 @@ pub(super) fn line_of(source: &str, offset: usize) -> usize {
     source[..offset].matches('\n').count() + 1
 }
 
+/// The new command paths for the commands of a line, also inside backticks.
+fn path_replacements(line: &str) -> Vec<String> {
+    let mut hints = super::invocations::path_hints(line);
+    for span in super::invocations::quoted_commands::code_spans(line) {
+        for hint in super::invocations::path_hints(span) {
+            if !hints.contains(&hint) {
+                hints.push(hint);
+            }
+        }
+    }
+    hints
+}
+
 /// Supply the replacement even when a variable, an anchor or an indirect
 /// shell invocation prevents an automatic edit.
 fn manual_replacements(line: &str) -> String {
-    let mut hints = super::invocations::path_hints(line);
+    let mut hints = path_replacements(line);
+    // A view flag such as `list --boundaries` belongs to the command path.
+    let has_path = !hints.is_empty();
     for word in line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
         let replacement = match word {
             "--only" => "--only-analyses".to_owned(),
@@ -386,6 +403,11 @@ fn manual_replacements(line: &str) -> String {
             "issue-types" => "only-rules".to_owned(),
             "FALLOW_ISSUE_TYPES" => "FALLOW_ONLY_RULES".to_owned(),
             "dupes" => "duplication".to_owned(),
+            _ if has_path && super::paths::section(word).is_some() => continue,
+            _ if word.starts_with("FALLOW_") => {
+                hints.extend(removed_inputs::variable_hint(word));
+                continue;
+            }
             _ => {
                 let Some(flag) = word.strip_prefix("--") else {
                     continue;
@@ -565,33 +587,52 @@ fn string_end(bytes: &[u8], start: usize) -> usize {
     (end + 1).min(bytes.len())
 }
 
-/// The state of a scan for the string values of the `scripts` object.
+/// The top-level sections of `package.json` whose nested strings are commands
+/// of a hook or a task runner.
+const HOOK_SECTIONS: &[&str] = &[
+    "\"husky\"",
+    "\"lint-staged\"",
+    "\"nano-staged\"",
+    "\"pre-commit\"",
+    "\"simple-git-hooks\"",
+    "\"wireit\"",
+];
+
+/// The state of a scan for the string values of the `scripts` object and the
+/// hook sections.
 #[derive(Default)]
 struct ScriptScan {
     depth: usize,
     key: Option<(usize, usize)>,
     after_colon: bool,
     scripts_depth: Option<usize>,
+    hooks_depth: Option<usize>,
+    /// Whether each open bracket is a list.
+    lists: Vec<bool>,
     values: Vec<(usize, usize)>,
 }
 
 impl ScriptScan {
     fn string(&mut self, span: (usize, usize)) {
-        if !self.after_colon {
+        let item = self.lists.last() == Some(&true);
+        if !self.after_colon && !item {
             self.key = Some(span);
-        } else if self.scripts_depth == Some(self.depth) {
+        } else if self.hooks_depth.is_some() || (!item && self.scripts_depth == Some(self.depth)) {
             self.values.push(span);
         }
         self.after_colon = false;
     }
 
     fn open(&mut self, source: &str, object: bool) {
-        let scripts = self
-            .key
-            .is_some_and(|(start, end)| &source[start..end] == "\"scripts\"");
-        if object && self.after_colon && self.depth == 1 && scripts {
-            self.scripts_depth = Some(self.depth + 1);
+        let key = self.key.map_or("", |(start, end)| &source[start..end]);
+        if object && self.after_colon && self.depth == 1 {
+            if key == "\"scripts\"" {
+                self.scripts_depth = Some(self.depth + 1);
+            } else if HOOK_SECTIONS.contains(&key) {
+                self.hooks_depth = Some(self.depth + 1);
+            }
         }
+        self.lists.push(!object);
         self.depth += 1;
         self.after_colon = false;
     }
@@ -600,12 +641,16 @@ impl ScriptScan {
         if self.scripts_depth == Some(self.depth) {
             self.scripts_depth = None;
         }
+        if self.hooks_depth == Some(self.depth) {
+            self.hooks_depth = None;
+        }
+        self.lists.pop();
         self.depth = self.depth.saturating_sub(1);
     }
 }
 
-/// The byte range of each string value in the top-level `scripts` object,
-/// with its quotes.
+/// The byte range of each command in the top-level `scripts` object and the
+/// hook sections, with its quotes.
 pub(super) fn script_values(source: &str) -> Vec<(usize, usize)> {
     let bytes = source.as_bytes();
     let mut scan = ScriptScan::default();
@@ -1000,11 +1045,18 @@ fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<support::yaml::Y
     match support::yaml::parse_with_locations(source) {
         Ok(document) => Some(document),
         Err(_) => {
+            let before = notes.len();
             for (index, line) in source.lines().enumerate() {
                 let replacements = manual_replacements(line);
                 if !replacements.is_empty() {
                     notes.push((index + 1, format!("Cannot parse the YAML. {replacements}")));
                 }
+            }
+            if notes.len() == before && (source.contains("fallow") || source.contains("FALLOW_")) {
+                notes.push((
+                    1,
+                    "Cannot parse the YAML. Check its Fallow commands and inputs by hand".into(),
+                ));
             }
             None
         }
@@ -1021,6 +1073,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
         source,
         document.root(),
     ));
+    let removed = removed_inputs::find(source, document.root(), removed_inputs::Wrapper::Action);
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     let shared = anchored_lines(&lines, notes);
     let (mut groups, after) = action_inputs(source, document.root(), &shared, notes);
@@ -1036,6 +1089,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
         rewrite_step(&mut lines, &step, notes, mode);
     }
     mode.apply_clone_gates(&mut lines, groups.clone_steps);
+    removed_inputs::note_remaining(removed, source, &lines, notes);
     lines.concat()
 }
 
@@ -1225,6 +1279,7 @@ fn gitlab_document(
     mode.notices
         .extend(command_notes::gitlab_notes(source, root));
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    let removed = removed_inputs::find(source, root, removed_inputs::Wrapper::GitLab);
     let mut groups = gitlab_variables(source, root, mode.gitlab_include);
     let anchored = anchored_lines(&lines, notes);
     // Merged keys can point into an anchor outside the job. Check their
@@ -1286,6 +1341,7 @@ fn gitlab_document(
         );
     }
     mode.apply_clone_gates(&mut lines, groups.clone_steps);
+    removed_inputs::note_remaining(removed, source, &lines, notes);
     lines.concat()
 }
 
@@ -1818,8 +1874,10 @@ variables:
             gitlab(source, &mut notes, &mut CommandMode::default()),
             source
         );
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].0, 2);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!(notes[0].0, 5);
+        assert!(notes[0].1.contains("duplication.skipLocal"));
+        assert_eq!(notes[1].0, 2);
     }
 
     #[test]

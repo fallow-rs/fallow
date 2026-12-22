@@ -21,11 +21,15 @@ pub(super) use fallow_engine::{
     source,
 };
 pub(super) use fallow_output::text_diff::unified_diff;
+use fallow_types::MIGRATE_V4_HINT;
 use fallow_types::rules::{Rule, rule_group};
 pub(super) use fallow_types::suppress::{
     closest_known_kind_name, parse_policy_rule_suppression_token,
 };
 use serde_json::{Map, Value, json};
+
+pub(super) use crate::agent_install::is_managed_file as is_managed_agent_file;
+pub(super) use crate::report::sink::stdoutln;
 
 #[cfg(test)]
 pub(super) const HAS_V4_COMMAND_PATHS: bool = true;
@@ -202,41 +206,79 @@ pub(super) fn add_baselines(
         let Some(path) = configured_baseline(&plan.root, kind, keys) else {
             continue;
         };
-        let edit = Edit::read(&plan.root, &path)?;
-        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
-        let upgrade = if source.get("version").is_some() {
-            record_v4_duplication_scope(kind, &source, &mut saved);
-            BaselineFile::migrate_keys(source)?
-        } else {
-            let Some(converted) =
-                upgrade_legacy_baseline(plan, config, clones, kind, &edit.path, source)?
-            else {
-                continue;
-            };
-            Some(converted)
-        };
-        let mut edit = edit;
-        let display_path = edit.path.to_string_lossy().replace('\\', "/");
-        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))
-            .map_err(|error| replace_path_placeholder(error, &display_path))?;
-        let present = match kind {
-            BaselineKind::DeadCode => file.dead_code.is_some(),
-            BaselineKind::Health => file.health.is_some(),
-            BaselineKind::Duplication => file.duplication.is_some(),
-        };
-        if !present {
-            return Err(format!(
-                "Expected a {} baseline in {}",
-                kind.as_str(),
-                path.display()
-            ));
-        }
-        if let Some(content) = upgrade {
-            edit.after = content;
-            plan.add(edit)?;
-        }
+        let display_path = path
+            .strip_prefix(&plan.root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        add_baseline(plan, config, clones, kind, &path, &mut saved)
+            .map_err(|error| baseline_error(kind, &display_path, &error))?;
     }
     Ok(saved)
+}
+
+fn add_baseline(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    clones: &mut CloneKeys<'_>,
+    kind: BaselineKind,
+    path: &Path,
+    saved: &mut SavedDuplication,
+) -> Result<(), String> {
+    let mut edit = Edit::read(&plan.root, path)?;
+    let source: Value = serde_json::from_str(edit.before())
+        .map_err(|error| format!("The file is not valid JSON ({error}). {MIGRATE_V4_HINT}"))?;
+    let upgrade = if source.get("version").is_some() {
+        record_v4_duplication_scope(kind, &source, saved);
+        BaselineFile::migrate_keys(source)?
+    } else {
+        let Some(converted) =
+            upgrade_legacy_baseline(plan, config, clones, kind, &edit.path, source)?
+        else {
+            return Ok(());
+        };
+        Some(converted)
+    };
+    let file = BaselineFile::parse(upgrade.as_deref().unwrap_or_else(|| edit.before()))?;
+    let present = match kind {
+        BaselineKind::DeadCode => file.dead_code.is_some(),
+        BaselineKind::Health => file.health.is_some(),
+        BaselineKind::Duplication => file.duplication.is_some(),
+    };
+    if !present {
+        return Err(format!("Expected a {} baseline", kind.as_str()));
+    }
+    if let Some(content) = upgrade {
+        edit.after = content;
+        plan.add(edit)?;
+    }
+    Ok(())
+}
+
+/// Name the config key and the file of a baseline error. The user is already
+/// in the migration, so the advice is to restore or save the file.
+fn baseline_error(kind: BaselineKind, display_path: &str, error: &str) -> String {
+    let key = match kind {
+        BaselineKind::DeadCode => "baselines.dead_code",
+        BaselineKind::Health => "baselines.health",
+        BaselineKind::Duplication => "baselines.duplication",
+    };
+    let mut message = replace_path_placeholder(error.to_owned(), display_path);
+    if message.contains(MIGRATE_V4_HINT) {
+        let command = baseline_save_command(kind);
+        let advice = match super::baseline::shell_baseline_arg(display_path) {
+            Some(arg) => {
+                format!("Restore the file, or delete it and save it again with `{command} {arg}`.")
+            }
+            None => "Restore the file, or delete it and save it again.".to_owned(),
+        };
+        message = message.replace(MIGRATE_V4_HINT, &advice);
+    }
+    if message.contains(display_path) {
+        format!("{key}: {message}")
+    } else {
+        format!("{key} ({display_path}): {message}")
+    }
 }
 
 fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut SavedDuplication) {
@@ -292,7 +334,7 @@ fn upgrade_legacy_baseline(
             if matches!(kind, BaselineKind::Health) =>
         {
             plan.note_baseline(relative_path.to_path_buf());
-            plan.notes.push(unupgradable_health_note(
+            plan.required.push(unupgradable_health_note(
                 &display_path,
                 "without function identities",
             ));
@@ -302,7 +344,7 @@ fn upgrade_legacy_baseline(
             if matches!(kind, BaselineKind::Health) =>
         {
             plan.note_baseline(relative_path.to_path_buf());
-            plan.notes.push(unupgradable_health_note(
+            plan.required.push(unupgradable_health_note(
                 &display_path,
                 "with ambiguous health categories",
             ));

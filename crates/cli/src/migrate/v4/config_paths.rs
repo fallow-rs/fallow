@@ -218,7 +218,7 @@ impl SharedConfigs {
         let affected = self.affected.entry(path.clone()).or_insert_with(|| {
             Edit::read(project, &path)
                 .ok()
-                .and_then(|file| merged(project, &path, &file.before).ok())
+                .and_then(|file| merged(project, &path, file.before()).ok())
                 .and_then(|doc| root_sensitive(&doc).ok())
                 .unwrap_or_default()
         });
