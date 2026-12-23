@@ -4,6 +4,8 @@ use oxc_ast::ast::*;
 
 use rustc_hash::FxHashSet;
 
+use super::unwrap_static_expr;
+
 /// The most links a recorded receiver name holds (`a` plus 64 `.b`).
 ///
 /// No real receiver path is this deep, and factory credit reads only the start
@@ -17,7 +19,8 @@ pub const MAX_RECORDED_CHAIN_LINKS: usize = 64;
 /// Flatten an expression to a dotted member path, unwrapping `await` and parens.
 /// Returns `None` for anything that is not an identifier-rooted static-member
 /// chain (call results, computed members, etc. are not flattened: a conservative
-/// miss, never a wrong source link).
+/// miss, never a wrong source link). A chain with `?.` has a path only when it
+/// reads a request (see `is_request_read`).
 ///
 /// The security-sink walk asks for this path at every link of a chain, so a
 /// path longer than `MAX_RECORDED_CHAIN_LINKS` links is `None`. One call then
@@ -25,6 +28,7 @@ pub const MAX_RECORDED_CHAIN_LINKS: usize = 64;
 pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
     let mut properties = Vec::new();
     let mut expr = expr;
+    let mut optional = false;
     let root = loop {
         crate::cost::walk_step();
         if properties.len() > MAX_RECORDED_CHAIN_LINKS {
@@ -43,10 +47,93 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
                 properties.push(member.property.name.as_str());
                 expr = &member.object;
             }
+            Expression::ChainExpression(chain) => {
+                let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+                    return None;
+                };
+                optional = true;
+                properties.push(member.property.name.as_str());
+                expr = &member.object;
+            }
             _ => return None,
         }
     };
+    if optional && !is_request_read(root, &properties) {
+        return None;
+    }
     Some(join_member_path(root, &properties))
+}
+
+/// True when a member chain reads request input: `req.query`, `ctx.req.body`,
+/// `request.headers.host`. The names are those of the `http-request-input` rows
+/// with a `receiver_allowlist` in `security_matchers.toml`.
+///
+/// Only these reads count behind `?.`. The other sources match by weaker names:
+/// `event?.data` is often a query result, not the payload of a message.
+fn is_request_read(root: &str, properties_outermost_first: &[&str]) -> bool {
+    let receivers = properties_outermost_first.iter().skip(1).copied();
+    properties_outermost_first
+        .iter()
+        .zip(receivers.chain([root]))
+        .any(|(property, receiver)| match *property {
+            "query" | "params" | "body" => {
+                matches!(receiver, "req" | "request" | "ctx" | "context" | "event")
+            }
+            "url" | "originalUrl" | "headers" => matches!(receiver, "req" | "request"),
+            _ => false,
+        })
+}
+
+/// The operands of a chain with `?.` that reads a request, as the walk of the
+/// same chain without `?.` visits them. Each other chain gives none.
+pub(super) fn request_chain_operands<'b, 'a>(
+    chain: &'b ChainExpression<'a>,
+) -> Vec<&'b Expression<'a>> {
+    let operands = match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => vec![&member.object],
+        ChainElement::ComputedMemberExpression(member) => vec![&member.object, &member.expression],
+        ChainElement::TSNonNullExpression(non_null) => vec![&non_null.expression],
+        ChainElement::CallExpression(call) => std::iter::once(&call.callee)
+            .chain(call.arguments.iter().filter_map(Argument::as_expression))
+            .collect(),
+        ChainElement::PrivateFieldExpression(_) => Vec::new(),
+    };
+    let mut properties = match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => vec![member.property.name.as_str()],
+        _ => Vec::new(),
+    };
+    let Some(mut spine) = operands.first().copied() else {
+        return Vec::new();
+    };
+    loop {
+        crate::cost::walk_step();
+        spine = match unwrap_static_expr(spine) {
+            Expression::StaticMemberExpression(member) => {
+                properties.push(member.property.name.as_str());
+                &member.object
+            }
+            Expression::ComputedMemberExpression(member) => {
+                // The key is not a name, so it separates the names around it.
+                properties.push("");
+                &member.object
+            }
+            Expression::CallExpression(call) => {
+                properties.push("");
+                &call.callee
+            }
+            Expression::AwaitExpression(await_expr) => &await_expr.argument,
+            Expression::Identifier(root) if is_request_read(&root.name, &properties) => {
+                return operands;
+            }
+            _ => return Vec::new(),
+        };
+    }
+}
+
+/// True for a call with `?.` on a request read: `req.query?.cmd.trim()`.
+pub(super) fn is_request_call(chain: &ChainExpression<'_>) -> bool {
+    matches!(&chain.expression, ChainElement::CallExpression(_))
+        && !request_chain_operands(chain).is_empty()
 }
 
 /// `root.p1.p2...` from the properties of a member chain, outermost first.
@@ -86,6 +173,10 @@ fn tainted_source_path(expr: &Expression<'_>) -> Option<String> {
             }
             flatten_member_path(&member.object)
         }
+        Expression::ChainExpression(_) => {
+            let full = flatten_member_path(expr)?;
+            full.rsplit_once('.').map(|(object, _)| object.to_string())
+        }
         _ => None,
     }
 }
@@ -96,6 +187,19 @@ pub(super) fn push_unique_string(out: &mut Vec<String>, value: String) {
         existing == &value
     }) {
         out.push(value);
+    }
+}
+
+/// Push the full path of a member read and the path of its object.
+pub(super) fn push_member_source_paths(path: &str, out: &mut Vec<String>) {
+    // A public env var is build-inlined, not a secret source; record neither the
+    // full path nor the `process.env` / `import.meta.env` object prefix (#890).
+    if fallow_types::extract::is_public_env_path(path) {
+        return;
+    }
+    push_unique_string(out, path.to_string());
+    if let Some((object, _)) = path.rsplit_once('.') {
+        push_unique_string(out, object.to_string());
     }
 }
 
