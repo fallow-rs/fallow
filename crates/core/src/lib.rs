@@ -695,21 +695,7 @@ fn build_analysis_graph(
     credit_workspace_package_usage(&mut graph, &input.project.modules, input.workspaces);
 
     if let (Some((manifest, _)), Some(payload)) = (current_manifest, resolved_payload) {
-        let resolved_project = match payload {
-            Ok(resolved_project) => resolved_project,
-            Err(skip) => return (graph, Some(skip)),
-        };
-        let store = graph_cache::GraphCacheStore {
-            version: graph_cache::GRAPH_CACHE_VERSION,
-            manifest,
-            graph,
-            resolved_project,
-        };
-        let saved = store.save(input.config.cache_target());
-        // `save` borrows the store, so the built graph moves back out. The
-        // warm path loads an identical graph from the same blob (the
-        // cold-vs-warm correctness gate proves this).
-        return (store.graph, (!saved).then_some(GraphCacheSkip::WriteFailed));
+        return graph_cache_manifest::store(input.config, manifest, graph, payload);
     }
 
     (graph, None)

@@ -16,6 +16,9 @@
 //!   Its fields select the config. When the cache key does not cover the
 //!   manifest, the run stores no graph.
 //!
+//! The real path behind each config that the resolver read counts too, because
+//! the aliases of a config start there.
+//!
 //! The lookup starts from the config that names the package: a copy that
 //! another workspace has installed cannot supply the target.
 //!
@@ -27,7 +30,8 @@ use std::path::Path;
 use oxc_resolver::{ExtendsField, ResolveOptions, TsConfig};
 
 use super::specifier::build_resolve_options;
-use crate::missed_probes::MissRecorder;
+use crate::crossed_paths::Found;
+use crate::missed_probes::{MissRecorder, note_found};
 use crate::read_trace::{Resolver, TsconfigReadLog, extends_resolver_for_root};
 
 /// Record the package lookups of each config in `reads`. `root` is the project
@@ -36,8 +40,11 @@ pub(super) fn note(root: &Path, reads: &TsconfigReadLog, probes: &MissRecorder) 
     if !probes.is_recording() {
         return;
     }
-    let resolver = extends_resolver(root, reads);
+    let packages = ExtendsLookup::new(root);
+    let imports = ExtendsLookup::new(root);
     for config in reads.paths() {
+        // A link behind a config can get another target with equal files.
+        probes.in_installed_scope(|| note_found(&config, Found::Unknown));
         let Some(dir) = config.parent() else {
             continue;
         };
@@ -48,9 +55,45 @@ pub(super) fn note(root: &Path, reads: &TsconfigReadLog, probes: &MissRecorder) 
                 reads.note(&dir.join(&specifier));
                 continue;
             }
-            probes.in_installed_scope(|| {
-                let _ = resolver.resolve(dir, &specifier);
-            });
+            let is_import = specifier.starts_with('#');
+            let lookup = if is_import { &imports } else { &packages };
+            let resolved = probes.in_installed_scope(|| lookup.resolver.resolve(dir, &specifier));
+            // After a match, `resolve` also reads each manifest between the
+            // target and the root of its package. The lookup of an `extends`
+            // does not. Below a package root, it reads only the manifest of a
+            // subpath, which the cache key lists. An entry of the `imports`
+            // field can name another package, so all of its manifests count.
+            let package_root = resolved
+                .as_ref()
+                .ok()
+                .and_then(|resolution| resolution.package_json()?.path().parent())
+                .filter(|_| !is_import);
+            for manifest in lookup.manifests.take() {
+                let is_extra = package_root.is_some_and(|package_root| {
+                    manifest
+                        .parent()
+                        .is_some_and(|dir| dir != package_root && dir.starts_with(package_root))
+                });
+                if !is_extra {
+                    reads.note(&manifest);
+                }
+            }
+        }
+    }
+}
+
+/// A resolver for `extends`, and the manifests that it read.
+struct ExtendsLookup {
+    resolver: Resolver,
+    manifests: TsconfigReadLog,
+}
+
+impl ExtendsLookup {
+    fn new(root: &Path) -> Self {
+        let manifests = TsconfigReadLog::default();
+        Self {
+            resolver: extends_resolver(root, &manifests),
+            manifests,
         }
     }
 }

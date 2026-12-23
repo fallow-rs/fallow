@@ -255,6 +255,11 @@ impl TsconfigReadLog {
         paths.insert(path.to_path_buf());
     }
 
+    /// Empty the log and give its paths.
+    pub(crate) fn take(&self) -> FxHashSet<PathBuf> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// The paths, sorted.
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = {
@@ -303,7 +308,8 @@ impl FileSystem for ProbeFs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.refuse(path)?;
         let result = self.os.read_to_string(path);
-        if result.is_ok() {
+        // A file with invalid text gives an error, and an edit can repair it.
+        if result.is_ok() || path.is_file() {
             self.tsconfig_reads.note(path);
         }
         missed_probes::note_read(path, &result);

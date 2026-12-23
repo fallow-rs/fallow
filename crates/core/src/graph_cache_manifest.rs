@@ -84,6 +84,31 @@ pub fn payload(
         .ok_or(GraphCacheSkip::UnkeyedPath)
 }
 
+/// Persist `graph` with the resolver payload of [`payload`]. Give the graph
+/// back, and the reason when the run stored no cache.
+pub fn store(
+    config: &ResolvedConfig,
+    manifest: graph_cache::GraphCacheManifest,
+    graph: graph::ModuleGraph,
+    payload: Result<graph_cache::CachedResolvedProject, GraphCacheSkip>,
+) -> (graph::ModuleGraph, Option<GraphCacheSkip>) {
+    let resolved_project = match payload {
+        Ok(resolved_project) => resolved_project,
+        Err(skip) => return (graph, Some(skip)),
+    };
+    let store = graph_cache::GraphCacheStore {
+        version: graph_cache::GRAPH_CACHE_VERSION,
+        manifest,
+        graph,
+        resolved_project,
+    };
+    let saved = store.save(config.cache_target());
+    // `save` borrows the store, so the built graph moves back out. The warm
+    // path loads an identical graph from the same blob (the cold-vs-warm
+    // correctness gate proves this).
+    (store.graph, (!saved).then_some(GraphCacheSkip::WriteFailed))
+}
+
 /// The manifest hashes of each file, indexed by `FileId`.
 ///
 /// The parse stage already hashed every file it read, so keying the manifest

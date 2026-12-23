@@ -659,6 +659,28 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
             )],
         ),
         (
+            "the build output with the config has its own manifest",
+            vec![
+                (
+                    "packages/docs/tsconfig.json",
+                    r#"{"extends":"preset/base.json"}"#,
+                ),
+                (
+                    "packages/docs/node_modules/preset/package.json",
+                    r#"{"exports":{"./base.json":"./dist/base.json"}}"#,
+                ),
+                (
+                    "packages/docs/node_modules/preset/dist/package.json",
+                    r#"{"type":"module"}"#,
+                ),
+                ("packages/docs/node_modules/preset/dist/base.json", "{}"),
+            ],
+            vec![(
+                "packages/docs/node_modules/preset/dist/base.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
+            )],
+        ),
+        (
             "a preset above the root has a config that a build creates",
             vec![
                 ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
@@ -831,9 +853,26 @@ fn a_changed_link_to_a_preset_gives_the_cache_free_result() {
             previous = Some(warm);
         }
 
+        // The preset is a directory, and only the parent of its config is a link.
+        std::fs::remove_file(&link).unwrap();
+        project.write(
+            &format!("{preset}/tsconfig.json"),
+            r#"{"extends":"./base.json"}"#,
+        );
+        point(&link.join("base.json"), &hop);
+        let mut previous = None;
+        for target in ["a", "b"] {
+            point(&hop, &project.path(target).join("tsconfig.json"));
+            let (_, skip, warm) = run_with_timings(&project);
+            assert_eq!(skip, None, "{name}: parent in {target}");
+            assert_ne!(previous.as_ref(), Some(&warm), "{name}: parent in {target}");
+            assert_eq!(warm, project.observe_cold().analysis, "{name}: {target}");
+            previous = Some(warm);
+        }
+        std::fs::remove_dir_all(&link).unwrap();
+
         // A link keeps its text when a file replaces the directory behind it.
         project.write("../shared/readme.md", "");
-        std::fs::remove_file(&link).unwrap();
         project.write(&format!("{preset}/package.json"), r#"{"main":"cfg"}"#);
         point(&link.join("cfg"), &project.path("../shared"));
         let (_, skip, missing) = run_with_timings(&project);
@@ -850,6 +889,34 @@ fn a_changed_link_to_a_preset_gives_the_cache_free_result() {
         );
         assert_eq!(warm, project.observe_cold().analysis, "{name}");
     }
+}
+
+#[test]
+fn a_repaired_config_of_a_preset_gives_the_cache_free_result() {
+    let mut project = Project::new(&[
+        ("package.json", r#"{"main":"src/index.ts"}"#),
+        ("tsconfig.json", r#"{"extends":"preset"}"#),
+        ("src/index.ts", "import '@/x';\n"),
+        ("src/a/x.ts", "export {};\n"),
+        (
+            "node_modules/preset/package.json",
+            r#"{"main":"generated.json"}"#,
+        ),
+        ("node_modules/preset/generated.json", ""),
+    ]);
+    std::fs::write(
+        project.path("node_modules/preset/generated.json"),
+        b"{\"files\":[\"\xff\"]}",
+    )
+    .unwrap();
+    let original = run_with_timings(&project).2;
+    project.write(
+        "node_modules/preset/generated.json",
+        r#"{"compilerOptions":{"paths":{"@/*":["../../src/a/*"]}}}"#,
+    );
+    let edited = run_with_timings(&project).2;
+    assert_ne!(edited, original, "the repair must change the findings");
+    assert_eq!(edited, project.observe_cold().analysis);
 }
 
 #[test]
