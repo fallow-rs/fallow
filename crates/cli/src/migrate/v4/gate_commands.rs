@@ -5,6 +5,7 @@
 
 use super::super::gates::{Command, Origin};
 use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher};
+use super::gate_calls::{Place, Use, can_start_commands};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
 use std::path::Path;
@@ -17,16 +18,16 @@ pub(super) fn of_edited_file(file: &str, source: &str, kind: Kind) -> Vec<Comman
             for (start, end) in script_values(source) {
                 if let Ok(script) = serde_json::from_str::<String>(&source[start..end]) {
                     scan.dir = parent_dir(file);
+                    scan.start_unit(&script);
                     scan.script(line_of(source, start), &script);
                 }
             }
             // Other tools have commands in this file too, such as lint-staged.
             let scripts: Vec<usize> = scan.found.iter().map(|command| command.line).collect();
-            for (index, line) in source.lines().enumerate() {
+            let lines: Vec<&str> = source.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
                 if line.contains("fallow") && !scripts.contains(&(index + 1)) {
-                    for literal in string_literals(line) {
-                        scan.text(index + 1, literal);
-                    }
+                    scan.literals(index + 1, Place::new(&lines, index));
                 }
             }
         }
@@ -53,6 +54,7 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
             "command",
             "commands",
             "entry",
+            "entrypoint",
             "run",
             "script",
         ];
@@ -61,6 +63,7 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     }
     if let Some(commands) = task_runner_commands(path, source) {
         for (line, command) in commands {
+            scan.start_unit(&command);
             scan.script(line, &command);
         }
         return scan.found;
@@ -70,6 +73,11 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     }
     let shell = is_shell_file(path, extension, source);
     let lines: Vec<&str> = source.lines().collect();
+    let stops = path.parent().is_some_and(|dir| dir.ends_with(".husky"))
+        || lines.iter().any(|line| line.trim().starts_with("set -e"));
+    let is_unit = shell && stops && always_runs(source);
+    scan.start_unit(source);
+    let starts_commands = can_start_commands(file, extension, source);
     for (index, line) in lines.iter().enumerate() {
         let changes_dir = shell && line.trim_start().starts_with("cd ");
         if (!line.contains("fallow") && !changes_dir) || is_comment(line) {
@@ -77,10 +85,13 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
         }
         let end = continued_end(&lines, index);
         let text = lines[index..end].join("\n");
+        if !is_unit {
+            scan.start_unit(&text.replace("\\\n", ""));
+        }
         if shell && !is_exec_form(line) {
             scan.script(index + 1, command_text(&text));
-        } else {
-            scan.code(index + 1, line, &text, &lines[index..]);
+        } else if starts_commands {
+            scan.code(index + 1, &text, Place::new(&lines, index));
         }
     }
     scan.found
@@ -162,6 +173,9 @@ struct Scan<'a> {
     file: &'a str,
     /// The directory of the next command, relative to the project root.
     dir: String,
+    /// The unit of the next command. See `Command::unit`.
+    unit: Option<usize>,
+    units: usize,
     found: Vec<Command>,
 }
 
@@ -170,6 +184,8 @@ impl<'a> Scan<'a> {
         Self {
             file,
             dir: String::new(),
+            unit: None,
+            units: 0,
             found: Vec::new(),
         }
     }
@@ -181,8 +197,15 @@ impl<'a> Scan<'a> {
                 line,
                 runs,
                 origin,
+                unit: self.unit,
             });
         }
+    }
+
+    /// Put the next commands in a unit of their own.
+    fn start_unit(&mut self, script: &str) {
+        self.units += 1;
+        self.unit = always_runs(script).then_some(self.units);
     }
 
     /// Each command of a script on its own line. A script in one string has
@@ -207,37 +230,33 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The command that a line of code starts from a string or from a list.
-    fn code(&mut self, line: usize, text: &str, continued: &str, rest: &[&str]) {
-        let before = self.found.len();
-        let literals = string_literals(text);
-        for literal in literals.iter().filter(|literal| !is_printed(text, literal)) {
-            self.text(line, literal);
-        }
-        if self.found.len() == before {
-            self.call(line, rest);
-        }
-        if self.found.len() == before && literals.is_empty() {
-            self.text(line, continued);
+    /// The commands in the quoted texts of a line.
+    fn literals(&mut self, line: usize, place: Place<'_>) {
+        for (literal, usage) in place.literals() {
+            match usage {
+                Use::Started if literal.trim().contains(' ') => {
+                    let runs = FallowRun::parse(literal, Source::Shell, &mut self.dir.clone());
+                    self.push(line, runs, Origin::Script);
+                }
+                Use::Unknown => self.text(line, literal),
+                Use::Started | Use::Shown => {}
+            }
         }
     }
 
-    /// The call `spawn("fallow", ["audit"])`, also over several lines.
-    fn call(&mut self, line: usize, lines: &[&str]) {
-        const MAX_LINES: usize = 16;
-        let mut words = Vec::new();
-        for text in lines.iter().take(MAX_LINES) {
-            words.extend(string_literals(text));
-            if text.contains(']') {
-                break;
-            }
+    /// The command that a line of code starts from a string or from a list.
+    fn code(&mut self, line: usize, continued: &str, place: Place<'_>) {
+        let before = self.found.len();
+        self.literals(line, place);
+        if self.found.len() == before
+            && let Some(run) = place.call()
+        {
+            let run = run.start_in(&self.dir);
+            self.push(line, vec![run], Origin::Script);
         }
-        let run = words
-            .iter()
-            .position(|word| is_launcher(word))
-            .and_then(|at| FallowRun::from_call(&words[..at], words[at], &words[at + 1..]));
-        let runs = run.map(|run| run.start_in(&self.dir));
-        self.push(line, runs.into_iter().collect(), Origin::Script);
+        if self.found.len() == before && place.literals().is_empty() {
+            self.text(line, continued);
+        }
     }
 
     /// The commands under `keys` and the runs of the Fallow wrappers.
@@ -247,39 +266,40 @@ impl<'a> Scan<'a> {
         };
         let root = document.root();
         let defaults = root.get("variables");
-        let before = root
-            .get("before_script")
-            .or_else(|| root.get("default")?.get("before_script"));
-        let mut pending = vec![(root, String::new())];
-        while let Some((node, inherited)) = pending.pop() {
+        let mut pending = vec![(root, String::new(), None)];
+        while let Some((node, inherited, steps)) = pending.pop() {
             if let Some(items) = node.as_sequence() {
-                pending.extend(items.into_iter().map(|item| (item, inherited.clone())));
+                pending.extend(items.map(|item| (item, inherited.clone(), steps)));
                 continue;
             }
             let dir = working_directory(node).unwrap_or(inherited);
             let Some(map) = node.as_mapping() else {
                 continue;
             };
+            let steps = steps.filter(|_| !is_conditional(node));
             for (key, value) in map.iter() {
                 let key = key.as_str().unwrap_or_default();
                 self.dir.clone_from(&dir);
-                if key == "script"
-                    && let Some(before) = node.get("before_script").or(before)
-                {
+                if key == "script" {
                     // GitLab runs both lists in one shell.
-                    change_dir(before, &mut self.dir);
+                    change_dir(before_script(root, node), &mut self.dir);
                 }
-                if keys.contains(&key) {
-                    if !self.yaml_list(source, value) {
-                        self.yaml_script(source, value, Source::Shell);
-                    }
-                } else if !matches!(key, "name" | "description" | "title") {
-                    self.yaml_script(source, value, Source::Text);
+                self.start_unit(&script_text(value));
+                if key == "run" && self.unit.is_some() {
+                    self.unit = steps.or(self.unit);
                 }
-                pending.push((value, dir.clone()));
+                self.yaml_value(source, key, value, keys);
+                self.units += 1;
+                let items = value.as_sequence().is_some().then_some(self.units);
+                pending.push((value, dir.clone(), items));
             }
+            if keys.contains(&"script") {
+                self.inherited_script(source, root, node);
+            }
+            self.unit = steps;
             self.action_step(source, node);
             if jobs && node.get("uses").is_none() {
+                self.unit = None;
                 self.template_job(source, node, defaults);
             }
         }
@@ -288,6 +308,34 @@ impl<'a> Scan<'a> {
         self.found
             .retain(|command| seen.insert((command.line, command.origin, command.runs.clone())));
         self.found.sort_by_key(|command| command.line);
+    }
+
+    /// The commands in the value of a key. A value of another key can also have
+    /// a command.
+    fn yaml_value(&mut self, source: &str, key: &str, value: YamlNode<'_>, keys: &[&str]) {
+        if keys.contains(&key) {
+            let is_words = matches!(key, "cmd" | "command" | "entry" | "entrypoint");
+            if !is_words || !self.yaml_list(source, value) {
+                self.yaml_script(source, value, Source::Shell);
+            }
+        } else if !matches!(key, "name" | "description" | "title") {
+            self.yaml_script(source, value, Source::Text);
+        }
+    }
+
+    /// The script that a GitLab job takes from another job. It starts in the
+    /// directory of this job.
+    fn inherited_script(&mut self, source: &str, root: YamlNode<'_>, job: YamlNode<'_>) {
+        if job.get("script").is_some() {
+            return;
+        }
+        let Some(script) = job_value(root, job, "script", MAX_EXTENDS) else {
+            return;
+        };
+        self.dir.clear();
+        change_dir(before_script(root, job), &mut self.dir);
+        self.start_unit(&script_text(script));
+        self.yaml_script(source, script, Source::Shell);
     }
 
     /// A command with one word in each item of a list. The result is false for
@@ -434,12 +482,15 @@ impl<'a> Scan<'a> {
 }
 
 /// The directory after the commands of a script.
-fn change_dir(node: YamlNode<'_>, dir: &mut String) {
+fn change_dir(node: Option<YamlNode<'_>>, dir: &mut String) {
+    let Some(node) = node else {
+        return;
+    };
     if let Some(script) = node.as_str() {
         FallowRun::parse(script, Source::Shell, dir);
     }
     for item in node.as_sequence().into_iter().flatten() {
-        change_dir(item, dir);
+        change_dir(Some(item), dir);
     }
 }
 
@@ -468,31 +519,89 @@ fn is_v4(pin: &str) -> bool {
         .is_some_and(|major| major >= 4)
 }
 
-/// Whether a line of code prints a text, as in `console.log("fallow audit")`.
-fn is_printed(line: &str, text: &str) -> bool {
-    let before = line.split(text).next().unwrap_or_default();
-    let before = before.trim_end_matches(['"', '\'', '`']).trim_end();
-    ["debug", "error", "info", "log", "print", "println!", "warn"]
-        .iter()
-        .any(|name| {
-            before
-                .strip_suffix('(')
-                .is_some_and(|call| call.ends_with(name))
+/// GitLab permits eleven levels of `extends`.
+const MAX_EXTENDS: usize = 11;
+
+/// A value of a GitLab job, also from the jobs that it extends. The last name
+/// of the list has priority.
+fn job_value<'a>(
+    root: YamlNode<'a>,
+    job: YamlNode<'a>,
+    key: &str,
+    depth: usize,
+) -> Option<YamlNode<'a>> {
+    if depth == 0 {
+        return None;
+    }
+    let of_parent = |parent: YamlNode<'a>| job_value(root, parent, key, depth - 1);
+    job.get(key)
+        .or_else(|| of_parent(job.get("<<")?))
+        .or_else(|| {
+            let parents = job.get("extends")?;
+            if let Some(name) = parents.as_str() {
+                return of_parent(root.get(name)?);
+            }
+            let names: Vec<_> = parents.as_sequence()?.collect();
+            names
+                .iter()
+                .rev()
+                .find_map(|name| of_parent(root.get(name.as_str()?)?))
         })
 }
 
-/// The quoted texts of a line of code.
-fn string_literals(line: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find(['"', '\'', '`']) {
-        let quote = &rest[open..=open];
-        let body = &rest[open + 1..];
-        let Some(close) = body.find(quote) else {
-            break;
-        };
-        found.push(&body[..close]);
-        rest = &body[close + 1..];
+/// The commands that GitLab runs before the script of a job.
+fn before_script<'a>(root: YamlNode<'a>, job: YamlNode<'a>) -> Option<YamlNode<'a>> {
+    let default = || {
+        let inherit = job_value(root, job, "inherit", MAX_EXTENDS);
+        let is_off = inherit
+            .and_then(|inherit| inherit.get("default"))
+            .and_then(YamlNode::as_bool)
+            == Some(false);
+        if is_off {
+            return None;
+        }
+        root.get("before_script")
+            .or_else(|| root.get("default")?.get("before_script"))
+    };
+    job_value(root, job, "before_script", MAX_EXTENDS).or_else(default)
+}
+
+/// Whether CI can skip a step, or can ignore its failure.
+fn is_conditional(step: YamlNode<'_>) -> bool {
+    ["if", "when", "continue-on-error"]
+        .iter()
+        .any(|key| step.get(key).is_some())
+}
+
+/// The commands of a string or of a list, one on each line.
+fn script_text(node: YamlNode<'_>) -> String {
+    let items = node.as_sequence().into_iter().flatten().map(script_text);
+    node.as_str()
+        .map(str::to_owned)
+        .into_iter()
+        .chain(items)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether each command of a script runs, and whether its failure stops the
+/// script. The caller knows that the shell stops at a line that fails.
+fn always_runs(script: &str) -> bool {
+    const CONDITIONS: &[&str] = &[
+        "!", "+e", "case", "exit", "for", "function", "if", "return", "select", "until", "while",
+    ];
+    let script = script.trim();
+    // `set -e` ignores a failure on the left of `&&`.
+    if script.contains('\n') && script.contains("&&") {
+        return false;
     }
-    found
+    let operators = script
+        .replace("&&", " ")
+        .replace(">&", ">")
+        .replace("&>", ">");
+    !operators.contains(['|', ';', '&'])
+        && !operators.contains("()")
+        && !operators
+            .split_whitespace()
+            .any(|word| CONDITIONS.contains(&word))
 }

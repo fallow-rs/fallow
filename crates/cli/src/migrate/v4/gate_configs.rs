@@ -2,6 +2,7 @@
 //! the directory of another config or name its config with an option.
 
 use super::config::DuplicationFiles;
+use super::files::Plan;
 use super::gates::{Command, GateSettings, duplication_gates};
 use super::health_gates::{HealthGateOptions, SecurityScope};
 use super::invocations::gate_runs::{CONFIG, FallowRun, ROOT};
@@ -23,15 +24,33 @@ enum Source {
 }
 
 /// The commands that read one config, with the settings of that config.
-pub(super) struct Group<'a> {
+struct Group<'a> {
     source: Source,
-    pub settings: std::borrow::Cow<'a, GateSettings>,
-    pub files: DuplicationFiles,
-    pub commands: Vec<Command>,
+    settings: std::borrow::Cow<'a, GateSettings>,
+    files: DuplicationFiles,
+    commands: Vec<Command>,
+}
+
+/// Add the steps for the gates of the project files to the plan.
+pub(super) fn add_steps(
+    plan: &mut Plan,
+    gates: &GateSettings,
+    files: DuplicationFiles,
+) -> Result<(), String> {
+    let commands = std::mem::take(&mut plan.commands);
+    for group in by_config(&plan.root, gates, files, commands)? {
+        for step in group
+            .settings
+            .steps(&group.commands, group.files, &plan.notes)
+        {
+            plan.require(step);
+        }
+    }
+    Ok(())
 }
 
 /// Put the commands in one group for each config.
-pub(super) fn by_config<'a>(
+fn by_config<'a>(
     root: &Path,
     own: &'a GateSettings,
     files: DuplicationFiles,
@@ -69,7 +88,9 @@ pub(super) fn by_config<'a>(
                 .last_mut()
                 .filter(|last| last.file == command.file && last.line == command.line)
             {
-                Some(last) if last.origin == command.origin => last.runs.push(run),
+                Some(last) if last.origin == command.origin && last.unit == command.unit => {
+                    last.runs.push(run);
+                }
                 _ => commands.push(Command {
                     runs: vec![run],
                     ..command.clone()
@@ -109,8 +130,10 @@ fn another_selects_security(root: &Path, own: Option<&str>, files: &[PathBuf]) -
         .any(|text| {
             let key = |line: &str| {
                 let line = line.trim_start().trim_start_matches("security.");
-                line.strip_prefix("candidates")
-                    .is_some_and(|rest| rest.trim_start().starts_with('='))
+                line.split_once("candidates").is_some_and(|(before, rest)| {
+                    (before.is_empty() || before.contains('{'))
+                        && rest.trim_start().starts_with('=')
+                })
             };
             text.contains("security") && (text.contains("\"candidates\"") || text.lines().any(key))
         })

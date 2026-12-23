@@ -12,6 +12,8 @@ use super::support;
 mod clone_gates;
 use clone_gates::CloneStep;
 
+#[path = "gate_calls.rs"]
+mod gate_calls;
 #[path = "gate_commands.rs"]
 mod gate_commands;
 #[path = "invocation_rewrite.rs"]
@@ -170,15 +172,7 @@ pub(super) fn add(
     if changed {
         plan.notes.push(super::baseline_files::version_note(plan));
     }
-    let commands = std::mem::take(&mut plan.commands);
-    for group in super::gate_configs::by_config(&root, gates, health_gates.duplication, commands)? {
-        for step in group
-            .settings
-            .steps(&group.commands, group.files, &plan.notes)
-        {
-            plan.require(step);
-        }
-    }
+    super::gate_configs::add_steps(plan, gates, health_gates.duplication)?;
     // The conversion records the settings of the config, so it comes after the
     // steps that change them.
     for step in conversions {

@@ -1,6 +1,7 @@
 //! The Fallow commands of a script, for the check of the gates. The check also
 //! reads the commands that the rewrite leaves unchanged.
 
+use super::super::health_gates::SecurityScope;
 use super::{
     Change, Command as RuleCommand, Token, command_position, commands, expands, first_word,
     is_command, is_fallow, is_v3_pinned_launcher, options_part, quoted_commands, takes_value,
@@ -32,6 +33,7 @@ const PACKAGE_COMMANDS: &[&str] = &[
     "up",
     "update",
     "upgrade",
+    "use",
     "view",
     "why",
 ];
@@ -68,6 +70,18 @@ const TEXT_OPTIONS: &[&str] = &["--help", "-h", "--version", "-v", "-V"];
 /// Words that come directly before a command.
 const RUNNER_WORDS: &[&str] = &[
     "--", "bunx", "dlx", "exec", "npx", "nohup", "pnpx", "run", "sudo", "x", "{", "(", "!",
+];
+
+/// Words before the name of a package in a workspace.
+const PACKAGE_OPTIONS: &[&str] = &[
+    "--filter",
+    "--package",
+    "--scope",
+    "--workspace",
+    "-F",
+    "-p",
+    "-w",
+    "workspace",
 ];
 
 /// A quoted command can have quoted commands of its own.
@@ -118,10 +132,18 @@ impl FallowRun {
     }
 
     fn from_args(args: &[Token<'_>]) -> Self {
-        let words: Vec<&str> = options_part(args)
-            .iter()
-            .map(|token| plain(token.text))
-            .collect();
+        let mut words = Vec::new();
+        let mut tokens = options_part(args).iter();
+        while let Some(token) = tokens.next() {
+            match redirection(token.text) {
+                // The file is the next word.
+                Some("") => {
+                    tokens.next();
+                }
+                Some(_) => {}
+                None => words.push(plain(token.text)),
+            }
+        }
         Self::from_words(&words)
     }
 
@@ -154,13 +176,21 @@ impl FallowRun {
     }
 
     /// The command of `spawn("fallow", ["audit"])`, from the words of the call.
-    /// Without a word after the program, only a runner or a path shows that the
-    /// word `fallow` is not the name of a package.
+    /// `started` is true when the code starts the program. Else only a runner,
+    /// a path or a command shows that `fallow` is not the name of a package.
+    /// `dynamic` is true when a variable has some of the words.
     pub(in super::super) fn from_call(
         before: &[&str],
         fallow: &str,
         words: &[&str],
+        started: bool,
+        dynamic: bool,
     ) -> Option<Self> {
+        if started {
+            let mut run = Self::from_words(words);
+            run.unnamed = dynamic && run.command.is_empty();
+            return (!run.prints_text()).then_some(run);
+        }
         if words.is_empty() {
             let runs = fallow.contains(['/', '\\'])
                 || before
@@ -176,16 +206,17 @@ impl FallowRun {
         (starts && run.is_command_line() && !run.prints_text()).then_some(run)
     }
 
-    /// The `fallow architecture` command for the same project and scope.
+    /// The `fallow architecture` command for the same project and scope, for
+    /// the directory of this command.
     pub(in super::super) fn architecture_command(&self) -> String {
         let mut text = "fallow".to_owned();
         if let Some(scope) = self.scope.as_deref().filter(|scope| *scope != ".") {
-            text = format!("{text} {scope}");
+            text = format!("{text} {}", quoted(scope));
         }
         text.push_str(" architecture");
         for names in [ROOT, CONFIG] {
             if let Some(value) = self.value(names) {
-                text = format!("{text} {} {value}", names[0]);
+                text = format!("{text} {} {}", names[0], quoted(value));
             }
         }
         text
@@ -290,6 +321,37 @@ impl FallowRun {
 /// The options that select the project and the config.
 pub(in super::super) const ROOT: &[&str] = &["--root", "-r"];
 pub(in super::super) const CONFIG: &[&str] = &["--config", "-c"];
+
+/// A path as one word of a shell command. The shell must still replace a
+/// variable in it.
+fn quoted(value: &str) -> String {
+    if value.contains(['$', '`']) {
+        return if value.contains(char::is_whitespace) {
+            format!("\"{value}\"")
+        } else {
+            value.to_owned()
+        };
+    }
+    super::super::support::shell_path_arg(value).unwrap_or_else(|| value.to_owned())
+}
+
+/// The file of a redirection such as `2>errors.txt`. The result is empty when
+/// the file is the next word, and `None` for another word.
+fn redirection(word: &str) -> Option<&str> {
+    let rest = word.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == '&');
+    let is_placeholder = rest.starts_with('<') && rest.ends_with('>') && rest.len() > 1;
+    (rest.starts_with(['<', '>']) && !is_placeholder).then(|| rest.trim_start_matches(['<', '>']))
+}
+
+/// Whether the words after the command are a sentence, as in
+/// `fallow audit is a command`.
+fn is_prose(args: &[Token<'_>]) -> bool {
+    let is_word = |token: &Token<'_>| {
+        !token.text.is_empty() && token.text.bytes().all(|byte| byte.is_ascii_alphabetic())
+    };
+    matches!(args, [command, one, two, ..]
+        if is_command(command.text) && command.text != "security" && is_word(one) && is_word(two))
+}
 
 /// Whether a word is a short option with its value.
 fn is_attached(word: &str, name: &str) -> bool {
@@ -434,7 +496,7 @@ fn fallow_run(tokens: &[Token<'_>], source: Source) -> Option<FallowRun> {
     run.unnamed = args.is_empty()
         && (is_assignment(tokens[launcher].text)
             || prefix.iter().any(|token| token.text.ends_with('=')));
-    if run.prints_text() || (source == Source::Text && !run.is_command_line()) {
+    if run.prints_text() || (source == Source::Text && (!run.is_command_line() || is_prose(args))) {
         return None;
     }
     if run.unnamed
@@ -446,26 +508,46 @@ fn fallow_run(tokens: &[Token<'_>], source: Source) -> Option<FallowRun> {
     if source == Source::Text {
         return None;
     }
+    starts_program(prefix, args, &run).then_some(run)
+}
+
+/// Whether the program before `fallow` starts it. Another program can have the
+/// word as a file, a package or a text.
+fn starts_program(prefix: &[Token<'_>], args: &[Token<'_>], run: &FallowRun) -> bool {
     let names: Vec<&str> = prefix
         .iter()
         .map(|token| plain(token.text).trim_start_matches('('))
         .filter(|word| !is_assignment(word))
         .filter_map(|word| word.rsplit(['/', '\\']).next())
         .collect();
-    let program = *names.first()?;
+    let Some(program) = names.first() else {
+        return false;
+    };
     let has = |list: &[&str]| names.iter().any(|name| list.contains(name));
-    let manages_packages = has(MANAGERS) && has(PACKAGE_COMMANDS);
-    let starts = has(MANAGERS)
-        || (STARTERS.contains(&program) && !has(PACKAGE_COMMANDS) && !has(OTHER_PROGRAMS));
-    let runs = !run.command.is_empty()
-        || (args.is_empty() && starts)
-        || args
-            .first()
-            .is_some_and(|token| token.text.starts_with('-'))
-        || prefix
+    if names_package(&names) {
+        return false;
+    }
+    let runner = prefix
+        .last()
+        .is_some_and(|token| RUNNER_WORDS.contains(&token.text));
+    let is_option = args.first().is_some_and(|word| word.text.starts_with('-'));
+    let has_path = !args.is_empty() && !is_option;
+    let is_package = has_path
+        && names
             .last()
-            .is_some_and(|token| RUNNER_WORDS.contains(&token.text));
-    (runs && !manages_packages && !OTHER_PROGRAMS.contains(&program)).then_some(run)
+            .is_some_and(|word| PACKAGE_OPTIONS.contains(word));
+    let starts = has(MANAGERS)
+        || (STARTERS.contains(program) && !has(PACKAGE_COMMANDS) && !has(OTHER_PROGRAMS));
+    runner || !run.command.is_empty() || is_option || (starts && !is_package)
+}
+
+/// Whether the words before `fallow` use it as a package, a file or a text.
+pub(in super::super) fn names_package(words: &[&str]) -> bool {
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    words
+        .first()
+        .is_some_and(|program| OTHER_PROGRAMS.contains(program))
+        || (has(MANAGERS) && has(PACKAGE_COMMANDS))
 }
 
 fn is_assignment(word: &str) -> bool {
@@ -475,11 +557,12 @@ fn is_assignment(word: &str) -> bool {
 
 /// Add `--candidates` to a `fallow security` command that is a gate, because
 /// v4 otherwise leaves out the findings that failed the gate in v3. A variable
-/// can already hold the option, and v3 does not have it.
+/// can already hold the option, and v3 does not have it. A command that names
+/// its config or project gets a step, because the edit does not read them.
 pub(super) fn add_candidates(
     launcher: &str,
     args: &[Token<'_>],
-    always: bool,
+    scope: SecurityScope,
     changes: &mut Vec<Change>,
 ) {
     let args = options_part(args);
@@ -497,7 +580,11 @@ pub(super) fn add_candidates(
     if has_child
         || is_v3_pinned_launcher(launcher)
         || run.has_any(&["--candidates", "--help", "-h"])
-        || !(always || super::super::gates::is_security_gate(&run))
+        || [ROOT, CONFIG]
+            .iter()
+            .any(|names| run.value(names).is_some())
+        || !scope.needs_option()
+        || !(scope == SecurityScope::ErrorRules || super::super::gates::is_security_gate(&run))
         || has_variable_option(args)
     {
         return;

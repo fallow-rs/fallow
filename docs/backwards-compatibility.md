@@ -865,7 +865,9 @@ same script or CI job also runs `fallow architecture` or a bare `fallow`
 command. The migration does not add the command. For a `dead-code` call that
 another program starts, such as `timeout 300 fallow dead-code`, and for a call
 in program code, the migration prints a required step with each location. The
-step has the `--root` and `--config` options of the call.
+step has the `--root` and `--config` options of the call. The migration prints
+no step when `fallow architecture` always runs in the same script or in the
+steps of the same job.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
@@ -1853,13 +1855,20 @@ A `fallow security` command is a gate with `--gate`, `--fail-on-findings` or
 `--candidates` to such a command in a package script or a CI file, because v4
 otherwise exits 2 for findings without source evidence. Fallow 3.59 does not
 have this option. The migration does not add it when the config has
-`security.candidates`. If it cannot edit the command safely, or if another
-config of the project has `security.candidates`, it prints a required step with
-the file and line.
+`security.candidates`. If it cannot edit the command safely, it prints a
+required step with the file and line. It also prints the step for a command
+with `--root` or `--config`, and when another config of the project has
+`security.candidates`.
 
-The scan cannot find a command that a program makes from variables. For a
-workspace filter such as `pnpm --filter app`, the step names the config of the
-current directory. Check such commands by hand.
+Check these commands by hand:
+
+- a command that a program makes from variables
+- a command in a JavaScript or TypeScript file that starts no program and
+  exports nothing
+- a command behind a workspace filter such as `pnpm --filter app`: the step
+  names the config of the current directory
+- a GitLab job that extends a job of another file: the scan does not follow
+  the `cd` of that job
 
 You can run the migration again on a migrated project. It then finds the same
 gates.

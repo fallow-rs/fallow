@@ -172,6 +172,8 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         ("timeout 300 npx fallow health", true, false),
         ("sh -c 'npx fallow health'", true, false),
         ("timeout 9 fallow", true, true),
+        ("timeout 9 fallow > result.txt", true, true),
+        ("timeout 9 fallow app", true, true),
         ("fallow . health", true, false),
         (
             "if ! out=$(npx fallow health --format json); then exit 1; fi",
@@ -201,6 +203,7 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         "fallow dupes",
         "npm install fallow",
         "timeout 9 npm install fallow --save-dev",
+        "timeout 9 yarn workspace fallow build",
         "echo fallow health",
         "fallow --version",
     ] {
@@ -282,12 +285,19 @@ fn a_security_gate_keeps_the_v3_scope() {
     migrate(&dir);
     assert_eq!(script(&dir), "fallow security --candidates");
     // The command reads another config, which selects the matches.
-    let script_before = "fallow security --ci --config alt.json";
-    let dir = project(None, script_before);
-    fs::write(dir.path().join("alt.json"), config.to_string()).unwrap();
-    let output = migrate(&dir);
-    assert_eq!(script(&dir), script_before);
-    assert!(!output.stdout.contains("gate on security candidates"));
+    let inline = "security = { candidates = [\"security-sinks\"] }";
+    for (file, text) in [
+        ("alt.json", config.to_string()),
+        ("alt.toml", inline.to_owned()),
+    ] {
+        let script_before = format!("fallow security --ci --config {file}");
+        let dir = project(None, &script_before);
+        fs::write(dir.path().join(file), text).unwrap();
+        fs::write(dir.path().join(".gitignore"), file).unwrap();
+        let output = migrate(&dir);
+        assert_eq!(script(&dir), script_before);
+        assert!(!output.stdout.contains("gate on security candidates"));
+    }
 }
 
 #[test]
@@ -450,7 +460,15 @@ fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
             "`fallow architecture --root app`",
         ),
         (
+            "timeout 9 fallow dead-code --root \"my app\"",
+            "`fallow architecture --root 'my app'`",
+        ),
+        (
             "timeout 9 fallow dead-code && fallow architecture --report-only",
+            "`fallow architecture`",
+        ),
+        (
+            "test -n \"$1\" && fallow architecture || timeout 9 fallow dead-code",
             "`fallow architecture`",
         ),
     ] {
@@ -466,6 +484,8 @@ fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
     }});
     let text = serde_json::to_string_pretty(&package).unwrap();
     fs::write(dir.path().join("package.json"), text).unwrap();
+    assert!(step(&dir).is_some());
+    fs::write(dir.path().join("package.json"), package.to_string()).unwrap();
     assert!(step(&dir).is_some());
     fs::write(
         dir.path().join("Cargo.toml"),
@@ -540,5 +560,106 @@ fn a_duplication_job_with_the_v4_names_still_gets_the_note_about_its_gate() {
             .iter()
             .any(|note| note.starts_with(file) && note.contains("failed on any clone group"));
         assert_eq!(found, has_note, "{text}: {notes:?}");
+    }
+}
+
+#[test]
+fn only_a_command_that_always_runs_covers_the_architecture_gate() {
+    let dead_code = "timeout 9 fallow dead-code";
+    let steps = |second: &str| {
+        format!(
+            "jobs:\n  a:\n    steps:\n      - run: {dead_code}\n      - run: fallow architecture\n{second}"
+        )
+    };
+    for (file, text, has_step) in [
+        (
+            ".gitlab-ci.yml",
+            format!("a:\n  script: [{dead_code}]\nb:\n  script: [fallow architecture]\n"),
+            true,
+        ),
+        (
+            ".gitlab-ci.yml",
+            format!("a:\n  script:\n    - {dead_code}\n    - fallow architecture\n"),
+            false,
+        ),
+        (".github/workflows/ci.yml", steps(""), false),
+        (
+            ".github/workflows/ci.yml",
+            steps("        if: github.ref_name == 'main'\n"),
+            true,
+        ),
+        (
+            "gate.sh",
+            format!(
+                "set -e\nif [ \"$1\" ]; then\n  fallow architecture\nelse\n  {dead_code}\nfi\n"
+            ),
+            true,
+        ),
+        (
+            "gate.sh",
+            format!("set -e\n{dead_code}\nfallow architecture\n"),
+            false,
+        ),
+        (
+            "gate.sh",
+            format!("fallow architecture\n{dead_code}\n"),
+            true,
+        ),
+    ] {
+        let dir = project(None, "echo ok");
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, &text).unwrap();
+        let found = notes(&migrate(&dir))
+            .iter()
+            .any(|note| note.contains("moved cycles") && note.contains(file));
+        assert_eq!(found, has_step, "{text}");
+    }
+}
+
+#[test]
+fn a_call_in_the_code_gets_a_step_and_a_text_does_not() {
+    for (code, has_step) in [
+        ("spawnSync('fallow', [])", true),
+        ("spawnSync('fallow', args)", true),
+        (
+            "spawnSync('fallow', ['app', 'health'], { stdio: 'inherit' })",
+            true,
+        ),
+        ("spawnSync(\n  'fallow',\n  ['app', 'health'],\n)", true),
+        ("execSync('fallow app health')", true),
+        ("export const gate = 'fallow health'", true),
+        ("spawnSync('npm', ['install', 'fallow', 'knip'])", false),
+        ("export const title = 'fallow health'", false),
+        ("const gate = 'fallow health'", false),
+        ("export const note = 'fallow audit is a command'", false),
+        ("console.log(\n  'fallow health')", false),
+    ] {
+        let dir = project(None, "echo ok");
+        fs::write(dir.path().join("gate.mjs"), code).unwrap();
+        let found = notes(&migrate(&dir))
+            .iter()
+            .any(|note| note.contains("failed on such a finding in v3"));
+        assert_eq!(found, has_step, "{code}");
+    }
+}
+
+#[test]
+fn a_gitlab_job_starts_in_the_directory_of_the_job_that_it_extends() {
+    for text in [
+        ".base:\n  before_script: [cd app]\ngate:\n  extends: .base\n  script: [fallow health]\n",
+        ".a:\n  script: [fallow health]\n.b:\n  extends: .a\ngate:\n  extends: [.b]\n  before_script:\n    - cd app\n",
+        "gate:\n  before_script: [cd app]\n  script: [pwd, fallow]\n",
+    ] {
+        let dir = project(None, "echo ok");
+        fs::create_dir(dir.path().join("app")).unwrap();
+        fs::write(dir.path().join("app/.fallowrc.json"), "{}").unwrap();
+        fs::write(dir.path().join(".gitlab-ci.yml"), text).unwrap();
+        let notes = notes(&migrate(&dir));
+        assert!(
+            notes.iter().any(|note| note.contains(".gitlab-ci.yml:")
+                && note.contains("values in `app/.fallowrc.json`")),
+            "{text}: {notes:?}"
+        );
     }
 }

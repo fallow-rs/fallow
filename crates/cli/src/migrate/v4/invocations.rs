@@ -4,7 +4,7 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
-use super::health_gates::{HealthGateOptions, SecurityScope};
+use super::health_gates::HealthGateOptions;
 use super::paths;
 
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
@@ -477,7 +477,7 @@ fn is_v3_pinned_launcher(token: &str) -> bool {
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
 /// or a package spec such as `fallow@3` or `@fallow-rs/fallow@3`. On Windows
 /// the path can have backslashes and the name an extension.
-pub(super) fn is_fallow(token: &str) -> bool {
+fn is_fallow(token: &str) -> bool {
     let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
     let stem = name.rsplit_once('.').map_or(name, |(stem, extension)| {
         let known = ["exe", "cmd", "ps1"]
@@ -1636,9 +1636,8 @@ fn rewrite_invocations(
         if mode.health_gates && starts_command {
             apply_health_gate_migration(args, expanded, preserve, changes, skipped);
         }
-        if starts_command && mode.security.needs_option() {
-            let always = mode.security == SecurityScope::ErrorRules;
-            gate_runs::add_candidates(tokens[launcher].text, args, always, changes);
+        if starts_command {
+            gate_runs::add_candidates(tokens[launcher].text, args, mode.security, changes);
         }
     }
 }

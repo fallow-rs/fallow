@@ -150,6 +150,9 @@ pub(super) struct Command {
     pub line: usize,
     pub runs: Vec<FallowRun>,
     pub origin: Origin,
+    /// The commands of a file with the same number all run, and each of them
+    /// can fail the job. `None` is a command that a condition can skip.
+    pub unit: Option<usize>,
 }
 
 /// Where a command comes from.
@@ -410,7 +413,7 @@ impl GateSettings {
 /// The steps for the checks that v4 moved out of `dead-code`, one for each
 /// command that the user must add.
 fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
-    let mut found: Vec<(String, Affected)> = Vec::new();
+    let mut found: Vec<((String, &str), Affected)> = Vec::new();
     for command in commands {
         for run in command.runs.iter().filter(|run| is_plain_dead_code(run)) {
             let covered = commands
@@ -421,7 +424,7 @@ fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
             if covered || has_architecture_note(notes, command) {
                 continue;
             }
-            let text = run.architecture_command();
+            let text = (run.architecture_command(), run.dir());
             let index = found.iter().position(|(known, _)| *known == text);
             let index = index.unwrap_or_else(|| {
                 found.push((text, Affected::default()));
@@ -432,10 +435,15 @@ fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
     }
     found
         .into_iter()
-        .filter_map(|(text, affected)| {
+        .filter_map(|((text, dir), affected)| {
             affected.step(|lines, _| {
+                let place = if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in the directory `{dir}`")
+                };
                 format!(
-                    "V4 moved cycles, boundary violations and policy violations out of `dead-code`: {lines}. To keep these checks, also run `{text}`."
+                    "V4 moved cycles, boundary violations and policy violations out of `dead-code`: {lines}. To keep these checks{place}, also run `{text}` in the same job or script."
                 )
             })
         })
@@ -453,19 +461,9 @@ fn is_plain_dead_code(run: &FallowRun) -> bool {
 /// The options that switch off the findings gate.
 const REPORTS: &[&str] = &["--report-only", "--no-findings-gate"];
 
-/// Whether a run of both commands is certain when one of them runs. The
-/// scripts of a `package.json` file are separate commands.
+/// Whether a run of both commands is certain when one of them runs.
 fn runs_together(one: &Command, other: &Command) -> bool {
-    let file = &one.file;
-    let shell = [".sh", ".bash", ".zsh", ".ps1", ".cmd", ".bat"]
-        .iter()
-        .any(|extension| file.ends_with(extension));
-    file == &other.file
-        && (one.line == other.line
-            || shell
-            || file.contains(".husky/")
-            || file.starts_with(".github/")
-            || file.contains("gitlab"))
+    one.unit.is_some() && one.unit == other.unit && one.file == other.file
 }
 
 /// Whether a run fails on the architecture findings of `run`.
