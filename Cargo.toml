@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "4.0.0"
+version = "4.0.0-rc.1"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -14,23 +14,23 @@ keywords = ["typescript", "javascript", "lint", "static-analysis", "code-quality
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
-fallow-similar = { version = "4.0.0", path = "crates/similar" }
-fallow-type-aware = { version = "4.0.0", path = "crates/type-aware" }
-fallow-core = { version = "4.0.0", path = "crates/core" }
-fallow-config = { version = "4.0.0", path = "crates/config" }
-fallow-extract = { version = "4.0.0", path = "crates/extract" }
-fallow-coverage-runner = { version = "4.0.0", path = "crates/coverage-runner" }
-fallow-connect = { version = "4.0.0", path = "crates/connect" }
-fallow-engine = { version = "4.0.0", path = "crates/engine", default-features = false }
-fallow-graph = { version = "4.0.0", path = "crates/graph" }
-fallow-io = { version = "4.0.0", path = "crates/io" }
-fallow-mutation-runner = { version = "4.0.0", path = "crates/mutation-runner" }
-fallow-mutation = { version = "4.0.0", path = "crates/mutation" }
-fallow-output = { version = "4.0.0", path = "crates/output" }
-fallow-process = { version = "4.0.0", path = "crates/process" }
-fallow-report-protocol = { version = "4.0.0", path = "crates/report-protocol" }
-fallow-security = { version = "4.0.0", path = "crates/security" }
-fallow-types = { version = "4.0.0", path = "crates/types" }
+fallow-similar = { version = "4.0.0-rc.1", path = "crates/similar" }
+fallow-type-aware = { version = "4.0.0-rc.1", path = "crates/type-aware" }
+fallow-core = { version = "4.0.0-rc.1", path = "crates/core" }
+fallow-config = { version = "4.0.0-rc.1", path = "crates/config" }
+fallow-extract = { version = "4.0.0-rc.1", path = "crates/extract" }
+fallow-coverage-runner = { version = "4.0.0-rc.1", path = "crates/coverage-runner" }
+fallow-connect = { version = "4.0.0-rc.1", path = "crates/connect" }
+fallow-engine = { version = "4.0.0-rc.1", path = "crates/engine", default-features = false }
+fallow-graph = { version = "4.0.0-rc.1", path = "crates/graph" }
+fallow-io = { version = "4.0.0-rc.1", path = "crates/io" }
+fallow-mutation-runner = { version = "4.0.0-rc.1", path = "crates/mutation-runner" }
+fallow-mutation = { version = "4.0.0-rc.1", path = "crates/mutation" }
+fallow-output = { version = "4.0.0-rc.1", path = "crates/output" }
+fallow-process = { version = "4.0.0-rc.1", path = "crates/process" }
+fallow-report-protocol = { version = "4.0.0-rc.1", path = "crates/report-protocol" }
+fallow-security = { version = "4.0.0-rc.1", path = "crates/security" }
+fallow-types = { version = "4.0.0-rc.1", path = "crates/types" }
 
 # Parsing & analysis
 oxc_allocator = "0.158"
