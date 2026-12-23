@@ -83,7 +83,7 @@ const BUILTIN_REPORTERS: &[&str] = &[
 /// Vitest config filenames for file-based activation.
 /// In monorepos, `vitest` may only be in some workspaces, but shared vite configs
 /// embed vitest test configuration. Activate when these files exist.
-const VITEST_CONFIG_FILES: &[&str] = &[
+pub(super) const VITEST_CONFIG_FILES: &[&str] = &[
     "vitest.config.ts",
     "vitest.config.js",
     "vitest.config.mts",
@@ -97,34 +97,6 @@ const VITEST_CONFIG_FILES: &[&str] = &[
     "vite.config.cts",
     "vite.config.cjs",
 ];
-
-/// The test files of a `vitest run` at `root`: the includes of `config`, else
-/// of the config that Vitest finds at `root`. The default include applies
-/// unless the config replaces it. A config that cannot be read gives none.
-#[must_use]
-pub(super) fn run_test_files(root: &Path, config: Option<&str>) -> Vec<PathRule> {
-    let path = match config {
-        Some(config) => Some(root.join(config)),
-        None => VITEST_CONFIG_FILES
-            .iter()
-            .map(|file| root.join(file))
-            .find(|path| crate::discover::project_read::probed_exists(path)),
-    };
-    let default_include = || PathRule::new(VITEST_DEFAULT_INCLUDE);
-    let Some(path) = path else {
-        return vec![default_include()];
-    };
-    let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
-        return Vec::new();
-    };
-    let mut result = config_parser::ParsedConfigAst::with(&source, &path, |ast| {
-        VitestPlugin.resolve_script_config(ast, root, root)
-    });
-    if !result.replace_entry_patterns {
-        result.entry_patterns.push(default_include());
-    }
-    result.entry_patterns
-}
 
 impl Plugin for VitestPlugin {
     fn name(&self) -> &'static str {
@@ -617,7 +589,7 @@ fn push_vitest_include_entries<S: AsRef<str>>(
 
 /// The Vitest default `test.include`, `**/*.{test,spec}.?(c|m)[jt]s?(x)`, as
 /// brace groups that the glob matcher supports.
-const VITEST_DEFAULT_INCLUDE: &str = "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
+pub(super) const VITEST_DEFAULT_INCLUDE: &str = "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
 
 /// The Vitest default `test.benchmark.include`,
 /// `**/*.{bench,benchmark}.?(c|m)[jt]s?(x)`, as brace groups.

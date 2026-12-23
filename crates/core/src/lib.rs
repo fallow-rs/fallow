@@ -233,20 +233,6 @@ impl DeadCodeBackendPrelude<'_> {
         &self.plugin_result
     }
 
-    /// Makes the test files that `mutation.runner` runs at the project root
-    /// test entry points, as a `package.json` script that runs the runner
-    /// does. A script that names test files decides alone, so the plugin
-    /// result then stays as it is.
-    pub fn add_default_test_files(&mut self) {
-        let source = script_entries::SCRIPT_TEST_ENTRY_SOURCE;
-        let entries = &mut self.plugin_result.entry_patterns;
-        if entries.iter().any(|(_, name)| name == source) {
-            return;
-        }
-        let rules = plugins::PluginRegistry::default_test_files(self.config);
-        entries.extend(rules.into_iter().map(|rule| (rule, source.to_owned())));
-    }
-
     pub fn finish(&self) {
         self.progress.finish();
     }
