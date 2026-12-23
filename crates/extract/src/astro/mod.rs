@@ -55,6 +55,7 @@ pub const ENDPOINT_EXPORTS: &[&str] = &[
     "prerender",
 ];
 mod scripts;
+mod styles;
 
 static SCRIPT_PREFIX_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?i)<script\b"));
@@ -794,6 +795,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
         &region_context,
         &mut html_template_assets,
     );
+    styles::merge_bundled_styles(&mut info, template, template_offset);
     let urls = crate::html::runtime_stylesheet_urls_of_links(&html_template_assets, &info.imports);
     info.update_resolver_facts(|facts| facts.runtime_stylesheet_urls = urls);
     // Every mention the two passes above did not classify keeps its binding on
@@ -1035,7 +1037,7 @@ fn analyze_template_scripts(
         }
         let extraction = ExtractionResult::contiguous(body, offset);
         inline_extractor.remap_spans_with(|span| extraction.remap_span(span));
-        extractor.append_shared_state_imports(inline_extractor);
+        extractor.append_client_script(inline_extractor, offset);
     }
     degradation
 }

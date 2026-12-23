@@ -23,6 +23,11 @@ and parse-cache changes.
   time on a file with many unclosed attribute quotes. The tests in
   `crates/extract/src/tests/sfc_blocks.rs` compare the scan with those
   regexes on generated input.
+- `crates/extract/src/astro/`: the blocks that Astro bundles. A `<script>`
+  without an attribute is a module of its own, so
+  `visitor/client_script.rs` gives the locals of its dynamic imports a name
+  that no other block has. A `<style>` without `is:inline` follows the rules
+  of a Vue or Svelte style block.
 - `crates/extract/src/sfc_template/`: template-visible usage for supported
   component formats.
 - `crates/extract/src/css.rs`, `css_imports.rs`, `css_metrics.rs`, `css_classes.rs`,

@@ -1,0 +1,40 @@
+---
+import * as page from '../lib/page';
+const y = page.used;
+---
+<p>{y}</p>
+<script>
+import { one } from '../lib/named';
+one();
+</script>
+<script>
+// The name `page` of this script is not the `page` of the frontmatter.
+const page = await import('../lib/dyn');
+page.used();
+const { d } = await import('../lib/destr');
+d();
+import('../lib/then').then((m) => m.t());
+const all = import.meta.glob('../lib/globbed/*.ts');
+const worker = new Worker(new URL('../workers/w.ts', import.meta.url), { type: 'module' });
+const whole = await import('../lib/whole');
+const missing = import('../lib/missing');
+await import('script-only');
+console.log(all, whole, worker, missing);
+</script>
+<script type="module">
+import('../lib/unprocessed');
+</script>
+<!-- <script>import('../lib/commented');</script> <style>@import '../styles/commented.css';</style> -->
+<style>
+@import 'style-only/ui.css';
+@import '../styles/a.css';
+</style>
+<style lang="scss" is:global>
+@use '../styles/theme';
+</style>
+<style is:inline>
+@import '../styles/inline.css';
+</style>
+<style>
+@import '../styles/missing.css';
+</style>

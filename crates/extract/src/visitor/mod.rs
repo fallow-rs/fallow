@@ -11,6 +11,7 @@ pub use dynamic_import_shapes::extract_import_from_callable;
 use dynamic_import_shapes::*;
 mod bound_member_accesses;
 mod callee_uses;
+mod client_script;
 mod declarations;
 mod decorator_metadata;
 mod helpers;

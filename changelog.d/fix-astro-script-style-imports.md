@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow dead-code` reads dynamic imports in an Astro `<script>` and imports in an Astro `<style>`.** The targets of `import()`, `import.meta.glob`, `new URL(..., import.meta.url)` and a worker script URL are now in use. The same applies to `@import`, `@use`, `@plugin` and `url()` in a style block, also with `lang="scss"`. Before, the package or the file was reported as unused. A target that does not exist is now an `unresolved-import`. Fallow does not read a script with an attribute or an `is:inline` style, because Astro does not bundle them. The first run after the upgrade rebuilds the cache. (Closes [#7222](https://github.com/fallow-rs/fallow/issues/7222))

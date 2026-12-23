@@ -1,0 +1,5 @@
+{
+  "name": "astro-script-style-imports",
+  "private": true,
+  "dependencies": { "astro": "^7.0.0", "script-only": "1.0.0", "style-only": "1.0.0", "unused-control": "1.0.0" }
+}

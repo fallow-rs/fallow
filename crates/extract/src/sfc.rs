@@ -879,7 +879,7 @@ fn scanned_style_syntax(lang: Option<&str>) -> Option<StyleSyntax> {
     }
 }
 
-fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
+pub(crate) fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
     let syntax = scanned_style_syntax(style.lang.as_deref());
     let is_scss = syntax.is_some_and(StyleSyntax::is_preprocessor);
     let block_style = if is_scss {
