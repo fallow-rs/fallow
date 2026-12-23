@@ -1,6 +1,6 @@
 //! A save replaces one analysis and preserves the other analyses in the file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fallow_types::MIGRATE_V4_HINT as MIGRATE;
 use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticAnalysisMode};
@@ -134,10 +134,31 @@ impl BaselineSettings {
         if fields.is_empty() {
             return Ok(());
         }
+        let command = match self.mode.as_str() {
+            "dead-code" => "dead-code",
+            "identity" => "health",
+            _ => "duplication",
+        };
+        let migration = if fields.contains(&"production") || !self.migration_can_align() {
+            String::new()
+        } else {
+            format!(
+                " If Fallow 3 migrated this project, migrate it again before you save. {MIGRATE}"
+            )
+        };
         Err(format!(
-            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. If Fallow 3 migrated this project, migrate it again. {MIGRATE}",
+            "incompatible baseline settings ({}). Use the saved options, or save the baseline again from the project root with the options of this run: `fallow {command} --save-baseline <path>`.{migration}",
             fields.join(", ")
         ))
+    }
+
+    /// True for settings that `migrate v4` can align with the config: the old
+    /// spelling of the keys, or the file set that a migration of a v3
+    /// duplication baseline records.
+    fn migration_can_align(&self) -> bool {
+        self.thresholds != baseline_keys(self.thresholds.clone())
+            || (self.thresholds["ignore_symlinks"] == false
+                && self.thresholds["tests"]["ignore"] == false)
     }
 
     pub(crate) fn production(&self) -> bool {
@@ -382,7 +403,7 @@ impl BaselineFile {
         Ok(value)
     }
 
-    /// Name the baseline file in the migration advice of a load error.
+    /// Name the baseline file in the advice of a load error.
     ///
     /// `fallow migrate v4` reads the baselines that the config names. Only a
     /// command can name this file, so the advice passes its path. `config` is
@@ -395,13 +416,27 @@ impl BaselineFile {
         root: &Path,
         config: Option<&Path>,
     ) -> String {
-        if !error.contains(MIGRATE) {
-            return error.to_owned();
+        let mut error = error.to_owned();
+        if error.contains(MIGRATE)
+            && let Some(advice) = migration_advice(path, root, config)
+        {
+            error = error.replace(MIGRATE, &advice);
         }
-        migration_advice(path, root, config).map_or_else(
-            || error.to_owned(),
-            |advice| error.replace(MIGRATE, &advice),
-        )
+        if error.contains("<path>")
+            && let Ok(real_root) = dunce::canonicalize(root)
+            && let Some(file) = root_relative_arg(path, &real_root)
+        {
+            let option = selected_config(config, root)
+                .and_then(|config| root_relative_arg(&config, &real_root))
+                .map_or_else(String::new, |config| format!("--config {config} "));
+            error = error
+                .replace(
+                    "--save-baseline <path>",
+                    &format!("{option}--save-baseline {file}"),
+                )
+                .replace("<path>", &file);
+        }
+        error
     }
 
     /// The analysis of a v3 single-analysis baseline, or `None` when `value`
@@ -471,6 +506,14 @@ impl BaselineFile {
     }
 }
 
+/// The config when a command does not find it without `--config`.
+fn selected_config(config: Option<&Path>, root: &Path) -> Option<PathBuf> {
+    let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let config = canonical(config?);
+    let default = crate::project_config::find_config_file(root).map(|path| canonical(&path));
+    (default.as_ref() != Some(&config)).then_some(config)
+}
+
 /// The steps that convert the baseline at `path`. `None` when a shell cannot
 /// quote one of the paths.
 fn migration_advice(path: &Path, root: &Path, config: Option<&Path>) -> Option<String> {
@@ -488,15 +531,14 @@ fn migration_advice(path: &Path, root: &Path, config: Option<&Path>) -> Option<S
         option(" --root ", &root_relative_arg(&real_root, &cwd)?);
     }
     // The migration reads a config in the project or in a parent directory of
-    // the project. It finds the default config without an option.
-    let default = crate::project_config::find_config_file(root).map(|path| canonical(&path));
-    if let Some(config) = config.map(canonical).filter(|config| {
-        let readable = config.starts_with(&real_root)
+    // the project.
+    let readable = config.map(canonical).filter(|config| {
+        config.starts_with(&real_root)
             || config
                 .parent()
-                .is_some_and(|dir| real_root.starts_with(dir));
-        readable && default.as_ref() != Some(config)
-    }) {
+                .is_some_and(|dir| real_root.starts_with(dir))
+    });
+    if let Some(config) = selected_config(readable.as_deref(), root) {
         option(" --config ", &root_relative_arg(&config, &real_root)?);
     }
     // The migration refuses a path with a `..` step.

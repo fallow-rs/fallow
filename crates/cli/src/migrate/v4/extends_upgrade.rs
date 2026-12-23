@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 
+use super::bridge_baseline::OwnerSettings;
 use super::files::{Edit, Plan};
 use super::support::{self, render_config_edits};
 use super::{
@@ -27,6 +28,29 @@ pub(super) struct ConfigChain {
 }
 
 impl ConfigChain {
+    /// The settings of the parent configs that name a duplication baseline.
+    /// A migration records the settings of the config that it upgrades.
+    pub(super) fn baseline_owners(&self, root: &Path) -> Result<Vec<OwnerSettings>, String> {
+        let names_baseline = |merged: &&Value| {
+            [
+                "/baselines/duplication",
+                "/baselines/dupes",
+                "/audit/dupesBaseline",
+            ]
+            .iter()
+            .any(|path| merged.pointer(path).is_some())
+        };
+        self.merged
+            .iter()
+            .skip(1)
+            .filter(names_baseline)
+            .map(|merged| {
+                let settings = clone_search_settings(root, merged)?;
+                Ok(OwnerSettings::from_config(&settings.duplication))
+            })
+            .collect()
+    }
+
     /// Give each v3 clone key its v4 name. `settings` are the upgraded
     /// settings of the config that has the keys. Each config of the chain can
     /// change the detection, and v4 can skip test files that v3 reads. Thus a

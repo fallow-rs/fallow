@@ -8,7 +8,9 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_in_dir};
+use serde_json::Value;
+
+use crate::common::{CommandOutput, parse_json, run_fallow_raw_in_dir};
 use crate::migrate_tests::write_clone_pair;
 
 /// Fallow 3 skipped test files, and its migration does not write that to the
@@ -339,12 +341,353 @@ fn a_baseline_of_a_parent_config_gets_the_settings_of_the_child() {
     assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
     let parent = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
     fs::write(root.join("shared.json"), parent).unwrap();
-    let child =
-        r#"{"extends":["./shared.json"],"duplication":{"minTokens":20,"ignore":["**/gen/**"]}}"#;
+    let saved = fs::read_to_string(root.join("base.json")).unwrap();
+    for section in [
+        r#""minTokens":20,"ignore":["**/gen/**"]"#,
+        r#""ignoreSymlinks":true"#,
+    ] {
+        fs::write(root.join("base.json"), &saved).unwrap();
+        let child = format!(r#"{{"extends":["./shared.json"],"duplication":{{{section}}}}}"#);
+        fs::write(root.join(".fallowrc.json"), child).unwrap();
+        migrate(root);
+        assert_eq!(analyzed_files(root), 2, "{section}");
+        assert_eq!(migrate(root), serde_json::json!([]), "{section}");
+    }
+}
+
+/// The error of an incompatible baseline names a command that repairs it.
+#[test]
+fn the_printed_command_repairs_a_baseline_with_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let full = write_clone_pair(root);
+    let config = root.join(".fallowrc.json");
+    let migrated =
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    let check = ["duplication", "--baseline", "base.json"];
+    let convert = ["migrate", "v4", "--write", "--baseline", "base.json"];
+    let save_command = "fallow duplication --save-baseline base.json";
+    for (before, after, keeps_clone) in [
+        // The defaults of v4 are different, and they find the same clone.
+        (migrated, "{}", true),
+        (migrated, r#"{"duplication":{"minTokens":5000}}"#, false),
+        (
+            migrated,
+            r#"{"duplication":{"mode":"exact","minTokens":5000,"ignoreSymlinks":false,"tests":{"ignore":false},
+                "ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#,
+            false,
+        ),
+        // V4 saved these settings, so no migration can change them.
+        (
+            r#"{"duplication":{"minTokens":20}}"#,
+            r#"{"duplication":{"minTokens":30}}"#,
+            false,
+        ),
+    ] {
+        fs::write(&config, before).unwrap();
+        assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+        fs::write(&config, after).unwrap();
+        let error = run_json(root, &check);
+        assert_eq!(error.code, 2, "{after}");
+        assert!(error.stdout.contains(save_command), "{}", error.stdout);
+        let names_migration = error
+            .stdout
+            .contains("fallow migrate v4 --baseline base.json --write");
+        assert_eq!(names_migration, before == migrated, "{}", error.stdout);
+
+        let saved = fs::read_to_string(root.join("base.json")).unwrap();
+        let report = run_json(root, &convert);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        let next = fs::read_to_string(root.join("base.json")).unwrap();
+        assert!(next.contains(&full));
+        assert_eq!(next != saved, keeps_clone, "{after}");
+        assert_eq!(report.stdout.contains(save_command), !keeps_clone);
+        if keeps_clone {
+            let report = run_json(root, &check);
+            assert_eq!(report.code, 0, "{}", report.stdout);
+            assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
+        }
+    }
+
+    fs::write(root.join("other.json"), migrated).unwrap();
+    let error = run_json(root, &[&check[..], &["--config", "other.json"]].concat());
+    let command = "fallow duplication --config other.json --save-baseline base.json";
+    assert!(error.stdout.contains(command), "{}", error.stdout);
+}
+
+/// A command option can give a baseline the settings of a parent config. Such
+/// a baseline passes, so the migration must not change it.
+#[test]
+fn a_baseline_with_the_settings_of_an_option_stays_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let parent = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"loose","ignoreSymlinks":false,
+        "tests":{"ignore":false},"ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#;
+    fs::write(root.join("shared.json"), parent).unwrap();
+    let child = r#"{"extends":["./shared.json"],"duplication":{"mode":"exact"}}"#;
     fs::write(root.join(".fallowrc.json"), child).unwrap();
-    migrate(root);
-    assert_eq!(analyzed_files(root), 2);
-    assert_eq!(migrate(root), serde_json::json!([]));
+    let check = ["duplication", "--mode", "loose"];
+    let save = [&check[..], &["--save-baseline", "base.json"]].concat();
+    assert_ne!(run_json(root, &save).code, 2);
+    let report = run_json(root, &["migrate", "v4", "--write"]);
+    assert_eq!(parse_json(&report)["changes"], serde_json::json!([]));
+    let command = "fallow migrate v4 --write --baseline base.json";
+    assert!(report.stdout.contains(command), "{}", report.stdout);
+    assert_eq!(run_json(root, &check).code, 0);
+
+    // The command of the step does not ask for the same command again.
+    let convert = ["migrate", "v4", "--write", "--baseline", "base.json"];
+    let report = run_json(root, &convert);
+    assert!(!report.stdout.contains(command), "{}", report.stdout);
+    let save = "fallow duplication --save-baseline base.json";
+    assert!(report.stdout.contains(save), "{}", report.stdout);
+}
+
+fn run_json(root: &Path, args: &[&str]) -> CommandOutput {
+    run_fallow_raw_in_dir(root, &[args, &["--format", "json", "--quiet"]].concat())
+}
+
+/// V4 skips all test files, and Fallow 3 skipped only four patterns. A gate
+/// must keep the v3 file set, or the migration must name the settings.
+#[test]
+fn a_duplication_gate_does_not_lose_its_test_files_without_a_message() {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Expected {
+        /// The migration adds the settings.
+        Added,
+        /// The migration changes nothing, and the user copies the printed settings.
+        Step,
+        /// The config already settles the file set.
+        Settled { analyzed: u64 },
+    }
+    use Expected::{Added, Settled, Step};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(&root.join("tests"));
+    // One of the four patterns of v3 skips this file.
+    let extra = format!("export const extra = {:?};", (0..100).collect::<Vec<_>>());
+    fs::write(root.join("extra.test.ts"), extra).unwrap();
+    let extends = r#"{"extends":"./base.json"}"#;
+    let written = r#"{"duplication":{"mode":"exact","threshold":5,"ignoreSymlinks":false}}"#;
+    let v4 = r#"{"duplication":{"mode":"exact","threshold":5}}"#;
+    for (child, parent, expected) in [
+        (
+            r#"{"extends":"./base.json","duplicates":{"mode":"exact","threshold":5}}"#,
+            "{}",
+            Added,
+        ),
+        (
+            r#"{"extends":"./base.json","duplicates":{"mode":"exact"}}"#,
+            r#"{"duplicates":{"threshold":5}}"#,
+            Added,
+        ),
+        // The list of the child replaces the list that the parent gets.
+        (
+            r#"{"extends":"./base.json","duplicates":{"ignore":["**/gen/**"]}}"#,
+            r#"{"duplicates":{"mode":"mild","threshold":5}}"#,
+            Added,
+        ),
+        // Fallow 3.59 or a user of v4 can have written these states.
+        (written, "{}", Step),
+        (extends, written, Step),
+        (
+            r#"{"extends":"./base.json","duplication":{"mode":"exact","ignore":["**/gen/**"]}}"#,
+            written,
+            Step,
+        ),
+        (v4, "{}", Step),
+        (extends, v4, Step),
+        (
+            r#"{"extends":"./base.json","duplication":{"threshold":5}}"#,
+            "{}",
+            Step,
+        ),
+        // Only v4 has the key `tests.ignore`.
+        (
+            r#"{"duplication":{"mode":"exact","threshold":5,"ignoreSymlinks":false,"tests":{"ignore":true}}}"#,
+            "{}",
+            Settled { analyzed: 0 },
+        ),
+        (
+            extends,
+            r#"{"duplication":{"mode":"exact","threshold":5,"tests":{"ignore":false}}}"#,
+            Settled { analyzed: 3 },
+        ),
+    ] {
+        fs::write(root.join(".fallowrc.json"), child).unwrap();
+        fs::write(root.join("base.json"), parent).unwrap();
+        let report = run_json(root, &["migrate", "v4", "--write"]);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        let report = parse_json(&report);
+        let step = printed_settings(&report);
+        assert_eq!(step.is_some(), expected == Step, "{child}: {report}");
+        let unchanged = report["changes"] == serde_json::json!([]);
+        assert_eq!(unchanged, expected != Added, "{child}: {report}");
+        if let Some(settings) = step {
+            assert_eq!(analyzed_files(root), 0, "{child}");
+            let mut config: Value = serde_json::from_str(child).unwrap();
+            for (key, value) in settings["duplication"].as_object().unwrap() {
+                config["duplication"][key] = value.clone();
+            }
+            fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
+        }
+        let analyzed = match expected {
+            Added | Step => 2,
+            Settled { analyzed } => analyzed,
+        };
+        assert_eq!(analyzed_files(root), analyzed, "{child}");
+        let gate = run_json(root, &["duplication"]).code;
+        assert_eq!(gate, i32::from(analyzed > 0), "{child}");
+        let again = parse_json(&run_json(root, &["migrate", "v4", "--write"]));
+        assert_eq!(again["changes"], serde_json::json!([]), "{child}");
+        assert_eq!(printed_settings(&again), None, "{child}");
+    }
+}
+
+const TEST_FILES_STEP: &str = "To keep the v3 file set, set these values in the config: `";
+
+/// The JSON in the step for a config that does not settle its file set.
+fn printed_settings(report: &Value) -> Option<Value> {
+    let notes = report["notes"].as_array()?;
+    let (_, rest) = notes
+        .iter()
+        .find_map(|note| note.as_str()?.split_once(TEST_FILES_STEP))?;
+    serde_json::from_str(rest.split('`').next()?).ok()
+}
+
+/// A v4 baseline without the test files shows that v4 used the config. Other
+/// settings would make the baseline incompatible.
+#[test]
+fn a_gate_with_a_v4_baseline_gets_the_step_for_its_test_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let package = root.join("pkg");
+    write_clone_pair(&package.join("tests"));
+    let config = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","threshold":5,"ignoreSymlinks":false}}"#;
+    fs::write(root.join(".fallowrc.json"), config).unwrap();
+    fs::write(root.join("package.json"), r#"{"workspaces":["pkg"]}"#).unwrap();
+    fs::write(package.join("package.json"), r#"{"name":"pkg"}"#).unwrap();
+    for project in [root, package.as_path()] {
+        let save = ["duplication", "--save-baseline", "base.json"];
+        assert_eq!(run_json(project, &save).code, 0);
+        let report = parse_json(&run_json(root, &["migrate", "v4", "--write"]));
+        assert_eq!(report["changes"], serde_json::json!([]));
+        let notes = report["notes"].to_string();
+        assert!(notes.contains(TEST_FILES_STEP), "{notes}");
+        assert!(notes.contains("save each duplication baseline again"));
+        assert_eq!(run_json(project, &["duplication"]).code, 0);
+        fs::remove_file(project.join("base.json")).unwrap();
+    }
+}
+
+/// Only v4 has `tests.ignore`. The four patterns of v3 would remove these files
+/// from the gate, and the baseline of the package would not fit the config.
+#[test]
+fn an_explicit_test_setting_keeps_the_file_set_of_a_gate() {
+    for (parent, preserve) in [
+        (
+            r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","threshold":5,"tests":{"ignore":false}}}"#,
+            false,
+        ),
+        (
+            r#"{"duplication":{"mode":"exact","threshold":5,"tests":{"ignore":false}}}"#,
+            true,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_clone_pair(&root.join("src/__tests__"));
+        let package = root.join("pkg");
+        write_clone_pair(&package);
+        fs::write(root.join("package.json"), r#"{"workspaces":["pkg"]}"#).unwrap();
+        fs::write(package.join("package.json"), r#"{"name":"pkg"}"#).unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./shared.json"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("shared.json"), parent).unwrap();
+        if !preserve {
+            let save = ["duplication", "--save-baseline", "base.json"];
+            assert_ne!(run_json(&package, &save).code, 2);
+        }
+        let check = ["duplication", "--no-baseline"];
+        let files = || parse_json(&run_json(root, &check))["stats"]["total_files"].clone();
+        let before = files();
+        let mut convert = vec!["migrate", "v4", "--write"];
+        if preserve {
+            convert.push("--preserve-v3-defaults");
+        }
+        assert_eq!(run_json(root, &convert).code, 0);
+        assert_eq!(files(), before, "{parent}");
+        assert_eq!(run_json(root, &check).code, 1, "{parent}");
+        if !preserve {
+            assert_ne!(run_json(&package, &["duplication"]).code, 2);
+        }
+    }
+}
+
+/// The migration cannot edit a package, so the project config must get the v3
+/// file set. Without these settings, the gate passes after the package update.
+#[test]
+fn a_gate_of_a_package_with_v3_names_keeps_its_test_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(&root.join("tests"));
+    let package = root.join("node_modules/@acme/fallow-config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"main":"fallow.json"}"#).unwrap();
+    for (v3, v4) in [
+        (
+            r#"{"duplicates":{"threshold":5}}"#,
+            r#"{"duplication":{"threshold":5}}"#,
+        ),
+        // The resolver gives the v4 name to this section.
+        (
+            r#"{"duplicates":{"mode":"exact","threshold":5}}"#,
+            r#"{"duplication":{"mode":"exact","threshold":5}}"#,
+        ),
+    ] {
+        let config = r#"{"extends":"npm:@acme/fallow-config"}"#;
+        fs::write(root.join(".fallowrc.json"), config).unwrap();
+        fs::write(package.join("fallow.json"), v3).unwrap();
+        let report = run_json(root, &["migrate", "v4", "--write"]);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        assert!(!report.stdout.contains(TEST_FILES_STEP));
+        assert_eq!(migrate(root), serde_json::json!([]), "{v3}");
+        fs::write(package.join("fallow.json"), v4).unwrap();
+        assert_eq!(analyzed_files(root), 2, "{v3}");
+        assert_eq!(run_json(root, &["duplication"]).code, 1, "{v3}");
+    }
+}
+
+/// The migration of 4.0.0-rc.1 wrote this state for a v3 config with `extends`.
+/// No gate fails here, so only a note can show the smaller file set.
+#[test]
+fn a_baseline_without_the_test_files_gets_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(&root.join("tests"));
+    fs::write(root.join("base.json"), "{}").unwrap();
+    let note = "The duplication baseline excludes all detected test files";
+    for (duplication, expected) in [
+        (r#"{"mode":"exact"}"#, true),
+        (r#"{"mode":"exact","tests":{"ignore":true}}"#, false),
+    ] {
+        let config = format!(
+            r#"{{"extends":"./base.json","duplication":{duplication},"baselines":{{"duplication":"saved.json"}}}}"#
+        );
+        fs::write(root.join(".fallowrc.json"), config).unwrap();
+        let save = ["duplication", "--save-baseline", "saved.json"];
+        assert_eq!(run_json(root, &save).code, 0);
+        let report = run_json(root, &["migrate", "v4", "--write"]);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        assert_eq!(report.stdout.contains(note), expected, "{}", report.stdout);
+        assert_eq!(parse_json(&report)["changes"], serde_json::json!([]));
+        assert_eq!(run_json(root, &["duplication"]).code, 0);
+    }
 }
 
 /// The migration records changed settings in the baseline. It must not accept

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::v4::bridge_baseline;
+use super::v4::bridge_baseline::{self, Adoption};
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
     CONFIG_FILE_NAMES, ConfigFormat, DuplicationConfig, FallowConfig, OutputFormat,
@@ -15,7 +15,7 @@ use fallow_engine::baseline::BaselineFile;
 pub(super) use fallow_engine::{
     baseline::{
         BaselineConfigKeys, BaselineKind, BaselineSettings, CloneKeys, clone_keys_need_files,
-        configured_baseline,
+        configured_baseline, matching_clone_keys,
     },
     discover,
     project_config::{find_config_file, try_find_config_file},
@@ -389,9 +389,22 @@ fn add_baseline(
     let upgrade = if source.get("version").is_some() {
         let mut source = source;
         // Several analyses can use one file, so each of them makes the same edit.
-        let adopted = bridge_baseline::adopt_settings(&mut source, &config.duplication);
-        record_v4_duplication_scope(kind, &source, saved);
-        let text = adopted
+        let adoption = bridge_baseline::adopt_settings(
+            &plan.root,
+            &mut source,
+            config,
+            &plan.baseline_owners,
+        )?;
+        let display_path = edit.path.to_string_lossy().replace('\\', "/");
+        match adoption {
+            Adoption::LosesClones => plan.require(save_duplication_note(plan, &display_path)),
+            Adoption::Uncertain => plan.require(align_duplication_note(plan, &display_path)),
+            Adoption::NotNeeded | Adoption::Recorded => {}
+        }
+        if adoption != Adoption::LosesClones {
+            record_v4_duplication_scope(kind, &source, saved);
+        }
+        let text = (adoption == Adoption::Recorded)
             .then(|| serde_json::to_string_pretty(&source))
             .transpose()
             .map_err(|e| e.to_string())?;
@@ -461,13 +474,51 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
 
 /// The file set of a duplication baseline that already has the v4 format. The
 /// run for `root` reports a file that this function cannot read.
-pub(super) fn recorded_duplication_scope(root: &Path, config: &FallowConfig) -> SavedDuplication {
+pub(super) fn recorded_duplication_scope(
+    root: &Path,
+    config: &FallowConfig,
+    owners: &[bridge_baseline::OwnerSettings],
+) -> Result<SavedDuplication, String> {
     let mut saved = SavedDuplication::default();
     if let Some(mut source) = bridge_baseline::read_v4_duplication(root, config) {
-        bridge_baseline::adopt_settings(&mut source, &config.duplication);
-        record_v4_duplication_scope(BaselineKind::Duplication, &source, &mut saved);
+        let adoption = bridge_baseline::adopt_settings(root, &mut source, config, owners)?;
+        if adoption != Adoption::LosesClones {
+            record_v4_duplication_scope(BaselineKind::Duplication, &source, &mut saved);
+        }
     }
-    saved
+    Ok(saved)
+}
+
+/// The step for a baseline whose settings the migration cannot change.
+pub(super) fn save_duplication_note(plan: &Plan, display_path: &str) -> String {
+    let config = &plan.config_option;
+    let save = match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!("run `fallow duplication {config}--save-baseline {arg}`"),
+        None => "save a new duplication baseline".to_owned(),
+    };
+    format!(
+        "{display_path} has other duplication settings than the config. {KEEP_OPTIONS} If not, review the findings of `fallow duplication {config}--no-baseline`. Then, from the project root, {save}. The new baseline accepts all current findings."
+    )
+}
+
+const KEEP_OPTIONS: &str = "If your command passes the saved settings as options, keep the file.";
+
+/// The step for a baseline with the settings of a parent config.
+pub(super) fn align_duplication_note(plan: &Plan, display_path: &str) -> String {
+    let config = &plan.config_option;
+    let align = match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!("run `fallow migrate v4 {config}--write --baseline {arg}`"),
+        None => "save a new duplication baseline".to_owned(),
+    };
+    format!(
+        "{display_path} has the duplication settings of an extended config, and the project config changes them. {KEEP_OPTIONS} If not, {align}."
+    )
+}
+
+pub(super) fn same_settings_note(display_path: &str) -> String {
+    format!(
+        "{display_path} already has the duplication settings of the config. If a command reports incompatible settings, its options differ from the saved options."
+    )
 }
 
 fn upgrade_legacy_baseline(
