@@ -2129,8 +2129,9 @@ resolution does not know the working directory or the `root` option of the
 bundler. It is the nearest directory with a bundler configuration file, or with
 a `package.json` that has scripts or dependencies. A `package.json` that only
 names a directory counts when the directory has an `index.html`. Nuxt reads
-from its `app` directory only, unless the project root has the application
-files. An Nx application counts when it has a `project.json` and an
+from its `app` directory only, for each importer of the project, unless the
+project root has the application files. Nuxt 4 uses an `app` directory with
+sources also in that case (`nuxt_reads_app_dir`). An Nx application counts when it has a `project.json` and an
 `index.html`. The Laravel plugin of Vite turns the `public` lookup off. A
 directory with an `index.html` below the root is the last candidate, because
 the `root` option can name it. When the project declares workspaces, the search

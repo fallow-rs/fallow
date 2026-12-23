@@ -438,14 +438,9 @@ mod tests {
             "web/src/vars.ts",
             "web/public/only.scss",
             "web/src/_kit/_index.scss",
-            "nuxt/main.css",
-            "nuxt/app/main.css",
-            "nuxt/public/icons.css",
             "plain/main.css",
             "plain/site/main.css",
             "plain/site/page.css",
-            "nuxt3/main.css",
-            "nuxt3/app/main.css",
             "laravel/public/main.css",
             "plain/nx/main.css",
         ]
@@ -457,12 +452,9 @@ mod tests {
         fs::write(root.join("web/package.json"), r#"{"name":"web"}"#).unwrap();
         fs::write(root.join("web/index.html"), "").unwrap();
         fs::write(root.join("web/src/package.json"), r#"{"type":"module"}"#).unwrap();
-        fs::write(root.join("nuxt/nuxt.config.ts"), "").unwrap();
         fs::write(root.join("plain/package.json"), r#"{"dependencies":{}}"#).unwrap();
         fs::write(root.join("plain/site/index.html"), "").unwrap();
         for (file, contents) in [
-            ("nuxt3/package.json", r#"{"dependencies":{"nuxt":"3"}}"#),
-            ("nuxt3/app.vue", ""),
             (
                 "laravel/package.json",
                 r#"{"devDependencies":{"laravel-vite-plugin":"3"}}"#,
@@ -502,18 +494,13 @@ mod tests {
                 ("A.vue", StyleImport::None, "/src/theme", None),
                 ("A.svelte", StyleImport::None, "/src/missing", None),
                 ("a.scss", StyleImport::None, "/src/kit", Some(12)),
-                // Nuxt reads from its `app` directory only.
-                ("nuxt/app/a.css", StyleImport::None, "/main.css", Some(14)),
-                ("nuxt/app/a.css", StyleImport::None, "/icons.css", None),
-                // Here the root of the Nuxt project has the application.
-                ("nuxt3/app/a.css", StyleImport::None, "/main.css", Some(19)),
                 // The Laravel plugin turns `public` off.
                 ("laravel/css/a.css", StyleImport::None, "/main.css", None),
                 // An Nx application has no manifest of its own.
-                ("plain/nx/a.css", StyleImport::None, "/main.css", Some(22)),
+                ("plain/nx/a.css", StyleImport::None, "/main.css", Some(17)),
                 // A page below the package is the root only for its own files.
-                ("plain/site/a.css", StyleImport::None, "/main.css", Some(16)),
-                ("plain/site/a.css", StyleImport::None, "/page.css", Some(18)),
+                ("plain/site/a.css", StyleImport::None, "/main.css", Some(13)),
+                ("plain/site/a.css", StyleImport::None, "/page.css", Some(15)),
             ] {
                 let from = if importer.contains('/') {
                     root.join(importer)
@@ -523,6 +510,53 @@ mod tests {
                 assert_resolves(ctx, &from, style, specifier, expected.map(FileId));
             }
         });
+    }
+
+    /// Nuxt has one source directory for each project, also for an importer
+    /// outside of it.
+    #[test]
+    fn nuxt_stylesheets_resolve_from_the_source_directory() {
+        const APP: FileId = FileId(1);
+        const ROOT: FileId = FileId(2);
+        for (sources, version, expected) in [
+            (&["app/app.vue"][..], None, APP),
+            (&["app/app.vue", "pages/index.vue"], Some("^4.2.0"), APP),
+            (
+                &["app/router.options.ts", "pages/index.vue"],
+                Some("^4.2.0"),
+                ROOT,
+            ),
+            (&["app/a.ts", "app.vue"], Some("3"), ROOT),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let root = dir.path();
+            let manifest = version.map_or_else(String::new, |version| {
+                format!(r#"{{"dependencies":{{"nuxt":"{version}"}}}}"#)
+            });
+            for (file, contents) in sources.iter().map(|file| (*file, "")).chain([
+                ("app/theme.css", ""),
+                ("theme.css", ""),
+                ("public/icons.css", ""),
+                ("nuxt.config.ts", ""),
+                ("package.json", manifest.as_str()),
+            ]) {
+                let file = root.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, contents).unwrap();
+            }
+            let (app, outer) = (root.join("app/theme.css"), root.join("theme.css"));
+
+            with_indexed_ctx(root, &[(&app, APP), (&outer, ROOT)], |ctx| {
+                for importer in ["app/a.css", "shared/a.css"] {
+                    let from = root.join(importer);
+                    let style = StyleImport::None;
+                    assert_resolves(ctx, &from, style, "/theme.css", Some(expected));
+                    if expected == APP {
+                        assert_resolves(ctx, &from, style, "/icons.css", None);
+                    }
+                }
+            });
+        }
     }
 
     #[test]
