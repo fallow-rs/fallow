@@ -294,6 +294,8 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(&schema, root, &["doctor"], "doctor");
     for (kind, args) in [
         ("combined", vec![]),
+        ("combined", vec!["--only-analyses", "dead-code"]),
+        ("combined", vec!["--only-analyses", "architecture"]),
         ("dead-code", vec!["dead-code"]),
         (
             "dead-code-grouped",
@@ -318,6 +320,14 @@ fn cli_json_documents_conform_to_output_schema() {
         ("feature-flags", vec!["flags"]),
         ("security", vec!["security"]),
         ("audit", vec!["audit", "--base", "HEAD"]),
+        (
+            "audit",
+            vec!["audit", "--base", "HEAD", "--only-analyses", "architecture"],
+        ),
+        (
+            "audit",
+            vec!["audit", "--base", "HEAD", "--skip-analyses", "architecture"],
+        ),
         ("audit-brief", vec!["audit", "--brief", "--base", "HEAD"]),
     ] {
         run_and_validate(&schema, root, &args, kind);

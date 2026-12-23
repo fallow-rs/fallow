@@ -9,6 +9,40 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 | Bare `fallow --only dead-code` or `fallow --skip dead-code` | Selects or skips both dead code and architecture. | `dead-code` selects or skips only the dead-code report. Use `--only-analyses dead-code,architecture` or `--skip-analyses dead-code,architecture` to keep both together. The same applies to the GitHub Action and GitLab template with an empty command. |
 | Explicit type-aware settings with no selected analysis that uses them | Most options had no effect. | The CLI, MCP and Node reject the input with code 2. A combined run needs dead code, architecture or health. Audit needs its dead-code pass, including architecture. Baseline pruning needs a dead-code or health target. Inherited settings are ignored when no pass uses them. |
 
+### Sections of the combined and audit reports
+
+The JSON of a bare run and of `fallow audit` has a section only for an analysis
+that ran. The CLI, MCP and Node omit the sections of the other analyses. The full report, the
+`--summary` report and the `--lean` report follow the same rule.
+
+- `skipped` names each absent analysis: `dead-code`, `architecture`,
+  `duplication` or `health`.
+- A section with zero counts ran and found nothing.
+- Dead code and architecture share one analysis. In a run without the dead-code
+  report, the `architecture` section holds the data of that analysis, for
+  example `baseline`, `regression` and `production`. The stale baseline data is
+  in `baseline_staleness.architecture`.
+- `summary.total_findings`, `gate_outcomes` and the exit code do not change.
+- An audit without changed files runs no analysis. It has no section, and
+  `changed_files_count` is `0`. `skipped` names only the analyses that the
+  selection or the config leaves out.
+- In an audit, the value `dead-code` still selects or skips both reports. The
+  value `architecture` selects or skips only the architecture report.
+- The review brief runs every analysis, so it has no `skipped` list.
+
+To update a script that reads these reports:
+
+1. Read `skipped` before you read a section. Do not read an absent section as
+   zero findings.
+2. In a run without the dead-code report, read `baseline`, `regression` and the
+   other data of the shared analysis from `architecture`, not from `dead_code`.
+3. Read the stale baseline data of that run from
+   `baseline_staleness.architecture`.
+
+Before v4.0.0, prereleases wrote an empty `dead_code` or `architecture` section
+for a report that the selection left out. `fallow report --from` reads both
+forms.
+
 ## Audit report options in v4 (2026-12-18)
 
 `fallow audit` exits with code 2 for an option that the selected report does

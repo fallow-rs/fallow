@@ -2657,6 +2657,14 @@ export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-
  * How a change of a gate setting, a seal or a policy affects the gates.
  */
 export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
+/**
+ * The analysis of a [`SkippedAnalysis`].
+ */
+export type SkippedAnalysisName = ("dead-code" | "architecture" | "duplication" | "health")
+/**
+ * The reason of a [`SkippedAnalysis`].
+ */
+export type SkipReasonName = ("not-requested" | "off-by-config")
 export type HealthSchemaVersion = 1
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
@@ -3107,7 +3115,7 @@ verdict: AuditVerdict
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
  * `duplication` and `complexity`. An absent section with a count above 0
- * means that the matching `summary.*_skipped` field is true.
+ * means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -3156,14 +3164,87 @@ diff_risk?: DiffRiskCounts
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
+ * Each analysis that the audit leaves out, with the reason, in the order
+ * dead code, architecture, duplication, health. The report has no section
+ * for an analysis in this list. Omitted when the audit leaves out no
+ * analysis.
+ */
+skipped?: SkippedAnalysis[]
+/**
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
 health?: HealthReportSectionSummary
+/**
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -3509,14 +3590,6 @@ export type SecurityVerifierVerdictStatus = ("survivor" | "dismissed" | "needs-h
 export type SecurityBlindSpotsSchemaVersion = 1
 export type CombinedSchemaVersion = 1
 /**
- * The analysis of a [`SkippedAnalysis`].
- */
-export type SkippedAnalysisName = ("dead-code" | "duplication" | "health")
-/**
- * The reason of a [`SkippedAnalysis`].
- */
-export type SkipReasonName = ("not-requested" | "off-by-config")
-/**
  * Counts without individual findings for `--summary`.
  */
 export type CombinedOutputSummary = (CombinedOutputSummary1 & {
@@ -3565,8 +3638,9 @@ health?: HealthReportSectionSummary
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
  * Each analysis that the run skips, with the reason, in the order dead
- * code, duplication, health. The typed programmatic API fills it. The
- * CLI leaves it absent. Omitted when the run skips no analysis.
+ * code, architecture, duplication, health. The report has no section for
+ * an analysis in this list. A section that is present ran, also when its
+ * counts are zero. Omitted when the run skips no analysis.
  */
 skipped?: SkippedAnalysis[]
 /**
@@ -3575,10 +3649,76 @@ skipped?: SkippedAnalysis[]
 kind?: "combined"
 summary: RuleSummary
 dead_code?: DeadCodeCounts
+/**
+ * Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -4375,7 +4515,7 @@ verdict: AuditVerdict
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
  * `duplication` and `complexity`. An absent section with a count above 0
- * means that the matching `summary.*_skipped` field is true.
+ * means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -4421,7 +4561,7 @@ _meta?: (Meta | null)
 /**
  * Dead-code findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.dead_code_skipped` is true.
+ * Also absent when `skipped` names `dead-code`.
  */
 dead_code?: (DeadCodeSection | null)
 /**
@@ -4476,6 +4616,13 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  */
 next_steps?: NextStep[]
 /**
+ * Each analysis that the audit leaves out, with the reason, in the order
+ * dead code, architecture, duplication, health. The report has no section
+ * for an analysis in this list. Omitted when the audit leaves out no
+ * analysis.
+ */
+skipped?: SkippedAnalysis[]
+/**
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
@@ -4488,11 +4635,98 @@ health?: (HealthReportSection | null)
 baseline_staleness?: {
 [k: string]: BaselineStaleness
 }
+/**
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 findings: CheckFinding[]
 summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
+ * Optional architecture inventory, excluded from finding totals and gates.
+ */
+shared_state?: (SharedStateInventory | null)
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Which baseline snapshot was matched, in baseline runs.
+ */
+baseline?: (BaselineMatch | null)
+/**
+ * The answer to `--finding-id`, present only when the run received one
+ * or more `--finding-id` values. The report then holds only the
+ * requested findings. Read `missing` as resolved only when `conclusive`
+ * is true; a scope, a baseline or a filter can hide a finding that still
+ * exists. See [`crate::FindingIdQuery`].
+ */
+finding_id_query?: (FindingIdQuery | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Applied Git refs for exact workspace packages. Absent when no package
+ * baselines were selected, including runs with a global changed-since ref.
+ */
+package_baselines?: PackageBaselineStatus[]
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -10950,6 +11184,18 @@ workspace_package_added?: string[]
  * empty.
  */
 workspace_dependency_added?: string[]
+}
+/**
+ * One analysis that a combined run skips.
+ */
+export interface SkippedAnalysis {
+analysis: SkippedAnalysisName
+reason: SkipReasonName
+/**
+ * The config key that turns the analysis off, for example
+ * `duplication.enabled`. Present only for `off-by-config`.
+ */
+config_key?: (string | null)
 }
 /**
  * Health section of an audit or combined report.
@@ -22797,8 +23043,9 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
 next_steps?: NextStep[]
 /**
  * Each analysis that the run skips, with the reason, in the order dead
- * code, duplication, health. The typed programmatic API fills it. The
- * CLI leaves it absent. Omitted when the run skips no analysis.
+ * code, architecture, duplication, health. The report has no section for
+ * an analysis in this list. A section that is present ran, also when its
+ * counts are zero. Omitted when the run skips no analysis.
  */
 skipped?: SkippedAnalysis[]
 /**
@@ -22807,17 +23054,105 @@ skipped?: SkippedAnalysis[]
 kind?: "combined"
 summary: RuleSummary
 /**
- * Dead-code section of the combined run.
+ * Dead-code section of the combined run. Absent when `skipped` names
+ * `dead-code`.
  */
 dead_code?: (DeadCodeSection | null)
 baseline_staleness?: {
 [k: string]: BaselineStaleness
 }
+/**
+ * Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 findings: CheckFinding[]
 summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
+ * Optional architecture inventory, excluded from finding totals and gates.
+ */
+shared_state?: (SharedStateInventory | null)
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Which baseline snapshot was matched, in baseline runs.
+ */
+baseline?: (BaselineMatch | null)
+/**
+ * The answer to `--finding-id`, present only when the run received one
+ * or more `--finding-id` values. The report then holds only the
+ * requested findings. Read `missing` as resolved only when `conclusive`
+ * is true; a scope, a baseline or a filter can hide a finding that still
+ * exists. See [`crate::FindingIdQuery`].
+ */
+finding_id_query?: (FindingIdQuery | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Applied Git refs for exact workspace packages. Absent when no package
+ * baselines were selected, including runs with a global changed-since ref.
+ */
+package_baselines?: PackageBaselineStatus[]
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -22847,18 +23182,6 @@ telemetry?: (TelemetryMeta | null)
  */
 dead_code?: (Meta | null)
 architecture?: Meta
-}
-/**
- * One analysis that a combined run skips.
- */
-export interface SkippedAnalysis {
-analysis: SkippedAnalysisName
-reason: SkipReasonName
-/**
- * The config key that turns the analysis off, for example
- * `duplication.enabled`. Present only for `off-by-config`.
- */
-config_key?: (string | null)
 }
 /**
  * Envelope emitted by `fallow flags --format json`.

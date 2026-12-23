@@ -254,6 +254,7 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
             },"required":["schema_version","total_findings","findings","summary"]
         });
     }
+    shared_architecture_section(defs)?;
     for name in [
         "ImpactReport",
         "SemanticSymbolTrace",
@@ -276,6 +277,42 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
     project_reports(defs)?;
     headers(defs);
     project_summaries(defs)
+}
+
+/// The `architecture` section of a report without the `dead_code` section also
+/// holds the data of the shared analysis. Each of these fields is optional.
+fn shared_architecture_section(defs: &mut Definitions) -> Result<(), String> {
+    let shared = defs["DeadCodeSection"]["properties"]
+        .as_object()
+        .ok_or("missing dead-code section properties")?
+        .clone();
+    // The writer moves these fields to the report root.
+    let root = [
+        "kind",
+        "baseline_staleness",
+        "workspace_diagnostics",
+        "next_steps",
+    ];
+    for (envelope, scope) in [
+        ("CombinedOutput", "the combined run"),
+        ("AuditOutput", "the audit"),
+    ] {
+        let section = &mut defs[envelope]["properties"]["architecture"];
+        section["description"] = json!(format!(
+            "Architecture section of {scope}. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`."
+        ));
+        let properties = section["properties"]
+            .as_object_mut()
+            .ok_or("missing architecture section properties")?;
+        for (key, schema) in &shared {
+            if !root.contains(&key.as_str()) {
+                properties
+                    .entry(key.clone())
+                    .or_insert_with(|| schema.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The dead-code and architecture reports each write the counts of their own
@@ -351,6 +388,10 @@ fn counts_schema(mut schema: Value) -> Result<Value, String> {
     }
     if let Some(architecture) = properties.get_mut("architecture") {
         remove(architecture, "findings");
+        architecture["properties"]
+            .as_object_mut()
+            .ok_or("missing architecture section properties")?
+            .retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
     }
     if let Some(keys) = schema["required"].as_array_mut() {
         keys.retain(|key| {

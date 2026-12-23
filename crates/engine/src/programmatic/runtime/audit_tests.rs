@@ -519,6 +519,7 @@ fn empty_audit_output_uses_resolved_root_for_head_sha() {
         0,
         std::time::Duration::ZERO,
         StaleBaselineGate::NotNeeded,
+        Vec::new(),
     );
 
     assert!(output.head_sha.is_some());

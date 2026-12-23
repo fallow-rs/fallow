@@ -896,6 +896,7 @@ fn print_failure_followups(root: &Path) {
 #[derive(Clone, Copy)]
 struct CombinedJsonPrintInput<'a> {
     run: &'a fallow_engine::resolved_run::ResolvedRun,
+    architecture: crate::check::ArchitectureSelection,
     check_result: Option<&'a CheckResult>,
     duplication_result: Option<&'a DuplicationResult>,
     health_result: Option<&'a HealthResult>,
@@ -922,6 +923,7 @@ fn combined_json_input<'a>(
 ) -> CombinedJsonPrintInput<'a> {
     CombinedJsonPrintInput {
         run: opts.run,
+        architecture: opts.architecture,
         check_result: sections.check,
         duplication_result: sections.duplication,
         health_result: sections.health,
@@ -1010,7 +1012,10 @@ fn print_combined_json(
             workspace_diagnostics,
             next_steps,
             telemetry_analysis_run_id: run_id.as_deref(),
-            skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
+            skipped: fallow_engine::programmatic::runtime::skipped_analyses(
+                input.run,
+                input.architecture,
+            ),
         };
         let duplication_report = input
             .duplication_result
@@ -1135,7 +1140,10 @@ fn build_combined_json_output(
         workspace_diagnostics,
         next_steps,
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-        skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
+        skipped: fallow_engine::programmatic::runtime::skipped_analyses(
+            input.run,
+            input.architecture,
+        ),
     })
     .and_then(|mut envelope| {
         if let Some(section) = envelope.get_mut("duplication") {

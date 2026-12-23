@@ -177,7 +177,7 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// Number of changed files in the audit scope. When it is 0, the audit
     /// runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
     /// `duplication` and `complexity`. An absent section with a count above 0
-    /// means that the matching `summary.*_skipped` field is true.
+    /// means that `skipped` names the analysis.
     pub changed_files_count: u32,
     /// Git ref the change was diffed against.
     pub base_ref: String,
@@ -217,7 +217,7 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     pub meta: Option<Meta>,
     /// Dead-code findings scoped to the audit changeset. Absent when
     /// `changed_files_count` is 0, because the audit then runs no analysis.
-    /// Also absent when `summary.dead_code_skipped` is true.
+    /// Also absent when `skipped` names `dead-code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<DeadCode>,
     /// Duplication findings scoped to the audit changeset. Absent when
@@ -269,6 +269,12 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// `CheckOutput::next_steps` for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
+    /// Each analysis that the audit leaves out, with the reason, in the order
+    /// dead code, architecture, duplication, health. The report has no section
+    /// for an analysis in this list. Omitted when the audit leaves out no
+    /// analysis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedAnalysis>,
 }
 
 /// Audit command singleton carried by [`AuditOutput`].
@@ -323,7 +329,8 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     /// for each section.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<CombinedMeta>,
-    /// Dead-code section of the combined run.
+    /// Dead-code section of the combined run. Absent when `skipped` names
+    /// `dead-code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     /// Duplication section of the combined run.
@@ -347,8 +354,9 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
     /// Each analysis that the run skips, with the reason, in the order dead
-    /// code, duplication, health. The typed programmatic API fills it. The
-    /// CLI leaves it absent. Omitted when the run skips no analysis.
+    /// code, architecture, duplication, health. The report has no section for
+    /// an analysis in this list. A section that is present ran, also when its
+    /// counts are zero. Omitted when the run skips no analysis.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedAnalysis>,
 }
@@ -374,6 +382,8 @@ pub struct SkippedAnalysis {
 pub enum SkippedAnalysisName {
     /// The dead-code analysis: the `dead_code` section.
     DeadCode,
+    /// The architecture analysis: the `architecture` section.
+    Architecture,
     /// The duplication analysis: the `duplication` section.
     Duplication,
     /// The health analysis: the `health` section.
@@ -814,6 +824,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             Some("run-audit"),
         )

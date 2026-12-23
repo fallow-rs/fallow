@@ -193,9 +193,9 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   failOnFindings?: boolean;
   reportOnly?: boolean;
   base?: string;
-  /** Run only these analyses. A brief reviews each analysis and rejects a selection. */
+  /** Run only these analyses. `dead-code` also selects the architecture report. A brief reviews each analysis and rejects a selection. */
   onlyAnalyses?: AnalysisName[];
-  /** Omit these analyses. A brief reviews each analysis and rejects a selection. */
+  /** Omit these analyses. `dead-code` also skips the architecture report. A brief reviews each analysis and rejects a selection. */
   skipAnalyses?: AnalysisName[];
   gate?: "new-only" | "all";
   worsened?: "warn" | "error" | "off";

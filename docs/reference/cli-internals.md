@@ -1481,6 +1481,13 @@ lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
   still runs, and `resolve_architecture_selection` removes only its
   architecture findings. That function reads no config key.
 
+`skipped_analyses` names `dead-code` or `architecture` when the selection of a
+bare run or an audit leaves that report out. The JSON writers read only this list to omit a section
+(`SharedReports` in `crates/output/src/wire.rs`), so `skipped` and the sections
+cannot disagree. Without the `dead_code` section, `architecture` holds the data
+of the shared analysis. `read_report` restores that section as the shared
+analysis for the renderers of a saved report.
+
 `plan_run` applies this rule to each analysis:
 
 1. `Named` gives `Run`.

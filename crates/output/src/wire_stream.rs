@@ -25,10 +25,12 @@ use crate::json_paths::{RootPrefix, strip_root_prefix_str};
 use crate::json_paths_stream::relative;
 use crate::json_writer::{JsonOut, write_compact};
 use crate::lean_pass::{TypeTally, remove_shared_text, shared_action_text, tally_action};
-use crate::wire::{Counts, REPORT_PROTOCOL_VERSION, complexity_rule_code, styling_rule_code};
+use crate::wire::{
+    Counts, REPORT_PROTOCOL_VERSION, SharedReports, complexity_rule_code, styling_rule_code,
+};
 use crate::{
     ARCHITECTURE_RESULT_KEYS, BaselineStaleness, CheckEnvelope, CheckOutputInput, HealthReport,
-    architecture_meta, check_meta, duplication_meta, health_meta, retain_reported_rules,
+    check_meta, duplication_meta, health_meta, retain_reported_rules,
 };
 
 // ---------------------------------------------------------------------------
@@ -987,22 +989,31 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
         .check
         .as_ref()
         .and_then(|c| c.extras.baseline_staleness.as_ref());
+    let shared_reports = SharedReports::from_skipped(&input.skipped);
     if let Some(section) = &input.check {
+        let (slice, counts) = if shared_reports == SharedReports::Architecture {
+            (CheckSlice::ArchitectureOnly, &arch_counts)
+        } else {
+            (CheckSlice::DeadCodeOnly, &check_counts)
+        };
         write_combined_check_section(
             &mut obj,
             section,
+            slice,
             &prefix,
             &harmonized,
-            check_counts.as_ref().unwrap_or(&Counts::new()),
+            counts.as_ref().unwrap_or(&Counts::new()),
             &root_str,
         )?;
-        write_combined_architecture_section(
-            &mut obj,
-            section,
-            &prefix,
-            &harmonized,
-            arch_counts.as_ref().unwrap_or(&Counts::new()),
-        )?;
+        if shared_reports == SharedReports::Both {
+            write_combined_architecture_section(
+                &mut obj,
+                section,
+                &prefix,
+                &harmonized,
+                arch_counts.as_ref().unwrap_or(&Counts::new()),
+            )?;
+        }
     }
 
     let health_baseline = input
@@ -1010,6 +1021,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
         .and_then(|h| h.summary.baseline_staleness.as_ref());
     write_combined_hoisted_baselines(
         &mut obj,
+        shared_reports,
         check_baseline,
         duplication_baseline,
         health_baseline,
@@ -1028,6 +1040,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
 
 fn write_combined_hoisted_baselines(
     obj: &mut ObjWriter<'_, '_>,
+    shared_reports: SharedReports,
     check_baseline: Option<&BaselineStaleness>,
     duplication_baseline: Option<&BaselineStaleness>,
     health_baseline: Option<&BaselineStaleness>,
@@ -1040,7 +1053,8 @@ fn write_combined_hoisted_baselines(
     let mut bs = ObjWriter::open(obj.writer)?;
     for &section_key in crate::wire::BASELINE_STALENESS_SECTION_ORDER {
         let value = match section_key {
-            "dead_code" => check_baseline,
+            "dead_code" if shared_reports != SharedReports::Architecture => check_baseline,
+            "architecture" if shared_reports == SharedReports::Architecture => check_baseline,
             "duplication" => duplication_baseline,
             "health" => health_baseline,
             _ => None,
@@ -1052,20 +1066,36 @@ fn write_combined_hoisted_baselines(
     bs.close()
 }
 
+/// Write the section that holds the data of the shared analysis. It is
+/// `dead_code`, or `architecture` when the run leaves the dead-code report out.
 fn write_combined_check_section(
     obj: &mut ObjWriter<'_, '_>,
     section: &crate::combined_output::CombinedCheckJsonSection<'_>,
+    slice: CheckSlice,
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
     counts: &Counts,
     root_str: &str,
 ) -> Result<(), serde_json::Error> {
-    let arch_total: usize = count_check_rules(section.results, CheckSlice::ArchitectureOnly)
-        .values()
-        .sum();
-    let check_total = section.results.total_findings().saturating_sub(arch_total);
+    let (key, kind, envelope, other) = if slice == CheckSlice::ArchitectureOnly {
+        (
+            "architecture",
+            "architecture",
+            CheckEnvelope::Architecture,
+            CheckSlice::DeadCodeOnly,
+        )
+    } else {
+        (
+            "dead_code",
+            "dead-code",
+            CheckEnvelope::DeadCode,
+            CheckSlice::ArchitectureOnly,
+        )
+    };
+    let other_total: usize = count_check_rules(section.results, other).values().sum();
+    let check_total = section.results.total_findings().saturating_sub(other_total);
     let output = check_envelope(CheckOutputInput {
-        schema_version: CheckEnvelope::DeadCode.schema_version(),
+        schema_version: envelope.schema_version(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         results: section.results,
         elapsed: section.elapsed,
@@ -1074,15 +1104,15 @@ fn write_combined_check_section(
         workspace_diagnostics: Vec::new(),
         next_steps: Vec::new(),
     });
-    let dc_total: usize = counts.values().sum();
+    let rule_total: usize = counts.values().sum();
     let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
-        crate::wire::retain_owned_counts(map, "dead-code");
-        map.insert("total_findings".into(), json!(dc_total));
+        crate::wire::retain_owned_counts(map, kind);
+        map.insert("total_findings".into(), json!(rule_total));
         map.insert("by_rule".into(), serde_json::to_value(counts)?);
     }
 
-    obj.key("dead_code")?;
+    obj.key(key)?;
     let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field("version", &relative(&output.version, prefix))?;
@@ -1140,9 +1170,9 @@ fn write_combined_check_section(
     let mut arr = ArrWriter::open(sec.writer)?;
     write_check_findings(
         &mut arr,
-        "dead-code",
+        kind,
         section.results,
-        CheckSlice::DeadCodeOnly,
+        slice,
         prefix,
         &harmonized.dead_code,
         section.config_fixable,
@@ -1681,18 +1711,17 @@ fn build_combined_wire_meta<M: CloneMetadata>(
             if let Some(check) = map.shift_remove("check") {
                 map.insert("dead_code".into(), check);
             }
-            if let Some(rules) = map
-                .get_mut("dead_code")
-                .and_then(|m| m.get_mut("rules"))
-                .and_then(Value::as_object_mut)
-            {
-                let mut arch = architecture_meta();
-                arch.rules
-                    .retain(|rule, _| rules.shift_remove(rule).is_some());
-                map.insert(
-                    "architecture".into(),
-                    serde_json::to_value(arch).unwrap_or_else(|_| json!({})),
-                );
+            match SharedReports::from_skipped(&input.skipped) {
+                SharedReports::Both => {
+                    if let Some(architecture) = map
+                        .get_mut("dead_code")
+                        .and_then(crate::wire::take_architecture_meta)
+                    {
+                        map.insert("architecture".into(), architecture);
+                    }
+                }
+                SharedReports::DeadCode => {}
+                SharedReports::Architecture => crate::wire::move_architecture_meta(map),
             }
         }
         return CombinedWireMeta {

@@ -419,8 +419,9 @@ pub struct AuditArgs {
 
     /// Run only these analyses (comma-separated: `dead-code`,
     /// `architecture`, `duplication`, `health`), replacing `audit.deadCode`,
-    /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`)
-    /// and walkthroughs always run every analysis, so they reject this option.
+    /// `audit.health`, and `audit.duplication`. `dead-code` also selects the
+    /// architecture report. Review briefs (`--brief`) and walkthroughs always
+    /// run every analysis, so they reject this option.
     #[arg(
         long = "only-analyses",
         value_delimiter = ',',
@@ -432,7 +433,8 @@ pub struct AuditArgs {
 
     /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
     /// `duplication`, `health`) in addition to the `audit.*` config settings.
-    /// Review briefs (`--brief`) and walkthroughs reject this option.
+    /// `dead-code` also skips the architecture report. Review briefs
+    /// (`--brief`) and walkthroughs reject this option.
     #[arg(
         long = "skip-analyses",
         value_delimiter = ',',

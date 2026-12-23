@@ -245,6 +245,7 @@ pub fn serialize_audit_programmatic_json(
             workspace_changes: Some(output.workspace_changes),
             workspace_diagnostics,
             next_steps: output.next_steps,
+            skipped: output.skipped,
         },
         output.telemetry_analysis_run_id.as_deref(),
     )

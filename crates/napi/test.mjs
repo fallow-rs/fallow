@@ -699,13 +699,39 @@ await assert.rejects(analyze({ kind: "health", onlyAnalyses: ["health"] }), /com
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["unused-fil"] }), /unused-file/);
 for (const filters of [{ onlyAnalyses: ["architecture"] }, { skipAnalyses: ["dead-code"] }]) {
   const report = await analyze({ root, ...filters });
-  assert.equal(report.dead_code.total_findings, 0);
+  assert.equal(report.dead_code, undefined);
+  assert.ok(report.skipped.some((entry) => entry.analysis === "dead-code"));
+  assert.ok(!report.skipped.some((entry) => entry.analysis === "architecture"));
   assert.equal(findingsFor(report.architecture, "circular-dependency").length, 1);
 }
 for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["architecture"] }]) {
   const report = await analyze({ root, ...filters });
-  assert.equal(report.architecture.total_findings, 0);
+  assert.equal(report.architecture, undefined);
+  assert.ok(report.skipped.some((entry) => entry.analysis === "architecture"));
+  assert.ok(!report.skipped.some((entry) => entry.analysis === "dead-code"));
   assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
+}
+{
+  const project = makeFixture();
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: project,
+    });
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  writeFileSync(join(project, "src/added.ts"), "export const added = 1;\n");
+  for (const [filters, present, absent] of [
+    [{ onlyAnalyses: ["architecture"] }, "architecture", "dead-code"],
+    [{ skipAnalyses: ["architecture"] }, "dead_code", "architecture"],
+  ]) {
+    const report = await audit({ root: project, base: "HEAD", ...filters });
+    assert.equal(report.changed_files_count, 1);
+    assert.equal(report[absent.replace("-", "_")], undefined);
+    assert.ok(report[present]);
+    assert.ok(report.skipped.some((entry) => entry.analysis === absent));
+    assert.ok(validator(report), JSON.stringify(validator.errors));
+  }
 }
 await assert.rejects(analyze({ kind: "duplication", minScore: 90 }), /minScore/);
 for (const [run, options, message] of [

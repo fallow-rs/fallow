@@ -129,6 +129,7 @@ fn audit_in_context(
     // too.
     load_audit_baselines(resolved, &run, options)?;
     let stale_gate = StaleBaselineGate::of_audit(options, resolved, &run);
+    let skipped = super::skipped_analyses(&run, analysis.gates.architecture);
     let empty_output = |base| {
         empty_audit_output(
             options,
@@ -137,6 +138,7 @@ fn audit_in_context(
             changed_files_count,
             start.elapsed(),
             stale_gate,
+            skipped.clone(),
         )
     };
 
@@ -211,6 +213,7 @@ fn audit_in_context(
         cleared_complexity,
         workspace_changes: outcome.manifests.workspace_changes(),
         next_steps,
+        skipped,
         telemetry_analysis_run_id: None,
     };
     Ok(finish_audit(
@@ -685,6 +688,7 @@ fn empty_audit_output(
     changed_files_count: usize,
     elapsed: std::time::Duration,
     stale_gate: StaleBaselineGate,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
     let side = if base.is_head_of_shallow_clone(root) {
         AuditBase::Missing
@@ -726,6 +730,7 @@ fn empty_audit_output(
         cleared_complexity: None,
         workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         next_steps: Vec::new(),
+        skipped,
         telemetry_analysis_run_id: None,
     };
     finish_audit(options, output, stale_gate, side)

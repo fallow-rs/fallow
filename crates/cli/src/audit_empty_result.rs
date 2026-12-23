@@ -8,6 +8,7 @@ use crate::audit::AuditFlags;
 pub(super) fn empty_audit_result(
     base: fallow_engine::repo_refs::ResolvedAuditBase,
     opts: &AuditOptions<'_>,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
     elapsed: Duration,
 ) -> AuditResult {
     crate::run_facts::observe(|facts| facts.note_final_result_count(0));
@@ -101,5 +102,6 @@ pub(super) fn empty_audit_result(
         change_anchors: Vec::new(),
         diff_index: None,
         critical_entries: critical_entries::report(opts, None, None, &FxHashSet::default()),
+        skipped,
     }
 }

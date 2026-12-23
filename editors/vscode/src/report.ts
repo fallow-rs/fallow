@@ -124,17 +124,20 @@ export function parseReport(text: string): unknown {
   if (Object.hasOwn(report, "dupes") || report.kind === "dupes") {
     throw new Error("This report uses dupes. Update Fallow to use duplication.");
   }
-  if (report.dead_code) {
-    const check = report.dead_code;
+  // A run without the dead-code report has the shared analysis in `architecture`.
+  const check = report.dead_code ?? report.architecture;
+  if (check) {
+    const architecture = report.dead_code ? report.architecture : undefined;
     const keys: Record<string, string> = LEGACY_COLLECTIONS;
     for (const key of Object.values(keys)) check[key] = [];
-    for (const row of [...check.findings, ...(report.architecture?.findings ?? [])] as Row[]) {
+    for (const row of [...check.findings, ...(architecture?.findings ?? [])] as Row[]) {
       const key = row.rule === "missing-suppression-reason" ? "stale_suppressions" : keys[row.rule];
       if (key) check[key].push(expand(row));
     }
-    check.summary.by_rule = { ...check.summary.by_rule, ...report.architecture?.summary.by_rule };
+    check.summary.by_rule = { ...check.summary.by_rule, ...architecture?.summary.by_rule };
     report.check = check;
-    if (report._meta) report._meta.check = report._meta.dead_code;
+    if (report._meta)
+      report._meta.check = report.dead_code ? report._meta.dead_code : report._meta.architecture;
   }
   if (report.duplication) {
     report.duplication.clone_groups = report.duplication.findings
