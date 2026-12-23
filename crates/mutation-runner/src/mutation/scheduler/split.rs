@@ -375,6 +375,7 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
             STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
             LOOP_SETTLES: job.flags.contains(JobFlags::LOOP_SETTLES),
             ERROR_KILL_RETRY: job.flags.contains(JobFlags::ERROR_KILL_RETRY),
+            CONTROLS_ERROR_KILL: job.flags.contains(JobFlags::CONTROLS_ERROR_KILL),
             PARTIAL_STAGES: job.flags.contains(JobFlags::PARTIAL_STAGES),
             ISOLATE_PASSING_BATCHES: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
             SHARE_PROCESS: job.flags.contains(JobFlags::SHARE_PROCESS),

@@ -1413,7 +1413,7 @@ exception (see [Timeouts](#timeouts)).
 | `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
 | `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
 | `killed` (non-assertion error under load) | `killed` by the same test, or by an assertion failure | `killed` |
-| `killed` (non-assertion error under load) | `killed` by an error of another test | run of the two killing tests: `killed` when one of them fails again, else `flaky` |
+| `killed` (non-assertion error under load) | `killed` by an error of another test | one more run with the two killing tests: `killed` when one of them fails again, else `flaky` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1525,19 +1525,27 @@ exception (see [Timeouts](#timeouts)).
   - A kill by the same first killing test is `killed`.
   - An assertion failure of another test is also `killed`, because an
     assertion kill needs no repeat.
-  - For an `error` of another test, the mutant runs one more time with only
-    the two killing tests. It is `killed` when one of them fails again. Two
-    unrelated transient errors do not repeat, so that mutant is `flaky`.
-    Under recent load, a failure in this run also gets a control run. When
-    the `--time-budget` deadline ends before this run, the mutant is `flaky`.
+  - For an `error` of another test, the mutant runs one more time with the
+    two killing tests. A test can need an earlier test of its file, so the
+    run also has each earlier test of these files. A runner without
+    `test_filter` runs the whole files. The mutant is `killed` when one of
+    the two tests fails again, or when a test fails with an assertion. An
+    `error` kill in this run always gets a control run. Two unrelated
+    transient errors do not repeat, so that mutant is `flaky`.
+  - When the `--time-budget` deadline or a signal ends the retries before
+    this run is complete, the mutant is `flaky`. The report keeps the two
+    earlier runs in `attempts`, and the completion is `partial`.
   - In kill-matrix mode, the two runs must have the same killing tests, or
     the second run must be a kill by an assertion failure. Otherwise the
     mutant is `flaky`.
   - A target run of `--kill-matrix-for` must have the same killing tests.
-  The added time is one run of two tests, and at most one control run, for
-  each mutant with two `error` kills by different tests. The pass also starts
-  its companions and dry-runs the test files of these tests. A run without
-  such a mutant takes no added time.
+
+  The added time is one confirmation pass for the mutants with two `error`
+  kills by different tests. For each such mutant, the pass usually has one run
+  of at most two test files, and one control run when that run ends in an
+  `error` kill. When the control run fails, the mutant runs again without the
+  failed test. The pass also starts its companions, and they dry-run these test
+  files. A run without such a mutant has no added time.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active
