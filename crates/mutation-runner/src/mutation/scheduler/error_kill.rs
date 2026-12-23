@@ -19,13 +19,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fallow_output::{MutantFailureKind, MutantStatus};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::protocol::{RunResult, TestStatus};
 use super::control::ControlOutcome;
 use super::partial_kill::PartialCheck;
 use super::window::TIMEOUT_BASE_MS;
-use super::{Attempt, Capabilities, Job, ScheduleError, Worker, reserve};
+use super::{Attempt, Capabilities, DryRunFacts, Job, ScheduleError, Worker, reserve};
 
 /// How long an unsettled timeout or slow run keeps load pressure active for
 /// error-kill confirmation.
@@ -87,27 +87,53 @@ pub(super) fn has_error_killer(result: &RunResult, attempt: &Attempt, bail: bool
 /// The tests to run in the control check for a load-era error kill. Whole-file
 /// runners (`!caps.test_filter`), non-bail runs, and unhandled errors use all
 /// remaining tests of the run so file-level counts and order match. Filtering
-/// bail runs replay the prefix of `tests` up to and including `killer` so any
-/// test setup earlier in the run is preserved.
+/// bail runs replay the prefix of `tests` up to and including `killer`. The
+/// runner runs a file in its own order, so a test of the prefix that comes
+/// after the killer in its file did not run, and stays out. Each test of the
+/// control run can depend on the state of the tests before it in its file, so
+/// the control run also has these tests, when they are in `tests`.
 fn control_context(
     tests: &[String],
-    killed_by: Option<&str>,
+    (killed_by, facts): (Option<&str>, Option<&DryRunFacts>),
     caps: Capabilities,
     bail: bool,
     is_failed: impl Fn(&str) -> bool,
 ) -> Vec<String> {
-    let slice = if caps.test_filter
-        && bail
-        && let Some(killer) = killed_by
-        && let Some(pos) = tests.iter().position(|test| test == killer)
-    {
-        &tests[..=pos]
-    } else {
-        tests
-    };
-    slice
+    let prefix = killed_by
+        .filter(|_| caps.test_filter && bail)
+        .and_then(|killer| {
+            let last = tests.iter().position(|test| test == killer)?;
+            Some((killer, &tests[..=last]))
+        });
+    let in_context: Option<FxHashSet<String>> = prefix.map(|(killer, prefix)| {
+        let Some(facts) = facts else {
+            return prefix.iter().cloned().collect();
+        };
+        let after_killer = |test: &String| {
+            facts
+                .earlier_in_file(test)
+                .iter()
+                .any(|earlier| earlier == killer)
+        };
+        let replayed: Vec<String> = prefix
+            .iter()
+            .filter(|test| !after_killer(test))
+            .cloned()
+            .collect();
+        facts
+            .through_killers(&replayed)
+            .into_iter()
+            .chain(replayed)
+            .collect()
+    });
+    tests
         .iter()
-        .filter(|test| !is_failed(test))
+        .filter(|test| {
+            in_context
+                .as_ref()
+                .is_none_or(|context| context.contains(*test))
+                && !is_failed(test)
+        })
         .cloned()
         .collect()
 }
@@ -220,10 +246,10 @@ impl Worker<'_> {
         {
             return Ok(ErrorKillCheck::Rerun);
         }
-        let control_tests =
-            control_context(tests, attempt.killed_by.as_deref(), caps, bail, |test| {
-                self.memo.is_failed(test)
-            });
+        let killer = attempt.killed_by.as_deref();
+        let control_tests = control_context(tests, (killer, self.facts), caps, bail, |test| {
+            self.memo.is_failed(test)
+        });
         if control_tests.is_empty() {
             return Ok(ErrorKillCheck::Rerun);
         }

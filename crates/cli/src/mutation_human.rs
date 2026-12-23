@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
-use fallow_mutation_runner::mutation::split_control_run_failure;
+use fallow_mutation_runner::mutation::{gate_measurements, split_control_run_failure};
 use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
@@ -853,16 +853,12 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             let _ = writeln!(out, "{}", result.text(counts));
         }
     }
+    let (gate_score, gate_coverage) = gate_measurements(report);
     if let Some(min_score) = min_score {
-        write_minimum_line(out, "Minimum score", report.summary.score, min_score);
+        write_minimum_line(out, "Minimum score", gate_score, min_score);
     }
     if let Some(min_coverage) = min_coverage {
-        write_minimum_line(
-            out,
-            "Minimum coverage",
-            report.summary.coverage,
-            min_coverage,
-        );
+        write_minimum_line(out, "Minimum coverage", gate_coverage, min_coverage);
     }
     let typecheck_not_run = report.runner.as_ref().is_some_and(|runner| {
         runner
