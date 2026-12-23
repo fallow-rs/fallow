@@ -1,0 +1,4 @@
+### Fixed
+
+- **`fallow dead-code` no longer reports the page exports of a route that an Astro integration injects.** The `entrypoint` of `injectRoute` now gives `getStaticPaths`, `prerender`, `partial` and the endpoint methods the same credit as a file in `src/pages`. The modules of `addMiddleware`, `addClientDirective`, `addDevToolbarApp`, `addRenderer` and `setAdapter` get credit for the exports that Astro reads. A file that only one of these functions names is no longer an `unused-file`. Other exports of these modules are still reported. (Closes [#7218](https://github.com/fallow-rs/fallow/issues/7218))
+- **`duplicate-export` no longer connects two modules through a file that only names their paths.** Examples are two worker scripts of one `new URL(...)` caller, two bundle entries of one build script, and two injected Astro routes. Such a file imports no name from them.

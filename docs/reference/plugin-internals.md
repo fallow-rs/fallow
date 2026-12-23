@@ -973,6 +973,32 @@ reportable.
 The plugin itself makes each `alchemy.run.*` file a support entry, because a
 stack runs at deploy time.
 
+An Astro integration is another. A hook passes a module path to an integration
+function, in any source file or package
+(`crates/extract/src/visitor/visit_impl_astro_entries.rs`). Extraction records
+each path as a speculative import of the exports that Astro reads:
+
+| Function | Option | Exports |
+| --- | --- | --- |
+| `injectRoute` | `entrypoint`, `entryPoint` | the page or endpoint exports, by file extension |
+| `addMiddleware` | `entrypoint` | `onRequest` |
+| `addClientDirective`, `addDevToolbarApp` | `entrypoint` | `default` |
+| `addRenderer` | `clientEntrypoint`, `serverEntrypoint` | `default` |
+| `setAdapter` | `previewEntrypoint` | `default` |
+| `setAdapter` | `serverEntrypoint` | every export, because the adapter names them |
+
+An option value can be a string, a `new URL(..., import.meta.url)`, a join on
+the module directory, a `const` of one of these, or a conditional of them.
+Astro resolves a string as a package path and then from the project root. So a
+relative string resolves from the nearest package directory, and then from the
+analysis root. Another export of the module stays reportable, and a missing
+target gives no finding. An options object in a variable, a loop over a route
+list and a path from a function call are not read.
+
+These imports have the path reference load kind. They close no cycle and cross
+no architecture boundary. They also do not make the integration a common
+importer for `duplicate-export`: each page can export `prerender`.
+
 ## Built-in plugins on the manifest engine
 
 A built-in plugin can declare its manifest rules in the external

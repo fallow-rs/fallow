@@ -1456,7 +1456,9 @@ impl ModuleGraph {
     /// Whether `importer` connects to `source` as an origin of `name`.
     ///
     /// Any direct import connects the two modules for duplicate-export
-    /// grouping, even when it imports a different symbol. A re-export-only edge
+    /// grouping, even when it imports a different symbol. An edge that gives
+    /// the importer no export (see [`ImportLoadKind::gives_exports`]) does not
+    /// connect them. A re-export-only edge
     /// connects them only when it contributes this binding, including each
     /// contributor to an ambiguous star export and excluding star bindings
     /// shadowed by an explicit export.
@@ -1476,11 +1478,16 @@ impl ModuleGraph {
             .iter()
             .filter(|re_export| re_export.source_file == source)
             .count();
-        if self
-            .edges
-            .range(importer_module.edge_range())
-            .any(|edge| edge.target == source && edge.symbols.len() > re_export_count)
-        {
+        if self.edges.range(importer_module.edge_range()).any(|edge| {
+            edge.target == source
+                && edge
+                    .symbols
+                    .bindings
+                    .iter()
+                    .filter(|symbol| symbol.load_kind().gives_exports())
+                    .count()
+                    > re_export_count
+        }) {
             return true;
         }
 

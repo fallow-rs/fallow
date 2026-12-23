@@ -13,6 +13,8 @@ use super::{
     node_module_register_specifier, normalize_module_file_relative_path, pino_factory_callee_name,
 };
 
+#[path = "visit_impl_astro_entries.rs"]
+mod visit_astro_entries;
 #[path = "visit_impl_babel_core.rs"]
 mod visit_babel_core;
 #[path = "visit_impl_commands.rs"]
@@ -100,6 +102,7 @@ impl ModuleInfoExtractor {
         self.try_record_vite_config_file(expr);
         self.try_record_babel_core_plugins(expr);
         self.try_record_esbuild_entry_points(expr);
+        self.try_record_astro_entrypoints(expr);
         self.try_record_command_call(expr);
         self.try_record_require_of_module_path(expr);
         self.try_record_kit_resolver_reference(expr);

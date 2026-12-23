@@ -30,6 +30,8 @@ mod analog;
 mod angular_ng_package;
 #[path = "integration_test/angular_unrendered_component.rs"]
 mod angular_unrendered_component;
+#[path = "integration_test/astro_integration_entrypoints.rs"]
+mod astro_integration_entrypoints;
 #[path = "integration_test/astro_starlight_config.rs"]
 mod astro_starlight_config;
 #[path = "integration_test/astro_unrendered_component.rs"]

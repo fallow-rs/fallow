@@ -17,6 +17,7 @@ use fallow_types::extract::{DynamicImportPattern, ImportLoadKind, ModuleLoadMech
 
 use super::super::super::ModuleInfoExtractor;
 use super::super::super::declarations::ModuleRelativePath;
+use super::super::visit_helpers::new_url_import_source;
 use super::visit_commands::CommandApi;
 
 #[path = "visit_impl_postcss_mixins.rs"]
@@ -229,6 +230,31 @@ impl ModuleInfoExtractor {
         Some(path)
     }
 
+    /// The path of `new URL("./x.ts", import.meta.url)`, with an optional
+    /// `.href` or `.pathname`, also inside `fileURLToPath(...)`.
+    pub(super) fn module_relative_url(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
+        match expr.get_inner_expression() {
+            Expression::NewExpression(url) => {
+                let mut path = ModuleRelativePath::default();
+                path.push(&new_url_import_source(url)?).then_some(path)
+            }
+            Expression::StaticMemberExpression(member)
+                if matches!(member.property.name.as_str(), "href" | "pathname") =>
+            {
+                self.module_relative_url(&member.object)
+            }
+            Expression::CallExpression(call) if self.is_file_url_to_path_callee(&call.callee) => {
+                match call.arguments.first()?.as_expression()? {
+                    Expression::Identifier(name) => {
+                        self.bound_module_relative_path(name.name.as_str())
+                    }
+                    url => self.module_relative_url(url),
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// The path that the binding `name` holds, when the innermost
     /// scope that declares `name` is the scope of that binding.
     fn bound_module_relative_path(&self, name: &str) -> Option<ModuleRelativePath> {
@@ -246,7 +272,10 @@ impl ModuleInfoExtractor {
         name: &str,
         init: &Expression<'_>,
     ) {
-        if let Some(path) = self.module_relative_path(init) {
+        if let Some(path) = self
+            .module_relative_path(init)
+            .or_else(|| self.module_relative_url(init))
+        {
             let depth = self.nested_declaration_stack.len();
             self.const_specifiers
                 .module_paths
