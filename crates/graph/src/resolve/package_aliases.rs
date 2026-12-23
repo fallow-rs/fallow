@@ -12,9 +12,9 @@ use fallow_types::discover::FileId;
 use fallow_types::extract::{ImportInfo, ModuleInfo, StyleImport};
 use rustc_hash::FxHashMap;
 
-use super::fallbacks::{alias_match_remainder, try_scss_node_modules_fallback};
+use super::fallbacks::{alias_match_remainder, try_node_modules_stylesheet};
 use super::specifier::resolve_specifier;
-use super::style_context::{is_project_stylesheet, uses_sass_lookup};
+use super::style_context::{is_project_stylesheet, style_lookup};
 use super::types::{ResolveContext, ResolveResult, ResolvedModule};
 
 /// Marks the replacement of a plugin path alias as a package specifier. Every
@@ -141,10 +141,11 @@ fn aliased_target(
         }
         _ => return None,
     };
-    let bare_sass = specifier
+    let lookup = style_lookup(style, from_file);
+    let load_path = specifier
         .strip_prefix("./")
-        .filter(|_| uses_sass_lookup(style, from_file));
-    let aliased = aliased_specifier(ctx, from_file, bare_sass.unwrap_or(specifier))?;
+        .filter(|_| style.can_name_package());
+    let aliased = aliased_specifier(ctx, from_file, load_path.unwrap_or(specifier))?;
     let declares = |package: &str| {
         ctx.package_manifests
             .declares_dependency(from_file, package)
@@ -153,10 +154,10 @@ fn aliased_target(
         return None;
     }
     replacement_target(ctx, from_file, &aliased, style).filter(|target| {
-        bare_sass.is_none()
+        load_path.is_none()
             || is_project_stylesheet(ctx, target)
             || matches!(target, ResolveResult::ExternalFile(_))
-            || try_scss_node_modules_fallback(ctx, from_file, &aliased).is_some()
+            || try_node_modules_stylesheet(ctx, from_file, &aliased, lookup).is_some()
     })
 }
 

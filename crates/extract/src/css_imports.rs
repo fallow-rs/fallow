@@ -1,16 +1,18 @@
 //! The imports of a stylesheet: the directives that name a file or a package.
 
-use std::cell::LazyCell;
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use fallow_types::extract::{
-    ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
+    DynamicImportPattern, ImportLoadKind, ImportLoadKindOverrideFact, ModuleLoadMechanism,
+    SemanticFact, StyleImport,
 };
 use oxc_span::Span;
 
 use crate::css::mask_css_comments;
-use crate::import_rule::{ImportPath, import_paths};
+use crate::import_rule::import_paths;
+use crate::import_target::ImportTarget;
 use crate::{ImportInfo, ImportedName};
 
 static CSS_IMPORT_RE: LazyLock<regex::Regex> =
@@ -75,8 +77,9 @@ impl CssImportSource {
         // A bundler also reads the prefix of a package in the CSS that Sass and
         // Less pass on.
         let package = strip_package_prefix(&raw).filter(|_| syntax != StyleImport::Css);
+        let is_css = matches!(loader, StyleImport::Css | StyleImport::CssName);
         let normalized = package.map_or_else(
-            || normalize_css_import_path(raw.clone(), loader != StyleImport::Css),
+            || normalize_css_import_path(raw.clone(), !is_css),
             ToOwned::to_owned,
         );
         let is_name = normalized.starts_with("./") && !raw.starts_with('.');
@@ -119,28 +122,6 @@ pub fn is_css_url_import(source: &str) -> bool {
     ["http://", "https://", "//", "data:"]
         .iter()
         .any(|prefix| source.starts_with(prefix))
-}
-
-/// The kind of the tool that loads a path of an `@import` in a stylesheet of
-/// `syntax`.
-///
-/// Sass keeps an import for the CSS step of the bundler when the path ends in
-/// `.css`, when it is a `url()`, and when it has a condition.
-fn import_loader(text: &str, path: &ImportPath, syntax: StyleImport) -> StyleImport {
-    let is_plain_css =
-        syntax == StyleImport::Sass && (path.is_url || path.has_condition || names_css_file(text));
-    if is_plain_css {
-        StyleImport::Css
-    } else {
-        syntax
-    }
-}
-
-fn names_css_file(path: &str) -> bool {
-    let file = path.split(['?', '#']).next().unwrap_or(path);
-    std::path::Path::new(file)
-        .extension()
-        .is_some_and(|ext| ext == "css")
 }
 
 /// Normalize a CSS/SCSS import path to use `./` prefix for relative paths.
@@ -212,6 +193,13 @@ fn strip_package_prefix(source: &str) -> Option<&str> {
     })
 }
 
+pub fn has_style_extension(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(is_style_extension)
+}
+
 fn is_style_extension(ext: &str) -> bool {
     ext.eq_ignore_ascii_case("css")
         || ext.eq_ignore_ascii_case("scss")
@@ -235,49 +223,107 @@ pub fn extract_css_import_sources(source: &str, syntax: StyleImport) -> Vec<CssI
     import_sources_from_masked(&stripped, syntax)
 }
 
+/// The ranges of the strings of a stylesheet. The text of a string can look like
+/// a directive.
+struct CssStrings<'s> {
+    stripped: &'s str,
+    /// Read on the first use, because most stylesheets have no directive.
+    ranges: OnceCell<Vec<Range<usize>>>,
+}
+
+impl<'s> CssStrings<'s> {
+    const fn of(stripped: &'s str) -> Self {
+        Self {
+            stripped,
+            ranges: OnceCell::new(),
+        }
+    }
+
+    /// Whether the directive at `start` is outside of a string.
+    fn is_directive(&self, start: usize) -> bool {
+        let ranges = self.ranges.get_or_init(|| {
+            CSS_STRING_RE
+                .find_iter(self.stripped)
+                .map(|string| string.range())
+                .collect()
+        });
+        let next = ranges.partition_point(|string| string.end <= start);
+        !ranges
+            .get(next)
+            .is_some_and(|string| string.contains(&start))
+    }
+}
+
+/// The path of each `@import` of a stylesheet of `syntax`, with its target.
+fn import_rules<'s>(
+    stripped: &'s str,
+    strings: &CssStrings<'_>,
+    syntax: StyleImport,
+) -> impl Iterator<Item = (&'s str, Span, ImportTarget)> {
+    CSS_IMPORT_RE
+        .find_iter(stripped)
+        .filter(|rule| strings.is_directive(rule.start()))
+        .flat_map(move |rule| import_paths(stripped, rule.start() + "@import".len(), syntax))
+        .filter_map(move |path| {
+            let text = &stripped[path.range.clone()];
+            let target = ImportTarget::new(syntax, &path, text);
+            (!is_css_url_import(text)).then(|| (text, span_of(path.range), target))
+        })
+}
+
+/// The files that a stylesheet can import, see [`ImportTarget::Pattern`]. Each one
+/// loads with the stylesheet, which the fact of its span records. The spans start
+/// at `offset`.
+pub fn import_patterns_from_masked(
+    stripped: &str,
+    syntax: StyleImport,
+    offset: u32,
+) -> (Vec<DynamicImportPattern>, Vec<SemanticFact>) {
+    import_rules(stripped, &CssStrings::of(stripped), syntax)
+        .filter_map(|(_, span, target)| {
+            let ImportTarget::Pattern(glob) = target else {
+                return None;
+            };
+            let span = Span::new(offset + span.start, offset + span.end);
+            let pattern = DynamicImportPattern {
+                prefix: glob,
+                suffix: None,
+                excludes: Vec::new(),
+                span,
+                mechanism: ModuleLoadMechanism::EsModule,
+                imported_name: ImportedName::SideEffect,
+            };
+            let load_kind = SemanticFact::ImportLoadKindOverride(ImportLoadKindOverrideFact {
+                span_start: span.start,
+                kind: ImportLoadKind::Static,
+            });
+            Some((pattern, load_kind))
+        })
+        .unzip()
+}
+
 /// [`extract_css_import_sources`] on a source whose comments are already
 /// masked by [`mask_css_comments`].
 pub fn import_sources_from_masked(stripped: &str, syntax: StyleImport) -> Vec<CssImportSource> {
-    let mut out = Vec::new();
-    // The text of a string can look like a directive.
-    let strings = LazyCell::new(|| {
-        CSS_STRING_RE
-            .find_iter(stripped)
-            .map(|string| string.range())
-            .collect::<Vec<_>>()
-    });
-    let is_directive = |start: usize| {
-        let next = strings.partition_point(|string| string.end <= start);
-        !strings
-            .get(next)
-            .is_some_and(|string| string.contains(&start))
-    };
-
-    for rule in CSS_IMPORT_RE
-        .find_iter(stripped)
-        .filter(|rule| is_directive(rule.start()))
-    {
-        let start = rule.start() + "@import".len();
-        for path in import_paths(stripped, start, syntax == StyleImport::Sass) {
-            let text = &stripped[path.range.clone()];
-            // Sass fills an interpolation in, so the file is unknown.
-            let is_unknown = path.is_url && text.contains("#{");
-            if is_css_url_import(text) || is_unknown {
-                continue;
-            }
-            out.push(CssImportSource::stylesheet(
+    let strings = CssStrings::of(stripped);
+    let mut out: Vec<_> = import_rules(stripped, &strings, syntax)
+        .filter_map(|(text, span, target)| {
+            let ImportTarget::File(loader) = target else {
+                return None;
+            };
+            Some(CssImportSource::stylesheet(
                 text.to_owned(),
-                span_of(path.range.clone()),
+                span,
                 syntax,
-                import_loader(text, &path, syntax),
-            ));
-        }
-    }
+                loader,
+            ))
+        })
+        .collect();
 
     if syntax != StyleImport::Css {
         for cap in SCSS_USE_RE
             .captures_iter(stripped)
-            .filter(|cap| is_directive(cap.get_match().start()))
+            .filter(|cap| strings.is_directive(cap.get_match().start()))
         {
             if let Some(m) = first_group(&cap, 1).filter(|m| !m.as_str().trim().is_empty()) {
                 let (raw, span) = trimmed_match_with_span(m);
@@ -288,7 +334,7 @@ pub fn import_sources_from_masked(stripped: &str, syntax: StyleImport) -> Vec<Cs
 
     for cap in CSS_TAILWIND_LOAD_RE
         .captures_iter(stripped)
-        .filter(|cap| is_directive(cap.get_match().start()))
+        .filter(|cap| strings.is_directive(cap.get_match().start()))
     {
         if let Some(m) = first_group(&cap, 2) {
             let (directive, style) = match &cap[1] {

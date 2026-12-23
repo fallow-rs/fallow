@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
-use crate::css_imports::import_sources_from_masked;
+use crate::css_imports::{import_patterns_from_masked, import_sources_from_masked};
 use crate::css_mask::{
     is_indented_stylesheet, mask_sass_module_members, mask_view_transition_arguments,
     mask_with_whitespace,
@@ -928,7 +928,7 @@ pub(crate) fn parse_css_to_module(
     let is_scss = syntax != StyleImport::Css;
 
     let stripped = crate::css_mask::mask_sass_shorthand(mask_css_comments(source, is_scss), path);
-    let (mut imports, semantic_facts) = build_css_imports(&stripped, syntax);
+    let (mut imports, mut semantic_facts) = build_css_imports(&stripped, syntax);
     let exports = if is_css_module_file(path) {
         crate::css_composes::push_composes_from_imports(&stripped, &mut imports);
         let mut exports = css_module_exports(source, &stripped, is_scss);
@@ -948,6 +948,11 @@ pub(crate) fn parse_css_to_module(
             imports,
             exports,
         });
+    if syntax != StyleImport::Css {
+        let (patterns, load_kinds) = import_patterns_from_masked(&stripped, syntax, 0);
+        info.dynamic_import_patterns = patterns;
+        semantic_facts.extend(load_kinds);
+    }
     if !semantic_facts.is_empty() {
         info.semantic_facts = semantic_facts.into();
     }

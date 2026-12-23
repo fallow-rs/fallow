@@ -185,13 +185,15 @@ fn resolve_in_workspace_package(
 /// The extractor writes the bare `styles/theme` as `./styles/theme`, so it
 /// does not reach the bare package fallbacks. A scoped name stays bare. Only a
 /// stylesheet counts, see [`is_project_stylesheet`].
-pub(super) fn try_unscoped_sass_workspace_fallback(
+pub(super) fn try_unscoped_workspace_stylesheet(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    let bare = specifier.strip_prefix("./")?;
+    let bare = specifier
+        .strip_prefix("./")
+        .filter(|_| style.can_name_package())?;
     if !is_bare_specifier(bare) {
         return None;
     }

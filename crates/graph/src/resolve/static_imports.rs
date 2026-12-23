@@ -16,6 +16,7 @@ use super::fallbacks::nearest_package_manifest;
 use super::specifier::resolve_import_specifier;
 use super::style_context::is_style_file;
 use super::types::{ResolveContext, ResolveResult};
+use super::url_suffix::installed_package_dir;
 
 /// The specifier of the side-effect import that CSS extraction adds to a
 /// stylesheet with `@apply` or `@tailwind`.
@@ -31,7 +32,9 @@ pub(super) fn resolve_static_imports(
         .iter()
         .filter_map(|imp| {
             let target = resolve_import_specifier(ctx, file_path, &imp.source, imp.style);
-            if is_tailwind_self_import(ctx, file_path, imp, &target) {
+            if is_tailwind_self_import(ctx, file_path, imp, &target)
+                || (imp.style.is_optional() && is_missing(ctx, file_path, &target))
+            {
                 return None;
             }
             Some(ResolvedImport {
@@ -40,6 +43,20 @@ pub(super) fn resolve_static_imports(
             })
         })
         .collect()
+}
+
+/// Whether an import without a target gave `target`. A package that the project
+/// does not declare counts only when it is on disk.
+fn is_missing(ctx: &ResolveContext, file_path: &Path, target: &ResolveResult) -> bool {
+    match target {
+        ResolveResult::Unresolvable(_) => true,
+        ResolveResult::NpmPackage(package) => {
+            !ctx.package_manifests
+                .declares_dependency(file_path, package)
+                && installed_package_dir(file_path, package).is_none()
+        }
+        _ => false,
+    }
 }
 
 /// Drop the unresolved imports of the root-absolute stylesheet links of an

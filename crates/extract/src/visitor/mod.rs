@@ -70,6 +70,7 @@ use fallow_types::extract::{
 };
 use helpers::LitCustomElementDecorator;
 pub(crate) use helpers::array_element_type_from_type;
+pub(crate) use helpers::escape_glob_literal;
 use helpers::finish_package_resolve_sites;
 use import_index::{ImportIndex, ImportPresenceFlags, join_dot};
 use interface_types::InterfaceTypeLinks;

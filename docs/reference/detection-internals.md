@@ -2210,22 +2210,42 @@ names a package in CSS and Less. `@use "./kit"` can name the package `kit`,
 because the Sass importer of a bundler removes the prefix. An installed package
 counts only when the import finds a stylesheet in it.
 
-The `sass` and `style` fields of a package without an `exports` map go before
-`main`. The extractor writes the bare Sass specifier `styles/theme` as
+The `sass`, `less` and `style` fields of a package without an `exports` map go
+before `main`, each for the imports of its own tool. The extractor writes the bare Sass specifier `styles/theme` as
 `./styles/theme`. The alias lookups remove the prefix again, and they accept
 only an existing stylesheet, because the source can also name a missing
 relative file. `stylesheet_candidates` gives the file names of a target in
 lookup order. A CSS import reads the `style` condition. A Sass import tries
 `.scss` first and reads the `sass` and `style` conditions.
 It also uses a workspace package as a load path, so the `exports` map does not
-hide a stylesheet from it. React Native platform variants must remain reachable
-alongside standard source extensions. When a platform extension makes a
-specifier resolve to the importing file, for example `./Button` in
-`Button.ios.tsx`, the resolver tries the specifier again without platform
-extensions, the same as TypeScript without `moduleSuffixes`. A base file wins.
-Without a base file, the first result stays. The family edges that
-`crates/graph/src/resolve/react_native.rs` adds never point to the importing
-file.
+hide a stylesheet from it. A Less import tries `.less` and then `.css`, and it
+reads the `less` and `style` conditions. It shares the load-path fallbacks of
+Sass (`try_load_path_fallbacks`), without partials and index files.
+
+`ImportTarget` in `crates/extract/src/import_target.rs` names the tool that loads
+an `@import` of a Less file. Less leaves an import for the CSS step when the path
+ends in `.css`, when it has the `css` option, or when no space separates the
+rule and the quote. The `inline` and `less` options keep it with Less. When Less
+loads an `@import (optional)`, the resolver drops the edge of a missing file. The
+CSS step does not know the option, so a missing file is still reported. Less
+writes `./kit/theme` as `kit/theme` for the CSS step, so such a path can also
+name a package.
+
+An `@import` with a variable becomes an import pattern: `@{name}` of Less, and
+`#{$name}` of Sass in a `url()`. The stylesheet or the build configuration can
+set the variable, so each matching file is in use and a missing file gives no
+finding. `resolve_import_patterns` in `style_patterns.rs` matches a pattern that
+starts with `/` from the root of the application, and it drops a `.css` file
+when a `.less` file has the same name.
+
+A local file goes before a bundler alias with the same name. Vite reads the alias
+first, and webpack reads the file first. React Native platform variants must remain reachable alongside
+standard source extensions. When a platform extension makes a specifier resolve
+to the importing file, for example `./Button` in `Button.ios.tsx`, the resolver
+tries the specifier again without platform extensions, the same as TypeScript
+without `moduleSuffixes`. A base file wins. Without a base file, the first
+result stays. The family edges that `crates/graph/src/resolve/react_native.rs`
+adds never point to the importing file.
 
 ## Constant parameters
 

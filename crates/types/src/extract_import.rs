@@ -44,6 +44,10 @@ pub enum StyleImport {
     Less,
     /// [`Self::Less`] of a bare name, see [`Self::CssName`].
     LessName,
+    /// An `@import (optional)` of Less. A missing file is not an error.
+    LessOptional,
+    /// [`Self::LessOptional`] of a bare name, see [`Self::CssName`].
+    LessOptionalName,
     /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
     Plugin,
     /// A Tailwind CSS `@config` of any stylesheet. Its target is a script. A
@@ -71,6 +75,7 @@ impl StyleImport {
         match self {
             Self::Css => Self::CssName,
             Self::Less => Self::LessName,
+            Self::LessOptional => Self::LessOptionalName,
             other => other,
         }
     }
@@ -80,7 +85,16 @@ impl StyleImport {
     /// `./kit` as the package `kit`.
     #[must_use]
     pub const fn can_name_package(self) -> bool {
-        matches!(self, Self::CssName | Self::Sass | Self::LessName)
+        matches!(
+            self,
+            Self::CssName | Self::Sass | Self::LessName | Self::LessOptionalName
+        )
+    }
+
+    /// Whether the build passes without the target.
+    #[must_use]
+    pub const fn is_optional(self) -> bool {
+        matches!(self, Self::LessOptional | Self::LessOptionalName)
     }
 
     /// Whether a rule of a stylesheet or a style block loads a stylesheet.

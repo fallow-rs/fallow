@@ -1807,7 +1807,7 @@ pub(super) fn ts_import_type_qualifier_root<'a>(
 /// `[[]`. A class works on every platform, but a backslash escape does not
 /// work on Windows. The escape of `(` stops the resolver from reading a text
 /// such as `@(a)` as an extglob group.
-pub(super) fn escape_glob_literal(text: &str) -> String {
+pub fn escape_glob_literal(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if matches!(character, '*' | '?' | '[' | ']' | '{' | '}' | '(') {

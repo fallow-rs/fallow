@@ -10,12 +10,12 @@ use oxc_resolver::ResolveOptions;
 use rustc_hash::FxHashSet;
 
 use super::fallbacks::{
-    matches_plugin_path_alias, try_css_extension_fallback, try_path_alias_fallback,
-    try_scss_include_path_fallback, try_scss_node_modules_fallback, try_scss_partial_fallback,
+    matches_plugin_path_alias, try_css_extension_fallback, try_include_path_fallback,
+    try_node_modules_stylesheet, try_path_alias_fallback, try_scss_partial_fallback,
 };
 use super::file_attempt::{ResolveFileAttempt, resolve_file_with_tsconfig_fallback};
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
-use super::path_info::is_bare_specifier;
+use super::path_info::{extract_package_name, is_bare_specifier};
 use super::react_native::build_condition_names;
 use super::root_relative::try_root_relative_specifier;
 use super::specifier::{
@@ -23,7 +23,7 @@ use super::specifier::{
 };
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::{installed_package_dir, strip_url_suffix};
-use super::workspace_alias::try_unscoped_sass_workspace_fallback;
+use super::workspace_alias::try_unscoped_workspace_stylesheet;
 use crate::read_trace::Resolver;
 
 /// The file names that an import without an extension can select.
@@ -36,15 +36,18 @@ pub(super) enum StyleLookup {
     Css,
     /// A Sass import: also partials, directory indexes and load paths.
     Sass,
+    /// A Less import: also load paths, without partials and directory indexes.
+    Less,
 }
 
 impl StyleLookup {
     /// The extensions that the import can leave out, in lookup order.
-    const fn extensions(self) -> &'static [&'static str] {
+    pub(super) const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Script => &[],
             Self::Css => &[".css"],
             Self::Sass => &[".scss", ".sass", ".css"],
+            Self::Less => &[".less", ".css"],
         }
     }
 
@@ -54,17 +57,36 @@ impl StyleLookup {
             Self::Script => &[],
             Self::Css => &["style"],
             Self::Sass => &["sass", "style"],
+            Self::Less => &["less", "style"],
         }
     }
 
-    /// Whether the import `specifier` can select `path`. The CSS step of a bundler
-    /// loads a Sass or a Less file only when the import has its extension.
+    /// Whether the import `specifier` can select `path`. An import without an
+    /// extension loads only a file with one of [`Self::extensions`].
     pub(super) fn selects(self, specifier: &str, path: &Path) -> bool {
-        let is_other_extension = self == Self::Css
+        let is_other_extension = self != Self::Script
             && is_style_file(path)
-            && path.extension().is_some_and(|ext| ext != "css")
-            && !is_style_file(Path::new(strip_url_suffix(specifier)));
+            && !is_style_file(Path::new(strip_url_suffix(specifier)))
+            && !self.appends_extension_of(path);
         self.accepts(path) && !is_other_extension
+    }
+
+    /// Whether the import can leave out the extension of `path`.
+    fn appends_extension_of(self, path: &Path) -> bool {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                self.extensions()
+                    .iter()
+                    .any(|allowed| allowed.trim_start_matches('.') == ext)
+            })
+    }
+
+    /// Whether a bare name is a file next to the stylesheet first, and then a
+    /// file of a load path or of a package. The extractor writes such a name
+    /// with a `./` prefix.
+    const fn reads_load_paths(self) -> bool {
+        matches!(self, Self::Sass | Self::Less)
     }
 
     /// Whether `path` is a file that the import can load. A stylesheet import
@@ -86,6 +108,7 @@ impl StyleLookup {
 pub(super) struct StyleResolvers {
     css: Resolver,
     sass: Resolver,
+    less: Resolver,
 }
 
 impl StyleResolvers {
@@ -114,6 +137,7 @@ impl StyleResolvers {
         Self {
             css: create(StyleLookup::Css),
             sass: create(StyleLookup::Sass),
+            less: create(StyleLookup::Less),
         }
     }
 
@@ -124,6 +148,7 @@ impl StyleResolvers {
             StyleLookup::Script => None,
             StyleLookup::Css => Some(&self.css),
             StyleLookup::Sass => Some(&self.sass),
+            StyleLookup::Less => Some(&self.less),
         }
     }
 
@@ -148,9 +173,7 @@ impl StylesheetIds {
             .get_or_init(|| {
                 ctx.raw_path_to_id
                     .iter()
-                    .filter(|(path, _)| {
-                        is_style_file(path) || path.extension().is_some_and(|ext| ext == "less")
-                    })
+                    .filter(|(path, _)| is_style_file(path))
                     .map(|(_, file_id)| *file_id)
                     .collect()
             })
@@ -164,11 +187,14 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
     match style {
         StyleImport::Sass => StyleLookup::Sass,
         StyleImport::Css | StyleImport::CssName | StyleImport::Reference => StyleLookup::Css,
-        StyleImport::Less | StyleImport::LessName | StyleImport::Plugin | StyleImport::Config => {
-            StyleLookup::Script
-        }
+        StyleImport::Less
+        | StyleImport::LessName
+        | StyleImport::LessOptional
+        | StyleImport::LessOptionalName => StyleLookup::Less,
+        StyleImport::Plugin | StyleImport::Config => StyleLookup::Script,
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
             Some("scss" | "sass") => StyleLookup::Sass,
+            Some("less") => StyleLookup::Less,
             Some("css") => StyleLookup::Css,
             _ => StyleLookup::Script,
         },
@@ -181,16 +207,25 @@ pub(super) fn is_style_context(style: StyleImport, from_file: &Path) -> bool {
     style_lookup(style, from_file) != StyleLookup::Script
 }
 
-/// Whether the import uses the Sass file names: partials, directory indexes and
-/// load paths. Plain CSS and `@plugin` do not.
-pub(super) fn uses_sass_lookup(style: StyleImport, from_file: &Path) -> bool {
-    style_lookup(style, from_file) == StyleLookup::Sass
+/// [`StyleLookup::reads_load_paths`] of an import.
+pub(super) fn reads_load_paths(style: StyleImport, from_file: &Path) -> bool {
+    style_lookup(style, from_file).reads_load_paths()
 }
 
 pub(super) fn is_style_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass"))
+        .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass" | "less"))
+}
+
+/// The path that a stylesheet import can look up in a package or through an
+/// alias, without the `./` prefix that the extractor adds to a bare name.
+/// `None` for an explicit path of CSS or Less.
+pub(super) fn package_path(style: StyleImport, specifier: &str) -> Option<&str> {
+    match specifier.strip_prefix("./") {
+        Some(name) => style.can_name_package().then_some(name),
+        None => is_bare_specifier(specifier).then_some(specifier),
+    }
 }
 
 /// Whether `result` is a stylesheet of the project. The extractor writes the
@@ -207,7 +242,7 @@ pub(super) fn is_project_stylesheet(ctx: &ResolveContext<'_>, result: &ResolveRe
 /// `_name.scss` is not a module that a script can name.
 ///
 /// Sass tries a file and its partial with each extension, and then the index
-/// files of a directory. A plain CSS import has no partial and no index.
+/// files of a directory. A plain CSS or Less import has no partial and no index.
 pub(super) fn stylesheet_candidates(target: &Path, lookup: StyleLookup) -> Vec<PathBuf> {
     let partial = target
         .file_name()
@@ -221,7 +256,7 @@ pub(super) fn stylesheet_candidates(target: &Path, lookup: StyleLookup) -> Vec<P
     }
     let names = match lookup {
         StyleLookup::Script => vec![],
-        StyleLookup::Css => vec![(target.to_path_buf(), None)],
+        StyleLookup::Css | StyleLookup::Less => vec![(target.to_path_buf(), None)],
         StyleLookup::Sass => vec![
             (target.to_path_buf(), partial),
             (target.join("index"), Some(target.join("_index"))),
@@ -241,29 +276,37 @@ pub(super) fn stylesheet_candidates(target: &Path, lookup: StyleLookup) -> Vec<P
     candidates
 }
 
-/// Try the SCSS-specific resolution fallbacks in order: local partial,
-/// framework-supplied include paths, workspace packages, and `node_modules/`.
+/// Try the load-path fallbacks of a Sass or Less import in order: the file next
+/// to the stylesheet, framework-supplied include paths, workspace packages, and
+/// `node_modules/`.
 ///
-/// Applies to a Sass import, see [`uses_sass_lookup`].
+/// Applies to an import that [`StyleLookup::reads_load_paths`].
 /// Returns `None` when none of the fallbacks produce a hit, so the outer error
 /// path continues to the generic alias / bare / workspace fallbacks.
-pub(super) fn try_scss_fallbacks(
+pub(super) fn try_load_path_fallbacks(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    if !uses_sass_lookup(style, from_file) {
+    let lookup = style_lookup(style, from_file);
+    if !lookup.reads_load_paths() {
         return None;
     }
-    try_css_extension_fallback(ctx, from_file, specifier)
-        .or_else(|| try_scss_partial_fallback(ctx, from_file, specifier))
-        .or_else(|| try_scss_include_path_fallback(ctx, from_file, specifier))
-        .or_else(|| try_unscoped_sass_workspace_fallback(ctx, from_file, specifier, style))
-        .or_else(|| try_scss_node_modules_fallback(ctx, from_file, specifier))
+    try_css_extension_fallback(ctx, from_file, specifier, lookup)
+        .or_else(|| {
+            (lookup == StyleLookup::Sass)
+                .then(|| try_scss_partial_fallback(ctx, from_file, specifier))?
+        })
+        .or_else(|| try_include_path_fallback(ctx, from_file, specifier, style))
+        .or_else(|| try_unscoped_workspace_stylesheet(ctx, from_file, specifier, style))
+        .or_else(|| {
+            let path = package_path(style, specifier)?;
+            try_node_modules_stylesheet(ctx, from_file, path, lookup)
+        })
 }
 
-/// [`try_scss_fallbacks`] for an import in a style block. The extensions of the
+/// [`try_load_path_fallbacks`] for an import in a style block. The extensions of the
 /// main resolver include `.vue`, so its result can be the component itself.
 pub(super) fn try_style_block_fallbacks(
     ctx: &ResolveContext<'_>,
@@ -272,7 +315,7 @@ pub(super) fn try_style_block_fallbacks(
     style: StyleImport,
 ) -> Option<ResolveResult> {
     (style.loads_stylesheet() && !is_style_file(from_file))
-        .then(|| try_scss_fallbacks(ctx, from_file, specifier, style))?
+        .then(|| try_load_path_fallbacks(ctx, from_file, specifier, style))?
 }
 
 /// Resolve a specifier that is not a webpack inline loader request.
@@ -362,6 +405,9 @@ fn names_a_file(
 /// stylesheet goes first. A package that is not on disk counts only when the
 /// project declares it, and an installed package only with a stylesheet, so that
 /// a missing file is still reported.
+///
+/// A path of a package, such as `kit/theme`, comes only from Less. Less writes
+/// `./kit/theme` without the prefix for the CSS step of the bundler.
 pub(super) fn try_css_named_package(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -371,28 +417,33 @@ pub(super) fn try_css_named_package(
     let name = specifier
         .strip_prefix("./")
         .filter(|_| style.can_name_package())?;
-    if name.contains('/') || !is_style_file(Path::new(name)) {
+    let is_file_name = !name.contains('/') && is_style_file(Path::new(name));
+    if !is_file_name && style != StyleImport::CssName {
         return None;
     }
+    let package = extract_package_name(name);
     if matches_plugin_path_alias(ctx, from_file, name)
         && let Some(result) = try_path_alias_fallback(ctx, from_file, name, StyleLookup::Css)
     {
         return Some(result);
     }
-    let is_declared = || ctx.package_manifests.declares_dependency(from_file, name);
+    let is_declared = || {
+        ctx.package_manifests
+            .declares_dependency(from_file, &package)
+    };
     match resolve_specifier(ctx, from_file, name, StyleImport::Css) {
         ResolveResult::NpmPackage(_) | ResolveResult::Unresolvable(_) => {
-            (installed_package_dir(from_file, name).is_none() && is_declared())
-                .then(|| ResolveResult::NpmPackage(name.to_owned()))
+            (installed_package_dir(from_file, &package).is_none() && is_declared())
+                .then_some(ResolveResult::NpmPackage(package))
         }
         // The source has a `./` prefix, so only the result can name the package. A
         // `paths` pattern of a tsconfig can also give a file of the project.
         ResolveResult::InternalModule(file_id)
-            if is_declared() || ctx.package_manifests.has_name(name) =>
+            if is_declared() || ctx.package_manifests.has_name(&package) =>
         {
             Some(ResolveResult::InternalPackageModule {
                 file_id,
-                package_name: name.to_owned(),
+                package_name: package,
             })
         }
         result => Some(result),

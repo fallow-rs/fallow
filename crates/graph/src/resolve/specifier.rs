@@ -44,8 +44,8 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, resolve_plain_specifier, style_lookup,
-    stylesheet_candidates, try_scss_fallbacks, try_style_block_fallbacks, uses_sass_lookup,
+    StyleLookup, is_style_context, is_style_file, reads_load_paths, resolve_plain_specifier,
+    style_lookup, stylesheet_candidates, try_load_path_fallbacks, try_style_block_fallbacks,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -1150,9 +1150,9 @@ fn resolve_resolved_specifier(
     resolved_path: &Path,
     flags: FailureFlags,
 ) -> ResolveResult {
-    let is_sass_file_import = is_style_file(from_file) && uses_sass_lookup(style, from_file);
-    if is_sass_file_import && is_js_ts_extension(resolved_path) {
-        return try_scss_fallbacks(ctx, from_file, specifier, style)
+    let is_load_path_import = is_style_file(from_file) && reads_load_paths(style, from_file);
+    if is_load_path_import && is_js_ts_extension(resolved_path) {
+        return try_load_path_fallbacks(ctx, from_file, specifier, style)
             .unwrap_or_else(|| ResolveResult::Unresolvable(specifier.to_string()));
     }
     if flags.contains(FailureFlags::TSCONFIG_FALLBACK) {
@@ -1364,7 +1364,7 @@ fn try_failed_primary_fallbacks(
     used_tsconfig_fallback: bool,
     can_try_nearest_alias: bool,
 ) -> Option<ResolveResult> {
-    if let Some(result) = try_scss_fallbacks(ctx, from_file, specifier, style) {
+    if let Some(result) = try_load_path_fallbacks(ctx, from_file, specifier, style) {
         return Some(result);
     }
 

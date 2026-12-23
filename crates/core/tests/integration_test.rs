@@ -670,6 +670,8 @@ mod issue_910_structural_class_member_usage;
 
 #[path = "integration_test/issue_844_usememo_instance.rs"]
 mod issue_844_usememo_instance;
+#[path = "integration_test/less_imports.rs"]
+mod less_imports;
 #[path = "integration_test/lit_custom_element.rs"]
 mod lit_custom_element;
 #[path = "integration_test/scoped_used_class_members.rs"]

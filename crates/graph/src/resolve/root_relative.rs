@@ -74,7 +74,7 @@ impl RootImporter {
             _ if style == StyleImport::Reference => BundledSyntax::Reference,
             StyleLookup::Css => BundledSyntax::Css,
             StyleLookup::Sass => BundledSyntax::Sass,
-            StyleLookup::Script if extension == "less" => BundledSyntax::Less,
+            StyleLookup::Less => BundledSyntax::Less,
             StyleLookup::Script => BundledSyntax::Script,
         }))
     }
@@ -130,7 +130,8 @@ pub(super) fn try_root_relative_specifier(
 /// goes next, also when its target does not exist. The application root goes
 /// last.
 ///
-/// Less keeps an `@import` of a `.css` file as a plain CSS import.
+/// Sass and Less keep some imports for the CSS step of the bundler, which the
+/// extractor records. Another Sass or Less import does not read `public`.
 ///
 /// `None` leaves the specifier to the later steps, which apply the aliases.
 fn resolve_bundled(
@@ -140,12 +141,7 @@ fn resolve_bundled(
     syntax: BundledSyntax,
 ) -> Option<ResolveResult> {
     let roots = application_roots(ctx, from_file.parent().unwrap_or(ctx.root));
-    let is_plain_css = match syntax {
-        BundledSyntax::Script | BundledSyntax::Reference | BundledSyntax::Sass => false,
-        BundledSyntax::Css => true,
-        BundledSyntax::Less => has_extension(Path::new(strip_url_suffix(specifier)), "css"),
-    };
-    if is_plain_css
+    if syntax == BundledSyntax::Css
         && roots.serves_public
         && let Some(result) = roots
             .dirs
@@ -180,8 +176,7 @@ fn resolve_component_script(
 ) -> Option<ResolveResult> {
     let relative = format!(".{specifier}");
     let resolved = resolve_with_extension_policy(ctx, root, &relative, StyleLookup::Script).ok()?;
-    let is_stylesheet = |path: &Path| is_style_file(path) || has_extension(path, "less");
-    if is_stylesheet(resolved.path()) && !is_stylesheet(Path::new(strip_url_suffix(specifier))) {
+    if is_style_file(resolved.path()) && !is_style_file(Path::new(strip_url_suffix(specifier))) {
         return None;
     }
     lookup_internal_file_id(ctx, resolved.path()).map(ResolveResult::InternalModule)
@@ -499,7 +494,10 @@ mod tests {
                 ("a.scss", StyleImport::Css, "/src/grid", None),
                 ("a.css", StyleImport::Reference, "/both.css", Some(9)),
                 ("a.less", StyleImport::None, "/src/vars", Some(3)),
-                ("a.less", StyleImport::None, "/both.css", Some(8)),
+                ("a.less", StyleImport::Css, "/both.css", Some(8)),
+                // Sass `@use` and Less `(less)` read the file themselves.
+                ("a.scss", StyleImport::Sass, "/both.css", Some(9)),
+                ("a.less", StyleImport::Less, "/both.css", Some(9)),
                 ("A.vue", StyleImport::Css, "/src/theme.css", Some(1)),
                 ("A.vue", StyleImport::Css, "/src/grid", None),
                 ("A.vue", StyleImport::Sass, "/src/grid", Some(2)),

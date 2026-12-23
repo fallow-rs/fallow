@@ -55,6 +55,7 @@ pub(crate) mod graphql;
 pub(crate) mod html;
 mod iconify;
 mod import_rule;
+mod import_target;
 pub mod inventory;
 pub mod js_text;
 mod jsdoc_attach;

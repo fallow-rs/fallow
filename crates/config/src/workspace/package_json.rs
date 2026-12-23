@@ -338,6 +338,10 @@ pub struct PackageJson {
     /// of the package, before `style`.
     #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
     pub sass: Option<String>,
+    /// The `less` field: the stylesheet that a bundler loads for a Less import
+    /// of the package, before `style`.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub less: Option<String>,
     /// The `files` field: publish allowlist patterns. Non-array values become
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]

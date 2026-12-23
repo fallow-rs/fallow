@@ -290,7 +290,7 @@ fn is_trackable_external_style_path(path: &Path) -> bool {
         && path
             .extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass"))
+            .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass" | "less"))
 }
 
 fn is_storybook_preview_html(path: &Path) -> bool {

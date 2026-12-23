@@ -907,6 +907,10 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
         combined.imports.push(import);
         load_kinds.extend(load_kind);
     }
+    let (patterns, pattern_kinds) =
+        crate::css_imports::import_patterns_from_masked(&masked, syntax, style.byte_offset as u32);
+    combined.dynamic_import_patterns.extend(patterns);
+    load_kinds.extend(pattern_kinds);
     if !load_kinds.is_empty() {
         let mut merged = std::mem::take(&mut combined.semantic_facts).to_vec();
         merged.extend(load_kinds);

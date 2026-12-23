@@ -169,7 +169,7 @@ fn export_key(subpath: &str) -> String {
     }
 }
 
-/// The stylesheet that the `sass` or `style` field of the manifest names for the
+/// The stylesheet that the `sass`, `less` or `style` field of the manifest names for the
 /// package root.
 fn stylesheet_field_targets(manifest: &PackageManifestInfo, lookup: StyleLookup) -> Vec<String> {
     let package_json = &manifest.package_json;
@@ -177,6 +177,7 @@ fn stylesheet_field_targets(manifest: &PackageManifestInfo, lookup: StyleLookup)
         StyleLookup::Script => &[],
         StyleLookup::Css => &[&package_json.style],
         StyleLookup::Sass => &[&package_json.sass, &package_json.style],
+        StyleLookup::Less => &[&package_json.less, &package_json.style],
     };
     fields
         .iter()

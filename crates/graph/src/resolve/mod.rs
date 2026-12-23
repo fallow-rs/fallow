@@ -44,6 +44,7 @@ mod semver_range;
 mod specifier;
 mod static_imports;
 mod style_context;
+mod style_patterns;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
@@ -89,7 +90,7 @@ use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact, 
 
 use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
-use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns};
+use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports};
 use jsx_runtime::resolve_config_jsx_runtime_imports;
 pub use jsx_runtime::{CompiledJsxRule, compile_jsx_rules};
 use package_aliases::apply_package_aliases;
@@ -101,6 +102,7 @@ use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
 use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
+use style_patterns::{PatternScope, resolve_import_patterns};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext, TsconfigError};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
 use wildcard_aliases::synthesize_wildcard_alias_edges;
@@ -958,13 +960,17 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
             &input.module.dynamic_imports,
         ),
         resolved_augmentations: resolve_augmentations(input.ctx, input.file_path, input.module),
-        resolved_dynamic_patterns: resolve_dynamic_patterns(
-            input.glob_matcher_cache,
-            input.pattern_root,
+        resolved_dynamic_patterns: resolve_import_patterns(
+            input.ctx,
+            PatternScope {
+                glob_cache: input.glob_matcher_cache,
+                root: input.pattern_root,
+                canonical_paths: input.canonical_paths,
+                files: input.files,
+            },
+            input.file_path,
             input.from_dir,
             &input.module.dynamic_import_patterns,
-            input.canonical_paths,
-            input.files,
         ),
         member_accesses: Arc::clone(&input.module.member_accesses),
         semantic_facts: Arc::clone(&input.module.semantic_facts),

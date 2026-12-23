@@ -263,6 +263,47 @@ fn css_plugin_directive_creates_plugin_dependency() {
     );
 }
 
+/// Only Less has variables in a path, and Sass and Less leave a root-relative
+/// `.css` file for the CSS step of the bundler.
+#[test]
+fn the_syntax_of_a_stylesheet_decides_the_kind_of_an_import() {
+    use fallow_types::extract::StyleImport::{Css, CssName, Less, Sass};
+    for (file, rule, source, style) in [
+        ("a.css", "@import './@{theme}.css'", "./@{theme}.css", Css),
+        ("a.scss", "@import './@{theme}.css'", "./@{theme}.css", Css),
+        ("a.css", "@import 'theme.css'", "./theme.css", CssName),
+        ("a.scss", "@use 'theme'", "./theme", Sass),
+        ("a.scss", "@use './theme'", "./theme", Sass),
+        ("a.scss", "@import '/theme.css'", "/theme.css", Css),
+        ("a.scss", "@use '/theme.css'", "/theme.css", Sass),
+        ("a.less", "@import '/theme.css'", "/theme.css", Css),
+        (
+            "a.less",
+            "@import (inline) '/theme.css'",
+            "/theme.css",
+            Less,
+        ),
+        (
+            "a.less",
+            "@import (css) 'kit/theme.css'",
+            "kit/theme.css",
+            Css,
+        ),
+        ("a.less", r#"@import "./o'ne.less""#, "./o'ne.less", Less),
+    ] {
+        let info = parse_css(&format!("{rule};"), file);
+        let [import] = info.imports.as_slice() else {
+            panic!("{rule}: {:?}", info.imports);
+        };
+        assert_eq!(
+            (import.source.as_str(), import.style),
+            (source, style),
+            "{file} {rule}"
+        );
+        assert!(info.dynamic_import_patterns.is_empty(), "{file} {rule}");
+    }
+}
+
 #[test]
 fn tailwind_directives_import_a_script_or_a_stylesheet() {
     use fallow_types::extract::StyleImport::{Config, Plugin, Reference};

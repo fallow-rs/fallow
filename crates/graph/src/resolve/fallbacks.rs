@@ -6,10 +6,13 @@
 use std::path::{Path, PathBuf};
 
 use fallow_types::discover::FileId;
+use fallow_types::extract::StyleImport;
 use rustc_hash::FxHashMap;
 
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
-use super::style_context::{StyleLookup, stylesheet_candidates};
+use super::style_context::{
+    StyleLookup, is_style_file, package_path, style_lookup, stylesheet_candidates,
+};
 use super::types::{
     MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS, PackageManifestInfo, ResolveContext, ResolveResult,
     SOURCE_EXTS,
@@ -44,7 +47,7 @@ pub(super) use path_aliases::{
 pub(super) use pnpm_store::{pnpm_workspace_direct_path, try_pnpm_workspace_fallback};
 pub(super) use relative_package_root::try_relative_package_root_source_fallback;
 pub(super) use scss_paths::find_stylesheet_in_workspace_package;
-use scss_paths::{find_scss_through_path_alias, lookup_scss_path};
+use scss_paths::{find_stylesheet_through_path_alias, lookup_stylesheet_path};
 pub(super) use tsconfig_output::{
     try_canonical_source_fallbacks, try_relative_output_source_fallbacks,
 };
@@ -83,21 +86,24 @@ pub(super) fn try_scss_partial_fallback(
         partial_filename
     };
 
-    if let Some(result) = try_resolve_scss(ctx, from_file, &partial_specifier) {
+    if let Some(result) =
+        try_resolve_stylesheet(ctx, from_file, &partial_specifier, StyleLookup::Sass)
+    {
         return Some(result);
     }
 
     let index_partial = format!("{specifier}/_index");
-    if let Some(result) = try_resolve_scss(ctx, from_file, &index_partial) {
+    if let Some(result) = try_resolve_stylesheet(ctx, from_file, &index_partial, StyleLookup::Sass)
+    {
         return Some(result);
     }
 
     let index_plain = format!("{specifier}/index");
-    try_resolve_scss(ctx, from_file, &index_plain)
+    try_resolve_stylesheet(ctx, from_file, &index_plain, StyleLookup::Sass)
 }
 
-/// Try non-partial CSS-extension resolution: `<spec>.scss`, `<spec>.sass`,
-/// `<spec>.css` from the importing file's parent.
+/// Try the file next to the importer, with each extension that the import can
+/// leave out.
 ///
 /// This is needed when the standard resolver's extension list contains both
 /// `.vue` / `.svelte` / `.astro` AND CSS extensions. For an SFC `<style>` block
@@ -109,39 +115,28 @@ pub(super) fn try_css_extension_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if specifier.contains(':') {
         return None;
     }
-    let spec_path = Path::new(specifier);
-    let already_css_ext = spec_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| {
-            e.eq_ignore_ascii_case("css")
-                || e.eq_ignore_ascii_case("scss")
-                || e.eq_ignore_ascii_case("sass")
-        });
-    if already_css_ext {
-        return try_resolve_scss(ctx, from_file, specifier);
+    if is_style_file(Path::new(&specifier.to_ascii_lowercase())) {
+        return try_resolve_stylesheet(ctx, from_file, specifier, lookup);
     }
-    for ext in ["scss", "sass", "css"] {
-        let candidate = format!("{specifier}.{ext}");
-        if let Some(result) = try_resolve_scss(ctx, from_file, &candidate) {
-            return Some(result);
-        }
-    }
-    None
+    lookup.extensions().iter().find_map(|extension| {
+        try_resolve_stylesheet(ctx, from_file, &format!("{specifier}{extension}"), lookup)
+    })
 }
 
-/// Attempt to resolve a single SCSS specifier and map to an internal module.
-fn try_resolve_scss(
+/// Attempt to resolve a single stylesheet specifier and map to an internal module.
+fn try_resolve_stylesheet(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     super::work::note_oxc_resolve(specifier);
-    let resolver = ctx.style_resolvers.get(StyleLookup::Sass)?;
+    let resolver = ctx.style_resolvers.get(lookup)?;
     let resolved = resolve_file_in_root(ctx, resolver, from_file, specifier).ok()?;
     let resolved_path = resolved.path();
     if !super::style_context::is_style_file(resolved_path) {
@@ -159,26 +154,23 @@ fn try_resolve_scss(
     None
 }
 
-/// Try SCSS `includePaths` fallback: resolve the specifier against each
+/// Try the `includePaths` fallback of Sass and Less: resolve the specifier against each
 /// framework-contributed include directory.
 ///
 /// Angular's `stylePreprocessorOptions.includePaths` (and Nx's equivalent via
-/// project.json) adds extra search paths that SCSS resolves against before
+/// project.json) adds extra search paths that Sass and Less read before
 /// falling back to node_modules. Bare `@use 'variables'` statements that were
 /// normalized to `./variables` at extraction time fail the usual file-local
-/// resolution, so we retry a Sass import against each include path, applying
-/// the SCSS partial (`_variables`) and directory-index conventions.
+/// resolution, so we retry the import against each include path with the names
+/// of [`stylesheet_candidates`].
 ///
-/// The specifier arrives with a `./` prefix because `normalize_css_import_path`
-/// rewrites bare extensionless SCSS specifiers to relative ones. We strip that
-/// prefix here to re-enter the include-path search from the root of each
-/// directory. Relative specifiers that already escape the importing file
-/// (e.g. `../shared/variables`) are left untouched. A webpack `~styles/a` import
-/// arrives as the bare path `styles/a`, which a plugin alias can match.
-pub(super) fn try_scss_include_path_fallback(
+/// The include directories also apply to an explicit `./` path, as in Sass and
+/// Less. A plugin alias applies only to a [`package_path`].
+pub(super) fn try_include_path_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     if ctx.scss_include_paths.is_empty()
         && ctx.path_aliases.is_empty()
@@ -194,24 +186,30 @@ pub(super) fn try_scss_include_path_fallback(
         return None;
     }
 
+    let lookup = style_lookup(style, from_file);
     for include_dir in ctx.scss_include_paths {
-        if let Some(file_id) = find_scss_in_dir(include_dir, bare, ctx) {
+        if let Some(file_id) = find_stylesheet_in_dir(include_dir, bare, lookup, ctx) {
             return Some(ResolveResult::InternalModule(file_id));
         }
     }
-    find_scss_through_path_alias(ctx, from_file, bare).map(ResolveResult::InternalModule)
+    find_stylesheet_through_path_alias(ctx, from_file, package_path(style, specifier)?, lookup)
+        .map(ResolveResult::InternalModule)
 }
 
-/// Probe an SCSS include directory for a bare specifier, applying the standard
-/// SCSS resolution order: exact file, `_`-prefixed partial, `_index` / `index`
-/// directory conventions. Supports `.scss` and `.sass` extensions.
-fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) -> Option<FileId> {
-    stylesheet_candidates(&include_dir.join(bare), StyleLookup::Sass)
+/// Probe an include directory for a bare specifier with the names of
+/// [`stylesheet_candidates`].
+fn find_stylesheet_in_dir(
+    include_dir: &Path,
+    bare: &str,
+    lookup: StyleLookup,
+    ctx: &ResolveContext<'_>,
+) -> Option<FileId> {
+    stylesheet_candidates(&include_dir.join(bare), lookup)
         .iter()
-        .find_map(|candidate| lookup_scss_path(candidate, ctx))
+        .find_map(|candidate| lookup_stylesheet_path(candidate, ctx))
 }
 
-/// Try SCSS `node_modules` fallback: resolve a bare specifier by walking up
+/// Try the `node_modules` fallback of Sass and Less: resolve a bare specifier by walking up
 /// from the importing file and probing each ancestor's `node_modules/` dir.
 ///
 /// Sass's `@import` / `@use` resolution algorithm searches `node_modules/` for
@@ -228,23 +226,14 @@ fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) ->
 /// marked as a used dependency so `unused-dependencies` / `unlisted-dependencies`
 /// stay accurate.
 ///
-/// The specifier arrives with a `./` prefix because `normalize_css_import_path`
-/// rewrites bare extensionless SCSS specifiers to relative ones. A `pkg:` or `~`
-/// import arrives as a bare package path. Parent-relative specifiers are
-/// skipped, because they explicitly escape the importing file (issue #125).
-pub(super) fn try_scss_node_modules_fallback(
-    _ctx: &ResolveContext<'_>,
+/// `path` is a [`package_path`]. An explicit relative path never names a package.
+pub(super) fn try_node_modules_stylesheet(
+    ctx: &ResolveContext<'_>,
     from_file: &Path,
-    specifier: &str,
+    path: &str,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
-    if specifier.contains(':') {
-        return None;
-    }
-    let bare = specifier.strip_prefix("./").unwrap_or(specifier);
-    if bare.starts_with("..") || bare.starts_with('/') {
-        return None;
-    }
-    if bare.is_empty() {
+    if path.is_empty() || path.contains(':') || path.starts_with(['.', '/']) {
         return None;
     }
 
@@ -252,8 +241,8 @@ pub(super) fn try_scss_node_modules_fallback(
     loop {
         let nm_dir = dir.join("node_modules");
         if nm_dir.traced_is_dir()
-            && let Some(path) = find_scss_in_node_modules(&nm_dir, bare)
-            && let Some(pkg_name) = extract_package_name_from_node_modules_path(&path)
+            && let Some(file) = find_stylesheet_in_node_modules(&nm_dir, path, lookup)
+            && let Some(pkg_name) = extract_package_name_from_node_modules_path(&file)
         {
             return Some(ResolveResult::NpmPackage(pkg_name));
         }
@@ -262,16 +251,30 @@ pub(super) fn try_scss_node_modules_fallback(
         };
         dir = parent;
     }
-    None
+    // The manifest of the package names the file of `@import "pkg"`.
+    let resolver = ctx.style_resolvers.get(lookup)?;
+    super::work::note_oxc_resolve(path);
+    let resolved = resolve_file_in_root(ctx, resolver, from_file, path).ok()?;
+    let extension = resolved.path().extension()?.to_str()?;
+    lookup
+        .extensions()
+        .iter()
+        .any(|allowed| allowed[1..] == *extension)
+        .then(|| extract_package_name_from_node_modules_path(resolved.path()))?
+        .map(ResolveResult::NpmPackage)
 }
 
-/// Probe candidate filesystem paths for a bare SCSS specifier inside a single
-/// `node_modules/` directory, applying Sass resolution conventions.
+/// Probe candidate filesystem paths for a bare specifier inside a single
+/// `node_modules/` directory.
 ///
 /// The names of [`stylesheet_candidates`] go first, then the exact path.
-fn find_scss_in_node_modules(nm_dir: &Path, bare: &str) -> Option<PathBuf> {
+fn find_stylesheet_in_node_modules(
+    nm_dir: &Path,
+    bare: &str,
+    lookup: StyleLookup,
+) -> Option<PathBuf> {
     let target = nm_dir.join(bare);
-    stylesheet_candidates(&target, StyleLookup::Sass)
+    stylesheet_candidates(&target, lookup)
         .into_iter()
         .chain(std::iter::once(target))
         .find(|candidate| candidate.traced_is_file())

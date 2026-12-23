@@ -354,6 +354,9 @@ fn stylesheet_of_an_installed_package_needs_a_declaration() {
         ("a.scss", "@import 'kit.css';"),
         ("a.css", "@import 'kit/kit.css';"),
         ("a.scss", "@import 'kit/kit.css';"),
+        ("a.scss", "@use 'kit';"),
+        ("a.less", "@import 'kit';"),
+        ("a.less", "@import (css) './kit/kit';"),
         ("a.ts", "import 'kit/kit.css';"),
         ("a.vue", "<style>@import 'kit/kit.css';</style>"),
     ] {
