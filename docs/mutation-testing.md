@@ -5122,6 +5122,11 @@ person or a coding agent writes. `tasks` runs no code.
   project root is relative to the root, and each other path is absolute.
   Fallow quotes a path for the shell when necessary. The command does not
   have `--allow-remote-extends`: add it when the config needs it.
+- The `recheck` command also does not have the `--runner-config` or
+  `--runner-project` flags of the run, because the report does not store them.
+  Add the same flags. Without them, the recheck can use another runner config,
+  and its result can differ. The config keys `mutation.runnerConfig` and
+  `mutation.runnerProjects` apply without a flag.
 - The source lines come from the current file, with the freshness rule of
   `inspect`. A task whose file changed after the run has a `stale_reason` and
   no lines.

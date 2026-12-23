@@ -83,6 +83,7 @@ Each entry of `tasks` has two optional fields for the next test:
 - A task does not say that a mutant is static. Find the `mutant_id` in `mutants[]` of the run report. When that entry has `static_mutant: true`, use `test_reach` of the task instead of `covering_tests`. Each test that loads the module covers a static mutant.
 - Write the test, then run `recheck` from the project root. Add `--format json --quiet` to read the result.
 - `recheck` repeats the `--report` and `--config` of the `tasks` call. For an authored task, it also repeats `--mutants`.
+- `recheck` does not repeat `--runner-config` or `--runner-project`. Add the same flags when the run had them.
 - A recheck runs the project tests. The result is in `recheck.mutants[0].outcome`. The exit code is `0` also when the mutant survives.
 - `covering_test_files` has the same files in path order.
 
