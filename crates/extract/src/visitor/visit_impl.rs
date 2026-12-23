@@ -271,6 +271,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.finish_promise_import_bindings();
         self.finish_register_loader_new_urls();
         self.record_jsx_import_source_pragma(program);
+        self.record_program_postcss_mixins(program);
     }
 
     fn visit_formal_parameter(&mut self, param: &FormalParameter<'a>) {

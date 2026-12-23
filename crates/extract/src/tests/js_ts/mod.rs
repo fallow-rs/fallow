@@ -24,6 +24,7 @@ mod migration_folders;
 mod module_augmentation;
 mod module_dir_path_references;
 mod new_url_node_modules;
+mod postcss_mixins;
 mod react_structural;
 mod reflective_object_uses;
 mod require_resolve;
