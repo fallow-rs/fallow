@@ -22,6 +22,8 @@ pub(super) fn upgrade(
     preserve: bool,
     notes: &mut Vec<String>,
 ) -> Result<PinnedTestFiles, String> {
+    // 3.59 also reads the v4 modes. A section with the v3 name is not upgraded.
+    let v3_section = config.get("duplicates").is_some() || effective.get("duplicates").is_some();
     if let Some(rules) = config.get_mut("rules") {
         super::security::remove_top_level_security_off(rules, notes);
     }
@@ -80,7 +82,7 @@ pub(super) fn upgrade(
         .ok_or("Expected a config object")?
         .remove("regression");
     notes.extend(inherited_patterns_note(config, effective));
-    upgrade_duplication(config, effective, preserve)
+    upgrade_duplication(config, effective, preserve, v3_section)
 }
 
 pub(super) fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, String> {
@@ -151,6 +153,8 @@ pub(super) enum TestOptInReason {
     PreserveFileSet,
     /// The baseline has the state that Fallow 3.59 writes.
     SavedByFallow3,
+    /// The config has the state that Fallow 3.59 writes.
+    WrittenByFallow3,
     IgnoreDefaultsFalse,
     TestMinimums,
 }
@@ -163,11 +167,52 @@ pub(super) struct PinnedTestFiles {
     pub opt_in_reason: TestOptInReason,
 }
 
+/// The step for a duplication gate when the config does not say if v4 analyzes
+/// test files. `effective` has the inherited values from before the upgrade.
+/// The upgrade settles a v3 config. V4 names without the state that Fallow
+/// 3.59 writes, or a baseline without the test files, can come from Fallow 3
+/// or from v4.
+pub(super) fn unsettled_gate(effective: &Value) -> Result<Option<String>, String> {
+    let mut config = effective.clone();
+    super::config_names::to_v4(&mut config)?;
+    let section = &config["duplication"];
+    if !has_gate(section) || section.pointer("/tests/ignore").is_some() {
+        return Ok(None);
+    }
+    let advice = DuplicationFiles::from_config(&config).advice();
+    let save = if config.pointer("/baselines/duplication").is_some() {
+        " After a change of the file set, save each duplication baseline again."
+    } else {
+        ""
+    };
+    Ok(Some(format!(
+        "{advice} To exclude all detected test files, set `duplication.tests.ignore` to `true`.{save}"
+    )))
+}
+
+pub(super) fn has_gate(duplication: &Value) -> bool {
+    duplication["threshold"].as_f64().is_some_and(|v| v > 0.0)
+}
+
 pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
     if pinned.opt_in_reason == TestOptInReason::SavedByFallow3 && !pinned.added.is_empty() {
         let added = pinned.added.join(", ");
         return Some(format!(
             "The saved duplication baseline has duplication.tests.ignore set to false, and the config does not have this key. Fallow 3.59 writes this state, and it did not analyze {added}. The migration set duplication.tests.ignore to false and added these patterns to duplication.ignore. To analyze these test files, remove the patterns from duplication.ignore and save the baseline again."
+        ));
+    }
+    if pinned.opt_in_reason == TestOptInReason::WrittenByFallow3 {
+        let (added, remove) = if pinned.added.is_empty() {
+            (String::new(), "")
+        } else {
+            let patterns = pinned.added.join(", ");
+            (
+                format!(" and added {patterns} to duplication.ignore"),
+                " and remove these patterns",
+            )
+        };
+        return Some(format!(
+            "The config has a v4 duplication mode, duplication.ignoreSymlinks set to false and no duplication.tests.ignore. Fallow 3.59 writes this state. The migration set duplication.tests.ignore to false{added} to keep the v3 duplication file set. To exclude all detected test files, as v4 does by default, set duplication.tests.ignore to true{remove}."
         ));
     }
     match (!pinned.added.is_empty(), pinned.set_tests_ignore_false) {
@@ -190,6 +235,7 @@ pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
             }
             TestOptInReason::PreserveFileSet
             | TestOptInReason::SavedByFallow3
+            | TestOptInReason::WrittenByFallow3
             | TestOptInReason::None => {
                 "Set duplication.tests.ignore to false to keep the v3 duplication file set. V4 excludes all detected test files by default; remove duplication.tests.ignore to use the v4 default."
                     .to_owned()
@@ -381,6 +427,26 @@ pub(super) fn keep_recorded_files(
     }
 }
 
+/// V3 did not check a threshold of 0, and the upgrade removes it. The merged
+/// values must lose it too, because a baseline records the threshold.
+pub(super) fn drop_disabled_gate(before: &Value, after: &Value, merged: &mut Value) {
+    let own = before
+        .pointer("/duplicates/threshold")
+        .or_else(|| before.pointer("/duplication/threshold"));
+    if own.and_then(Value::as_f64) == Some(0.0) && after.pointer("/duplication/threshold").is_none()
+    {
+        remove_zero_threshold(merged);
+    }
+}
+
+fn remove_zero_threshold(config: &mut Value) {
+    if let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
+        && section.get("threshold").and_then(Value::as_f64) == Some(0.0)
+    {
+        section.remove("threshold");
+    }
+}
+
 /// Overlay upgraded child duplication keys onto the merged effective config so
 /// baseline conversion uses the exact settings written to the child config.
 pub(super) fn apply_upgraded_duplication(after: &Value, merged: &mut Value) {
@@ -542,7 +608,7 @@ pub(super) fn keep_own_v3_mode(
     reconcile_inherited_normalization(config, effective, &json!({"duplication": section}))
 }
 
-fn preserve_v3_test_opt_in(
+pub(super) fn preserve_v3_test_opt_in(
     config: &mut Value,
     current: &Value,
     pinned: &mut PinnedTestFiles,
@@ -610,20 +676,16 @@ pub(super) fn upgrade_duplication(
     config: &mut Value,
     effective: &Value,
     preserve: bool,
+    v3_section: bool,
 ) -> Result<PinnedTestFiles, String> {
     const V4_MODES: [&str; 3] = ["exact", "structural", "loose"];
     let v4_mode = |section: &Value| {
         let mode = section["mode"].as_str()?;
         V4_MODES.into_iter().find(|name| *name == mode)
     };
-    // 3.59 also reads the v4 modes. A section with the v3 name is not upgraded.
-    let mode_upgraded =
-        v4_mode(&config["duplication"]).is_some() && effective.get("duplicates").is_none();
-    if !mode_upgraded
-        && let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
-        && section.get("threshold").and_then(Value::as_f64) == Some(0.0)
-    {
-        section.remove("threshold");
+    let mode_upgraded = v4_mode(&config["duplication"]).is_some() && !v3_section;
+    if !mode_upgraded {
+        remove_zero_threshold(config);
     }
     let mut inherited = effective.clone();
     super::config_names::to_v4(&mut inherited)?;
@@ -638,8 +700,7 @@ pub(super) fn upgrade_duplication(
         let own = config.pointer("/duplication/ignoredClones").cloned();
         section.insert("ignoredClones".into(), own.unwrap_or_else(|| json!([])));
     }
-    let pin =
-        preserve || baseline || ignored || current["threshold"].as_f64().is_some_and(|v| v > 0.0);
+    let pin = preserve || baseline || ignored || has_gate(&current);
     let mut pinned = PinnedTestFiles::default();
     if !mode_upgraded || preserve || baseline {
         preserve_v3_test_opt_in(config, &current, &mut pinned)?;
@@ -827,7 +888,7 @@ mod tests {
         // 3.59 reads the v4 mode names too.
         let mut value = json!({"duplication":{"mode":"exact","threshold":5}});
         let v3 = json!({"duplicates":{"mode":"exact","threshold":5}});
-        let pinned = upgrade_duplication(&mut value, &v3, false).unwrap();
+        let pinned = upgrade_duplication(&mut value, &v3, false, true).unwrap();
         assert_eq!(pinned.added, V3_TEST_PATTERNS);
         assert!(pinned.set_tests_ignore_false);
         assert_eq!(value["duplication"]["tests"]["ignore"], false);
@@ -920,7 +981,7 @@ mod tests {
     #[test]
     fn a_child_config_keeps_the_inherited_duplication_settings() {
         let upgrade = |mut child: Value, effective: Value| {
-            upgrade_duplication(&mut child, &effective, false).unwrap();
+            upgrade_duplication(&mut child, &effective, false, false).unwrap();
             child["duplication"].take()
         };
         let child = json!({"duplication":{"threshold":5}});
