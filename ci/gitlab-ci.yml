@@ -144,7 +144,7 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes a Fallow config and the run compares a dead-code baseline
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes the Fallow config of the run and the run compares a dead-code baseline. A change of another file that the config names in `extends`, for example `./config/base.json`, does not remove the limit
   FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
@@ -968,6 +968,8 @@ variables:
       # The CLI loads the first config on the search path. A changed config before the
       # first unchanged one is thus the config of the run, at the base or at HEAD. A
       # config with `extends` can load the other ones, so the search then continues.
+      # The function does not read the `extends` value. It does not find a changed
+      # parent config outside the search path, for example `./config/base.json`.
       changed_fallow_config() {
         local base path object content explicit="" extended=false changed
         local extends_key=$'extends["\']?[[:space:]]*[:=]'

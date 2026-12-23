@@ -152,6 +152,8 @@ config_object() {
 # The CLI loads the first config on the search path. A changed config before the
 # first unchanged one is thus the config of the run, at the base or at HEAD. A
 # config with `extends` can load the other ones, so the search then continues.
+# The function does not read the `extends` value. It does not find a changed
+# parent config outside the search path, for example `./config/base.json`.
 changed_fallow_config() {
   local base path object content explicit="" extended=false changed
   local extends_key=$'extends["\']?[[:space:]]*[:=]'
