@@ -59,19 +59,33 @@ pub fn clone_keys_need_files(
     }
     let mut config = config.clone();
     config.duplication.tests.ignore = false;
-    let matching = |config: &FallowConfig| -> Result<FxHashSet<String>, String> {
-        let report = detect_clones(root, config, production)?;
-        let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
-        let groups = report.clone_groups.iter();
-        Ok(groups
-            .map(|group| fingerprints.ignored_clone_key_for_group(group))
-            .filter(|key| keys.contains(key))
-            .collect())
-    };
-    let all = matching(&config)?;
+    let all = matching_clone_keys(root, keys, &config, production)?;
     let ignore = &mut config.duplication.ignore;
     ignore.extend(patterns.iter().map(|&pattern| pattern.to_owned()));
-    Ok(!all.is_empty() && !all.is_subset(&matching(&config)?))
+    Ok(!all.is_empty() && !all.is_subset(&matching_clone_keys(root, keys, &config, production)?))
+}
+
+/// The full clone keys in `keys` that name a clone group of the current sources.
+///
+/// # Errors
+///
+/// Returns an error if clone detection fails.
+pub fn matching_clone_keys(
+    root: &Path,
+    keys: &[String],
+    config: &FallowConfig,
+    production: bool,
+) -> Result<FxHashSet<String>, String> {
+    if keys.is_empty() {
+        return Ok(FxHashSet::default());
+    }
+    let report = detect_clones(root, config, production)?;
+    let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
+    let groups = report.clone_groups.iter();
+    Ok(groups
+        .map(|group| fingerprints.ignored_clone_key_for_group(group))
+        .filter(|key| keys.contains(key))
+        .collect())
 }
 
 impl Matches {

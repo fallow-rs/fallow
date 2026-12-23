@@ -99,6 +99,10 @@ pub(in crate::migrate) struct Plan {
     pub notes: Vec<String>,
     /// Steps that the user must complete before v4 can run.
     pub required: Vec<String>,
+    /// The `--config` option for the printed commands, with a space after it.
+    pub config_option: String,
+    /// The settings of the parent configs that name the duplication baseline.
+    pub baseline_owners: Vec<super::bridge_baseline::OwnerSettings>,
     edits: Vec<Edit>,
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     regression_source: Option<PathBuf>,
@@ -115,12 +119,33 @@ impl Plan {
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
             required: Vec::new(),
+            config_option: String::new(),
+            baseline_owners: Vec::new(),
             edits: Vec::new(),
             noted_baselines: rustc_hash::FxHashSet::default(),
             regression_source: None,
             shared: super::config_paths::SharedConfigs::default(),
             dropped: false,
         }
+    }
+
+    /// The config of this run. The printed commands repeat `--config` when they
+    /// do not find this config without it.
+    pub(super) fn select_config(
+        &mut self,
+        explicit: Option<&Path>,
+    ) -> Result<Option<PathBuf>, String> {
+        let default = super::support::try_find_config_file(&self.root);
+        let Some(explicit) = explicit else {
+            return default;
+        };
+        let path = super::below_root(&self.root, explicit);
+        if default.ok().flatten().as_ref() != Some(&path)
+            && let Some(arg) = super::support::shell_path_arg(&super::shown_path(&self.root, &path))
+        {
+            self.config_option = format!("--config {arg} ");
+        }
+        Ok(Some(path))
     }
 
     /// A plan that gives the upgraded values of a shared config to a package
@@ -230,6 +255,26 @@ impl Plan {
         }
         self.edits.push(edit);
         Ok(())
+    }
+
+    /// The content that the plan gives to a file.
+    pub(super) fn planned(&self, path: &Path) -> Option<&str> {
+        let edit = self.edits.iter().find(|edit| edit.path == path)?;
+        Some(&edit.after)
+    }
+
+    /// Add an edit, or change the edit that the plan already has for the file.
+    pub(super) fn replace(&mut self, edit: Edit) {
+        match self.edits.iter_mut().find(|known| known.path == edit.path) {
+            Some(known) => known.after = edit.after,
+            None => self.edits.push(edit),
+        }
+    }
+
+    pub(in crate::migrate) fn require(&mut self, step: String) {
+        if !self.required.contains(&step) {
+            self.required.push(step);
+        }
     }
 
     pub(super) fn changes(&self) -> Vec<Change> {

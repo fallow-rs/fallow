@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_in_dir};
+use crate::common::{CommandOutput, parse_json, run_fallow_raw_in_dir};
 use crate::migrate_tests::write_clone_pair;
 
 /// Fallow 3 skipped test files, and its migration does not write that to the
@@ -339,12 +339,105 @@ fn a_baseline_of_a_parent_config_gets_the_settings_of_the_child() {
     assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
     let parent = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
     fs::write(root.join("shared.json"), parent).unwrap();
-    let child =
-        r#"{"extends":["./shared.json"],"duplication":{"minTokens":20,"ignore":["**/gen/**"]}}"#;
+    let saved = fs::read_to_string(root.join("base.json")).unwrap();
+    for section in [
+        r#""minTokens":20,"ignore":["**/gen/**"]"#,
+        r#""ignoreSymlinks":true"#,
+    ] {
+        fs::write(root.join("base.json"), &saved).unwrap();
+        let child = format!(r#"{{"extends":["./shared.json"],"duplication":{{{section}}}}}"#);
+        fs::write(root.join(".fallowrc.json"), child).unwrap();
+        migrate(root);
+        assert_eq!(analyzed_files(root), 2, "{section}");
+        assert_eq!(migrate(root), serde_json::json!([]), "{section}");
+    }
+}
+
+/// The error of an incompatible baseline names a command that repairs it.
+#[test]
+fn the_printed_command_repairs_a_baseline_with_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let full = write_clone_pair(root);
+    let config = root.join(".fallowrc.json");
+    let migrated =
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    let check = ["duplication", "--baseline", "base.json"];
+    let convert = ["migrate", "v4", "--write", "--baseline", "base.json"];
+    let save_command = "fallow duplication --save-baseline base.json";
+    for (before, after, keeps_clone) in [
+        // The defaults of v4 are different, and they find the same clone.
+        (migrated, "{}", true),
+        (migrated, r#"{"duplication":{"minTokens":5000}}"#, false),
+        (
+            migrated,
+            r#"{"duplication":{"mode":"exact","minTokens":5000,"ignoreSymlinks":false,"tests":{"ignore":false},
+                "ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#,
+            false,
+        ),
+        // V4 saved these settings, so no migration can change them.
+        (
+            r#"{"duplication":{"minTokens":20}}"#,
+            r#"{"duplication":{"minTokens":30}}"#,
+            false,
+        ),
+    ] {
+        fs::write(&config, before).unwrap();
+        assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+        fs::write(&config, after).unwrap();
+        let error = run_json(root, &check);
+        assert_eq!(error.code, 2, "{after}");
+        assert!(error.stdout.contains(save_command), "{}", error.stdout);
+        let names_migration = error
+            .stdout
+            .contains("fallow migrate v4 --baseline base.json --write");
+        assert_eq!(names_migration, before == migrated, "{}", error.stdout);
+
+        let saved = fs::read_to_string(root.join("base.json")).unwrap();
+        let report = run_json(root, &convert);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        let next = fs::read_to_string(root.join("base.json")).unwrap();
+        assert!(next.contains(&full));
+        assert_eq!(next != saved, keeps_clone, "{after}");
+        assert_eq!(report.stdout.contains(save_command), !keeps_clone);
+        if keeps_clone {
+            let report = run_json(root, &check);
+            assert_eq!(report.code, 0, "{}", report.stdout);
+            assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
+        }
+    }
+
+    fs::write(root.join("other.json"), migrated).unwrap();
+    let error = run_json(root, &[&check[..], &["--config", "other.json"]].concat());
+    let command = "fallow duplication --config other.json --save-baseline base.json";
+    assert!(error.stdout.contains(command), "{}", error.stdout);
+}
+
+/// A command option can give a baseline the settings of a parent config. Such
+/// a baseline passes, so the migration must not change it.
+#[test]
+fn a_baseline_with_the_settings_of_an_option_stays_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let parent = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"loose","ignoreSymlinks":false,
+        "tests":{"ignore":false},"ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#;
+    fs::write(root.join("shared.json"), parent).unwrap();
+    let child = r#"{"extends":["./shared.json"],"duplication":{"mode":"exact"}}"#;
     fs::write(root.join(".fallowrc.json"), child).unwrap();
-    migrate(root);
-    assert_eq!(analyzed_files(root), 2);
-    assert_eq!(migrate(root), serde_json::json!([]));
+    let check = ["duplication", "--mode", "loose"];
+    let save = [&check[..], &["--save-baseline", "base.json"]].concat();
+    assert_ne!(run_json(root, &save).code, 2);
+    let report = run_json(root, &["migrate", "v4", "--write"]);
+    assert_eq!(parse_json(&report)["changes"], serde_json::json!([]));
+    let command = "fallow migrate v4 --write --baseline base.json";
+    assert!(report.stdout.contains(command), "{}", report.stdout);
+    assert_eq!(run_json(root, &check).code, 0);
+}
+
+fn run_json(root: &Path, args: &[&str]) -> CommandOutput {
+    run_fallow_raw_in_dir(root, &[args, &["--format", "json", "--quiet"]].concat())
 }
 
 /// The migration records changed settings in the baseline. It must not accept

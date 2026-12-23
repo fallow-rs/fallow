@@ -1,0 +1,3 @@
+### Fixed
+
+- **The error for incompatible baseline settings prints a command that repairs the baseline.** The error could print a migration that changed nothing. This occurred when a shared config names the duplication baseline and the project config changes a duplication setting. The migration now records the settings of the project config when these settings find each accepted clone. If not, it prints the command that saves the baseline again. When a command option can have recorded the settings of the baseline, the migration keeps the file and prints a required step. The error now names that command, with the path of the file. It names the migration only when the migration can change the file.
