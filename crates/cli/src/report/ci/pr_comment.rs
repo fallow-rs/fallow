@@ -107,7 +107,7 @@ pub enum RunEvidence {
 impl RunEvidence {
     /// The evidence of a run with `exit_code`. A failed enforced gate also
     /// gives a non-zero code, and the check run names that gate first.
-    pub const fn of_run(no_changed_files: bool, exit_code: u8) -> Self {
+    pub(crate) const fn of_run(no_changed_files: bool, exit_code: u8) -> Self {
         if exit_code != 0 {
             Self::Incomplete
         } else if no_changed_files {
