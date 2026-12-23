@@ -4,15 +4,18 @@
 //! for suffix-array based clone detection.
 
 use fallow_extract::JsText;
+use oxc_ast::AstKind;
 use oxc_ast::ast::*;
 use oxc_ast::match_expression;
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::precedence::{GetPrecedence, Precedence};
 use oxc_syntax::scope::ScopeFlags;
 
+use super::token_details::{Operand, is_sequence};
 use super::token_roles::LocalScopeStack;
-use super::token_stream::{TokenKindRef, TokenStream};
+use super::token_stream::{DetailKind, TokenKindRef, TokenStream};
 use super::token_types::{
     IdentifierRole, KeywordType, OperatorType, PunctuationType, TypeStripping, point_span,
 };
@@ -88,11 +91,11 @@ impl<'s, 'a> TokenExtractor<'s, 'a> {
         }
     }
 
-    const fn stripping_declarations(&self) -> bool {
+    pub(super) const fn stripping_declarations(&self) -> bool {
         matches!(self.type_stripping, TypeStripping::All)
     }
 
-    const fn stripping_annotations(&self) -> bool {
+    pub(super) const fn stripping_annotations(&self) -> bool {
         match self.type_stripping {
             TypeStripping::None => false,
             TypeStripping::FunctionBodies => {
@@ -405,6 +408,18 @@ fn is_static_require_call_expression(expr: &Expression<'_>) -> bool {
 }
 
 impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        self.mark_node(kind);
+    }
+
+    fn leave_node(&mut self, kind: AstKind<'a>) {
+        match kind {
+            AstKind::JSXFragment(_) => self.mark_after("</>"),
+            AstKind::ParenthesizedExpression(it) if is_sequence(it) => self.mark_after(")"),
+            _ => {}
+        }
+    }
+
     fn visit_program(&mut self, program: &Program<'a>) {
         self.scopes.enter();
         self.scopes
@@ -526,6 +541,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             self.scopes
                 .declare_variable_declaration(decl, self.is_local_binding_context());
         }
+        self.mark_flags_after(&[(stmt.r#await, "await")]);
         self.visit_for_statement_left(&stmt.left);
         self.push_keyword(KeywordType::Of, self.next_text(stmt.left.span().end, "of"));
         self.visit_expression(&stmt.right);
@@ -584,10 +600,12 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_break_statement(&mut self, stmt: &BreakStatement<'a>) {
+        self.mark_label(stmt.label.as_ref());
         self.push_keyword(KeywordType::Break, self.word(stmt.span.start));
     }
 
     fn visit_continue_statement(&mut self, stmt: &ContinueStatement<'a>) {
+        self.mark_label(stmt.label.as_ref());
         self.push_keyword(KeywordType::Continue, self.word(stmt.span.start));
     }
 
@@ -729,7 +747,8 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
 
     fn visit_call_expression(&mut self, expr: &CallExpression<'a>) {
         let functions_before = self.function_spans.len();
-        self.visit_expression(&expr.callee);
+        self.visit_operand(&expr.callee, Precedence::Call, Operand::Loose);
+        self.mark_flags_before(&[(expr.optional, "?.")]);
         self.push_call_type_arguments_and_paren(&expr.callee, expr.type_arguments.as_deref());
         for arg in &expr.arguments {
             self.visit_argument(arg);
@@ -744,7 +763,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     fn visit_new_expression(&mut self, expr: &NewExpression<'a>) {
         let functions_before = self.function_spans.len();
         self.push_keyword(KeywordType::New, self.word(expr.span.start));
-        self.visit_expression(&expr.callee);
+        self.visit_operand(&expr.callee, Precedence::Call, Operand::Tight);
         self.push_call_type_arguments_and_paren(&expr.callee, expr.type_arguments.as_deref());
         for arg in &expr.arguments {
             self.visit_argument(arg);
@@ -757,8 +776,9 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_static_member_expression(&mut self, expr: &StaticMemberExpression<'a>) {
-        self.visit_expression(&expr.object);
+        self.visit_operand(&expr.object, Precedence::Call, Operand::Loose);
         let dot = point_span(expr.object.span().end);
+        self.mark_flags_before(&[(expr.optional, "?.")]);
         self.push_punc(PunctuationType::Dot, dot);
         self.push(
             TokenKindRef::Identifier(expr.property.name.as_str(), IdentifierRole::Member),
@@ -767,12 +787,30 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_computed_member_expression(&mut self, expr: &ComputedMemberExpression<'a>) {
-        self.visit_expression(&expr.object);
+        self.visit_operand(&expr.object, Precedence::Call, Operand::Loose);
         let open = point_span(expr.object.span().end);
+        self.mark_flags_before(&[(expr.optional, "?.")]);
         self.push_punc(PunctuationType::OpenBracket, open);
         self.visit_expression(&expr.expression);
         let close = point_span(expr.span.end.saturating_sub(1));
         self.push_punc(PunctuationType::CloseBracket, close);
+    }
+
+    fn visit_private_field_expression(&mut self, expr: &PrivateFieldExpression<'a>) {
+        self.visit_operand(&expr.object, Precedence::Call, Operand::Loose);
+        self.mark_flags_after(&[(expr.optional, "?.")]);
+        self.tokens.push_detail_after(
+            DetailKind::Name(IdentifierRole::Member),
+            expr.field.name.as_str(),
+        );
+    }
+
+    fn visit_tagged_template_expression(&mut self, expr: &TaggedTemplateExpression<'a>) {
+        self.visit_operand(&expr.tag, Precedence::Call, Operand::Loose);
+        if let Some(type_arguments) = &expr.type_arguments {
+            self.visit_ts_type_parameter_instantiation(type_arguments);
+        }
+        self.visit_template_literal(&expr.quasi);
     }
 
     fn visit_assignment_expression(&mut self, expr: &AssignmentExpression<'a>) {
@@ -803,7 +841,9 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_binary_expression(&mut self, expr: &BinaryExpression<'a>) {
-        self.visit_expression(&expr.left);
+        let parent = expr.operator.precedence();
+        let (left, right) = Self::operand_sides(parent);
+        self.visit_operand(&expr.left, parent, left);
         let op = match expr.operator {
             BinaryOperator::Addition => OperatorType::Add,
             BinaryOperator::Subtraction => OperatorType::Sub,
@@ -832,11 +872,13 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             op,
             self.next_text(expr.left.span().end, expr.operator.as_str()),
         );
-        self.visit_expression(&expr.right);
+        self.visit_operand(&expr.right, parent, right);
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
-        self.visit_expression(&expr.left);
+        let parent = expr.operator.precedence();
+        let (left, right) = Self::operand_sides(parent);
+        self.visit_operand(&expr.left, parent, left);
         let op = match expr.operator {
             LogicalOperator::And => OperatorType::And,
             LogicalOperator::Or => OperatorType::Or,
@@ -846,7 +888,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             op,
             self.next_text(expr.left.span().end, expr.operator.as_str()),
         );
-        self.visit_expression(&expr.right);
+        self.visit_operand(&expr.right, parent, right);
     }
 
     fn visit_unary_expression(&mut self, expr: &UnaryExpression<'a>) {
@@ -857,22 +899,22 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             UnaryOperator::BitwiseNot => OperatorType::BitwiseNot,
             UnaryOperator::Typeof => {
                 self.push_keyword(KeywordType::Typeof, self.word(expr.span.start));
-                walk::walk_unary_expression(self, expr);
+                self.visit_operand(&expr.argument, Precedence::Prefix, Operand::Loose);
                 return;
             }
             UnaryOperator::Void => {
                 self.push_keyword(KeywordType::Void, self.word(expr.span.start));
-                walk::walk_unary_expression(self, expr);
+                self.visit_operand(&expr.argument, Precedence::Prefix, Operand::Loose);
                 return;
             }
             UnaryOperator::Delete => {
                 self.push_keyword(KeywordType::Delete, self.word(expr.span.start));
-                walk::walk_unary_expression(self, expr);
+                self.visit_operand(&expr.argument, Precedence::Prefix, Operand::Loose);
                 return;
             }
         };
         self.push_op(op, self.text_at(expr.span.start, expr.operator.as_str()));
-        walk::walk_unary_expression(self, expr);
+        self.visit_operand(&expr.argument, Precedence::Prefix, Operand::Loose);
     }
 
     fn visit_update_expression(&mut self, expr: &UpdateExpression<'a>) {
@@ -892,7 +934,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_conditional_expression(&mut self, expr: &ConditionalExpression<'a>) {
-        self.visit_expression(&expr.test);
+        self.visit_operand(&expr.test, Precedence::Conditional, Operand::Tight);
         self.push_op(
             OperatorType::Ternary,
             self.next_text(expr.test.span().end, "?"),
@@ -973,7 +1015,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
 
     fn visit_await_expression(&mut self, expr: &AwaitExpression<'a>) {
         self.push_keyword(KeywordType::Await, self.word(expr.span.start));
-        walk::walk_await_expression(self, expr);
+        self.visit_operand(&expr.argument, Precedence::Prefix, Operand::Loose);
     }
 
     fn visit_spread_element(&mut self, elem: &SpreadElement<'a>) {
@@ -1444,6 +1486,9 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
 
     fn visit_ts_non_null_expression(&mut self, expr: &TSNonNullExpression<'a>) {
         self.visit_expression(&expr.expression);
+        if !self.stripping_declarations() {
+            self.mark_after("!");
+        }
     }
 
     fn visit_identifier_name(&mut self, ident: &IdentifierName<'a>) {
@@ -1545,6 +1590,9 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         }
         if let Some(type_annotation) = &decl.type_annotation {
             self.visit_ts_type_annotation(type_annotation);
+        }
+        if decl.definite && !self.stripping_annotations() {
+            self.mark_after("!");
         }
         if let Some(init) = &decl.init {
             self.push_op(OperatorType::Assign, self.prev_text(init.span().start, "="));

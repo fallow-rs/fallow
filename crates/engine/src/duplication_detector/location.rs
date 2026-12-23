@@ -71,8 +71,16 @@ pub(super) fn tag_locations(
     }
 }
 
+/// Whether `minOccurrences` and the `duplication.tests` minimums keep `group`.
+pub(super) fn meets_minimums(
+    group: &fallow_types::duplication::CloneGroup,
+    config: &DuplicationConfig,
+) -> bool {
+    group.instances.len() >= config.min_occurrences && meets_test_minimums(group, config)
+}
+
 /// Whether the `duplication.tests` minimums keep `group`.
-pub(super) fn meets_test_minimums(
+fn meets_test_minimums(
     group: &fallow_types::duplication::CloneGroup,
     config: &DuplicationConfig,
 ) -> bool {

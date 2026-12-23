@@ -1342,9 +1342,9 @@ fn dupe_group_key_ignores_crlf_line_endings() {
     let crlf = make_clone_group(&files, "const x = 1;\r\nconst y = 2;\r\n");
     let key = dupe_group_key(&lf, &root);
     assert_eq!(key, dupe_group_key(&crlf, &root));
-    let fingerprints =
-        crate::duplication::CloneFingerprintSet::from_groups(std::slice::from_ref(&lf));
-    assert!(key.ends_with(&fingerprints.ignored_clone_key_for_group(&lf)));
+    let fingerprint = crate::duplication::clone_fingerprint(&lf.instances);
+    assert!(key.contains(&format!(":{fingerprint}-d")), "{key}");
+    assert!(key.ends_with(":2"), "{key}");
 }
 
 #[test]

@@ -129,7 +129,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// token pair keys in `styling`.
 /// Version 4007 adds the exact copies to the clone keys of `structural` mode
 /// (#7390).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4007;
+/// Version 4008 adds the syntax without a token to the clone keys (#7389).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4008;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

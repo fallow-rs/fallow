@@ -1593,11 +1593,23 @@ full content hash use report-scoped
 location and metric ordering, independent of the checkout's common path prefix.
 Changing the collision bucket can still change its report-scoped ordinals.
 
+Groups can share the full content hash and differ in syntax that the hash does
+not contain, such as `?.`, `!` or JSX text. Such a group uses the handle
+`dup:<16hex>-d<8hex>`. The suffix is a hash of that syntax, so a change of the
+group order does not alter it. If two groups still have the same handle, each
+also gets `-rN`. A key without the suffix does not match these groups.
+A single group has no suffix. A key without a suffix thus matches each group
+with that hash and that instance count, also after an edit of only this syntax.
+For example, `ignoredClones` has the key of two copies of `a.b`. One copy
+becomes `a?.b`, and a new copy has `a?.b` too. The two copies of `a?.b` are now
+a group with the same key, so the entry hides them. After such an edit, remove
+the entry, review the group and write its key again.
+
 Version 4 rejects numeric collision handles (`dup:<16hex>-N`). Run
 `fallow duplication --format json` and review the current group. Use its fingerprint
 for tracing and refresh its `ignoredClones` key or baseline.
 Update all analyzer installations before
-storing `-rN` suppression keys, because older versions reject that config syntax.
+storing `-d<8hex>` or `-rN` suppression keys, because older versions reject that config syntax.
 Use `minimumVersion` to pin a shared config's required released version.
 
 The report field types and envelope versions are unchanged. This corrects

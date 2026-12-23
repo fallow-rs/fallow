@@ -15,7 +15,7 @@ pub(crate) use fragment::{
     tokenize_fragment,
 };
 
-pub use super::token_stream::{TokenKindRef, TokenRef, TokenStream};
+pub use super::token_stream::{DetailKind, TokenKindRef, TokenRef, TokenStream};
 #[cfg(test)]
 pub use super::token_types::KeywordType;
 pub use super::token_types::{

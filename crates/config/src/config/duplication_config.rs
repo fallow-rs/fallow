@@ -132,29 +132,34 @@ pub fn is_valid_ignored_clone_key(value: &str) -> bool {
     let Some(identifier) = fingerprint.strip_prefix("dup:") else {
         return false;
     };
-    let (hex, suffix) = identifier
-        .split_once('-')
-        .map_or((identifier, None), |(hex, suffix)| (hex, Some(suffix)));
-    if hex.len() != 16
-        || !hex
-            .as_bytes()
-            .iter()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
-    {
+    let mut parts = identifier.split('-');
+    if !parts.next().is_some_and(|hash| is_lower_hex(hash, 16)) {
         return false;
     }
-
-    match suffix {
-        None => true,
-        Some(suffix) => {
-            let Some(ordinal) = suffix.strip_prefix('r') else {
-                return false;
-            };
-            !ordinal.starts_with('0')
-                && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                && ordinal.parse::<usize>().is_ok_and(|ordinal| ordinal > 0)
-        }
+    let mut suffix = parts.next();
+    if suffix
+        .and_then(|part| part.strip_prefix('d'))
+        .is_some_and(|digest| is_lower_hex(digest, 8))
+    {
+        suffix = parts.next();
     }
+    parts.next().is_none() && suffix.is_none_or(is_collision_ordinal)
+}
+
+fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The `rN` part of a clone key, with `N` from 1 and no leading zero.
+fn is_collision_ordinal(value: &str) -> bool {
+    value.strip_prefix('r').is_some_and(|ordinal| {
+        !ordinal.starts_with('0')
+            && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+            && ordinal.parse::<usize>().is_ok_and(|ordinal| ordinal > 0)
+    })
 }
 
 const fn default_min_corpus_size_for_shingle_filter() -> usize {
@@ -239,11 +244,14 @@ pub struct DuplicationConfig {
     /// Each entry has the form `<fingerprint>:<instance_count>`, for example
     /// `dup:6f12ab341234abcd:2`. If the duplicated code or its instance count changes,
     /// its key changes and the clone group is reported again.
+    /// Some syntax is not part of the key: `?.`, `!`, `#private` names, class
+    /// member modifiers, JSX text and type operators. After an edit of this
+    /// syntax, review the group and write its key again.
     #[serde(default, deserialize_with = "deserialize_ignored_clones")]
     #[cfg_attr(
         feature = "schema",
         schemars(inner(regex(
-            pattern = r"^dup:[0-9a-f]{16}(?:-r[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
+            pattern = r"^dup:[0-9a-f]{16}(?:-d[0-9a-f]{8})?(?:-r[1-9][0-9]*)?:(?:[2-9]|[1-9][0-9]+)$"
         )))
     )]
     pub ignored_clones: Vec<String>,
@@ -832,7 +840,11 @@ mod tests {
 
     #[test]
     fn ignored_clones_accepts_report_scoped_collision_handles() {
-        let keys = ["dup:0123456789abcdef-r1:2"];
+        let keys = [
+            "dup:0123456789abcdef-r1:2",
+            "dup:0123456789abcdef-d0a1b2c3d:2",
+            "dup:0123456789abcdef-d0a1b2c3d-r2:3",
+        ];
         let config: DuplicationConfig = serde_json::from_value(serde_json::json!({
             "ignoredClones": keys
         }))
@@ -859,6 +871,10 @@ mod tests {
             "dup:0123456789abcdef-r+1:2",
             "dup:0123456789abcdef-+1:2",
             "dup:0123456789abcdef-rr1:2",
+            "dup:0123456789abcdef-d0a1b2c3:2",
+            "dup:0123456789abcdef-d0A1B2C3D:2",
+            "dup:0123456789abcdef-r1-d0a1b2c3d:2",
+            "dup:0123456789abcdef-d0a1b2c3d-:2",
             "dup:6f12ab34-r1:2",
         ] {
             let json = serde_json::json!({ "ignoredClones": [key] });

@@ -926,6 +926,23 @@ error by suppressing a downstream detector.
   `1`, and `All` blinding hashes primitive type keywords to the blind
   identifier hash, so existing v3 modes keep exact hash and `dup:` fingerprint
   parity.
+- Some syntax has no token of its own: `?.`, `!`, `#private` names, class
+  member modifiers, JSX text and type operators. The visitor records it as a
+  `Detail` of a neighbor token, and normalization adds it to the hash of that
+  token. The token count, the token spans and `minTokens` do not change.
+  `ignoreIdentifiers` and `ignoreStringValues` blind a detail as they blind a
+  token.
+- Clone fingerprints do not read the details, because saved `ignoredClones`
+  keys and baselines hold these fingerprints. When groups with one fingerprint
+  differ in a detail, each gets the suffix `-d<8hex>`, a hash of its details.
+- Detection stores the handle in `CloneGroup::handle` before `ignoredClones` and
+  `minOccurrences` remove groups. A later filter thus cannot change a suffix.
+  Groups below the configured minimums get their handles last, so a group that
+  the report does not show cannot change the handle of one that it shows.
+- The audit compares groups with `clone_identity`, which always reads the
+  details. No file of the user holds this value.
+- The one-to-one check of names (`consistentIdentifiers`) reads tokens only. It
+  does not check private names and labels.
 - `normalization.consistentIdentifiers` keeps the token hashes blind to
   names. Both exact detectors pass their raw groups through
   `detect/consistency.rs` before subset removal. That step groups full-length
@@ -2742,9 +2759,10 @@ local in one file and imported in the other, and a block can fall below
   `exact-copies.bin`, and `SharedParseTokens` makes them from the same parse.
 - The report gets each exact group that no structural group covers. An added
   group replaces each structural group that it covers.
-- An added group stores its handle in `CloneGroup::handle`. When structural
-  groups have the same content hash, its `-rN` ordinal starts after theirs, so
-  their handles do not change.
+- An added group gets its handle after the structural groups. With the same
+  content hash and the same details as one of them, its `-rN` ordinal starts
+  after theirs. With other details it gets a `-d<8hex>` suffix. The handles of
+  the structural groups do not change.
 - An `ignoredClones` key of a structural group also hides the exact copies
   inside that group.
 - The corpus totals come from the exact tokens, because these include the

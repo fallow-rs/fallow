@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use fallow_config::{DetectionMode, DuplicationConfig, ResolvedNormalization};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::deepdive::{assign_handles, assign_handles_after, handle_counts, release_handles};
+use super::deepdive::assign_handles;
 use super::near::instances_cover;
 use super::normalize::NormalizationPlan;
 use super::tokenize::TypeStripping;
@@ -70,8 +70,7 @@ impl DetectedClones {
     fn add_exact_copies(&mut self, exact: Self, config: &DuplicationConfig) {
         let groups = &mut self.report.clone_groups;
         add_uncovered_groups(groups, exact.report.clone_groups, |group| {
-            group.instances.len() >= config.min_occurrences
-                && location::meets_test_minimums(group, config)
+            location::meets_minimums(group, config)
         });
         remove_covered_groups(&mut self.near_groups, groups, |_, _| true);
         // The exact comparison reads each token and each file that the
@@ -149,11 +148,9 @@ pub(super) fn add_uncovered_groups(
         return;
     }
     // Users save the handles of `groups`, so an added group must not change one.
-    assign_handles(groups);
-    let before = handle_counts(groups);
+    assign_handles(groups, &[], &is_kept);
+    assign_handles(&mut exact, groups, &is_kept);
     remove_covered_groups(groups, &exact, can_cover);
-    release_handles(groups, &before);
-    assign_handles_after(&mut exact, &before);
     groups.append(&mut exact);
 }
 
@@ -399,8 +396,7 @@ mod tests {
         assert_eq!(merged[..2], saved[..2]);
         assert!(merged[2].ends_with("-r4"), "{merged:?}");
 
-        // A filter that hides a sibling gives the bare handle, as without the
-        // added group.
+        // One structural group keeps the bare handle next to an added group.
         let bare = handles(&alone);
         add_uncovered_groups(&mut alone, vec![added], |_| true);
         assert_eq!(
