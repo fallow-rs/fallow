@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::{is_protected_link_target, outside_link};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_bytes_inside, read_to_string_inside};
+use serde_json::Value;
 
 pub(in crate::migrate) enum OptionalEdit {
     Text(Edit),
@@ -102,6 +103,8 @@ pub(in crate::migrate) struct Plan {
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     regression_source: Option<PathBuf>,
     pub(super) shared: super::config_paths::SharedConfigs,
+    /// The plan upgrades a config of another root in memory only.
+    pub(super) dropped: bool,
 }
 
 impl Plan {
@@ -116,6 +119,25 @@ impl Plan {
             noted_baselines: rustc_hash::FxHashSet::default(),
             regression_source: None,
             shared: super::config_paths::SharedConfigs::default(),
+            dropped: false,
+        }
+    }
+
+    /// A plan that gives the upgraded values of a shared config to a package
+    /// run. The run in the directory of that config reports its conflicts.
+    pub(super) fn dropped(root: &Path) -> Self {
+        Self {
+            dropped: true,
+            ..Self::new(root)
+        }
+    }
+
+    /// The check of a config against each parent that it inherits from.
+    pub(super) fn check_inherited(&self) -> fn(&Value, &Value) -> Result<(), String> {
+        if self.dropped {
+            |_, _| Ok(())
+        } else {
+            super::promoted::check_inherited
         }
     }
 

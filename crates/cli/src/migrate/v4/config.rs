@@ -537,6 +537,15 @@ fn pin_v3_duplication_files(
     Ok(())
 }
 
+/// Pin the v3 file set for a clone search. `upgrade` leaves it out when the
+/// config inherits a v4 mode from a parent.
+pub(super) fn pin_v3_files(config: &mut Value) -> Result<(), String> {
+    let current = config["duplication"].clone();
+    let mut pinned = PinnedTestFiles::default();
+    preserve_v3_test_opt_in(config, &current, &mut pinned)?;
+    pin_v3_duplication_files(section(config, "duplication")?, &current, &mut pinned)
+}
+
 /// Pin the v3 duplication settings that a gate or a saved result depends on.
 /// `effective` also has the inherited settings. Returns the test-file settings
 /// that the upgrade pinned.

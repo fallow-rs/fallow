@@ -25,10 +25,25 @@ pub(super) struct PathSettings {
     baselines: Vec<String>,
 }
 
-pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
+/// A copy of `value` with the v4 names of its members and paths.
+fn with_v4_paths(value: &Value) -> Result<Value, String> {
     let mut paths = value.clone();
     super::config_names::to_v4(&mut paths)?;
     super::config::move_paths(&mut paths, &mut Vec::new())?;
+    Ok(paths)
+}
+
+/// Whether `root` has the file of a baseline that the v3 config names.
+pub(super) fn has_saved_baseline(root: &Path, value: &Value) -> Result<bool, String> {
+    let mut paths = with_v4_paths(value)?;
+    retain_saved(root, &mut paths);
+    Ok(paths["baselines"]
+        .as_object()
+        .is_some_and(|baselines| !baselines.is_empty()))
+}
+
+pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
+    let paths = with_v4_paths(value)?;
     let baselines = paths["baselines"]
         .as_object()
         .into_iter()

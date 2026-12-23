@@ -26,6 +26,7 @@ use fallow_types::rules::{Rule, rule_group};
 pub(super) use fallow_types::suppress::{
     closest_known_kind_name, parse_policy_rule_suppression_token,
 };
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -116,7 +117,7 @@ pub(super) fn effective_migration_input(
 pub(super) fn effective_migration_input_with_overrides(
     root: &Path,
     path: &Path,
-    overrides: &rustc_hash::FxHashMap<PathBuf, Value>,
+    overrides: &FxHashMap<PathBuf, Value>,
     check_inherited: impl FnMut(&Value, &Value, &Path) -> Result<(), String>,
 ) -> Result<(Value, Vec<PathBuf>), String> {
     FallowConfig::migration_input_with_overrides(root, path, overrides, check_inherited)
@@ -126,7 +127,7 @@ pub(super) fn effective_migration_input_with_overrides(
 pub(super) fn migration_extends_order(
     root: &Path,
     path: &Path,
-) -> Result<(Vec<PathBuf>, rustc_hash::FxHashMap<PathBuf, Value>), String> {
+) -> Result<(Vec<PathBuf>, FxHashMap<PathBuf, Value>), String> {
     FallowConfig::migration_extends_order(root, path).map_err(|e| e.to_string())
 }
 
@@ -186,14 +187,73 @@ pub(super) fn duplication_settings(value: Option<&Value>) -> Result<DuplicationS
     })
 }
 
+/// The v3 `ignoredClones` keys after the upgrade of one config.
+#[derive(Default)]
+pub(super) struct RecoveredClones {
+    /// The keys that the upgraded config keeps, in their original order.
+    pub kept: Vec<String>,
+    /// Each short key with its full v4 key.
+    pub renamed: FxHashMap<String, String>,
+    /// The keys that name no single clone group.
+    pub omitted: Vec<String>,
+}
+
+impl RecoveredClones {
+    /// Add the keys that a search with other settings found. `keys` gives the
+    /// original order.
+    pub fn add_found(&mut self, keys: &[String], found: Self) {
+        self.renamed.extend(found.renamed);
+        self.omitted = found.omitted;
+        self.kept = keys
+            .iter()
+            .filter(|key| !self.omitted.contains(key))
+            .map(|key| self.renamed.get(key).unwrap_or(key).clone())
+            .collect();
+    }
+
+    /// The notes for the config at `display_path`.
+    pub fn notes(&self, display_path: &str) -> Vec<String> {
+        let mut notes = Vec::new();
+        if !self.renamed.is_empty() {
+            notes.push("Check the recovered clone keys against the original revision.".into());
+        }
+        if !self.omitted.is_empty() {
+            let noun = if self.omitted.len() == 1 {
+                "key"
+            } else {
+                "keys"
+            };
+            notes.push(format!(
+                "{display_path}: omits {} {noun} from duplication.ignoredClones ({}). No single clone group in the current sources has such a key. After the migration, run `fallow duplication --format json --quiet` and review the reported clones. To hide a clone, add `<fingerprint>:<instance count>` to duplication.ignoredClones.",
+                self.omitted.len(),
+                self.omitted.join(", ")
+            ));
+        }
+        notes
+    }
+}
+
 pub(super) fn recover_ignored(
     clones: &mut CloneKeys<'_>,
     settings: &mut FallowConfig,
     keys: &[String],
-) -> Result<Vec<String>, String> {
-    let full = clones.ignored(keys, settings)?;
-    settings.duplication.ignored_clones.clone_from(&full);
-    Ok(full)
+) -> Result<RecoveredClones, String> {
+    let mut recovered = RecoveredClones::default();
+    for (old, full) in clones.ignored(keys, settings)? {
+        let Some(full) = full else {
+            recovered.omitted.push(old);
+            continue;
+        };
+        if full != old {
+            recovered.renamed.insert(old, full.clone());
+        }
+        recovered.kept.push(full);
+    }
+    settings
+        .duplication
+        .ignored_clones
+        .clone_from(&recovered.kept);
+    Ok(recovered)
 }
 
 /// The file set that a v4 duplication baseline records.
@@ -312,6 +372,23 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
     saved.tests_ignore = thresholds.pointer("/tests/ignore").and_then(Value::as_bool);
 }
 
+/// The file set of a duplication baseline that already has the v4 format. The
+/// run for `root` reports a file that this function cannot read.
+pub(super) fn recorded_duplication_scope(root: &Path, config: &FallowConfig) -> SavedDuplication {
+    let mut saved = SavedDuplication::default();
+    let kind = BaselineKind::Duplication;
+    let keys = BaselineConfigKeys {
+        baselines: &config.baselines,
+    };
+    let source = configured_baseline(root, kind, keys)
+        .and_then(|path| Edit::read(root, &path).ok())
+        .and_then(|edit| serde_json::from_str::<Value>(edit.before()).ok());
+    if let Some(source) = source.filter(|source| source.get("version").is_some()) {
+        record_v4_duplication_scope(kind, &source, &mut saved);
+    }
+    saved
+}
+
 fn upgrade_legacy_baseline(
     plan: &mut Plan,
     config: &FallowConfig,
@@ -363,6 +440,14 @@ fn upgrade_legacy_baseline(
                 &display_path,
                 "with ambiguous health categories",
             ));
+            Ok(None)
+        }
+        Err(super::baseline::ConvertError::DeadCodeMissingSource(categories))
+            if matches!(kind, BaselineKind::DeadCode) =>
+        {
+            plan.note_baseline(relative_path.to_path_buf());
+            plan.required
+                .push(unupgradable_dead_code_note(&display_path, &categories));
             Ok(None)
         }
         Err(error) => Err(error.into_message(Some(&display_path))),
@@ -420,6 +505,21 @@ fn unupgradable_health_note(display_path: &str, reason: &str) -> String {
             "{display_path} is a v3 health baseline {reason}. The migration left it unchanged. After upgrading, save a new health baseline from the project root, or pass `--no-baseline` until you save it."
         ),
     }
+}
+
+fn unupgradable_dead_code_note(display_path: &str, categories: &[(String, usize)]) -> String {
+    let counts: Vec<String> = categories
+        .iter()
+        .map(|(category, count)| format!("{count} in {category}"))
+        .collect();
+    let counts = counts.join(", ");
+    let save = match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!("run `fallow dead-code --save-baseline {arg}`"),
+        None => "save a new dead-code baseline".to_owned(),
+    };
+    format!(
+        "{display_path} is a v3 dead-code baseline with entries that do not contain all data of a v4 key, for example the source file ({counts}). The migration left the complete file unchanged. Move the file out of the project. Then, from the project root, {save} after upgrading. The new baseline accepts all current findings, so review them first."
+    )
 }
 
 fn replace_path_placeholder(error: String, display_path: &str) -> String {
