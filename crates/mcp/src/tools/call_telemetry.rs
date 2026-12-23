@@ -638,7 +638,7 @@ mod tests {
                 Some(true),
             ),
             (
-                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"calls":[{"tool":"project","ok":false,"error_kind":"output_limit"}]}"#,
+                r#"{"kind":"code-execute","protocol_version":1,"schema_version":1,"ok":false,"calls":[{"tool":"project","ok":false,"error_kind":"output_limit"}]}"#,
                 "analysis",
                 Some(true),
             ),

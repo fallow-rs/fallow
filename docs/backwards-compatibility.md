@@ -1064,6 +1064,12 @@ versions describe those releases.
   Gate and request outcomes, workspace diagnostics and baseline staleness
   are root fields when applicable. Reports with multiple sections key
   baseline staleness by section name.
+- The response of the MCP tool `code_execute` has the same header:
+  `kind: "code-execute"`, `protocol_version: 1` and `schema_version: 1`.
+  In version 3, `schema_version` was the string `mcp-code-execute/v1`, and the
+  other two fields were absent. This applies to a result and to a
+  failed snippet. A call with invalid arguments or a refused root returns the
+  error body that all MCP tools share.
 - Analysis sections use `dead_code`, `architecture`, `duplication` and `health`.
   Each `findings` entry has a singular `rule`, a `finding_id`, a `severity`,
   a `location`, an `actions` array and rule-specific `details`. The optional
@@ -2922,10 +2928,9 @@ These are documented for the rare CI script that depended on the old behavior. N
   error message is clamped the same way, at `max_output_bytes` or 4096 bytes,
   whichever is larger, and reported with `truncated` and `error_bytes`. A
   `fallow.all` fan-out also shares one output budget rather than giving each
-  element the whole of it. The envelope keeps `schema_version`
-  `mcp-code-execute/v1`: every new field is optional and appears only when it
-  applies. A caller that wants the old headroom can raise `max_output_bytes`,
-  which accepts up to 4000000. The `calls[]` trace is bounded too, at
+  element the whole of it. The `schema_version` does not
+  change: every new field is optional and appears only when it applies. A
+  caller that wants the old headroom can raise `max_output_bytes`, which accepts up to 4000000. The `calls[]` trace is bounded too, at
   `limits.max_recorded_calls` entries: a memo hit spends no budget, so a
   snippet looping one cached call used to grow the response without limit
   while every documented limit still reported as respected. Past the bound the

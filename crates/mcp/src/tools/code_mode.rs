@@ -91,7 +91,7 @@ mod code_mode_worker;
 
 use code_mode_envelope::{
     SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
-    reject_file_write_params, rejected_before_dispatch,
+    reject_file_write_params, rejected_before_dispatch, response_envelope,
 };
 use code_mode_json::{Boundary, js_error_message, parse_result, replace_lone_surrogates};
 use code_mode_rust::reject_rust_root;
@@ -148,17 +148,17 @@ fn execute_code_mode_with(
 ) -> Result<String, String> {
     let snippet_limits = SnippetLimits::new(&params);
     refuse_before_run(&params, &snippet_limits, cwd)?;
+    let deadline = Instant::now() + Duration::from_millis(snippet_limits.timeout_ms);
+    let runtime = build_code_mode_runtime(deadline, request.clone())
+        .map_err(|error| snippet_limits.error(&error))?;
+    let context = Context::full(&runtime)
+        .map_err(|err| snippet_limits.error(&format!("failed to create JS context: {err}")))?;
     let SnippetLimits {
-        timeout_ms,
         max_output_bytes,
         envelope: limits,
         error_bytes: error_limit,
+        ..
     } = snippet_limits;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-
-    let runtime = build_code_mode_runtime(deadline, request.clone())?;
-    let context =
-        Context::full(&runtime).map_err(|err| format!("failed to create JS context: {err}"))?;
     let state = Rc::new(RefCell::new(CodeModeState::with_host(
         host,
         params.root,
@@ -174,8 +174,7 @@ fn execute_code_mode_with(
     let calls = &borrowed.calls;
     let calls_omitted = borrowed.calls_omitted;
     match result {
-        Ok(result_json) if result_json.len() > max_output_bytes => Err(json!({
-            "schema_version": "mcp-code-execute/v1",
+        Ok(result_json) if result_json.len() > max_output_bytes => Err(response_envelope(json!({
             "ok": false,
             "error": format!(
                 "code mode result exceeded {max_output_bytes} bytes ({} returned); \
@@ -188,17 +187,16 @@ fn execute_code_mode_with(
             "calls": calls,
             "calls_omitted": omitted_field(calls_omitted),
             "limits": limits
-        })
+        }))
         .to_string()),
         Ok(result_json) => match parse_result(&result_json) {
-            Ok(value) => Ok(json!({
-                "schema_version": "mcp-code-execute/v1",
+            Ok(value) => Ok(response_envelope(json!({
                 "ok": true,
                 "result": value,
                 "calls": calls,
                 "calls_omitted": omitted_field(calls_omitted),
                 "limits": limits
-            })
+            }))
             .to_string()),
             Err(error) => Err(error_envelope(
                 &error,
@@ -2179,7 +2177,7 @@ mod tests {
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["status"], "ok");
         assert_eq!(json["result"]["count"], 3);
-        assert_eq!(json["schema_version"], "mcp-code-execute/v1");
+        code_mode_envelope::assert_header(&json);
     }
 
     #[test]
@@ -2343,7 +2341,7 @@ mod tests {
             bytes < 2_000,
             "the whole response must stay bounded, got {bytes} bytes"
         );
-        assert_eq!(json["schema_version"], "mcp-code-execute/v1");
+        code_mode_envelope::assert_header(&json);
     }
 
     /// A result that fits is returned unchanged, so the cap does not turn into
