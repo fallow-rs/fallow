@@ -345,10 +345,10 @@ pub(super) fn journal_repeat(config: &ScheduleConfig, job: &Job, attempt: &Attem
     );
 }
 
-/// Removes the journaled kill of `job`, because its serial repeat did not
-/// confirm it.
-pub(super) fn retract_journaled(config: &ScheduleConfig, job: &Job) {
-    if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
-        journal.retract(&job.id, key);
+/// Removes the journaled kill of the mutant `id`, because the kill needs a
+/// serial repeat.
+pub(super) fn retract_journaled(config: &ScheduleConfig, id: &str, key: Option<&String>) {
+    if let (Some(journal), Some(key)) = (&config.journal, key) {
+        journal.retract(id, key);
     }
 }

@@ -30,8 +30,9 @@ use super::jobs::build_job;
 use super::retry_set::{fastest_first, retried_status, whole_files};
 use super::stored::{journal_repeat, retract_journaled};
 use super::{
-    Attempt, Capabilities, DryRunFacts, Job, JobFlags, MutantOutcome, MutantOutcomeFlags,
-    MutationProgress, PhaseRunner, ScheduleError, ScheduleOutcome, Worker, reserve, split,
+    Attempt, AttemptFlags, Capabilities, DryRunFacts, Job, JobFlags, MutantOutcome,
+    MutantOutcomeFlags, MutationProgress, PhaseRunner, ScheduleError, ScheduleOutcome, Worker,
+    reserve, split,
 };
 
 /// One kill that needs a serial repeat.
@@ -70,22 +71,57 @@ impl Suspects {
         })
     }
 
-    /// Adds the evidence of the repeat `attempt` of the kill of `result`: the
-    /// files of its killing tests when the kill does not repeat, and each test
-    /// that failed with no active mutant in the repeat.
-    fn note(&mut self, facts: &DryRunFacts, result: &MutantOutcome, attempt: &Attempt) {
-        self.tests.extend(attempt.dropped_tests.iter().cloned());
-        if attempt.status == MutantStatus::Killed {
-            return;
-        }
-        self.files.extend(
-            result
-                .killed_by
+    /// The suspects of the runs before the repeat.
+    fn of_run(runner: PhaseRunner<'_>, facts: &DryRunFacts, outcome: &ScheduleOutcome) -> Self {
+        let mut suspects = Self {
+            tests: outcome
+                .baseline_failures
                 .iter()
-                .chain(&result.killing_tests)
+                .filter_map(|failure| failure.test_id.clone())
+                .filter(|test| facts.passing.contains_key(test))
+                .collect(),
+            ..Self::default()
+        };
+        suspects.tests.extend(runner.memo.contradicted_tests());
+        for result in outcome.results.values() {
+            let mut attempts = result
+                .attempts
+                .iter()
+                .skip_while(|attempt| attempt.status != MutantStatus::Killed);
+            if let Some(kill) = attempts.next()
+                && result.status != MutantStatus::Killed
+                && attempts.any(|attempt| attempt.status == MutantStatus::Survived)
+            {
+                suspects.note_files(facts, kill.killed_by.iter().chain(&kill.killing_tests));
+            }
+        }
+        suspects
+    }
+
+    /// Adds the test files of the `killers` of a kill that did not repeat.
+    fn note_files<'a>(&mut self, facts: &DryRunFacts, killers: impl Iterator<Item = &'a String>) {
+        self.files.extend(
+            killers
                 .filter_map(|killer| facts.passing.get(killer))
                 .map(|(file, _)| file.clone()),
         );
+    }
+
+    /// Adds the evidence of the repeat `attempt` of the kill of `result`: the
+    /// files of its killing tests when the kill does not repeat, and each test
+    /// that failed with no active mutant in the repeat.
+    fn note(
+        &mut self,
+        facts: &DryRunFacts,
+        memo: &ControlMemo,
+        result: &MutantOutcome,
+        attempt: &Attempt,
+    ) {
+        self.tests.extend(attempt.dropped_tests.iter().cloned());
+        self.tests.extend(memo.contradicted_tests());
+        if attempt.status != MutantStatus::Killed {
+            self.note_files(facts, result.killed_by.iter().chain(&result.killing_tests));
+        }
     }
 }
 
@@ -97,8 +133,8 @@ impl MutantOutcome {
         !self.flags.contains(MutantOutcomeFlags::RESUMED)
             && (self
                 .attempts
-                .first()
-                .is_some_and(|first| first.status == MutantStatus::Survived)
+                .iter()
+                .any(|attempt| attempt.status == MutantStatus::Survived)
                 || self
                     .killed_by
                     .as_ref()
@@ -130,17 +166,19 @@ impl PhaseRunner<'_> {
     }
 
     /// True when the kill of `attempt` waits for its serial repeat, so the
-    /// journal must not keep it yet. `first` is the status of the first run.
-    pub(super) fn holds_kill(&self, first: MutantStatus, job: &Job, attempt: &Attempt) -> bool {
+    /// journal must not keep it yet. `passed` is true when an earlier run of the
+    /// mutant passed.
+    pub(super) fn holds_kill(&self, passed: bool, job: &Job, attempt: &Attempt) -> bool {
         attempt.status == MutantStatus::Killed
             && self.repeats_kills()
-            && (matches!(first, MutantStatus::Survived | MutantStatus::Pending)
-                || job.is_new_killer(attempt.killed_by.as_ref()))
+            && (passed || job.is_new_killer(attempt.killed_by.as_ref()))
     }
 }
 
-/// The doubtful kills that are not in `seen`, the late kills first.
+/// The doubtful kills that are not in `seen`, the late kills first. The journal
+/// loses each of them, so a run that ends before the repeat keeps none.
 fn doubts(
+    runner: PhaseRunner<'_>,
     outcome: &ScheduleOutcome,
     facts: &DryRunFacts,
     suspects: &Suspects,
@@ -164,7 +202,10 @@ fn doubts(
         })
         .collect();
     found.sort_by(|left, right| (right.late, &left.id).cmp(&(left.late, &right.id)));
-    seen.extend(found.iter().map(|doubt| doubt.id.clone()));
+    for doubt in &found {
+        seen.insert(doubt.id.clone());
+        retract_journaled(runner.config, &doubt.id, outcome.cache_keys.get(&doubt.id));
+    }
     found
 }
 
@@ -226,43 +267,33 @@ pub(super) fn repeat_doubtful_kills(
     if !runner.repeats_kills() {
         return Ok(());
     }
-    let mut suspects = Suspects {
-        tests: outcome
-            .baseline_failures
-            .iter()
-            .filter_map(|failure| failure.test_id.clone())
-            .filter(|test| facts.passing.contains_key(test))
-            .collect(),
-        ..Suspects::default()
-    };
+    let mut suspects = Suspects::of_run(runner, facts, outcome);
     let mut seen = FxHashSet::default();
     // The first runs left out each test that failed in a control run. Another
     // companion can be the cause of that failure too, so the repeat has its own
     // control results.
     let memo = ControlMemo::default();
-    let mut result = Ok(());
-    loop {
-        let round = doubts(outcome, facts, &suspects, &mut seen);
-        if round.is_empty() {
-            break;
-        }
-        result = repeat_round(runner, facts, &memo, round, (&mut suspects, outcome));
-        if result.is_err() {
-            break;
-        }
+    let mut round = doubts(runner, outcome, facts, &suspects, &mut seen);
+    while !round.is_empty() {
+        let evidence = (&mut suspects, &mut seen, &mut *outcome);
+        round = repeat_round(runner, facts, &memo, &round, evidence)?;
     }
     note_control_failures(outcome, facts, &memo);
     runner.memo.modes.add(&memo.modes);
-    result
+    runner.memo.add_baseline_evidence(&memo);
+    Ok(())
 }
 
+/// Repeats the kills of `round`, and gives the kills that this evidence makes
+/// doubtful.
 fn repeat_round(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
     memo: &ControlMemo,
-    round: Vec<Doubt>,
-    (suspects, outcome): (&mut Suspects, &mut ScheduleOutcome),
-) -> Result<(), ScheduleError> {
+    round: &[Doubt],
+    (suspects, seen, outcome): (&mut Suspects, &mut FxHashSet<String>, &mut ScheduleOutcome),
+) -> Result<Vec<Doubt>, ScheduleError> {
+    let mut next = Vec::new();
     let jobs: VecDeque<Job> = round
         .iter()
         .map(|doubt| {
@@ -293,11 +324,12 @@ fn repeat_round(
         };
         match attempt {
             Some(attempt) => {
-                suspects.note(facts, &outcome.results[&doubt.id], &attempt);
+                suspects.note(facts, memo, &outcome.results[&doubt.id], &attempt);
                 note_dropped_tests(facts, memo, outcome, &attempt, &doubt.id);
                 record_repeat(runner, outcome, doubt, &job, attempt);
+                next.extend(doubts(runner, outcome, facts, suspects, seen));
             }
-            None => record_no_repeat(runner, outcome, doubt, &job),
+            None => record_no_repeat(outcome, doubt),
         }
         (runner.progress)(MutationProgress::Retries {
             done: index + 1,
@@ -305,7 +337,7 @@ fn repeat_round(
         });
     }
     worker.reset();
-    Ok(())
+    Ok(next)
 }
 
 /// Lists each test that the repeat of `id` left out as a baseline failure.
@@ -346,6 +378,14 @@ fn record_repeat(
         let first = result.first_attempt();
         result.attempts.push(first);
     }
+    // The first run can have stopped at a time cap. The repeat runs the same
+    // tests, so it does not complete the matrix.
+    if !result
+        .flags
+        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    {
+        attempt.flags = attempt.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
+    }
     let kept = attempt.status == MutantStatus::Killed;
     let before = if doubt.late {
         MutantStatus::Survived
@@ -372,29 +412,20 @@ fn record_repeat(
         .without(MutantOutcomeFlags::RESUMED)
         .with_value(
             MutantOutcomeFlags::KILL_MATRIX_COMPLETE,
-            attempt
-                .flags
-                .contains(super::AttemptFlags::KILL_MATRIX_COMPLETE),
+            attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
         );
     if kept && attempt.can_store(job) {
         journal_repeat(runner.config, job, &attempt);
     } else {
-        retract_journaled(runner.config, job);
         outcome.cache_keys.remove(&doubt.id);
     }
 }
 
 /// Records a doubtful kill that got no repeat, because the time budget or a
 /// signal ended the run. The two runs of a late kill disagree, so the mutant is
-/// `flaky`. Each other kill keeps its status. The run is `partial`, and the
-/// result cache and the journal keep neither.
-fn record_no_repeat(
-    runner: PhaseRunner<'_>,
-    outcome: &mut ScheduleOutcome,
-    doubt: &Doubt,
-    job: &Job,
-) {
-    retract_journaled(runner.config, job);
+/// `flaky`. Each other kill keeps its status and has `unretried` in place of
+/// `retried`. The run is `partial`, and the result cache keeps neither.
+fn record_no_repeat(outcome: &mut ScheduleOutcome, doubt: &Doubt) {
     outcome.unretried.push(doubt.id.clone());
     outcome.cache_keys.remove(&doubt.id);
     let Some(result) = outcome.results.get_mut(&doubt.id) else {
@@ -403,5 +434,7 @@ fn record_no_repeat(
     if doubt.late {
         result.status = MutantStatus::Flaky;
         result.failure_kind = None;
+    } else {
+        result.flags = result.flags.without(MutantOutcomeFlags::RETRIED);
     }
 }

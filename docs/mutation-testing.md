@@ -1648,7 +1648,8 @@ cases:
 - It is late: an earlier run of the mutant passed, or the killing test does not
   cover the mutant.
 - Its killing test failed with no active mutant during the mutant runs.
-- A test of the same file gave another kill that did not repeat.
+- A test of the same file gave another kill that did not repeat, in the retries
+  or in the serial repeat.
 - It names no killing test, and one of the two cases above occurred.
 
 | Kill | Repeat | Final status |
@@ -1665,8 +1666,13 @@ cases:
   Each other repeat runs the covering tests. Both have twice the time limit.
 - `attempts` has the repeat as its last entry.
 - A run without the repeat of each doubtful kill is `partial` (`time-budget`).
+- The score does not count a `flaky` mutant. The score can thus stay above the
+  score of a run with one companion. It is never above the score with the wrong
+  kill.
 - The result cache and the journal do not keep a kill that did not repeat. The
-  journal gets a late kill only after its repeat.
+  journal loses a kill when it becomes doubtful, and gets it back after its
+  repeat. A run that stops before the retries end keeps its other kills, and
+  `--resume` does not know the doubts of that run.
 - A run in which only one worker ran at a time has no repeat. A
   `--kill-matrix-for` run and the whole-file edits of `--mutants` have none
   either. A `cached` kill gets no repeat.
@@ -1676,8 +1682,9 @@ cases:
 - The repeat does not find each wrong kill. When a covering test gives a wrong
   kill in the first run, the kill stays when no other signal exists. The signals
   are a failure of that test with no active mutant, and a kill of the same test
-  file that did not repeat. Use `--concurrency 1` when the tests share files and
-  you need an exact score.
+  file that did not repeat. When the tests share files and you need an exact
+  score, use `--concurrency 1 --no-cache`. The cache can hold a wrong kill of an
+  earlier parallel run.
 
 ### Retry scope
 

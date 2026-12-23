@@ -37768,14 +37768,14 @@
         },
         "unretried": {
           "type": "boolean",
-          "description": "True when the mutant is `survived` or `timeout` and got no retry,\nbecause the time budget ended first. Its status comes from one run,\nso a slow or flaky first run can give it."
+          "description": "True when the mutant is `survived` or `timeout` and got no retry,\nbecause the time budget ended first. Its status comes from one run,\nso a slow or flaky first run can give it. Also true for a `killed`\nmutant whose killing test is doubtful, when the kill got no repeat."
         },
         "attempts": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/MutantAttempt"
           },
-          "description": "The runs that gave the status of a `retried` mutant: the first run,\nthen the retry. Absent when the mutant got no retry, and absent for a\n`cached` mutant. Each duration is evidence of one run, so no\nfingerprint or baseline comparison uses this field."
+          "description": "The runs that gave the status of a `retried` mutant: the first run,\nthen each later run. Absent when the mutant got no retry, and absent for a\n`cached` mutant. Each duration is evidence of one run, so no\nfingerprint or baseline comparison uses this field."
         },
         "cached": {
           "type": "boolean",

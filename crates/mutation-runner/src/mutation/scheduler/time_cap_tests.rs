@@ -492,3 +492,35 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     assert!(!outcome.cache_keys.contains_key("m1"));
     assert_eq!(cache.record(&outcome).stored, 1);
 }
+
+/// The kill of m1 ends its first stage, so t3 never runs. The kill of m2 does not
+/// repeat, so the kill of m1 by a test of the same file runs again.
+#[test]
+fn the_serial_repeat_of_a_capped_kill_does_not_complete_its_kill_matrix() {
+    let m2_runs = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        move |_, run| {
+            let killed = run.mutant_id.as_deref() == Some("m1")
+                || m2_runs.fetch_add(1, Ordering::SeqCst) == 1;
+            Ok(if killed {
+                run_result(run, RunStatus::Killed, Some(&tid("t1")))
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg = ScheduleConfig {
+        concurrency: 2,
+        ..capped_config()
+    };
+    cfg.flags = cfg
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Survived);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(runs_of(&spawner, "m1").len(), 2);
+    let flags = outcome.results["m1"].flags;
+    assert!(!flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+}
