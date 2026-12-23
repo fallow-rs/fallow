@@ -487,7 +487,7 @@ fn print_pr_comment_from_ci_findings(
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
 ) -> ExitCode {
-    let status = if crate::requests::comparison_failed() {
+    let status = if crate::requests::run_incomplete() {
         PrCommentStatus {
             evidence: RunEvidence::Incomplete,
             ..status

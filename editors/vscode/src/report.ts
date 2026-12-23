@@ -77,7 +77,7 @@ type CheckRows = {
 };
 
 export type CheckResult = Omit<Wire.DeadCodeSection, "findings" | "summary"> &
-  CheckRows & { summary: Wire.CheckSummary };
+  CheckRows & { summary: Wire.CheckSummary & Partial<Wire.ArchitectureSummary> };
 
 export function visibleRuleCounts(result: CheckResult) {
   const counts = result.summary.by_rule;

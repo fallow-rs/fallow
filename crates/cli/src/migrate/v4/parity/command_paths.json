@@ -21,7 +21,8 @@
         "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
         "package.json:4: V4 moved cycles, boundary violations and policy violations out of `dead-code`. To keep these checks, also run `fallow architecture`.",
         "package.json:32: left unchanged. Replace `fallow decision-surface --gate all` by hand. Check `--gate` before you use `fallow audit --decisions`.",
-        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
+        "V4 lowers the severity of duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member from error to warn. These commands failed on such a finding in v3 and pass in v4: package.json:4, package.json:25. To keep these gates, create a `.fallowrc.json` file with these values: `{\"rules\":{\"duplicate-export\":\"error\",\"dynamic-segment-name-conflict\":\"error\",\"high-cognitive-complexity\":\"error\",\"high-crap-score\":\"error\",\"high-cyclomatic-complexity\":\"error\",\"misconfigured-dependency-override\":\"error\",\"route-collision\":\"error\",\"unresolved-catalog-reference\":\"error\",\"unresolved-import\":\"error\",\"unused-class-member\":\"error\",\"unused-enum-member\":\"error\"}}`."
       ],
       "exit_code": 0,
       "type_aware": {

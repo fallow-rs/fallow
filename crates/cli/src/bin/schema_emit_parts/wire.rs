@@ -239,14 +239,9 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[key]["properties"]["baseline_staleness"] =
             json!({"type":"object","additionalProperties":reference("BaselineStaleness")});
     }
-    let mut dead_summary = defs["CheckSummary"].clone();
-    for &key in fallow_output::ARCHITECTURE_RESULT_KEYS {
-        remove(&mut dead_summary, key);
-    }
-    defs.insert("DeadCodeSectionSummary".into(), dead_summary);
-    let mut dead_section = defs["CheckOutput"].clone();
-    dead_section["properties"]["summary"] = reference("DeadCodeSectionSummary");
-    defs.insert("DeadCodeSection".into(), dead_section);
+    split_check_summary(defs)?;
+    defs["ArchitectureOutput"]["properties"]["summary"] = reference("ArchitectureSummary");
+    defs.insert("DeadCodeSection".into(), defs["CheckOutput"].clone());
     defs["CombinedMeta"]["properties"]["architecture"] = reference("Meta");
     for name in ["AuditOutput", "CombinedOutput", "ReviewBriefWireOutput"] {
         defs[name]["properties"]["dead_code"]["anyOf"][0] = reference("DeadCodeSection");
@@ -255,7 +250,7 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
                 "schema_version":{"const":1},
                 "total_findings":{"type":"integer","minimum":0},
                 "findings":{"type":"array","items":reference("CheckFinding")},
-                "summary":reference("RuleSummary")
+                "summary":reference("ArchitectureSummary")
             },"required":["schema_version","total_findings","findings","summary"]
         });
     }
@@ -281,6 +276,28 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
     project_reports(defs)?;
     headers(defs);
     project_summaries(defs)
+}
+
+/// The dead-code and architecture reports each write the counts of their own
+/// rules. Move the architecture counts out of `CheckSummary`.
+fn split_check_summary(defs: &mut Definitions) -> Result<(), String> {
+    let mut architecture = defs["CheckSummary"].clone();
+    let keys = fallow_output::ARCHITECTURE_RESULT_KEYS;
+    let shared = ["total_findings", "by_rule"];
+    architecture["properties"]
+        .as_object_mut()
+        .ok_or("missing check summary properties")?
+        .retain(|key, _| shared.contains(&key.as_str()) || keys.contains(&key.as_str()));
+    // The report always writes each architecture count.
+    architecture["required"] = json!([&shared[..], keys].concat());
+    architecture["description"] = json!(
+        "Counts of the architecture rules. The dead-code rules have their counts in `CheckSummary`."
+    );
+    for key in keys {
+        remove(&mut defs["CheckSummary"], key);
+    }
+    defs.insert("ArchitectureSummary".into(), architecture);
+    Ok(())
 }
 
 /// A selection containing boundaries keeps the boundary discriminator and

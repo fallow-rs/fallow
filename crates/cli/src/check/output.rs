@@ -358,10 +358,9 @@ pub struct SarifFileInput<'a> {
 /// Write SARIF output to a file if `--sarif-file` was specified, and record
 /// what became of that request either way.
 ///
-/// The secondary artefact's fate reaches no other surface: the document on
-/// stdout is complete whether or not the file was written, and the exit code
-/// stays the one the findings produced. A consumer that uploads the file to
-/// code scanning would otherwise see a green step and no alerts (issue #2690).
+/// A failed write gives exit code 2, and the document on stdout stays
+/// complete. A consumer that uploads the file to code scanning would otherwise
+/// see a green step and no alerts (issue #2690).
 ///
 /// The asymmetry is deliberate and preserved: a failure is printed whether or
 /// not `--quiet` was passed, the success line only without it.

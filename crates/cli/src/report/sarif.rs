@@ -719,7 +719,11 @@ fn saved_combined_sarif(
 }
 
 /// Write a serialized SARIF document to `--sarif-file`, print its status or
-/// warning, and record the request outcome.
+/// error, and record the request outcome.
+///
+/// A failed write gives the run exit code 2, and the report still prints. A
+/// reader that closes its pipe early got what it wanted, as on stdout, so that
+/// failure is a warning and does not change the exit code.
 pub fn write_sarif_document_to_file(
     sarif_path: &Path,
     quiet: bool,
@@ -734,7 +738,12 @@ pub fn write_sarif_document_to_file(
         }
         Err(failure) => {
             let message = failure.message(sarif_path);
-            eprintln!("Warning: {message}");
+            if failure.is_closed_reader() {
+                eprintln!("Warning: {message}");
+            } else {
+                eprintln!("Error: {message}");
+                crate::requests::unwritten_report_file();
+            }
             crate::requests::record_sarif_file_failure(sarif_path, failure.reason(), message);
         }
     }
@@ -754,7 +763,7 @@ enum SarifWriteFailure {
     /// The document could not be serialized into the created file.
     Serialize { error: String },
     /// The created file did not take all bytes of the document.
-    Write { error: String },
+    Write { error: String, closed_reader: bool },
 }
 
 impl From<serde_json::Error> for SarifWriteFailure {
@@ -774,7 +783,19 @@ impl SarifWriteFailure {
     fn write(error: &std::io::Error) -> Self {
         Self::Write {
             error: error.to_string(),
+            closed_reader: error.kind() == std::io::ErrorKind::BrokenPipe,
         }
+    }
+
+    /// Whether the reader of a pipe closed it before the end of the document.
+    const fn is_closed_reader(&self) -> bool {
+        matches!(
+            self,
+            Self::Write {
+                closed_reader: true,
+                ..
+            }
+        )
     }
 
     fn reason(&self) -> &'static str {
@@ -813,7 +834,7 @@ impl SarifWriteFailure {
                  is not in that file, so anything reading that path receives no findings from \
                  this run. Rerun, and report this if it persists."
             ),
-            Self::Write { error } => format!(
+            Self::Write { error, .. } => format!(
                 "failed to write SARIF file '{path}': {error}. The report is not in that \
                  file, so anything reading that path, including code scanning, receives no \
                  findings from this run. Check the available disk space and the directory permissions."

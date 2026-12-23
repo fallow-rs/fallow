@@ -13,7 +13,7 @@
       "changes": [
         {
           "path": ".fallowrc.json",
-          "diff": "--- v3/.fallowrc.json\n+++ v4/.fallowrc.json\n@@ -1,3 +1,3 @@\n {\n-  \"audit\": {\"failOnWarnings\": true}\n+  \"audit\": {\"failOnFindings\": true}\n }\n"
+          "diff": "--- v3/.fallowrc.json\n+++ v4/.fallowrc.json\n@@ -1,3 +1,11 @@\n {\n-  \"audit\": {\"failOnWarnings\": true}\n+  \"audit\": {\"failOnFindings\": true},\n+  \"duplication\": {\n+    \"mode\": \"exact\",\n+    \"ignoreSymlinks\": false,\n+    \"tests\": {\n+      \"ignore\": false\n+    },\n+    \"ignore\": [\"**/*.test.*\", \"**/*.spec.*\", \"**/__tests__/**\", \"**/__mocks__/**\"]\n+  }\n }\n"
         },
         {
           "path": "package.json",
@@ -21,10 +21,12 @@
         }
       ],
       "notes": [
-        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
         "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
-        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+        "Set duplication.tests.ignore to false and added **/*.test.*, **/*.spec.*, **/__tests__/**, **/__mocks__/** to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default.",
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
+        "V4 lowers the severity of duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member from error to warn. These commands failed on such a finding in v3 and pass in v4: package.json:1. To keep these gates, set these values in `.fallowrc.json`: `{\"rules\":{\"duplicate-export\":\"error\",\"dynamic-segment-name-conflict\":\"error\",\"high-cognitive-complexity\":\"error\",\"high-crap-score\":\"error\",\"high-cyclomatic-complexity\":\"error\",\"misconfigured-dependency-override\":\"error\",\"route-collision\":\"error\",\"unresolved-catalog-reference\":\"error\",\"unresolved-import\":\"error\",\"unused-class-member\":\"error\",\"unused-enum-member\":\"error\"}}`."
       ],
       "exit_code": 0,
       "type_aware": {

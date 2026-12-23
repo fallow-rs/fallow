@@ -177,7 +177,7 @@ pub(crate) fn apply_ci_gates_and_exit_code(
         status = report_exit_code_from_gates(gate_outcomes.as_ref());
         let _ = CI_EXIT.set(status);
     }
-    if comparison_failed() {
+    if run_incomplete() {
         status = EXIT_INVALID_INPUT;
     }
     status
@@ -225,9 +225,18 @@ pub fn incomplete_comparison() {
     let _ = INCOMPLETE_COMPARISON.set(());
 }
 
-/// A failed comparison overrides the gate status even with `--report-only`.
-pub fn comparison_failed() -> bool {
-    INCOMPLETE_COMPARISON.get().is_some()
+static UNWRITTEN_REPORT_FILE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Record a requested report file that the host could not write.
+pub fn unwritten_report_file() {
+    let _ = UNWRITTEN_REPORT_FILE.set(());
+}
+
+/// Whether the run did not do all that it was asked: a required comparison did
+/// not complete, or a report file was not written. This gives exit code 2, and
+/// it overrides the gate status even with `--report-only`.
+pub fn run_incomplete() -> bool {
+    INCOMPLETE_COMPARISON.get().is_some() || UNWRITTEN_REPORT_FILE.get().is_some()
 }
 
 /// All sections, including those on worker threads, share the CLI invocation's

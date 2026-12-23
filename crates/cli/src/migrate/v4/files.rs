@@ -99,6 +99,8 @@ pub(in crate::migrate) struct Plan {
     pub notes: Vec<String>,
     /// Steps that the user must complete before v4 can run.
     pub required: Vec<String>,
+    /// The commands of the project after the edits.
+    pub(super) commands: Vec<super::gates::Command>,
     /// The `--config` option for the printed commands, with a space after it.
     pub config_option: String,
     /// The settings of the parent configs that name the duplication baseline.
@@ -119,6 +121,7 @@ impl Plan {
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
             required: Vec::new(),
+            commands: Vec::new(),
             config_option: String::new(),
             baseline_owners: Vec::new(),
             edits: Vec::new(),
@@ -235,11 +238,11 @@ impl Plan {
         self.noted_baselines.contains(path)
     }
 
-    /// Whether an edit adds `text` to a file that did not contain it.
+    /// Whether an edit adds `text` to a file.
     pub(super) fn introduces(&self, text: &str) -> bool {
         self.edits
             .iter()
-            .any(|edit| edit.after.contains(text) && !edit.before().contains(text))
+            .any(|edit| edit.after.matches(text).count() > edit.before().matches(text).count())
     }
 
     pub(in crate::migrate) fn read_optional(

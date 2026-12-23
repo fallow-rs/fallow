@@ -157,6 +157,67 @@ explains how to save anchors. Each worsened finding includes `details.anchor`,
 `worsened_metrics` keeps the actual base and head values. Cache version 39
 includes measured coverage. See [#6657](https://github.com/fallow-rs/fallow/issues/6657).
 
+## Complexity values and function names in v4 (2026-12-23)
+
+Some functions get a higher complexity value, and some get another name
+([#7387](https://github.com/fallow-rs/fallow/issues/7387)). A gate or a
+baseline can report them after the upgrade.
+
+Each `?.` adds 1 to the cyclomatic complexity of its function. Version 3
+counted only the last access or call of a chain.
+
+| Expression | Version 3 adds | Version 4 adds |
+| --- | --- | --- |
+| `a?.b` | 1 | 1 |
+| `a?.b.c` | 0 | 1 |
+| `a?.b?.c` | 1 | 2 |
+| `a.b?.().c` | 0 | 1 |
+
+Cognitive complexity reads the operators of one logical expression in source
+order. The first operator adds 1, and each change of operator adds 1. An
+expression in a call argument, a ternary branch, a JSX element or after `!`
+is separate. The value can also fall: parentheses on the right side do
+not start a sequence.
+
+| Expression | Version 3 adds | Version 4 adds |
+| --- | --- | --- |
+| `a && !(b && c)` | 1 | 2 |
+| `f(a && b) && c` | 1 | 2 |
+| `a \|\| b && c \|\| d` | 2 | 3 |
+| `a && b && (c && d)` | 2 | 1 |
+
+Component templates counted each `?.` before. Their operator sequences now
+follow the same rule: `a && f(x) && b` adds 1 in place of 2.
+
+A method or class field keeps its name below a decorator with a function or
+an object, for example `@Query(() => [Recipe]) recipes() {}` or
+`@Query({ nullable: true }) recipes() {}`. Version 3 gave the name `recipes`
+to a callback without a name of its own. It reported the method as
+`<anonymous>`, and an arrow function in a class field as `<arrow>`. The
+callback is now `<arrow>` or `<anonymous>`. An `accessor` field also gives its
+name to its function. A class expression does not give the name of its
+variable to a function in the class.
+
+- CRAP scores rise with the cyclomatic value, and the health score can go
+  down. `HEALTH_SCORE_FORMULA_VERSION` moves from 4 to 5, so `--trend` gives
+  no score change across the two versions. No `schema_version` moves.
+- A saved health baseline holds the old values and names. A function whose
+  severity tier rises, or whose name changes, is reported again.
+  `fallow migrate v4` prints a note when a baseline has a function name that a
+  decorator or an accessor field changed. Review the findings, then run
+  `fallow health --save-baseline <path>` with version 4.
+- Function anchors (`health.anchors`) hold the old values also. With
+  `audit.worsened` on, a function can exceed its anchor and margin without an
+  edit. The same command saves new anchors.
+
+## Minimum token count in v4 (2026-12-23)
+
+`duplication.minTokens: 0` and `fallow duplication --min-tokens 0` exit with
+code 2. The MCP tools and the Node bindings refuse the value too. In version 3,
+Fallow found no clone with this value, so the duplication gate passed on every
+project. Use 1 or more. To turn duplication off, set the `code-duplication`
+rule to `off`.
+
 ## Health exit gates in v4 (2026-12-16)
 
 Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`,
@@ -194,6 +255,14 @@ select output only. They never scope the gate
   v4 fails only on blocking (`error`) findings (or blocking findings at or
   above `min-severity`), whereas v3 counted every function above a complexity
   threshold including `warn`.
+
+## Hotspot window in v4 (2026-12-23)
+
+`fallow health --since` exits with code 2 for a value that is not a duration
+(`6m`, `90d`, `1y`, `2w`) and not a calendar date (`2025-06-01`). The MCP tool
+and the Node bindings refuse the value too. Version 3 printed a warning, left
+out the hotspots and exited 0. A valid window without commits is a normal run.
+`--since` does not accept a Git ref. Use `--changed-since` for a ref.
 
 ## Fix previews in v4 (2026-12-16)
 
@@ -455,6 +524,8 @@ variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.
+MCP and Node reject an option that the selected report does not use, as the
+CLI does. An option with its default value passes.
 
 Set `report-only: true` to publish findings without enforcing analysis gates.
 Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
@@ -862,7 +933,12 @@ For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ONLY_RULES: cycles`.
 issue types. The note has the file, the line and the `fallow architecture`
 command with the options that both commands have. There is no note when the
 same script or CI job also runs `fallow architecture` or a bare `fallow`
-command. The migration does not add the command.
+command. The migration does not add the command. For a `dead-code` call that
+another program starts, such as `timeout 300 fallow dead-code`, and for a call
+in program code, the migration prints a required step with each location. The
+step has the `--root` and `--config` options of the call. The migration prints
+no step when `fallow architecture` always runs in the same script or in the
+steps of the same job.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
@@ -988,11 +1064,20 @@ versions describe those releases.
   Gate and request outcomes, workspace diagnostics and baseline staleness
   are root fields when applicable. Reports with multiple sections key
   baseline staleness by section name.
+- The response of the MCP tool `code_execute` has the same header:
+  `kind: "code-execute"`, `protocol_version: 1` and `schema_version: 1`.
+  In version 3, `schema_version` was the string `mcp-code-execute/v1`, and the
+  other two fields were absent. This applies to a result and to a
+  failed snippet. A call with invalid arguments or a refused root returns the
+  error body that all MCP tools share.
 - Analysis sections use `dead_code`, `architecture`, `duplication` and `health`.
   Each `findings` entry has a singular `rule`, a `finding_id`, a `severity`,
   a `location`, an `actions` array and rule-specific `details`. The optional
   `attribution` object is reserved for change attribution. Use
   `summary.by_rule` for counts. Group entries use the same finding shape.
+  The other counts in `summary` cover only the rules of the command. A
+  `dead-code` report has no count for cycles, boundaries or policy, and an
+  `architecture` report has no count for a dead-code rule.
   The `_meta` object carries abstention flags.
 - See `docs/output-schema.json` for the fields of each variant. The saved
   report reader also accepts known v3 envelopes without a protocol header.
@@ -1151,7 +1236,7 @@ versions describe those releases.
 - **Health sections and the remaining baseline count** (2026-10-02): the `health` envelope (grouped and ungrouped, CLI and programmatic, the `health` block of the bare combined run, and the `complexity` block of `audit`) gains the additive optional root array `sections`. It names the sections that the run produced, in a fixed order: `complexity`, `vital-signs`, `score`, `file-scores`, `coverage-gaps`, `hotspots`, `targets`, `trend`, `runtime-coverage` and `css`. A section is in the array when the run computed it, also when its result is empty. `complexity` means that `findings` is the complexity list. Without it, `findings` is empty because the run did not list the functions (for example `--score` or `--hotspots`), not because no function exceeds a threshold. The value set is OPEN: a consumer must accept a token that it does not know. An envelope from an older fallow has no `sections`; read that as "not known", never as "no section". `summary.baseline_staleness` on `health` gains the additive optional integer `remaining_findings`: the number of functions above a threshold that the baseline does not accept, before `--top`. It counts functions, like `summary.functions_above_threshold`, not baseline entries. It is present on every health run that loaded a baseline, also on a run that does not list the findings. `dead-code` and `duplication` do not emit it. No `schema_version` moves. The Markdown and `github-summary` renderers read both members, and keep the earlier behavior for an envelope without them.
 - **Grouped health selection, counts and trends** (2026-10-01): the grouped `health` envelope gains the additive optional root field `group_filter` (the `--group` patterns as given) and a `request_outcomes["group-filter"]` entry with `affects: "scope"` and a `scope_size` that counts the kept groups (`0` means no group matched). Each `groups[]` entry gains the required counts `severity_critical_count`, `severity_high_count`, `severity_moderate_count` (after the baseline filter, before `--top`) and `hotspot_count` (ranked hotspot entries before `--top`). `hotspot_count` is not `vital_signs.hotspot_count`: the second counts only files with a hotspot score of 50 or more and feeds the score and the trend. Each group can also carry the optional `trend` (the `health_trend` shape) and `trend_status` (`compared`, `new_group`, `no_group_baseline`; the set is open). `no_group_baseline` also applies to a group that the stored `group_filter` of the baseline run left out. The new open-set diagnostic kind `trend-group-baseline-unavailable` carries `cause` (`snapshot-has-no-groups` or `grouped-by-mismatch`) and answers `degrades_analysis: false`, because the project trend is not affected. The health snapshot file moves to `snapshot_schema_version` 11 with an additive optional `groups` object (`grouped_by`, optional `group_filter`, and per group `key`, `files_analyzed`, `vital_signs`, `counts`, optional `score` and `grade`, `severity_critical_count`, `hotspot_count`). An older binary ignores the field, and this binary reads v1 to v10 snapshots with `groups` absent. The health envelope `schema_version` does not move.
 
-- **Degraded health inputs reach `workspace_diagnostics[]`**: seven new open-set kinds record a health input that did not load, each with the `message` and the next-step hint every kind carries, and each recorded whether or not `--quiet` was passed. `file-scores-unavailable` (scoring failed, so the score list is empty and the scored-file count is `0` because nothing was measured), `hotspots-skipped` (the hotspot, churn and ownership sections report nothing rather than zero; `cause` names which input stopped them, as `not-a-repository`, `invalid-since` or `churn-file-unreadable`, and the set is open like every other token set here. `no-commits` joined the set later for a current branch with no commit yet (issue #2803), with no `schema_version` move. Only the first shipped before the member existed, and its `message` is byte-identical to what it always was; `invalid-since` and `churn-file-unreadable` previously reached a `tracing` line and no consumer at all. The error text that distinguishes a malformed `--since` from an unparsable one stays on that line, because the two need one remedy. `cause` is a required member of that entry in the schema, the way `ownership-unavailable`'s is, so a consumer validating an envelope from an older build against a newer schema copy must follow this section's rule and validate against the schema shipped with the version it runs), `shallow-clone` (churn covers the fetched history only; `ownership_requested` says whether ownership was asked for and therefore skewed too), `unpinned-clock` (no commit timestamp, so churn recency and ownership staleness drift between runs over one commit), `ownership-unavailable` (`cause` is `invalid-bot-pattern` or `codeowners-parse-failed`), and `trend-snapshot-unreadable` (a saved snapshot the trend could not use) all answer `degrades_analysis: true`, because each is a result the run could not measure as asked. `coverage-auto-detected` answers false on purpose: nothing degraded, it is provenance, and `path` names the coverage file that fed the CRAP scores so a score computed against a file nobody chose can be reproduced. Every stderr line these replace is unchanged in wording; the auto-detected coverage note is now quiet-gated like every other health note instead of gated on `CI` being set, which printed it only where a consumer discards stderr and hid it from the human who could act on it. No consumer change is required, because the shipped integrations and the MCP tools select on `degrades_analysis` rather than on a kind allowlist. The kinds move no `schema_version` under the open-set exception for `workspace_diagnostics[].kind` documented above.
+- **Degraded health inputs reach `workspace_diagnostics[]`**: seven new open-set kinds record a health input that did not load, each with the `message` and the next-step hint every kind carries, and each recorded whether or not `--quiet` was passed. `file-scores-unavailable` (scoring failed, so the score list is empty and the scored-file count is `0` because nothing was measured), `hotspots-skipped` (the hotspot, churn and ownership sections report nothing rather than zero; `cause` names which input stopped them, as `not-a-repository`, `invalid-since` or `churn-file-unreadable`, and the set is open like every other token set here. `no-commits` joined the set later for a current branch with no commit yet (issue #2803), with no `schema_version` move. Only the first shipped before the member existed, and its `message` is byte-identical to what it always was; `invalid-since` and `churn-file-unreadable` previously reached a `tracing` line and no consumer at all. The CLI, the MCP tools and the Node bindings refuse a malformed `--since` before the run, so only a Rust caller of the engine gets `invalid-since`. `cause` is a required member of that entry in the schema, the way `ownership-unavailable`'s is, so a consumer validating an envelope from an older build against a newer schema copy must follow this section's rule and validate against the schema shipped with the version it runs), `shallow-clone` (churn covers the fetched history only; `ownership_requested` says whether ownership was asked for and therefore skewed too), `unpinned-clock` (no commit timestamp, so churn recency and ownership staleness drift between runs over one commit), `ownership-unavailable` (`cause` is `invalid-bot-pattern` or `codeowners-parse-failed`), and `trend-snapshot-unreadable` (a saved snapshot the trend could not use) all answer `degrades_analysis: true`, because each is a result the run could not measure as asked. `coverage-auto-detected` answers false on purpose: nothing degraded, it is provenance, and `path` names the coverage file that fed the CRAP scores so a score computed against a file nobody chose can be reproduced. Every stderr line these replace is unchanged in wording; the auto-detected coverage note is now quiet-gated like every other health note instead of gated on `CI` being set, which printed it only where a consumer discards stderr and hid it from the human who could act on it. No consumer change is required, because the shipped integrations and the MCP tools select on `degrades_analysis` rather than on a kind allowlist. The kinds move no `schema_version` under the open-set exception for `workspace_diagnostics[].kind` documented above.
 
 - **A config a framework plugin could not use reaches `workspace_diagnostics[]`**: two new open-set kinds record what a plugin read and could not act on, each carrying `plugin` (the plugin as it labels itself), `key` (the config key) and `reason` (a kebab-case token), with the config file in `path` like every other path-shaped diagnostic field, project-root-relative with forward slashes. No prose member: the `message` every kind carries is composed from those three. `plugin-config-unreadable` answers `degrades_analysis: true` and warns on stderr, because a declaration the user wrote did not reach the analysis: its `reason` set is `not-object-literal`, `array-form`, `spread` and `unreadable-entries`, and the Module Federation reader records it for an `exposes` or `remotes` declaration it could not read in full, naming the plugin that owns the config file (`webpack`, `rspack`, `rsbuild`, `vite`, `nextjs`) when the options were read from that plugin's own config and `module-federation` for a standalone `module-federation.config.*`. The `array-form` token reaches `remotes` only: the array form of `exposes` is read. `plugin-effect-not-modeled` answers false and warns on no channel, because nothing the run could measure was lost: its `reason` set is `key-effect-not-modeled` and `config-property-unreadable`, and the Nuxt auto-import gate records it for a `components:` or `imports:` surface that kept its convention entry patterns under `autoImports`, once per config file and surface, only where a pattern was actually retained. The same plugin also records it for a source file that reads `#components` or `#imports` in a way fallow cannot narrow to names, such as a spread of a namespace import: `path` is that file, `key` is the module (`#components` or `#imports`), `reason` is `key-effect-not-modeled`, and every name of the module counts as used. That entry is recorded after import resolution, from the resolved project that a warm graph cache restores, so a warm run carries it too. Both token sets are OPEN, the same tolerate-unknown-values contract `workspace_diagnostics[].kind` documents, and a token a consumer does not recognise means "some reason" rather than an error. One config file can hold two entries under one kind and one path (`exposes` and `remotes` both unreadable), so a consumer keyed on kind plus path must widen to the payload; the stderr dedupe and both registry folds already do. The kinds are recorded by the plugin stage, which runs in the dead-code prelude, so they reach the envelopes whose run includes a dead-code analyze pass (`dead-code` / `check` grouped and ungrouped, `health`, `flags`, `audit` under `dead_code`, the bare combined root) and not a standalone `fallow duplication`, the rule the analysis-stage kinds already follow. Plugin config parsing is not cached, so a warm cache carries them exactly like a cold run, and each run replaces the previous run's set so a fixed config drops out. `fallow project info` and the MCP `project_info` tool carry both kinds too, because they run the same plugin stage: see the next bullet. No consumer change is required: the shipped integrations and the MCP tools select on `degrades_analysis` rather than on a kind allowlist, so the GitHub Action and the GitLab template report `plugin-config-unreadable` in their existing aggregated degraded-inputs warning and set their degraded output. That job-summary note now reads "Some findings or scores were computed over less than the whole project, or from an input that did not load", matching the analyze step's own wording, because not every degrading kind is about files. Exit codes are unchanged and no `schema_version` moves, under the open-set exception for `workspace_diagnostics[].kind` documented above.
 - **`fallow project info` uses the analysis entry points** (a detection accuracy correction, issue #2804): `fallow project info` and the MCP `project_info` tool ran each package's plugins on a separate path, with no workspace merge, no `autoImports` gate and no script analysis, and assembled the entry points with their own discovery, so `fallow project info --entry-points` could name files the analysis does not treat as entry points and miss ones it does. On a Nuxt project with `autoImports: true`, it listed every component and composable as an entry point, while `fallow dead-code` reported the unreferenced ones as unused files. The listing now runs the analysis plugin and script stage and the analysis entry-point discovery, so `entry_points[]` and `entry_point_count` are the set the analysis uses (deduplicated, as the analysis counts them), narrowed afterwards to a path or changed-file scope; the plugin stage always sees the whole discovery. The listing also records `plugin-config-unreadable` and `plugin-effect-not-modeled` in its `workspace_diagnostics[]`, with the same payload as the analysis envelopes. The array was present only with the workspace listing (`--workspaces` or the default all-sections run); it is now also present, with only these plugin entries, on a `--plugins` or `--entry-points` listing whose plugin stage recorded one, and absent otherwise, so a listing with no plugin problem keeps its shape. The entry-point set can move on any project where the two paths disagreed; no field changes type and no `schema_version` moves.
@@ -1170,7 +1255,7 @@ versions describe those releases.
 
 - **`--group-by` says so on every format that cannot carry it**: grouping is carried by `json`, `human`, `sarif` and `codeclimate`, and the remaining formats render one flat document. That fallback is unchanged and still exits `0`: it is a less useful report rather than a wrong one, and failing a run that passes `--group-by` globally across several formats would be a breaking change out of proportion to the defect. What changes is that it is no longer silent. `compact`, `markdown` and `badge` already printed a one-line stderr note; the four CI comment and review formats plus `github-annotations` and `github-summary` printed nothing at all, and they now print the same note, which names the format the way `--format` spells it. The four comment and review bodies additionally carry one clause stating the requested mode and pointing at `--format json`, joined to the existing note rather than replacing it, and `fallow report --from` renders the identical clause from a saved grouped envelope's `grouped_by`. No envelope changes shape and no `schema_version` moves: the fallback is decided at render time, and the one format with an envelope supports grouping, so there is nothing to record on the wire.
 - **`fallow report --from` renders a saved run's gate verdicts and never its exit code**: the re-render reads `gate_outcomes` off the saved envelope and states what each gate concluded. Coverage is per format: `github-summary`, `github-annotations`, `pr-comment-github`, `pr-comment-gitlab` and the two review targets carry the line; SARIF and CodeClimate do not (see below). The line is informational on every surface. It never escalates to `::error::`, because the render cannot know which gates the consumer armed through its own inputs: `audit-verdict` can fail with `enforced: false` when `findings-gate: false`, so an error-level line there would paint a red annotation on a green run. The integration owns the failing exit. On the annotations target the line is emitted FIRST, because that stream is capped by the consumer and a verdict appended after the findings is the first thing a noisy run drops. It does not change the check-run `conclusion`, which stays the deliberate non-blocker it has been, and it does not reproduce the producing run's exit code: every `fallow report` render exits 0 and the caller owns the status, which is what lets a pipeline analyze once and render many without the render steps failing. SARIF carries no gate block (there is no `invocations` section to put one in) and CodeClimate is a bare issue array by specification, so neither states a verdict. Nothing is lost in transit: the re-render holds the saved envelope untyped and preserves every root key, so a gate field added later is present on every render path, grouped envelopes included, without a change here.
-- **What a run was asked to do, and whether it did it, reaches machine consumers**: `request_outcomes` is an additive optional OBJECT keyed by request name, carried at the envelope root of `dead-code` / `check` (grouped included), `duplication` (grouped and ungrouped), `health` (grouped and ungrouped), `security`, `flags`, `suppressions`, and the bare combined envelope. On the combined envelope the ROOT is the only carrier, the same rule `workspace_diagnostics` follows there, so a run that skips a section still reports what it was asked for. `audit` carries none: it exits 2 rather than widen when its base ref will not resolve, and it states its own scope through `base_ref` and `base_description`. The object is emitted whenever the run RECEIVED at least one narrowing request and is absent otherwise, and an empty object is never emitted, so a run that asked for nothing is byte-identical to one produced before the object existed and no `schema_version` moves. Each entry carries `status` (`applied` or `not-applied`), `affects` (`scope` or `artifact`), `requested` (what was asked, as the user spelled it and never normalised, so it must not be joined to the project root the way every other path-shaped field is), and, exactly when `status` is not `applied`, `reason` (a kebab-case token) and `message` (one sentence naming the next step, byte-identical to the BODY of the stderr line for the same case: stderr prefixes `Warning: ` or `fallow: warning [diff-file]: `, and the envelope carries the sentence without the prefix). An entry may also carry `scope_size`, an additive optional non-negative integer present when the run applied the request AND measured what it left in scope, absent otherwise, including on every unapplied entry. The unit belongs to the NAME, not to the object: `diff-filter` counts added lines plus one for each touched file that adds no line (a pure rename), because its filter keeps a finding on an added line or on a whole touched file, so `0` means that the diff touches no file and adds no line, and `changed-since` counts the changed files that the run analyzed (a changed file that discovery or an ignore rule dropped does not count, so a change to a README only gives `0`, and a combined run counts a file that any of its analyses kept, since a per-analysis `production` setting can give them different files), so read the unit off the key the entry sits under and never across names. Read an absent member as "not measured", never as zero. The count is what the run INDEXED rather than the diff's true total: `diff-filter` indexes at most one million added lines and reports that cap for a larger diff, so read any non-zero value as a lower bound. `0` is the case the member exists for: the request applied over an EMPTY scope, so every source-anchored finding filtered out and the clean report that follows covered nothing. That is why the empty scope stays `status: "applied"` rather than becoming a new status: all four shipped consumers gate on `status != "applied"` before reading `affects`, so a new status would have made them tell a reader that a run with nothing to analyze had reported more of the project than was asked for. All four consumers state that case once, beside the line they already print for an unapplied request: the GitHub Action and the GitLab template warn from the envelope they captured, the MCP tools add a sentence to `warnings[]`, and the comment, review, `github-summary` and `github-annotations` bodies carry a clause on their request-outcome line. An envelope from a binary that publishes no such member makes none of them say anything. Honoured requests are published too, so an absent object means "nothing was asked for" and never "nothing failed", and a reviewer can read "this report IS scoped to the change" positively. **Read `affects` before saying what an unapplied entry means.** On `scope` it means the report that follows is complete, valid, and WIDER than what was requested; on `artifact` it means a file the run was asked to write beside the report was not written, and the report's own scope is untouched. Neither ever changes the exit code. Select on `affects`, never on a name list: a request name added in a later release carries its own class, and a consumer that assumes the whole object narrows the report will tell its reader that an unwritten SARIF file widened the analysis. The class value set is OPEN like the others, and a class a consumer does not recognise must not be read as `scope`. The key set is OPEN and so is the `status` value set, the same tolerate-unknown-values contract `workspace_diagnostics[].kind` documents: a name or a status a consumer does not recognise means "some request" and "some outcome", not an error, and an unrecognised status must never be read as applied. The names this build emits are `changed-since` (reasons `git-missing`, `not-a-repository`, `git-failed`, and `invalid-ref`, which only the programmatic API can reach because the flag's own parser fails a malformed ref with exit 2), `diff-filter` (reasons `oversize`, `unreadable`, `not-utf8`, `foreign-namespace`, `ambiguous-base`) and `sarif-file` (reasons `directory-create-failed`, `write-failed`, `serialize-failed`). `sarif-file` is the one `affects: "artifact"` name today. `dead-code` / `check`, `duplication`, `health` and the bare combined run warn and continue on a failed write and publish either outcome. `security` owns a separate writer that still exits 2 with an error document on failure, so no envelope carries that entry, and it now publishes the honoured case: a `security` run that wrote the document reports `sarif-file` as `applied` with the path it wrote, which is what lets a consumer tell a run that produced the artefact from one that was never asked for it. `requested` is the `--sarif-file` path, an unapplied entry means nothing was written there so a consumer uploading that path to code scanning has nothing to upload, and the primary report on stdout and the exit code are unaffected, which is why nothing else about the run said so. A diff that parsed but names no analyzable file reports `applied`: the filter was applied over an empty scope, which is a different fact from a filter that stood down. Until now these facts lived on stderr only, which `--quiet` removes on the env-var diff channel entirely, so the documented CI paths (the GitHub Action, the GitLab template, and every MCP tool) could not see them at all. The Action publishes the unapplied `scope` names as its `requests-unapplied` output and warns once; the GitLab template writes the same list into `FALLOW_REQUESTS_UNAPPLIED` in `fallow-gates.env` and prints the same line. Both list narrowing requests only, so a workflow gating on either to detect an unscoped run cannot trip on a failed artifact write. `flags` and `suppressions` carry the `changed-since` entry and nothing else: the diff source is resolved once per process before the command runs, and neither applies a diff filter, so an entry for one would claim a narrowing that did not happen. Neither envelope moves its `schema_version` (`8` for `flags`, `1` for `suppressions`), because the object is absent on a run that passed no narrowing flag. The programmatic routes (the Node bindings and the MCP typed route) publish the same object on the `dead-code` (and its circular-dependency and boundary variants), `duplication`, `health`, `flags` and bare combined envelopes, with the `diff-filter` entry for the diff the call resolved. A diff inherited from `FALLOW_DIFF_FILE` (on the MCP server, `AnalysisOptions::ambient_diff_file`) is read and placed by the same code as the CLI's, so it publishes the same label, reason token, sentence and `scope_size`, and a file that cannot be read or placed stands down to full scope instead of failing the call. Before, the MCP typed route returned `isError` with `FALLOW_INVALID_DIFF_FILE` for that case while the CLI route returned a `not-applied` outcome. A diff the caller passes itself (`diffFile`) still fails the call with `FALLOW_INVALID_DIFF_FILE` when it cannot be read, because the caller can fix its own argument, and an applied one publishes `requested` as `diffFile <path>`. The typed flags route applies the diff to the flags it reports, unlike the CLI `flags` command, so its `diff-filter` entry states a real narrowing. The programmatic routes also publish the `changed-since` entry, with the same label, reason token, sentence and `scope_size` as the CLI. A ref inherited from `FALLOW_CHANGED_SINCE` (on the MCP server, `AnalysisOptions::ambient_changed_since`) that does not resolve stands down to full scope with a `not-applied` entry instead of failing the call, as a bad `--changed-since` does on the CLI. A ref the caller passes itself (`changedSince`, or the `since` and `changed_since` tool arguments) still fails the call with `FALLOW_CHANGED_FILES_FAILED`. The `audit` and `decision_surface` tools read `FALLOW_CHANGED_SINCE` as their base ref, not as a narrowing request, so it keeps the hard error there. The `project_info`, `list_boundaries` and trace tools also keep the hard error for a ref that does not resolve, because their envelopes carry no `request_outcomes` and a ref that stood down would widen their result with nothing to say so; the trace tools do not narrow by the ref at all.
+- **What a run was asked to do, and whether it did it, reaches machine consumers**: `request_outcomes` is an additive optional OBJECT keyed by request name, carried at the envelope root of `dead-code` / `check` (grouped included), `duplication` (grouped and ungrouped), `health` (grouped and ungrouped), `security`, `flags`, `suppressions`, and the bare combined envelope. On the combined envelope the ROOT is the only carrier, the same rule `workspace_diagnostics` follows there, so a run that skips a section still reports what it was asked for. `audit` carries none: it exits 2 rather than widen when its base ref will not resolve, and it states its own scope through `base_ref` and `base_description`. The object is emitted whenever the run RECEIVED at least one narrowing request and is absent otherwise, and an empty object is never emitted, so a run that asked for nothing is byte-identical to one produced before the object existed and no `schema_version` moves. Each entry carries `status` (`applied` or `not-applied`), `affects` (`scope` or `artifact`), `requested` (what was asked, as the user spelled it and never normalised, so it must not be joined to the project root the way every other path-shaped field is), and, exactly when `status` is not `applied`, `reason` (a kebab-case token) and `message` (one sentence naming the next step, byte-identical to the BODY of the stderr line for the same case: stderr prefixes `Warning: ` or `fallow: warning [diff-file]: `, and the envelope carries the sentence without the prefix). An entry may also carry `scope_size`, an additive optional non-negative integer present when the run applied the request AND measured what it left in scope, absent otherwise, including on every unapplied entry. The unit belongs to the NAME, not to the object: `diff-filter` counts added lines plus one for each touched file that adds no line (a pure rename), because its filter keeps a finding on an added line or on a whole touched file, so `0` means that the diff touches no file and adds no line, and `changed-since` counts the changed files that the run analyzed (a changed file that discovery or an ignore rule dropped does not count, so a change to a README only gives `0`, and a combined run counts a file that any of its analyses kept, since a per-analysis `production` setting can give them different files), so read the unit off the key the entry sits under and never across names. Read an absent member as "not measured", never as zero. The count is what the run INDEXED rather than the diff's true total: `diff-filter` indexes at most one million added lines and reports that cap for a larger diff, so read any non-zero value as a lower bound. `0` is the case the member exists for: the request applied over an EMPTY scope, so every source-anchored finding filtered out and the clean report that follows covered nothing. That is why the empty scope stays `status: "applied"` rather than becoming a new status: all four shipped consumers gate on `status != "applied"` before reading `affects`, so a new status would have made them tell a reader that a run with nothing to analyze had reported more of the project than was asked for. All four consumers state that case once, beside the line they already print for an unapplied request: the GitHub Action and the GitLab template warn from the envelope they captured, the MCP tools add a sentence to `warnings[]`, and the comment, review, `github-summary` and `github-annotations` bodies carry a clause on their request-outcome line. An envelope from a binary that publishes no such member makes none of them say anything. Honoured requests are published too, so an absent object means "nothing was asked for" and never "nothing failed", and a reviewer can read "this report IS scoped to the change" positively. **Read `affects` before saying what an unapplied entry means.** On `scope` it means the report that follows is complete, valid, and WIDER than what was requested; on `artifact` it means a file the run was asked to write beside the report was not written, and the report's own scope is untouched. An unwritten artifact gives exit code 2, unless the reader of a pipe closed it early. Select on `affects`, never on a name list: a request name added in a later release carries its own class, and a consumer that assumes the whole object narrows the report will tell its reader that an unwritten SARIF file widened the analysis. The class value set is OPEN like the others, and a class a consumer does not recognise must not be read as `scope`. The key set is OPEN and so is the `status` value set, the same tolerate-unknown-values contract `workspace_diagnostics[].kind` documents: a name or a status a consumer does not recognise means "some request" and "some outcome", not an error, and an unrecognised status must never be read as applied. The names this build emits are `changed-since` (reasons `git-missing`, `not-a-repository`, `git-failed`, and `invalid-ref`, which only the programmatic API can reach because the flag's own parser fails a malformed ref with exit 2), `diff-filter` (reasons `oversize`, `unreadable`, `not-utf8`, `foreign-namespace`, `ambiguous-base`) and `sarif-file` (reasons `directory-create-failed`, `write-failed`, `serialize-failed`). `sarif-file` is the one `affects: "artifact"` name today. `dead-code`, `architecture`, `security` and the bare combined run publish either outcome. After a failed write they print the complete report, and `exit_code` and the process exit code are 2. `requested` is the `--sarif-file` path, an unapplied entry means nothing was written there so a consumer uploading that path to code scanning has nothing to upload. The primary report on stdout is complete. A diff that parsed but names no analyzable file reports `applied`: the filter was applied over an empty scope, which is a different fact from a filter that stood down. Until now these facts lived on stderr only, which `--quiet` removes on the env-var diff channel entirely, so the documented CI paths (the GitHub Action, the GitLab template, and every MCP tool) could not see them at all. The Action publishes the unapplied `scope` names as its `requests-unapplied` output and warns once; the GitLab template writes the same list into `FALLOW_REQUESTS_UNAPPLIED` in `fallow-gates.env` and prints the same line. Both list narrowing requests only, so a workflow gating on either to detect an unscoped run cannot trip on a failed artifact write. `flags` and `suppressions` carry the `changed-since` entry and nothing else: the diff source is resolved once per process before the command runs, and neither applies a diff filter, so an entry for one would claim a narrowing that did not happen. Neither envelope moves its `schema_version` (`8` for `flags`, `1` for `suppressions`), because the object is absent on a run that passed no narrowing flag. The programmatic routes (the Node bindings and the MCP typed route) publish the same object on the `dead-code` (and its circular-dependency and boundary variants), `duplication`, `health`, `flags` and bare combined envelopes, with the `diff-filter` entry for the diff the call resolved. A diff inherited from `FALLOW_DIFF_FILE` (on the MCP server, `AnalysisOptions::ambient_diff_file`) is read and placed by the same code as the CLI's, so it publishes the same label, reason token, sentence and `scope_size`, and a file that cannot be read or placed stands down to full scope instead of failing the call. Before, the MCP typed route returned `isError` with `FALLOW_INVALID_DIFF_FILE` for that case while the CLI route returned a `not-applied` outcome. A diff the caller passes itself (`diffFile`) still fails the call with `FALLOW_INVALID_DIFF_FILE` when it cannot be read, because the caller can fix its own argument, and an applied one publishes `requested` as `diffFile <path>`. The typed flags route applies the diff to the flags it reports, unlike the CLI `flags` command, so its `diff-filter` entry states a real narrowing. The programmatic routes also publish the `changed-since` entry, with the same label, reason token, sentence and `scope_size` as the CLI. A ref inherited from `FALLOW_CHANGED_SINCE` (on the MCP server, `AnalysisOptions::ambient_changed_since`) that does not resolve stands down to full scope with a `not-applied` entry instead of failing the call, as a bad `--changed-since` does on the CLI. A ref the caller passes itself (`changedSince`, or the `since` and `changed_since` tool arguments) still fails the call with `FALLOW_CHANGED_FILES_FAILED`. The `audit` and `decision_surface` tools read `FALLOW_CHANGED_SINCE` as their base ref, not as a narrowing request, so it keeps the hard error there. The `project_info`, `list_boundaries` and trace tools also keep the hard error for a ref that does not resolve, because their envelopes carry no `request_outcomes` and a ref that stood down would widen their result with nothing to say so; the trace tools do not narrow by the ref at all.
 - **`fallow report --from` renders a saved run's request outcomes**: the re-render reads `request_outcomes` off the saved envelope and states what the run was asked to do, on the same formats that carry the gate line and with the same reasoning. The clause joins the existing note rather than replacing it, and the live `--format` render and the re-render produce byte-identical bodies for one envelope. It is informational and never escalates: on the annotations target it is a `::notice::`, because the Action already owns the warning for this fact and a second escalation would double-count against GitHub's ten-annotations-per-level budget. One exception to "reads it off the saved envelope": the comment and review targets state a `diff-filter` that stood down in the RE-RENDER's own process, overlaid on the saved object. Those two documents are filtered by the diff the rendering process was given, which in both shipped integrations is a diff their comment and review steps download themselves, so a stand-down there is a fact about the body being written and nothing else records it under `--quiet`. Only a stand-down is overlaid: a filter that applied claims nothing of its own, so a saved entry recording that the FINDINGS were computed at full scope survives, and a healthy render is byte-identical to what it produced before.
 - **Dead-code findings can carry `reachability_caveats[]`**: eleven arrays
   (`unused_files[]`, `unused_exports[]`, `unused_types[]`,
@@ -1788,9 +1873,20 @@ defaults to `true` and excludes all detected test files (including `**/test/**`,
 is `false`.
 
 To keep the exact v3 file set, `migrate v4` writes `duplication.tests.ignore`
-set to `false` and adds those four patterns to `duplication.ignore` when the
-config has a `threshold`, a duplication baseline or `ignoredClones`, and always
-with `--preserve-v3-defaults`. Remove those settings to use the v4 default.
+set to `false` and adds those four patterns to `duplication.ignore`. It does
+this when the config has one of these settings, and always with
+`--preserve-v3-defaults`:
+
+- a `threshold`, a duplication baseline or `ignoredClones`
+- the severity `error` for `introduced-clone-group`, in `rules` or in an
+  override
+- `audit.failOnFindings: true`, unless `audit.duplication` is `false` or
+  `introduced-clone-group` is `off`
+
+To use the v4 file set, set `duplication.tests.ignore` to `true` and remove
+the four patterns. When the config already has a `duplication` section with only
+v4 names, the migration does not change it. It prints a required step with the
+settings for each file set.
 
 When a v3 config sets `ignoreDefaults: false` or configures `tests.minTokens`
 or `tests.minLines` without setting `tests.ignore`, `migrate v4` sets
@@ -1801,7 +1897,9 @@ require Fallow 4.0 or later because Fallow 3.59 rejects that field.
 
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the `duplication.tests.ignore` and
-`duplication.ignore` settings as a manual step with the file and line.
+`duplication.ignore` settings as a manual step with the file and line. It does
+the same for a command that fails on each clone group, for example
+`fallow dupes --fail-on-issues`.
 V3 ignored `--threshold 0`, and v4 fails on any duplication above 0%. The
 migration tells you to remove the option. It also names `--dupes-threshold`,
 which v4 does not have.
@@ -1809,6 +1907,58 @@ which v4 does not have.
 If a config sets `ignoreDefaults: false` and extends a config that now has the
 patterns, the migration prints the `duplication.ignore` value that keeps the
 test files.
+
+### Gates that depend on a v3 default
+
+V4 lowers some rules from `error` to `warn`, so a command that failed on such a
+finding in v3 can pass in v4. The migration finds these commands in package
+scripts, CI files, shell scripts, task files and program code. It prints one
+required step with the file and line of each command and the `rules` settings
+that keep the gate. This covers `fallow audit`, `fallow health`,
+`fallow dead-code`, `fallow architecture`, a run without a command, and the
+steps of the Action and the GitLab template. The step does not name a command
+that also fails on warnings, or a rule that the config sets.
+
+A config with `boundaries` or with a `maxFileLines` limit gets this step also
+when the migration finds no command, because the user chose that check.
+
+A command can read the config of another directory, for example with `--root`,
+`--config`, `cd` or `working-directory`. The step then names that config, and
+the migration does not change it. For a workspace filter such as
+`pnpm --filter app`, or for program code that sets a working directory, the
+migration does not know the config. The step then says "the config that the
+command reads".
+
+`audit.worsened: error` is a choice for a gate that fails. For this setting the
+migration writes `error` for the complexity rules that the config does not set:
+`high-cyclomatic-complexity`, `high-cognitive-complexity` and
+`high-crap-score`. It also writes `long-file` when the config has a
+`maxFileLines` limit.
+
+A `fallow security` command is a gate with `--gate`, `--fail-on-findings` or
+`--ci`, or when a security rule has the severity `error`. The migration adds
+`--candidates` to such a command in a package script or a CI file, because v4
+otherwise exits 2 for findings without source evidence. Fallow 3.59 does not
+have this option. The migration does not add it when the config has
+`security.candidates`. If it cannot edit the command safely, it prints a
+required step with the file and line. It also prints the step for a command
+with `--root` or `--config`, and when another config of the project has
+`security.candidates`.
+
+Check these commands by hand:
+
+- a command that a program makes from variables
+- a command text in a JavaScript or TypeScript file that has no process call
+  and no export
+- a GitLab job that extends a job of another file: the scan does not follow
+  the `cd` of that job
+
+You can run the migration again on a migrated project. It then finds the same
+gates.
+
+`--fail-on-baseline-growth` exits 2 in the pull request that migrates, because
+the base branch still has the v3 baseline. Remove the option in that pull
+request, check the baseline by hand, and add the option again after the merge.
 
 The migration of Fallow 3.59 does not add the v3 file-set settings. If you
 already ran it, run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add
@@ -1941,7 +2091,19 @@ These reports have a different meaning of `exit_code`:
   An incomplete required comparison gives 2, and an unmet
   `--type-aware-require` gives 1.
 
-If Fallow cannot write a report file, the process exits 2 after the analysis.
+If Fallow cannot write a report file, the process exits 2, with or without
+findings and also with `--report-only`. This applies to `--output-file`,
+`--json-file`, `--sarif-file`, `--save-baseline`, `--save-regression-baseline`
+and `--save-snapshot`.
+
+- When only the file of `--sarif-file` or `--json-file` fails after the
+  analysis, the report on stdout is complete and its `exit_code` is 2. Version
+  3 kept the exit code of the findings for `--sarif-file`. `security` printed
+  an error document in place of its report.
+- When `--output-file` or `--sarif-file` names a pipe and the reader closes it
+  before the end of the report, the exit code does not change. The same applies
+  to `fallow | head`.
+
 Findings and completeness answer different questions. Thus `exit_code` can be
 2 when the audit `verdict` is `pass` or a gate has a different status. A CI
 job must use the `exit_code` at the root of the report.
@@ -2768,10 +2930,9 @@ These are documented for the rare CI script that depended on the old behavior. N
   error message is clamped the same way, at `max_output_bytes` or 4096 bytes,
   whichever is larger, and reported with `truncated` and `error_bytes`. A
   `fallow.all` fan-out also shares one output budget rather than giving each
-  element the whole of it. The envelope keeps `schema_version`
-  `mcp-code-execute/v1`: every new field is optional and appears only when it
-  applies. A caller that wants the old headroom can raise `max_output_bytes`,
-  which accepts up to 4000000. The `calls[]` trace is bounded too, at
+  element the whole of it. The `schema_version` does not
+  change: every new field is optional and appears only when it applies. A
+  caller that wants the old headroom can raise `max_output_bytes`, which accepts up to 4000000. The `calls[]` trace is bounded too, at
   `limits.max_recorded_calls` entries: a memo hit spends no budget, so a
   snippet looping one cached call used to grow the response without limit
   while every documented limit still reported as respected. Past the bound the

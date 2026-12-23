@@ -1798,7 +1798,7 @@ pub fn run_audit_with_type_aware(
             notes::record_incomplete_comparison(opts, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
             notes::print_run_notes(opts, &result, head);
-            if crate::requests::comparison_failed() {
+            if crate::requests::run_incomplete() {
                 return exit_invalid_input();
             }
             if report_exit != ExitCode::SUCCESS {

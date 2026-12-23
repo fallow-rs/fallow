@@ -84,7 +84,17 @@ export const combinedReport = {
   architecture: {
     schema_version: 1,
     total_findings: 0,
-    summary: { by_rule: {}, total_findings: 0 },
+    summary: {
+      total_findings: 0,
+      circular_dependencies: 0,
+      re_export_cycles: 0,
+      package_cycles: 0,
+      boundary_violations: 0,
+      boundary_coverage_violations: 0,
+      boundary_call_violations: 0,
+      policy_violations: 0,
+      by_rule: {},
+    },
     findings: [],
   },
   duplication: {

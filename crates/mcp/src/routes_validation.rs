@@ -1,5 +1,6 @@
 //! Parameter validation, error hints, and schema compaction for MCP tool groups.
 
+use fallow_types::unused_option;
 use serde_json::Value;
 
 use crate::nearest::nearest_names;
@@ -392,6 +393,7 @@ impl Group {
                 "findings_gate",
             ));
         }
+        check_unused_options(self.name, kind, args)?;
         if self.name == "fix_apply" && !args.get("plan").is_some_and(Value::is_object) {
             return Err(ValidationError::new(
                 "Pass the complete fix_preview report as plan.",
@@ -536,6 +538,48 @@ fn check_legacy_fields(
     }
     if let Some((key, hint)) = crate::params::removed_parameter_entry(args) {
         return Err(ValidationError::new(hint, key));
+    }
+    Ok(())
+}
+
+/// Refuse an option that the selected report does not use. An option with its
+/// default value asks for nothing, so it passes.
+fn check_unused_options(tool: &str, kind: &str, args: &Arguments) -> Result<(), ValidationError> {
+    let flags = (tool, kind) == ("analyze", "flags");
+    if flags && args.get("fail_on_findings") == Some(&Value::Bool(true)) {
+        return Err(ValidationError::new(
+            unused_option::flags_findings_promotion("fail_on_findings", "`fail_on_findings`"),
+            "fail_on_findings",
+        ));
+    }
+    if (flags || (tool, kind) == ("audit", "decision-surface"))
+        && args.get("findings_gate") == Some(&Value::Bool(false))
+    {
+        return Err(ValidationError::new(
+            unused_option::findings_gate_off("findings_gate: false"),
+            "findings_gate",
+        ));
+    }
+    if (tool, kind) == ("audit", "brief")
+        && let Some(option) = ["only_analyses", "skip_analyses"]
+            .into_iter()
+            .find(|name| args.get(*name).is_some_and(|value| !value.is_null()))
+    {
+        return Err(ValidationError::new(
+            unused_option::not_read("audit --brief", option),
+            option,
+        ));
+    }
+    let filled = |name: &str| {
+        args.get(name)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    if (tool, kind) == ("analyze", "health") && filled("group") && !filled("group_by") {
+        return Err(ValidationError::new(
+            unused_option::group_without_grouping("group_by"),
+            "group",
+        ));
     }
     Ok(())
 }

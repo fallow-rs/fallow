@@ -114,7 +114,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         &config.ignore_workspaces,
         opts.output,
     )?;
-    if crate::requests::comparison_failed() {
+    if crate::requests::run_incomplete() {
         return Err(crate::error::emit_input_error(
             "Cannot limit fixes to the requested files. Fetch the base ref or correct the workspace baselines.",
             opts.output,

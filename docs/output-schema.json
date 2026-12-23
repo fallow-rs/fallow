@@ -156,7 +156,7 @@
               }
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [
@@ -405,7 +405,7 @@
               }
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [
@@ -6392,34 +6392,6 @@
           "type": "integer",
           "description": "devDependencies imported by production source code with a runtime/value\nimport (should be promoted to dependencies)."
         },
-        "circular_dependencies": {
-          "type": "integer",
-          "description": "Cycles detected in the import graph."
-        },
-        "re_export_cycles": {
-          "type": "integer",
-          "description": "Cycles or self-loops in the re-export edge subgraph (barrel files\nre-exporting from each other in a loop)."
-        },
-        "package_cycles": {
-          "type": "integer",
-          "description": "Dependency cycles between workspace packages."
-        },
-        "boundary_violations": {
-          "type": "integer",
-          "description": "Imports that cross architecture boundary rules."
-        },
-        "boundary_coverage_violations": {
-          "type": "integer",
-          "description": "Files that match no architecture boundary zone."
-        },
-        "boundary_call_violations": {
-          "type": "integer",
-          "description": "Calls from zoned files to callees forbidden for that zone."
-        },
-        "policy_violations": {
-          "type": "integer",
-          "description": "Banned calls, imports, and catalogue-derived effects matched by\ndeclarative rule packs."
-        },
         "stale_suppressions": {
           "type": "integer",
           "description": "Suppression comments that no longer match a finding."
@@ -6488,8 +6460,6 @@
         "type_only_dependencies",
         "test_only_dependencies",
         "dev_dependencies_in_production",
-        "circular_dependencies",
-        "boundary_violations",
         "stale_suppressions",
         "unused_catalog_entries",
         "empty_catalog_groups",
@@ -6498,7 +6468,7 @@
         "misconfigured_dependency_overrides",
         "by_rule"
       ],
-      "description": "Per-category finding counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual finding arrays are\nomitted but this object stays populated."
+      "description": "Per-category finding counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual finding arrays are\nomitted but this object stays populated. The JSON of `fallow dead-code`\nhas no counts of the architecture rules, and the JSON of\n`fallow architecture` has only those."
     },
     "BaselineDeltas": {
       "type": "object",
@@ -25632,7 +25602,7 @@
               }
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [
@@ -32219,7 +32189,7 @@
         {
           "type": "string",
           "const": "sarif-file",
-          "description": "`--sarif-file <path>`: also write the findings as a SARIF document at\n`path`. Not applied means the file was never written, so a consumer\nuploading it to code scanning has nothing to upload. The primary report\non stdout is unaffected, which is why the run neither fails nor says\nanything else about it."
+          "description": "`--sarif-file <path>`: also write the findings as a SARIF document at\n`path`. Not applied means the file was never written, so a consumer\nuploading it to code scanning has nothing to upload. The primary report\non stdout is complete, and the exit code is 2, unless the reader of a\npipe closed it early."
         },
         {
           "type": "string",
@@ -32239,7 +32209,7 @@
         {
           "type": "string",
           "const": "artifact",
-          "description": "The request produces a secondary file beside the report. Not applied\nmeans that file was not written, so anything consuming it has nothing to\nread. The report on stdout and the exit code are unaffected, and nothing\nabout the run's scope changed."
+          "description": "The request produces a secondary file beside the report. Not applied\nmeans that file was not written, so anything consuming it has nothing to\nread. The report on stdout is complete and nothing about the run's scope\nchanged. The exit code is 2, unless the reader of a pipe closed it early."
         }
       ],
       "description": "What a request governs, and therefore what its failure means.\n\nPublished on every entry so a consumer selects on the class rather than on\na name list. Without it the one sentence a consumer can write for the whole\nobject (\"the report is wider than requested\") is false for any request that\ndoes not narrow, which is how a failed `--sarif-file` write came to be\nreported as an unscoped run. A request name added later carries its own\nclass, so a consumer written today keeps saying the right thing about it.\n\nThe value set is open, like the names and the statuses: read a class this\nbuild does not recognise as \"some request\", not as an error, and do not read\nit as `scope`."
@@ -34233,8 +34203,7 @@
           "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "summary": {
-          "description": "Per-category finding counts.",
-          "$ref": "#/definitions/CheckSummary"
+          "$ref": "#/definitions/ArchitectureSummary"
         },
         "shared_state": {
           "anyOf": [
@@ -61390,212 +61359,40 @@
         "total_findings"
       ]
     },
-    "DeadCodeSectionSummary": {
+    "ArchitectureSummary": {
       "type": "object",
       "properties": {
         "total_findings": {
           "type": "integer",
           "description": "Total number of findings across all categories."
         },
-        "prop_drilling_chains": {
+        "circular_dependencies": {
           "type": "integer",
-          "description": "Prop chains whose saved effective severity explicitly enforces error policy."
+          "description": "Cycles detected in the import graph."
         },
-        "thin_wrappers": {
+        "re_export_cycles": {
           "type": "integer",
-          "description": "Thin wrappers whose saved effective severity explicitly enforces error policy."
+          "description": "Cycles or self-loops in the re-export edge subgraph (barrel files\nre-exporting from each other in a loop)."
         },
-        "duplicate_prop_shapes": {
+        "package_cycles": {
           "type": "integer",
-          "description": "Duplicate prop shapes whose saved effective severity explicitly enforces error policy."
+          "description": "Dependency cycles between workspace packages."
         },
-        "unused_files": {
+        "boundary_violations": {
           "type": "integer",
-          "description": "Unused source files."
+          "description": "Imports that cross architecture boundary rules."
         },
-        "unused_exports": {
+        "boundary_coverage_violations": {
           "type": "integer",
-          "description": "Unused value exports."
+          "description": "Files that match no architecture boundary zone."
         },
-        "unused_types": {
+        "boundary_call_violations": {
           "type": "integer",
-          "description": "Unused type exports."
+          "description": "Calls from zoned files to callees forbidden for that zone."
         },
-        "private_type_leaks": {
+        "policy_violations": {
           "type": "integer",
-          "description": "Public exports whose signature references same-file private types."
-        },
-        "deprecated_exports_in_use": {
-          "type": "integer",
-          "description": "Exports marked `@deprecated` that are still referenced."
-        },
-        "unused_dependencies": {
-          "type": "integer",
-          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual finding arrays on `CheckOutput`."
-        },
-        "unused_enum_members": {
-          "type": "integer",
-          "description": "Unused enum members."
-        },
-        "unused_class_members": {
-          "type": "integer",
-          "description": "Unused class members."
-        },
-        "unused_namespace_members": {
-          "type": "integer",
-          "description": "Unused namespace members."
-        },
-        "unused_protected_class_members": {
-          "type": "integer",
-          "description": "Unused protected class members. Omitted when zero, because the rule\nis `off` by default."
-        },
-        "namespace_escapes": {
-          "type": "integer",
-          "description": "Namespace bindings that the code uses as a whole value. Omitted when\nzero, because the rule is `off` by default."
-        },
-        "test_only_exports": {
-          "type": "integer",
-          "description": "Exports that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
-        },
-        "low_signal_tests": {
-          "type": "integer",
-          "description": "Low-signal test findings. Omitted when zero, because the rule is `off`\nby default."
-        },
-        "unused_store_members": {
-          "type": "integer",
-          "description": "Unused store members."
-        },
-        "unprovided_injects": {
-          "type": "integer",
-          "description": "Vue/Svelte injects whose key is provided nowhere in the project."
-        },
-        "unrendered_components": {
-          "type": "integer",
-          "description": "Vue/Svelte components reachable but rendered nowhere in the project."
-        },
-        "unused_component_props": {
-          "type": "integer",
-          "description": "Vue, Svelte, or React props referenced nowhere inside their own component."
-        },
-        "absent_component_props": {
-          "type": "integer",
-          "description": "Optional consumed props omitted by known reachable callers, for manual review."
-        },
-        "constant_parameters": {
-          "type": "integer",
-          "description": "Parameters that each visible call passes in one way, for manual review.\nAbsent while zero, so a run with the opt-in rule off keeps its shape."
-        },
-        "unused_component_emits": {
-          "type": "integer",
-          "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
-        },
-        "unused_component_inputs": {
-          "type": "integer",
-          "description": "Angular `@Input()` bindings referenced nowhere inside their own component."
-        },
-        "unused_component_outputs": {
-          "type": "integer",
-          "description": "Angular `@Output()` bindings emitted nowhere inside their own component."
-        },
-        "unused_svelte_events": {
-          "type": "integer",
-          "description": "Svelte components dispatching a custom event via `createEventDispatcher`\nwhose name is listened to nowhere in the project."
-        },
-        "unused_effect_layers": {
-          "type": "integer",
-          "description": "Effect layers composed only into layers that nothing uses."
-        },
-        "unused_tagged_errors": {
-          "type": "integer",
-          "description": "Effect tagged error classes that no code constructs or fails with."
-        },
-        "unproduced_catch_tags": {
-          "type": "integer",
-          "description": "`catchTag` handlers for a project tag that no code produces."
-        },
-        "unused_server_actions": {
-          "type": "integer",
-          "description": "Next.js Server Actions (exports of `\"use server\"` files) referenced by no\ncode in the project."
-        },
-        "unused_load_data_keys": {
-          "type": "integer",
-          "description": "SvelteKit `load()` and React Router / Remix `loader` return-object keys\nread by no consumer."
-        },
-        "unresolved_imports": {
-          "type": "integer",
-          "description": "Imports that could not be resolved against the project's module graph."
-        },
-        "unlisted_dependencies": {
-          "type": "integer",
-          "description": "Dependencies imported but absent from `package.json`."
-        },
-        "unlisted_binaries": {
-          "type": "integer",
-          "description": "Binaries that scripts or process calls run, but that no installed or\nlisted package provides."
-        },
-        "duplicate_exports": {
-          "type": "integer",
-          "description": "Same-named exports declared in more than one module."
-        },
-        "duplicate_export_aliases": {
-          "type": "integer",
-          "description": "Bindings that one module exports under two or more names."
-        },
-        "type_only_dependencies": {
-          "type": "integer",
-          "description": "Production dependencies only used via type-only imports (could be\ndevDependencies). Only populated in production mode."
-        },
-        "test_only_dependencies": {
-          "type": "integer",
-          "description": "Production dependencies only imported by test files (could be\ndevDependencies)."
-        },
-        "dev_dependencies_in_production": {
-          "type": "integer",
-          "description": "devDependencies imported by production source code with a runtime/value\nimport (should be promoted to dependencies)."
-        },
-        "stale_suppressions": {
-          "type": "integer",
-          "description": "Suppression comments that no longer match a finding."
-        },
-        "unused_catalog_entries": {
-          "type": "integer",
-          "description": "Unused pnpm-workspace catalog entries."
-        },
-        "empty_catalog_groups": {
-          "type": "integer",
-          "description": "Empty named catalog groups."
-        },
-        "unresolved_catalog_references": {
-          "type": "integer",
-          "description": "Workspace package.json catalog references the workspace catalogs\ndo not declare."
-        },
-        "unused_dependency_overrides": {
-          "type": "integer",
-          "description": "Package-manager overrides whose target package is not declared by any\nworkspace package and not present in the active readable lockfile."
-        },
-        "misconfigured_dependency_overrides": {
-          "type": "integer",
-          "description": "Package-manager overrides whose key or value cannot be parsed."
-        },
-        "invalid_client_exports": {
-          "type": "integer",
-          "description": "`\"use client\"` files that export a Next.js server-only / route-config name."
-        },
-        "mixed_client_server_barrels": {
-          "type": "integer",
-          "description": "Barrel files that re-export both a `\"use client\"` origin and a\nserver-only origin."
-        },
-        "misplaced_directives": {
-          "type": "integer",
-          "description": "Misplaced `\"use client\"` / `\"use server\"` directives written as\nexpression statements after a non-directive statement."
-        },
-        "route_collisions": {
-          "type": "integer",
-          "description": "Next.js App Router route files that resolve to the same URL within one\napp-root."
-        },
-        "dynamic_segment_name_conflicts": {
-          "type": "integer",
-          "description": "Sibling Next.js dynamic route segments at one position using different\nparam spellings."
+          "description": "Banned calls, imports, and catalogue-derived effects matched by\ndeclarative rule packs."
         },
         "by_rule": {
           "type": "object",
@@ -61607,29 +61404,16 @@
       },
       "required": [
         "total_findings",
-        "unused_files",
-        "unused_exports",
-        "unused_types",
-        "private_type_leaks",
-        "deprecated_exports_in_use",
-        "unused_dependencies",
-        "unused_enum_members",
-        "unused_class_members",
-        "unresolved_imports",
-        "unlisted_dependencies",
-        "duplicate_exports",
-        "type_only_dependencies",
-        "test_only_dependencies",
-        "dev_dependencies_in_production",
-        "stale_suppressions",
-        "unused_catalog_entries",
-        "empty_catalog_groups",
-        "unresolved_catalog_references",
-        "unused_dependency_overrides",
-        "misconfigured_dependency_overrides",
-        "by_rule"
+        "by_rule",
+        "circular_dependencies",
+        "re_export_cycles",
+        "package_cycles",
+        "boundary_violations",
+        "boundary_coverage_violations",
+        "boundary_call_violations",
+        "policy_violations"
       ],
-      "description": "Per-category finding counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual finding arrays are\nomitted but this object stays populated."
+      "description": "Counts of the architecture rules. The dead-code rules have their counts in `CheckSummary`."
     },
     "DeadCodeSection": {
       "type": "object",
@@ -61666,7 +61450,8 @@
           "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "summary": {
-          "$ref": "#/definitions/DeadCodeSectionSummary"
+          "description": "Per-category finding counts.",
+          "$ref": "#/definitions/CheckSummary"
         },
         "shared_state": {
           "anyOf": [
@@ -62721,7 +62506,8 @@
           "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "summary": {
-          "$ref": "#/definitions/DeadCodeSectionSummary"
+          "description": "Per-category finding counts.",
+          "$ref": "#/definitions/CheckSummary"
         },
         "cascade_hidden": {
           "type": "integer",
@@ -62956,7 +62742,7 @@
               "minimum": 0
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [
@@ -63227,8 +63013,7 @@
           "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "summary": {
-          "description": "Per-category finding counts.",
-          "$ref": "#/definitions/CheckSummary"
+          "$ref": "#/definitions/ArchitectureSummary"
         },
         "cascade_hidden": {
           "type": "integer",
@@ -64195,7 +63980,7 @@
               "minimum": 0
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [
@@ -64372,7 +64157,7 @@
               "minimum": 0
             },
             "summary": {
-              "$ref": "#/definitions/RuleSummary"
+              "$ref": "#/definitions/ArchitectureSummary"
             }
           },
           "required": [

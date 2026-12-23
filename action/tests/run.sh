@@ -632,6 +632,7 @@ case "$1" in
     printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
     printf 'coverage=%s\ncoverage-root=%s\n' "$FALLOW_COVERAGE" "$FALLOW_COVERAGE_ROOT" > "$PWD/coverage-env"
     cat "$MOCK_GATE_ENVELOPE"
+    if [ -n "${MOCK_STDERR:-}" ]; then printf '%s\n' "$MOCK_STDERR" >&2; fi
     exit 1 ;;
 esac
 SH
@@ -660,6 +661,7 @@ for code in 0 1 2 8 invalid; do
     jq --argjson code "$code" '.exit_code = $code | .gate_outcomes = {"example":{"status":"fail","enforced":true}}' "$FIXTURES/duplication.json" > "$file"
   fi
   out=$(cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$file" \
+    MOCK_STDERR="Error: failed to write SARIF file" \
     INPUT_COMMAND=architecture INPUT_REPORT_ONLY=true INPUT_FAIL_ON_FINDINGS=true INPUT_ONLY_RULES="cycles, policy-violation" INPUT_ROOT=. GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
     bash "$DIR/../scripts/analyze.sh" 2>&1)
   status=$?
@@ -670,6 +672,9 @@ for code in 0 1 2 8 invalid; do
   fi
   assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "request warning promotion"
   assert_contains "$(cat "$RUNNER_TMP/args")" "--report-only" "request report-only"
+  if [ "$code" = 2 ]; then
+    assert_contains "$out" "fallow: Error: failed to write SARIF file" "exit code 2 shows the reason: $(basename "$file")"
+  fi
   if [ "$code" = 0 ]; then
     assert_contains "$(cat "$RUNNER_TMP/argv")" "--only-rules=cycles, policy-violation" "pass --only-rules as one argument"
     assert_contains "$(cat "$RUNNER_TMP/output")" "findings=$(jq .summary.total_findings "$file")" "report total"

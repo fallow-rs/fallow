@@ -5,6 +5,8 @@ These examples show selected fields. Read `protocol_version` and the integer
 `rule` in `findings`. Use `location` for its source and `details` for rule
 data. The optional `attribution` field is reserved for change attribution.
 Groups use the same rows. The `summary.by_rule` object gives counts.
+A `dead-code` report has no summary count for cycles, boundaries or policy.
+Run `fallow architecture` for those counts.
 
 Read `gate_outcomes`, `request_outcomes`, `workspace_diagnostics` and
 `baseline_staleness` at the root when present. A report with multiple

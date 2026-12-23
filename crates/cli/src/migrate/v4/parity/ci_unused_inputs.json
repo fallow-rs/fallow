@@ -35,7 +35,8 @@
         ".github/workflows/check.yml:13: left unchanged. Check the expression in `command` and use `command`.",
         "ci/jobs.yml:5: V4 exits with code 2, because `FALLOW_COMMAND: health` does not accept `FALLOW_AUDIT_GATE`. Set `FALLOW_AUDIT_GATE` to an empty string for `matrix`, or use it with `FALLOW_COMMAND: audit`.",
         "ci/jobs.yml:9: left unchanged. In v4, `FALLOW_COMMAND: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or set `FALLOW_FAIL_ON_FINDINGS: \"true\"` if warnings should still fail this job.",
-        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
+        "V4 lowers the severity of duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member from error to warn. These commands failed on such a finding in v3 and pass in v4: .gitlab-ci.yml:8, .gitlab-ci.yml:18, .gitlab-ci.yml:21, .github/workflows/check.yml:4, .github/workflows/check.yml:11, ci/jobs.yml:4, ci/jobs.yml:9. To keep these gates, create a `.fallowrc.json` file with these values: `{\"rules\":{\"duplicate-export\":\"error\",\"dynamic-segment-name-conflict\":\"error\",\"high-cognitive-complexity\":\"error\",\"high-crap-score\":\"error\",\"high-cyclomatic-complexity\":\"error\",\"misconfigured-dependency-override\":\"error\",\"route-collision\":\"error\",\"unresolved-catalog-reference\":\"error\",\"unresolved-import\":\"error\",\"unused-class-member\":\"error\",\"unused-enum-member\":\"error\"}}`."
       ],
       "exit_code": 0,
       "type_aware": {

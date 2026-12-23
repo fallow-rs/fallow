@@ -326,9 +326,9 @@ pub struct DuplicationArgs {
     #[arg(long, help_heading = "Detection")]
     pub near: bool,
 
-    /// Minimum token count for a clone group. Defaults to the config file
-    /// value, or `50` if unset.
-    #[arg(long, help_heading = "Detection")]
+    /// Minimum token count for a clone group, 1 or more. Defaults to the
+    /// config file value, or `50` if unset.
+    #[arg(long, help_heading = "Detection", value_parser = parse_min_tokens)]
     pub min_tokens: Option<usize>,
 
     /// Minimum line count for a clone group. Defaults to the config file

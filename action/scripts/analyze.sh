@@ -514,6 +514,11 @@ fi
   if [ "$SARIF_WRITTEN" = true ] && [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
 } >> "$GITHUB_OUTPUT"
 
+# Exit code 2 means that the run did not do all that it was asked. No gate
+# states the reason, so show the messages of the CLI.
+if [ "$REPORT_EXIT" = 2 ]; then
+  replay_without_commands "$STDERR_FILE"
+fi
 if [ "$REPORT_EXIT" != 0 ]; then
   echo "::error::Fallow exited with code $REPORT_EXIT. Failed gates: ${GATE_FAILED_NAMES:-none}."
 fi

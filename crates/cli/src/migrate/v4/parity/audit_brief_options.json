@@ -55,7 +55,8 @@
         ".github/workflows/audit-brief.yml:13: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
         ".github/workflows/audit-brief.yml:16: left unchanged. Check only. The review brief and the walkthrough views run every analysis, and version 4 rejects an analysis selector on them. Remove it from a job that uses one of these views.",
         ".github/workflows/audit-brief.yml:16: left unchanged. Check the expression in `only` and use `only-analyses`.",
-        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
+        "V4 lowers the severity of duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member from error to warn. These commands failed on such a finding in v3 and pass in v4: package.json:5, package.json:6, package.json:7, package.json:10, .gitlab-ci.yml:4, .gitlab-ci.yml:10, .github/workflows/audit-brief.yml:8. To keep these gates, create a `.fallowrc.json` file with these values: `{\"rules\":{\"duplicate-export\":\"error\",\"dynamic-segment-name-conflict\":\"error\",\"high-cognitive-complexity\":\"error\",\"high-crap-score\":\"error\",\"high-cyclomatic-complexity\":\"error\",\"misconfigured-dependency-override\":\"error\",\"route-collision\":\"error\",\"unresolved-catalog-reference\":\"error\",\"unresolved-import\":\"error\",\"unused-class-member\":\"error\",\"unused-enum-member\":\"error\"}}`."
       ],
       "exit_code": 0,
       "type_aware": {

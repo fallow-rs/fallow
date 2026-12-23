@@ -18,6 +18,7 @@ use super::{
         workspace_patterns_from_param,
     },
     duplication_mode_from_param, duplication_threshold_from_param, min_occurrences_from_param,
+    min_tokens_from_param,
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
 
@@ -77,7 +78,7 @@ pub(super) fn duplication_options_from_params(
         },
         mode: duplication_mode_from_param(params.mode.as_deref())?,
         near: params.near,
-        min_tokens: params.min_tokens.map(|value| value as usize),
+        min_tokens: min_tokens_from_param(params.min_tokens)?,
         min_lines: params.min_lines.map(|value| value as usize),
         min_occurrences: min_occurrences_from_param(params.min_occurrences)?,
         threshold: duplication_threshold_from_param(params.threshold)?,

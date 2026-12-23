@@ -4,6 +4,7 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
+use super::health_gates::HealthGateOptions;
 use super::paths;
 
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
@@ -283,7 +284,11 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
             break;
         }
         // A line break ends a command, as in a script with several lines.
-        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r');
+        let bytes = line.as_bytes();
+        // `2>&1` and `&>out.txt` are redirections.
+        let redirects = byte == b'&'
+            && (bytes.get(index + 1) == Some(&b'>') || (index > 0 && bytes[index - 1] == b'>'));
+        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r') && !redirects;
         if byte.is_ascii_whitespace() || separator {
             if let Some(from) = start.take() {
                 push_token(&mut out, line, from, index);
@@ -319,7 +324,7 @@ fn is_value(text: &str) -> bool {
         && !text.ends_with('=')
         && !text
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'>')
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'>' | b'&'))
 }
 
 /// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them
@@ -1467,8 +1472,8 @@ pub fn rewrite_command(line: &str) -> Rewrite {
 
 /// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
 /// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
-pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
-    rewrite_command_inner(line, quoted_commands::Mode::gates(preserve))
+pub(super) fn rewrite_command_for_migration(line: &str, gates: HealthGateOptions) -> Rewrite {
+    rewrite_command_inner(line, quoted_commands::Mode::gates(gates))
 }
 
 fn check_invocation(
@@ -1502,6 +1507,9 @@ pub mod unread_args;
 
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
+
+#[path = "gate_runs.rs"]
+pub(super) mod gate_runs;
 
 #[path = "quoted_commands.rs"]
 pub(super) mod quoted_commands;
@@ -1631,6 +1639,9 @@ fn rewrite_invocations(
         }
         if mode.health_gates && starts_command {
             apply_health_gate_migration(args, expanded, preserve, changes, skipped);
+        }
+        if starts_command {
+            gate_runs::add_candidates(tokens[launcher].text, args, mode.security, changes);
         }
     }
 }
@@ -1842,10 +1853,10 @@ mod tests {
                 "fallow audit --format sarif --quiet --no-fail-on-findings",
             ),
         ] {
-            let first = super::rewrite_command_for_migration(old, false);
+            let first = super::rewrite_command_for_migration(old, HealthGateOptions::default());
             assert_eq!(first.text.as_deref(), Some(new));
             assert_eq!(
-                super::rewrite_command_for_migration(new, false),
+                super::rewrite_command_for_migration(new, HealthGateOptions::default()),
                 Rewrite::default()
             );
         }
@@ -1869,9 +1880,12 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                super::rewrite_command_for_migration(old, true)
-                    .text
-                    .as_deref(),
+                super::rewrite_command_for_migration(
+                    old,
+                    HealthGateOptions::from_config(true, &serde_json::Value::Null)
+                )
+                .text
+                .as_deref(),
                 Some(new)
             );
         }

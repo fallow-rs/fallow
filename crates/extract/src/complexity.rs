@@ -9,7 +9,7 @@
 //!
 //! **Cognitive complexity** (SonarSource): structural increments with nesting penalty.
 //! Counts control flow breaks weighted by nesting depth. Boolean operator sequences
-//! add +1 per operator kind change. Optional chaining (`?.`) is NOT counted (Principle 3).
+//! add +1 per operator kind change, in source order. Optional chaining (`?.`) is NOT counted (Principle 3).
 //!
 //! **React context**: JSX max depth, hook calls, and destructured prop counts
 //! are tracked as descriptive hotspot context and do not alter cognitive
@@ -46,8 +46,6 @@ struct FunctionFrame {
     cyclomatic: u16,
     cognitive: u16,
     nesting_level: u16,
-    /// Track the last logical operator for cognitive boolean sequence detection.
-    last_logical_operator: Option<LogicalOperator>,
     /// Number of parameters (excluding TypeScript's `this` parameter).
     param_count: u8,
     /// Current JSX element nesting depth: how many JSX elements/fragments are
@@ -128,10 +126,9 @@ pub struct ComplexityVisitor<'a> {
     /// membership chain. Its cyclomatic `||` increments carry the
     /// `literal_membership` flag.
     literal_membership_chain: Option<Span>,
-    /// Spans of `||` expressions that are direct operands of an enclosing
-    /// `||` expression. Such an expression is part of a longer chain, so it
-    /// cannot open a literal membership chain of its own.
-    nested_or_operands: Vec<Span>,
+    /// The logical expression that the visitor enters next as an operand of
+    /// another logical expression, with the operator of that parent.
+    logical_child: Option<(Span, LogicalOperator)>,
     split: SplitRecorder,
 }
 
@@ -145,7 +142,7 @@ impl<'a> ComplexityVisitor<'a> {
             pending_identity: None,
             named_generator_call: None,
             literal_membership_chain: None,
-            nested_or_operands: Vec::new(),
+            logical_child: None,
             split: SplitRecorder::default(),
         }
     }
@@ -179,7 +176,6 @@ impl<'a> ComplexityVisitor<'a> {
             cyclomatic: 1,
             cognitive: 0,
             nesting_level: 0,
-            last_logical_operator: None,
             param_count,
             jsx_depth: 0,
             jsx_max_depth: 0,
@@ -321,6 +317,28 @@ impl<'a> ComplexityVisitor<'a> {
         }
     }
 
+    /// Count one link of an optional chain. Each `?.` is a decision point of
+    /// its own, wherever it is in the chain: `a?.b?.c` has two, and `a?.b.c`
+    /// has one. The span of the link starts where the chain starts, which is
+    /// the wrong line for a chain over many lines. So record the `?.` token,
+    /// the first one after `object`.
+    fn count_optional_link(&mut self, optional: bool, object: &Expression<'_>) {
+        if !optional {
+            return;
+        }
+        let end = object.span().end;
+        let gap = self
+            .source
+            .get(end as usize..)
+            .and_then(|rest| rest.find("?."))
+            .and_then(|gap| u32::try_from(gap).ok())
+            .unwrap_or(0);
+        self.inc_cyclomatic(
+            Span::empty(end + gap),
+            ComplexityContributionKind::OptionalChain,
+        );
+    }
+
     /// Increment cyclomatic complexity for one `||` operator of a literal
     /// membership chain. The count is the same as [`Self::inc_cyclomatic`];
     /// only the recorded contribution carries the `literal_membership` flag.
@@ -437,39 +455,31 @@ impl<'a> ComplexityVisitor<'a> {
         }
     }
 
-    /// Handle a logical expression for cognitive complexity.
-    /// Sequences of the same operator get +1 total; each operator change adds +1.
-    /// `span` anchors the recorded contribution to the same node as the
-    /// cyclomatic sibling so consumers can group both by line.
-    fn handle_logical_operator(&mut self, op: LogicalOperator, span: Span) {
-        let changed = match self
-            .stack
-            .last()
-            .and_then(|frame| frame.last_logical_operator)
-        {
-            Some(prev) => prev != op,
-            None => true,
+    /// Count the operator sequences of one logical expression for cognitive
+    /// complexity: +1 for the first operator, and +1 for each operator that
+    /// differs from the operator before it in the source. Parentheses do not
+    /// start a sequence. An operand of another kind (a call, `!`, a ternary, a
+    /// JSX element) is not part of the sequence, so a logical expression in it
+    /// starts at `None`. Returns the last operator.
+    ///
+    /// The contribution has the span of the cyclomatic one of the same node,
+    /// so consumers can group both by line.
+    fn count_logical_sequences(
+        &mut self,
+        expr: &LogicalExpression<'_>,
+        previous: Option<LogicalOperator>,
+    ) -> LogicalOperator {
+        let previous = match logical_operand(&expr.left) {
+            Some(left) => Some(self.count_logical_sequences(left, previous)),
+            None => previous,
         };
-        if changed {
-            self.push_contribution(span, ComplexityMetric::Cognitive, logical_kind(op), 1, 0);
-            if let Some(frame) = self.stack.last_mut() {
-                frame.cognitive = frame.cognitive.saturating_add(1);
-                frame.last_logical_operator = Some(op);
-            }
+        if previous != Some(expr.operator) {
+            self.inc_cognitive_flat(expr.span, logical_kind(expr.operator));
         }
-    }
-
-    /// Reset the logical operator tracking (end of a logical expression chain).
-    fn reset_logical_operator(&mut self) {
-        if let Some(frame) = self.stack.last_mut() {
-            frame.last_logical_operator = None;
+        match logical_operand(&expr.right) {
+            Some(right) => self.count_logical_sequences(right, Some(expr.operator)),
+            None => expr.operator,
         }
-    }
-
-    /// Check if a node is the direct child of a `LogicalExpression`.
-    /// Used to avoid resetting the logical operator tracker in the middle of a chain.
-    const fn is_nested_logical(expr: &Expression<'_>) -> bool {
-        matches!(expr, Expression::LogicalExpression(_))
     }
 
     /// Mark the generator call that the current function returns, so that the
@@ -625,6 +635,14 @@ impl<'a> ComplexityVisitor<'a> {
     }
 }
 
+/// The logical expression that `operand` is, also in parentheses.
+fn logical_operand<'e, 'ast>(operand: &'e Expression<'ast>) -> Option<&'e LogicalExpression<'ast>> {
+    match operand.without_parentheses() {
+        Expression::LogicalExpression(inner) => Some(inner),
+        _ => None,
+    }
+}
+
 /// Map a logical operator to its [`ComplexityContributionKind`].
 const fn logical_kind(op: LogicalOperator) -> ComplexityContributionKind {
     match op {
@@ -722,14 +740,17 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         }
     }
 
+    /// Hold the member name back while the cursor is in a decorator. In
+    /// `@Query(() => [Recipe]) recipes() {}` the name belongs to the method,
+    /// not to the callback that comes first in the source.
+    fn visit_decorator(&mut self, decorator: &Decorator<'ast>) {
+        let member_identity = self.pending_identity.take();
+        walk::walk_decorator(self, decorator);
+        self.pending_identity = member_identity;
+    }
+
     fn visit_method_definition(&mut self, method: &MethodDefinition<'ast>) {
-        // `static_name` has no answer for a private key, so `#work` would fall
-        // through to `<anonymous>` and read as an unnamed unit in every report.
-        if let Some(name) = method.key.static_name() {
-            self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
-        } else if let PropertyKey::PrivateIdentifier(private) = &method.key {
-            self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
-        }
+        self.pending_identity = member_identity(&method.key);
         self.split.own_name_method(&method.value);
         walk::walk_method_definition(self, method);
         self.pending_identity = None;
@@ -745,14 +766,23 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_property_definition(&mut self, prop: &PropertyDefinition<'ast>) {
-        if let Some(name) = prop.key.static_name() {
-            self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
-        } else if let PropertyKey::PrivateIdentifier(private) = &prop.key {
-            self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
-        }
+        self.pending_identity = member_identity(&prop.key);
         self.split.own_member_name(prop.value.as_ref());
         walk::walk_property_definition(self, prop);
         self.pending_identity = None;
+    }
+
+    fn visit_accessor_property(&mut self, prop: &AccessorProperty<'ast>) {
+        self.pending_identity = member_identity(&prop.key);
+        self.split.own_member_name(prop.value.as_ref());
+        walk::walk_accessor_property(self, prop);
+        self.pending_identity = None;
+    }
+
+    /// The name of the binding belongs to the class, not to a function in it.
+    fn visit_class_body(&mut self, body: &ClassBody<'ast>) {
+        self.pending_identity = None;
+        walk::walk_class_body(self, body);
     }
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'ast>) {
@@ -876,22 +906,16 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'ast>) {
-        let chain_root = !self.nested_or_operands.contains(&expr.span);
-        let opens_chain = chain_root
+        let parent = self
+            .logical_child
+            .take()
+            .filter(|(child, _)| *child == expr.span)
+            .map(|(_, operator)| operator);
+        let opens_chain = parent != Some(LogicalOperator::Or)
             && self.literal_membership_chain.is_none()
             && crate::literal_membership::is_literal_membership_chain(expr);
         if opens_chain {
             self.literal_membership_chain = Some(expr.span);
-        }
-        let nested_operands_before = self.nested_or_operands.len();
-        if expr.operator == LogicalOperator::Or {
-            for operand in [&expr.left, &expr.right] {
-                if let Expression::LogicalExpression(inner) = operand.without_parentheses()
-                    && inner.operator == LogicalOperator::Or
-                {
-                    self.nested_or_operands.push(inner.span);
-                }
-            }
         }
         if self.literal_membership_chain.is_some() && expr.operator == LogicalOperator::Or {
             self.inc_cyclomatic_literal_membership(expr.span);
@@ -899,17 +923,14 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             self.inc_cyclomatic(expr.span, logical_kind(expr.operator));
         }
 
-        self.handle_logical_operator(expr.operator, expr.span);
-
-        self.visit_expression(&expr.left);
-
-        self.visit_expression(&expr.right);
-
-        if !Self::is_nested_logical(&expr.right) && !Self::is_nested_logical(&expr.left) {
-            self.reset_logical_operator();
+        if parent.is_none() {
+            self.count_logical_sequences(expr, None);
+        }
+        for operand in [&expr.left, &expr.right] {
+            self.logical_child = logical_operand(operand).map(|child| (child.span, expr.operator));
+            self.visit_expression(operand);
         }
 
-        self.nested_or_operands.truncate(nested_operands_before);
         if opens_chain {
             self.literal_membership_chain = None;
         }
@@ -942,11 +963,13 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_static_member_expression(&mut self, expr: &StaticMemberExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
         self.split.member(expr.span, expr.property.span);
         walk::walk_static_member_expression(self, expr);
     }
 
     fn visit_private_field_expression(&mut self, expr: &PrivateFieldExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
         self.split.member(expr.span, expr.field.span);
         walk::walk_private_field_expression(self, expr);
     }
@@ -969,31 +992,9 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         self.split.leave_type();
     }
 
-    fn visit_chain_expression(&mut self, expr: &ChainExpression<'ast>) {
-        match &expr.expression {
-            ChainElement::CallExpression(call) => {
-                if call.optional {
-                    self.inc_cyclomatic(call.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::StaticMemberExpression(member) => {
-                if member.optional {
-                    self.inc_cyclomatic(member.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::ComputedMemberExpression(member) => {
-                if member.optional {
-                    self.inc_cyclomatic(member.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::PrivateFieldExpression(field) => {
-                if field.optional {
-                    self.inc_cyclomatic(field.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::TSNonNullExpression(_) => {}
-        }
-        walk::walk_chain_expression(self, expr);
+    fn visit_computed_member_expression(&mut self, expr: &ComputedMemberExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
+        walk::walk_computed_member_expression(self, expr);
     }
 
     fn visit_break_statement(&mut self, stmt: &BreakStatement<'ast>) {
@@ -1034,6 +1035,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'ast>) {
+        self.count_optional_link(call.optional, &call.callee);
         if let Expression::Identifier(callee) = &call.callee
             && is_hook_callee(callee.name.as_str())
         {
@@ -1066,6 +1068,16 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         }
         walk::walk_call_expression(self, call);
     }
+}
+
+/// The name that a class member gives to its function. `static_name` has no
+/// answer for a private key, so `#work` needs its own case.
+fn member_identity(key: &PropertyKey<'_>) -> Option<FunctionIdentity> {
+    if let PropertyKey::PrivateIdentifier(private) = key {
+        return Some(FunctionIdentity::private(format!("#{}", private.name)));
+    }
+    key.static_name()
+        .map(|name| FunctionIdentity::public(name.text().into_owned()))
 }
 
 /// Whether a callee identifier names a React hook: a built-in

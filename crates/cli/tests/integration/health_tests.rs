@@ -4280,53 +4280,41 @@ fn health_churn_file_powers_hotspots_and_ownership_without_git() {
     );
 }
 
+/// A `--since` that is no duration and no date is invalid input. The run would
+/// otherwise pass without the hotspots that it was asked for. A valid window
+/// without commits is a normal run.
 #[test]
-fn health_hotspots_invalid_since_emits_single_document() {
-    // Malformed `--since` must not put a churn error document on stdout.
-    // The health report remains the only JSON document, and the run exits 0.
+fn health_rejects_a_since_that_is_not_a_window() {
     let dir = tempdir().unwrap();
     write_file(
         &dir.path().join("package.json"),
         r#"{"name":"hotspots-invalid-since","type":"module"}"#,
     );
-    write_file(
-        &dir.path().join("src/index.ts"),
-        "export const a = 1;\nexport function foo() { return a; }\n",
-    );
-    // A git repo is required so the churn fetch reaches the `--since` parse
-    // (the no-git branch returns earlier); no commit is needed.
+    write_file(&dir.path().join("src/index.ts"), "export const a = 1;\n");
     git(dir.path(), &["init"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-m", "initial"]);
 
-    let out = run_fallow_in_root(
-        "health",
-        dir.path(),
-        &[
-            "--hotspots",
-            "--since",
-            "not-a-duration",
-            "--format",
-            "json",
-        ],
-    );
-
-    assert_eq!(
-        out.code, 0,
-        "invalid --since should degrade to no-churn, not fail: stdout={} stderr={}",
-        out.stdout, out.stderr
-    );
-    // `parse_json` uses `serde_json::from_str`, which rejects trailing data, so
-    // a successful parse proves stdout carries exactly ONE JSON document.
-    let json = parse_json(&out);
-    assert_eq!(
-        json["kind"], "health",
-        "the single document must be the health report: {}",
-        out.stdout
-    );
-    assert!(
-        json.get("error").is_none(),
-        "no error document should be emitted on stdout: {}",
-        out.stdout
-    );
+    for (since, code) in [
+        ("abc", 2),
+        ("0d", 2),
+        ("2025-13-45", 2),
+        ("1900-01-01", 0),
+        ("2999-01-01", 0),
+    ] {
+        let out = run_fallow_in_root(
+            "health",
+            dir.path(),
+            &["--hotspots", "--since", since, "--format", "json"],
+        );
+        assert_eq!(out.code, code, "{since}: {}{}", out.stdout, out.stderr);
+        let json = parse_json(&out);
+        assert_eq!(json["error"] == true, code == 2, "{since}: {json}");
+        if code == 2 {
+            let message = json["message"].as_str().unwrap();
+            assert!(message.contains("--since"), "{since}: {message}");
+        }
+    }
 }
 
 #[test]

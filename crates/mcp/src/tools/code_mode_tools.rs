@@ -668,7 +668,7 @@ fn combined_options_from_params(
         duplication_options: DuplicationOptions {
             mode: combined_duplication_mode(params.duplication_mode.as_deref())?,
             near: params.duplication_near,
-            min_tokens: params.duplication_min_tokens.map(|value| value as usize),
+            min_tokens: super::super::min_tokens_from_param(params.duplication_min_tokens)?,
             min_lines: params.duplication_min_lines.map(|value| value as usize),
             min_occurrences: super::super::min_occurrences_from_param(
                 params.duplication_min_occurrences,

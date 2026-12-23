@@ -16,6 +16,37 @@ const fn default_min_occurrences() -> usize {
     2
 }
 
+/// Reject `0` at deserialize time. No clone has zero tokens, so the detector
+/// would find nothing and the duplication gate would pass on every project.
+fn deserialize_min_tokens<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = usize::deserialize(deserializer)?;
+    validate_min_tokens(value)
+        .map_err(|reason| {
+            serde::de::Error::custom(crate::parse_error::own_message(format!(
+                "duplication.minTokens {reason}"
+            )))
+        })
+        .map(|()| value)
+}
+
+/// Check the minimum token count of a clone group.
+///
+/// # Errors
+///
+/// Returns the reason for a value of 0.
+pub fn validate_min_tokens(value: usize) -> Result<(), String> {
+    if value == 0 {
+        return Err(
+            "must be at least 1 (got 0). To turn duplication off, set the `code-duplication` rule to `off`"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// Reject `< 2` at deserialize time. A single occurrence isn't a duplicate;
 /// silently clamping would poison reproducibility across config / env / CLI
 /// override sources.
@@ -165,8 +196,12 @@ pub struct DuplicationConfig {
     pub near: bool,
 
     /// Minimum number of tokens required to report a clone group (default:
-    /// `50`).
-    #[serde(default = "default_min_tokens")]
+    /// `50`, minimum: `1`).
+    #[serde(
+        default = "default_min_tokens",
+        deserialize_with = "deserialize_min_tokens"
+    )]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub min_tokens: usize,
 
     /// Minimum number of lines required to report a clone group (default: `5`).
@@ -953,6 +988,14 @@ mod tests {
         let json = r#"{"minOccurrences": 1}"#;
         let err = serde_json::from_str::<DuplicationConfig>(json).unwrap_err();
         assert!(err.to_string().contains("at least 2"));
+    }
+
+    #[test]
+    fn min_tokens_rejects_zero() {
+        let err = serde_json::from_str::<DuplicationConfig>(r#"{"minTokens": 0}"#).unwrap_err();
+        assert!(err.to_string().contains("at least 1"), "{err}");
+        let config: DuplicationConfig = serde_json::from_str(r#"{"minTokens": 1}"#).unwrap();
+        assert_eq!(config.min_tokens, 1);
     }
 
     #[test]

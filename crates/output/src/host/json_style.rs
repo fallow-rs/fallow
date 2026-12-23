@@ -86,7 +86,7 @@ impl JsonStyle {
         {
             document = crate::wire::into_report(document);
             crate::exit_code::apply_ci_gates(&mut document);
-            if crate::exit_code::comparison_failed() && document.get("error").is_none() {
+            if crate::exit_code::run_incomplete() && document.get("error").is_none() {
                 document["exit_code"] = crate::exit_code::EXIT_INVALID_INPUT.into();
             }
         }
