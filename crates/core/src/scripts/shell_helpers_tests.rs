@@ -561,3 +561,27 @@ fn parameter_expansion_messages_in_helper_do_not_become_entries() {
         result.used_packages
     );
 }
+
+#[test]
+fn a_recursive_exec_reads_the_helper_of_each_package() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a/run.sh", "node x.js\n");
+    write(dir.path(), "b/run.sh", "node y.js\n");
+    let mut packages = super::super::WorkspacePackages::default();
+    packages.add("a", "a", None);
+    packages.add("b", "b", None);
+    let packages = packages.with_project_root(dir.path());
+    let mut result = analyze_commands_with_context(
+        &["pnpm -r exec bash run.sh".to_string()],
+        dir.path(),
+        &FxHashMap::default(),
+        &FxHashSet::default(),
+        &ScriptCatalog::default().with_workspaces(Arc::new(packages), ""),
+        IgnoredCommandEntries::NONE,
+    );
+    result.entry_files.sort();
+    assert_eq!(
+        result.entry_files,
+        ["a/run.sh", "a/x.js", "b/run.sh", "b/y.js"]
+    );
+}

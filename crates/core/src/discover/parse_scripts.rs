@@ -259,7 +259,21 @@ fn collect_segment_file_refs(
             substitutions: depth.substitutions + 1,
             ..depth
         };
-        collect_script_file_refs(body, context, inner, expansions, refs);
+        // After a `cd` in the body, its files can also be relative to the
+        // directory of the calling package.
+        let run_dirs = invoked
+            .as_ref()
+            .filter(|_| !crate::scripts::mentions_directory_change(body))
+            .map_or_else(|| vec![String::new()], InvokedCommand::run_dirs);
+        for dir in run_dirs.iter().take(MAX_SCRIPT_EXPANSIONS) {
+            let context = CommandRefContext {
+                ignored: context.ignored,
+                scripts: &context.scripts.in_dir(dir),
+            };
+            collect_rebased(dir, refs, |refs| {
+                collect_script_file_refs(body, context, inner, expansions, refs);
+            });
+        }
         return;
     }
     let (files, modules) = script_file_args(cmd, &tokens, start, unknown_body);
@@ -777,6 +791,10 @@ mod tests {
         assert!(
             refs("pnpm --filter web exec tsx scripts/run.ts").is_empty(),
             "a runner in another workspace package resolves its file there"
+        );
+        assert_eq!(
+            refs("pnpm -C packages/web exec sh -c 'tsx scripts/run.ts'"),
+            vec!["packages/web/scripts/run.ts"]
         );
         assert_eq!(
             refs("pnpm -C packages/web exec tsx scripts/run.ts"),

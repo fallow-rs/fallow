@@ -75,6 +75,7 @@ pub use resolve::{
 pub use script_references::{referenced_package_scripts, referenced_workspace_scripts};
 use shell::is_builtin_command;
 pub use shell::{command_substitutions, split_shell_operators, split_unquoted_tokens};
+pub use working_dir::mentions_directory_change;
 pub use workspace_selection::WorkspacePackages;
 use workspace_selection::{PackageSelector, WorkspacePackage, relative_dir};
 
@@ -816,6 +817,12 @@ impl InvokedCommand {
         }
     }
 
+    /// The directories the command runs in, relative to the calling package.
+    #[must_use]
+    pub fn run_dirs(&self) -> Vec<String> {
+        self.file_refs("")
+    }
+
     /// Whether no file argument of the command is a file of the calling
     /// package or of a known workspace package.
     #[must_use]
@@ -1379,7 +1386,8 @@ fn parse_segment(
                 let start = out.commands.len();
                 let extra_start = out.extra_bin_paths.len();
                 state.substitution_depth += 1;
-                parse_script_internal(&command, advance_package_manager, catalog, state, out);
+                let inner = location.inner_catalog(catalog);
+                parse_script_internal(&command, advance_package_manager, &inner, state, out);
                 state.substitution_depth -= 1;
                 rebase_location_slice(out, start, extra_start, &location, catalog);
             }

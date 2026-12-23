@@ -68,7 +68,7 @@ fn is_real_dir(root: &Path, dir: &str) -> bool {
 
 /// Whether `text` holds a word that changes the directory of a shell, also in
 /// a nested command.
-fn mentions_directory_change(text: &str) -> bool {
+pub fn mentions_directory_change(text: &str) -> bool {
     directory_changers(text).next().is_some()
 }
 
@@ -167,6 +167,18 @@ fn cd_target(text: &str, words: &[shell::ShellWord<'_>]) -> Option<String> {
         && !raw.contains(DYNAMIC_TARGET)
         && !target.starts_with(['/', '~', '-', '>', '<', '#']);
     (ends_command && is_literal).then(|| target.to_string())
+}
+
+impl RunLocation {
+    /// The catalog for a quoted command that runs at this location, as in
+    /// `pnpm -C lib exec sh -c "npm run gen"`. A selection of more than one
+    /// directory keeps `catalog`.
+    pub(super) fn inner_catalog<'c>(&self, catalog: &'c ScriptCatalog) -> Cow<'c, ScriptCatalog> {
+        match self.base_dirs(catalog).as_deref() {
+            Some([dir]) => catalog.in_dir(dir),
+            _ => Cow::Borrowed(catalog),
+        }
+    }
 }
 
 /// Parse commands that run in `dir` with `parse`, which gets the catalog of
