@@ -489,7 +489,7 @@ pub enum FallowOutput<
     #[serde(rename = "explain")]
     Explain(Explain),
     /// `fallow inspect --format json`.
-    #[serde(rename = "inspect_target")]
+    #[serde(rename = "inspect-target")]
     Inspect(Inspect),
     /// `fallow trace <symbol> --format json`.
     #[serde(rename = "trace")]

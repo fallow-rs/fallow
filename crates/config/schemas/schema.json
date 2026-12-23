@@ -1940,7 +1940,7 @@
           ]
         },
         "emailMode": {
-          "description": "Privacy mode for author emails in ownership output (default: `handle`).\nOverride on the CLI with `--ownership-emails=raw|handle|anonymized`. The\n`hash` alias is also accepted.",
+          "description": "Privacy mode for author emails in ownership output (default: `handle`).\nOverride on the CLI with `--ownership-emails=raw|handle|anonymized`.",
           "$ref": "#/$defs/EmailMode",
           "default": "handle"
         }
@@ -1964,11 +1964,6 @@
           "description": "Show a stable `xxh3:<16hex>` pseudonym derived from the raw email.\n\nThis hash is non-cryptographic. It keeps raw emails out of SARIF and\ncode-scanning uploads, but it is not a cryptographic anonymizer because\na known list of organization emails can be hashed and matched against\nit. Use it in regulated environments where even local parts are\nsensitive.",
           "type": "string",
           "const": "anonymized"
-        },
-        {
-          "description": "Alias for `anonymized`, kept for compatibility.",
-          "type": "string",
-          "const": "hash"
         }
       ]
     },

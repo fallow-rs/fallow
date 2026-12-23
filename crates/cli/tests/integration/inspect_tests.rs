@@ -41,7 +41,7 @@ fn inspect_file_outputs_typed_evidence_bundle() {
     assert_eq!(output.code, 0, "inspect should exit 0: {}", output.stderr);
 
     let json = crate::common::parse_analysis(&output);
-    assert_eq!(json["kind"].as_str(), Some("inspect_target"));
+    assert_eq!(json["kind"].as_str(), Some("inspect-target"));
     assert_eq!(json["target"]["type"].as_str(), Some("file"));
     assert_eq!(json["target"]["file"].as_str(), Some("src/api.ts"));
     assert_eq!(json["identity"]["file"].as_str(), Some("src/api.ts"));
@@ -184,7 +184,7 @@ fn inspect_symbol_outputs_trace_export_section() {
     assert_eq!(output.code, 0, "inspect should exit 0: {}", output.stderr);
 
     let json = parse_json(&output);
-    assert_eq!(json["kind"].as_str(), Some("inspect_target"));
+    assert_eq!(json["kind"].as_str(), Some("inspect-target"));
     assert_eq!(json["target"]["type"].as_str(), Some("symbol"));
     assert_eq!(json["target"]["export_name"].as_str(), Some("fetchUser"));
     assert_eq!(json["identity"]["export_name"].as_str(), Some("fetchUser"));

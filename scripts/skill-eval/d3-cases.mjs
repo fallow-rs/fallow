@@ -111,7 +111,7 @@ const tasks = [
     "Inspect src/utils.ts for file-level evidence and findings.",
     ["inspect_target", { target: { type: "file", ...file } }],
     ["inspect", { kind: "target", target: { type: "file", ...file } }],
-    kindIs("inspect_target"),
+    (report) => report.kind === "inspect-target" || report.kind === "inspect_target",
     "basic-project",
     ({ tool, textPreview }) => {
       if (tool !== "inspect_target" && tool !== "inspect") return false;

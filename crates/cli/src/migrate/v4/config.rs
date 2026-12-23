@@ -46,6 +46,14 @@ pub(super) fn upgrade(
         pin_severities(config, effective)?;
     }
     super::config_names::to_v4(config)?;
+    if let Some(email_mode) = config
+        .get_mut("health")
+        .and_then(|health| health.get_mut("ownership"))
+        .and_then(|ownership| ownership.get_mut("emailMode"))
+        && email_mode.as_str() == Some("hash")
+    {
+        *email_mode = Value::String("anonymized".into());
+    }
     move_paths(config, notes)?;
     if let Some(value) = config
         .pointer("/regression/baseline")
@@ -915,5 +923,13 @@ mod tests {
         ] {
             assert!(migrate(value.clone(), false).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn migrate_ownership_email_mode_hash_to_anonymized() {
+        let config = json!({"health":{"ownership":{"emailMode":"hash"}}});
+        let upgraded = migrate(config, false).unwrap();
+        assert_eq!(upgraded["health"]["ownership"]["emailMode"], "anonymized");
+        assert_eq!(migrate(upgraded.clone(), false).unwrap(), upgraded);
     }
 }

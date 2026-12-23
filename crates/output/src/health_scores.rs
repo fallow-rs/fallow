@@ -1264,7 +1264,7 @@ pub struct HotspotEntry {
 pub struct ContributorEntry {
     /// Contributor identifier, encoded per `format`.
     pub identifier: String,
-    /// How `identifier` is encoded (raw, handle, anonymized, or hash).
+    /// How `identifier` is encoded (raw, handle, or anonymized).
     pub format: ContributorIdentifierFormat,
     /// Contributor's share of the file's commits, in `[0, 1]`.
     pub share: f64,
@@ -1285,8 +1285,6 @@ pub enum ContributorIdentifierFormat {
     Handle,
     /// Anonymized label that stays stable within the report.
     Anonymized,
-    /// One-way hash of the identity.
-    Hash,
 }
 
 /// Ownership lifecycle state of a file.

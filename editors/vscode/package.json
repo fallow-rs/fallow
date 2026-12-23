@@ -951,12 +951,6 @@
           "default": false,
           "markdownDescription": "Re-run the audit verdict automatically when a JS/TS file is saved. Off by default to avoid added latency; the **Fallow: Audit Changed Files** command and the status-bar item run it on demand."
         },
-        "fallow.diagnostics.statusBar": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Has no effect. The separate eye button is gone: use **Hide findings in the editor** in the menu of the **Fallow** status bar item, or the **Fallow: Toggle Hide All Findings** command.",
-          "markdownDeprecationMessage": "The Fallow status bar is now one item. Use **Hide findings in the editor** in its menu, or the **Fallow: Toggle Hide All Findings** command."
-        },
         "fallow.diagnostics.severity": {
           "type": "string",
           "default": "warning",

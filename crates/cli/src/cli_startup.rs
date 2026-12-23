@@ -596,6 +596,10 @@ fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> 
         ("--only-analyses" | "--skip-analyses" | "--kind" | "--for", "dupes") => Some(format!(
             "`{flag} dupes` was removed. Use `{flag} duplication`."
         )),
+        ("--ownership-emails", "hash") => Some(format!(
+            "`--ownership-emails hash` was removed in v4. Use `--ownership-emails anonymized`. {}",
+            fallow_types::MIGRATE_V4_HINT
+        )),
         _ => None,
     }
 }

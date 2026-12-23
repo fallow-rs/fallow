@@ -108,6 +108,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ProjectInfoFlags`. Use `CombinedFlags::ALL_DOMAINS` for the default set of
   analyses. `ComplexitySectionOptions` and `DerivedComplexityOptions` are
   flag sets. Use `with` to select a section and `contains` to test it.
+
+- **Rename the `fallow inspect --format json` root `kind` from `inspect_target` to `inspect-target`.**
+  All root `FallowOutput` discriminators now use kebab-case. Update consumers
+  that match on `kind === "inspect_target"` to match on `"inspect-target"`.
+- **Remove the legacy `hash` ownership email mode alias.** Use `anonymized`
+  instead of `hash` in `health.ownership.emailMode`, `--ownership-emails`,
+  MCP `ownership_email_mode`, and Node-API `ownershipEmails`. Passing `hash`
+  fails with exit code 2 and names `anonymized`. `fallow migrate v4` rewrites
+  `health.ownership.emailMode: "hash"` to `"anonymized"`.
+  `ContributorIdentifierFormat::Hash` is removed from the health output
+  schema.
+- **Remove the no-op VS Code setting `fallow.diagnostics.statusBar`.** The
+  separate status bar eye button was already removed in v3. Use
+  **Hide findings in the editor** in the Fallow status bar menu, or the
+  **Fallow: Toggle Hide All Findings** command.
 - In `fallow_engine::programmatic`, replace `plan.share_health` with
   `plan.contains(CombinedPlan::SHARE_HEALTH)`. Read the sections of
   `ComplexityRunOptions` from `sections`. For example, use

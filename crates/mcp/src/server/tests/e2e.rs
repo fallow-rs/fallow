@@ -526,7 +526,7 @@ async fn e2e_inspect_target_file_returns_evidence_bundle() {
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert_eq!(json["kind"].as_str(), Some("inspect_target"));
+    assert_eq!(json["kind"].as_str(), Some("inspect-target"));
     assert_eq!(json["target"]["type"].as_str(), Some("file"));
     assert_eq!(json["identity"]["file"].as_str(), Some("src/utils.ts"));
     assert_eq!(
@@ -571,7 +571,7 @@ async fn e2e_inspect_target_symbol_returns_symbol_and_file_evidence() {
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert_eq!(json["kind"].as_str(), Some("inspect_target"));
+    assert_eq!(json["kind"].as_str(), Some("inspect-target"));
     assert_eq!(json["target"]["type"].as_str(), Some("symbol"));
     assert_eq!(json["identity"]["file"].as_str(), Some("src/utils.ts"));
     assert_eq!(

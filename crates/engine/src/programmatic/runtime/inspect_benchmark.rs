@@ -191,7 +191,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
     validate_inspect_benchmark_bundle(&bundle)?;
     let value = fallow_output::serialize_inspect_json_output(bundle, run_id)
         .map_err(|error| error.to_string())?;
-    if value.get("kind").and_then(Value::as_str) != Some("inspect_target") {
+    if value.get("kind").and_then(Value::as_str) != Some("inspect-target") {
         return Err("inspect benchmark output kind changed".to_string());
     }
     let rendered = serde_json::to_vec(&value)

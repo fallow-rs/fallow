@@ -207,7 +207,6 @@ const fn ownership_email_mode_from_param(
         crate::params::EmailModeParam::Raw => OwnershipEmailMode::Raw,
         crate::params::EmailModeParam::Handle => OwnershipEmailMode::Handle,
         crate::params::EmailModeParam::Anonymized => OwnershipEmailMode::Anonymized,
-        crate::params::EmailModeParam::Hash => OwnershipEmailMode::Hash,
     }
 }
 
@@ -571,6 +570,18 @@ mod tests {
             .expect("typed health")
             .expect("a health section stays on the typed route");
         assert_eq!(value["kind"], "health");
+    }
+
+    #[test]
+    fn ownership_email_mode_rejects_removed_hash_value() {
+        let err = serde_json::from_str::<HealthParams>(r#"{"ownership_email_mode":"hash"}"#)
+            .err()
+            .expect("hash should be rejected");
+        let message = err.to_string();
+        assert!(
+            message.contains("was removed in v4") && message.contains("anonymized"),
+            "unexpected error: {message}"
+        );
     }
 }
 

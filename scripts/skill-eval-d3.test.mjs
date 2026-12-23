@@ -258,6 +258,7 @@ test("File evidence accepts JSON and compact inspection results with both fixtur
       });
       return d3Observation(trace, graded, item.mcp).reportObtained;
     };
+    assert.ok(matches('{"kind":"inspect-target","target":{"type":"file","file":"src/utils.ts"}}'));
     assert.ok(matches('{"kind":"inspect_target","target":{"type":"file","file":"src/utils.ts"}}'));
     assert.ok(matches(compact));
     assert.ok(!matches(compact, { isError: true }));

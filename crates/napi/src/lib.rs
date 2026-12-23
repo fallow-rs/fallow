@@ -399,11 +399,14 @@ fn parse_ownership_email_mode(
         "raw" => Ok(Some(api::OwnershipEmailMode::Raw)),
         "handle" => Ok(Some(api::OwnershipEmailMode::Handle)),
         "anonymized" => Ok(Some(api::OwnershipEmailMode::Anonymized)),
-        "hash" => Ok(Some(api::OwnershipEmailMode::Hash)),
+        "hash" => Err(napi::Error::new(
+            Status::InvalidArg,
+            "ownershipEmails \"hash\" was removed in v4. Use \"anonymized\".",
+        )),
         _ => Err(invalid_enum_value(
             "ownershipEmails",
             &value,
-            &["raw", "handle", "anonymized", "hash"],
+            &["raw", "handle", "anonymized"],
         )),
     }
 }
@@ -1618,7 +1621,20 @@ mod tests {
 
         assert_eq!(
             reason,
-            "invalid `ownershipEmails` value `masked`; expected one of: raw, handle, anonymized, hash"
+            "invalid `ownershipEmails` value `masked`; expected one of: raw, handle, anonymized"
+        );
+    }
+
+    #[test]
+    fn compute_complexity_rejects_removed_hash_ownership_email_mode() {
+        let reason = error_reason(to_api(ComplexityOptions {
+            ownership_emails: Some("hash".to_string()),
+            ..ComplexityOptions::default()
+        }));
+
+        assert_eq!(
+            reason,
+            "ownershipEmails \"hash\" was removed in v4. Use \"anonymized\"."
         );
     }
 
@@ -1773,7 +1789,7 @@ mod tests {
             coverage_gaps: Some(true),
             hotspots: Some(true),
             ownership: Some(true),
-            ownership_emails: Some("hash".to_string()),
+            ownership_emails: Some("anonymized".to_string()),
             targets: Some(true),
             css: Some(true),
             css_deep: Some(true),
@@ -1805,7 +1821,7 @@ mod tests {
         assert!(options.flags.contains(ComplexityFlags::OWNERSHIP));
         assert!(matches!(
             options.ownership_emails,
-            Some(api::OwnershipEmailMode::Hash)
+            Some(api::OwnershipEmailMode::Anonymized)
         ));
         assert!(options.flags.contains(ComplexityFlags::TARGETS));
         assert!(options.flags.contains(ComplexityFlags::CSS));

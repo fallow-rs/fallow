@@ -416,7 +416,6 @@ const fn identifier_format(mode: EmailMode) -> ContributorIdentifierFormat {
         EmailMode::Raw => ContributorIdentifierFormat::Raw,
         EmailMode::Handle => ContributorIdentifierFormat::Handle,
         EmailMode::Anonymized => ContributorIdentifierFormat::Anonymized,
-        EmailMode::Hash => ContributorIdentifierFormat::Hash,
     }
 }
 

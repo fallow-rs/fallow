@@ -23,7 +23,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         "`fallow explain <rule> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
     ),
     (
-        "inspect_target",
+        "inspect-target",
         &["InspectOutput"],
         "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`.",
     ),

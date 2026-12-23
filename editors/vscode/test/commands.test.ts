@@ -1116,7 +1116,7 @@ describe("runInspectActiveFile", () => {
     const filePath = join(dir, "src", "extension.ts");
     const logPath = join(dir, "spawn.log");
     const output = JSON.stringify({
-      kind: "inspect_target",
+      kind: "inspect-target",
       target: { type: "file", file: "src/extension.ts" },
       identity: { file: "src/extension.ts" },
       evidence: {},
@@ -1147,7 +1147,7 @@ describe("runInspectActiveFile", () => {
       const result = await runInspectActiveFile(workspaceContext, outputChannel);
       const calls = await readSpawnLog(logPath);
 
-      expect(result?.kind).toBe("inspect_target");
+      expect(result?.kind).toBe("inspect-target");
       expect(calls[0]?.args).toEqual([
         "inspect",
         "--file",
@@ -1233,7 +1233,7 @@ describe("runInspectActiveFile", () => {
           "#!/usr/bin/env node",
           'const fs = require("node:fs");',
           `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");`,
-          'process.stdout.write(\'{"kind":"inspect_target","warnings":[]}\');',
+          'process.stdout.write(\'{"kind":"inspect-target","warnings":[]}\');',
         ].join("\n"),
         "utf8",
       );
@@ -1277,7 +1277,7 @@ describe("runInspectActiveFile", () => {
           "#!/usr/bin/env node",
           'const fs = require("node:fs");',
           `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");`,
-          'process.stdout.write(\'{"kind":"inspect_target","warnings":[]}\');',
+          'process.stdout.write(\'{"kind":"inspect-target","warnings":[]}\');',
         ].join("\n"),
         "utf8",
       );
@@ -1291,7 +1291,7 @@ describe("runInspectActiveFile", () => {
       const calls = await readSpawnLog(logPath);
 
       expect(save).toHaveBeenCalledOnce();
-      expect(result?.kind).toBe("inspect_target");
+      expect(result?.kind).toBe("inspect-target");
       expect(calls[0]?.args).toContain("src/extension.ts");
     } finally {
       setWorkspaceRoot(null);
