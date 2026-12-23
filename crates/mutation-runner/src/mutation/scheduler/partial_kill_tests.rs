@@ -56,7 +56,7 @@ fn a_kill_by_a_test_that_fails_without_an_earlier_test_of_its_file_is_rerun_with
     assert_eq!(status(&outcome, "m0"), MutantStatus::Killed);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
     let partial_controls = spawner
         .controls()
         .into_iter()
@@ -140,7 +140,7 @@ fn a_test_that_fails_in_the_self_check_without_an_earlier_test_still_covers_its_
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
     assert!(outcome.baseline_failures.is_empty());
 }
 

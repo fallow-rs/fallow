@@ -97,19 +97,14 @@ fn check_schedule(
     let mut hits = 0;
     for &(id, verdict) in expected {
         let result = &outcome.results[id];
-        assert_eq!(result.status, verdict, "{id} in {case:?}");
-        let complete = result
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
+        assert_eq!(result.status(), verdict, "{id} in {case:?}");
+        let complete = result.is_matrix_complete();
         let retried = result.flags.contains(MutantOutcomeFlags::RETRIED);
         let reusable = !outcome.unretried.iter().any(|skipped| skipped == id)
             && result.failure_kind != Some(MutantFailureKind::Crash)
             && (!cfg.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || complete);
         let report = CachedResult {
-            status: verdict,
-            killed_by: result.killed_by.clone(),
-            killing_tests: result.killing_tests.clone(),
-            kill_matrix_complete: complete,
+            verdict: SettledVerdict::from_store(verdict, result.verdict.killers().clone()),
             duration_ms: result.duration_ms,
             retried,
             timeout_cause: result.timeout_cause,
@@ -168,12 +163,7 @@ fn check_history(history: &[Event], expected: MutantStatus) {
         if matches!(expected, Killed | Survived)
             && matches!(history.last(), Some(Mutant(Kill | Pass)))
         {
-            assert_eq!(
-                result
-                    .flags
-                    .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-                matrix
-            );
+            assert_eq!(result.is_matrix_complete(), matrix);
         }
         if let Some(position) = history
             .iter()
@@ -429,11 +419,7 @@ fn a_partial_stage_never_completes_the_kill_matrix() {
                 .all(|(_, run)| run.test_ids == [tid("t1")])
         );
         let result = &outcome.results["m1"];
-        assert!(
-            !result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-        );
+        assert!(!result.is_matrix_complete());
         assert_eq!(result.attempts.len(), 2);
         assert!(
             result

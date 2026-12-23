@@ -417,7 +417,7 @@ fn budgeted_config(clock: &Arc<FakeClock>, budget: Duration) -> ScheduleConfig {
 }
 
 fn status(outcome: &ScheduleOutcome, id: &str) -> MutantStatus {
-    outcome.results[id].status
+    outcome.results[id].status()
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn killed_survived_and_no_coverage_follow_the_dry_run_hits() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m1"].killed_by, Some(tid("t1")));
+    assert_eq!(outcome.results["m1"].killed_by().cloned(), Some(tid("t1")));
     assert_eq!(status(&outcome, "m2"), MutantStatus::Survived);
     assert_eq!(status(&outcome, "m3"), MutantStatus::NoCoverage);
     assert_eq!(outcome.results["m1"].duration_ms, Some(12));
@@ -588,7 +588,7 @@ fn the_watchdog_adds_the_setup_time_of_each_covering_file() {
         "timeout_ms + ceil(1.5 * 8000) + 2000, and twice the wait without the grace for the m1 retry"
     );
     let timed_out = &outcome.results["m1"];
-    assert_eq!(timed_out.status, MutantStatus::Timeout);
+    assert_eq!(timed_out.status(), MutantStatus::Timeout);
     assert_eq!(timed_out.duration_ms, Some(19_003));
 }
 
@@ -607,7 +607,7 @@ fn a_survivor_with_a_timed_out_retry_stays_survived() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
     assert_eq!(
-        result.status,
+        result.status(),
         MutantStatus::Survived,
         "the first run finished with the mutant active, and a timeout under host load is no detection"
     );
@@ -731,7 +731,7 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m1"].killed_by, None);
+    assert_eq!(outcome.results["m1"].killed_by().cloned(), None);
 }
 
 #[test]
@@ -922,7 +922,7 @@ fn a_loop_timeout_that_stopped_a_killing_test_is_a_kill() {
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
     assert_eq!(
-        outcome.results["m2"].killed_by.as_deref(),
+        outcome.results["m2"].killed_by().map(String::as_str),
         Some(tid("t1").as_str())
     );
     let runs = spawner.runs();
@@ -1040,8 +1040,8 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
         |run| Ok(run_result(run, RunStatus::Survived, None)),
         |run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
     );
-    assert_eq!(timeout_survived_timeout.status, MutantStatus::Flaky);
-    assert_eq!(survived_then_killed.status, MutantStatus::Flaky);
+    assert_eq!(timeout_survived_timeout.status(), MutantStatus::Flaky);
+    assert_eq!(survived_then_killed.status(), MutantStatus::Flaky);
     let first_watchdog_ms = timeout_survived_timeout
         .attempts
         .first()
@@ -1122,7 +1122,7 @@ fn a_runtime_error_retry_keeps_its_reason_and_a_single_run_has_no_attempts() {
         |run| Ok(run_result(run, RunStatus::Survived, None)),
         |run| Ok(run_result(run, RunStatus::RuntimeError, None)),
     );
-    assert_eq!(survived_then_error.status, MutantStatus::RuntimeError);
+    assert_eq!(survived_then_error.status(), MutantStatus::RuntimeError);
     let statuses: Vec<_> = survived_then_error
         .attempts
         .iter()
@@ -1152,7 +1152,7 @@ fn a_runtime_error_retry_keeps_its_reason_and_a_single_run_has_no_attempts() {
             Ok(Response::Run(result))
         },
     );
-    assert_eq!(error_with_detail.status, MutantStatus::RuntimeError);
+    assert_eq!(error_with_detail.status(), MutantStatus::RuntimeError);
     assert_eq!(
         error_with_detail.attempts[1].detail.as_deref(),
         Some("the companion reported a runtime error: bun test ended on signal SIGKILL")
@@ -1161,7 +1161,7 @@ fn a_runtime_error_retry_keeps_its_reason_and_a_single_run_has_no_attempts() {
         |run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
         |run| Ok(run_result(run, RunStatus::Survived, None)),
     );
-    assert_eq!(killed.status, MutantStatus::Killed);
+    assert_eq!(killed.status(), MutantStatus::Killed);
     assert!(!killed.flags.contains(MutantOutcomeFlags::RETRIED));
     assert!(killed.attempts.is_empty(), "a kill gets no retry");
 }
@@ -1214,8 +1214,11 @@ fn a_timeout_with_a_killed_retry_is_killed_with_the_retry_duration() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killed_by.as_deref(), Some(tid("t1").as_str()));
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(
+        result.killed_by().map(String::as_str),
+        Some(tid("t1").as_str())
+    );
     assert_eq!(
         result.duration_ms,
         Some(12),
@@ -1546,7 +1549,7 @@ fn a_capped_run_gives_no_coverage_to_the_same_mutants_as_a_full_run() {
         outcome
             .results
             .iter()
-            .filter(|(_, result)| result.status == MutantStatus::NoCoverage)
+            .filter(|(_, result)| result.status() == MutantStatus::NoCoverage)
             .map(|(id, _)| id.clone())
             .collect()
     };
@@ -1742,7 +1745,7 @@ fn a_time_budget_reserves_the_retry_dry_run_not_the_first_dry_run() {
     // with the 10,000 ms of the first dry run stops after the first run.
     let pending = ids
         .iter()
-        .filter(|id| outcome.results[*id].status == MutantStatus::Pending)
+        .filter(|id| outcome.results[*id].status() == MutantStatus::Pending)
         .count();
     assert_eq!(pending, 8, "the first pass runs until its reserve is full");
     assert!(outcome.unretried.is_empty(), "{:?}", outcome.unretried);
@@ -2379,10 +2382,13 @@ impl ResultLookup for FakeCache {
 
     fn get(&self, mutant_id: &str, key: &str) -> Option<CachedResult> {
         (mutant_id == "m1" && key == "key-m1").then(|| CachedResult {
-            status: MutantStatus::Killed,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: Some(tid("t1")),
+            verdict: SettledVerdict::from_store(
+                MutantStatus::Killed,
+                Killers {
+                    killed_by: Some(tid("t1")),
+                    ..Killers::default()
+                },
+            ),
             duration_ms: Some(3),
             retried: false,
             timeout_cause: None,
@@ -2409,8 +2415,8 @@ fn a_cache_hit_skips_the_mutant_run_and_a_miss_reports_its_key() {
     assert_eq!(ran, vec!["m2".to_owned()], "the cached mutant does not run");
     let m1 = &outcome.results["m1"];
     assert!(m1.flags.contains(MutantOutcomeFlags::CACHED));
-    assert_eq!(m1.status, MutantStatus::Killed);
-    assert_eq!(m1.killed_by, Some(tid("t1")));
+    assert_eq!(m1.status(), MutantStatus::Killed);
+    assert_eq!(m1.killed_by().cloned(), Some(tid("t1")));
     assert_eq!(m1.duration_ms, Some(3));
     assert_eq!(m1.covering_tests, vec![tid("t1")]);
     assert!(
@@ -2740,7 +2746,7 @@ fn a_mutant_that_throws_at_module_load_stays_killed_when_its_tests_pass_without_
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &config(1)).expect("run");
     for id in ["m2", "m3"] {
         assert_eq!(status(&outcome, id), MutantStatus::Killed, "{id}");
-        assert_eq!(outcome.results[id].killed_by, None, "{id}");
+        assert_eq!(outcome.results[id].killed_by().cloned(), None, "{id}");
     }
     let controls: Vec<Vec<String>> = spawner
         .controls()
@@ -3470,8 +3476,8 @@ fn a_survivor_retry_runs_each_test_of_its_files_and_a_kill_by_a_new_test_is_kill
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killed_by, Some(tid("t2")));
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(result.killed_by().cloned(), Some(tid("t2")));
     assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(
         result.covering_tests,
@@ -3545,7 +3551,7 @@ fn a_static_survivor_that_ran_each_covering_test_gets_no_retry() {
     };
     let m1 = &outcome.results["m1"];
     assert!(m1.flags.contains(MutantOutcomeFlags::STATIC_MUTANT));
-    assert_eq!(m1.status, MutantStatus::Survived);
+    assert_eq!(m1.status(), MutantStatus::Survived);
     assert!(
         !m1.flags.contains(MutantOutcomeFlags::RETRIED),
         "the retry would run the same tests in a new companion"
@@ -3601,10 +3607,13 @@ impl ResultLookup for CachedNewKiller {
 
     fn get(&self, mutant_id: &str, _: &str) -> Option<CachedResult> {
         (mutant_id == "m1").then(|| CachedResult {
-            status: MutantStatus::Killed,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: Some(tid("t2")),
+            verdict: SettledVerdict::from_store(
+                MutantStatus::Killed,
+                Killers {
+                    killed_by: Some(tid("t2")),
+                    ..Killers::default()
+                },
+            ),
             duration_ms: Some(3),
             retried: false,
             timeout_cause: None,
@@ -3623,7 +3632,7 @@ fn a_cached_kill_by_a_confirmation_test_lists_the_dry_run_hits() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
     let m1 = &outcome.results["m1"];
     assert!(m1.flags.contains(MutantOutcomeFlags::CACHED));
-    assert_eq!(m1.killed_by, Some(tid("t2")));
+    assert_eq!(m1.killed_by().cloned(), Some(tid("t2")));
     assert_eq!(m1.covering_tests, vec![tid("t1")]);
 }
 
@@ -3734,10 +3743,13 @@ fn each_final_result_reaches_the_journal_before_the_schedule_returns() {
                 "m1".to_owned(),
                 "key-m1".to_owned(),
                 CachedResult {
-                    status: MutantStatus::Killed,
-                    killing_tests: Vec::new(),
-                    kill_matrix_complete: false,
-                    killed_by: Some(tid("t1")),
+                    verdict: SettledVerdict::from_store(
+                        MutantStatus::Killed,
+                        Killers {
+                            killed_by: Some(tid("t1")),
+                            ..Killers::default()
+                        },
+                    ),
                     duration_ms: Some(12),
                     retried: false,
                     timeout_cause: None,
@@ -3747,10 +3759,13 @@ fn each_final_result_reaches_the_journal_before_the_schedule_returns() {
                 "m2".to_owned(),
                 "key-m2".to_owned(),
                 CachedResult {
-                    status: MutantStatus::Survived,
-                    killing_tests: Vec::new(),
-                    kill_matrix_complete: false,
-                    killed_by: None,
+                    verdict: SettledVerdict::from_store(
+                        MutantStatus::Survived,
+                        Killers {
+                            killed_by: None,
+                            ..Killers::default()
+                        },
+                    ),
                     duration_ms: Some(12),
                     retried: true,
                     timeout_cause: None,
@@ -3792,10 +3807,13 @@ fn a_flaky_or_timed_out_result_never_reaches_the_journal() {
 #[test]
 fn a_resumed_result_skips_the_run_and_a_changed_key_runs_again() {
     let killed = |test: &str| CachedResult {
-        status: MutantStatus::Killed,
-        killing_tests: Vec::new(),
-        kill_matrix_complete: false,
-        killed_by: Some(tid(test)),
+        verdict: SettledVerdict::from_store(
+            MutantStatus::Killed,
+            Killers {
+                killed_by: Some(tid(test)),
+                ..Killers::default()
+            },
+        ),
         duration_ms: Some(3),
         retried: false,
         timeout_cause: None,
@@ -3831,8 +3849,8 @@ fn a_resumed_result_skips_the_run_and_a_changed_key_runs_again() {
         !m1.flags.contains(MutantOutcomeFlags::CACHED),
         "a resumed result is not a cache hit"
     );
-    assert_eq!(m1.status, MutantStatus::Killed);
-    assert_eq!(m1.killed_by, Some(tid("t1")));
+    assert_eq!(m1.status(), MutantStatus::Killed);
+    assert_eq!(m1.killed_by().cloned(), Some(tid("t1")));
     assert_eq!(m1.covering_tests, vec![tid("t1")]);
     assert!(
         !outcome.results["m2"]

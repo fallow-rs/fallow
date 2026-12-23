@@ -38,6 +38,7 @@ mod evidence;
 mod findings;
 mod isolated_kill;
 mod jobs;
+mod kill;
 mod kill_order;
 mod loop_rest;
 mod overlay;
@@ -71,6 +72,8 @@ use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
 use findings::{no_covering_test_message, undiscovered_finding};
 use jobs::build_jobs;
+use kill::{KillRecord, verdict_accessors};
+pub use kill::{Killers, MutantVerdict, SettledVerdict};
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
 use targets::{TargetFiles, check_targets, config_targets, retries_unique_kill};
@@ -236,8 +239,6 @@ fallow_types::flag_set! {
     pub(crate) struct MutantOutcomeFlags {
         /// Both watchdogs stopped the mutant and the control did not pass.
         CLOCK_UNCONFIRMED,
-        /// True only for exact requested membership with terminal pass or fail results.
-        KILL_MATRIX_COMPLETE,
         STATIC_MUTANT,
         /// True when the status comes from a first run and a retry.
         RETRIED,
@@ -254,13 +255,10 @@ fallow_types::flag_set! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
     pub(crate) flags: MutantOutcomeFlags,
-    pub status: MutantStatus,
+    pub verdict: MutantVerdict,
     /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
     /// `ignored-static`). `None` for other statuses.
     pub prune_reason: Option<&'static str>,
-    pub killed_by: Option<String>,
-    /// All observed failing tests, sorted. Timeouts do not count.
-    pub killing_tests: Vec<String>,
     pub covering_tests: Vec<String>,
     pub duration_ms: Option<u64>,
     /// The first run and the retry of a `retried` mutant. Empty otherwise.
@@ -274,14 +272,14 @@ pub struct MutantOutcome {
     pub failure_kind: Option<MutantFailureKind>,
 }
 
+verdict_accessors!(MutantOutcome);
+
 impl MutantOutcome {
     fn no_coverage() -> Self {
         Self {
             flags: MutantOutcomeFlags::empty(),
-            status: MutantStatus::NoCoverage,
+            verdict: MutantVerdict::without_killer(MutantStatus::NoCoverage),
             prune_reason: None,
-            killed_by: None,
-            killing_tests: Vec::new(),
             covering_tests: Vec::new(),
             duration_ms: None,
             attempts: Vec::new(),
@@ -687,6 +685,8 @@ struct Attempt {
     killed_by: Option<String>,
     /// All observed failing tests, sorted. Timeouts do not count.
     killing_tests: Vec<String>,
+    /// The killers of the runs of the attempt, each with its basis.
+    record: KillRecord,
     flags: AttemptFlags,
     duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
@@ -1455,6 +1455,7 @@ fn record(
     attempt: Attempt,
 ) {
     let can_store = attempt.can_store(&job);
+    let verdict = attempt.verdict();
     let attempts = if attempt.host_retry.is_some() {
         attempt.records().collect()
     } else {
@@ -1506,17 +1507,14 @@ fn record(
             flags: fallow_types::flag_set!(MutantOutcomeFlags {
                 CLOCK_UNCONFIRMED: attempt.status == MutantStatus::Pending
                     && attempt.flags.contains(AttemptFlags::NO_RESULT),
-                KILL_MATRIX_COMPLETE: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
                 RETRIED: !attempts.is_empty(),
             }),
             failure_kind: attempt
                 .failure_kind
                 .filter(|_| attempt.status == MutantStatus::Killed),
-            status: attempt.status,
+            verdict,
             prune_reason: None,
-            killing_tests: attempt.killing_tests,
-            killed_by: attempt.killed_by,
             covering_tests,
             duration_ms: attempt.duration_ms,
             attempts,

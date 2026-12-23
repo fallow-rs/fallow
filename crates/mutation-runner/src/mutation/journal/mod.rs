@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize};
 use super::RetryScope;
 use super::protocol::Ready;
 use super::result_cache::ResultCache;
-use super::scheduler::{CachedResult, OutcomeJournal, ResultLookup, ScheduledMutant};
+use super::scheduler::{
+    CachedResult, Killers, OutcomeJournal, ResultLookup, ScheduledMutant, SettledVerdict,
+};
 
 /// The file name of the journal below `<cache dir>/mutation`.
 pub const JOURNAL_FILE: &str = "journal.jsonl";
@@ -564,10 +566,14 @@ impl OutcomeJournal for Journal {
             return None;
         }
         Some(CachedResult {
-            status: line.status,
-            killing_tests: line.killing_tests.clone(),
-            kill_matrix_complete: line.kill_matrix_complete,
-            killed_by: line.killed_by.clone(),
+            verdict: SettledVerdict::from_store(
+                line.status,
+                Killers {
+                    killed_by: line.killed_by.clone(),
+                    killing_tests: line.killing_tests.clone(),
+                    is_matrix_complete: line.kill_matrix_complete,
+                },
+            ),
             duration_ms: line.duration_ms,
             retried: line.status == MutantStatus::Survived,
             timeout_cause: None,
@@ -578,10 +584,10 @@ impl OutcomeJournal for Journal {
         let line = Line {
             id: mutant_id.to_owned(),
             key: key.to_owned(),
-            status: result.status,
-            killing_tests: result.killing_tests.clone(),
-            kill_matrix_complete: result.kill_matrix_complete,
-            killed_by: result.killed_by.clone(),
+            status: result.status(),
+            killing_tests: result.killing_tests().to_vec(),
+            kill_matrix_complete: result.is_matrix_complete(),
+            killed_by: result.killed_by().cloned(),
             duration_ms: result.duration_ms,
         };
         let Ok(mut text) = serde_json::to_string(&line) else {

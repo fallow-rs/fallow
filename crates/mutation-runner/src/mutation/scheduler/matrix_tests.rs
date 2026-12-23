@@ -11,7 +11,7 @@ fn kill_matrix_runs_all_tests_without_bail() {
     let mut config = config(1);
     config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config).expect("schedule");
-    assert_eq!(outcome.results["m2"].status, MutantStatus::Killed);
+    assert_eq!(outcome.results["m2"].status(), MutantStatus::Killed);
     assert!(
         !spawner.runs()[0].1.bail,
         "matrix mode must execute every covering test"
@@ -57,7 +57,7 @@ fn a_normal_cache_entry_cannot_satisfy_matrix_mode() {
             .contains(MutantOutcomeFlags::CACHED),
         "a first-killer entry cannot provide complete evidence"
     );
-    assert_eq!(outcome.results["m1"].killing_tests, [tid("t1")]);
+    assert_eq!(outcome.results["m1"].killing_tests(), [tid("t1")]);
 }
 
 #[test]
@@ -114,19 +114,13 @@ fn exact_matrix_membership_is_required_and_all_killers_are_retained() {
         config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
         let outcome = run_schedule(&spawner, &plan(&["m2"]), &config).expect("schedule");
         let result = &outcome.results["m2"];
-        assert_eq!(
-            result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-            defect == "none",
-            "{defect}"
-        );
+        assert_eq!(result.is_matrix_complete(), defect == "none", "{defect}");
         if defect == "none" {
-            assert_eq!(result.killing_tests, [tid("t1"), tid("t2")]);
-            assert_eq!(result.killed_by, Some(tid("t1")));
+            assert_eq!(result.killing_tests(), [tid("t1"), tid("t2")]);
+            assert_eq!(result.killed_by().cloned(), Some(tid("t1")));
         }
         if defect == "timeout" {
-            assert_eq!(result.killing_tests, [tid("t1")]);
+            assert_eq!(result.killing_tests(), [tid("t1")]);
         }
     }
 }
@@ -141,13 +135,8 @@ fn matrix_survivor_retry_keeps_the_exact_covering_test_set() {
     config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("schedule");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Survived);
-    assert!(
-        result.flags.contains(MutantOutcomeFlags::RETRIED)
-            && result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert_eq!(result.status(), MutantStatus::Survived);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED) && result.is_matrix_complete());
     assert_eq!(
         result
             .attempts
@@ -182,17 +171,13 @@ fn matrix_timeout_retry_uses_only_the_complete_retry_killers() {
     config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config).expect("schedule");
     let result = &outcome.results["m2"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killing_tests, [tid("t1"), tid("t2")]);
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(result.killing_tests(), [tid("t1"), tid("t2")]);
     assert_eq!(result.attempts[0].status, MutantStatus::Timeout);
     assert!(result.attempts[0].killing_tests.is_empty());
     assert!(!result.attempts[0].kill_matrix_complete);
     assert_eq!(result.attempts[1].killing_tests, [tid("t1"), tid("t2")]);
-    assert!(
-        result
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert!(result.is_matrix_complete());
 }
 
 #[test]
@@ -217,13 +202,9 @@ fn a_late_baseline_failure_leaves_matrix_evidence_incomplete() {
     config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &config).expect("schedule");
     let result = &outcome.results["m2"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killing_tests, [tid("t2")]);
-    assert!(
-        !result
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(result.killing_tests(), [tid("t2")]);
+    assert!(!result.is_matrix_complete());
     assert_eq!(
         outcome
             .baseline_failures

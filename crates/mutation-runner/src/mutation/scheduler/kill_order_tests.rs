@@ -81,7 +81,7 @@ fn the_killer_of_an_earlier_mutant_of_the_function_runs_first() {
         "t3 killed m1, a mutant of the same function"
     );
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t3")));
+    assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t3")));
 }
 
 #[test]

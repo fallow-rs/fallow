@@ -2,6 +2,7 @@
 
 use super::super::protocol::{RunWorkerMode, SwitchVisit};
 use super::classification::AttemptEvidence;
+use super::kill::{KillBasis, Killer};
 use super::*;
 use crate::mutation::scheduler::AttemptFlags;
 use crate::mutation::scheduler::JobFlags;
@@ -203,9 +204,18 @@ impl Worker<'_> {
     }
 }
 
+/// A kill whose failure is no thrown error needs no later control run.
 fn killed(killer: Option<String>, kind: Option<MutantFailureKind>) -> Attempt {
+    let mut record = KillRecord::new();
+    if kind != Some(MutantFailureKind::Error) {
+        record.add(
+            killer.clone().map_or(Killer::Run, Killer::Test),
+            KillBasis::Direct,
+        );
+    }
     Attempt {
         failure_kind: kind,
+        record,
         ..Attempt::decided(MutantStatus::Killed, killer, None)
     }
 }

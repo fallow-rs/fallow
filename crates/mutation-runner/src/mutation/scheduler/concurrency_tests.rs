@@ -55,7 +55,7 @@ fn restarted_setup_faults_suggest_serial_runs_only_for_parallel_phases() {
             assert_eq!(outcome.workers, workers);
             for id in &ids {
                 let result = &outcome.results[*id];
-                assert_eq!(result.status, MutantStatus::RuntimeError);
+                assert_eq!(result.status(), MutantStatus::RuntimeError);
                 assert!(!result.flags.contains(MutantOutcomeFlags::RETRIED));
                 assert!(result.attempts.is_empty());
                 let finding = outcome
@@ -132,7 +132,7 @@ fn restarted_baseline_mismatches_suggest_serial_runs_only_for_parallel_phases() 
             assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
             if ids.contains(&"m2") {
                 assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-                assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+                assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
             }
             let finding = outcome
                 .findings

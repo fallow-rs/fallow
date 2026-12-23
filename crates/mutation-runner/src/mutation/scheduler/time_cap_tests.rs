@@ -458,8 +458,8 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
 
     // Positive control: m2 fits inside the cap, so its retry ran every covering test.
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert!(m2.is_matrix_complete());
     assert_eq!(
         m2.attempts
             .iter()
@@ -477,11 +477,11 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
         [vec![tid("t1"), tid("t2")], vec![tid("t1"), tid("t2")]]
     );
     let m1 = &outcome.results["m1"];
-    assert_eq!(m1.status, MutantStatus::Killed);
-    assert_eq!(m1.killing_tests, [tid("t1")]);
+    assert_eq!(m1.status(), MutantStatus::Killed);
+    assert_eq!(m1.killing_tests(), [tid("t1")]);
     assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), t3()]);
     assert!(
-        !m1.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !m1.is_matrix_complete(),
         "a retry over partial stages must not mark kill_matrix_complete true"
     );
     assert_eq!(

@@ -160,14 +160,9 @@ fn a_mutant_that_no_target_kills_runs_only_the_target_tests() {
     let runs = mutant_runs(&spawner);
     for mutant in ["m_others", "m_survivor"] {
         let result = &outcome.results[mutant];
-        assert_eq!(result.status, MutantStatus::NotKilledByTarget, "{mutant}");
-        assert!(
-            result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-            "{mutant}"
-        );
-        assert!(result.killing_tests.is_empty(), "{mutant}");
+        assert_eq!(result.status(), MutantStatus::NotKilledByTarget, "{mutant}");
+        assert!(result.is_matrix_complete(), "{mutant}");
+        assert!(result.killing_tests().is_empty(), "{mutant}");
         assert!(
             !result.flags.contains(MutantOutcomeFlags::RETRIED),
             "{mutant} gets no survivor retry"
@@ -185,13 +180,9 @@ fn a_shared_target_kill_stops_at_the_cheapest_other_killer_and_gets_no_retry() {
     let (outcome, spawner) = run_mode(false, None);
     let runs = mutant_runs(&spawner);
     let shared = &outcome.results["m_shared"];
-    assert_eq!(shared.status, MutantStatus::Killed);
-    assert_eq!(shared.killing_tests, [tid("o2"), tid(TARGET)]);
-    assert!(
-        shared
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert_eq!(shared.status(), MutantStatus::Killed);
+    assert_eq!(shared.killing_tests(), [tid("o2"), tid(TARGET)]);
+    assert!(shared.is_matrix_complete());
     assert!(!shared.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(
         runs_of(&runs, "m_shared"),
@@ -208,13 +199,9 @@ fn a_unique_target_kill_gets_one_retry() {
     let (outcome, spawner) = run_mode(false, None);
     let runs = mutant_runs(&spawner);
     let unique = &outcome.results["m_unique"];
-    assert_eq!(unique.status, MutantStatus::Killed);
-    assert_eq!(unique.killing_tests, [tid(TARGET)]);
-    assert!(
-        unique
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert_eq!(unique.status(), MutantStatus::Killed);
+    assert_eq!(unique.killing_tests(), [tid(TARGET)]);
+    assert!(unique.is_matrix_complete());
     assert!(unique.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(unique.attempts.len(), 2);
     assert_eq!(
@@ -233,11 +220,9 @@ fn a_unique_target_kill_gets_one_retry() {
 fn a_unique_target_kill_that_the_retry_does_not_repeat_is_flaky() {
     let (outcome, _) = run_mode(false, Some("m_unique"));
     let unique = &outcome.results["m_unique"];
-    assert_eq!(unique.status, MutantStatus::Flaky);
+    assert_eq!(unique.status(), MutantStatus::Flaky);
     assert!(
-        !unique
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !unique.is_matrix_complete(),
         "a flaky kill must not give a unique kill"
     );
 }
@@ -246,10 +231,10 @@ fn a_unique_target_kill_that_the_retry_does_not_repeat_is_flaky() {
 fn the_full_mode_runs_each_covering_test_and_retries_each_survivor() {
     let (full, spawner) = run_mode(true, None);
     let runs = mutant_runs(&spawner);
-    assert_eq!(full.results["m_others"].status, MutantStatus::Killed);
-    assert_eq!(full.results["m_others"].killing_tests, [tid("o2")]);
+    assert_eq!(full.results["m_others"].status(), MutantStatus::Killed);
+    assert_eq!(full.results["m_others"].killing_tests(), [tid("o2")]);
     let survivor = &full.results["m_survivor"];
-    assert_eq!(survivor.status, MutantStatus::Survived);
+    assert_eq!(survivor.status(), MutantStatus::Survived);
     assert!(survivor.flags.contains(MutantOutcomeFlags::RETRIED));
     // `o2` is in the same test file but does not cover the survivor. Target
     // mode never widens the retry to whole files, so the retry runs the
@@ -273,12 +258,12 @@ fn the_full_mode_runs_each_covering_test_and_retries_each_survivor() {
     for mutant in ["m_unique", "m_shared"] {
         assert_eq!(
             (
-                full.results[mutant].status,
-                &full.results[mutant].killing_tests
+                full.results[mutant].status(),
+                &full.results[mutant].killing_tests()
             ),
             (
-                first.results[mutant].status,
-                &first.results[mutant].killing_tests
+                first.results[mutant].status(),
+                &first.results[mutant].killing_tests()
             ),
             "{mutant}: both modes give the same target evidence"
         );
@@ -337,15 +322,13 @@ fn a_retry_that_adds_an_other_killer_makes_a_unique_kill_flaky() {
     let ids: Vec<&str> = MUTANTS.iter().map(|(id, _, _)| *id).collect();
     let outcome = run_schedule(&spawner, &plan(&ids), &config).expect("schedule");
     let unique = &outcome.results["m_unique"];
-    assert_eq!(unique.status, MutantStatus::Flaky);
+    assert_eq!(unique.status(), MutantStatus::Flaky);
     assert!(
         !journal.ids().contains(&"m_unique".to_owned()),
         "a flaky result runs again on resume"
     );
     assert!(
-        !unique
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !unique.is_matrix_complete(),
         "the two runs disagree about the other killers"
     );
     assert!(unique.flags.contains(MutantOutcomeFlags::RETRIED));

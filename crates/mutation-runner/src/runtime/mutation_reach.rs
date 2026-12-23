@@ -332,9 +332,9 @@ fn violations(dropped: &[String], outcome: &ScheduleOutcome) -> Vec<MutationReac
                 .contains(crate::mutation::scheduler::MutantOutcomeFlags::STATIC_MUTANT)
             {
                 result
-                    .killed_by
-                    .iter()
-                    .chain(&result.killing_tests)
+                    .killed_by()
+                    .into_iter()
+                    .chain(result.killing_tests())
                     .collect()
             } else {
                 result.covering_tests.iter().collect()

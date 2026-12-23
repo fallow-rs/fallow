@@ -273,7 +273,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             | MutantDisposition::NoCoverage,
             Some(result),
         ) => MutantResult {
-            status: result.status,
+            status: result.status(),
             pending_reason: if result.flags.contains(MutantOutcomeFlags::CLOCK_UNCONFIRMED) {
                 Some(CLOCK_UNCONFIRMED.to_owned())
             } else {
@@ -282,11 +282,9 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             tests_run: capped.map(|capped| capped.tests_run),
             estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
             time_cap_ms: capped.map(|capped| capped.cap_ms),
-            killing_tests: result.killing_tests.clone(),
-            kill_matrix_complete: result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-            killed_by: result.killed_by.clone(),
+            killing_tests: result.killing_tests().to_vec(),
+            kill_matrix_complete: result.is_matrix_complete(),
+            killed_by: result.killed_by().cloned(),
             failure_kind: result.failure_kind,
             covering_tests: result.covering_tests.clone(),
             static_mutant: result.flags.contains(MutantOutcomeFlags::STATIC_MUTANT),
@@ -305,7 +303,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             timeout_cause: result.timeout_cause,
             // Target mode (`no-target-coverage`) and `--ignore-static`
             // (`ignored-static`) prune mutants after the dry run.
-            prune_reason: (result.status == MutantStatus::Pruned)
+            prune_reason: (result.status() == MutantStatus::Pruned)
                 .then(|| result.prune_reason.unwrap_or(NO_TARGET_COVERAGE).to_owned()),
             ..base
         },
@@ -776,7 +774,9 @@ pub fn findings(outcome: Option<&ScheduleOutcome>) -> Vec<MutationRunFinding> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scheduler::{MutantOutcome, ScheduleTimings};
+    use super::super::scheduler::{
+        Killers, MutantOutcome, MutantVerdict, ScheduleTimings, SettledVerdict,
+    };
     use super::*;
     use crate::mutation::scheduler::MutantOutcomeFlags;
     use fallow_engine::mutation::{
@@ -910,11 +910,15 @@ mod tests {
                                 MutantOutcomeFlags::RETRIED,
                                 matches!(*status, MutantStatus::Survived | MutantStatus::Timeout),
                             ),
-                            status: *status,
+                            verdict: MutantVerdict::Settled(SettledVerdict::from_store(
+                                *status,
+                                Killers {
+                                    killed_by: (*status == MutantStatus::Killed)
+                                        .then(|| "test/a.test.ts::t1".to_owned()),
+                                    ..Killers::default()
+                                },
+                            )),
                             prune_reason: None,
-                            killing_tests: Vec::new(),
-                            killed_by: (*status == MutantStatus::Killed)
-                                .then(|| "test/a.test.ts::t1".to_owned()),
                             covering_tests: vec!["test/a.test.ts::t1".to_owned()],
                             duration_ms: Some(4),
                             attempts: Vec::new(),
@@ -1052,7 +1056,10 @@ mod tests {
             ("m3", MutantStatus::RuntimeError),
         ]);
         let crash = outcome.results.get_mut("m1").expect("crash outcome");
-        crash.killed_by = None;
+        crash.verdict = MutantVerdict::Settled(SettledVerdict::from_store(
+            MutantStatus::Killed,
+            Killers::default(),
+        ));
         crash.failure_kind = Some(fallow_output::MutantFailureKind::Crash);
         outcome
             .results

@@ -261,7 +261,7 @@ fn an_unreliable_run_also_lost_the_tests_that_fail_in_the_self_check() {
         "the static map does not reach this mutant, and the dry run does"
     );
     let edit = &outcome.overlay_results["edit"];
-    assert_eq!(edit.status, MutantStatus::RuntimeError);
+    assert_eq!(edit.status(), MutantStatus::RuntimeError);
     assert_eq!(edit.covering_tests, all_tests());
 }
 

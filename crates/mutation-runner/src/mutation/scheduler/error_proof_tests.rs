@@ -10,8 +10,9 @@ use super::unreliable_tests::{
 };
 use super::*;
 use crate::mutation::protocol::ErrorOrigin;
-use crate::mutation::scheduler::error_proof::{AttemptKills, ErrorKills, Killer, Proof};
-use crate::mutation::scheduler::{MutantOutcomeFlags, ScheduledOverlay};
+use crate::mutation::scheduler::error_proof::{AttemptKills, ErrorKills};
+use crate::mutation::scheduler::kill::{KillClaim, KillRecord, Killer, Proof};
+use crate::mutation::scheduler::ScheduledOverlay;
 
 /// [`all_fail`] in a fast run, which is no sign of host load.
 fn fast_errors(run: &RunRequest) -> Response {
@@ -343,16 +344,11 @@ fn a_kill_matrix_keeps_only_the_proven_killers() {
 
     assert!(unreliable_message(&outcome).is_some());
     let result = &outcome.results["p1"];
-    assert_eq!(result.status, MutantStatus::Killed, "`t2` detects it");
-    assert_eq!(result.killed_by, Some(tid("t2")));
-    assert_eq!(result.killing_tests, [tid("t2")]);
+    assert_eq!(result.status(), MutantStatus::Killed, "`t2` detects it");
+    assert_eq!(result.killed_by().cloned(), Some(tid("t2")));
+    assert_eq!(result.killing_tests(), [tid("t2")]);
     for id in ["p1", "p3"] {
-        assert!(
-            !outcome.results[id]
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-            "{id}"
-        );
+        assert!(!outcome.results[id].is_matrix_complete(), "{id}");
     }
     assert_eq!(status(&outcome, "p3"), MutantStatus::RuntimeError);
 }
@@ -369,9 +365,9 @@ fn the_error_kill_of_an_edit_needs_its_test_to_pass_with_no_edit() {
             let (outcome, journal) = run_edit(mutants, failing, false);
 
             let edit = &outcome.overlay_results["edit"];
-            assert_eq!(edit.killed_by, killer.map(tid), "{label}");
+            assert_eq!(edit.killed_by().cloned(), killer.map(tid), "{label}");
             let expected = killer.map_or(MutantStatus::RuntimeError, |_| MutantStatus::Killed);
-            assert_eq!(edit.status, expected, "{label}");
+            assert_eq!(edit.status(), expected, "{label}");
             assert_eq!(edit.cache_key.is_some(), killer.is_some(), "{label}");
             assert_eq!(journal.ids().len(), usize::from(failing == 0), "{label}");
             // Each dry run has its own process, so no test passes a second time
@@ -396,7 +392,7 @@ fn a_duplicate_test_id_does_not_prove_the_kill_of_an_edit() {
     let (outcome, journal) = run_edit(&["m1"], 0, true);
 
     let edit = &outcome.overlay_results["edit"];
-    assert_eq!(edit.status, MutantStatus::Killed);
+    assert_eq!(edit.status(), MutantStatus::Killed);
     assert_eq!(edit.cache_key, None);
     assert_eq!(journal.ids(), Vec::<String>::new());
 }
@@ -592,13 +588,9 @@ fn a_kill_matrix_with_an_assertion_failure_needs_no_proof_of_its_errors() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
 
     let mutant = &outcome.results["m1"];
-    assert_eq!(mutant.status, MutantStatus::Killed);
-    assert_eq!(mutant.killing_tests, [tid("t3")]);
-    assert!(
-        !mutant
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert_eq!(mutant.status(), MutantStatus::Killed);
+    assert_eq!(mutant.killing_tests(), [tid("t3")]);
+    assert!(!mutant.is_matrix_complete());
     assert_eq!(spawner.runs().len(), 1);
 }
 
@@ -629,26 +621,26 @@ fn the_reserve_of_a_control_run_leaves_out_the_tests_after_the_killer() {
 fn a_control_run_proves_only_the_earlier_kills() {
     let kills = ErrorKills::default();
     let start = Instant::now();
-    let t1 = "t1".to_owned();
-    let killer = Killer::Test(t1.clone());
-    let note = |id: &str| {
+    let killer = Killer::Test("t1".to_owned());
+    let note = || {
         let errors = vec![(killer.clone(), "a.test.ts".to_owned())];
         let others = Vec::new();
-        kills.note(
-            id,
-            AttemptKills { errors, others },
-            (start, false),
-            |_, _| 5,
-        );
+        kills.note(AttemptKills { errors, others }, (start, false), |_, _| 5)
     };
-    let proof = |id: &str| kills.unproven(id, Some(&t1), &[], &[]);
-    note("m1");
+    let proof = |record: KillRecord| {
+        let killers = Killers {
+            killed_by: Some("t1".to_owned()),
+            ..Killers::default()
+        };
+        KillClaim::new(killers, record).proofs(|kill| kills.proof(kill, None))
+    };
+    let first = note();
     let check = kills.next_open(start, |_| true).expect("an open kill");
-    note("m2");
+    let second = note();
     kills.end(&check, start, |_| Proof::Proven);
 
-    assert_eq!(proof("m1"), []);
-    assert_eq!(proof("m2"), [(killer.clone(), Proof::Open)]);
+    assert_eq!(proof(first), [(killer.clone(), Proof::Proven)]);
+    assert_eq!(proof(second), [(killer.clone(), Proof::Open)]);
     assert!(kills.next_open(start, |_| true).is_some());
 }
 
@@ -660,12 +652,9 @@ fn a_control_run_between_the_mutant_runs_starts_only_when_it_fits_in_its_part_of
     let file = "a.test.ts";
     let errors = vec![(Killer::Test("t1".into()), file.to_owned())];
     let others = Vec::new();
-    kills.note(
-        "m1",
-        AttemptKills { errors, others },
-        (start, false),
-        |_, _| 1_000,
-    );
+    kills.note(AttemptKills { errors, others }, (start, false), |_, _| {
+        1_000
+    });
 
     assert!(kills.due(file, at(19), 1).is_none(), "1 of 19 seconds");
     let check = kills.due(file, at(20), 1).expect("1 of 20 seconds");

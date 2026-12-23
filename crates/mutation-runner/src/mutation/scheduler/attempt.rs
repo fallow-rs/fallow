@@ -4,6 +4,7 @@ use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::RunResult;
 use super::classification::matrix_evidence;
+use super::kill::{KillRecord, Killers, MutantVerdict};
 use super::window::{round_ms, settles_loop_timeout};
 use super::{Attempt, AttemptFlags, Job, ScheduleFinding};
 
@@ -15,11 +16,35 @@ impl Attempt {
         self.dropped_tests = tests;
     }
 
+    /// The failing tests of the attempt.
+    pub(super) fn killers(&self) -> Killers {
+        Killers {
+            killed_by: self.killed_by.clone(),
+            killing_tests: self.killing_tests.clone(),
+            is_matrix_complete: self.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+        }
+    }
+
+    /// The verdict of the attempt, before the control runs decide about a kill.
+    pub(super) fn verdict(&self) -> MutantVerdict {
+        MutantVerdict::observed(self.status, self.killers(), self.record.clone())
+    }
+
+    pub(super) fn set_killers(&mut self, killers: Killers) {
+        self.killed_by = killers.killed_by;
+        self.killing_tests = killers.killing_tests;
+        self.flags = self.flags.with_value(
+            AttemptFlags::KILL_MATRIX_COMPLETE,
+            killers.is_matrix_complete,
+        );
+    }
+
     pub(super) fn runtime_error(job: &Job, message: String, stderr_tail: Option<String>) -> Self {
         Self {
             status: MutantStatus::RuntimeError,
             killed_by: None,
             killing_tests: Vec::new(),
+            record: KillRecord::new(),
             flags: AttemptFlags::empty(),
             duration_ms: None,
             failure_kind: None,
@@ -43,6 +68,7 @@ impl Attempt {
             status: MutantStatus::NoCoverage,
             killed_by: None,
             killing_tests: Vec::new(),
+            record: KillRecord::new(),
             flags: AttemptFlags::SETTLED,
             duration_ms: None,
             failure_kind: None,
@@ -70,6 +96,7 @@ impl Attempt {
             status,
             killed_by,
             killing_tests: Vec::new(),
+            record: KillRecord::new(),
             flags: AttemptFlags::empty(),
             duration_ms,
             failure_kind,

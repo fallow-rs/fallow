@@ -12,7 +12,7 @@ use super::reserve::PhaseDeadline;
 use super::retry_set::{WideTime, retry_order, whole_files};
 use super::split::{estimate_ms_of, files_of};
 use super::stored::journal_verdict;
-use super::verdict::{ConfirmKind, FirstRun, KillEvidence, PendingConfirm, RetryDecision};
+use super::verdict::{ConfirmKind, FirstRun, PendingConfirm, RetryDecision};
 use super::window::{TIMEOUT_BASE_MS, loop_budget_ms};
 use super::{
     Attempt, Capabilities, DryRunFacts, Job, MutationProgress, PhaseRunner, ScheduleError,
@@ -120,15 +120,9 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FxHashMap<Strin
             Some((
                 job.id.clone(),
                 FirstRun {
-                    status: first.status,
+                    status: first.status(),
                     duration_ms: first.duration_ms,
-                    kill: KillEvidence {
-                        killed_by: first.killed_by.clone(),
-                        killing_tests: first.killing_tests.clone(),
-                        kill_matrix_complete: first
-                            .flags
-                            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-                    },
+                    kill: first.verdict.killers().clone(),
                 },
             ))
         })
@@ -156,7 +150,7 @@ pub(super) fn retry_suspects(
         outcome
             .results
             .get(&job.id)
-            .is_some_and(|first| first.status == MutantStatus::Timeout)
+            .is_some_and(|first| first.status() == MutantStatus::Timeout)
     });
     let retry_files = phase_test_files(facts, &suspects);
     let firsts = first_runs_of(&suspects, outcome);
@@ -369,5 +363,5 @@ fn has_result(outcome: &ScheduleOutcome, id: &str) -> bool {
     outcome
         .results
         .get(id)
-        .is_some_and(|result| result.status != MutantStatus::Pending)
+        .is_some_and(|result| result.status() != MutantStatus::Pending)
 }

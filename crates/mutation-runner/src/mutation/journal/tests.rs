@@ -47,10 +47,13 @@ fn open(dir: &Path, header: &JournalHeader, resume: bool) -> Result<Opened, Jour
 
 fn killed(test: &str) -> CachedResult {
     CachedResult {
-        status: MutantStatus::Killed,
-        killing_tests: Vec::new(),
-        kill_matrix_complete: false,
-        killed_by: Some(test.to_owned()),
+        verdict: SettledVerdict::from_store(
+            MutantStatus::Killed,
+            Killers {
+                killed_by: Some(test.to_owned()),
+                ..Killers::default()
+            },
+        ),
         duration_ms: Some(5),
         retried: false,
         timeout_cause: None,
@@ -91,10 +94,13 @@ fn a_resume_reads_the_final_results_and_ignores_a_cut_last_line() {
         "m2",
         "k2",
         &CachedResult {
-            status: MutantStatus::Survived,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
+            verdict: SettledVerdict::from_store(
+                MutantStatus::Survived,
+                Killers {
+                    killed_by: None,
+                    ..Killers::default()
+                },
+            ),
             duration_ms: Some(9),
             retried: true,
             timeout_cause: None,
@@ -104,10 +110,13 @@ fn a_resume_reads_the_final_results_and_ignores_a_cut_last_line() {
         "m3",
         "k3",
         &CachedResult {
-            status: MutantStatus::Timeout,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
+            verdict: SettledVerdict::from_store(
+                MutantStatus::Timeout,
+                Killers {
+                    killed_by: None,
+                    ..Killers::default()
+                },
+            ),
             duration_ms: None,
             retried: false,
             timeout_cause: None,
@@ -126,7 +135,7 @@ fn a_resume_reads_the_final_results_and_ignores_a_cut_last_line() {
     let journal = resumed.journal;
     assert_eq!(journal.resumed("m1", "k1"), Some(killed("t1")));
     assert_eq!(
-        journal.resumed("m2", "k2").map(|result| result.status),
+        journal.resumed("m2", "k2").map(|result| result.status()),
         Some(MutantStatus::Survived)
     );
     assert_eq!(journal.resumed("m3", "k3"), None, "a timeout is not final");
@@ -343,8 +352,14 @@ fn matrix_resume_preserves_all_killers_and_refuses_another_mode() {
     matrix_header.kill_matrix = true;
     let first = open(dir.path(), &matrix_header, false).unwrap();
     let mut result = killed("t1");
-    result.killing_tests = vec!["t1".to_owned(), "t2".to_owned()];
-    result.kill_matrix_complete = true;
+    result.verdict = SettledVerdict::from_store(
+        MutantStatus::Killed,
+        Killers {
+            killed_by: Some("t1".to_owned()),
+            killing_tests: vec!["t1".to_owned(), "t2".to_owned()],
+            is_matrix_complete: true,
+        },
+    );
     first.journal.append("m1", "matrix:k1", &result);
     let resumed = open(dir.path(), &matrix_header, true).unwrap();
     assert_eq!(resumed.journal.resumed("m1", "matrix:k1"), Some(result));
@@ -417,10 +432,13 @@ fn a_resume_keeps_a_mutant_that_no_target_kills() {
     let dir = tempfile::tempdir().unwrap();
     let first = open(dir.path(), &header(), false).unwrap();
     let not_killed = CachedResult {
-        status: MutantStatus::NotKilledByTarget,
-        killing_tests: Vec::new(),
-        kill_matrix_complete: false,
-        killed_by: None,
+        verdict: SettledVerdict::from_store(
+            MutantStatus::NotKilledByTarget,
+            Killers {
+                killed_by: None,
+                ..Killers::default()
+            },
+        ),
         duration_ms: Some(7),
         retried: false,
         timeout_cause: None,

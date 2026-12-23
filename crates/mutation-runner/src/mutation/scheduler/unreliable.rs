@@ -27,9 +27,8 @@ use super::error_proof::settle_error_kills;
 use super::overlay::static_test_files_for;
 use super::retry_set::whole_files;
 use super::{
-    Attempt, BaselineFailure, DryRunFacts, Job, JobContext, JobFlags, MutantOutcome,
-    MutantOutcomeFlags, ScheduleConfig, ScheduleFinding, ScheduleOutcome, SchedulePlan, Worker,
-    covering_tests,
+    Attempt, BaselineFailure, DryRunFacts, Job, JobContext, JobFlags, MutantOutcome, MutantVerdict,
+    ScheduleConfig, ScheduleFinding, ScheduleOutcome, SchedulePlan, Worker, covering_tests,
 };
 
 /// The number of contradicted tests that makes a run not reliable. One flaky
@@ -268,9 +267,9 @@ pub(super) fn note_self_check(
 /// covering test does not prove that.
 fn is_undetected(result: &MutantOutcome) -> bool {
     matches!(
-        result.status,
+        result.status(),
         MutantStatus::NoCoverage | MutantStatus::Survived | MutantStatus::NotKilledByTarget
-    ) || (result.status == MutantStatus::Pruned
+    ) || (result.status() == MutantStatus::Pruned
         && result.prune_reason == Some(crate::mutation::report::NO_TARGET_COVERAGE))
 }
 
@@ -304,7 +303,7 @@ pub(super) fn mark_unreliable_run(
         .chain(&plan.sampled_out)
     {
         if outcome.results.get(&mutant.id).is_some_and(|result| {
-            is_undetected(result) && lost.of(&mutant.id, result.status).is_some()
+            is_undetected(result) && lost.of(&mutant.id, result.status()).is_some()
         }) {
             outcome.results.remove(&mutant.id);
         }
@@ -320,15 +319,15 @@ pub(super) fn mark_unreliable_run(
         }
     }
     for (id, result) in &mut outcome.results {
-        let Some(hits) = lost.of(id, result.status).filter(|_| is_undetected(result)) else {
+        let Some(hits) = lost
+            .of(id, result.status())
+            .filter(|_| is_undetected(result))
+        else {
             continue;
         };
         unproven += 1;
-        result.status = MutantStatus::RuntimeError;
+        result.verdict = MutantVerdict::without_killer(MutantStatus::RuntimeError);
         result.prune_reason = None;
-        result.flags = result
-            .flags
-            .without(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
         add_hits(&mut result.covering_tests, hits);
         outcome.cache_keys.remove(id);
         outcome.unretried.retain(|unretried| unretried != id);
@@ -343,12 +342,12 @@ pub(super) fn mark_unreliable_run(
         }
         if let Some(result) = outcome.overlay_results.get_mut(&overlay.key)
             && matches!(
-                result.status,
+                result.status(),
                 MutantStatus::NoCoverage | MutantStatus::Survived
             )
         {
             unproven += 1;
-            result.status = MutantStatus::RuntimeError;
+            result.verdict = MutantVerdict::without_killer(MutantStatus::RuntimeError);
             result.cache_key = None;
             add_hits(&mut result.covering_tests, hits);
         }

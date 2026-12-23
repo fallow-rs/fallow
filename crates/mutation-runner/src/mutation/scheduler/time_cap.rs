@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::kill_order::KillOrder;
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
 use super::{
-    Attempt, DryRunFacts, Job, Phase, ScheduleConfig, ScheduleError, ScheduleOutcome, SchedulePlan,
-    Worker, split,
+    Attempt, DryRunFacts, Job, MutantVerdict, Phase, ScheduleConfig, ScheduleError,
+    ScheduleOutcome, SchedulePlan, Worker, split,
 };
 
 /// What the cap left out of the run of one mutant.
@@ -83,8 +83,8 @@ impl TimeCap {
             if let Some(result) = outcome.results.get_mut(id) {
                 result.covering_tests.clone_from(tests);
                 result.covering_tests.sort_unstable();
-                if continues(result.status) {
-                    result.status = MutantStatus::Pending;
+                if continues(result.status()) {
+                    result.verdict = MutantVerdict::without_killer(MutantStatus::Pending);
                     outcome.capped.insert(id.clone(), *capped);
                     outcome.cache_keys.remove(id);
                 }
@@ -321,8 +321,11 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
     killing_tests.dedup();
     let mut dropped_tests = merged.dropped_tests;
     dropped_tests.extend(stage.dropped_tests);
+    let mut record = merged.record;
+    record.merge(stage.record);
     Attempt {
         killing_tests,
+        record,
         dropped_tests,
         flags: stage
             .flags

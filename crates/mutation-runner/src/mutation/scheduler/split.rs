@@ -188,6 +188,10 @@ impl Split {
             .collect();
         dropped_tests.sort();
         dropped_tests.dedup();
+        let mut record = KillRecord::new();
+        for (_, attempt) in &attempts {
+            record.merge(attempt.record.clone());
+        }
         let error_kill_unconfirmed = decisive.status == MutantStatus::Killed
             && (decisive
                 .flags
@@ -204,6 +208,7 @@ impl Split {
             });
         Attempt {
             killing_tests,
+            record,
             flags: decisive
                 .flags
                 .with_value(

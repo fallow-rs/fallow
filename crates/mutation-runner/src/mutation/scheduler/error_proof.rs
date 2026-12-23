@@ -27,12 +27,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::super::protocol::{RunResult, TestStatus};
 use super::control::{ControlMemo, ControlOutcome};
 use super::error_kill::{ErrorKillCheck, RECENT_LOAD_WINDOW};
-use super::stored::CachedResult;
+use super::kill::{
+    KillBasis, KillClaim, KillId, KillRecord, Killer, MutantVerdict, Proof, UnprovenKill,
+    tests_with,
+};
+use super::stored::{CachedResult, FinalRun, OutcomeJournal};
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
 use super::{
-    Attempt, AttemptFlags, Capabilities, DryRunFacts, EnsureError, Job, JobFlags, MutantOutcome,
-    MutantOutcomeFlags, Phase, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
-    SchedulePlan, Worker, reserve,
+    Attempt, AttemptFlags, Capabilities, DryRunFacts, EnsureError, Job, JobFlags, Phase,
+    ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome, SchedulePlan, Worker, reserve,
 };
 
 /// The age of an open kill at which the next `error` kill of its test file
@@ -49,40 +52,12 @@ const CHECK_TIME_DIVISOR: u32 = 20;
 /// passing control run is no proof.
 const DOUBT_WINDOW: Duration = RECENT_LOAD_WINDOW;
 
-/// What the control runs show about one kill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Proof {
-    /// No later control run gave a result for the test.
-    Open,
-    /// The test passed in a later control run.
-    Proven,
-    /// The test failed in a later control run.
-    Failed,
-}
-
-/// What ended a run in an error.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Killer {
-    Test(String),
-    /// An error of this test file outside its tests.
-    File(String),
-}
-
-impl Killer {
-    fn test(&self) -> Option<&String> {
-        match self {
-            Self::Test(test) => Some(test),
-            Self::File(_) => None,
-        }
-    }
-}
-
 /// The kills of one attempt: each killer that threw an error, with its test
 /// file, and the killers with another failure.
 #[derive(Debug, Default)]
 pub(super) struct AttemptKills {
     pub(super) errors: Vec<(Killer, String)>,
-    pub(super) others: Vec<String>,
+    pub(super) others: Vec<Killer>,
 }
 
 /// The errors of one mutant run, before the checks of the attempt.
@@ -135,12 +110,15 @@ impl RunErrors {
                 Some(file) => BTreeSet::from([file]),
                 None => tests.iter().filter_map(file_of).collect(),
             };
-            kills.errors.extend(
-                files
-                    .into_iter()
-                    .filter(|_| threw)
-                    .map(|file| (Killer::File(file.clone()), file)),
-            );
+            if threw {
+                kills.errors.extend(
+                    files
+                        .into_iter()
+                        .map(|file| (Killer::File(file.clone()), file)),
+                );
+            } else {
+                kills.others.push(Killer::Run);
+            }
             return kills;
         };
         let more = attempt.killing_tests.iter().filter(|test| *test != first);
@@ -148,7 +126,7 @@ impl RunErrors {
             let is_error = self.tests.contains(test) || (threw && test == first);
             match file_of(test).filter(|_| is_error) {
                 Some(file) => kills.errors.push((Killer::Test(test.clone()), file)),
-                None => kills.others.push(test.clone()),
+                None => kills.others.push(Killer::Test(test.clone())),
             }
         }
         kills
@@ -158,8 +136,6 @@ impl RunErrors {
 /// One kill by an error.
 #[derive(Debug, Clone, Copy)]
 struct Kill {
-    /// The number of the kill in the order of the kills and the checks.
-    order: u64,
     at: Instant,
     proof: Proof,
 }
@@ -167,10 +143,10 @@ struct Kill {
 /// The open kills of one test file.
 #[derive(Debug, Default)]
 struct FileKills {
-    /// Each open kill by its order, with its mutant and its killer.
-    open: BTreeMap<u64, (String, Killer)>,
-    /// The start of the last check, and its order.
-    checked: Option<(Instant, u64)>,
+    /// The killer of each open kill.
+    open: BTreeMap<KillId, Killer>,
+    /// The start of the last check, and its number.
+    checked: Option<(Instant, KillId)>,
     /// The dry-run time of the tests that a check needs, in milliseconds.
     check_ms: u64,
 }
@@ -179,7 +155,7 @@ struct FileKills {
 #[derive(Debug)]
 pub(super) struct FileCheck {
     pub(super) file: String,
-    order: u64,
+    id: KillId,
     started: Instant,
     pub(super) killers: BTreeSet<String>,
     /// True when an open kill has no killing test.
@@ -189,15 +165,22 @@ pub(super) struct FileCheck {
     reserved: Option<Duration>,
 }
 
+/// The final result of a mutant whose kill has no proof yet.
+#[derive(Debug)]
+struct HeldKill {
+    key: String,
+    claim: KillClaim,
+    run: FinalRun,
+}
+
 #[derive(Debug, Default)]
 struct KillState {
-    order: u64,
-    /// The kills of each mutant or edit, by killer.
-    kills: FxHashMap<String, BTreeMap<Killer, Kill>>,
+    /// The number of the last kill or check.
+    last: u64,
+    kills: FxHashMap<KillId, Kill>,
     files: BTreeMap<String, FileKills>,
-    /// The final results that wait for the proof of their kill, with the
-    /// cache key of each.
-    held: FxHashMap<String, (String, CachedResult)>,
+    /// The results that wait for the proof of their kill, by mutant or edit.
+    held: FxHashMap<String, HeldKill>,
     /// The time of the first kill, and the time of the checks between the
     /// mutant runs since then. A check that runs counts with its estimate.
     since: Option<Instant>,
@@ -205,9 +188,11 @@ struct KillState {
 }
 
 impl KillState {
-    fn next_order(&mut self) -> u64 {
-        self.order += 1;
-        self.order
+    /// The number of the next kill or check. The checks have numbers too, so a
+    /// check knows the kills that came in after its start.
+    const fn next_id(&mut self) -> KillId {
+        self.last += 1;
+        KillId(self.last)
     }
 
     /// Starts a check of `file`.
@@ -217,22 +202,19 @@ impl KillState {
         now: Instant,
         reserved: Option<Duration>,
     ) -> Option<FileCheck> {
-        let order = self.next_order();
+        let id = self.next_id();
         let kills = self.files.get_mut(&file)?;
-        kills.checked = Some((now, order));
+        kills.checked = Some((now, id));
         Some(FileCheck {
-            order,
+            id,
             started: now,
             reserved,
             killers: kills
                 .open
                 .values()
-                .filter_map(|(_, killer)| killer.test().cloned())
+                .filter_map(|killer| killer.test().cloned())
                 .collect(),
-            load_error: kills
-                .open
-                .values()
-                .any(|(_, killer)| killer.test().is_none()),
+            load_error: kills.open.values().any(|killer| killer.test().is_none()),
             file,
         })
     }
@@ -240,42 +222,33 @@ impl KillState {
     /// See [`ErrorKills::note`].
     fn note(
         &mut self,
-        id: &str,
         kills: AttemptKills,
         (now, is_proven): (Instant, bool),
         check_ms: impl Fn(&Killer, &str) -> u64,
-    ) {
-        if kills.errors.is_empty() && !self.kills.contains_key(id) {
-            return;
-        }
-        self.since.get_or_insert(now);
-        let known = self.kills.entry(id.to_owned()).or_default();
-        for test in kills.others {
-            known.remove(&Killer::Test(test));
+    ) -> KillRecord {
+        let mut record = KillRecord::new();
+        for killer in kills.others {
+            record.add(killer, KillBasis::Direct);
         }
         for (killer, file) in kills.errors {
-            let order = self.next_order();
-            let kill = Kill {
-                order,
-                at: now,
-                proof: if is_proven {
-                    Proof::Proven
-                } else {
-                    Proof::Open
-                },
+            self.since.get_or_insert(now);
+            let id = self.next_id();
+            record.add(killer.clone(), KillBasis::Error(id));
+            let proof = if is_proven {
+                Proof::Proven
+            } else {
+                Proof::Open
             };
-            self.kills
-                .entry(id.to_owned())
-                .or_default()
-                .insert(killer.clone(), kill);
+            self.kills.insert(id, Kill { at: now, proof });
             if is_proven {
                 continue;
             }
             let cost_ms = check_ms(&killer, &file);
             let of_file = self.files.entry(file).or_default();
             of_file.check_ms = of_file.check_ms.max(cost_ms);
-            of_file.open.insert(order, (id.to_owned(), killer));
+            of_file.open.insert(id, killer);
         }
+        record
     }
 
     /// See [`ErrorKills::end`].
@@ -287,24 +260,15 @@ impl KillState {
         let Some(of_file) = self.files.get_mut(&check.file) else {
             return;
         };
-        of_file.open.retain(|order, (id, killer)| {
-            let result = if *order < check.order {
-                proof(killer)
-            } else {
-                Proof::Open
-            };
-            if result == Proof::Open {
+        of_file.open.retain(|id, killer| {
+            if *id > check.id {
                 return true;
             }
-            if let Some(kill) = self
-                .kills
-                .get_mut(id)
-                .and_then(|kills| kills.get_mut(killer))
-                .filter(|kill| kill.order == *order)
-            {
+            let result = proof(killer);
+            if let Some(kill) = self.kills.get_mut(id) {
                 kill.proof = result;
             }
-            false
+            result == Proof::Open
         });
         if of_file.open.is_empty() {
             of_file.check_ms = 0;
@@ -317,39 +281,28 @@ impl KillState {
         now: Option<Instant>,
         contradictions: &[Instant],
     ) -> Vec<(String, String, CachedResult)> {
-        let is_settled = |kill: &Kill| {
-            kill.proof == Proof::Proven
-                && !is_near(kill.at, contradictions)
-                && now.is_none_or(|now| now.saturating_duration_since(kill.at) > DOUBT_WINDOW)
+        let kills = &self.kills;
+        let proof_of = |id: KillId| match kills.get(&id) {
+            Some(kill)
+                if kill.proof == Proof::Proven
+                    && !is_near(kill.at, contradictions)
+                    && now.is_none_or(|now| {
+                        now.saturating_duration_since(kill.at) > DOUBT_WINDOW
+                    }) =>
+            {
+                Proof::Proven
+            }
+            _ => Proof::Open,
         };
-        let (settled, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
-            .into_iter()
-            .partition(|(id, (_, result))| {
-                self.named(id, result.killed_by.as_ref(), &result.killing_tests)
-                    .all(|(_, kill)| is_settled(kill))
-            });
-        self.held = held.into_iter().collect();
+        let mut settled = Vec::new();
+        self.held.retain(|id, held| {
+            let MutantVerdict::Settled(verdict) = held.claim.clone().judge(proof_of) else {
+                return true;
+            };
+            settled.push((id.clone(), held.key.clone(), held.run.stored(verdict)));
+            false
+        });
         settled
-            .into_iter()
-            .map(|(id, (key, result))| (id, key, result))
-            .collect()
-    }
-
-    /// The killers of a result with these tests that have a kill by an error.
-    fn named<'k>(
-        &'k self,
-        id: &str,
-        killed_by: Option<&'k String>,
-        killing_tests: &'k [String],
-    ) -> impl Iterator<Item = (&'k Killer, &'k Kill)> {
-        self.kills
-            .get(id)
-            .into_iter()
-            .flatten()
-            .filter(move |(killer, _)| match killer {
-                Killer::Test(killer) => killed_by == Some(killer) || killing_tests.contains(killer),
-                Killer::File(_) => killed_by.is_none(),
-            })
     }
 }
 
@@ -364,18 +317,16 @@ impl ErrorKills {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Adds the kills of one attempt of `id`. A later kill by the same test
-    /// replaces the earlier one. With `is_proven`, a control run after the
-    /// kill already passed. `check_ms` gives the dry-run time of the tests that
-    /// a check of a killer needs.
+    /// Adds the kills of one attempt, and gives their record. With
+    /// `is_proven`, a control run after the kill already passed. `check_ms`
+    /// gives the dry-run time of the tests that a check of a killer needs.
     pub(super) fn note(
         &self,
-        id: &str,
         kills: AttemptKills,
         at: (Instant, bool),
         check_ms: impl Fn(&Killer, &str) -> u64,
-    ) {
-        self.state().note(id, kills, at, check_ms);
+    ) -> KillRecord {
+        self.state().note(kills, at, check_ms)
     }
 
     /// The check of `file` between the mutant runs of `workers` workers, when
@@ -390,8 +341,8 @@ impl ErrorKills {
         if spent.saturating_mul(CHECK_TIME_DIVISOR) > elapsed.saturating_mul(workers) {
             return None;
         }
-        let (_, (id, killer)) = kills.open.first_key_value()?;
-        let oldest = state.kills.get(id)?.get(killer)?.at;
+        let (id, _) = kills.open.first_key_value()?;
+        let oldest = state.kills.get(id)?.at;
         let is_old = |at: Instant| now.saturating_duration_since(at) >= CHECK_INTERVAL;
         if !is_old(oldest) || kills.checked.is_some_and(|(at, _)| !is_old(at)) {
             return None;
@@ -413,7 +364,7 @@ impl ErrorKills {
             .iter()
             .find(|(file, kills)| {
                 kills.open.last_key_value().is_some_and(|(newest, _)| {
-                    kills.checked.is_none_or(|(_, order)| *newest > order)
+                    kills.checked.is_none_or(|(_, check)| *newest > check)
                 }) && takes(file)
             })
             .map(|(file, _)| file.clone())?;
@@ -447,23 +398,34 @@ impl ErrorKills {
         self.state().end(check, now, proof);
     }
 
-    /// Keeps the final `result` of `id` until [`Self::settled`] gives it. False
-    /// when the result has no kill by an error.
-    pub(super) fn hold(&self, id: &str, key: &str, result: &CachedResult) -> bool {
-        let mut state = self.state();
-        let waits = result.status == MutantStatus::Killed
-            && state
-                .named(id, result.killed_by.as_ref(), &result.killing_tests)
-                .next()
-                .is_some();
-        if waits {
-            state
-                .held
-                .insert(id.to_owned(), (key.to_owned(), result.clone()));
-        } else {
-            state.held.remove(id);
+    /// Adds the final result of the mutant or edit `id` to `journal`. A result
+    /// whose kill has no proof yet waits until [`Self::settled`] gives it.
+    pub(super) fn journal(
+        &self,
+        journal: &dyn OutcomeJournal,
+        (id, key): (&str, &str),
+        verdict: MutantVerdict,
+        run: FinalRun,
+    ) {
+        let decided = match verdict {
+            MutantVerdict::Unproven(UnprovenKill::Unchecked(claim)) => claim.judge(|_| Proof::Open),
+            decided => decided,
+        };
+        match decided {
+            MutantVerdict::Settled(verdict) => {
+                self.release(id);
+                journal.append(id, key, &run.stored(verdict));
+            }
+            MutantVerdict::Unproven(UnprovenKill::Unchecked(claim)) => {
+                let held = HeldKill {
+                    key: key.to_owned(),
+                    claim,
+                    run,
+                };
+                self.state().held.insert(id.to_owned(), held);
+            }
+            MutantVerdict::Unproven(UnprovenKill::Refuted) => self.release(id),
         }
-        waits
     }
 
     /// Forgets the held result of `id`, because the mutant runs again.
@@ -482,31 +444,20 @@ impl ErrorKills {
         self.state().settled(now, contradictions)
     }
 
-    /// The tests with a kill by an error of `id`.
-    fn tests_of(&self, id: &str) -> Vec<String> {
-        self.state()
-            .kills
-            .get(id)
-            .into_iter()
-            .flatten()
-            .filter_map(|(killer, _)| killer.test().cloned())
-            .collect()
-    }
-
-    /// The killers of a result with no proof, each with what its control runs
-    /// show. A kill near a time of `contradictions` has no proof.
-    pub(super) fn unproven(
-        &self,
-        id: &str,
-        killed_by: Option<&String>,
-        killing_tests: &[String],
-        contradictions: &[Instant],
-    ) -> Vec<(Killer, Proof)> {
-        self.state()
-            .named(id, killed_by, killing_tests)
-            .filter(|(_, kill)| kill.proof != Proof::Proven || is_near(kill.at, contradictions))
-            .map(|(killer, kill)| (killer.clone(), kill.proof))
-            .collect()
+    /// What the control runs show about the kill `id`. With the times of the
+    /// `contradictions` of an unreliable run, a kill near one of them has no
+    /// proof, and a kill with no proof counts as failed.
+    pub(super) fn proof(&self, id: KillId, contradictions: Option<&[Instant]>) -> Proof {
+        let kill = self.state().kills.get(&id).copied();
+        let proof = kill.map_or(Proof::Open, |kill| kill.proof);
+        let Some(times) = contradictions else {
+            return proof;
+        };
+        if proof == Proof::Proven && kill.is_some_and(|kill| !is_near(kill.at, times)) {
+            Proof::Proven
+        } else {
+            Proof::Failed
+        }
     }
 }
 
@@ -628,7 +579,7 @@ impl Worker<'_> {
         &mut self,
         (job, caps): (&Job, Capabilities),
         tests: &[String],
-        attempt: Attempt,
+        mut attempt: Attempt,
         errors: &RunErrors,
     ) -> Result<ErrorKillCheck, ScheduleError> {
         let Some(facts) = self
@@ -642,8 +593,7 @@ impl Worker<'_> {
             kills.errors.iter().cloned().unzip();
         let is_proven = attempt.flags.contains(AttemptFlags::ERROR_KILL_PROVEN);
         let memo = self.memo;
-        memo.error_kills.note(
-            &job.id,
+        attempt.record = memo.error_kills.note(
             kills,
             (self.config.clock.now(), is_proven),
             |killer, file| facts.check_ms(killer, file, caps.test_filter),
@@ -761,61 +711,34 @@ impl Attempt {
         {
             return FirstKill::Kept;
         }
-        let unproven =
-            memo.error_kills
-                .unproven(&job.id, self.killed_by.as_ref(), &self.killing_tests, &[]);
-        if unproven.is_empty() {
+        let mut killers = self.killers();
+        let mut proofs = KillClaim::new(killers.clone(), self.record.clone())
+            .proofs(|id| memo.error_kills.proof(id, None));
+        proofs.retain(|(_, proof)| *proof != Proof::Proven);
+        if proofs.is_empty() {
             return FirstKill::Kept;
         }
         memo.error_kills.release(&job.id);
-        let failed = tests_with(&unproven, |proof| proof == Proof::Failed);
+        let failed = tests_with(&proofs, |proof| proof == Proof::Failed);
         self.dropped_tests.extend(failed.iter().cloned());
         self.dropped_tests.sort_unstable();
         self.dropped_tests.dedup();
-        self.flags = self.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
-        let all = tests_with(&unproven, |_| true);
-        if remove_killers(&all, &mut self.killed_by, &mut self.killing_tests) {
+        killers.is_matrix_complete = false;
+        let is_kept = killers.remove(&tests_with(&proofs, |_| true));
+        let is_void = !is_kept
+            && !killers.remove(&failed)
+            && proofs.iter().any(|(_, proof)| *proof == Proof::Failed);
+        self.set_killers(killers);
+        if is_kept {
             self.failure_kind = None;
             return FirstKill::Kept;
         }
-        let is_void = !remove_killers(&failed, &mut self.killed_by, &mut self.killing_tests)
-            && unproven.iter().any(|(_, proof)| *proof == Proof::Failed);
         if is_void {
             FirstKill::Void
         } else {
             FirstKill::Unproven
         }
     }
-}
-
-/// The tests of `killers` whose proof `takes` accepts.
-fn tests_with(killers: &[(Killer, Proof)], takes: impl Fn(Proof) -> bool) -> Vec<String> {
-    killers
-        .iter()
-        .filter(|(_, proof)| takes(*proof))
-        .filter_map(|(killer, _)| killer.test().cloned())
-        .collect()
-}
-
-/// Removes `unproven` from the killers of a result. False, with no change,
-/// when no killer is left.
-fn remove_killers(
-    unproven: &[String],
-    killed_by: &mut Option<String>,
-    killing_tests: &mut Vec<String>,
-) -> bool {
-    let is_proven = |test: &String| !unproven.contains(test);
-    let first = killed_by
-        .iter()
-        .chain(killing_tests.iter())
-        .find(|test| is_proven(test))
-        .cloned();
-    if first.is_none() {
-        return false;
-    }
-    *killed_by = first;
-    killing_tests.retain(is_proven);
-    true
 }
 
 /// Gives each mutant and each edit whose kill has no proof its final status,
@@ -832,87 +755,56 @@ pub(super) fn settle_error_kills(
     memo: &ControlMemo,
     contradictions: Option<&[Instant]>,
 ) -> usize {
-    let mut withdrawn = 0;
-    let times = contradictions.unwrap_or_default();
-    let is_wrong = |proof: Proof| contradictions.is_some() || proof == Proof::Failed;
-    let mut findings = Vec::new();
+    let mut withdrawn = Vec::new();
     for (id, result) in &mut outcome.results {
-        if result.status != MutantStatus::Killed {
+        let Some(claim) = result.verdict.claim() else {
             continue;
+        };
+        let verdict = claim
+            .clone()
+            .judge(|kill| memo.error_kills.proof(kill, contradictions));
+        let keeps_killers = verdict.killers() == result.verdict.killers();
+        if !(keeps_killers && matches!(verdict, MutantVerdict::Settled(_))) {
+            outcome.cache_keys.remove(id);
         }
-        let unproven =
-            memo.error_kills
-                .unproven(id, result.killed_by.as_ref(), &result.killing_tests, times);
-        if unproven.is_empty() {
-            continue;
-        }
-        outcome.cache_keys.remove(id);
-        if !unproven.iter().any(|(_, proof)| is_wrong(*proof)) {
-            continue;
-        }
-        let wrong = tests_with(&unproven, is_wrong);
-        if result.withdraw_kill(&wrong) {
-            withdrawn += 1;
+        if matches!(verdict, MutantVerdict::Unproven(UnprovenKill::Refuted)) {
+            withdrawn.push(id.clone());
             outcome.unretried.retain(|unretried| unretried != id);
-            if contradictions.is_none() {
-                findings.push(withdrawn_finding(id));
-            }
+            result.failure_kind = None;
+        } else if !keeps_killers {
+            result.failure_kind = None;
         }
+        result.verdict = verdict;
     }
     for overlay in &plan.overlays {
         let Some(result) = outcome.overlay_results.get_mut(&overlay.key) else {
             continue;
         };
-        if result.status != MutantStatus::Killed {
+        let Some(claim) = result.verdict.claim() else {
             continue;
+        };
+        result.verdict = claim
+            .clone()
+            .judge_any(|kill| memo.overlay_kills.proof(kill, contradictions));
+        if !matches!(result.verdict, MutantVerdict::Settled(_)) {
+            result.cache_key = None;
         }
-        let kills = &memo.overlay_kills;
-        let entry_id = super::overlay_entry_id(&overlay.patch_sha256);
-        let mut tests = kills.tests_of(&entry_id);
-        let unproven = kills.unproven(&entry_id, result.killed_by.as_ref(), &tests, times);
-        let is_open = |test: &String| tests_with(&unproven, |_| true).contains(test);
-        if unproven.is_empty() || result.killed_by.as_ref().is_some_and(|test| !is_open(test)) {
-            continue;
-        }
-        if let Some(proven) = tests.iter().find(|test| !is_open(test)) {
-            result.killed_by = Some(proven.clone());
-            continue;
-        }
-        result.cache_key = None;
-        if unproven.iter().any(|(_, proof)| is_wrong(*proof)) {
-            let wrong = tests_with(&unproven, is_wrong);
-            if remove_killers(&wrong, &mut result.killed_by, &mut tests) {
-                continue;
-            }
-            withdrawn += 1;
-            result.status = MutantStatus::RuntimeError;
-            result.killed_by = None;
-            if contradictions.is_none() {
-                findings.push(withdrawn_finding(&overlay.mutant_id));
-            }
+        if matches!(
+            result.verdict,
+            MutantVerdict::Unproven(UnprovenKill::Refuted)
+        ) {
+            withdrawn.push(overlay.mutant_id.clone());
         }
     }
+    let times = contradictions.unwrap_or_default();
     for kills in [&memo.error_kills, &memo.overlay_kills] {
         write_journal(config, kills.settled(None, times));
     }
-    outcome.findings.extend(findings);
-    withdrawn
-}
-
-impl MutantOutcome {
-    /// Removes the `unproven` killers. True when no killer is left, so the
-    /// mutant is `runtime_error`.
-    fn withdraw_kill(&mut self, unproven: &[String]) -> bool {
-        self.flags = self.flags.without(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
-        self.failure_kind = None;
-        if remove_killers(unproven, &mut self.killed_by, &mut self.killing_tests) {
-            return false;
-        }
-        self.status = MutantStatus::RuntimeError;
-        self.killed_by = None;
-        self.killing_tests.clear();
-        true
+    if contradictions.is_none() {
+        let findings = withdrawn.iter().map(|id| withdrawn_finding(id));
+        outcome.findings.extend(findings);
     }
+    withdrawn.len()
 }
 
 fn withdrawn_finding(id: &str) -> ScheduleFinding {

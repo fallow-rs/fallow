@@ -510,7 +510,7 @@ fn loop_timeout_run(test_run: bool, endless: bool) -> (ScheduleOutcome, FakeSpaw
 #[test]
 fn a_loop_timeout_on_durations_of_a_test_run_runs_again_in_the_measured_window() {
     let (outcome, spawner) = loop_timeout_run(true, false);
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Survived);
     let windows: Vec<(u64, Option<u64>)> = spawner
         .runs()
         .iter()
@@ -542,7 +542,7 @@ fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
     });
     let outcome =
         run_schedule(&spawner, &reach_plan(&["m1"]), &stored_config(&store, 1)).expect("run");
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Timeout);
     let mutant_runs = spawner
         .runs()
         .iter()
@@ -558,7 +558,7 @@ fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
 #[test]
 fn a_loop_timeout_on_stored_dry_run_durations_stays_final() {
     let (outcome, spawner) = loop_timeout_run(false, false);
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Timeout);
     assert!(
         !outcome.results["m1"]
             .flags

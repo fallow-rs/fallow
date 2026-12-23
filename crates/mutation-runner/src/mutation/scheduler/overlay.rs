@@ -27,8 +27,9 @@ use super::super::protocol::{
 use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::control::{CONTROL_RUN_FAILURE, ControlMemo};
 use super::dry_facts::passing_order;
-use super::error_proof::{AttemptKills, FileCheck, Killer, Proof, journal_settled};
-use super::stored::{CachedResult, overlay_entry_id};
+use super::error_proof::{AttemptKills, FileCheck, journal_settled};
+use super::kill::{Killer, Killers, MutantVerdict, Proof};
+use super::stored::{FinalRun, overlay_entry_id};
 use super::{
     DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
     SchedulePlan, WATCHDOG_GRACE_MS, version_error, window,
@@ -76,8 +77,7 @@ impl ScheduledOverlay {
 /// The result of one overlay edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverlayOutcome {
-    pub status: MutantStatus,
-    pub killed_by: Option<String>,
+    pub verdict: MutantVerdict,
     pub covering_tests: Vec<String>,
     pub cached: bool,
     pub resumed: bool,
@@ -88,10 +88,19 @@ pub struct OverlayOutcome {
 }
 
 impl OverlayOutcome {
+    #[must_use]
+    pub const fn status(&self) -> MutantStatus {
+        self.verdict.status()
+    }
+
+    #[must_use]
+    pub fn killed_by(&self) -> Option<&String> {
+        self.verdict.killers().killed_by.as_ref()
+    }
+
     pub(super) fn no_coverage(patch_sha256: &str) -> Self {
         Self {
-            status: MutantStatus::NoCoverage,
-            killed_by: None,
+            verdict: MutantVerdict::without_killer(MutantStatus::NoCoverage),
             covering_tests: Vec::new(),
             cached: false,
             resumed: false,
@@ -103,8 +112,7 @@ impl OverlayOutcome {
 
     fn pending(patch_sha256: &str, covering_tests: Vec<String>) -> Self {
         Self {
-            status: MutantStatus::Pending,
-            killed_by: None,
+            verdict: MutantVerdict::without_killer(MutantStatus::Pending),
             covering_tests,
             cached: false,
             resumed: false,
@@ -421,8 +429,7 @@ fn handle_extra_baseline_status(
         outcome.overlay_results.insert(
             overlay.key.clone(),
             OverlayOutcome {
-                status: MutantStatus::RuntimeError,
-                killed_by: None,
+                verdict: MutantVerdict::without_killer(MutantStatus::RuntimeError),
                 covering_tests: Vec::new(),
                 cached: false,
                 resumed: false,
@@ -730,17 +737,16 @@ fn stored_overlay(
                 .and_then(|cache| cache.get(&entry_id, key))
                 .map(|hit| (hit, StoredSource::Cache))
         })?;
-    let valid_status =
-        hit.status == MutantStatus::Killed || (hit.status == MutantStatus::Survived && hit.retried);
-    let valid_killer = hit.killed_by.as_deref().is_none_or(|test| {
+    let valid_status = hit.status() == MutantStatus::Killed
+        || (hit.status() == MutantStatus::Survived && hit.retried);
+    let valid_killer = hit.killed_by().is_none_or(|test| {
         facts.passing.contains_key(test) || extra.facts.passing.contains_key(test)
     });
     if !valid_status || !valid_killer {
         return None;
     }
     Some(OverlayOutcome {
-        status: hit.status,
-        killed_by: hit.killed_by,
+        verdict: MutantVerdict::Settled(hit.verdict),
         covering_tests: covering_tests.to_vec(),
         cached: matches!(source, StoredSource::Cache),
         resumed: matches!(source, StoredSource::Journal),
@@ -842,15 +848,17 @@ impl<'a> OverlayPhase<'a> {
     ) -> Result<(String, OverlayOutcome, Option<ScheduleFinding>), ScheduleError> {
         let watchdog = Duration::from_millis(job.watchdog_ms);
         let first = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
-        self.note_error_kill(&job, &first)?;
         match first {
-            AttemptOutcome::Killed { killed_by, .. } => {
-                self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), false);
+            AttemptOutcome::Killed {
+                killed_by,
+                by_error,
+            } => {
+                let verdict = self.note_kill(&job, killed_by, &by_error)?;
+                self.journal_final(&job, &verdict, false);
                 Ok((
                     job.overlay.key.clone(),
                     OverlayOutcome {
-                        status: MutantStatus::Killed,
-                        killed_by,
+                        verdict,
                         covering_tests: job.covering_tests,
                         cached: false,
                         resumed: false,
@@ -874,8 +882,7 @@ impl<'a> OverlayPhase<'a> {
             AttemptOutcome::RuntimeError(finding) => Ok((
                 job.overlay.key.clone(),
                 OverlayOutcome {
-                    status: MutantStatus::RuntimeError,
-                    killed_by: None,
+                    verdict: MutantVerdict::without_killer(MutantStatus::RuntimeError),
                     covering_tests: job.covering_tests,
                     cached: false,
                     resumed: false,
@@ -897,19 +904,21 @@ impl<'a> OverlayPhase<'a> {
             .map(|(file, _)| file)
     }
 
-    /// Notes the kill of `attempt` when its test threw an error, and dry-runs
-    /// the test file with no edit when a check is due. See
-    /// [`super::error_proof`].
-    fn note_error_kill(
+    /// The verdict of a kill by `killed_by`. When its test threw an error, the
+    /// kill needs a proof, and a check that is due dry-runs the test file with
+    /// no edit. See [`super::error_proof`].
+    fn note_kill(
         &self,
         job: &OverlayJob<'_>,
-        attempt: &AttemptOutcome,
-    ) -> Result<(), ScheduleError> {
-        let AttemptOutcome::Killed { by_error, .. } = attempt else {
-            return Ok(());
-        };
+        killed_by: Option<String>,
+        by_error: &KillErrors,
+    ) -> Result<MutantVerdict, ScheduleError> {
+        let mut others = Vec::new();
         let errors: Vec<(Killer, String)> = match by_error {
-            KillErrors::None => return Ok(()),
+            KillErrors::None => {
+                others.push(killed_by.clone().map_or(Killer::Run, Killer::Test));
+                Vec::new()
+            }
             KillErrors::Tests(tests) => tests
                 .iter()
                 .filter_map(|test| Some((Killer::Test(test.clone()), self.file_of(test)?.clone())))
@@ -925,12 +934,8 @@ impl<'a> OverlayPhase<'a> {
         let files: BTreeSet<String> = errors.iter().map(|(_, file)| file.clone()).collect();
         let kills = &self.memo.overlay_kills;
         let now = self.config.clock.now();
-        kills.note(
-            &overlay_entry_id(&job.overlay.patch_sha256),
-            AttemptKills {
-                errors,
-                others: Vec::new(),
-            },
+        let record = kills.note(
+            AttemptKills { errors, others },
             (now, false),
             // The control run is a dry run of the whole file.
             |killer, file| {
@@ -947,7 +952,15 @@ impl<'a> OverlayPhase<'a> {
             }
         }
         journal_settled(self.config, self.memo, kills);
-        Ok(())
+        let killers = Killers {
+            killed_by,
+            ..Killers::default()
+        };
+        Ok(MutantVerdict::observed(
+            MutantStatus::Killed,
+            killers,
+            record,
+        ))
     }
 
     /// Checks each kill by an error that is still open after the last edit.
@@ -1005,7 +1018,8 @@ impl<'a> OverlayPhase<'a> {
         let second = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
         let (status, retried, finding, cache_key) = match second {
             AttemptOutcome::Survived => {
-                self.journal_final(&job, MutantStatus::Survived, None, true);
+                let survived = MutantVerdict::without_killer(MutantStatus::Survived);
+                self.journal_final(&job, &survived, true);
                 (MutantStatus::Survived, true, None, job.cache_key)
             }
             AttemptOutcome::Killed { .. } | AttemptOutcome::Timeout => {
@@ -1021,8 +1035,7 @@ impl<'a> OverlayPhase<'a> {
         Ok((
             job.overlay.key.clone(),
             OverlayOutcome {
-                status,
-                killed_by: None,
+                verdict: MutantVerdict::without_killer(status),
                 covering_tests: job.covering_tests,
                 cached: false,
                 resumed: false,
@@ -1048,26 +1061,32 @@ impl<'a> OverlayPhase<'a> {
             ));
         }
         let second = run_attempt(self.spawner, self.config, &job, doubled, doubled_timeout_ms)?;
-        self.note_error_kill(&job, &second)?;
-        let (status, killed_by, retried, finding, cache_key) = match second {
-            AttemptOutcome::Timeout => (MutantStatus::Timeout, None, true, None, None),
-            AttemptOutcome::Killed { killed_by, .. } => {
-                self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), true);
-                (MutantStatus::Killed, killed_by, true, None, job.cache_key)
+        let unkilled = MutantVerdict::without_killer;
+        let (verdict, retried, finding, cache_key) = match second {
+            AttemptOutcome::Timeout => (unkilled(MutantStatus::Timeout), true, None, None),
+            AttemptOutcome::Killed {
+                killed_by,
+                by_error,
+            } => {
+                let verdict = self.note_kill(&job, killed_by, &by_error)?;
+                self.journal_final(&job, &verdict, true);
+                (verdict, true, None, job.cache_key)
             }
-            AttemptOutcome::Survived => (MutantStatus::Flaky, None, true, None, None),
+            AttemptOutcome::Survived => (unkilled(MutantStatus::Flaky), true, None, None),
             AttemptOutcome::Interrupted | AttemptOutcome::BudgetExpired => {
-                (MutantStatus::Pending, None, false, None, None)
+                (unkilled(MutantStatus::Pending), false, None, None)
             }
-            AttemptOutcome::RuntimeError(finding) => {
-                (MutantStatus::RuntimeError, None, true, Some(finding), None)
-            }
+            AttemptOutcome::RuntimeError(finding) => (
+                unkilled(MutantStatus::RuntimeError),
+                true,
+                Some(finding),
+                None,
+            ),
         };
         Ok((
             job.overlay.key.clone(),
             OverlayOutcome {
-                status,
-                killed_by,
+                verdict,
                 covering_tests: job.covering_tests,
                 cached: false,
                 resumed: false,
@@ -1079,27 +1098,20 @@ impl<'a> OverlayPhase<'a> {
         ))
     }
 
-    fn journal_final(
-        &self,
-        job: &OverlayJob<'_>,
-        status: MutantStatus,
-        killed_by: Option<&str>,
-        retried: bool,
-    ) {
+    fn journal_final(&self, job: &OverlayJob<'_>, verdict: &MutantVerdict, retried: bool) {
         if let (Some(journal), Some(key)) = (&self.config.journal, &job.cache_key) {
-            let result = CachedResult {
-                status,
-                killed_by: killed_by.map(str::to_owned),
-                killing_tests: Vec::new(),
-                kill_matrix_complete: false,
+            let run = FinalRun {
+                status: verdict.status(),
                 duration_ms: None,
                 retried,
-                timeout_cause: None,
             };
             let entry_id = overlay_entry_id(&job.overlay.patch_sha256);
-            if !self.memo.overlay_kills.hold(&entry_id, key, &result) {
-                journal.append(&entry_id, key, &result);
-            }
+            self.memo.overlay_kills.journal(
+                journal.as_ref(),
+                (&entry_id, key),
+                verdict.clone(),
+                run,
+            );
         }
     }
 }
@@ -1353,7 +1365,7 @@ fn unedited_proof(dry: &DryRunResult, file: &str, killer: &Killer) -> Proof {
         Killer::Test(killer) => tests
             .find(|test| test.test_id == *killer)
             .map(|test| test.status),
-        Killer::File(_) => tests.next().map(|_| TestStatus::Pass),
+        Killer::File(_) | Killer::Run => tests.next().map(|_| TestStatus::Pass),
     };
     match status {
         Some(TestStatus::Pass) => Proof::Proven,

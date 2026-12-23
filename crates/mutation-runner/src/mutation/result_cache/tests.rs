@@ -674,11 +674,15 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                     MutantOutcome {
                         flags: MutantOutcomeFlags::empty()
                             .with_value(MutantOutcomeFlags::CACHED, cached),
-                        status,
+                        verdict: MutantVerdict::Settled(SettledVerdict::from_store(
+                            status,
+                            Killers {
+                                killed_by: (status == MutantStatus::Killed)
+                                    .then(|| "test/a.test.ts::adds".to_owned()),
+                                ..Killers::default()
+                            },
+                        )),
                         prune_reason: None,
-                        killing_tests: Vec::new(),
-                        killed_by: (status == MutantStatus::Killed)
-                            .then(|| "test/a.test.ts::adds".to_owned()),
                         covering_tests: vec!["test/a.test.ts::adds".to_owned()],
                         duration_ms: Some(7),
                         attempts: Vec::new(),
@@ -762,12 +766,15 @@ fn killed_survived_and_confirmed_timeout_results_are_stored_with_the_not_keyed_l
 
     let reopened = open(dir.path());
     let hit = reopened.get("killed", "k1").expect("a hit");
-    assert_eq!(hit.status, MutantStatus::Killed);
-    assert_eq!(hit.killed_by.as_deref(), Some("test/a.test.ts::adds"));
+    assert_eq!(hit.status(), MutantStatus::Killed);
+    assert_eq!(
+        hit.killed_by().map(String::as_str),
+        Some("test/a.test.ts::adds")
+    );
     assert_eq!(hit.duration_ms, Some(7));
     assert_eq!(hit.timeout_cause, None);
     let timeout_hit = reopened.get("timeout", "k4").expect("a timeout hit");
-    assert_eq!(timeout_hit.status, MutantStatus::Timeout);
+    assert_eq!(timeout_hit.status(), MutantStatus::Timeout);
     assert_eq!(
         timeout_hit.timeout_cause,
         Some(MutantTimeoutCause::LoopCheck)
@@ -846,11 +853,11 @@ fn confirmed_timeouts_are_cached_while_unretried_timeouts_stay_uncached() {
 
     let reopened = open(dir.path());
     let loop_hit = reopened.get("confirmed_loop", "k1").expect("loop hit");
-    assert_eq!(loop_hit.status, MutantStatus::Timeout);
+    assert_eq!(loop_hit.status(), MutantStatus::Timeout);
     assert!(!loop_hit.retried);
     assert_eq!(loop_hit.timeout_cause, Some(MutantTimeoutCause::LoopCheck));
     let clock_hit = reopened.get("confirmed_clock", "k2").expect("clock hit");
-    assert_eq!(clock_hit.status, MutantStatus::Timeout);
+    assert_eq!(clock_hit.status(), MutantStatus::Timeout);
     assert!(clock_hit.retried);
     assert_eq!(clock_hit.timeout_cause, Some(MutantTimeoutCause::Clock));
     assert!(reopened.get("unretried_timeout", "k3").is_none());
@@ -943,20 +950,26 @@ fn matrix_cache_roundtrip_keeps_complete_killers_and_rejects_partial_evidence() 
         &[("m1", "matrix:k1"), ("m2", "matrix:k2")],
     );
     let first = run.results.get_mut("m1").unwrap();
-    first.killing_tests = vec![
-        "test/a.test.ts::adds".to_owned(),
-        "test/a.test.ts::again".to_owned(),
-    ];
-    first.flags = first.flags.with(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
+    first.verdict = MutantVerdict::Settled(SettledVerdict::from_store(
+        MutantStatus::Killed,
+        Killers {
+            killed_by: Some("test/a.test.ts::adds".to_owned()),
+            killing_tests: vec![
+                "test/a.test.ts::adds".to_owned(),
+                "test/a.test.ts::again".to_owned(),
+            ],
+            is_matrix_complete: true,
+        },
+    ));
     cache.record(&run);
     cache.save().unwrap();
     let next = open(dir.path());
     let hit = next.get("m1", "matrix:k1").unwrap();
     assert_eq!(
-        hit.killing_tests,
+        hit.killing_tests(),
         ["test/a.test.ts::adds", "test/a.test.ts::again"]
     );
-    assert!(hit.kill_matrix_complete);
+    assert!(hit.is_matrix_complete());
     assert!(next.get("m1", "k1").is_none());
     assert!(next.get("m2", "matrix:k2").is_none());
 }
@@ -1199,8 +1212,14 @@ fn overlay_cache_key_and_record_rules() {
 
     let mut sched = outcome(&[], &[]);
     let make = |status, retried, patch: &str, key: Option<String>| OverlayOutcome {
-        status,
-        killed_by: (status == MutantStatus::Killed).then(|| "test/a.test.ts::adds".to_owned()),
+        verdict: MutantVerdict::Settled(SettledVerdict::from_store(
+            status,
+            Killers {
+                killed_by: (status == MutantStatus::Killed)
+                    .then(|| "test/a.test.ts::adds".to_owned()),
+                ..Killers::default()
+            },
+        )),
         covering_tests: tests.clone(),
         cached: false,
         resumed: false,
@@ -1255,11 +1274,11 @@ fn overlay_cache_key_and_record_rules() {
     let killed = reopened
         .get(&overlay_entry_id(&patch_a), &key_a)
         .expect("killed overlay stored");
-    assert_eq!(killed.status, MutantStatus::Killed);
+    assert_eq!(killed.status(), MutantStatus::Killed);
     let survived = reopened
         .get(&overlay_entry_id(&patch_b), &key_b)
         .expect("confirmed survived overlay stored");
-    assert_eq!(survived.status, MutantStatus::Survived);
+    assert_eq!(survived.status(), MutantStatus::Survived);
     assert!(survived.retried);
     assert!(reopened.get(&overlay_entry_id(&patch_c), "key-c").is_none());
     assert!(reopened.get(&overlay_entry_id(&patch_d), "key-d").is_none());

@@ -65,8 +65,8 @@ impl KillOrder {
         let mut stored: Vec<(&String, &String)> = outcome
             .results
             .iter()
-            .filter(|(_, result)| result.status == MutantStatus::Killed)
-            .filter_map(|(id, result)| Some((id, result.killed_by.as_ref()?)))
+            .filter(|(_, result)| result.status() == MutantStatus::Killed)
+            .filter_map(|(id, result)| Some((id, result.killed_by()?)))
             .collect();
         stored.sort_unstable();
         for (id, test) in stored {

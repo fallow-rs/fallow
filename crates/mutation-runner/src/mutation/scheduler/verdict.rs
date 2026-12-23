@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use fallow_output::{MutantAttempt, MutantFailureKind, MutantStatus};
 
+use super::kill::Killers;
 use super::retry_set::{retried_status, retry_status, timeout_confirmation_status};
 use super::{Attempt, AttemptFlags, Job, JobFlags};
 
@@ -16,7 +17,7 @@ pub(super) enum ConfirmKind {
     /// Retry that returned a load-era `error` kill after a first run that did
     /// not kill the mutant. The kill passed its control check and needs a
     /// repeat under the mutant.
-    ErrorKill(KillEvidence),
+    ErrorKill(Killers),
     /// Two runs that each ended in an `error` kill, but by different tests.
     /// One more run of only these two tests decides: a kill by one of them
     /// repeats an earlier kill (#7301).
@@ -36,13 +37,7 @@ pub(super) struct PendingConfirm {
 pub(super) struct FirstRun {
     pub(super) status: MutantStatus,
     pub(super) duration_ms: Option<u64>,
-    pub(super) kill: KillEvidence,
-}
-
-pub(super) struct KillEvidence {
-    pub(super) killed_by: Option<String>,
-    pub(super) killing_tests: Vec<String>,
-    pub(super) kill_matrix_complete: bool,
+    pub(super) kill: Killers,
 }
 
 pub(super) enum RetryDecision {
@@ -102,13 +97,7 @@ fn replaced_kill(attempt: &Attempt) -> RetryDecision {
 /// `error` kill as a detection.
 fn unconfirmed_kill(status: MutantStatus, attempt: &Attempt) -> Option<ConfirmKind> {
     (status == MutantStatus::Killed && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED))
-        .then(|| {
-            ConfirmKind::ErrorKill(KillEvidence {
-                killed_by: attempt.killed_by.clone(),
-                killing_tests: attempt.killing_tests.clone(),
-                kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
-            })
-        })
+        .then(|| ConfirmKind::ErrorKill(attempt.killers()))
 }
 
 /// True when `job` repeats an `error` kill outside the target mode.
@@ -168,7 +157,7 @@ impl PendingConfirm {
     }
 }
 
-impl KillEvidence {
+impl Killers {
     /// A target kill or an error kill needs the same killers in both runs. An
     /// assertion failure of another test also confirms an error kill, because
     /// an assertion kill needs no repeat (#7301).
@@ -195,7 +184,7 @@ impl KillEvidence {
         };
         let mut verdict = Verdict::new(status, earlier_ms, attempt);
         verdict.kill_matrix_complete &=
-            self.kill_matrix_complete && same_killers && status == MutantStatus::Killed;
+            self.is_matrix_complete && same_killers && status == MutantStatus::Killed;
         RetryDecision::Final(verdict)
     }
 
