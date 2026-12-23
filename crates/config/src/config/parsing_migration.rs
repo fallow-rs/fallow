@@ -39,6 +39,18 @@ pub(super) fn canonicalize_source_aliases(value: &mut serde_json::Value) {
     }
     canonicalize_audit_baseline_paths(value);
     canonicalize_rule_aliases(value);
+    if let Some(email_mode) = value.pointer_mut("/health/ownership/emailMode")
+        && email_mode.as_str() == Some("hash")
+    {
+        *email_mode = serde_json::Value::String("anonymized".into());
+    }
+}
+
+fn has_removed_email_mode_hash(value: &serde_json::Value) -> bool {
+    value
+        .pointer("/health/ownership/emailMode")
+        .and_then(serde_json::Value::as_str)
+        == Some("hash")
 }
 
 fn canonicalize_audit_baseline_paths(value: &mut serde_json::Value) {
@@ -258,6 +270,7 @@ impl FallowConfig {
             || value.pointer("/audit/failOnWarnings").is_some()
             || value.pointer("/workspaces/packages").is_some()
             || value.pointer("/security/categories").is_some()
+            || has_removed_email_mode_hash(value)
             || has_known_alias(value)
             || value["overrides"]
                 .as_array()
@@ -351,7 +364,8 @@ impl FallowConfig {
             let needs_upgrade = old_paths
                 || needs_clone_keys
                 || value.get("regression").is_some()
-                || uses_v3_config_names(value);
+                || uses_v3_config_names(value)
+                || has_removed_email_mode_hash(value);
             if !needs_upgrade {
                 continue;
             }
@@ -431,5 +445,53 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn removed_email_mode_hash_is_detected_as_v3_signal_and_reports_package_source() {
+        let hash_doc = serde_json::json!({"health":{"ownership":{"emailMode":"hash"}}});
+        let anonymized_doc = serde_json::json!({"health":{"ownership":{"emailMode":"anonymized"}}});
+        assert!(FallowConfig::value_has_known_v3_signal(&hash_doc));
+        assert!(FallowConfig::value_needs_v4_upgrade(&hash_doc));
+        assert!(!FallowConfig::value_has_known_v3_signal(&anonymized_doc));
+        assert!(!FallowConfig::value_needs_v4_upgrade(&anonymized_doc));
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let package = root.join("node_modules/@acme/fallow");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@acme/fallow","main":"c.json"}"#,
+        )
+        .unwrap();
+        let package_config = package.join("c.json");
+        std::fs::write(
+            &package_config,
+            r#"{"health":{"ownership":{"emailMode":"hash"}}}"#,
+        )
+        .unwrap();
+        let config = root.join(".fallowrc.json");
+        std::fs::write(&config, r#"{"extends":"npm:@acme/fallow"}"#).unwrap();
+
+        let (merged, packages) =
+            FallowConfig::migration_input(&root, &config, |_, _, _| Ok(())).unwrap();
+        assert_eq!(merged["health"]["ownership"]["emailMode"], "anonymized");
+        assert_eq!(packages, vec![package_config]);
+
+        let local_parent = root.join("base.json");
+        std::fs::write(
+            &local_parent,
+            r#"{"health":{"ownership":{"emailMode":"hash"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(&config, r#"{"extends":"./base.json"}"#).unwrap();
+        let error = FallowConfig::migration_input(&root, &config, |_, _, _| Ok(()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("base.json") && error.contains("fallow migrate v4 --write --config"),
+            "{error}"
+        );
     }
 }

@@ -114,11 +114,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that match on `kind === "inspect_target"` to match on `"inspect-target"`.
 - **Remove the legacy `hash` ownership email mode alias.** Use `anonymized`
   instead of `hash` in `health.ownership.emailMode`, `--ownership-emails`,
-  MCP `ownership_email_mode`, and Node-API `ownershipEmails`. Passing `hash`
-  fails with exit code 2 and names `anonymized`. `fallow migrate v4` rewrites
-  `health.ownership.emailMode: "hash"` to `"anonymized"`.
-  `ContributorIdentifierFormat::Hash` is removed from the health output
-  schema.
+  MCP `ownership_email_mode`, and Node-API `ownershipEmails`. On `hash`, the
+  CLI and config loader exit with code 2, MCP returns a validation error, and
+  Node-API returns `InvalidArg`; each error names `anonymized`.
+  `fallow migrate v4` rewrites `health.ownership.emailMode: "hash"` to
+  `"anonymized"`. `ContributorIdentifierFormat::Hash` is removed from the
+  health output schema.
 - **Remove the no-op VS Code setting `fallow.diagnostics.statusBar`.** The
   separate status bar eye button was already removed in v3. Use
   **Hide findings in the editor** in the Fallow status bar menu, or the
