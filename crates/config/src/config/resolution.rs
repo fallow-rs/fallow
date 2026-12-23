@@ -190,8 +190,18 @@ pub struct ConfigOverride {
     /// Setting one here triggers an `override-rule-ineffective` diagnostic
     /// pointing to the supported option.
     ///
-    /// For most other rules, an override cannot turn on detection if the rule
-    /// is `off` at the top level.
+    /// When a rule is `off` at the top level, an override can turn it on only if
+    /// it is a security rule or one of `absent-component-prop`,
+    /// `added-dependency`, `added-suppression`, `code-duplication`,
+    /// `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`,
+    /// `high-cognitive-complexity`, `high-crap-score`,
+    /// `high-cyclomatic-complexity`, `introduced-clone-group`,
+    /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
+    /// `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
+    /// `code-duplication` markers), `test-only-branch`, `test-only-export`,
+    /// `thin-wrapper` and `weakened-test`. The detector of each other rule does
+    /// not run, and fallow reports the entry as an `override-rule-ineffective`
+    /// diagnostic.
     #[serde(default, deserialize_with = "super::rules::deserialize_override_rules")]
     pub rules: PartialRulesConfig,
 }
