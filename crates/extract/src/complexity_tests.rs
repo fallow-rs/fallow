@@ -146,13 +146,28 @@ fn optional_chaining_computed_member_adds_1() {
 }
 
 #[test]
+fn optional_chaining_counts_each_link_wherever_it_is() {
+    for (body, expected) in [
+        ("a?.b.c", 2),
+        ("a?.b?.c", 3),
+        ("a.b?.().c", 2),
+        ("a?.[0]?.name.trim()", 3),
+        ("a?.b!.c", 2),
+        ("(a?.b).c?.d", 3),
+        ("a?.#p.q", 2),
+        ("a.f(a?.b)?.c(a?.d.e)", 4),
+        ("a.b.c", 1),
+    ] {
+        let results = analyze(&format!("class C {{ #p; foo(a) {{ return {body}; }} }}"));
+        assert_eq!(find_fn(&results, "foo").cyclomatic, expected, "{body}");
+    }
+}
+
+#[test]
 fn optional_chaining_not_cognitive() {
     let results = analyze("function foo(obj) { return obj?.a?.b?.c; }");
     let f = find_fn(&results, "foo");
-    assert!(
-        f.cyclomatic > 1,
-        "optional chaining should increment cyclomatic"
-    );
+    assert_eq!(f.cyclomatic, 4, "each `?.` is one decision point");
     assert_eq!(
         f.cognitive, 0,
         "optional chaining should NOT increment cognitive"
@@ -1303,4 +1318,19 @@ fn template_titles_do_not_rename_named_generators() {
     assert!(all.contains(&"wrap(\"inner\")"), "{all:?}");
     assert!(!all.contains(&"Users.${op}"), "{all:?}");
     assert!(!all.contains(&"on(\"event ${id}\")"), "{all:?}");
+}
+
+#[test]
+fn optional_chain_contribution_is_on_the_line_of_its_link() {
+    let results = analyze(
+        "class C {\n  #p;\n  f(a) {\n    return a.b\n      ?.c\n      .d\n      ?.()\n      ?.[\n        0\n      ]\n      ?.\n      #p;\n  }\n}",
+    );
+    let mut lines: Vec<u32> = find_fn(&results, "f")
+        .contributions
+        .iter()
+        .filter(|c| c.kind == ComplexityContributionKind::OptionalChain)
+        .map(|c| c.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 7, 8, 11]);
 }

@@ -321,6 +321,28 @@ impl<'a> ComplexityVisitor<'a> {
         }
     }
 
+    /// Count one link of an optional chain. Each `?.` is a decision point of
+    /// its own, wherever it is in the chain: `a?.b?.c` has two, and `a?.b.c`
+    /// has one. The span of the link starts where the chain starts, which is
+    /// the wrong line for a chain over many lines. So record the `?.` token,
+    /// the first one after `object`.
+    fn count_optional_link(&mut self, optional: bool, object: &Expression<'_>) {
+        if !optional {
+            return;
+        }
+        let end = object.span().end;
+        let gap = self
+            .source
+            .get(end as usize..)
+            .and_then(|rest| rest.find("?."))
+            .and_then(|gap| u32::try_from(gap).ok())
+            .unwrap_or(0);
+        self.inc_cyclomatic(
+            Span::empty(end + gap),
+            ComplexityContributionKind::OptionalChain,
+        );
+    }
+
     /// Increment cyclomatic complexity for one `||` operator of a literal
     /// membership chain. The count is the same as [`Self::inc_cyclomatic`];
     /// only the recorded contribution carries the `literal_membership` flag.
@@ -942,11 +964,13 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_static_member_expression(&mut self, expr: &StaticMemberExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
         self.split.member(expr.span, expr.property.span);
         walk::walk_static_member_expression(self, expr);
     }
 
     fn visit_private_field_expression(&mut self, expr: &PrivateFieldExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
         self.split.member(expr.span, expr.field.span);
         walk::walk_private_field_expression(self, expr);
     }
@@ -969,31 +993,9 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         self.split.leave_type();
     }
 
-    fn visit_chain_expression(&mut self, expr: &ChainExpression<'ast>) {
-        match &expr.expression {
-            ChainElement::CallExpression(call) => {
-                if call.optional {
-                    self.inc_cyclomatic(call.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::StaticMemberExpression(member) => {
-                if member.optional {
-                    self.inc_cyclomatic(member.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::ComputedMemberExpression(member) => {
-                if member.optional {
-                    self.inc_cyclomatic(member.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::PrivateFieldExpression(field) => {
-                if field.optional {
-                    self.inc_cyclomatic(field.span, ComplexityContributionKind::OptionalChain);
-                }
-            }
-            ChainElement::TSNonNullExpression(_) => {}
-        }
-        walk::walk_chain_expression(self, expr);
+    fn visit_computed_member_expression(&mut self, expr: &ComputedMemberExpression<'ast>) {
+        self.count_optional_link(expr.optional, &expr.object);
+        walk::walk_computed_member_expression(self, expr);
     }
 
     fn visit_break_statement(&mut self, stmt: &BreakStatement<'ast>) {
@@ -1034,6 +1036,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'ast>) {
+        self.count_optional_link(call.optional, &call.callee);
         if let Expression::Identifier(callee) = &call.callee
             && is_hook_callee(callee.name.as_str())
         {
