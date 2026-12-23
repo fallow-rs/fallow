@@ -843,7 +843,7 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
+    /// Shared baseline file paths (`deadCode`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 

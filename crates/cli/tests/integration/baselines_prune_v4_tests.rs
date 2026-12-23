@@ -96,7 +96,7 @@ fn migrated(config: &str) -> TempDir {
     write(root, "src/dead.ts", "export const dead = 1;\n");
     let config: Value = serde_json::from_str(config).unwrap();
     for (kind, key, extra) in [
-        ("dead-code", "dead_code", &[][..]),
+        ("dead-code", "deadCode", &[][..]),
         ("health", "health", &["--baseline-mode", "identity"]),
         ("duplication", "duplication", &[]),
     ] {
