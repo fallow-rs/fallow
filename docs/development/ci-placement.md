@@ -343,6 +343,8 @@ without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
 its caches, because a re-run of a failed release job reuses them.
 `release-validation.yml`
 saves only for a release or a manual run on `main`, not for its weekly run.
+Its Windows test and lint jobs only restore the `windows-debug` entry, which
+`Windows path and subprocess handling` in `ci.yml` saves.
 `PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
 with `save-cache: 'false'`: they restore the caches of the release but never
 save one. `scripts/workflow-policy.test.mjs` checks this rule.
