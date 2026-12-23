@@ -9,19 +9,29 @@ fn relative(root: &std::path::Path, path: &std::path::Path) -> String {
 
 #[test]
 fn astro_integration_entrypoints_credit_only_the_exports_that_astro_reads() {
-    // The integrations of the fixture register each file below `src` except
-    // `dead.astro`. Each registered file also has an export `extra` that Astro
-    // does not read. The adapter is the exception: it names its own exports.
+    // Each registered file of the fixture has an export that Astro does not
+    // read. An injected route that is not an `.astro` file is an endpoint, so
+    // Astro does not read the default export of `c.tsx`.
     let root = fixture_path("astro-integration-entrypoints");
     let config = create_config(root.clone());
     let results = crate::run(&config).expect("analysis should succeed");
 
-    let unused_files: Vec<String> = results
+    let mut unused_files: Vec<String> = results
         .unused_files
         .iter()
         .map(|finding| relative(&root, &finding.file.path))
         .collect();
-    assert_eq!(unused_files, ["src/routes/dead.astro"]);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        [
+            // Only a function of another library names this file.
+            "src/lib/not-astro.ts",
+            "src/routes/dead.astro",
+            // Astro ignores `entryPoint` when `entrypoint` has a value.
+            "src/routes/deprecated.ts",
+        ]
+    );
 
     let mut unused_exports: Vec<String> = results
         .unused_exports
@@ -43,22 +53,25 @@ fn astro_integration_entrypoints_credit_only_the_exports_that_astro_reads() {
             "src/integrations/pages/f.astro:extra",
             "src/integrations/pages/g.astro:extra",
             "src/integrations/pages/h.astro:extra",
+            "src/lib/adapter.ts:extra",
             "src/lib/client.ts:extra",
             "src/lib/directive.ts:extra",
             "src/lib/preview.ts:extra",
             "src/lib/server.ts:extra",
+            "src/lib/toolbar.ts:extra",
             "src/routes/a.astro:extra",
             "src/routes/b.ts:extra",
-            "src/routes/c.tsx:extra",
+            "src/routes/c.tsx:default",
             "src/routes/mw.ts:extra",
         ]
     );
 
     // An integration that registers two pages imports no name from them.
     assert!(results.duplicate_exports.is_empty());
-    // The pages import a constant of the integration that registers them. A
-    // `new URL(...)` is a lazy edge, but a path that Astro loads closes no cycle.
-    for page in ["d.astro", "g.astro"] {
+    // The pages import a constant of the integration that registers them. The
+    // `const` of a URL is an edge of its own, so `e.astro` and `f.astro` are
+    // not in this list.
+    for page in ["d.astro", "g.astro", "h.astro"] {
         assert!(
             results
                 .circular_dependencies

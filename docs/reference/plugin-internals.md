@@ -980,23 +980,28 @@ each path as a speculative import of the exports that Astro reads:
 
 | Function | Option | Exports |
 | --- | --- | --- |
-| `injectRoute` | `entrypoint`, `entryPoint` | the page or endpoint exports, by file extension |
+| `injectRoute` | `entrypoint`, else the deprecated `entryPoint` | the page exports for an `.astro` file, else the endpoint exports |
 | `addMiddleware` | `entrypoint` | `onRequest` |
 | `addClientDirective`, `addDevToolbarApp` | `entrypoint` | `default` |
 | `addRenderer` | `clientEntrypoint`, `serverEntrypoint` | `default` |
 | `setAdapter` | `previewEntrypoint` | `default` |
-| `setAdapter` | `serverEntrypoint` | every export, because the adapter names them |
+| `setAdapter` | `serverEntrypoint` | `createExports`, `start`, `default` and the names in `exports`; every export with `entrypointResolution: "auto"` |
+
+The name `injectRoute` is specific to Astro. The other functions count only in
+a file that has an `astro:config:setup` or `astro:config:done` hook, or that
+imports `astro`, because other libraries use the same names.
 
 An option value can be a string, a `new URL(..., import.meta.url)`, a join on
 the module directory, a `const` of one of these, or a conditional of them.
 Astro resolves a string as a package path and then from the project root. So a
 relative string resolves from the nearest package directory, and then from the
-analysis root. Another export of the module stays reportable, and a missing
-target gives no finding. An options object in a variable, a loop over a route
+analysis root. Another export of the module stays reportable. A missing target gives a
+finding only for a `new URL(...)` with a file extension. An options object in a variable, a loop over a route
 list and a path from a function call are not read.
 
 These imports have the path reference load kind. They close no cycle and cross
-no architecture boundary. They also do not make the integration a common
+no architecture boundary. A `new URL(...)` in a `const` is also an edge of its
+own, with the out-of-thread load kind. They also do not make the integration a common
 importer for `duplicate-export`: each page can export `prerender`.
 
 ## Built-in plugins on the manifest engine

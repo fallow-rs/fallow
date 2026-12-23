@@ -1485,8 +1485,8 @@ impl ModuleGraph {
                     .bindings
                     .iter()
                     .filter(|symbol| symbol.load_kind().gives_exports())
-                    .count()
-                    > re_export_count
+                    .nth(re_export_count)
+                    .is_some()
         }) {
             return true;
         }

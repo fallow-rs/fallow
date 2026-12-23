@@ -41,8 +41,6 @@ mod blocks;
 
 /// The exports that Astro reads from a page component or a Markdown page.
 pub const PAGE_EXPORTS: &[&str] = &["getStaticPaths", "prerender", "partial"];
-/// The exports that Astro reads from a page in a component framework.
-pub const COMPONENT_PAGE_EXPORTS: &[&str] = &["default", "getStaticPaths", "prerender", "partial"];
 /// The exports that Astro reads from an endpoint.
 pub const ENDPOINT_EXPORTS: &[&str] = &[
     "GET",

@@ -706,6 +706,9 @@ fallow_types::flag_set! {
         /// TypeScript reads `declare module 'pkg'` as an augmentation only in a
         /// module file. Transient visitor state; never persisted.
         IS_MODULE_FILE,
+        /// An object literal of the file has an Astro integration hook.
+        /// Transient visitor state; never persisted.
+        HAS_ASTRO_HOOK,
         CAPTURE_SUBCLASS_PROVENANCE,
         CAPTURE_FACTORY_PROPERTIES,
         /// Whether the walk is in a `static` class method, where `this` is the

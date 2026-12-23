@@ -11,13 +11,12 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 
 use crate::js_text::JsText;
-use crate::visitor::helpers::escape_glob_literal;
+use crate::visitor::helpers::{escape_glob_literal, is_meta_url_arg};
 use crate::{DynamicImportInfo, ImportedName};
 use fallow_types::extract::{DynamicImportPattern, ImportLoadKind, ModuleLoadMechanism};
 
 use super::super::super::ModuleInfoExtractor;
 use super::super::super::declarations::ModuleRelativePath;
-use super::super::visit_helpers::new_url_import_source;
 use super::visit_commands::CommandApi;
 
 #[path = "visit_impl_postcss_mixins.rs"]
@@ -235,13 +234,31 @@ impl ModuleInfoExtractor {
     pub(super) fn module_relative_url(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
         match expr.get_inner_expression() {
             Expression::NewExpression(url) => {
+                let [Argument::StringLiteral(target), base] = url.arguments.as_slice() else {
+                    return None;
+                };
+                let target = target.value.text();
+                let is_url =
+                    matches!(&url.callee, Expression::Identifier(name) if name.name == "URL");
+                if !is_url
+                    || !is_meta_url_arg(base)
+                    || target.contains(':')
+                    || target.ends_with('/')
+                {
+                    return None;
+                }
                 let mut path = ModuleRelativePath::default();
-                path.push(&new_url_import_source(url)?).then_some(path)
+                path.push(&target).then_some(path)
             }
             Expression::StaticMemberExpression(member)
                 if matches!(member.property.name.as_str(), "href" | "pathname") =>
             {
-                self.module_relative_url(&member.object)
+                match &member.object {
+                    Expression::Identifier(name) => {
+                        self.bound_module_relative_path(name.name.as_str())
+                    }
+                    url => self.module_relative_url(url),
+                }
             }
             Expression::CallExpression(call) if self.is_file_url_to_path_callee(&call.callee) => {
                 match call.arguments.first()?.as_expression()? {

@@ -13,7 +13,7 @@ use oxc_ast::ast::{
     Statement,
 };
 
-use fallow_extract::astro::{COMPONENT_PAGE_EXPORTS, ENDPOINT_EXPORTS, PAGE_EXPORTS};
+use fallow_extract::astro::{ENDPOINT_EXPORTS, PAGE_EXPORTS};
 
 use super::source_locations::{SourceLocations, is_active_config};
 use super::{Plugin, PluginResult, config_parser};
@@ -68,6 +68,7 @@ const PASSTHROUGH_IMAGE_SERVICE: &str = "passthroughImageService";
 /// i18n, middleware, container, schema).
 const VIRTUAL_MODULE_PREFIXES: &[&str] = &["astro:"];
 
+const COMPONENT_PAGE_EXPORTS: &[&str] = &["default", "getStaticPaths", "prerender", "partial"];
 const MIDDLEWARE_EXPORTS: &[&str] = &["onRequest"];
 const CONTENT_EXPORTS: &[&str] = &["collections"];
 const ACTION_EXPORTS: &[&str] = &["server"];
