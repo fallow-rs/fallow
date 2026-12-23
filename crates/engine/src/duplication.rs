@@ -343,6 +343,56 @@ pub(crate) fn source_token_kinds_equivalent(
         })
 }
 
+/// Whether two versions of a JS/TS file have the same syntax tree.
+///
+/// Positions, ordinary comments and whitespace outside JSX text do not count.
+/// Parentheses and `/* #__PURE__ */` comments are part of the tree. The
+/// duplication tokenizer gives no token for some syntax, such as `?.`, `!`, a
+/// `#private` name or a class member modifier. That syntax can change the
+/// findings of a file, so equal tokens do not prove that a finding exists at
+/// the base. A file with a syntax error is not equivalent.
+#[must_use]
+pub(crate) fn source_programs_equivalent(path: &Path, current: &str, base: &str) -> bool {
+    use fallow_extract::parse_bounded_for_file;
+    use oxc_allocator::Allocator;
+    use oxc_parser::{ParseOptions, Parser};
+    use oxc_span::{ContentEq, SourceType};
+
+    let Some(source_type) = detector::tokenize::standard_script_source_type(path) else {
+        return false;
+    };
+    // The parse of a `.js` file does not read JSX, and extraction then parses
+    // the file again as JSX.
+    let jsx_type = (source_type.is_javascript() && !source_type.is_jsx()).then(SourceType::jsx);
+    let options = ParseOptions {
+        // A CommonJS file can have a `return` at the top level.
+        allow_return_outside_function: true,
+        ..ParseOptions::default()
+    };
+    // The comparison goes as deep as the deepest of the two trees, so it runs
+    // inside the nesting guard of both sources.
+    parse_bounded_for_file(path, current, || {
+        parse_bounded_for_file(path, base, || {
+            std::iter::once(source_type)
+                .chain(jsx_type)
+                .any(|source_type| {
+                    let allocator = Allocator::default();
+                    let [current, base] = [current, base].map(|source| {
+                        Parser::new(&allocator, source, source_type)
+                            .with_options(options)
+                            .parse()
+                    });
+                    [&current, &base]
+                        .iter()
+                        .all(|parsed| !parsed.fatal_error && !parsed.diagnostics.has_errors())
+                        && current.program.content_eq(&base.program)
+                })
+        })
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 pub use crate::effective_severity::{apply_clone_severities, apply_duplication_marker_severities};
 
 /// `config` with the stale-marker check of clone detection turned off when

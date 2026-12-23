@@ -637,6 +637,7 @@ pub(super) fn js_ts_tokens_equivalent(path: &Path, current: &str, base: &str) ->
         return false;
     }
     crate::duplication::source_token_kinds_equivalent(path, current, base, false)
+        && crate::duplication::source_programs_equivalent(path, current, base)
 }
 
 #[cfg(test)]
