@@ -111,7 +111,9 @@ const fn zero_count(count: &usize) -> bool {
 
 /// Per-category finding counts for dead-code analysis. Always present in
 /// `CheckOutput`; when `--summary` is used the individual finding arrays are
-/// omitted but this object stays populated.
+/// omitted but this object stays populated. The JSON of `fallow dead-code`
+/// has no counts of the architecture rules, and the JSON of
+/// `fallow architecture` has only those.
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CheckSummary {

@@ -425,6 +425,20 @@ fn write_counts(body: &mut Object, counts: &Counts) {
     summary["total_findings"] = json!(counts.values().sum::<usize>());
 }
 
+/// Keep only the counts of the rules that the command `kind` owns. A count of
+/// zero for the rule of another command reads as a check that found nothing.
+pub(crate) fn retain_owned_counts(summary: &mut Object, kind: &str) {
+    let architecture = match kind {
+        "dead-code" => false,
+        "architecture" => true,
+        _ => return,
+    };
+    summary.retain(|key, _| {
+        matches!(key.as_str(), "total_findings" | "by_rule")
+            || crate::ARCHITECTURE_RESULT_KEYS.contains(&key.as_str()) == architecture
+    });
+}
+
 fn project_section(body: &mut Object, kind: &str) -> Counts {
     let mut counts = Counts::new();
     let grouped = kind.ends_with("-grouped");
@@ -449,6 +463,9 @@ fn project_section(body: &mut Object, kind: &str) -> Counts {
         && let Some(value) = summary.shift_remove("baseline_staleness")
     {
         body.insert("baseline_staleness".into(), value);
+    }
+    if let Some(summary) = body.get_mut("summary").and_then(Value::as_object_mut) {
+        retain_owned_counts(summary, kind);
     }
     write_counts(body, &counts);
     counts

@@ -995,6 +995,9 @@ versions describe those releases.
   a `location`, an `actions` array and rule-specific `details`. The optional
   `attribution` object is reserved for change attribution. Use
   `summary.by_rule` for counts. Group entries use the same finding shape.
+  The other counts in `summary` cover only the rules of the command. A
+  `dead-code` report has no count for cycles, boundaries or policy, and an
+  `architecture` report has no count for a dead-code rule.
   The `_meta` object carries abstention flags.
 - See `docs/output-schema.json` for the fields of each variant. The saved
   report reader also accepts known v3 envelopes without a protocol header.

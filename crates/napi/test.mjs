@@ -938,6 +938,9 @@ try {
   assert.equal(report.summary.circular_dependencies, 1);
   assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "boundary-violation").length, 0);
+  assert.equal("unused_files" in report.summary, false);
+  const deadCode = await analyze({ kind: "dead-code", root });
+  assert.equal("circular_dependencies" in deadCode.summary, false);
   console.log("  [PASS] analyze architecture");
 }
 

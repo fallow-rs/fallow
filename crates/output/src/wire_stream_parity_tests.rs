@@ -321,6 +321,45 @@ fn f1_stream_check_matches_value_oracle_with_production_tail_fields() {
     assert_compact_pretty_same_order(&compact_out, &pretty_out);
 }
 
+/// A zero count for a rule of the other command reads as a check that passed.
+#[test]
+fn each_check_report_counts_only_its_own_rules() {
+    let root = Path::new("/project");
+    let results = AnalysisResults::default();
+    for envelope in [CheckEnvelope::DeadCode, CheckEnvelope::Architecture] {
+        let make_input = || CheckJsonOutputInput {
+            envelope,
+            results: &results,
+            root,
+            elapsed: Duration::ZERO,
+            config_fixable: false,
+            meta: None,
+            extras: CheckJsonExtraOutputs::default(),
+            workspace_diagnostics: Vec::new(),
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: None,
+        };
+        let mut streamed = Vec::new();
+        write_check_wire_json(&mut streamed, make_input(), false, false).expect("stream check");
+        let streamed: serde_json::Value = serde_json::from_slice(&streamed).expect("valid JSON");
+        let value = render_check_value_oracle(make_input(), false, false);
+        let value: serde_json::Value = serde_json::from_str(&value).expect("valid JSON");
+        assert_eq!(streamed, value, "{envelope:?}");
+
+        let architecture = envelope == CheckEnvelope::Architecture;
+        let summary = streamed["summary"].as_object().expect("summary");
+        for key in crate::ARCHITECTURE_RESULT_KEYS {
+            assert_eq!(
+                summary.contains_key(*key),
+                architecture,
+                "{envelope:?} {key}"
+            );
+        }
+        assert_eq!(summary.contains_key("unused_files"), !architecture);
+        assert_eq!(summary["total_findings"], 0);
+    }
+}
+
 #[test]
 fn f1_stream_check_abstain_and_baseline_match_value_oracle() {
     let root = Path::new("/project");
