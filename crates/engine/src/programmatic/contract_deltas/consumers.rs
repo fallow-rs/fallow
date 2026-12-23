@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use fallow_graph::graph::{ImportedNameRef, ModuleGraph, ReferenceKind};
+use fallow_io::read_guard::ReadRoot;
 use fallow_types::discover::FileId;
 use fallow_types::extract::ModuleInfo;
 use fallow_types::output_dead_code::UnresolvedImportFinding;
@@ -12,6 +13,34 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::module_graph::relative_key_path;
 
 use super::extract::{FileContracts, extract_file_contracts};
+
+/// The contracts of modules that the change did not touch. Each module is read
+/// at most once, and only when it resolves inside the project.
+pub(super) struct UnchangedContracts {
+    read_root: ReadRoot,
+    contracts: FxHashMap<FileId, Option<FileContracts>>,
+}
+
+impl UnchangedContracts {
+    pub(super) fn new(read_root: ReadRoot) -> Self {
+        Self {
+            read_root,
+            contracts: FxHashMap::default(),
+        }
+    }
+
+    fn get(&mut self, graph: &ModuleGraph, file_id: FileId) -> Option<&FileContracts> {
+        let read_root = &self.read_root;
+        self.contracts
+            .entry(file_id)
+            .or_insert_with(|| {
+                let module = graph.module(file_id)?;
+                let source = read_root.read_to_string(&module.path, u64::MAX).ok()?;
+                extract_file_contracts(&module.path, &source).ok()
+            })
+            .as_ref()
+    }
+}
 
 /// Consumers of an export partitioned into outside-diff and in-diff sets.
 #[derive(Debug, Clone, Default)]
@@ -407,7 +436,7 @@ pub(super) fn collect_changed_scope(
     base: &FileContracts,
     graph: &ModuleGraph,
     changed_exported: &FxHashSet<(FileId, String)>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
 ) -> ChangedScope {
     let mut scope = collect_local_changes(head, base);
     if let Some(fid) = file_id {
@@ -441,7 +470,7 @@ fn collect_imported_changes(
     file_id: FileId,
     graph: &ModuleGraph,
     changed_exported: &FxHashSet<(FileId, String)>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
     scope: &mut ChangedScope,
 ) {
     for (target_id, symbols) in graph.outgoing_symbol_edges(file_id) {
@@ -503,7 +532,7 @@ fn symbol_reaches_changed(
     target_id: FileId,
     imported_name: &str,
     changed_exported: &FxHashSet<(FileId, String)>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
     depth: usize,
 ) -> bool {
     if depth > 6 {
@@ -567,19 +596,10 @@ fn unchanged_export_references_changed(
     decl_file: FileId,
     decl_name: &str,
     changed_exported: &FxHashSet<(FileId, String)>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
     depth: usize,
 ) -> bool {
-    let Some(contracts) = unchanged_cache
-        .entry(decl_file)
-        .or_insert_with(|| {
-            graph.module(decl_file).and_then(|m| {
-                let src = std::fs::read_to_string(&m.path).ok()?;
-                extract_file_contracts(&m.path, &src).ok()
-            })
-        })
-        .as_ref()
-    else {
+    let Some(contracts) = unchanged_cache.get(graph, decl_file) else {
         return false;
     };
     let Some(exp) = contracts.exports.get(decl_name) else {
@@ -629,7 +649,7 @@ fn outgoing_edges_reach_changed(
     decl_file: FileId,
     needed: &FxHashSet<String>,
     changed_exported: &FxHashSet<(FileId, String)>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
     depth: usize,
 ) -> bool {
     for (target_id, symbols) in graph.outgoing_symbol_edges(decl_file) {

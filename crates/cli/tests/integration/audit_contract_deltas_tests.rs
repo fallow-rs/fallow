@@ -1154,3 +1154,98 @@ fn clean_working_tree_brief_still_emits_empty_contract_deltas() {
         "clean working tree must have 4 empty arrays: {cd}"
     );
 }
+
+/// A change can commit a link to a file outside the project. The brief must
+/// not show the content of that file, and it must not report the module as
+/// unchanged or deleted.
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_project_is_incomplete_and_shows_no_content() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("project");
+    write_refund_repo(&root);
+    git(&root, &["init", "-b", "main"]);
+    commit_all(&root, "base");
+
+    fs::write(
+        tmp.path().join("private.ts"),
+        "export type PrivateKind = \"hidden-value\";\n",
+    )
+    .unwrap();
+    for name in ["src/added.ts", "src/refund.ts"] {
+        let _ = fs::remove_file(root.join(name));
+        std::os::unix::fs::symlink("../../private.ts", root.join(name)).unwrap();
+    }
+    // A link to a directory of the project does not delete the module.
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::write(root.join("lib/part.ts"), "export const part = 1;\n").unwrap();
+    fs::remove_file(root.join("src/c3.ts")).unwrap();
+    std::os::unix::fs::symlink("../lib", root.join("src/c3.ts")).unwrap();
+    commit_all(&root, "links");
+
+    let run = |mode: &str| {
+        let root = root.to_str().unwrap();
+        let output = run_fallow_raw(&[
+            "audit", mode, "--base", "HEAD~1", "--root", root, "--format", "json", "--quiet",
+        ]);
+        for text in [&output.stdout, &output.stderr] {
+            assert!(!text.contains("PrivateKind"), "{mode}: {text}");
+            assert!(!text.contains("hidden-value"), "{mode}: {text}");
+        }
+        output
+    };
+    let guide = run("--walkthrough-guide");
+    let guide_deltas = &parse_json(&guide)["digest"]["deltas"]["contract_deltas"];
+    let output = run("--brief");
+    let json = parse_json(&output);
+    let deltas = &json["deltas"]["contract_deltas"];
+    assert_eq!(deltas, guide_deltas);
+    for (kind, count) in [("added", 1), ("changed", 0), ("removed", 0)] {
+        assert_eq!(deltas[kind].as_array().unwrap().len(), count, "{deltas}");
+    }
+    assert_eq!(deltas["added"][0]["export_name"], "part", "{deltas}");
+    let files: Vec<&str> = deltas["incomplete"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        ["src/added.ts", "src/c3.ts", "src/refund.ts"],
+        "{deltas}"
+    );
+}
+
+/// The change deletes a module when it puts a directory in its place.
+#[test]
+fn a_module_replaced_by_a_directory_reports_its_removed_exports() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write_refund_repo(root);
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    fs::remove_file(root.join("src/refund.ts")).unwrap();
+    fs::create_dir(root.join("src/refund.ts")).unwrap();
+    fs::write(
+        root.join("src/refund.ts/part.ts"),
+        "export const part = 1;\n",
+    )
+    .unwrap();
+
+    let json = run_brief(root);
+    let deltas = &json["deltas"]["contract_deltas"];
+    let removed: Vec<&str> = deltas["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["export_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(removed, ["Booking", "quoteRefund", "unrelated"], "{deltas}");
+    assert_eq!(
+        deltas["incomplete"].as_array().unwrap().len(),
+        0,
+        "{deltas}"
+    );
+}
