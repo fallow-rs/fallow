@@ -1,10 +1,8 @@
-use fallow_config::PathMatcher;
 use fallow_config::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::discover::FileId;
 use crate::extract::{MemberInfo, MemberKind, ModuleInfo};
@@ -21,6 +19,7 @@ use fallow_types::extract::{
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 mod ancestor_heritage;
+mod class_member_allowlist;
 mod cloudflare_runtime;
 mod declaration_file;
 mod entry_surface;
@@ -41,7 +40,8 @@ mod playwright;
 mod required_members;
 mod typed_property;
 
-use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
+use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage};
+use class_member_allowlist::ClassMemberAllowlist;
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
     is_runtime_protocol_method, is_thenable_class_protocol_member,
@@ -159,31 +159,6 @@ fn is_ol_interaction_dispatched_member(
         && ol_interaction_subclass_keys.contains(export_key)
 }
 
-/// Find unused enum and class members in exported symbols.
-///
-/// Collects `Identifier.member` accesses, resolves imports, and filters out
-/// members that are accessed or explicitly allowlisted.
-#[derive(Default)]
-struct ClassMemberAllowlist<'a> {
-    global: FxHashSet<&'a str>,
-    global_patterns: Vec<MemberPattern<'a>>,
-    scoped: FxHashMap<&'a str, Vec<&'a ScopedUsedClassMemberRule>>,
-    scoped_patterns: Vec<ScopedMemberPattern<'a>>,
-}
-
-struct MemberPattern<'a> {
-    raw: &'a str,
-    matcher: PathMatcher,
-    matched: AtomicBool,
-}
-
-struct ScopedMemberPattern<'a> {
-    raw: &'a str,
-    matcher: PathMatcher,
-    rule: &'a ScopedUsedClassMemberRule,
-    matched: AtomicBool,
-}
-
 struct MemberSkipContext<'a> {
     export_key: &'a ExportKey,
     accessed_members: &'a FxHashMap<ExportKey, FxHashSet<String>>,
@@ -205,143 +180,6 @@ struct MemberSkipContext<'a> {
     /// is public API of an entry point, or the file is a declaration file.
     namespace_members_exempt: bool,
     lit_active: bool,
-}
-
-impl<'a> ClassMemberAllowlist<'a> {
-    fn from_rules(rules: &'a [UsedClassMemberRule]) -> Self {
-        let mut allowlist = Self::default();
-        for rule in rules {
-            match rule {
-                UsedClassMemberRule::Name(name) => {
-                    allowlist.insert_global(name);
-                }
-                UsedClassMemberRule::Scoped(rule) => {
-                    for member in &rule.members {
-                        allowlist.insert_scoped(member, rule);
-                    }
-                }
-            }
-        }
-        allowlist
-    }
-
-    fn insert_global(&mut self, member: &'a str) {
-        if let Some(pattern) = compile_member_pattern(member) {
-            self.global_patterns.push(MemberPattern {
-                raw: member,
-                matcher: pattern,
-                matched: AtomicBool::new(false),
-            });
-        } else {
-            self.global.insert(member);
-        }
-    }
-
-    fn insert_scoped(&mut self, member: &'a str, rule: &'a ScopedUsedClassMemberRule) {
-        if let Some(pattern) = compile_member_pattern(member) {
-            self.scoped_patterns.push(ScopedMemberPattern {
-                raw: member,
-                matcher: pattern,
-                rule,
-                matched: AtomicBool::new(false),
-            });
-        } else {
-            self.scoped.entry(member).or_default().push(rule);
-        }
-    }
-
-    fn matches(
-        &self,
-        member_name: &str,
-        super_class: Option<&str>,
-        implemented_interfaces: &[String],
-        ancestors: Option<&AncestorHeritage>,
-    ) -> bool {
-        self.global.contains(member_name)
-            || self
-                .global_patterns
-                .iter()
-                .any(|pattern| pattern.matches(member_name))
-            || self.scoped.get(member_name).is_some_and(|rules| {
-                rules.iter().any(|rule| {
-                    rule_matches_class_heritage(
-                        rule,
-                        super_class,
-                        implemented_interfaces,
-                        ancestors,
-                    )
-                })
-            })
-            || self.scoped_patterns.iter().any(|pattern| {
-                pattern.matches(member_name, super_class, implemented_interfaces, ancestors)
-            })
-    }
-
-    fn warn_unmatched_patterns(&self) {
-        for pattern in self
-            .global_patterns
-            .iter()
-            .filter(|pattern| !pattern.matched.load(Ordering::Relaxed))
-        {
-            tracing::warn!(
-                "usedClassMembers glob pattern '{}' did not match any class member",
-                pattern.raw
-            );
-        }
-
-        for pattern in self
-            .scoped_patterns
-            .iter()
-            .filter(|pattern| !pattern.matched.load(Ordering::Relaxed))
-        {
-            tracing::warn!(
-                "{}",
-                unmatched_scoped_pattern_message(pattern.raw, pattern.rule)
-            );
-        }
-    }
-}
-
-impl MemberPattern<'_> {
-    fn matches(&self, member_name: &str) -> bool {
-        let matches = self.matcher.is_match(member_name);
-        if matches {
-            self.matched.store(true, Ordering::Relaxed);
-        }
-        matches
-    }
-}
-
-impl ScopedMemberPattern<'_> {
-    fn matches(
-        &self,
-        member_name: &str,
-        super_class: Option<&str>,
-        implemented_interfaces: &[String],
-        ancestors: Option<&AncestorHeritage>,
-    ) -> bool {
-        let matches = self.matcher.is_match(member_name)
-            && rule_matches_class_heritage(
-                self.rule,
-                super_class,
-                implemented_interfaces,
-                ancestors,
-            );
-        if matches {
-            self.matched.store(true, Ordering::Relaxed);
-        }
-        matches
-    }
-}
-
-fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
-    if !member.contains('*') && !member.contains('?') {
-        return None;
-    }
-
-    globset::Glob::new(member)
-        .ok()
-        .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -895,6 +733,10 @@ struct MemberReportContext<'a, 'scan> {
     prepared: &'scan PreparedMemberScan<'a>,
 }
 
+/// Find unused enum and class members in exported symbols.
+///
+/// Collects `Identifier.member` accesses, resolves imports, and filters out
+/// members that are accessed or explicitly allowlisted.
 pub(super) fn find_unused_members_with_public_api_entry_points(
     input: UnusedMemberScanInput<'_>,
 ) -> UnusedMemberResults {

@@ -17,6 +17,7 @@ use oxc_span::Span;
 use std::cell::OnceCell;
 use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 #[expect(
     clippy::too_many_arguments,
