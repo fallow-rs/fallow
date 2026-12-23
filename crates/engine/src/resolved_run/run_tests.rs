@@ -721,43 +721,95 @@ fn a_production_session_with_replaced_rule_packs_rewalks_with_isolated_exclusion
     );
 }
 
-/// The view lists the severity of each rule. This test compares it with the
-/// config that the dead-code analysis reads, so a rule that a run changes in
-/// another place fails here.
+/// The view compared with the config that the dead-code analysis reads, for
+/// each rule. A rule that a run changes in another place fails here, and so
+/// does a key of `rules` without an entry in the view.
 #[test]
 fn the_view_gives_each_rule_the_severity_of_the_analysis_config() {
-    use fallow_types::rules::RULES;
+    use fallow_config::Severity;
 
-    for production in [false, true] {
-        for type_aware in [false, true] {
-            for rules in [
-                "{}",
-                r#"{"private-type-leak":"off","unused-class-member":"warn"}"#,
-            ] {
+    const BOUNDARIES: &str = r#""boundaries":{"zones":[{"name":"a","patterns":["src/**"]}],"coverage":{"requireAllFiles":true},"calls":{"forbidden":[{"from":"a","callee":"eval"}]}}"#;
+    const SETTINGS: &str = r#""bannedDependencies":["left-pad"],"health":{"maxFileLines":9}"#;
+    let without_settings = [
+        "boundary-violation",
+        "boundary-call-violation",
+        "boundary-coverage",
+        "policy-violation",
+        "long-file",
+    ];
+    let audit_only = [
+        "weakened-test",
+        "added-suppression",
+        "test-only-branch",
+        "diverged-clone-sibling",
+        "added-dependency",
+        "introduced-clone-group",
+    ];
+    let in_production = [
+        "test-only-dependency",
+        "unused-dev-dependency",
+        "unused-optional-dependency",
+    ];
+    for (production, dead_code_production) in [
+        ("false", false),
+        ("true", true),
+        (r#"{"deadCode":true,"health":false}"#, true),
+        (r#"{"deadCode":false,"health":true}"#, false),
+    ] {
+        for (command, configured) in [
+            (CommandKind::Combined, false),
+            (CommandKind::Combined, true),
+            (CommandKind::Audit, true),
+        ] {
+            for type_aware in [false, true] {
+                let settings = if configured {
+                    format!("{BOUNDARIES},{SETTINGS},")
+                } else {
+                    String::new()
+                };
                 let (_dir, root) = project(Some(&format!(
-                    r#"{{"production":{production},"typeAware":{{"enabled":{type_aware}}},"rules":{rules}}}"#
+                    r#"{{{settings}"production":{production},"typeAware":{{"enabled":{type_aware}}}}}"#
                 )));
-                let run = resolve(&combined(&root));
+                let mut inputs = combined(&root);
+                inputs.command = command;
+                let run = resolve(&inputs);
                 let view = run.view();
                 let mut config = run
-                    .entry(production)
+                    .entry(dead_code_production)
                     .expect("the dead-code analysis has a config")
                     .config
                     .clone();
                 config.apply_type_aware_rule_defaults(false);
-                for row in RULES.iter().filter(|row| !row.inventory) {
-                    let runs = fallow_config::production_exclusion(row.rule, production).is_none();
-                    let expected = if runs {
-                        config.rules.severity_for_kind(row.rule)
+                let audit = command == CommandKind::Audit;
+                let idle = |code: &str| {
+                    (!configured && without_settings.contains(&code))
+                        || (!audit && audit_only.contains(&code))
+                        || (audit && code == "code-duplication")
+                        || (dead_code_production && in_production.contains(&code))
+                        || (!dead_code_production && code == "type-only-dependency")
+                };
+                let levels = serde_json::to_value(&config.rules).expect("the rules serialize");
+                let levels = levels.as_object().expect("the rules are an object");
+                for (code, level) in levels {
+                    if code == "feature-flag" {
+                        assert!(!view.rules.contains_key(code.as_str()));
+                        continue;
+                    }
+                    let severity = view.rules[code.as_str()].severity;
+                    let expected = if idle(code) {
+                        serde_json::json!("off")
                     } else {
-                        fallow_config::Severity::Off
+                        level.clone()
                     };
                     assert_eq!(
-                        view.rules[row.code].severity, expected,
-                        "{} production={production} type_aware={type_aware} rules={rules}",
-                        row.code
+                        serde_json::to_value(severity).expect("a severity serializes"),
+                        expected,
+                        "{code} {command:?} production={production} type_aware={type_aware} configured={configured}"
                     );
                 }
+                assert!(view.rules.iter().all(|(code, decision)| {
+                    levels.contains_key(*code) || decision.configured_severity == Severity::Off
+                }));
             }
         }
     }

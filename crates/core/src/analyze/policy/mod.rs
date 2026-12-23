@@ -48,7 +48,7 @@ impl CompiledRule<'_> {
 
     /// Per-rule severity overriding the file's effective master severity.
     fn effective_severity(&self, master: Severity) -> Severity {
-        self.rule.severity.unwrap_or(master)
+        self.rule.effective_severity(master)
     }
 
     /// Whether any callee pattern matches the written callee path, the path

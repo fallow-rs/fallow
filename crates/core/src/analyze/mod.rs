@@ -556,7 +556,7 @@ fn run_policy_detector(input: DeadCodeDetectorInput<'_>) -> Vec<PolicyViolationF
     if input.config.rules.policy_violation == Severity::Off {
         return Vec::new();
     }
-    if input.config.rule_packs.is_empty() && input.config.banned_dependencies.is_empty() {
+    if !input.config.has_settings_for(Rule::PolicyViolation) {
         record_unconfigured_check(
             input.config,
             WorkspaceDiagnosticKind::RulePacksNotConfigured,
@@ -1574,7 +1574,7 @@ fn run_boundary_violation_detector(
     if config.rules.boundary_violation == Severity::Off {
         return Vec::new();
     }
-    if config.boundaries.is_empty() {
+    if !config.has_settings_for(Rule::BoundaryViolation) {
         record_unconfigured_check(config, WorkspaceDiagnosticKind::BoundariesNotConfigured);
         return Vec::new();
     }

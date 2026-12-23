@@ -109,6 +109,15 @@ pub struct BannedDependencyRule {
 }
 
 impl BannedDependencyRule {
+    /// The severity of this entry when no `overrides` rule applies: `error`
+    /// unless the entry sets one.
+    #[must_use]
+    pub fn severity_or_default(&self) -> Severity {
+        self.severity.unwrap_or(Severity::Error)
+    }
+}
+
+impl BannedDependencyRule {
     /// Format `reason` and `replacement` into a single human-readable message.
     #[must_use]
     pub fn formatted_message(&self) -> Option<String> {
@@ -957,7 +966,7 @@ impl CompiledBannedDependencyRule {
         }
         config
             .override_severity_for_path(abs_path, |rules| rules.policy_violation)
-            .unwrap_or(Severity::Error)
+            .unwrap_or_else(|| self.rule.severity_or_default())
     }
 }
 

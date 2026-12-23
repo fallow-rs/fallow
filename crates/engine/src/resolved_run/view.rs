@@ -1,8 +1,11 @@
 //! The serializable view of a resolved run.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fallow_config::{AnalysisSelection, RuleRunMode, SkipReason, WorkspaceDiagnosticKind};
+use fallow_config::{
+    AnalysisSelection, RuleDecision, RuleRunContext, SkipReason, WorkspaceDiagnosticKind,
+};
 use fallow_output::{
     AnalysesView, AnalysisView, EnvView, RESOLVED_RUN_VIEW_SCHEMA_VERSION, ResolvedRunKind,
     ResolvedRunView, RunSettingsView, SelectionView,
@@ -88,18 +91,28 @@ impl ResolvedRun {
                 audit_base: audit_base.named,
                 audit_base_fallback: audit_base.fallback,
             },
-            rules: self
-                .file
-                .rules
-                .decisions(RuleRunMode {
-                    production: *self.dead_code.production.value(),
-                    type_aware: type_aware.is_some_and(|setting| *setting.enabled.value()),
-                })
-                .map(|(rule, decision)| (rule.descriptor().code, decision))
-                .collect(),
+            rules: self.rules_view(type_aware.is_some_and(|setting| *setting.enabled.value())),
             env: self.env_view(),
             fell_back: self.fallback.is_some(),
         }
+    }
+
+    /// The severity of each rule. Empty when no analysis runs, because the
+    /// run then has no resolved config.
+    fn rules_view(&self, type_aware: bool) -> BTreeMap<&'static str, RuleDecision> {
+        let production = *self.dead_code.production.value();
+        let config = self
+            .entry(production)
+            .map_or_else(|| self.mode_config(), |entry| Some(&entry.config));
+        config.map_or_else(BTreeMap::new, |config| {
+            let context = RuleRunContext {
+                command: self.command,
+                production,
+                type_aware,
+                config,
+            };
+            self.file.rules.decisions(&context).collect()
+        })
     }
 
     /// The variables by name. A variable that the run reads but whose value

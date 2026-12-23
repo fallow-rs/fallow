@@ -7,7 +7,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::{
-    FallowConfig, OutputFormat, ProductionAnalysis, RuleRunMode, RuleSeverityReason,
+    CommandKind, FallowConfig, OutputFormat, ProductionAnalysis, RuleRunContext,
+    RuleSeverityReason, RulesConfig, Severity,
 };
 
 use crate::error::emit_input_error;
@@ -98,7 +99,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 // | jq` (any format) gets clean, parseable JSON.
                 if !input.quiet {
                     eprintln!("loaded config: {}", path.display());
-                    if let Some(note) = run_severity_note(&config) {
+                    if let Some(note) = run_severity_note(&config, input.root) {
                         eprintln!("{note}");
                     }
                 }
@@ -141,26 +142,47 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
 }
 
 /// One line that names the rules whose printed severity is not the severity
-/// of a run with this config. The note leaves out the rules that only
-/// production mode runs, because these rules are off in each default run.
-fn run_severity_note(config: &FallowConfig) -> Option<String> {
-    let mode = RuleRunMode {
+/// of each finding in a run with only this config. The note reads no
+/// environment variable. It names a rule that this config changes, and a rule
+/// that the config sets but that cannot report. It leaves out a rule that is
+/// idle by default, and an exception that lowers a severity.
+fn run_severity_note(config: &FallowConfig, root: &Path) -> Option<String> {
+    let resolved =
+        config
+            .clone()
+            .resolve(root.to_path_buf(), OutputFormat::Json, 1, true, true, None);
+    let run = RuleRunContext {
+        command: CommandKind::Combined,
         production: config.production.for_analysis(ProductionAnalysis::DeadCode),
         type_aware: config.type_aware.enabled,
+        config: &resolved,
     };
+    let defaults = RulesConfig::default();
     let rules: Vec<&str> = config
         .rules
-        .decisions(mode)
-        .filter(|(_, decision)| {
-            decision
-                .reason
-                .is_some_and(|reason| reason != RuleSeverityReason::RequiresProduction)
+        .decisions(&run)
+        .zip(defaults.decisions(&run))
+        .filter(|((_, decision), (_, default))| {
+            let changed = match decision.reason {
+                Some(RuleSeverityReason::TypeAware | RuleSeverityReason::Production) => true,
+                Some(
+                    RuleSeverityReason::RequiresProduction | RuleSeverityReason::NotConfigured,
+                ) => decision.configured_severity != default.configured_severity,
+                Some(RuleSeverityReason::AuditOnly | RuleSeverityReason::IntroducedCloneGroup)
+                | None => false,
+            };
+            changed
+                || (decision.severity == Severity::Warn
+                    && decision
+                        .exceptions
+                        .iter()
+                        .any(|exception| exception.severity == Some(Severity::Error)))
         })
-        .map(|(rule, _)| rule.descriptor().code)
+        .map(|((code, _), _)| code)
         .collect();
     (!rules.is_empty()).then(|| {
         format!(
-            "note: a run can use another severity for {}. See `fallow config show --resolved`.",
+            "note: a run with only this config can use another severity for {}. See `fallow config show --resolved`.",
             rules.join(", ")
         )
     })

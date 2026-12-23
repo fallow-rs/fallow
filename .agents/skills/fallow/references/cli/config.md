@@ -10,16 +10,35 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 
 `--resolved` prints the decisions of a run as JSON: for each analysis whether it runs and its production mode, and the run settings, each with its source (a flag, an environment variable by name, a config key with its file, or a default). `--for` picks the command whose rules apply (`combined`, `audit`, `dead-code`, `duplication`, `health`); the default is the bare run. A config that does not resolve exits 2 with a structured error.
 
-`rules` in the `--resolved` output has an entry for each rule code. The severity of a run can differ from the config, because type-aware analysis and production mode change some rules:
+`rules` in the `--resolved` output has an entry for each rule code that has a severity in a run, and for `introduced-clone-group`. The severity of a run can differ from the config:
 
-- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. A matching `overrides` entry can change it for a file.
-- `configured_severity` is the severity that `fallow config show` prints.
-- `confirmed_severity` is present when a finding can get another severity than `severity`. A finding gets it only when type-aware analysis confirms the finding. For example, an `unused-class-member` finding is `warn` and can become `error`.
-- `reason` is present when a finding can have another severity than the configured one: `type-aware`, `production` (the rule does not run in production mode) or `requires-production` (the rule runs only in production mode).
+- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. It is `off` when the rule cannot report in this run. A matching `overrides` entry can change it for a file.
+- `configured_severity` is the severity of the config file, or the default of the rule. A security rule that the config does not set shows `off`, because only `fallow security` has a default for it.
+- `reason` is present when the two severities differ.
+- `exceptions` lists the findings that can get another severity. Each entry has `when` and `severity`.
 
-When type-aware analysis is on but Fallow finds no companion, the run lowers `error` to `warn` for `unused-export`, `unused-type`, `unused-class-member`, `test-only-export` and `private-type-leak`. The output does not include this change, because `config show` does not start the companion.
+| `reason` | Meaning |
+|---|---|
+| `type-aware` | Type-aware analysis turns the rule on, because the config does not set it |
+| `production` | The rule does not run in production mode |
+| `requires-production` | The rule runs only in production mode |
+| `not-configured` | The config has no setting that lets the rule report, for example `long-file` without `health.maxFileLines` |
+| `audit-only` | Only `fallow audit` uses this severity |
+| `introduced-clone-group` | `fallow audit` uses the severity of `introduced-clone-group` instead of `code-duplication` |
 
-`fallow config show` without `--resolved` prints a one-line note on stderr when type-aware analysis or production mode in the config can change a severity. `--quiet` hides the note.
+| `when` | Findings that get the severity of the entry |
+|---|---|
+| `type-aware-confirmed` | Type-aware analysis confirms the finding. An `unused-class-member` finding is `warn` and can become `error` |
+| `no-type-aware-companion` | All findings of the rule, when type-aware analysis is on and the run finds no companion |
+| `banned-dependency` | A `policy-violation` finding of a `bannedDependencies` entry. The default of an entry is `error`, also when the rule is `warn` |
+| `rule-pack-severity` | A `policy-violation` finding of a rule pack rule that sets this severity |
+| `stricter-base-config` | A `weakened-test` finding for a config change that weakens the rule. The entry has no `severity`, because the base config gives it |
+| `test-file` | A complexity finding in a test file, unless `audit.gateTestFiles` is on |
+| `estimated-coverage` | A `high-crap-score` finding with estimated coverage and no other exceeded limit, with the `new-only` gate |
+
+A later version can add values to `reason` and `when`. Flags of the analysis command that `config show` does not accept, such as `--fail-on-findings` or `--gate`, can also change a severity.
+
+`fallow config show` without `--resolved` prints a one-line note on stderr when a run with only this config can use another severity for a rule. The note reads no environment variables. `--quiet` hides the note.
 
 ## Flags
 

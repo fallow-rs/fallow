@@ -31,8 +31,7 @@ pub fn find_boundary_call_violations(
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<BoundaryCallViolation> {
-    let forbidden = &config.boundaries.calls_forbidden_by_zone;
-    if forbidden.is_empty() {
+    if !config.has_settings_for(Rule::BoundaryCallViolation) {
         return Vec::new();
     }
 

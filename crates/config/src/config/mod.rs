@@ -121,7 +121,10 @@ pub use resolution::{
 };
 pub use resolve::ResolveConfig;
 mod security_levels;
-pub use rule_decision::{RuleDecision, RuleRunMode, RuleSeverityReason, production_exclusion};
+pub use rule_decision::{
+    RuleDecision, RuleRunContext, RuleSeverityCondition, RuleSeverityException, RuleSeverityReason,
+    production_exclusion,
+};
 pub use rules::{
     KNOWN_RULE_NAMES, PartialRulesConfig, RulesConfig, SEMANTIC_REFINABLE_KINDS,
     SYMBOL_USE_REFINABLE_KINDS, Severity, any_symbol_use_rule_active, closest_known_rule_name,

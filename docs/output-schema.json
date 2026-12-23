@@ -42360,7 +42360,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/RuleDecision"
           },
-          "description": "The severity of each rule, by rule code. A rule reports findings only\nwhen its analysis runs. A matching entry of `overrides` can change the\nseverity for a file."
+          "description": "The severity of each rule, by rule code, and of\n`introduced-clone-group`. The inventory rules `feature-flag` and\n`shared-state` have no severity in a run. A rule reports findings only\nwhen its analysis runs. A matching entry of `overrides` can change the\nseverity for a file. Absent when no analysis runs, and in the output\nof an older version."
         },
         "env": {
           "description": "The environment variables of the run, by name. The view never holds a\nvalue.",
@@ -42407,7 +42407,6 @@
         "config_file",
         "analyses",
         "settings",
-        "rules",
         "env",
         "fell_back",
         "protocol_version",
@@ -54665,20 +54664,23 @@
       "type": "object",
       "properties": {
         "severity": {
-          "description": "The severity that the run uses. Type-aware analysis that finds no\ncompanion lowers `error` to `warn` for the rules that it can disprove.\nThis value does not include that change, because only the run finds it.",
+          "description": "The severity of a finding of this rule, unless an entry of\n`exceptions` applies to the finding. `off` when the rule reports\nnothing in this run.",
           "$ref": "#/definitions/Severity"
         },
         "configured_severity": {
-          "description": "The severity of the config file, or the default of the rule. `fallow\nconfig show` prints this value.",
-          "$ref": "#/definitions/Severity"
-        },
-        "confirmed_severity": {
-          "description": "The severity that a finding can get instead of `severity`: a finding\ngets it only when complete type-aware evidence confirms the finding.\nAbsent when no finding can get another severity.",
+          "description": "The severity of the config file, or the default of the rule. `off` for\na security rule that the config does not set: `fallow security` has\nits own default for it.",
           "$ref": "#/definitions/Severity"
         },
         "reason": {
-          "description": "Why a finding can have another severity than `configured_severity`.\nAbsent when each finding has that severity.",
-          "$ref": "#/definitions/RuleSeverityReason"
+          "type": "string",
+          "description": "Why `severity` is not `configured_severity`: `type-aware` (type-aware\nanalysis turns the rule on), `production` (the rule does not run in\nproduction mode), `requires-production` (the rule runs only in\nproduction mode), `not-configured` (the config has no setting that\nlets the rule report a finding), `audit-only` (only an audit uses this\nseverity) or `introduced-clone-group` (an audit uses the severity of\nthat rule instead). A later version can add values. Absent when both\nseverities are equal."
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuleSeverityException"
+          },
+          "description": "The findings that can get another severity. Absent when there are none."
         }
       },
       "required": [
@@ -54687,25 +54689,22 @@
       ],
       "description": "The severity of one rule in the run that `fallow config show --resolved`\ndescribes, before `overrides`. That run has the command of `--for`, and the\nflags and environment variables of this call."
     },
-    "RuleSeverityReason": {
-      "oneOf": [
-        {
+    "RuleSeverityException": {
+      "type": "object",
+      "properties": {
+        "when": {
           "type": "string",
-          "const": "type-aware",
-          "description": "Type-aware analysis is on, and the config does not set the rule. The\nseverity changes, or a confirmed finding can get `confirmed_severity`."
+          "description": "The findings that get this severity: `type-aware-confirmed` (complete\ntype-aware evidence confirms the finding), `no-type-aware-companion`\n(all findings, when the run finds no companion), `banned-dependency`\n(an entry of `bannedDependencies` gives the finding),\n`rule-pack-severity` (the rule pack sets this severity),\n`stricter-base-config` (the change weakens a rule of the base config),\n`test-file` (the finding is in a test file) or `estimated-coverage`\n(the finding exceeds only the CRAP limit, with estimated coverage). A\nlater version can add values."
         },
-        {
-          "type": "string",
-          "const": "production",
-          "description": "The rule does not run in production mode."
-        },
-        {
-          "type": "string",
-          "const": "requires-production",
-          "description": "The rule runs only in production mode."
+        "severity": {
+          "description": "The severity of these findings. Absent for `stricter-base-config`,\nbecause the base config gives the severity.",
+          "$ref": "#/definitions/Severity"
         }
+      },
+      "required": [
+        "when"
       ],
-      "description": "Why a run does not use the configured severity of a rule."
+      "description": "The severity of the findings of a rule that meet one condition."
     },
     "FindingLocation": {
       "type": "object",

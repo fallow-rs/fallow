@@ -25,7 +25,7 @@ pub(super) fn decision_surface_audit_options<'a>(
             EXPLAIN_SKIPPED: cli.explain_skipped,
             PERFORMANCE: cli.performance,
             FILE_LINES_CHECK: inputs.file_lines_check,
-            GATE_TEST_FILES: inputs.audit_cfg.gate_test_files.unwrap_or(false),
+            GATE_TEST_FILES: inputs.audit_cfg.gates_test_files(),
             INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
             SHOW_CASCADE: cli.show_cascade,
             BRIEF: true,

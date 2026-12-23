@@ -4267,10 +4267,6 @@ export type SelectionView = ("run" | "not-requested" | "off-by-config")
  */
 export type TypeAwareRequire = ("best-effort" | "complete")
 /**
- * Why a run does not use the configured severity of a rule.
- */
-export type RuleSeverityReason = ("type-aware" | "production" | "requires-production")
-/**
  * The state of the license.
  */
 export type LicenseState = ("valid" | "expired_warning" | "expired_watermark" | "hard_fail" | "missing")
@@ -31167,11 +31163,14 @@ config_file: SourcedFor_NullableString
 analyses: AnalysesView
 settings: RunSettingsView
 /**
- * The severity of each rule, by rule code. A rule reports findings only
+ * The severity of each rule, by rule code, and of
+ * `introduced-clone-group`. The inventory rules `feature-flag` and
+ * `shared-state` have no severity in a run. A rule reports findings only
  * when its analysis runs. A matching entry of `overrides` can change the
- * severity for a file.
+ * severity for a file. Absent when no analysis runs, and in the output
+ * of an older version.
  */
-rules: {
+rules?: {
 [k: string]: RuleDecision
 }
 env: EnvView
@@ -31341,8 +31340,39 @@ scope: Scope
 export interface RuleDecision {
 severity: Severity
 configured_severity: Severity
-confirmed_severity?: Severity
-reason?: RuleSeverityReason
+/**
+ * Why `severity` is not `configured_severity`: `type-aware` (type-aware
+ * analysis turns the rule on), `production` (the rule does not run in
+ * production mode), `requires-production` (the rule runs only in
+ * production mode), `not-configured` (the config has no setting that
+ * lets the rule report a finding), `audit-only` (only an audit uses this
+ * severity) or `introduced-clone-group` (an audit uses the severity of
+ * that rule instead). A later version can add values. Absent when both
+ * severities are equal.
+ */
+reason?: string
+/**
+ * The findings that can get another severity. Absent when there are none.
+ */
+exceptions?: RuleSeverityException[]
+}
+/**
+ * The severity of the findings of a rule that meet one condition.
+ */
+export interface RuleSeverityException {
+/**
+ * The findings that get this severity: `type-aware-confirmed` (complete
+ * type-aware evidence confirms the finding), `no-type-aware-companion`
+ * (all findings, when the run finds no companion), `banned-dependency`
+ * (an entry of `bannedDependencies` gives the finding),
+ * `rule-pack-severity` (the rule pack sets this severity),
+ * `stricter-base-config` (the change weakens a rule of the base config),
+ * `test-file` (the finding is in a test file) or `estimated-coverage`
+ * (the finding exceeds only the CRAP limit, with estimated coverage). A
+ * later version can add values.
+ */
+when: string
+severity?: Severity
 }
 /**
  * The environment variables of one run, by name.

@@ -13,7 +13,7 @@ pub fn find_boundary_coverage_violations(
     config: &ResolvedConfig,
     suppressions: &SuppressionContext<'_>,
 ) -> Vec<BoundaryCoverageViolation> {
-    if !config.boundaries.coverage.require_all_files {
+    if !config.has_settings_for(Rule::BoundaryCoverage) {
         return Vec::new();
     }
 

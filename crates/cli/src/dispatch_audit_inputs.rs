@@ -257,8 +257,7 @@ pub(super) fn audit_gate_test_files(
     args: &AuditDispatchArgs,
 ) -> bool {
     args.gate_test_files
-        .or(config.gate_test_files)
-        .unwrap_or(false)
+        .unwrap_or_else(|| config.gates_test_files())
 }
 
 /// The audit renders the review brief: `--brief` or a walkthrough flag.

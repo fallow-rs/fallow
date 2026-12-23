@@ -1029,7 +1029,7 @@ fn lower_complexity_gate_severities<A: AuditAnalyses>(
     let Some(report) = analyses.health_report_mut() else {
         return;
     };
-    if matches!(gate, AuditGate::NewOnly) {
+    if gate.lowers_estimated_crap() {
         crate::audit::audit_complexity::demote_estimated_crap_gates(&mut report.findings);
     }
     if !gate_test_files {

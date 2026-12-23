@@ -335,6 +335,13 @@ pub struct RulePackRule {
 }
 
 impl RulePackRule {
+    /// The severity of this rule. `master` is the severity of
+    /// `policy-violation` for the file.
+    #[must_use]
+    pub fn effective_severity(&self, master: Severity) -> Severity {
+        self.severity.unwrap_or(master)
+    }
+
     /// The factories that a proof producer rule restricts. A
     /// `gdp-proof-producer` rule checks `@gdp-ts/core.defineProof`; other
     /// kinds have none.

@@ -42,9 +42,13 @@ pub struct ResolvedRunView {
     pub analyses: AnalysesView,
     /// The settings of the run.
     pub settings: RunSettingsView,
-    /// The severity of each rule, by rule code. A rule reports findings only
+    /// The severity of each rule, by rule code, and of
+    /// `introduced-clone-group`. The inventory rules `feature-flag` and
+    /// `shared-state` have no severity in a run. A rule reports findings only
     /// when its analysis runs. A matching entry of `overrides` can change the
-    /// severity for a file.
+    /// severity for a file. Absent when no analysis runs, and in the output
+    /// of an older version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rules: BTreeMap<&'static str, RuleDecision>,
     /// The environment variables of the run, by name. The view never holds a
     /// value.

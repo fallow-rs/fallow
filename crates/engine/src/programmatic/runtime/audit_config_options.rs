@@ -26,7 +26,8 @@ pub(super) fn options_with_audit_config(
         fail_on_findings,
         // The CLI applies the guardrail comparison to the retained brief.
         fail_on_weakening: _,
-        gate_test_files,
+        // `gates_test_files` reads this key.
+        gate_test_files: _,
         // The run plan reads these keys.
         dead_code: _,
         health: _,
@@ -78,8 +79,7 @@ pub(super) fn options_with_audit_config(
         gate_test_files: Some(
             options
                 .gate_test_files
-                .or(*gate_test_files)
-                .unwrap_or(false),
+                .unwrap_or_else(|| config.gates_test_files()),
         ),
         dead_code: Some(plan.dead_code.runs()),
         health: Some(plan.health.runs()),
