@@ -106,6 +106,7 @@ pub fn discover_plugin_entry_point_sets_timed(
                 index: &glob_index,
                 meta: &glob_meta,
                 filter: filter.as_ref(),
+                unloaded: &plugin_result.unloaded_config_files,
             },
             &relative_paths,
             files,
@@ -163,6 +164,9 @@ fn production_skipped_plugins(config: &ResolvedConfig) -> Option<FxHashSet<&str>
     }
     (!names.is_empty()).then_some(names)
 }
+
+/// The plugin that marks its config files as used by their name.
+const TAILWIND_PLUGIN: &str = "tailwind";
 
 /// Plugin names that the script analysis gives to its own entry rules.
 const INTERNAL_ENTRY_SOURCES: &[&str] = &["scripts", "script-tests"];
@@ -264,6 +268,8 @@ struct PluginGlobs<'g, 'a> {
     index: &'g PrefixGlobIndex,
     meta: &'g [CompiledEntryRule<'a>],
     filter: Option<&'g PluginEntryFilter>,
+    /// The Tailwind config files that nothing loads.
+    unloaded: &'g FxHashSet<PathBuf>,
 }
 
 /// Match each file against the compiled plugin glob index, categorizing hits by role.
@@ -280,6 +286,9 @@ fn match_plugin_entry_files(
         .filter_map(|(idx, rel)| {
             let mut matches = globs.index.matches(rel);
             matches.retain(|match_idx| glob_meta[*match_idx].matches_index_hit(rel));
+            if globs.unloaded.contains(&files[idx].path) {
+                matches.retain(|&match_idx| glob_meta[match_idx].plugin_name != TAILWIND_PLUGIN);
+            }
             if let Some(scope) = globs
                 .filter
                 .and_then(|filter| filter.scope_of(&files[idx].path))

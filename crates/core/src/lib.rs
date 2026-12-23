@@ -1086,12 +1086,7 @@ fn append_workspace_package_file_asset_patterns(
     workspace_pkgs: &[LoadedWorkspacePackage],
 ) {
     for (ws, ws_pkg) in workspace_pkgs {
-        let ws_prefix = ws
-            .root
-            .strip_prefix(&config.root)
-            .unwrap_or(&ws.root)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let ws_prefix = workspace_prefix(&config.root, &ws.root);
         package_assets::append_package_file_asset_patterns(result, &ws_prefix, ws_pkg);
     }
 }
@@ -1106,7 +1101,10 @@ fn run_plugins(
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let registry = plugins::PluginRegistry::for_config(config);
+    let unloaded =
+        plugins::tailwind_config_use::unloaded_configs(config, files, root_pkg, workspace_pkgs);
     let mut file_paths = plugins::wrangler::plugin_file_paths(config, files, config_candidates);
+    file_paths.retain(|path| !unloaded.contains(path));
     let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::for_project(
             config,
@@ -1143,6 +1141,7 @@ fn run_plugins(
     auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
     gate_auto_import_entry_patterns(&mut result, config, workspaces);
     record_plugin_config_diagnostics(&result, config);
+    result.unloaded_config_files = unloaded;
 
     Ok(result)
 }

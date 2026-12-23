@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+
+use rustc_hash::FxHashSet;
+
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::UnusedFile;
@@ -33,7 +37,8 @@ pub struct UnusedFileScan {
 /// reachable imports is reported here.
 ///
 /// Configuration files (e.g., `babel.config.js`, `.eslintrc.js`, `knip.config.ts`)
-/// are also excluded because they are consumed by tools, not via imports.
+/// are also excluded because they are consumed by tools, not via imports. A
+/// file in `unloaded_configs` has the name of a config, but no tool loads it.
 ///
 /// HTML files are excluded because they are entry-point-like: nothing imports
 /// an HTML file, so "unused" is meaningless. They serve as app shells in
@@ -50,7 +55,7 @@ fn find_unused_file_scan(
     graph: &ModuleGraph,
     suppressions: &SuppressionContext<'_>,
 ) -> UnusedFileScan {
-    find_unused_file_scan_with_exists_check(graph, suppressions, true)
+    find_unused_file_scan_with_exists_check(graph, suppressions, true, None)
 }
 
 /// Find unused files, optionally skipping the per-file `exists()` check when
@@ -59,12 +64,14 @@ pub(super) fn find_unused_file_scan_with_exists_check(
     graph: &ModuleGraph,
     suppressions: &SuppressionContext<'_>,
     verify_exists: bool,
+    unloaded_configs: Option<&FxHashSet<PathBuf>>,
 ) -> UnusedFileScan {
+    let is_unloaded = |path| unloaded_configs.is_some_and(|configs| configs.contains(path));
     let (suppressed, reported): (Vec<_>, Vec<_>) = graph
         .modules()
         .iter()
         .filter(|m| !m.is_reachable() && !m.is_entry_point())
-        .filter(|m| !is_config_file(&m.path))
+        .filter(|m| !is_config_file(&m.path) || is_unloaded(&m.path))
         .filter(|m| !is_html_file(&m.path))
         .filter(|m| !has_reachable_importer(m.file_id, graph))
         .filter(|m| !has_reachable_export_reference(m.file_id, graph))
@@ -112,8 +119,7 @@ mod tests {
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
     use crate::suppress::Suppression;
     use oxc_span::Span;
-    use rustc_hash::{FxHashMap, FxHashSet};
-    use std::path::PathBuf;
+    use rustc_hash::FxHashMap;
 
     #[expect(
         clippy::cast_possible_truncation,

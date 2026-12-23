@@ -202,7 +202,12 @@ A plugin with more detail also has its own section in this file.
   - `jest_modules.rs` lists the options that name a module, such as `transform`, `reporters` and `resolver`. A `<rootDir>` or relative value is a used file. Another value is a package.
 - **Storybook**: `addons`, `framework` (string or object), `stories`, `core.builder` and `typescript.reactDocgen`.
   - A resolver call in `addons`, `framework` and `core.builder` names the package. Examples are `getAbsolutePath("<package>")` and `require.resolve("<package>")`.
-- **Tailwind**: content globs, plugins (require/strings), presets
+- **Tailwind**: content globs, plugins (require/strings), presets. Tailwind 4 does not
+  find `tailwind.config.*` by its name, so `tailwind_config_use.rs` finds the
+  files that nothing loads. The plugin does not read them, and no config
+  exemption keeps them in use. A path in a stylesheet `@config`, in a source
+  file or in a tool config keeps the file in use. An unknown Tailwind version
+  and `@nuxtjs/tailwindcss` keep it in use too.
 - **Webpack**: `entry` (string, array, object, and descriptor with a context), `plugins` `require()` calls, `externals`, and the loaders in `module.rules`.
   - `resolve.alias` gives path aliases. See "Package and exact aliases".
 - **TypeScript**: extends (string/array TS 5.0+), compilerOptions.types → @types/*, jsxImportSource, plugins, references, JSONC

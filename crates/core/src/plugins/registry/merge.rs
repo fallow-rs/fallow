@@ -57,6 +57,7 @@ impl AggregatedPluginResult {
             config_patterns,
             // `merge_always_used` moved these fields.
             always_used: _,
+            unloaded_config_files,
             discovered_always_used: _,
             project_root_always_used: _,
             used_exports,
@@ -109,6 +110,7 @@ impl AggregatedPluginResult {
         } = other;
 
         self.entry_patterns.extend(entry_patterns);
+        self.unloaded_config_files.extend(unloaded_config_files);
         for (plugin_name, role) in entry_point_roles {
             self.entry_point_roles.entry(plugin_name).or_insert(role);
         }

@@ -499,6 +499,9 @@ pub struct AggregatedPluginResult {
     pub config_patterns: Vec<String>,
     /// All always-used file patterns from active plugins: (pattern, plugin_name).
     pub always_used: Vec<(String, String)>,
+    /// The Tailwind config files that nothing loads. The file name keeps none
+    /// of them in use. The run for the whole project sets it.
+    pub unloaded_config_files: FxHashSet<PathBuf>,
     /// All used export rules from active plugins.
     pub used_exports: Vec<PluginUsedExportRule>,
     /// The config-file export credit of each active plugin: one `default`

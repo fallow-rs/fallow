@@ -1912,6 +1912,7 @@ mod svgr;
 mod swc;
 mod syncpack;
 mod tailwind;
+pub(crate) mod tailwind_config_use;
 mod tanstack_router;
 mod tap;
 mod test_alias;
