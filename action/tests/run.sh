@@ -3,6 +3,10 @@
 # Run: bash action/tests/run.sh
 
 set -o pipefail
+# A Git hook sets these variables. The Git commands of the fixtures would then
+# change the repository of the caller.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"

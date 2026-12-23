@@ -24,6 +24,7 @@ if [ "${1:-}" = "config" ]; then
   exit 0
 fi
 printf "%s\n" "$*" >>mock-args
+printf 'diff=%s\n' "${FALLOW_DIFF_FILE:-}" > mock-diff
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>' ;;
   *) printf '%s\n' '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}' ;;
@@ -73,6 +74,24 @@ sc_git() {
   env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
     git -c user.email=test@example.com -c user.name=test -c commit.gpgsign=false \
       -c core.hooksPath=/dev/null "$@"
+}
+
+# Write a `gh` stub to <path>. It applies the `--jq` filter of the caller to
+# <response>, which has the format of the pull request files API.
+sc_api_stub() {
+  mkdir -p "$(dirname -- "$1")"
+  printf '%s' "$2" > "$1.json"
+  cat > "$1" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = "api" ] || exit 0
+case " $* " in
+  *" --paginate "*) ;;
+  *) echo "missing --paginate" >&2; exit 2 ;;
+esac
+while [ "$1" != "--jq" ]; do shift; done
+exec jq -r "$2" "$0.json"
+SH
+  chmod +x "$1"
 }
 
 # Run scope.sh in <work> like the scope step: RUNNER_TEMP, GITHUB_ENV and
@@ -295,7 +314,7 @@ DIFF
   exit 0
 fi
 if [ "${1:-}" = "api" ]; then
-  printf '%s\n' '"packages/app/src/a.ts"' '"packages/other/b.ts"'
+  printf '%s\n' '["packages/app/src/a.ts"]' '["packages/other/b.ts"]'
   exit 0
 fi
 exit 0
@@ -413,7 +432,7 @@ else
 fi
 assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=$SC_TMP/scope-config-baseline-auto.runner/fallow-scope/pr.diff" \
   "scope: config baseline auto-scope keeps the diff for the mutation run and the review"
-assert_contains "$OUT" "The analysis covers the whole project because '.fallowrc.json' changed" "scope: config baseline auto-scope warns"
+assert_contains "$OUT" "The analysis is not limited to the changed files, because '.fallowrc.json' changed" "scope: config baseline auto-scope warns"
 
 OUT=$(run_scope_case "source-baseline-auto" "src/a.ts" "baseline.json" "" "")
 ARGS=$(cat "$SC_TMP/scope-source-baseline-auto/mock-args")
@@ -431,7 +450,7 @@ OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.jso
   run_scope_case "config-section-baseline-auto" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: config section baseline auto-scope removes changed-since"
-assert_contains "$OUT" "The analysis covers the whole project because '.fallowrc.json' changed" \
+assert_contains "$OUT" "The analysis is not limited to the changed files, because '.fallowrc.json' changed" \
   "scope: config section baseline auto-scope warns"
 
 # `--no-baseline` turns the config baselines off, so the run stays scoped.
@@ -488,28 +507,38 @@ assert_eq_sc "$(sc_render_diff packages/app/src/a.ts pr-comment-github)" "diff=$
   "scope: the PR comment of a scoped run keeps the diff filter"
 
 # The rule reads only the config that the CLI loads, at the base or at HEAD.
-# Arguments: <name> <expected path> <files at the base> <change> <root> <config>
+# Each case runs with the base commit and with the list of the GitHub API. The
+# list has the name of a link, not of its target: <mode> `git` skips it.
+# Arguments: <name> <expected path> <files at the base> <change> <root> <config> <mode>
 # A file with the suffix `+` has an `extends` key.
 check_changed_config() {
   local work="$SC_TMP/changed-config" file actual
   rm -rf "$work"
   mkdir -p "$work/pkg/app/src" "$work/pkg/app/ci" "$work/pkg/other" "$work/ci"
   actual=$(
-    unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
     cd "$work" || exit 1
     . "$SC_SCRIPTS/scope.sh"
     sc_git init -q
     for file in $3; do
       if [ "$file" = "${file%+}" ]; then echo '{}' > "$file"; else echo '{"extends":[]}' > "${file%+}"; fi
     done
+    [ "${7:-}" != git ] || ln -s ci/own.json .fallowrc.json
+    ln -s pkg/app via
     sc_git add -A
     sc_git commit -q --allow-empty -m base
     eval "$4"
     sc_git add -A
     sc_git commit -qm change
-    changed_fallow_config HEAD~1 "$5" "${6/WORKSPACE/$work}"
+    list=$(git diff --no-renames --name-only -z HEAD~1 HEAD | jq -Rs 'split("\u0000")')
+    config=${6/WORKSPACE/$work}
+    printf 'git=%s' "$(changed_fallow_config HEAD~1 "$5" "$config" "")"
+    [ "${7:-}" = git ] || printf ' api=%s' "$(changed_fallow_config 0000000000000000000000000000000000000001 "$5" "$config" "$list")"
   )
-  assert_eq_sc "$actual" "$2" "scope: changed config: $1"
+  if [ "${7:-}" = git ]; then
+    assert_eq_sc "$actual" "git=$2" "scope: changed config: $1"
+  else
+    assert_eq_sc "$actual" "git=$2 api=$2" "scope: changed config: $1"
+  fi
 }
 check_changed_config "root config" .fallowrc.json "" "echo x > .fallowrc.json" .
 check_changed_config "parent of the root" .fallowrc.json "" "echo x > .fallowrc.json" pkg/app
@@ -529,17 +558,33 @@ check_changed_config "special characters" 'ci/a [b]*.json' "" "echo x > 'ci/a [b
 check_changed_config "explicit config hides the root config" "" ci/own.json "echo x > .fallowrc.json" . ci/own.json
 check_changed_config "same name under the root" "" ci/own.json "echo x > pkg/app/ci/own.json" pkg/app ci/own.json
 check_changed_config "explicit config outside the checkout" "" "" "echo x > .fallowrc.json" . /own.json
+check_changed_config "the word extends in a comment" "" ".fallowrc.json" \
+  "echo '// extends nothing' > pkg/app/fallow.toml; sc_git add -A; sc_git commit -qm config; echo x > .fallowrc.json" pkg/app
+check_changed_config "a link before two dots" pkg/own.json pkg/own.json "echo x > pkg/own.json" . via/../own.json
+check_changed_config "the target of a linked config" .fallowrc.json ci/own.json "echo x > ci/own.json" pkg/app "" git
+mkdir -p "$SC_TMP/sibling"
+sc_git -C "$SC_TMP/sibling" init -q
+echo '{}' > "$SC_TMP/sibling/.fallowrc.json"
+check_changed_config "explicit config of another repository" "" "" "echo x > .fallowrc.json" . "$SC_TMP/sibling/.fallowrc.json"
 
 # Without the base commit, the rule reads the old and the new names of the API.
 SC_W="$SC_TMP/config-api"
-mkdir -p "$SC_W" "$SC_W.bin"
-printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != api ] || printf "%s\n" "\"old.json\"" "\".fallowrc.json\""' > "$SC_W.bin/gh"
-chmod +x "$SC_W.bin/gh"
+# The list of a large pull request is longer than one argument can be.
+sc_api_stub "$SC_W.bin/gh" "$(jq -nc '[{filename: "old.json", previous_filename: ".fallowrc.json"}]
+  + [range(3000) | {filename: "src/generated/a-long-directory-name-for-each-file/module-\(.).ts"}]')"
 sc_change_repo "$SC_W" src/a.ts > /dev/null
 OUT=$(sc_run_scope "$SC_W" PATH="$SC_W.bin:$SC_BIN:$PATH" INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="0000000000000000000000000000000000000001" \
   PR_NUMBER="7" GH_REPO="owner/repo" GH_TOKEN="test")
-assert_contains "$OUT" "covers the whole project because '.fallowrc.json' changed" "scope: the API list finds the changed config"
+assert_contains "$OUT" "is not limited to the changed files, because '.fallowrc.json' changed" "scope: the API list finds the renamed config"
+
+# analyze.sh resolves the scope itself when the scope step did not run.
+SC_W="$SC_TMP/config-direct"
+BASE=$(sc_change_repo "$SC_W" .fallowrc.json)
+sc_run_analyze "$SC_W" INPUT_ROOT=. INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" INPUT_FORMAT="json" \
+  INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="$BASE" > /dev/null
+assert_not_contains "$(cat "$SC_W/mock-args")" "--changed-since" "scope: a direct analysis has no automatic scope"
+assert_eq_sc "$(cat "$SC_W/mock-diff")" "diff=" "scope: a direct analysis has no diff filter"
 
 # A combined run reads the dead-code baseline only for `dead-code` and
 # `architecture`. Other analyses keep the automatic scope (issue #7327).
@@ -572,6 +617,8 @@ check_combined_scope "combined-skip-args" "" "" "--skip-analyses dead-code --ski
 check_combined_scope "combined-skip-dead-code" "" "dead-code" "" off
 check_combined_scope "combined-skip-health" "" "health" "" off
 check_combined_scope "config-in-args" "" "" "--config ci/own.json" off ci/own.json
+check_combined_scope "short-config-in-args" "" "" "-cci/own.json" off ci/own.json
+check_combined_scope "short-config-equals-in-args" "" "" "-c=ci/own.json" off ci/own.json
 check_combined_scope "baseline-in-args" "" "" "--baseline=b.json" off .fallowrc.json "" ""
 check_combined_scope "baseline-path-after-separator" "" "" "-- --baseline" on .fallowrc.json "" ""
 check_combined_scope "no-baseline-path-after-separator" "" "" "-- --no-baseline" off .fallowrc.json '{"baselines":{"dead_code":"b.json"}}' ""
@@ -670,23 +717,7 @@ assert_contains "$API_FAIL_STDERR" "GitHub API call to list PR files failed" \
 assert_contains "$API_FAIL_STDERR" "gh auth status" \
   "scope: warning includes actionable hint (gh auth status)"
 
-cat > "$API_FAIL_BIN/gh" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = "api" ]; then
-  case " $* " in
-    *" --paginate "*) ;;
-    *) echo "missing --paginate" >&2; exit 2 ;;
-  esac
-  printf '%s\n' \
-    '"src/a.ts"' \
-    '"src/line\nbreak.ts"' \
-    '"src/quote\"file.ts"' \
-    '"src/back\\slash.ts"'
-  exit 0
-fi
-exit 0
-SH
-chmod +x "$API_FAIL_BIN/gh"
+sc_api_stub "$API_FAIL_BIN/gh" '[{"filename":"src/a.ts"},{"filename":"src/line\nbreak.ts"},{"filename":"src/quote\"file.ts"},{"filename":"src/back\\slash.ts"}]'
 
 run_api_case "." >/dev/null
 if grep -q '^changed_files_unavailable=false$' "$API_FAIL_WORK.output" \
@@ -710,17 +741,7 @@ else
     "got: $(cat "$API_CHANGED_FILE" 2>/dev/null || echo absent)"
 fi
 
-cat > "$API_FAIL_BIN/gh" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = "api" ]; then
-  printf '%s\n' \
-    '"packages/app/src/a.ts"' \
-    '"packages/other/src/ignored.ts"'
-  exit 0
-fi
-exit 0
-SH
-chmod +x "$API_FAIL_BIN/gh"
+sc_api_stub "$API_FAIL_BIN/gh" '[{"filename":"packages/app/src/a.ts"},{"filename":"packages/other/src/ignored.ts"}]'
 
 run_api_case "$API_FAIL_WORK/packages/app" GITHUB_WORKSPACE="$API_FAIL_WORK" >/dev/null
 if jq -e 'length == 1 and .[0] == "src/a.ts"' "$API_CHANGED_FILE" >/dev/null 2>&1; then

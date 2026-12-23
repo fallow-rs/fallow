@@ -144,7 +144,7 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis then covers the whole project when the MR changes a Fallow config and the run compares a dead-code baseline
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes a Fallow config and the run compares a dead-code baseline
   FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
@@ -894,7 +894,7 @@ variables:
       # `--` is a path. The path prefix options do not reach the analysis.
       read_run_args() {
         local arg previous="" skip=false
-        RUN_BASELINE="" RUN_CONFIG="" RUN_DIFF_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+        RUN_BASELINE="" RUN_CONFIG="" RUN_SCOPE_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
         for arg in "$@"; do
           if [ "$skip" = true ]; then skip=false; continue; fi
           case "$arg" in
@@ -911,20 +911,29 @@ variables:
           case "$arg" in
             --) return 0 ;;
             --baseline=*) RUN_BASELINE=${arg#*=} ;;
-            --config=*) RUN_CONFIG=${arg#*=} ;;
+            --config=*|-c=*) RUN_CONFIG=${arg#*=} ;;
+            -c?*) RUN_CONFIG=${arg#-c} ;;
             --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
             --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
             --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
-            --diff-file|--diff-file=*|--diff-stdin) RUN_DIFF_FLAG=${arg%%=*} ;;
+            --changed-since|--changed-since=*|--diff-file|--diff-file=*|--diff-stdin) RUN_SCOPE_FLAG=${arg%%=*} ;;
           esac
         done
       }
 
-      # Prints the path $1 relative to the repository.
+      # Prints the path $1 relative to the repository of the working directory.
+      # Returns 1 for a path outside that repository.
       repository_path() {
-        local prefix
-        prefix=$(cd "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-prefix 2> /dev/null) || return 1
-        printf '%s%s\n' "$prefix" "${1##*/}"
+        local top directory
+        top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
+        # `cd -P` reads `..` after a link as the operating system does.
+        directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
+        case "$directory" in
+          "$top") directory="" ;;
+          "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
+          *) return 1 ;;
+        esac
+        printf '%s%s\n' "$directory" "${1##*/}"
       }
 
       # Prints the paths where the CLI looks for the config of root $1, in the order
@@ -943,35 +952,55 @@ variables:
         done
       }
 
+      # Prints the object of the file $2 at revision $1. Follows a link in the
+      # repository.
+      config_object() {
+        local object
+        object=$(printf '%s\n' "$1:$2" \
+          | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
+        case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
+      }
+
       # Prints the Fallow config of the run that changed since $1. $2 is the root and
-      # $3 is the explicit config. Only the config that the CLI loads counts, at the
-      # base or at HEAD. A config with `extends` can load the other ones, so each
-      # config on the search path then counts. Returns 1 when Git cannot read the base.
+      # $3 is the explicit config. When Git cannot read $1, the function uses $4, a
+      # JSON list of the old and the new names of the changed files.
+      #
+      # The CLI loads the first config on the search path. A changed config before the
+      # first unchanged one is thus the config of the run, at the base or at HEAD. A
+      # config with `extends` can load the other ones, so the search then continues.
       changed_fallow_config() {
-        local base path revision content explicit="" extended=false
-        local -a search=() loaded=()
+        local base path object content explicit="" extended=false changed
+        local extends_key=$'extends["\']?[[:space:]]*[:=]'
+        local -a search=()
         base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
-        git cat-file -e "$base^{commit}" 2> /dev/null || return 1
-        while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
-        if [ -n "$3" ]; then
-          # Git cannot name a config outside the checkout, and the change cannot
-          # contain such a file.
-          explicit=$(repository_path "$3") || return 0
+        if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+          [ -n "$4" ] || return 0
+          base=""
         fi
-        for revision in "$base" HEAD; do
-          for path in ${explicit:+"$explicit"} ${search[@]+"${search[@]}"}; do
-            if content=$(git show "$revision:$path" 2> /dev/null); then
-              loaded+=("$path")
-              case "$content" in *extends*) extended=true ;; esac
-              break
-            fi
-            [ -z "$explicit" ] || break
-          done
-        done
-        if [ "$extended" = true ]; then loaded+=(${search[@]+"${search[@]}"}); fi
-        for path in ${loaded[@]+"${loaded[@]}"}; do
-          if [ "$(git rev-parse -q --verify "$base:$path" 2> /dev/null)" != "$(git rev-parse -q --verify "HEAD:$path" 2> /dev/null)" ]; then
+        if [ -n "$3" ]; then
+          # The change cannot contain a config outside the repository.
+          explicit=$(repository_path "$3") || return 0
+          search+=("$explicit")
+        fi
+        while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
+        for path in ${search[@]+"${search[@]}"}; do
+          object=$(config_object HEAD "$path")
+          changed=false
+          if [ -n "$base" ]; then
+            [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
+          elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
+            changed=true
+          fi
+          if [ "$changed" = true ]; then
             printf '%s\n' "$path"
+            return 0
+          fi
+          [ "$extended" = false ] || continue
+          if [ -n "$object" ]; then
+            content=$(git cat-file blob "$object" 2> /dev/null) || return 0
+            [[ "$content" =~ $extends_key ]] || return 0
+            extended=true
+          elif [ -n "$explicit" ]; then
             return 0
           fi
         done
@@ -1005,16 +1034,16 @@ variables:
 
       if [ -n "$FALLOW_CHANGED_SINCE" ]; then
         read_run_args "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
-        CHANGED_CONFIG=$(changed_fallow_config "$SCOPE_BASE" "$FALLOW_ROOT" "$RUN_CONFIG") || CHANGED_CONFIG=""
+        CHANGED_CONFIG=$(changed_fallow_config "$SCOPE_BASE" "$FALLOW_ROOT" "$RUN_CONFIG" "")
         if [ -n "$CHANGED_CONFIG" ] && compares_dead_code_baseline "$FALLOW_COMMAND" "$CI_BASELINE" "$FALLOW_ROOT" "$RUN_CONFIG"; then
-          SCOPE_LIMIT=$RUN_DIFF_FLAG
+          SCOPE_LIMIT=$RUN_SCOPE_FLAG
           if [ -z "$SCOPE_LIMIT" ] && [ -z "$SCOPE_DIFF" ] && [ -n "$FALLOW_DIFF_FILE" ]; then SCOPE_LIMIT=FALLOW_DIFF_FILE; fi
           if [ "$AUTO_CHANGED_SINCE" = true ]; then FALLOW_CHANGED_SINCE=""; else SCOPE_LIMIT=FALLOW_CHANGED_SINCE; fi
           if [ -n "$SCOPE_LIMIT" ]; then
             echo "WARNING: '$CHANGED_CONFIG' changed, but $SCOPE_LIMIT limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
           else
             export FALLOW_DIFF_FILE=""
-            echo "WARNING: The analysis covers the whole project because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
+            echo "WARNING: The analysis is not limited to the changed files, because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
           fi
         fi
       fi

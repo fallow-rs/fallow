@@ -5,7 +5,8 @@
 set -o pipefail
 # A Git hook sets these variables. The Git commands of the fixtures would then
 # change the repository of the caller.
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"
@@ -657,7 +658,7 @@ while read -r expected changed settings; do
   scoped=true
   [[ "$seen" = *"--changed-since $DRIFT_BASE"* && "$seen" = *"analysis diff: $DRIFT_DIFF"* ]] || scoped=false
   warned=false
-  [[ "$out" = *"covers the whole project because '$changed' changed"* ]] && warned=true
+  [[ "$out" = *"is not limited to the changed files, because '$changed' changed"* ]] && warned=true
   if [ "$status" = 0 ] && [ "$expected" = scoped ] && [ "$scoped$warned" = truefalse ]; then
     pass "$label"
   elif [ "$status" = 0 ] && [ "$expected" = whole ] && [ "$scoped$warned" = falsetrue ] \
@@ -675,6 +676,7 @@ whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
 whole .fallowrc.json DRIFT_CONFIG={"baselines":{"dead_code":"b.json"}}
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=-cci/own.json
 whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=./pkg/app/
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health,dead-code
@@ -709,6 +711,8 @@ assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: a
 assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
 assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--changed-since $DRIFT_BASE")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
 rm -rf "$INSTALL_TMP/fallow-scripts"
 
 while read -r old replacement; do
