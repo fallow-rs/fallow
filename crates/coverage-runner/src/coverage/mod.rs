@@ -307,7 +307,16 @@ struct SetupRecipeState {
 
 #[derive(Debug)]
 struct CoverageSetupLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for CoverageSetupLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl Default for CoverageSetupState {
@@ -333,7 +342,7 @@ impl CoverageSetupLock {
             .open(&lock_path)
             .map_err(|err| format!("failed to open {}: {err}", lock_path.display()))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(format!(
                 "another fallow coverage setup is already running for this project. \
                  The advisory lock is at {}; retry after that process finishes.",

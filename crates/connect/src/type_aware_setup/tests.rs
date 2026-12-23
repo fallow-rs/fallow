@@ -494,6 +494,8 @@ fn a_second_setup_waits_for_the_lock_of_a_running_one() {
         error.contains("another `fallow setup type-aware setup` runs"),
         "{error}"
     );
+    // A child between fork and exec holds a copy of the descriptor too.
+    let _forked = held.file.try_clone().expect("copy of the descriptor");
     drop(held);
     lock_store(store.path()).expect("the lock is free after the first setup");
 }

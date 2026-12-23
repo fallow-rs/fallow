@@ -712,7 +712,7 @@ fn setup_context_fingerprint_changes_when_recipe_inputs_change() {
 #[test]
 fn setup_lock_reports_contention() {
     let dir = tempdir().expect("tempdir should be created");
-    let _first =
+    let first =
         super::CoverageSetupLock::try_acquire(dir.path()).expect("first lock should acquire");
 
     let err = super::CoverageSetupLock::try_acquire(dir.path())
@@ -720,6 +720,11 @@ fn setup_lock_reports_contention() {
 
     assert!(err.contains("another fallow coverage setup is already running"));
     assert!(err.replace('\\', "/").contains(".fallow/setup.lock"));
+
+    // A child between fork and exec holds a copy of the descriptor too.
+    let _forked = first.file.try_clone().expect("copy of the descriptor");
+    drop(first);
+    super::CoverageSetupLock::try_acquire(dir.path()).expect("the lock is free after the drop");
 }
 
 #[cfg(unix)]

@@ -150,12 +150,12 @@ fn now_secs() -> u64 {
 
 /// An advisory OS lock on `telemetry-prompt.lock`, so that two servers that
 /// claim at the same time cannot both ask. The claim does not wait for the
-/// lock. The kernel releases the lock when the file handle closes, also when
-/// the process dies, so a lock file that a dead process left never blocks a
-/// claim. The lock file is never removed: a racer that opens the path after
-/// a removal would lock a different inode.
+/// lock. The kernel releases the lock when the last copy of the descriptor
+/// closes, also when the process dies, so a leftover lock file never blocks a
+/// claim. The lock file is never removed: a racer that opens the path after a
+/// removal would lock a different inode.
 struct PromptLock {
-    _file: std::fs::File,
+    file: std::fs::File,
 }
 
 impl PromptLock {
@@ -167,7 +167,16 @@ impl PromptLock {
             .open(path)
             .ok()?;
         file.try_lock().ok()?;
-        Some(Self { _file: file })
+        Some(Self { file })
+    }
+}
+
+impl Drop for PromptLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -216,6 +225,8 @@ mod tests {
         let lock = dir.path().join(PROMPT_LOCK_NAME);
         let held = PromptLock::acquire(&lock).expect("first lock");
         assert!(PromptLock::acquire(&lock).is_none(), "the lock is held");
+        // A child between fork and exec holds a copy of the descriptor too.
+        let _forked = held.file.try_clone().expect("copy of the descriptor");
         drop(held);
         assert!(
             PromptLock::acquire(&lock).is_some(),

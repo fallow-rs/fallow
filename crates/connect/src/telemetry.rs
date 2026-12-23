@@ -1169,10 +1169,20 @@ fn parse_spool_line(line: &str) -> serde_json::Result<(serde_json::Value, Option
 /// drain or an over-cap trim does, so at most one process rewrites the spool at a
 /// time. The `.lock` sidecar is intentionally never deleted: an
 /// unlinked-but-flocked inode plus a racer's `open(O_CREAT)` would split the lock
-/// across two inodes. The kernel releases the lock when the file handle drops,
-/// including at process exit, so an abandoned drain never wedges the next run.
+/// across two inodes. The kernel releases the lock when the last copy of the
+/// descriptor closes, also at process exit, so an abandoned drain never wedges
+/// the next run.
 struct SpoolLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for SpoolLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 /// Why [`SpoolLock::acquire`] did not hand back the lock.
@@ -1209,7 +1219,7 @@ impl SpoolLock {
             .open(lock_path)
             .map_err(SpoolLockUnavailable::Unusable)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             // Another process holds the lock; skip and let the next run retry.
             Err(std::fs::TryLockError::WouldBlock) => Err(SpoolLockUnavailable::Contended),
             Err(std::fs::TryLockError::Error(err)) => Err(SpoolLockUnavailable::Unusable(err)),
@@ -2171,13 +2181,6 @@ mod tests {
         );
     }
 
-    /// How many times the post-drop reacquire is retried before the test
-    /// calls the lock genuinely stuck. Generous on purpose: the failure this
-    /// guards against is a release that never becomes visible, not one that
-    /// takes a few milliseconds under load.
-    const RELEASE_VISIBILITY_ATTEMPTS: u32 = 50;
-    const RELEASE_VISIBILITY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
-
     #[test]
     fn spool_lock_excludes_concurrent_acquire() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2197,43 +2200,12 @@ mod tests {
                 panic!("second acquire should contend, not fail to open the lock file: {err}")
             }
         }
+        // A child between fork and exec holds a copy of the descriptor too.
+        let _forked = first.file.try_clone().expect("copy of the descriptor");
         drop(first);
-        // Retry the post-drop reacquire instead of demanding it succeed on the
-        // first attempt. Dropping the holder closes the descriptor, but the
-        // kernel does not promise the release is visible to the next
-        // `flock` immediately, and under a loaded parallel test run it
-        // measurably is not (issue #2460: this assertion is the one that fires,
-        // and it fires as Contended, meaning the file opened fine and the lock
-        // was simply still held).
-        //
-        // Retrying is honest rather than a mask because production never needs
-        // an immediate release. Both callers of `try_acquire`
-        // (`trim_spool_if_oversized` and the drain) treat contention as "skip,
-        // the next run picks it up", so a release that becomes visible a
-        // moment later costs nothing. What still matters, and is still
-        // asserted, is that the lock DOES come free once its holder is gone.
-        let mut reacquired = None;
-        for _ in 0..RELEASE_VISIBILITY_ATTEMPTS {
-            match SpoolLock::acquire(&lock_path) {
-                Ok(lock) => {
-                    reacquired = Some(lock);
-                    break;
-                }
-                Err(SpoolLockUnavailable::Contended) => {
-                    std::thread::sleep(RELEASE_VISIBILITY_BACKOFF);
-                }
-                Err(SpoolLockUnavailable::Unusable(err)) => panic!(
-                    "lock file became unusable between acquires, which is an environment \
-                     failure rather than a locking failure: {err}"
-                ),
-            }
+        if let Err(err) = SpoolLock::acquire(&lock_path) {
+            panic!("the lock should be free after its holder dropped, got {err:?}");
         }
-        assert!(
-            reacquired.is_some(),
-            "lock never came free after the holder dropped, across {RELEASE_VISIBILITY_ATTEMPTS} \
-             attempts over {:?}",
-            RELEASE_VISIBILITY_BACKOFF * RELEASE_VISIBILITY_ATTEMPTS,
-        );
     }
 
     #[test]

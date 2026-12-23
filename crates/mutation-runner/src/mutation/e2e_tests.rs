@@ -798,7 +798,9 @@ pub(super) mod end_to_end {
     }
 
     /// The project of issue #5542: `b` waits forever when `a` ran before it
-    /// in the same worker and set a global. Each file passes alone.
+    /// in the same worker and set a global. Each file passes alone. A check
+    /// starts only when it can save setup time, so each file loads slowly. The
+    /// time of the tests is then small in comparison, also on a slow machine.
     fn waiting_pair_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
         let project = tempfile::tempdir().expect("dir");
         let root = dunce::canonicalize(project.path()).expect("root");
@@ -817,11 +819,11 @@ pub(super) mod end_to_end {
             ),
             (
                 "src/a.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
             ),
             (
                 "src/b.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
             ),
             (".gitignore", "node_modules\n"),
         ];
@@ -840,52 +842,53 @@ pub(super) mod end_to_end {
         (project, root)
     }
 
+    /// The wait of the check comes from the dry run and not from the setup
+    /// timeout. The run has no time budget, because a slow machine can use a fixed
+    /// budget before the check starts. The scheduler tests cover the budget
+    /// with a clock that they control.
     #[test]
-    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_near_the_budget() {
+    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_long_before_the_setup_timeout() {
+        const SETUP_TIMEOUT: Duration = Duration::from_secs(300);
         let Some(package) = companion_fixture() else {
             return;
         };
         let (_project, root) = waiting_pair_project(&package);
-        let scope = || MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]);
-
-        let started = std::time::Instant::now();
         let report = run_mutation(&crate::mutation::MutationRunOptions {
-            runner_timeout: Some(Duration::from_secs(120)),
-            time_budget: Some(Duration::from_secs(20)),
-            ..options(&root, scope())
+            runner_timeout: Some(SETUP_TIMEOUT),
+            ..options(
+                &root,
+                MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]),
+            )
         })
         .expect("the run completes");
-        let elapsed = started.elapsed();
 
         assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        assert!(
-            elapsed < Duration::from_secs(60),
-            "the check ends with the test timeout of the dry run, not the setup timeout: {elapsed:?}"
-        );
         let modes = report
             .runner
             .as_ref()
             .and_then(|runner| runner.worker_modes)
             .expect("the runs state a worker mode");
         assert!(modes.checks.requests > 0, "{modes:?}");
+        let checked = Duration::from_millis(modes.checks.duration_ms);
+        assert!(
+            checked < SETUP_TIMEOUT / 2,
+            "the check ends with the test timeout of the dry run, not the setup timeout: {modes:?}"
+        );
         assert_eq!(
             modes.shared.runs + modes.reused.runs,
             0,
             "the pair runs isolated: {modes:?}"
         );
-
-        let isolated = run_mutation(&options(&root, scope())).expect("the run completes");
-        let verdict = |report: &fallow_output::MutationReport| -> Vec<(String, MutantStatus)> {
-            report
-                .mutants
-                .iter()
-                .filter(|mutant| mutant.status != MutantStatus::Pending)
-                .map(|mutant| (mutant.location.mutant_id.clone(), mutant.status))
-                .collect()
-        };
-        let expected: std::collections::BTreeMap<_, _> = verdict(&isolated).into_iter().collect();
-        for (id, status) in verdict(&report) {
-            assert_eq!(Some(&status), expected.get(&id), "{id}");
+        // No call of the two tests gives another result with `>=`.
+        assert!(!report.mutants.is_empty());
+        for mutant in &report.mutants {
+            let change = mutant.location.change.as_ref().expect("a change");
+            let expected = if (change.from.as_str(), change.to.as_str()) == (">", ">=") {
+                MutantStatus::Survived
+            } else {
+                MutantStatus::Killed
+            };
+            assert_eq!(mutant.status, expected, "{mutant:#?}");
         }
     }
 
