@@ -1148,6 +1148,7 @@ impl<'a> Worker<'a> {
         };
         let outcome = match link.request(&request, watchdog) {
             Ok(Response::Run(result)) => {
+                self.note_repeated(&result);
                 let outcome = control_outcome(&tests, &result, timeout_ms);
                 if let ControlOutcome::Failed(_) = outcome {
                     self.note_control_contradictions(CONTROL_RUN_FAILURE, &result);

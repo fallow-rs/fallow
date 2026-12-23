@@ -260,6 +260,8 @@ pub(super) struct ControlMemo {
     /// The tests that failed in a control run although they ran after the same
     /// tests as in the dry run, with their failure. See [`super::unreliable`].
     pub(super) contradicted: Mutex<super::unreliable::ContradictedTests>,
+    /// The tests that passed in a companion that already ran them.
+    pub(super) repeated: Mutex<FxHashSet<String>>,
     /// The control result of each killer of a run of part of a test file,
     /// in a run of only that killer. See [`super::partial_kill`].
     partial: Mutex<FxHashMap<String, PartialCell>>,
