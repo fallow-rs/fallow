@@ -1,6 +1,7 @@
 mod action_outputs;
 mod analysis_selection;
 mod baseline_files;
+pub(super) mod bridge_baseline;
 mod config;
 mod config_hints;
 mod config_names;
@@ -293,7 +294,7 @@ fn add_package_baselines(
     named: &NamedFiles<'_>,
 ) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing config directory")?;
-    let mut merged = settled_config(dir, path, shared)?;
+    let mut merged = settled_config(dir, &plan.root, path, shared)?;
     // A shared key can name a baseline that only some packages have saved.
     config_paths::retain_saved(&plan.root, &mut merged);
     let root = plan.root.clone();
@@ -305,7 +306,12 @@ fn add_package_baselines(
 
 /// The merged values of a shared config after the migration in its own `dir`.
 /// That migration also reports the clone keys that it omits.
-fn settled_config(dir: &Path, path: &Path, shared: ConfigUpgrade) -> Result<Value, String> {
+fn settled_config(
+    dir: &Path,
+    package: &Path,
+    path: &Path,
+    shared: ConfigUpgrade,
+) -> Result<Value, String> {
     let ConfigUpgrade {
         before,
         mut after,
@@ -315,6 +321,7 @@ fn settled_config(dir: &Path, path: &Path, shared: ConfigUpgrade) -> Result<Valu
         local_extends,
         ..
     } = shared;
+    bridge_baseline::pin_test_files(dir, Some(package), &mut after, &mut merged, &mut pinned)?;
     let mut own = merged.clone();
     config_paths::retain_saved(dir, &mut own);
     let mut settings = support::load_upgraded_settings(&own)?;
@@ -327,7 +334,7 @@ fn settled_config(dir: &Path, path: &Path, shared: ConfigUpgrade) -> Result<Valu
         after["duplication"]["ignoredClones"] = json!(kept);
     }
     let saved = support::recorded_duplication_scope(dir, &settings);
-    config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
+    config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
     if before.get("extends").is_none() {
         return Ok(after);
     }
@@ -519,6 +526,7 @@ fn plan(
     if !preserve {
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
+    bridge_baseline::pin_test_files(&root, None, &mut after, &mut merged, &mut pinned)?;
     let private_leak_off = promoted::private_leak_off(&merged);
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
@@ -539,7 +547,7 @@ fn plan(
     };
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     named.add_baseline(&mut plan, &settings, &mut clones)?;
-    config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
+    config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();
     plan.notes.extend(config::test_patterns_note(&pinned));

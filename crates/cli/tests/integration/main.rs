@@ -227,6 +227,7 @@ mod list_entry_weight_base_tests;
 mod list_tests;
 mod logging_tests;
 mod low_signal_test_tests;
+mod migrate_bridge_baseline_tests;
 mod migrate_tests;
 mod migrate_v4_hardening_tests;
 #[path = "../../src/migrate/v4/parity_cli_tests.rs"]

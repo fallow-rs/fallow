@@ -2,20 +2,21 @@
 
 use std::path::{Path, PathBuf};
 
+use super::v4::bridge_baseline;
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
-    CONFIG_FILE_NAMES, ConfigFormat, FallowConfig, OutputFormat, PlannedAnalysis,
-    RegressionBaseline, RunCommand, RunRequest, closest_known_rule_name as closest_rule_name,
-    jsonc, render_config_edits, replacement_rule_code, toml_input, yaml,
+    CONFIG_FILE_NAMES, ConfigFormat, DuplicationConfig, FallowConfig, OutputFormat,
+    PlannedAnalysis, RegressionBaseline, RunCommand, RunRequest,
+    closest_known_rule_name as closest_rule_name, discover_workspaces_with_patterns, jsonc,
+    render_config_edits, replacement_rule_code, toml_input, yaml,
 };
-use fallow_config::{
-    ConfigOverride, DetectionMode, DuplicationConfig, ProductionAnalysis, ResolvedNormalization,
-};
-use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineFile, BaselineKind, configured_baseline,
-};
+use fallow_config::{ConfigOverride, DetectionMode, ProductionAnalysis, ResolvedNormalization};
+use fallow_engine::baseline::BaselineFile;
 pub(super) use fallow_engine::{
-    baseline::CloneKeys,
+    baseline::{
+        BaselineConfigKeys, BaselineKind, BaselineSettings, CloneKeys, clone_keys_need_files,
+        configured_baseline,
+    },
     discover,
     project_config::{find_config_file, try_find_config_file},
     source,
@@ -359,7 +360,12 @@ fn baseline_kind(source: &Value) -> Option<BaselineKind> {
             ("dupes", BaselineKind::Duplication),
         ]
         .into_iter()
-        .find_map(|(section, kind)| source.get(section).map(|_| kind))
+        .find_map(|(section, kind)| {
+            source
+                .get(section)
+                .filter(|data| !data.is_null())
+                .map(|_| kind)
+        })
     })
 }
 
@@ -381,8 +387,15 @@ fn add_baseline(
     let source: Value = serde_json::from_str(edit.before())
         .map_err(|error| format!("The file is not valid JSON ({error}). {MIGRATE_V4_HINT}"))?;
     let upgrade = if source.get("version").is_some() {
+        let mut source = source;
+        // Several analyses can use one file, so each of them makes the same edit.
+        let adopted = bridge_baseline::adopt_settings(&mut source, &config.duplication);
         record_v4_duplication_scope(kind, &source, saved);
-        BaselineFile::migrate_keys(source)?
+        let text = adopted
+            .then(|| serde_json::to_string_pretty(&source))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        BaselineFile::migrate_keys(source)?.or(text)
     } else {
         let Some(converted) =
             upgrade_legacy_baseline(plan, config, clones, kind, &edit.path, source)?
@@ -437,10 +450,7 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
     if !matches!(kind, BaselineKind::Duplication) {
         return;
     }
-    let section = source
-        .get("duplication")
-        .unwrap_or_else(|| &source["dupes"]);
-    let thresholds = &section["settings"]["thresholds"];
+    let thresholds = &bridge_baseline::duplication_section(source)["settings"]["thresholds"];
     saved.ignore_symlinks = thresholds
         .get("ignore_symlinks")
         .or_else(|| thresholds.get("ignoreSymlinks"))
@@ -453,15 +463,9 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
 /// run for `root` reports a file that this function cannot read.
 pub(super) fn recorded_duplication_scope(root: &Path, config: &FallowConfig) -> SavedDuplication {
     let mut saved = SavedDuplication::default();
-    let kind = BaselineKind::Duplication;
-    let keys = BaselineConfigKeys {
-        baselines: &config.baselines,
-    };
-    let source = configured_baseline(root, kind, keys)
-        .and_then(|path| Edit::read(root, &path).ok())
-        .and_then(|edit| serde_json::from_str::<Value>(edit.before()).ok());
-    if let Some(source) = source.filter(|source| source.get("version").is_some()) {
-        record_v4_duplication_scope(kind, &source, &mut saved);
+    if let Some(mut source) = bridge_baseline::read_v4_duplication(root, config) {
+        bridge_baseline::adopt_settings(&mut source, &config.duplication);
+        record_v4_duplication_scope(BaselineKind::Duplication, &source, &mut saved);
     }
     saved
 }
