@@ -13,9 +13,10 @@ const ENABLERS: &[&str] = &[
     "@astrojs/svelte",
 ];
 
-const ALWAYS_USED: &[&str] = &["svelte.config.{js,cjs,mjs,ts}"];
+const ALWAYS_USED: &[&str] = &["svelte.config.{js,cjs,mjs,ts,mts}"];
 
-const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[("svelte.config.{js,cjs,mjs,ts}", &["default"])];
+const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] =
+    &[("svelte.config.{js,cjs,mjs,ts,mts}", &["default"])];
 
 define_plugin! {
     struct SveltePlugin => "svelte",
