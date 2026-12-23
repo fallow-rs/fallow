@@ -138,7 +138,7 @@ impl BaselineSettings {
             return Ok(());
         }
         Err(format!(
-            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings.",
+            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. If Fallow 3 migrated this project, migrate it again. {MIGRATE}",
             fields.join(", ")
         ))
     }

@@ -2499,6 +2499,30 @@ fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
     }
 }
 
+/// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
+/// does not write it to the config. A second migration adds the config key and
+/// keeps the baseline, so the settings error must name it.
+#[test]
+fn a_project_that_fallow_3_migrated_gets_the_command_that_repairs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = |tests: &str| {
+        let text = format!(
+            r#"{{"baselines":{{"duplication":"base.json"}},"duplication":{{"mode":"exact","ignoreSymlinks":false{tests}}}}}"#
+        );
+        fs::write(root.join(".fallowrc.json"), text).unwrap();
+    };
+    config(r#","tests":{"ignore":false}"#);
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    let saved = run_fallow_raw_in_dir(root, &save);
+    assert_ne!(saved.code, 2, "{}", saved.stderr);
+    let before = fs::read_to_string(root.join("base.json")).unwrap();
+    config("");
+    follow_printed_migration(root, &["duplication"]);
+    assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), before);
+}
+
 /// A save keeps the other sections of the file, so it must read a v3 dead-code
 /// baseline before it writes. Its error needs the same command.
 #[test]
