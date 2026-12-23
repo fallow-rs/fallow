@@ -1822,7 +1822,9 @@ the request.
 - `run` calls `json_file::settle` with the exit code of the process. The file
   is complete before the run writes `--output-file`, a pull request file or
   stdout. When one of these writes fails, `settle` changes the `exit_code` in
-  the file to 2. When it cannot replace the file, it empties the file.
+  the file to 2. When it cannot replace the file, it empties the file, and
+  when that fails too, it prints an error. It leaves a file alone that does
+  not have the bytes of this run.
 - A device or named pipe stays open from `arm` to the write, because the
   reader of a pipe stops when the last writer closes it. `settle` does not
   change it.

@@ -216,6 +216,28 @@ fn same_path_as_output_file_is_refused() {
     );
 }
 
+/// One of the two reports would be lost without a message.
+#[test]
+fn a_pull_request_file_with_the_path_of_a_report_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("report.json");
+    let root = fixture_path(FIXTURE);
+    for option in ["--output-file", "--json-file"] {
+        let result = run_fallow_raw_with_env(
+            &["dead-code", "--root", arg(&root), option, arg(&file)],
+            &[("FALLOW_PR_DECISION_FILE", arg(&file))],
+        );
+        assert_eq!(result.code, 2, "{option}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("FALLOW_PR_DECISION_FILE")
+                && result.stderr.contains("name the same file"),
+            "{option}: {}",
+            result.stderr
+        );
+        assert!(!file.exists(), "{option}");
+    }
+}
+
 #[test]
 fn rejected_on_a_command_without_a_json_report() {
     let dir = tempfile::tempdir().expect("tempdir");

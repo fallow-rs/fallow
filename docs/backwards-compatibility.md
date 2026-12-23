@@ -2223,8 +2223,12 @@ itself still prints. A failed write keeps the old content of the file.
   report. The saved file is the purpose of that run.
 - When another output fails after Fallow wrote the file of `--json-file`,
   Fallow changes the `exit_code` in that file to 2. If Fallow cannot change
-  the file, it empties the file. A device or a named pipe keeps the first
-  document.
+  the file, it empties the file. If it cannot do that either, for example
+  because the file became read-only, it prints an error. A device or a named
+  pipe keeps the first document. A file that another process replaced in the
+  meantime stays as it is.
+- When a requested pull request file and a report option name the same file,
+  the run exits 2 before the analysis.
 - When a report option names a pipe and the reader closes it before the end of
   the report, the exit code does not change. The same applies to
   `fallow | head`.
