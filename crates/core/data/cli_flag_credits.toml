@@ -304,3 +304,16 @@ remark-cli loads `--use` plugins via load-plugin by trying `remark-<name>` (or
 `@scope/remark-<name>` for scoped shorthands) and then the bare package name,
 and accepts `=<options>` suffixes.
 """
+
+# ── conventional-changelog ────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["conventional-changelog", "conventional-recommended-bump"]
+flags = ["--preset", "-p"]
+resolution = "scoped-prefixed-then-bare"
+prefix = "conventional-changelog"
+notes = """
+The preset loader tries `conventional-changelog-<name>` (or
+`@scope/conventional-changelog-<name>`) and then the name as written. No
+preset is built in, so `-p angular` always loads an installed package.
+"""
