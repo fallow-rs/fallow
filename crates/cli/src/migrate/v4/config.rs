@@ -153,8 +153,6 @@ pub(super) enum TestOptInReason {
     PreserveFileSet,
     /// The baseline has the state that Fallow 3.59 writes.
     SavedByFallow3,
-    /// The config has the state that Fallow 3.59 writes.
-    WrittenByFallow3,
     IgnoreDefaultsFalse,
     TestMinimums,
 }
@@ -176,13 +174,13 @@ pub(super) enum UnsettledFiles {
     Baseline(String),
 }
 
-/// `before` is the config itself. `effective` has the inherited values from before the upgrade.
-/// The upgrade settles a v3 config. V4 names without the state that Fallow
-/// 3.59 writes, or a baseline without the test files, can come from Fallow 3
-/// or from v4.
+/// `before` is the config itself. `effective` has the inherited values from
+/// before the upgrade. The upgrade settles a v3 config. Fallow 3 or v4 can have
+/// written a config with only v4 names.
 pub(super) fn unsettled_files(
     before: &Value,
     effective: &Value,
+    format: support::ConfigFormat,
 ) -> Result<Option<UnsettledFiles>, String> {
     let mut config = effective.clone();
     super::config_names::to_v4(&mut config)?;
@@ -190,29 +188,55 @@ pub(super) fn unsettled_files(
     if section.pointer("/tests/ignore").is_some() {
         return Ok(None);
     }
-    let files = DuplicationFiles::from_config(&config);
-    let baseline = config.pointer("/baselines/duplication").is_some();
     if has_gate(section) {
-        let advice = files.advice();
-        let save = if baseline {
-            " After a change of the file set, save each duplication baseline again."
-        } else {
-            ""
-        };
+        let settings = v3_file_set(section, format)?;
         return Ok(Some(UnsettledFiles::Gate(format!(
-            "{advice} To exclude all detected test files, set `duplication.tests.ignore` to `true`.{save}"
+            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {settings}. To use the v4 file set, set only `duplication.tests.ignore` to `true`. After a change of the file set, save each duplication baseline again."
         ))));
     }
-    if !baseline || before.get("extends").is_none() || !section["mode"].is_string() {
+    if config.pointer("/baselines/duplication").is_none()
+        || before.get("extends").is_none()
+        || !section["mode"].is_string()
+    {
         return Ok(None);
     }
-    let settings = files.missing_settings();
+    let settings = v3_file_set(section, format)?;
     Ok(Some(UnsettledFiles::Baseline(format!(
-        "The duplication baseline excludes all detected test files, while v3 skipped only four test patterns. The migration of 4.0.0-rc.1 can have made this change without a note. To get the v3 file set, {settings} in the config, and save the baseline again. To confirm the v4 file set, set `duplication.tests.ignore` to `true`."
+        "The duplication baseline excludes all detected test files, while v3 skipped only four test patterns. The migration of 4.0.0-rc.1 can have made this change without a note. To get the v3 file set, {settings}, and save the baseline again. To confirm the v4 file set, set only `duplication.tests.ignore` to `true`."
     ))))
 }
 
-pub(super) fn has_gate(duplication: &Value) -> bool {
+/// The instruction that gives a duplication section the v3 file set. The user
+/// can copy the values into the config.
+fn v3_file_set(section: &Value, format: support::ConfigFormat) -> Result<String, String> {
+    let mut config = json!({"duplication": section});
+    pin_v3_files(&mut config)?;
+    let mut changed = Object::new();
+    for key in ["ignoreSymlinks", "tests", "ignore"] {
+        let value = &config["duplication"][key];
+        if *value != section[key] {
+            changed.insert(key.into(), value.clone());
+        }
+    }
+    if matches!(format, support::ConfigFormat::Json) {
+        let values = json!({"duplication": changed});
+        return Ok(format!("set these values in the config: `{values}`"));
+    }
+    // A JSON scalar or list of strings is also a TOML value.
+    let lines: Vec<String> = changed
+        .iter()
+        .map(|(key, value)| match key.as_str() {
+            "tests" => "`tests.ignore = false`".to_owned(),
+            _ => format!("`{key} = {value}`"),
+        })
+        .collect();
+    Ok(format!(
+        "set these values in the `[duplication]` table: {}",
+        lines.join(", ")
+    ))
+}
+
+fn has_gate(duplication: &Value) -> bool {
     duplication["threshold"].as_f64().is_some_and(|v| v > 0.0)
 }
 
@@ -221,20 +245,6 @@ pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
         let added = pinned.added.join(", ");
         return Some(format!(
             "The saved duplication baseline has duplication.tests.ignore set to false, and the config does not have this key. Fallow 3.59 writes this state, and it did not analyze {added}. The migration set duplication.tests.ignore to false and added these patterns to duplication.ignore. To analyze these test files, remove the patterns from duplication.ignore and save the baseline again."
-        ));
-    }
-    if pinned.opt_in_reason == TestOptInReason::WrittenByFallow3 {
-        let (added, remove) = if pinned.added.is_empty() {
-            (String::new(), "")
-        } else {
-            let patterns = pinned.added.join(", ");
-            (
-                format!(" and added {patterns} to duplication.ignore"),
-                " and remove these patterns",
-            )
-        };
-        return Some(format!(
-            "The config has a v4 duplication mode, duplication.ignoreSymlinks set to false and no duplication.tests.ignore. Fallow 3.59 writes this state. The migration set duplication.tests.ignore to false{added} to keep the v3 duplication file set. To exclude all detected test files, as v4 does by default, set duplication.tests.ignore to true{remove}."
         ));
     }
     match (!pinned.added.is_empty(), pinned.set_tests_ignore_false) {
@@ -257,7 +267,6 @@ pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
             }
             TestOptInReason::PreserveFileSet
             | TestOptInReason::SavedByFallow3
-            | TestOptInReason::WrittenByFallow3
             | TestOptInReason::None => {
                 "Set duplication.tests.ignore to false to keep the v3 duplication file set. V4 excludes all detected test files by default; remove duplication.tests.ignore to use the v4 default."
                     .to_owned()
@@ -326,13 +335,6 @@ impl DuplicationFiles {
     /// The manual step for a threshold outside the config. The scan finds it
     /// after the upgrade wrote the config, so the user adds only the missing settings.
     pub(super) fn advice(self) -> String {
-        let settings = self.missing_settings();
-        format!(
-            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {settings} in the config."
-        )
-    }
-
-    fn missing_settings(self) -> String {
         let mut steps = Vec::new();
         if !self.sets_symlinks {
             steps.push("set `duplication.ignoreSymlinks` to `false`".to_owned());
@@ -352,12 +354,15 @@ impl DuplicationFiles {
                 .join(", ");
             steps.push(format!("add {patterns} to `duplication.ignore`"));
         }
-        match steps.as_slice() {
+        let joined = match steps.as_slice() {
             [] => "keep your test-file ignore settings".to_owned(),
             [one] => one.clone(),
             [first, second] => format!("{first} and {second}"),
             [head @ .., last] => format!("{}, and {last}", head.join(", ")),
-        }
+        };
+        format!(
+            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in the config."
+        )
     }
 }
 
@@ -634,7 +639,7 @@ pub(super) fn keep_own_v3_mode(
     reconcile_inherited_normalization(config, effective, &json!({"duplication": section}))
 }
 
-pub(super) fn preserve_v3_test_opt_in(
+fn preserve_v3_test_opt_in(
     config: &mut Value,
     current: &Value,
     pinned: &mut PinnedTestFiles,
@@ -665,11 +670,11 @@ pub(super) fn pin_v3_duplication_files(
     if current["ignoreSymlinks"].is_null() {
         section.insert("ignoreSymlinks".into(), false.into());
     }
-    // Only v4 has `tests.ignore`, so a config with this key states its file set.
-    if current["ignoreDefaults"] == false || current.pointer("/tests/ignore").is_some() {
+    if current["ignoreDefaults"] == false || current.pointer("/tests/ignore") == Some(&true.into())
+    {
         return Ok(());
     }
-    if !pinned.set_tests_ignore_false {
+    if !pinned.set_tests_ignore_false && current.pointer("/tests/ignore").is_none() {
         set_tests_ignore_false(section)?;
         pinned.set_tests_ignore_false = true;
         pinned.opt_in_reason = TestOptInReason::PreserveFileSet;

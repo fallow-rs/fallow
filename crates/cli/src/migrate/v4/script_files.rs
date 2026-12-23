@@ -131,7 +131,7 @@ fn is_root_task_runner_name(name: &str) -> bool {
 }
 
 /// Project files can run Fallow from scripts with any name or extension.
-pub(in crate::migrate) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files: Vec<std::path::PathBuf> = ignore::WalkBuilder::new(root)
         .hidden(false)
         .parents(false)
