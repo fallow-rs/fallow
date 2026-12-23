@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
+use fallow_config::{ConfigLoadOptions, ConfigSources, EnvSnapshot, FallowConfig};
 
 use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
@@ -210,6 +210,26 @@ pub fn load_config_file(
     options: ConfigFileOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
     load_snapshot_config(root, config_path, options, None)
+}
+
+/// The sources of the config that [`load_config_file`] loads with the same
+/// arguments. A project without a config file has only the paths where
+/// discovery looks for one.
+///
+/// # Errors
+///
+/// Returns the errors of [`load_config_file`].
+pub fn load_config_sources(
+    root: &Path,
+    config_path: Option<&Path>,
+    options: ConfigFileOptions,
+) -> Result<ConfigSources, ConfigLoadError> {
+    let path = load_config_file(root, config_path, options)?.path;
+    let load_options = ConfigLoadOptions::new(options.allow_remote_extends)
+        .with_extends_timeout(options.extends_timeout)
+        .with_remote_fetcher(Arc::new(HttpRemoteExtendsFetcher));
+    FallowConfig::config_sources(path.as_deref(), config_path.is_none(), root, load_options)
+        .map_err(|err| explicit_load_error(path.as_deref().unwrap_or(root), &err))
 }
 
 pub fn load_snapshot_config(

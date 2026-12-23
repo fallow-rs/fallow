@@ -102,6 +102,7 @@ pub use mutation::{
     MutationRunner,
 };
 pub use override_effect::{IneffectiveOverrideRule, project_level_override_rules};
+pub use parsing::sources::{ConfigSource, ConfigSources};
 pub use parsing::{
     CONFIG_FILE_NAMES, ConfigLoadOptions, RemoteExtendsFetcher, UNRECOGNIZED_CONFIG_FILE_NAMES,
     config_file_name, extends_timeout_from_env_value, remote_config_display,

@@ -31,11 +31,11 @@ pub use agent_setup::{
     AgentSurfaceStatus, SetupMode,
 };
 pub use extension_envelopes::{
-    PluginCheckManifest, PluginCheckOutput, PluginCheckPlugin, PluginCheckRule,
-    PluginCheckSeededEntry, PluginCheckWarning, RecommendationDecision, RecommendationDecisionKind,
-    RecommendationDetected, RecommendationOption, RecommendationOutput, RecommendationQuestion,
-    RulePackInitOutput, RulePackListEntry, RulePackListOutput, RulePackListRule,
-    RulePackTestOutput, RulePackTestRule, SeedAdjustment,
+    ConfigFileEntry, ConfigFilesOutput, PluginCheckManifest, PluginCheckOutput, PluginCheckPlugin,
+    PluginCheckRule, PluginCheckSeededEntry, PluginCheckWarning, RecommendationDecision,
+    RecommendationDecisionKind, RecommendationDetected, RecommendationOption, RecommendationOutput,
+    RecommendationQuestion, RulePackInitOutput, RulePackListEntry, RulePackListOutput,
+    RulePackListRule, RulePackTestOutput, RulePackTestRule, SeedAdjustment,
 };
 pub use hooks_envelopes::{
     GitHookManager, GitHookOutcome, HookActionEntry, HookActionKind, HookActionOutcome,

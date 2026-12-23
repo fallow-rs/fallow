@@ -13,8 +13,8 @@ pub(super) mod extends_entry;
 #[cfg(test)]
 use extends_entry::MAX_EXTENDS_ENTRIES;
 use extends_entry::{
-    ExtendsTarget, LocalExtendsEntry, check_extends_count, extends_target, extends_target_key,
-    extract_extends, keep_last_entries, outside_extends_error,
+    ExtendsTarget, LocalExtendsEntry, LocalTarget, check_extends_count, extends_target,
+    extends_target_key, extract_extends, keep_last_entries, outside_extends_error,
 };
 
 pub use fallow_types::config_file_names::{
@@ -278,7 +278,7 @@ fn resolve_confined(
     resolved: &Path,
     context: &str,
     source_config: &Path,
-) -> Result<PathBuf, miette::Report> {
+) -> Result<LocalTarget, miette::Report> {
     let canonical_base = dunce::canonicalize(base_dir)
         .map_err(|e| miette::miette!("Failed to resolve base dir {}: {}", base_dir.display(), e))?;
     let canonical_file = dunce::canonicalize(resolved).map_err(|e| {
@@ -299,7 +299,12 @@ fn resolve_confined(
             source_config.display()
         ));
     }
-    Ok(canonical_file)
+    Ok(LocalTarget {
+        named: resolved.to_path_buf(),
+        file: canonical_file,
+        manifest: None,
+        absent: Vec::new(),
+    })
 }
 
 fn validate_npm_package_name(name: &str, source_config: &Path) -> Result<(), miette::Report> {
@@ -366,47 +371,38 @@ fn find_config_in_npm_package(
     config_dir: &Path,
     package_dir: &Path,
     source_config: &Path,
-) -> Result<PathBuf, miette::Report> {
-    let pkg_json_path = package_dir.join("package.json");
-    if pkg_json_path.exists() {
+) -> Result<LocalTarget, miette::Report> {
+    let manifest = package_dir.join("package.json");
+    let mut candidates = Vec::new();
+    let mut absent = Vec::new();
+    if manifest.exists() {
         let scope = crate::project_scope_base(config_dir);
-        let content = crate::PackageJson::read_source_in_scope(&scope, &pkg_json_path)
-            .map_err(|e| miette::miette!("Failed to read {}: {}", pkg_json_path.display(), e))?;
+        let content = crate::PackageJson::read_source_in_scope(&scope, &manifest)
+            .map_err(|e| miette::miette!("Failed to read {}: {}", manifest.display(), e))?;
         let pkg: serde_json::Value = serde_json::from_str(&content)
-            .map_err(|e| miette::miette!("Failed to parse {}: {}", pkg_json_path.display(), e))?;
-        if let Some(config_path) = resolve_package_exports(&pkg, package_dir)
-            && config_path.exists()
-        {
-            return resolve_confined(
-                package_dir,
-                &config_path,
-                "package.json exports",
-                source_config,
-            );
-        }
-        if let Some(main) = pkg.get("main").and_then(|v| v.as_str()) {
-            let main_path = package_dir.join(main);
-            if main_path.exists() {
-                return resolve_confined(
-                    package_dir,
-                    &main_path,
-                    "package.json main",
-                    source_config,
-                );
-            }
-        }
+            .map_err(|e| miette::miette!("Failed to parse {}: {}", manifest.display(), e))?;
+        let exports = resolve_package_exports(&pkg, package_dir);
+        candidates.extend(exports.map(|path| (path, "package.json exports")));
+        let main = pkg.get("main").and_then(|v| v.as_str());
+        candidates.extend(main.map(|path| (package_dir.join(path), "package.json main")));
+    } else {
+        absent.push(manifest.clone());
     }
+    candidates.extend(
+        CONFIG_NAMES
+            .iter()
+            .map(|name| (package_dir.join(name), "config name fallback")),
+    );
 
-    for config_name in CONFIG_NAMES {
-        let config_path = package_dir.join(config_name);
-        if config_path.exists() {
-            return resolve_confined(
-                package_dir,
-                &config_path,
-                "config name fallback",
-                source_config,
-            );
+    for (path, context) in candidates {
+        if path.exists() {
+            return Ok(LocalTarget {
+                manifest: manifest.exists().then_some(manifest),
+                absent,
+                ..resolve_confined(package_dir, &path, context, source_config)?
+            });
         }
+        absent.push(path);
     }
 
     Err(miette::miette!(
@@ -422,7 +418,7 @@ fn resolve_npm_package(
     config_dir: &Path,
     specifier: &str,
     source_config: &Path,
-) -> Result<PathBuf, miette::Report> {
+) -> Result<LocalTarget, miette::Report> {
     resolve_npm_package_in(config_dir, specifier, source_config, None)
 }
 
@@ -431,7 +427,7 @@ fn resolve_npm_package_in(
     specifier: &str,
     source_config: &Path,
     confined_root: Option<&Path>,
-) -> Result<PathBuf, miette::Report> {
+) -> Result<LocalTarget, miette::Report> {
     let specifier = specifier.trim();
     if specifier.is_empty() {
         return Err(miette::miette!(
@@ -635,6 +631,8 @@ struct ExtendsResolver {
     resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
     /// The canonical local files that the walk reads, in read order.
     local_files: Vec<PathBuf>,
+    /// The sources of the walk, when the walk records them.
+    sources: Option<sources::ConfigSources>,
     /// The merge order of each source that is resolving now, innermost
     /// last. It is empty when the walk does not record the merge order. See
     /// [`MergeOrder`].
@@ -705,6 +703,7 @@ impl ExtendsResolver {
             active: FxHashSet::default(),
             resolved: FxHashMap::default(),
             local_files: Vec::new(),
+            sources: None,
             order_frames: Vec::new(),
             merge_order: MergeOrder::default(),
             record_merge_order: false,
@@ -923,6 +922,9 @@ impl ExtendsResolver {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(outside_error)?;
+        for (entry, target) in extends.iter().zip(&targets) {
+            self.record_source(entry, target)?;
+        }
         let targets = keep_last_entries(targets, extends_target_key);
         check_extends_count(targets.len(), &path.display().to_string()).map_err(outside_error)?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());
@@ -930,7 +932,7 @@ impl ExtendsResolver {
         for target in targets {
             let base = match target {
                 ExtendsTarget::Remote(url) => self.resolve_remote(url, depth + 1)?,
-                ExtendsTarget::Local(target) => self.resolve_local(&target, depth + 1)?,
+                ExtendsTarget::Local(target) => self.resolve_local(&target.file, depth + 1)?,
             };
             sources.take_and_merge(&mut merged, base, &mut self.production_sources);
         }
@@ -1015,6 +1017,7 @@ impl ExtendsResolver {
         let mut sources = super::ProductionSources::default();
         for entry in &extends {
             let base = if starts_with_url_prefix(entry, HTTPS_PREFIX) {
+                self.record_source(entry, &ExtendsTarget::Remote(entry))?;
                 self.resolve_remote(entry, depth + 1)?
             } else if starts_with_url_prefix(entry, HTTP_PREFIX) {
                 let entry_display = remote_config_display(entry);
@@ -1026,9 +1029,11 @@ impl ExtendsResolver {
                 ));
             } else if let Some(npm_specifier) = entry.strip_prefix(NPM_PREFIX) {
                 let path_placeholder = PathBuf::from(&url_display);
-                let npm_path =
+                let target =
                     resolve_npm_package(&self.npm_base()?, npm_specifier, &path_placeholder)?;
-                self.resolve_local(&npm_path, depth + 1)?
+                let file = target.file.clone();
+                self.record_source(entry, &ExtendsTarget::Local(target))?;
+                self.resolve_local(&file, depth + 1)?
             } else {
                 return Err(miette::miette!(
                     "Relative paths in 'extends' are not supported when the base config was \
@@ -1465,24 +1470,6 @@ impl FallowConfig {
         Ok(config)
     }
 
-    /// The local files that a load of the config file at `path` reads.
-    ///
-    /// The list holds `path` and each local or `npm:` `extends` target, as
-    /// canonical paths in the order that the load reads them. It leaves out
-    /// remote `https://` targets and does not fetch them. The walk stops at
-    /// the first entry that does not resolve, so a broken chain gives the
-    /// files up to that entry.
-    ///
-    /// A host that keeps a loaded config across runs compares these files to
-    /// know when to load the config again.
-    #[must_use]
-    pub fn local_source_files(path: &Path) -> Vec<PathBuf> {
-        let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
-        let mut resolver = ExtendsResolver::new(options);
-        let _ = resolver.resolve_local(path, 0);
-        resolver.local_files
-    }
-
     /// The config sources of the file at `path` in merge order, or `None`
     /// when the extends chain does not resolve. A later entry overrides an
     /// earlier one. A remote `https://` source is `None` and is not fetched.
@@ -1774,8 +1761,7 @@ impl FallowConfig {
     ///
     /// Returns an error if a discovered config entry is a refused symlink.
     pub fn try_find_config_path(start: &Path) -> Result<Option<PathBuf>, String> {
-        let mut dir = start;
-        loop {
+        for dir in sources::config_search_dirs(start) {
             for name in CONFIG_NAMES {
                 let candidate = dir.join(name);
                 if entry_present(&candidate) {
@@ -1783,13 +1769,6 @@ impl FallowConfig {
                     return Ok(Some(candidate));
                 }
             }
-            if is_repo_root(dir) {
-                break;
-            }
-            let Some(parent) = dir.parent() else {
-                break;
-            };
-            dir = parent;
         }
         Ok(None)
     }
@@ -1983,6 +1962,9 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
         .map(|known| format!(" (did you mean `{known}`?)"))
         .unwrap_or_default()
 }
+
+#[path = "parsing_sources.rs"]
+pub(super) mod sources;
 
 #[path = "parsing_migration.rs"]
 mod migration;

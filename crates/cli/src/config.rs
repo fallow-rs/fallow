@@ -6,7 +6,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_config::{FallowConfig, OutputFormat};
+use fallow_config::{ConfigSource, FallowConfig, OutputFormat};
+use fallow_output::{ConfigFileEntry, ConfigFilesOutput};
 
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
@@ -135,14 +136,17 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     }
 }
 
-/// Run `fallow config show`: the view of the run with `--resolved`, else the
-/// loaded config file.
+/// Run `fallow config show`: the view of the run with `--resolved`, the list
+/// of the loaded files with `--files`, else the loaded config file.
 pub fn run_config_command(
     dispatch: &crate::DispatchContext<'_>,
     args: &crate::cli_args::ConfigArgs,
 ) -> ExitCode {
     if args.resolved {
         return run_resolved_view(dispatch, args);
+    }
+    if args.files {
+        return run_config_files(dispatch);
     }
     run_config_with_options(RunConfigInput {
         root: dispatch.root,
@@ -156,6 +160,79 @@ pub fn run_config_command(
             dispatch.cli.allow_remote_extends,
             &fallow_config::EnvSnapshot::capture(),
         ),
+    })
+}
+
+/// Run `fallow config show --files`: print the config file and each `extends`
+/// target as JSON on stdout for each output format. The command resolves no
+/// run, so an invalid setting of a run does not hide the list. A config that
+/// does not load prints a structured error and gives exit code 2.
+fn run_config_files(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
+    let output = fallow_engine::project_config::load_config_sources(
+        dispatch.root,
+        dispatch.cli.config.as_deref(),
+        fallow_engine::project_config::ConfigFileOptions::new(
+            dispatch.cli.allow_remote_extends,
+            &fallow_config::EnvSnapshot::capture(),
+        ),
+    )
+    .map_err(|err| crate::runtime_support::config_load_error_message(&err))
+    .and_then(|sources| {
+        Ok(ConfigFilesOutput {
+            files: sources
+                .files
+                .iter()
+                .map(config_file_entry)
+                .collect::<Result<_, _>>()?,
+            absent: slash_paths(&sources.absent)?,
+        })
+    });
+    match output {
+        Ok(output) => crate::report::emit_kind_json(
+            &output,
+            "config-files",
+            dispatch.json_style,
+            crate::exit_codes::EXIT_OK,
+        ),
+        Err(message) => emit_input_error(&message, dispatch.output),
+    }
+}
+
+fn config_file_entry(source: &ConfigSource) -> Result<ConfigFileEntry, String> {
+    Ok(match source {
+        ConfigSource::File {
+            path,
+            links,
+            target,
+        } => ConfigFileEntry::File {
+            path: slash_path(path)?,
+            links: slash_paths(links)?,
+            target: slash_path(target)?,
+        },
+        ConfigSource::Package(entry) => ConfigFileEntry::Package {
+            source: entry.clone(),
+        },
+        ConfigSource::Url(url) => ConfigFileEntry::Url {
+            source: url.clone(),
+        },
+    })
+}
+
+fn slash_paths(paths: &[std::path::PathBuf]) -> Result<Vec<String>, String> {
+    paths.iter().map(|path| slash_path(path)).collect()
+}
+
+/// The exact path with `/` separators. A backslash is a separator only on
+/// Windows. A path that JSON cannot hold is an error, because a replacement
+/// character names another file.
+fn slash_path(path: &Path) -> Result<String, String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| format!("the config path is not valid UTF-8: {}", path.display()))?;
+    Ok(if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
     })
 }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect-target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect-target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `config-files`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -11268,6 +11268,26 @@
                 "kind": {
                   "type": "string",
                   "const": "rule-pack-test"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow config show --files --format json`. The config file and each\n`extends` target that Fallow loads.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ConfigFilesOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "config-files"
                 }
               },
               "required": [
@@ -53992,6 +54012,143 @@
         }
       ],
       "description": "Why an export's shape could not be decided syntactically."
+    },
+    "ConfigFileEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "file"
+            },
+            "path": {
+              "type": "string",
+              "description": "The path as the config names it."
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Each symbolic link that `path` goes through, in the order that the\nfile system follows them. A link of a directory is also in the list."
+            },
+            "target": {
+              "type": "string",
+              "description": "The file that Fallow reads. It is `path` when `links` is empty and\n`path` has no `..`."
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "links",
+            "target"
+          ],
+          "description": "A local file. Each path is absolute and has `/` separators."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "package"
+            },
+            "source": {
+              "type": "string",
+              "description": "The entry as the config names it."
+            }
+          },
+          "required": [
+            "type",
+            "source"
+          ],
+          "description": "An `npm:` entry. When the package is a part of the project and not in\n`node_modules`, its config is also in the list as a `file`. The\n`package.json` that selects this config is then in the list too."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "url"
+            },
+            "source": {
+              "type": "string",
+              "description": "The URL without credentials."
+            }
+          },
+          "required": [
+            "type",
+            "source"
+          ],
+          "description": "An `https://` entry."
+        }
+      ],
+      "description": "One source of a config."
+    },
+    "ConfigFilesOutput": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfigFileEntry"
+          },
+          "description": "The config file first, then each `extends` target of the chain. Empty\nwhen the project has no config file."
+        },
+        "absent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Each path where Fallow looks for a file of the config, finds none, and\nthen uses another file or the default config. A new file at such a path\nchanges the config. Each path is absolute and has `/` separators."
+        },
+        "kind": {
+          "type": "string",
+          "const": "config-files",
+          "description": "Output discriminator. The root envelope always has the value `config-files`. An envelope nested in another envelope has no `kind`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "files",
+        "absent",
+        "schema_version",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow config show --files --format json",
+      "description": "The report of `fallow config show --files`."
     },
     "FindingLocation": {
       "type": "object",

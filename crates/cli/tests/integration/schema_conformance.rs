@@ -819,6 +819,7 @@ fn validate_config_reports(run: &RunReport<'_>) {
     let guard = run(&["guard", "src/domain/a.ts", "src/new.ts"], "guard");
     assert_eq!(guard["files"].as_array().map(Vec::len), Some(2), "{guard}");
     run(&["config", "show", "--resolved"], "resolved-run");
+    run(&["config", "show", "--files"], "config-files");
     let plugins = run(&["config", "plugins"], "plugin-check");
     assert!(
         plugins["plugins"][0]["manifest_rules"][0]["matched"][0]["seeded"][0].is_object()

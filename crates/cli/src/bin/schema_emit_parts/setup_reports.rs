@@ -7,10 +7,10 @@
 
 use fallow_output::{
     AgentSetupOutput, AgentStatusOutput, AuditCachePruneOutput, AuditCacheRemoveOutput,
-    BaselinesPruneOutput, CacheStatusOutput, CloudLoginOutput, CloudLogoutOutput, FeedbackOutput,
-    HooksActionOutput, HooksStatusOutput, LicenseStatusOutput, MigrateV4Output, PluginCheckOutput,
-    RecommendationOutput, ResolvedRunView, RulePackInitOutput, RulePackListOutput,
-    RulePackTestOutput, TelemetryInspectExampleOutput, TelemetryInspectOutput,
+    BaselinesPruneOutput, CacheStatusOutput, CloudLoginOutput, CloudLogoutOutput,
+    ConfigFilesOutput, FeedbackOutput, HooksActionOutput, HooksStatusOutput, LicenseStatusOutput,
+    MigrateV4Output, PluginCheckOutput, RecommendationOutput, ResolvedRunView, RulePackInitOutput,
+    RulePackListOutput, RulePackTestOutput, TelemetryInspectExampleOutput, TelemetryInspectOutput,
     TelemetrySettingOutput, TelemetryStatusOutput,
 };
 use fallow_types::guard::GuardReport;
@@ -40,6 +40,7 @@ pub fn setup_report_definitions(analysis: &Map<String, Value>) -> Map<String, Va
         RulePackInitOutput,
         RulePackListOutput,
         RulePackTestOutput<'static>,
+        ConfigFilesOutput,
         ResolvedRunView,
         GuardReport,
         MigrateV4Output,

@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect-target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect-target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `config-files`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput | InfoOutput)
 /**
@@ -164,6 +164,8 @@ kind: "rule-pack-init"
 kind: "rule-pack-list"
 }) | (RulePackTestOutput & {
 kind: "rule-pack-test"
+}) | (ConfigFilesOutput & {
+kind: "config-files"
 }) | (ResolvedRunView & {
 kind: "resolved-run"
 }) | (GuardReport & {
@@ -4045,6 +4047,38 @@ export type BaselinePruneStatus = ("pruned" | "would-prune" | "unchanged" | "ref
  * The type of a baseline action.
  */
 export type BaselinePruneActionType = ("stage-baselines" | "prune-baselines" | "resave-baseline")
+/**
+ * One source of a config.
+ */
+export type ConfigFileEntry = ({
+type: "file"
+/**
+ * The path as the config names it.
+ */
+path: string
+/**
+ * Each symbolic link that `path` goes through, in the order that the
+ * file system follows them. A link of a directory is also in the list.
+ */
+links: string[]
+/**
+ * The file that Fallow reads. It is `path` when `links` is empty and
+ * `path` has no `..`.
+ */
+target: string
+} | {
+type: "package"
+/**
+ * The entry as the config names it.
+ */
+source: string
+} | {
+type: "url"
+/**
+ * The URL without credentials.
+ */
+source: string
+})
 export type ResolvedRunViewSchemaVersion = 1
 /**
  * The surface that starts a run.
@@ -30809,6 +30843,33 @@ actions: FindingAction[]
  * the merge-base.
  */
 introduced?: (AuditIntroduced | null)
+}
+/**
+ * The report of `fallow config show --files`.
+ */
+export interface ConfigFilesOutput {
+/**
+ * The config file first, then each `extends` target of the chain. Empty
+ * when the project has no config file.
+ */
+files: ConfigFileEntry[]
+/**
+ * Each path where Fallow looks for a file of the config, finds none, and
+ * then uses another file or the default config. A new file at such a path
+ * changes the config. Each path is absolute and has `/` separators.
+ */
+absent: string[]
+/**
+ * Output discriminator. The root envelope always has the value `config-files`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "config-files"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
 }
 /**
  * Every decision of one run, with the input that gave it.

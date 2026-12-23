@@ -1,5 +1,6 @@
 //! `fallow config show --resolved` prints each decision of a run with its cause.
 //! `fallow config show` without the flag keeps its loader path and exit codes.
+//! `fallow config show --files` lists the files that this loader reads.
 
 #![allow(
     clippy::unwrap_used,
@@ -697,4 +698,62 @@ fn resolved_view_preserves_env_and_flag_production_precedence_with_config_file()
             "{analysis}\n{view:#}"
         );
     }
+}
+
+/// The CI scripts read these exit codes: an empty list is a project without a
+/// config, and a failed command is a config that Fallow cannot load.
+#[test]
+fn files_view_lists_the_loaded_files_and_fails_only_for_a_config_that_does_not_load() {
+    let empty = config(&project(&[]), &["--files"], &[]);
+    assert_eq!(empty.code, 0, "{}", empty.stderr);
+    let view = parse_json(&empty);
+    assert_eq!(view["files"], serde_json::json!([]));
+    assert!(
+        view["absent"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("/.fallowrc.json"),
+        "{view}"
+    );
+
+    // A run cannot use this setting, but the files of the config are known.
+    let tmp = project(&[
+        (
+            ".fallowrc.json",
+            r#"{"extends":"./base.json","typeAware":{"enabled":true,"projects":["missing.json"]}}"#,
+        ),
+        ("base.json", "{}"),
+    ]);
+    let listed = config(&tmp, &["--files"], &[]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let view = parse_json(&listed);
+    assert_eq!(view["kind"], "config-files");
+    assert_eq!(view["absent"], serde_json::json!([]));
+    let root = dunce::canonicalize(tmp.path())
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let targets: Vec<_> = view["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            format!("{root}/.fallowrc.json"),
+            format!("{root}/base.json")
+        ]
+    );
+
+    let broken = project(&[(".fallowrc.json", r#"{"extends":"./missing.json"}"#)]);
+    let failed = config(&broken, &["--files"], &[]);
+    assert_eq!(failed.code, 2, "{}", failed.stdout);
+    let error = parse_json(&failed);
+    assert_eq!(error["error"], true);
+    assert!(
+        error["message"].as_str().unwrap().contains("missing.json"),
+        "{error}"
+    );
 }

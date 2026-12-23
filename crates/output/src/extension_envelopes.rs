@@ -81,6 +81,53 @@ pub struct RulePackListOutput {
     pub packs: Vec<RulePackListEntry>,
 }
 
+/// One source of a config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum ConfigFileEntry {
+    /// A local file. Each path is absolute and has `/` separators.
+    File {
+        /// The path as the config names it.
+        path: String,
+        /// Each symbolic link that `path` goes through, in the order that the
+        /// file system follows them. A link of a directory is also in the list.
+        links: Vec<String>,
+        /// The file that Fallow reads. It is `path` when `links` is empty and
+        /// `path` has no `..`.
+        target: String,
+    },
+    /// An `npm:` entry. When the package is a part of the project and not in
+    /// `node_modules`, its config is also in the list as a `file`. The
+    /// `package.json` that selects this config is then in the list too.
+    Package {
+        /// The entry as the config names it.
+        source: String,
+    },
+    /// An `https://` entry.
+    Url {
+        /// The URL without credentials.
+        source: String,
+    },
+}
+
+/// The report of `fallow config show --files`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = "fallow config show --files --format json")
+)]
+pub struct ConfigFilesOutput {
+    /// The config file first, then each `extends` target of the chain. Empty
+    /// when the project has no config file.
+    pub files: Vec<ConfigFileEntry>,
+    /// Each path where Fallow looks for a file of the config, finds none, and
+    /// then uses another file or the default config. A new file at such a path
+    /// changes the config. Each path is absolute and has `/` separators.
+    pub absent: Vec<String>,
+}
+
 /// The report of `fallow config rule-pack init`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -15,6 +15,13 @@ pub struct ConfigArgs {
     #[arg(long, help_heading = "Output")]
     pub path: bool,
 
+    /// Print the config file and each `extends` target that Fallow loads as
+    /// JSON. A local file has its path, each symbolic link of that path and the
+    /// file behind the links. The output also has each path where Fallow
+    /// looked first and found no file. The command does not start an analysis.
+    #[arg(long, conflicts_with_all = ["path", "resolved"], help_heading = "Output")]
+    pub files: bool,
+
     /// Print each decision of a run and its source as JSON, including the
     /// selected analyses, production modes, `settings.type_aware_require`
     /// and `settings.type_aware_projects`. Environment variables show by name only.

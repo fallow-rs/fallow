@@ -15596,6 +15596,34 @@
               "negated_by": null
             },
             {
+              "id": "files",
+              "long": "--files",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Print the config file and each `extends` target that Fallow loads as JSON. A local file has its path, each symbolic link of that path and the file behind the links. The output also has each path where Fallow looked first and found no file. The command does not start an analysis",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": "Output",
+              "required": false,
+              "conflicts_with": [
+                "--path",
+                "--resolved"
+              ],
+              "negates": null,
+              "negated_by": null
+            },
+            {
               "id": "resolved",
               "long": "--resolved",
               "short": null,

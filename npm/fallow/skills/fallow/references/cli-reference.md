@@ -87,7 +87,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `config` | Use `fallow config show` to print the configuration. |  |
 | `config plugins` | Dry-run external plugins: reports activation + what each `manifestEntries` rule matched/seeded/warned. Verify a `fallow-plugin-*.jsonc` before a full run. Always exits 0. | `--format json`, `--root` |
 | `config rule-pack` | Manage declarative rule packs (policy-as-code) |  |
-| `config show` | Show the loaded config path and resolved config (verifies which `.fallowrc.json` is in effect); `--resolved` shows each decision of a run and its cause | `--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication` |
+| `config show` | Show the loaded config path and resolved config (verifies which `.fallowrc.json` is in effect); `--files` lists the config file and each `extends` target; `--resolved` shows each decision of a run and its cause | `--path`, `--files`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication` |
 | `config cache` | Inspect, prune or clear reusable audit base snapshots |  |
 | `config baselines` | `config baselines prune --only-analyses dead-code` removes fixed findings from the dead-code baseline and adds no entries | `prune --check`, `prune --only-analyses dead-code`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
 | `project` | Inspect project files, workspaces, boundaries, suppressions and impact |  |

@@ -662,6 +662,9 @@ pub enum FallowOutput<
     /// `fallow config rule-pack test --format json`.
     #[serde(rename = "rule-pack-test")]
     RulePackTest(crate::RulePackTestOutput<'static>),
+    /// `fallow config show --files --format json`.
+    #[serde(rename = "config-files")]
+    ConfigFiles(crate::ConfigFilesOutput),
     /// `fallow config show --resolved --format json`.
     #[serde(rename = "resolved-run")]
     ResolvedRun(Box<crate::ResolvedRunView>),

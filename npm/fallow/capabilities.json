@@ -6446,6 +6446,16 @@
             ]
           },
           {
+            "name": "--files",
+            "type": "bool",
+            "required": false,
+            "description": "Print the config file and each `extends` target that Fallow loads as JSON. A local file has its path, each symbolic link of that path and the file behind the links. The output also has each path where Fallow looked first and found no file. The command does not start an analysis",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
             "name": "--resolved",
             "type": "bool",
             "required": false,

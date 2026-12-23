@@ -322,6 +322,11 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         "`fallow config rule-pack test --format json`. The findings that each rule of a\npack reports.",
     ),
     (
+        "config-files",
+        &["ConfigFilesOutput"],
+        "`fallow config show --files --format json`. The config file and each\n`extends` target that Fallow loads.",
+    ),
+    (
         "resolved-run",
         &["ResolvedRunView"],
         "`fallow config show --resolved --format json`. The settings that a run would\nuse.",

@@ -22,9 +22,21 @@ pub(super) struct LocalExtendsEntry<'a, 'b> {
 }
 
 /// The source that one `extends` entry of a local file names.
+/// A local `extends` target.
+pub(super) struct LocalTarget {
+    /// The path as the entry names it. It can go through symbolic links.
+    pub(super) named: PathBuf,
+    /// The path to read.
+    pub(super) file: PathBuf,
+    /// The `package.json` that a package lookup reads to find `file`.
+    pub(super) manifest: Option<PathBuf>,
+    /// The paths that this lookup checks before `file` and that do not exist.
+    pub(super) absent: Vec<PathBuf>,
+}
+
 pub(super) enum ExtendsTarget<'a> {
     Remote(&'a str),
-    Local(PathBuf),
+    Local(LocalTarget),
 }
 
 /// The source that the `extends` entry of `input` names, before a read.
@@ -95,7 +107,12 @@ pub(super) fn extends_target<'a>(
         }
     }
     validate_sealed_relative_extends(path, entry, &resolved_path, sealed_dir_canonical)?;
-    Ok(ExtendsTarget::Local(resolved_path))
+    Ok(ExtendsTarget::Local(LocalTarget {
+        named: resolved_path.clone(),
+        file: resolved_path,
+        manifest: None,
+        absent: Vec::new(),
+    }))
 }
 
 /// The error of an `extends` entry of the local file `path` outside the
@@ -200,8 +217,8 @@ pub(super) fn extends_target_key(target: &ExtendsTarget<'_>) -> super::ConfigRes
         ExtendsTarget::Remote(url) => {
             super::ConfigResourceId::Remote(super::normalize_url_for_dedup(url))
         }
-        ExtendsTarget::Local(path) => super::ConfigResourceId::Local(
-            dunce::canonicalize(path).unwrap_or_else(|_| path.clone()),
+        ExtendsTarget::Local(target) => super::ConfigResourceId::Local(
+            dunce::canonicalize(&target.file).unwrap_or_else(|_| target.file.clone()),
         ),
     }
 }
