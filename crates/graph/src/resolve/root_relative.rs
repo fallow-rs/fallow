@@ -36,15 +36,11 @@ pub(super) fn try_root_relative_specifier(
     if let Some(result) = try_html_root_relative_asset(ctx, from_file, &base_dirs, specifier) {
         return Some(result);
     }
-    if is_mdx_importer(from_file)
-        && let Some(result) = base_dirs
-            .iter()
-            .flatten()
-            .find_map(|dir| resolve_root_relative_external(ctx, dir, &relative, from_style))
-    {
-        return Some(result);
-    }
-    Some(ResolveResult::Unresolvable(specifier.to_string()))
+    base_dirs
+        .iter()
+        .flatten()
+        .find_map(|dir| resolve_root_relative_external(ctx, dir, &relative, from_style))
+        .or_else(|| Some(ResolveResult::Unresolvable(specifier.to_string())))
 }
 
 fn try_html_root_relative_asset(
@@ -74,15 +70,10 @@ fn try_html_root_relative_asset(
     })
 }
 
-fn is_mdx_importer(from_file: &Path) -> bool {
-    from_file
-        .extension()
-        .is_some_and(|extension| extension == "mdx")
-}
-
 /// Resolve a root-relative specifier to an existing project file that is not
 /// in the file index. An MDX file imports content partials such as
-/// `/docs/partials/_note.md`, and Fallow does not index `.md` files. A
+/// `/docs/partials/_note.md`, and an HTML page can load a script in a language
+/// that Fallow does not parse, such as `/src/main.tsrx` (issue #7391). A
 /// relative import of the same file gives an external file too.
 fn resolve_root_relative_external(
     ctx: &ResolveContext<'_>,
@@ -288,6 +279,7 @@ mod tests {
         fs::write(&web_theme, "console.log('web');").unwrap();
         fs::write(&web_icon, "<svg/>").unwrap();
         fs::write(&web_secret, "console.log('secret');").unwrap();
+        fs::write(root.join("web/main.tsrx"), "").unwrap();
         fs::write(&root_only, "console.log('root');").unwrap();
         fs::write(&root_theme, "console.log('root-theme');").unwrap();
 
@@ -351,6 +343,13 @@ mod tests {
                     ResolveResult::InternalModule(FileId(2))
                 ),
                 "missing in subpackage public/ must still fall back to repo root public/"
+            );
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &web_index, "/main.tsrx", StyleImport::None),
+                    ResolveResult::ExternalFile(ref p) if p.ends_with("web/main.tsrx")
+                ),
+                "an existing file that is not in the index must resolve"
             );
             for bad in ["/", "/?v=1", "/sub", "/../secret.js", "/missing.js"] {
                 assert!(
