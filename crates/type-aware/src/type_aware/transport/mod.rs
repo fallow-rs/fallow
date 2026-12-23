@@ -793,6 +793,26 @@ mod tests {
         );
     }
 
+    /// With a global package store, a direct call of `node_modules/.bin/fallow`
+    /// does not find the companion, so an install command does not help
+    /// (fallow-rs/fallow#7363).
+    #[test]
+    fn a_pnpm_project_with_the_companion_gets_the_exec_command() {
+        let version = env!("CARGO_PKG_VERSION");
+        let project = tempfile::tempdir().expect("temporary project directory");
+        std::fs::write(project.path().join("pnpm-lock.yaml"), "").expect("write lockfile");
+        let package = project.path().join("node_modules").join(SIDECAR_BINARY);
+        std::fs::create_dir_all(&package).expect("create package directory");
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"version":"{version}"}}"#),
+        )
+        .expect("write manifest");
+        let hint = discovery::missing_sidecar_install_hint(Some(project.path()), None);
+        assert!(hint.contains("`pnpm exec fallow`"), "{hint}");
+        assert!(!hint.contains("pnpm add"), "{hint}");
+    }
+
     #[test]
     fn child_path_removes_project_local_node_shims() {
         let project = tempfile::tempdir().expect("temporary project directory");

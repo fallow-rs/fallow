@@ -198,6 +198,12 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   return realpath;
 };
 
+/** The package that holds `file`: the name after its last `node_modules`. */
+const packageNameOf = (file) =>
+  /^.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/su
+    .exec(file)?.[1]
+    .replaceAll("\\", "/") ?? null;
+
 /**
  * A test of whether the checker may touch a path for the project at `root`.
  *
@@ -218,11 +224,17 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
  * the `realpath` of the checker (see {@link createSnapshotRealpath}), and
  * `null` otherwise.
  *
+ * `refusedPackages` gives the sorted names of the packages with an existing
+ * file that the checker asked for and that is outside the scope. The scope
+ * keeps each such file across `reset`, because a checker session does not ask
+ * again for a file that it knows. A file that is in scope now does not count.
+ * For a base snapshot the list is empty: the head pass reports the packages.
+ *
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, reset: () => void }}
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedPackages: () => string[], reset: () => void }}
  */
 export const createReadScope = (
   root,
@@ -239,6 +251,7 @@ export const createReadScope = (
   // `readFile`). A result for an existing path is kept until the next reset.
   // A missing path is checked again, because it can appear later as a link.
   const results = new Map();
+  const refusedFiles = new Set();
   const check = (fileName) => {
     if (!path.isAbsolute(fileName)) return { inScope: true, stats: undefined };
     const cached = results.get(fileName);
@@ -248,7 +261,17 @@ export const createReadScope = (
     if (stats) results.set(fileName, result);
     return result;
   };
+  const isRefusedFile = (fileName) => {
+    const { inScope, stats } = check(fileName);
+    return !inScope && stats?.isFile() === true;
+  };
   return {
+    refusedPackages: () =>
+      baseSnapshot
+        ? []
+        : [...new Set([...refusedFiles].filter(isRefusedFile).map(packageNameOf))]
+            .filter((name) => name !== null)
+            .toSorted(),
     reset: () => {
       results.clear();
       resolve.reset();
@@ -258,7 +281,10 @@ export const createReadScope = (
     inScope: (fileName) => check(fileName).inScope,
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
-      if (!inScope) return false;
+      if (!inScope) {
+        refusedFiles.add(fileName);
+        return false;
+      }
       // A missing file has no content to give, and the compiler reports it.
       if (stats === undefined || stats === null) return true;
       return stats.isFile() && stats.size <= MAX_CHECKER_READ_BYTES;

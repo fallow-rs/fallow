@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use fallow_engine::companion_install;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -101,8 +102,21 @@ fn discover_provider_from(
             return Ok(canonical);
         }
     }
-    if fallow_engine::companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
+    if companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
         return Err(standalone_missing_provider(install_dir));
+    }
+    if project_root.is_some_and(|root| {
+        companion_install::is_installed_in_pnpm_project(
+            root,
+            SIDECAR_BINARY,
+            env!("CARGO_PKG_VERSION"),
+        )
+    }) {
+        return Err(format!(
+            "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With a global package store of pnpm, a direct call of `node_modules/.bin/fallow` does not find it. Run `{} similar-code status` instead.",
+            env!("CARGO_PKG_VERSION"),
+            companion_install::PNPM_EXEC_FALLOW,
+        ));
     }
     Err(format!(
         "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. For a project that has `fallow` as a devDependency, add the companion at the same version: `{project_command}`. For a global `fallow`, run `npm install --global fallow-similar-code@{version}`. For npx, start both packages together: `npx -p fallow@{version} -p fallow-similar-code@{version} fallow similar-code status`. The `fallow` npm launcher passes the signed companion binary to Fallow. Project-local executables and PATH are never searched.",

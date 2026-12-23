@@ -189,10 +189,14 @@ export const withReadScope = (scope, fs = {}) => {
   return scoped;
 };
 
-/** Drop the path cache of `scope` before each snapshot update of `api`. */
-const resettingScope = (api, scope) =>
+/**
+ * Drop the path cache of `scope` before each snapshot update of `api`, and
+ * give the refused packages of `scope` as `api.refusedPackages()`.
+ */
+const scopedApi = (api, scope) =>
   new Proxy(api, {
     get(target, property) {
+      if (property === "refusedPackages") return scope.refusedPackages;
       const value = Reflect.get(target, property, target);
       if (property === "updateSnapshot") {
         return (...args) => {
@@ -257,7 +261,7 @@ export const createApi = (options = {}) => {
   const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}) });
   endBackendWithoutSignal(api);
   const linear = typeof api.createSnapshot === "function" ? withLinearSnapshots(api) : api;
-  return scope ? resettingScope(linear, scope) : linear;
+  return scope ? scopedApi(linear, scope) : linear;
 };
 
 const INFERRED_PROJECT_ID = "/dev/null/inferred";

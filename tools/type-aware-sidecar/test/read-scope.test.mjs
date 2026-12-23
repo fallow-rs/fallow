@@ -12,7 +12,8 @@ import {
   resolvesInside,
 } from "../src/read-scope.mjs";
 import { parseRequest } from "../src/protocol.mjs";
-import { analyzeSemanticQueries } from "../src/semantic.mjs";
+import { refusedPackageWarnings } from "../src/refused-packages.mjs";
+import { analyzeSemanticQueries, createSemanticSession } from "../src/semantic.mjs";
 import { ANALYSIS_OPERATION, WIRE_PROTOCOL_VERSION } from "../src/generated-protocol.mjs";
 
 const OUTSIDE_TEXT = 'export const value = "text-of-the-other-file";\n';
@@ -28,7 +29,7 @@ const withLayout = (callback) => {
   symlinkSync(path.join(outside, "other.ts"), path.join(root, "src", "linked.ts"));
   writeFileSync(path.join(root, "src", "own.ts"), "export const own = 1;\n");
   try {
-    callback({ base, root, outside });
+    return callback({ base, root, outside });
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -414,4 +415,60 @@ test("a base snapshot maps a resolved checkout path back into the snapshot", () 
     assert.equal(realpath(path.join(root, "missing.ts")), undefined);
     assert.equal(createReadScope(root, [], "", null).realpath, null);
   });
+});
+
+const analyzeWithLinkedDependency = (dependencyDir) =>
+  withLayout(({ root, outside }) => {
+    const target = path.join(dependencyDir === "outside" ? outside : root, "store", "dep");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(path.join(target, "package.json"), '{"name":"dep","types":"index.d.ts"}');
+    writeFileSync(path.join(target, "index.d.ts"), "export declare const dep: string;\n");
+    mkdirSync(path.join(root, "node_modules"));
+    symlinkSync(target, path.join(root, "node_modules", "dep"), "junction");
+    writeFileSync(
+      path.join(root, "src", "own.ts"),
+      'import { dep } from "dep";\nexport const own = dep;\n',
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "esnext", moduleResolution: "bundler" },
+        files: ["src/own.ts"],
+      }),
+    );
+    const request = {
+      root,
+      projects: [],
+      queries: [{ id: "1", operation: "type-coupling", entryPoints: [] }],
+      evidenceLimit: 10,
+    };
+    const session = createSemanticSession(root);
+    try {
+      return [
+        analyzeSemanticQueries(request),
+        session.analyze(request, { revision: 1 }),
+        session.analyze(request, { revision: 2 }),
+      ].map(({ warnings, projectResults }) => ({ warnings, status: projectResults[0].status }));
+    } finally {
+      session.close();
+    }
+  });
+
+test("the result names a package whose types the read scope refused", () => {
+  for (const { warnings, status } of analyzeWithLinkedDependency("outside")) {
+    assert.equal(status, "complete");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /types of 1 package outside the project.* Packages: dep\.$/u);
+  }
+});
+
+test("a dependency link that stays inside the project gives no warning", () => {
+  for (const { warnings } of analyzeWithLinkedDependency("inside")) assert.deepEqual(warnings, []);
+});
+
+test("the warning names five packages and counts the rest", () => {
+  assert.deepEqual(refusedPackageWarnings([]), []);
+  const [warning] = refusedPackageWarnings(["a", "b", "c", "d", "e", "f", "g"]);
+  assert.match(warning, /types of 7 packages .* Packages: a, b, c, d, e, and 2 more\.$/u);
+  assert.match(warning, /install the packages inside the project/u);
 });

@@ -25,6 +25,7 @@ import {
 } from "./project-outcomes.mjs";
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
+import { refusedPackageWarnings } from "./refused-packages.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -1811,6 +1812,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     openFiles,
     allowDefaultFallback,
     warnings,
+    refusedPackages: () => api.refusedPackages?.() ?? [],
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
@@ -1886,7 +1888,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: setup.warnings,
+    warnings: [...setup.warnings, ...refusedPackageWarnings(setup.refusedPackages())],
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };
