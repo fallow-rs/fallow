@@ -120,10 +120,13 @@ function bunAvailable() {
 
 function runLargeOutput(t, runtime, { mergeStderr = false } = {}) {
   const { env } = installFakeBinary(t, LARGE_OUTPUT_BINARY);
-  const launcher = path.join(BIN_DIR, "fallow");
+  // Without a node_modules directory, Bun installs a missing package from the
+  // registry. The launcher then runs the published binary, not the fake one.
+  const runtimeArgs = runtime === "bun" ? ["--no-install"] : [];
+  const launcherArgs = [...runtimeArgs, path.join(BIN_DIR, "fallow"), "check"];
   const [command, args] = mergeStderr
-    ? ["/bin/sh", ["-c", 'exec "$0" "$@" 2>&1', runtime, launcher, "check"]]
-    : [runtime, [launcher, "check"]];
+    ? ["/bin/sh", ["-c", 'exec "$0" "$@" 2>&1', runtime, ...launcherArgs]]
+    : [runtime, launcherArgs];
   return spawnSync(command, args, { env, maxBuffer: 2 * LARGE_OUTPUT_BYTES });
 }
 
