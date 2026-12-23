@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow security` finds the data of a message event by its listener, and not only by the name `event`.** A `useQuery` result or a webhook body with the name `event`, `msg` or `e` gave a false source-backed candidate, for example `const event = useQuery(...)` and then `location.href = event.data.url`. Such a name gives no candidate now when its declaration shows another value: a type of a package, the result of a request hook such as `useQuery`, or a caught error. In a listener for `message` the parameter can have any name, and `({ data }) => ...` and `const { data } = event` also give a candidate. The parse cache version changes, so the first run after the update is a cold run. (Closes [#7338](https://github.com/fallow-rs/fallow/issues/7338))

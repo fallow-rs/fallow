@@ -6,6 +6,14 @@ use fallow_types::extract::TaintedBinding;
 
 #[path = "visit_impl_env_reads.rs"]
 mod visit_env_reads;
+#[path = "visit_impl_source_flow.rs"]
+mod visit_source_flow;
+#[path = "visit_impl_source_reads.rs"]
+mod visit_source_reads;
+
+pub use visit_source_flow::source_reads;
+pub(in crate::visitor) use visit_source_reads::MESSAGE_DATA_PROPERTY;
+pub use visit_source_reads::SourceReads;
 
 use super::super::{ModuleInfoExtractor, extract_destructured_names};
 use super::visit_security_sinks::canonical_call::CallForm;
@@ -103,7 +111,7 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        for source_path in binding_source_path_candidates(expr) {
+        for source_path in binding_source_path_candidates(expr, &self.source_reads) {
             // At the cap each push scans the full set and records nothing.
             if self.tainted_bindings_closed() {
                 break;
@@ -555,7 +563,17 @@ impl ModuleInfoExtractor {
             else {
                 continue;
             };
-            source_paths.extend(apply_source_return_path(arg_expr, &path.suffixes));
+            match self
+                .source_reads
+                .of_helper_argument(arg_expr, &path.suffixes)
+            {
+                Some(source) => source_paths.push(source.to_string()),
+                None => {
+                    let mut paths = apply_source_return_path(arg_expr, &path.suffixes);
+                    self.source_reads.remove_other_names(arg_expr, &mut paths);
+                    source_paths.extend(paths);
+                }
+            }
         }
         source_paths.sort();
         source_paths.dedup();
@@ -619,8 +637,15 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        let Some(source_path) = destructure_source_path(expr) else {
-            return;
+        let source_path = if let Some(source) = self.source_reads.of_chain(expr) {
+            source.to_string()
+        } else {
+            let mut paths: Vec<_> = destructure_source_path(expr).into_iter().collect();
+            self.source_reads.remove_other_names(expr, &mut paths);
+            let Some(path) = paths.pop() else {
+                return;
+            };
+            path
         };
         for local in extract_destructured_names(obj_pat) {
             self.push_tainted_binding(

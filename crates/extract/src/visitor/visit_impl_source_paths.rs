@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 
 use rustc_hash::FxHashSet;
 
-use super::{ReadShape, is_found_source_path, member_name, read_shape};
+use super::{ReadShape, SourceReads, is_found_source_path, member_name, read_shape};
 
 /// The most links a recorded receiver name holds (`a` plus 64 `.b`).
 ///
@@ -132,9 +132,12 @@ pub(super) fn source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
     out
 }
 
-pub(super) fn binding_source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
+pub(super) fn binding_source_path_candidates(
+    expr: &Expression<'_>,
+    reads: &SourceReads,
+) -> Vec<String> {
     let mut out = UniqueNames::default();
-    collect_binding_source_path_candidates(expr, &mut out);
+    collect_binding_source_path_candidates(expr, reads, &mut out);
     out.into_vec()
 }
 
@@ -159,7 +162,11 @@ impl UniqueNames {
     }
 }
 
-fn collect_binding_source_path_candidates(expr: &Expression<'_>, out: &mut UniqueNames) {
+fn collect_binding_source_path_candidates(
+    expr: &Expression<'_>,
+    reads: &SourceReads,
+    out: &mut UniqueNames,
+) {
     // Unwrap the wrappers first. Their own candidates are those of the inner
     // expression (parens, `await`) or none (TS wrappers), and a candidate scan at
     // each layer of `await await ... x` is quadratic.
@@ -172,28 +179,34 @@ fn collect_binding_source_path_candidates(expr: &Expression<'_>, out: &mut Uniqu
         };
         expr = &await_expr.argument;
     }
-    for path in source_path_candidates(expr) {
+    if let Some(source) = reads.of_chain(expr) {
+        out.push(source);
+        return;
+    }
+    let mut paths = source_path_candidates(expr);
+    reads.remove_other_names(expr, &mut paths);
+    for path in paths {
         out.push(&path);
     }
 
     match expr {
         Expression::TemplateLiteral(template) => {
             for expression in &template.expressions {
-                collect_binding_source_path_candidates(expression, out);
+                collect_binding_source_path_candidates(expression, reads, out);
             }
         }
         Expression::BinaryExpression(binary)
             if binary.operator == oxc_ast::ast::BinaryOperator::Addition =>
         {
-            collect_binding_source_path_candidates(&binary.left, out);
-            collect_binding_source_path_candidates(&binary.right, out);
+            collect_binding_source_path_candidates(&binary.left, reads, out);
+            collect_binding_source_path_candidates(&binary.right, reads, out);
         }
         Expression::ObjectExpression(object) => {
             for property in &object.properties {
                 let ObjectPropertyKind::ObjectProperty(property) = property else {
                     continue;
                 };
-                collect_binding_source_path_candidates(&property.value, out);
+                collect_binding_source_path_candidates(&property.value, reads, out);
             }
         }
         _ => {}
@@ -236,19 +249,20 @@ mod tests {
     fn concat_operands_give_distinct_candidates_in_first_seen_order() {
         let candidates = with_expression(
             "req.query + `${req.body}` + req.query + req.body;",
-            binding_source_path_candidates,
+            |expr| binding_source_path_candidates(expr, &SourceReads::default()),
         );
         assert_eq!(candidates, ["req.query", "req", "req.body"]);
     }
 
     #[test]
     fn awaits_around_a_source_give_its_candidates_in_one_scan() {
-        let plain = with_expression("req.query;", binding_source_path_candidates);
+        let plain = with_expression("req.query;", |expr| {
+            binding_source_path_candidates(expr, &SourceReads::default())
+        });
         CANDIDATE_SCANS.with(|scans| scans.set(0));
-        let awaited = with_expression(
-            &format!("{}(req.query);", "await ".repeat(200)),
-            binding_source_path_candidates,
-        );
+        let awaited = with_expression(&format!("{}(req.query);", "await ".repeat(200)), |expr| {
+            binding_source_path_candidates(expr, &SourceReads::default())
+        });
         assert_eq!(awaited, plain);
         assert_eq!(plain, ["req.query", "req"]);
         // A scan at each `await` layer is quadratic on a long chain.

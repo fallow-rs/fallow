@@ -1889,8 +1889,9 @@ title = "Message-event data"
 # `postMessage` / WebSocket / worker `message` event payloads: `event.data`,
 # `e.data`, `message.data`. Receiver-gated like the HTTP-input row: a bare
 # `*.data` also matched parse results, responses and stores (`input.data`,
-# `result.data`), which are not message payloads. A message handler that names
-# its parameter something else is a cheap false negative.
+# `result.data`), which are not message payloads. Extraction finds the events by
+# their listener or type and gives them the path `message-listener.event.data`. It
+# removes the path of an allowed name whose declaration shows another value.
 path_patterns = ["*.data"]
 receiver_allowlist = ["event", "e", "evt", "ev", "msg", "message", "messageevent"]
 

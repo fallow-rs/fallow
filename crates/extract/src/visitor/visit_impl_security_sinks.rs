@@ -11,7 +11,7 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
 use super::visit_sink_argument_walk::{
-    collect_arg_idents, collect_arg_source_paths, collect_source_paths_into, push_arg_idents,
+    collect_arg_idents, collect_arg_source_paths, push_arg_idents, push_arg_source_paths,
 };
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
 use super::visit_source_paths::join_member_path;
@@ -587,7 +587,7 @@ impl ModuleInfoExtractor {
             object_property_keys: Vec::new(),
             object_property_keys_complete: false,
             arg_idents: collect_arg_idents(input_expr),
-            arg_source_paths: collect_arg_source_paths(input_expr),
+            arg_source_paths: collect_arg_source_paths(input_expr, &self.source_reads),
             arg_reads_only_identifiers: false,
             span_start: expr.span.start,
             span_end: expr.span.end,
@@ -738,7 +738,7 @@ impl ModuleInfoExtractor {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(arg_expr)
+                collect_arg_source_paths(arg_expr, &self.source_reads)
             } else {
                 Vec::new()
             },
@@ -1556,7 +1556,7 @@ impl ModuleInfoExtractor {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(&expr.right)
+                collect_arg_source_paths(&expr.right, &self.source_reads)
             } else {
                 Vec::new()
             },
@@ -1594,7 +1594,7 @@ impl ModuleInfoExtractor {
         let mut arg_source_paths = UniqueNames::default();
         for substitution in &expr.quasi.expressions {
             push_arg_idents(substitution, &mut arg_idents);
-            collect_source_paths_into(substitution, &mut arg_source_paths);
+            push_arg_source_paths(substitution, &self.source_reads, &mut arg_source_paths);
         }
         self.security_sinks.push(SinkSite {
             sink_shape: SinkShape::TaggedTemplate,
@@ -1736,7 +1736,7 @@ impl ModuleInfoExtractor {
             object_property_keys: object_keys.keys,
             object_property_keys_complete: object_keys.complete,
             arg_idents: collect_arg_idents(value_expr),
-            arg_source_paths: collect_arg_source_paths(value_expr),
+            arg_source_paths: collect_arg_source_paths(value_expr, &self.source_reads),
             arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: span.start,

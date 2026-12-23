@@ -85,6 +85,9 @@ pub struct SecurityFacts {
     /// Control patterns in the module. These sites do not prove which input the
     /// control checked, when it ran or what it protected.
     pub security_control_sites: Vec<SecurityControlSite>,
+    /// Names such as `event` that hold no message event at any read of
+    /// `<name>.data`. The source catalogue matches this read by the name.
+    pub other_message_receivers: Vec<String>,
 }
 
 sparse_group!(
@@ -96,6 +99,7 @@ sparse_group!(
         tainted_bindings: TaintedBinding,
         sanitized_sink_args: SanitizedSinkArg,
         security_control_sites: SecurityControlSite,
+        other_message_receivers: String,
     }
     values {
         security_sinks_skipped: u32,

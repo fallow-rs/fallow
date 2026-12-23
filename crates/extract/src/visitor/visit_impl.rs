@@ -168,6 +168,8 @@ pub(super) use visit_security_sinks::SinkAliasState;
 pub use visit_security_sinks::callee_roots::SinkCalleeRoot;
 pub(super) use visit_security_sinks::flatten_callee_path;
 pub(super) use visit_svelte_events::MarkupContext;
+use visit_taint_sources::MESSAGE_DATA_PROPERTY;
+pub use visit_taint_sources::{SourceReads, source_reads};
 #[path = "visit_impl_taint_chain.rs"]
 mod taint_chain;
 #[path = "visit_impl_cjs_exports.rs"]
@@ -264,6 +266,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.preseed_direct_object_binding_targets(&program.body);
         self.record_module_vars(&program.body);
         self.record_program_written_names(program);
+        self.record_program_source_reads(program);
         self.record_trusted_literal_keys(program);
         self.record_program_local_import_loaders(program);
         self.record_program_component_loader_imports(program);

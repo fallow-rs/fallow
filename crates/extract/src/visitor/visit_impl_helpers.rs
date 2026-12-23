@@ -31,6 +31,9 @@ pub(super) const QUEUE_JOB_SOURCE: &str = "queue.job-input";
 pub(super) const MCP_TOOL_INPUT_SOURCE: &str = "mcp.tool-input";
 pub(super) const GRAPHQL_ARGS_SOURCE: &str = "graphql.resolver-args";
 pub(super) const TRPC_INPUT_SOURCE: &str = "trpc.procedure-input";
+/// The path of a message event that the listener or the type shows. The pattern
+/// `*.data` of the catalogue matches it, and the hyphen keeps it apart from code.
+pub(super) const MESSAGE_EVENT_SOURCE: &str = "message-listener.event.data";
 pub(super) const ORPC_INPUT_SOURCE: &str = "orpc.procedure-input";
 
 /// Whether `path` is the path of a source that the walk itself finds. A member

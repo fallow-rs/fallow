@@ -1532,6 +1532,7 @@ fn inert_export_candidates(program: &Program<'_>) -> Vec<(String, Option<String>
 impl ModuleInfoExtractor {
     /// Append the security facts of this extractor to `info`.
     pub(in crate::visitor) fn merge_security_info(&mut self, info: &mut ModuleInfo) {
+        let mut other_message_receivers = self.take_other_receivers();
         info.update_security_facts(|facts| {
             facts.security_sinks.append(&mut self.security_sinks);
             facts.security_sinks_skipped += self.security_sinks_skipped;
@@ -1542,6 +1543,9 @@ impl ModuleInfoExtractor {
                 .inert_function_exports
                 .append(&mut self.inert_function_exports);
             facts.tainted_bindings.append(&mut self.tainted_bindings);
+            facts
+                .other_message_receivers
+                .append(&mut other_message_receivers);
             facts
                 .sanitized_sink_args
                 .append(&mut self.sanitized_sink_args);
@@ -1768,6 +1772,7 @@ impl ModuleInfoExtractor {
         {
             return;
         }
+        self.finish_source_reads();
         let mut dropped = vec![false; self.security_sinks.len()];
         self.mark_inert_callee_sinks(program, &mut dropped);
         if !dropped.contains(&true) {

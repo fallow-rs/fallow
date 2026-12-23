@@ -13,6 +13,9 @@ pub(super) fn build_primary_extractor(
     gates: crate::module_parse::ExtractionGates,
 ) -> (ModuleInfoExtractor, SemanticUsage) {
     let semantic = build_semantic(program);
+    let source_reads = gates
+        .security
+        .then(|| crate::visitor::source_reads(program, semantic.scoping()));
     let mut cjs_shadowed_root_spans = rustc_hash::FxHashSet::default();
     loop {
         let mut extractor = ModuleInfoExtractor::new();
@@ -27,6 +30,9 @@ pub(super) fn build_primary_extractor(
             .flags
             .with_value(VisitorFlags::SKIP_SECURITY, !gates.security);
         extractor.cjs_shadowed_root_spans = std::mem::take(&mut cjs_shadowed_root_spans);
+        if let Some(reads) = &source_reads {
+            extractor.set_source_reads(reads.clone());
+        }
         extractor.visit_program(program);
         extractor.resolve_pending_local_export_specifiers();
 

@@ -957,3 +957,168 @@ fn a_local_reads_its_source_through_a_key_or_a_type_assertion() {
         assert_eq!(paths, expected, "{init}");
     }
 }
+
+/// Whether the `exec` argument of `source` holds the data of a message event.
+fn runs_message_data(source: &str) -> bool {
+    let info = parse_ts(source);
+    let sink = info
+        .security_sinks()
+        .iter()
+        .find(|sink| sink.callee_path == "exec")
+        .unwrap_or_else(|| panic!("no exec sink in {source}"));
+    let bound = info.tainted_bindings().iter().any(|binding| {
+        binding.source_path == "message-listener.event.data"
+            && sink.arg_idents.contains(&binding.local)
+    });
+    bound
+        || sink
+            .arg_source_paths
+            .iter()
+            .any(|path| path == "message-listener.event.data")
+}
+
+#[test]
+fn the_data_of_a_message_event_is_a_source() {
+    for source in [
+        // The registrations. The name of the parameter does not matter.
+        "addEventListener('message', (x) => { exec(x.data.cmd); });",
+        "socket.on('message', function (msg) { exec(msg?.data); });",
+        "worker.onmessage = (ev) => { exec(ev['data']); };",
+        "function onmessage(ev) { exec(ev.data); }",
+        "connect({ onMessage(ev, socket) { exec(ev.data); } });",
+        "chrome.runtime.onMessage.addListener((m) => { exec(m.data); });",
+        "useMessageHandler(frame, (event) => { exec(event.data); });",
+        "const es = new EventSource('/s'); es.addEventListener('tick', (e) => { exec(e.data); });",
+        "namespace N { addEventListener('message', (e) => { exec(e.data); }); }",
+        // The listener is in another place of the file.
+        "addEventListener('message', handle); function handle(e) { exec(e.data); }",
+        "const f = useCallback((e) => { exec(e.data); }, []); addEventListener('message', f);",
+        "class A { s() { addEventListener('message', this.h.bind(this)); } h(e) { exec(e.data); } }",
+        "class A { s() { w.onmessage = (e) => this.#h(e); } #h(event) { exec(event.data); } }",
+        "const h = f; function f(e) { exec(e.data); } addEventListener('message', h);",
+        "function f(x, e) { exec(e.data); } addEventListener('message', f.bind(null, 1));",
+        "const o = { run(e) { exec(e.data); } }; w.onmessage = ready ? o.run : null;",
+        "addEventListener('message', { handleEvent(e) { exec(e.data); } });",
+        "const NAME = 'message'; addEventListener(NAME, (e) => { exec(e.data); });",
+        "class A { es = new EventSource('/s'); s() { this.es.addEventListener('x', (e) => { exec(e.data); }); } }",
+        // A listener passes the event on.
+        "w.onmessage = (e) => { const same = e; f(1, same); }; function f(id, x) { exec(x.data); }",
+        "const o = { run(x) { exec(x.data); } }; w.onmessage = (e) => o.run(e);",
+        "w.onmessage = (e) => { if (ok) { var x = e; } exec(x.data); };",
+        // The types.
+        "function f(id: string, e: MessageEvent<string> & { tag: string }) { exec(e.data); }",
+        "declare const e: MessageEvent; exec(e.data);",
+        "function f(x: Event) { exec((x as MessageEvent | null)!.data); }",
+        "function f(e?: WebSocket.MessageEvent | null) { exec(e!.data); }",
+        "function f(x: Event) { exec((x as MessageEvent).data.cmd); }",
+        "function f(x: Event) { const c = (x as MessageEvent).data.cmd; exec(c); }",
+        "function f(x: Event) { const { cmd } = (x as MessageEvent).data; exec(cmd); }",
+        "function f(x: Event) { const e = x as MessageEvent; exec(e.data); }",
+        // The ways to read the data.
+        "addEventListener('message', ({ data }) => { exec(data.cmd); });",
+        "addEventListener('message', ({ data: { cmd } }) => { exec(cmd); });",
+        "addEventListener('message', (e) => { const { data } = e; exec(data); });",
+        "addEventListener('message', (e) => { const { cmd } = e.data; exec(cmd); });",
+        "addEventListener('message', (e) => { const same = e; const c = same.data; exec(c); });",
+        "function read(e) { return e.data; } addEventListener('message', (e) => { const c = read(e); exec(c); });",
+    ] {
+        assert!(runs_message_data(source), "{source}");
+    }
+}
+
+#[test]
+fn a_value_that_no_message_listener_gets_is_not_message_data() {
+    for source in [
+        "addEventListener('click', (event) => { exec(event.data); });",
+        "addEventListener('message', (event) => { exec(event.origin); });",
+        "socket.on('message', (socket, event) => { exec(event.data); });",
+        "function f(x, e) { exec(x.data); } addEventListener('message', f.bind(null, useQuery()));",
+        "function render(x) { exec(x.data); } console.log('message', render);",
+        "const message = useQuery(); exec(message['event-data']);",
+        // A listener or an event source of the same name is in another scope.
+        "function a() { function f(x) {} w.onmessage = f; } function b() { function f(x) { exec(x.data); } }",
+        "class A { s() { w.onmessage = this.f; } f(x) {} } class B { f(x) { exec(x.data); } }",
+        "const a = { f(x) {} }; const b = { f(x) { exec(x.data); } }; w.onmessage = a.f;",
+        "const s = new EventSource('/'); function f(s) { s.addEventListener('click', (x) => { exec(x.data); }); }",
+        "w.onmessage = (x) => { rows.forEach((v, x) => f(x)); }; function f(x) { exec(x.data); }",
+        "w.onmessage = (x) => { function f() { if (ok) { var x = q(); } exec(x.data); } };",
+        "w.onmessage = (x) => { const f = function x() { exec(x.data); }; };",
+        "namespace N { const x: MessageEvent = q(); } const x = q(); exec(x.data);",
+        // A message event of the same name is in another scope.
+        "addEventListener('message', (e) => { log(e.data); }); function f(e) { exec(e.data); }",
+        "addEventListener('message', ({ data }) => { log(data); }); function f() { const { data } = useQuery(); exec(data.cmd); }",
+        "addEventListener('message', (e) => { { const { data } = e; log(data); } { const { data } = q(); exec(data); } });",
+        "addEventListener('message', (e) => { rows.forEach((e) => { exec(e.data); }); });",
+        "addEventListener('message', (e) => { try { run(); } catch (e) { exec(e.data); } });",
+    ] {
+        assert!(!runs_message_data(source), "{source}");
+    }
+}
+
+/// Whether `exec` in `source` reads `<name>.data` by the name of the receiver.
+fn runs_data_by_name(source: &str) -> bool {
+    let info = parse_ts(source);
+    let sinks = info.security_sinks();
+    let sink = sinks.iter().find(|sink| sink.callee_path == "exec");
+    let sink = sink.unwrap_or_else(|| panic!("no exec sink in {source}"));
+    let is_data = |path: &str| path.rsplit('.').next() == Some("data");
+    let bound = info
+        .tainted_bindings()
+        .iter()
+        .any(|binding| is_data(&binding.source_path) && sink.arg_idents.contains(&binding.local));
+    let by_name = bound || sink.arg_source_paths.iter().any(|path| is_data(path));
+    // The module uses the same names to find the modules that read a source.
+    assert_eq!(
+        info.other_message_receivers().is_empty(),
+        by_name,
+        "{source}"
+    );
+    by_name
+}
+
+#[test]
+fn the_name_of_a_message_event_is_a_source_without_a_proof() {
+    for source in [
+        // Another file can register the function or give the value.
+        "export function f(event) { exec(event.data); }",
+        "export function f(event: Payload) { const { cmd } = event.data; exec(cmd); }",
+        "import type { E } from './types'; export function f(event: E) { exec(event.data); }",
+        "import type { Message } from 'socket'; export function f(msg: Message) { exec(msg.data); }",
+        "import type { Ref } from 'vue'; function f(e: Ref<MessageEvent>) { exec(e.data); }",
+        "import { event } from './state'; exec(event.data);",
+        "inngest.on(async ({ event }) => { exec(event.data); });",
+        "for (const message of queue) { exec(message.data); }",
+        "const message = { data: null }; fill(message); exec(message.data);",
+        // The function can return an event or its payload.
+        "async function f() { const event = await waitForEvent(); exec(event.data); }",
+        "async function f() { const message = await queue.receive(); exec(message.data); }",
+        "function f() { const message = useMessage(); exec(message.data); }",
+        "function f() { const [event, setEvent] = useState(); w.onmessage = setEvent; exec(event.data); }",
+        "function useQuery() { return last; } const event = useQuery(); exec(event.data);",
+        "const api = { useQuery() { return last; } }; const event = api.useQuery(); exec(event.data);",
+        // The value uses an event of the file.
+        "w.onmessage = (e) => { const message = useQuery(e.data); exec(message.data); };",
+        "let raw; function f() { const message = useQuery(raw); exec(message.data); } w.onmessage = (e) => { raw = e.data; f(); };",
+        "w.onmessage = (e) => { f(e.data); }; function f(raw) { const message = useQuery(raw); exec(message.data); }",
+        "function f(event) { const message = useQuery(event); exec(message.data); }",
+        "const message = useQuery(); w.onmessage = (e) => { message.data = e.data; exec(message.data); };",
+        "const message = useQuery(); Object.assign(message, x); exec(message.data);",
+        "let event = useQuery(); w.onmessage = (e) => { event = e; exec(event.data); };",
+    ] {
+        assert!(runs_data_by_name(source), "{source}");
+    }
+    for source in [
+        "function f() { const event = useQuery({ queryFn: load }); exec(event.data.cmd); }",
+        "function f(id: string) { const event = useQuery(id); const { cmd } = event.data; exec(cmd); }",
+        "function f() { const { data: event } = useQuery(); exec(event?.data?.cmd); }",
+        "function f() { const event = trpc.viewer.event.useQuery(); exec(event.data); }",
+        "import type Stripe from 'stripe'; function f(event: Stripe.Event) { exec(event.data.object); }",
+        "import type { Stripe } from 'stripe'; let event: Stripe.Event; event = read(); exec(event.data);",
+        "import type { Stripe } from 'stripe'; function f(event: Stripe.Event | null) { const { cmd } = event.data; exec(cmd); }",
+        "function f(e: MouseEvent) { exec(e.data); }",
+        "function run() { try { load(); } catch (e) { exec(e.data); } }",
+        "w.onmessage = (x) => { log(x.data); }; function f() { const event = useQuery(); exec(event.data); }",
+    ] {
+        assert!(!runs_data_by_name(source), "{source}");
+    }
+}

@@ -737,7 +737,8 @@ fn apply_security_gate(
 /// no oRPC candidates, so each one would count as new.
 /// Version 4004 adds the sources behind an optional chain, a bracket key or a
 /// type assertion (#7334).
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
+/// Version 4005 reads message data only from a message event (#7338).
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

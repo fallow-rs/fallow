@@ -840,9 +840,22 @@ pub(super) fn module_input_source_kinds(
             record(path);
         }
     }
+    // The walk found names such as `event` that hold no message event.
+    let others = module.other_message_receivers();
+    let is_other_data = |path: &str| {
+        !others.is_empty()
+            && path
+                .strip_suffix(".data")
+                .is_some_and(|receiver| others.iter().any(|other| other == receiver))
+    };
     for access in module.member_accesses.iter() {
-        record(&format!("{}.{}", access.object, access.member));
-        record(&access.object);
+        let path = format!("{}.{}", access.object, access.member);
+        if !is_other_data(&path) {
+            record(&path);
+        }
+        if !is_other_data(&access.object) {
+            record(&access.object);
+        }
     }
     kinds
 }

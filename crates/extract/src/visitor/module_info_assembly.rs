@@ -204,6 +204,7 @@ impl ModuleInfoExtractor {
         );
         self.semantic_facts.extend(additional.federation);
         self.apply_alchemy_mains(additional.alchemy);
+        let other_message_receivers = self.take_other_receivers();
         let (suppressions, suppression_extras) = parsed.into_module_parts();
         ModuleInfo {
             security_facts: fallow_types::extract::SecurityFacts {
@@ -214,6 +215,7 @@ impl ModuleInfoExtractor {
                 tainted_bindings: self.tainted_bindings,
                 sanitized_sink_args: self.sanitized_sink_args,
                 security_control_sites: self.security_control_sites,
+                other_message_receivers,
             }
             .into_option(),
             boundary_facts: fallow_types::extract::BoundaryFacts {

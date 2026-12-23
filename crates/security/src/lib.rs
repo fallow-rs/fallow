@@ -1765,6 +1765,8 @@ evidence_template = "x"
             "evt.data",
             "msg.data",
             "message.data",
+            // Extraction gives this path to the event of a listener.
+            "message-listener.event.data",
         ] {
             assert_eq!(
                 source_for(cat, path, &FxHashSet::default()).map(|(id, _)| id),

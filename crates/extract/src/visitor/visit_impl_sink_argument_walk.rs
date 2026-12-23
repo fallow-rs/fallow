@@ -2,7 +2,9 @@
 
 use oxc_ast::ast::*;
 
-use super::{ReadShape, UniqueNames, flatten_member_path, read_shape};
+use super::{
+    MESSAGE_DATA_PROPERTY, ReadShape, SourceReads, UniqueNames, flatten_member_path, read_shape,
+};
 
 /// The distinct names that a sink argument reads, in source order.
 pub fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
@@ -15,10 +17,39 @@ pub(super) fn push_arg_idents(expr: &Expression<'_>, out: &mut UniqueNames) {
     collect_idents_into(expr, &mut |ident| out.push(&ident.name));
 }
 
-pub(super) fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
+/// The distinct source paths that a sink argument reads. `reads` has the
+/// sources that a name alone does not show.
+pub(super) fn collect_arg_source_paths(expr: &Expression<'_>, reads: &SourceReads) -> Vec<String> {
     let mut out = UniqueNames::default();
-    collect_source_paths_into(expr, &mut out);
+    push_arg_source_paths(expr, reads, &mut out);
     out.into_vec()
+}
+
+pub(super) fn push_arg_source_paths(
+    expr: &Expression<'_>,
+    reads: &SourceReads,
+    out: &mut UniqueNames,
+) {
+    if reads.is_empty() {
+        collect_source_paths_into(expr, out);
+        return;
+    }
+    let mut paths = UniqueNames::default();
+    collect_source_paths_into(expr, &mut paths);
+    let mut other_names = Vec::new();
+    collect_idents_into(expr, &mut |ident| {
+        if let Some(source) = reads.of_name(ident) {
+            out.push(source);
+        }
+        if reads.holds_no_message_event(ident) {
+            other_names.push(format!("{}.{MESSAGE_DATA_PROPERTY}", ident.name));
+        }
+    });
+    for path in paths.into_vec() {
+        if !other_names.contains(&path) {
+            out.push(&path);
+        }
+    }
 }
 
 fn push_member_source_paths(path: &str, out: &mut UniqueNames) {
@@ -56,7 +87,7 @@ fn collect_member_source_paths(
     }
 }
 
-pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut UniqueNames) {
+fn collect_source_paths_into(expr: &Expression<'_>, out: &mut UniqueNames) {
     let value = match read_shape(expr) {
         ReadShape::Member(member) => return collect_member_source_paths(expr, member, out),
         ReadShape::Call(call) => return collect_call_source_paths(call, out),
@@ -138,7 +169,10 @@ fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut UniqueNames
 /// template / call / paren / conditional / sequence / await / unary), NOT a full
 /// expression evaluator: an identifier that never surfaces in these shapes is
 /// simply not collected (a conservative miss, never a false source link).
-fn collect_idents_into(expr: &Expression<'_>, out: &mut dyn FnMut(&IdentifierReference<'_>)) {
+pub(super) fn collect_idents_into(
+    expr: &Expression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     let value = match read_shape(expr) {
         ReadShape::Member(member) => {
             // The leading object root carries the taint (`id` in `id.value`,

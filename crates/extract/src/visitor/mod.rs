@@ -39,6 +39,7 @@ pub(crate) use proof_sites::{BlockTypeBindings, BlockWrappers, root_value_wrappe
 pub(crate) use record_extend::{extend_member_accesses, extend_whole_object_uses};
 pub(crate) use semantic_calls::mark_template_callers;
 pub(crate) use ssr_load_module::{ssr_load_module_call, ssr_load_module_source};
+pub(crate) use visit_impl::source_reads;
 pub(crate) use visit_impl::{
     MAX_RECORDED_CHAIN_LINKS, SinkCalleeRoot, collect_arg_idents, push_member_tag_accesses,
 };
@@ -756,6 +757,9 @@ fallow_types::flag_set! {
         /// no sink sites, taint bindings, sanitizer arguments or control sites.
         /// Set by `parse.rs` after construction.
         SKIP_SECURITY,
+        /// `true` when `source_reads` already has the reads of the only program
+        /// of the file. See `ModuleInfoExtractor::prepare_source_reads`.
+        HAS_SOURCE_READS,
         /// `true` when a dynamic component render was seen
         /// (`*.createComponent(<ident>)`). Copied onto
         /// `ModuleInfo.has_dynamic_component_render` (the Angular
@@ -1380,6 +1384,8 @@ pub(crate) struct ModuleInfoExtractor {
     path_relative_binding_stack: Vec<FxHashMap<String, Option<String>>>,
     /// Function bodies with a same-origin path guard or a trusted origin.
     same_origin_frames: Vec<SameOriginFrame>,
+    /// The identifiers of the program that read untrusted data.
+    source_reads: visit_impl::SourceReads,
     /// Module-scope helpers that return only a same-origin path or a literal,
     /// with the index of the origin argument that the call must trust.
     module_same_origin_path_helpers: FxHashMap<String, Option<u32>>,
