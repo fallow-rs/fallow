@@ -11,11 +11,13 @@ pub(super) fn add_nuxt_import_dirs(
 ) {
     for dir in ast.string_array(&["imports", "dirs"]) {
         // Nuxt resolves a relative directory against the source directory.
-        let below_src_dir = (!is_local_path(&dir) || dir.starts_with('.'))
-            .then(|| imports_dir_pattern(&prefix_with_src_dir(&dirs.own.src_dir, &dir)));
-        let normalized = dirs.path(&dir).map(|path| imports_dir_pattern(&path));
-        for pattern in below_src_dir.into_iter().chain(normalized) {
-            result.push_entry_pattern(pattern);
+        let path = if !is_local_path(&dir) || dir.starts_with('.') {
+            Some(prefix_with_src_dir(&dirs.own.src_dir, &dir))
+        } else {
+            dirs.path(&dir)
+        };
+        if let Some(path) = path {
+            result.push_entry_pattern(imports_dir_pattern(&path));
         }
     }
 }

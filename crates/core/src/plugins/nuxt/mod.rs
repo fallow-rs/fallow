@@ -2414,7 +2414,7 @@ mod tests {
             export default defineNuxtConfig({
                 srcDir: "src/",
                 imports: {
-                    dirs: ["~/custom/composables"]
+                    dirs: ["~/custom/composables", "stores"]
                 },
                 components: [
                     { path: "@/feature-components" }
@@ -2448,6 +2448,9 @@ mod tests {
             &result,
             "src/feature-components/**/*.{vue,ts,tsx,js,jsx}"
         ));
+        let ext = "{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
+        assert!(has_entry_pattern(&result, &format!("src/stores/*.{ext}")));
+        assert!(!has_entry_pattern(&result, &format!("stores/*.{ext}")));
         for expected in [
             "src/middleware/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
             "src/middleware/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",

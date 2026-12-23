@@ -11,3 +11,7 @@
   installed at the root.** With SvelteKit or Astro at the root, the alias of one
   package replaced the alias of the other package. Fallow then reported used
   files as unused.
+- **A relative directory in the Nuxt `imports.dirs` option starts only at the
+  source directory.** With `srcDir: 'app'` and `imports.dirs: ['stores']`,
+  Fallow also kept the files in the root `stores/` directory. Nuxt does not load
+  these files, so Fallow now reports them when nothing uses them.
