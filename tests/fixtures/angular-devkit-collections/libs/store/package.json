@@ -2,7 +2,7 @@
   "name": "@acme/store",
   "version": "1.0.0",
   "schematics": "./schematics/collection.json",
-  "builders": "./builders/builders.json",
+  "builders": "./config/library-builders.json",
   "ng-update": {
     "migrations": "./migrations/migration.json"
   }

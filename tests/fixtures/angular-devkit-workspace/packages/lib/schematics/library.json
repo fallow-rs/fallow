@@ -1,1 +1,1 @@
-{ "schematics": { "add": { "factory": "./add/index#add" } } }
+{ "extends": "./base/base.json", "schematics": { "add": { "factory": "./add/index#add" } } }

@@ -6,11 +6,11 @@
 //! entry point. A package that uses `@nx/devkit` has the same collections for
 //! its migrations.
 //!
-//! A collection counts only when a `package.json` names it. For the root and
-//! each workspace package, the plugin follows the fields of the manifest. A
-//! library in an Angular workspace is often not a declared package workspace,
-//! so the plugin also finds a collection by its usual file name, and then looks
-//! for the manifest above it.
+//! A collection counts only when a `package.json` names it. The plugin follows
+//! the manifest of the root and of each workspace package. A library in an
+//! Angular or Nx workspace is often not a package workspace, so the plugin also
+//! follows the manifest of each project in `angular.json` and beside each
+//! `project.json`.
 
 use std::path::{Path, PathBuf};
 
@@ -29,15 +29,10 @@ const ENABLERS: &[&str] = &[
     "@nx/devkit",
 ];
 
-const COLLECTIONS: &[&str] = &[
-    "**/collection.json",
-    "**/migration.json",
-    "**/migrations.json",
-    "**/migration-collection.json",
-    "**/builders.json",
-];
+const PROJECT_CONFIGS: &[&str] = &["angular.json", ".angular.json", "**/project.json"];
 
-/// The manifest fields whose `migrations` value names a collection.
+/// The manifest fields that name a collection of migrations, as a path or in
+/// the `migrations` key of an object.
 const MIGRATION_FIELDS: &[&str] = &["ng-update", "nx-migrations"];
 
 pub struct AngularDevkitPlugin;
@@ -51,27 +46,23 @@ impl Plugin for AngularDevkitPlugin {
         ENABLERS
     }
 
+    /// A workspace package can leave the devkit dependency to the root
+    /// manifest. A collection field is then the evidence.
+    fn is_enabled_with_package_json(&self, _pkg: &PackageJson, root: &Path) -> bool {
+        !named_collections(root, root).is_empty()
+    }
+
     fn config_patterns(&self) -> &'static [&'static str] {
-        COLLECTIONS
+        PROJECT_CONFIGS
     }
 
     fn always_used(&self) -> &'static [&'static str] {
-        COLLECTIONS
+        PROJECT_CONFIGS
     }
 
     fn resolve_package_json(&self, _pkg: &PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        for path in named_collections(root, root) {
-            if !config_parser::is_inside_root(&path, root) {
-                continue;
-            }
-            let Some(source) = read_project_file(root, &path) else {
-                continue;
-            };
-            config_parser::ParsedConfigAst::with(&source, &path, |ast| {
-                ast.query(|ast| nx::resolve_collection(ast, root, &mut result));
-            });
-        }
+        credit_manifest(root, root, &mut result);
         result
     }
 
@@ -80,20 +71,38 @@ impl Plugin for AngularDevkitPlugin {
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
     ) -> PluginResult {
-        if !is_named_collection(ast.path, root) {
-            return PluginResult::default();
+        let mut result = PluginResult::default();
+        let Some(config_dir) = ast.path.parent() else {
+            return result;
+        };
+        if ast
+            .path
+            .file_name()
+            .is_some_and(|name| name == "project.json")
+        {
+            credit_manifest(config_dir, root, &mut result);
+            return result;
         }
-        ast.query(|ast| {
-            let mut result = PluginResult::default();
-            nx::resolve_collection(ast, root, &mut result);
-            result
-        })
-        .unwrap_or_default()
+        let projects = ast
+            .query(|ast| ast.object_nested_strings(&["projects"], &["root"]))
+            .unwrap_or_default();
+        for project in projects {
+            let dir = config_parser::lexical_normalize(&config_dir.join(project));
+            credit_manifest(&dir, root, &mut result);
+        }
+        result
     }
 }
 
-/// The collection files that the `package.json` in `dir` names, with the source
-/// files of a build output.
+/// Make the files of each collection that the `package.json` in `dir` names
+/// entry points.
+fn credit_manifest(dir: &Path, root: &Path, result: &mut PluginResult) {
+    for named in named_collections(dir, root) {
+        nx::resolve_collection_file(&source_collection(named, dir), root, result);
+    }
+}
+
+/// The collection files that the `package.json` in `dir` names.
 fn named_collections(dir: &Path, root: &Path) -> Vec<PathBuf> {
     let Some(manifest) = read_project_file(root, &dir.join("package.json"))
         .and_then(|source| serde_json::from_str::<Value>(&source).ok())
@@ -101,37 +110,28 @@ fn named_collections(dir: &Path, root: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
     let collections = nx::COLLECTION_KEYS.iter().map(|key| manifest.get(*key));
-    let migrations = MIGRATION_FIELDS
-        .iter()
-        .map(|key| manifest.get(*key)?.get("migrations"));
-    collections
+    let migrations = MIGRATION_FIELDS.iter().map(|key| {
+        let field = manifest.get(*key)?;
+        field.get("migrations").or(Some(field))
+    });
+    let mut paths: Vec<PathBuf> = collections
         .chain(migrations)
         .flatten()
         .filter_map(Value::as_str)
+        .filter(|path| Path::new(path).extension().is_some_and(|ext| ext == "json"))
         .map(|path| config_parser::lexical_normalize(&dir.join(path)))
-        .flat_map(|path| with_source_files(path, dir))
-        .collect()
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
 }
 
-/// Whether a `package.json` in a directory above `collection` names it. The
-/// walk does not stop at the first manifest, because a schematics directory
-/// often has its own `package.json` with only a module type.
-fn is_named_collection(collection: &Path, root: &Path) -> bool {
-    collection
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-        .any(|dir| {
-            named_collections(dir, root)
-                .iter()
-                .any(|named| named == collection)
-        })
-}
-
-/// `named`, and its source file when it is in a build output directory. A
+/// The source file of `named` when it is in a build output directory. A
 /// published manifest can name `./dist/schematics/collection.json` for the
 /// source `schematics/collection.json` or `src/schematics/collection.json`.
-fn with_source_files(named: PathBuf, package_dir: &Path) -> Vec<PathBuf> {
+/// Nx looks for the source in the same order. The source comes before the
+/// output, so the result does not change after a build.
+fn source_collection(named: PathBuf, package_dir: &Path) -> PathBuf {
     let below_output = named.strip_prefix(package_dir).ok().and_then(|relative| {
         let mut components = relative.components();
         let first = components.next()?.as_os_str().to_str()?;
@@ -139,10 +139,14 @@ fn with_source_files(named: PathBuf, package_dir: &Path) -> Vec<PathBuf> {
             .contains(&first)
             .then(|| components.as_path().to_path_buf())
     });
-    let mut paths = vec![named];
-    if let Some(below) = below_output {
-        paths.push(package_dir.join(&below));
-        paths.push(package_dir.join("src").join(below));
-    }
-    paths
+    below_output
+        .into_iter()
+        .flat_map(|below| {
+            [
+                package_dir.join(&below),
+                package_dir.join("src").join(&below),
+            ]
+        })
+        .find(|source| source.is_file())
+        .unwrap_or(named)
 }

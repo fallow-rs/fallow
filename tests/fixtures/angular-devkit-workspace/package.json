@@ -1,5 +1,8 @@
 {
   "name": "angular-devkit-workspace",
   "private": true,
-  "workspaces": ["packages/*"]
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "@angular-devkit/schematics": "21.0.0"
+  }
 }

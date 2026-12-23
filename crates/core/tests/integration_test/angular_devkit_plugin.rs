@@ -32,8 +32,8 @@ fn files_of_devkit_collections_are_entry_points() {
     );
 }
 
-/// The manifest of a workspace package names the collection, so the file name
-/// does not matter, and only that package declares the devkit. The export after
+/// The manifest of a workspace package names the collection, and only the root
+/// declares the devkit. The collection extends a second one. The export after
 /// `#` is the one that the CLI calls.
 #[test]
 fn a_workspace_manifest_names_its_collection() {

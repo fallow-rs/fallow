@@ -2,10 +2,5 @@
   "name": "@acme/lib",
   "version": "1.0.0",
   "schematics": "./schematics/library.json",
-  "ng-update": {
-    "migrations": "./dist/migrations/migrations.json"
-  },
-  "devDependencies": {
-    "@angular-devkit/schematics": "21.0.0"
-  }
+  "nx-migrations": "./dist/migrations/migrations.json"
 }

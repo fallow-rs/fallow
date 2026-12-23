@@ -173,9 +173,21 @@ const COLLECTION_MODULE_FIELDS: &[&str] =
 
 /// Make the files of each entry in an `executors.json` or `generators.json`
 /// collection entry points. The paths are relative to the collection file.
-pub(super) fn resolve_collection(
+/// A collection takes the entries of the collections in its `extends` value.
+fn resolve_collection(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
+    result: &mut PluginResult,
+) {
+    resolve_collection_chain(ast, root, &mut vec![ast.path.to_path_buf()], result);
+}
+
+/// `chain` holds the collections that the reader already opened, so a cycle in
+/// the `extends` values ends.
+fn resolve_collection_chain(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    chain: &mut Vec<PathBuf>,
     result: &mut PluginResult,
 ) {
     let config_path = ast.path;
@@ -183,12 +195,7 @@ pub(super) fn resolve_collection(
         for field in COLLECTION_MODULE_FIELDS {
             let modules = ast.object_nested_strings(&[key], &[field]);
             for module in &modules {
-                // `./src/executor#buildExecutor` names an export of the module.
-                let (module, export) = module.split_once('#').unwrap_or((module, "default"));
-                if let Some(path) = config_parser::normalize_config_path(module, config_path, root)
-                {
-                    push_collection_module(path, export, result);
-                }
+                push_collection_module(module, config_path, root, result);
             }
         }
         let schemas = ast.object_nested_strings(&[key], &["schema"]);
@@ -198,6 +205,51 @@ pub(super) fn resolve_collection(
             }
         }
     }
+    for base in ast.string_or_array(&["extends"]) {
+        if config_parser::is_package_specifier(&base) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(&base));
+            continue;
+        }
+        let Some(path) = config_parser::normalize_config_path_buf(&base, config_path, root)
+            .map(|path| root.join(path))
+        else {
+            continue;
+        };
+        if chain.contains(&path) {
+            continue;
+        }
+        if let Some(source) = read_collection(&path, root) {
+            chain.push(path.clone());
+            parse_collection(&source, &path, root, chain, result);
+        }
+    }
+}
+
+/// [`resolve_collection`] for a collection file that a manifest names.
+pub(super) fn resolve_collection_file(path: &Path, root: &Path, result: &mut PluginResult) {
+    if let Some(source) = read_collection(path, root) {
+        parse_collection(&source, path, root, &mut vec![path.to_path_buf()], result);
+    }
+}
+
+fn read_collection(path: &Path, root: &Path) -> Option<String> {
+    config_parser::is_inside_root(path, root)
+        .then(|| crate::discover::project_read::read_project_file(root, path))
+        .flatten()
+}
+
+fn parse_collection(
+    source: &str,
+    path: &Path,
+    root: &Path,
+    chain: &mut Vec<PathBuf>,
+    result: &mut PluginResult,
+) {
+    config_parser::ParsedConfigAst::with(source, path, |ast| {
+        ast.query(|ast| resolve_collection_chain(ast, root, chain, result));
+    });
 }
 
 /// Credit each executor reference: a package for `<package>:<name>`, and the
@@ -305,10 +357,7 @@ impl<'p, 'a> LocalCollections<'p, 'a> {
             return;
         }
         let root = self.root;
-        if !config_parser::is_inside_root(&path, root) {
-            return;
-        }
-        let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
+        let Some(source) = read_collection(&path, root) else {
             return;
         };
         let entries = result.entry_patterns.len();
@@ -316,11 +365,7 @@ impl<'p, 'a> LocalCollections<'p, 'a> {
         if path == root.join(self.config.path) && source == self.config.source {
             resolve_collection(self.config, root, result);
         } else {
-            config_parser::ParsedConfigAst::with(&source, &path, |ast| {
-                ast.query(|ast| {
-                    resolve_collection(ast, root, result);
-                })
-            });
+            parse_collection(&source, &path, root, &mut vec![path.clone()], result);
         }
         self.ranges.insert(
             path,
@@ -342,15 +387,35 @@ fn push_module_path(path: String, result: &mut PluginResult) {
 }
 
 /// Register the module of a collection entry, and credit the export that the
-/// tool calls. A collection can name the compiled `./add.js` of `add.ts`.
-fn push_collection_module(path: String, export: &str, result: &mut PluginResult) {
+/// tool calls: `./src/executor#buildExecutor` names an export of the module.
+///
+/// The tool loads one module, so only one file becomes an entry point. A bare
+/// value that names no file is a module of a package.
+fn push_collection_module(
+    reference: &str,
+    config_path: &Path,
+    root: &Path,
+    result: &mut PluginResult,
+) {
+    let (module, export) = reference.split_once('#').unwrap_or((reference, "default"));
+    let Some(path) = config_parser::normalize_config_path(module, config_path, root) else {
+        return;
+    };
     let first = result.entry_patterns.len();
-    let source = [(".js", ".ts"), (".mjs", ".mts"), (".cjs", ".cts")]
-        .iter()
-        .find_map(|(output, source)| Some(format!("{}{source}", path.strip_suffix(output)?)));
-    push_module_path(path, result);
-    if let Some(source) = source {
-        push_module_path(source, result);
+    match collection_module_file(&path, root) {
+        Some(file) if !super::module_request::has_glob_syntax(&file) => {
+            result.push_entry_pattern(file);
+        }
+        Some(_) => {}
+        None if config_parser::is_package_specifier(module) => {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(module));
+        }
+        None => push_module_path(path, result),
+    }
+    for rule in &mut result.entry_patterns[first..] {
+        rule.package_relative = true;
     }
     let credits = result.entry_patterns[first..]
         .iter()
@@ -359,6 +424,26 @@ fn push_collection_module(path: String, export: &str, result: &mut PluginResult)
             exports: vec![export.to_owned()],
         });
     result.entry_export_credits.extend(credits);
+}
+
+/// The file below `root` that the module `path` of a collection entry names.
+///
+/// A collection can name the compiled `./add.js` of `add.ts`. The source comes
+/// first, so the result does not change when a build writes `add.js`.
+fn collection_module_file(path: &str, root: &Path) -> Option<String> {
+    let source = [(".js", ".ts"), (".mjs", ".mts"), (".cjs", ".cts")]
+        .iter()
+        .find_map(|(output, source)| Some(format!("{}{source}", path.strip_suffix(output)?)))
+        .filter(|source| root.join(source).is_file());
+    if source.is_some() {
+        return source;
+    }
+    let file = super::module_request::resolve_local_module(root, path);
+    if !file.is_file() {
+        return None;
+    }
+    let relative = file.strip_prefix(root).ok()?;
+    Some(config_parser::path_to_config_string(relative))
 }
 
 /// Nx resolves a local plugin or executor path from the workspace root.
@@ -875,6 +960,64 @@ mod tests {
             "{:?}",
             result.always_used_files
         );
+    }
+
+    /// Node loads one module for a request, so a second candidate stays
+    /// reportable (issue #7377).
+    #[test]
+    fn a_collection_entry_names_one_file() {
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let root = tmp.path();
+        for file in ["add.ts", "add/index.ts", "pack.js", "pack.ts"] {
+            write(root, &format!("schematics/{file}"), "");
+        }
+        write(
+            root,
+            "schematics/base.json",
+            r#"{"extends":"./collection.json","schematics":{"pack":{"factory":"./pack.js"}}}"#,
+        );
+        let source = r#"{
+            "extends": ["./base.json", "@schematics/angular"],
+            "schematics": {
+                "add": { "factory": "./add#create" },
+                "shared": { "factory": "@acme/shared/add" }
+            }
+        }"#;
+        let path = root.join("schematics/collection.json");
+        write(root, "schematics/collection.json", source);
+        let result =
+            NxPlugin.resolve_fixture(&path.with_file_name("generators.json"), source, root);
+        let files: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+        // The cycle opens `collection.json` one time, because the test gives
+        // its content the name `generators.json`.
+        assert_eq!(
+            files,
+            [
+                "schematics/add.ts",
+                "schematics/pack.ts",
+                "schematics/add.ts"
+            ]
+        );
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .all(|rule| rule.package_relative)
+        );
+        for package in ["@acme/shared", "@schematics/angular"] {
+            assert!(
+                result
+                    .referenced_dependencies
+                    .iter()
+                    .any(|dep| dep == package),
+                "{package}: {:?}",
+                result.referenced_dependencies
+            );
+        }
     }
 
     #[test]

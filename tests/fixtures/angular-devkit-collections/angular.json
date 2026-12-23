@@ -1,0 +1,1 @@
+{ "version": 1, "projects": { "store": { "projectType": "library", "root": "libs/store" } } }
