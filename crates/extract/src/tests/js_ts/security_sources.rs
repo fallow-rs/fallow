@@ -689,3 +689,69 @@ fn sink_flags_identifier_only_arguments() {
         assert!(!flag(callee), "{callee} reads a non-identifier value");
     }
 }
+
+/// Regression for #7334: `?.` hid each request source, so `fallow security`
+/// gave no source-backed candidate for `exec(req.query?.cmd)`.
+#[test]
+fn a_request_read_behind_optional_chaining_gives_the_facts_of_the_plain_read() {
+    let facts = |body: &str| {
+        let info = parse_ts(&format!(
+            "async function handle(req, res, context, key) {{ {body} }}"
+        ));
+        let sourced = !info.tainted_bindings().is_empty()
+            || info
+                .security_sinks()
+                .iter()
+                .any(|sink| !sink.arg_source_paths.is_empty());
+        let facts = format!("{:?} {:?}", info.security_sinks(), info.tainted_bindings());
+        (sourced, facts)
+    };
+    for body in [
+        "eval(req.query?.cmd);",
+        "eval(req?.query.cmd);",
+        "eval(req?.query?.cmd);",
+        "eval(`run ${req.body?.name}`);",
+        "eval(req.params?.[key]);",
+        "eval(req.query?.cmd.trim());",
+        "eval(req.headers?.get('x-cmd'));",
+        "eval((req.body as Body)?.cmd);",
+        "eval((await context.params)?.id);",
+        "eval(req.body?.cmd!);",
+        "log.info(req.body?.id);",
+        "log.info(req.body?.id!);",
+        "log.info({ id: req.body?.id, email: req.body?.email });",
+        "const cmd = req.query?.cmd; eval(cmd);",
+        "const cmd = req.query?.cmd!; eval(cmd);",
+        "const cmd = req?.originalUrl; eval(cmd);",
+        "const cmd = (await context.params)?.id; eval(cmd);",
+        "const { cmd } = req?.query; eval(cmd);",
+        "const { cmd } = req.body?.input; eval(cmd);",
+    ] {
+        // The plain form keeps the length, so the spans are equal too.
+        let plain = facts(&body.replace("?.[", "  [").replace("?.", " ."));
+        assert!(plain.0, "{body}");
+        assert_eq!(facts(body), plain, "{body}");
+    }
+}
+
+#[test]
+fn optional_chaining_gives_a_source_only_for_a_request_read() {
+    for body in [
+        "eval(event?.data);",
+        "eval(event?.data.name);",
+        "eval(event?.data[0].req.body);",
+        "eval(cache?.get(key).req.query);",
+        "const name = event?.data; eval(name);",
+        "eval(db.query?.cmd);",
+        "eval(context?.url);",
+        "eval(req[key]?.cmd);",
+    ] {
+        let info = parse_ts(&format!(
+            "function handle(event, req, cache, key) {{ {body} }}"
+        ));
+        for sink in info.security_sinks() {
+            assert_eq!(sink.arg_source_paths, Vec::<String>::new(), "{body}");
+        }
+        assert!(info.tainted_bindings().is_empty(), "{body}");
+    }
+}

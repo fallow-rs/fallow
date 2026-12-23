@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow security` finds request input behind optional chaining.** A read such as `exec(req.query?.cmd)`, `const { cmd } = req?.body` or `(await context.params)?.id` gave no candidate in the default report of v4.0.0-rc.1. Version 3.59.1 reported the sink without a source. Such a read now gives the same source-backed candidate as the read without `?.`. This applies to `query`, `params` and `body` of a request or context object, and to `url`, `originalUrl` and `headers` of a request. Other sources behind `?.`, such as `event?.data`, still need `--candidates` or the `security.candidates` setting. The parse cache version changes, so the first run after the update is a cold run. (Refs [#7334](https://github.com/fallow-rs/fallow/issues/7334))

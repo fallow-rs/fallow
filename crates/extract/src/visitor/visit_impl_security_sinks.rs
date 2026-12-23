@@ -11,7 +11,9 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
-use super::visit_source_paths::join_member_path;
+use super::visit_source_paths::{
+    join_member_path, push_member_source_paths, request_chain_operands,
+};
 use super::{
     classify_arg_kind, classify_url_shape, flatten_member_path, is_non_literal_arg,
     is_static_write_head_headers, is_token_like_security_name, object_key_metadata,
@@ -591,24 +593,6 @@ fn push_ident(name: &str, out: &mut Vec<String>) {
     }
 }
 
-fn push_source_path(path: String, out: &mut Vec<String>) {
-    if !out.iter().any(|existing| existing == &path) {
-        out.push(path);
-    }
-}
-
-fn push_member_source_paths(path: &str, out: &mut Vec<String>) {
-    // A public env var is build-inlined, not a secret source; record neither the
-    // full path nor the `process.env` / `import.meta.env` object prefix (#890).
-    if fallow_types::extract::is_public_env_path(path) {
-        return;
-    }
-    push_source_path(path.to_string(), out);
-    if let Some((object, _)) = path.rsplit_once('.') {
-        push_source_path(object.to_string(), out);
-    }
-}
-
 /// Collect secret source paths from a `StaticMemberExpression`: flatten the
 /// member path and push it (and its source prefixes), then recurse into the
 /// object. #890: a public env read (`process.env.NEXT_PUBLIC_*`) contributes no
@@ -662,6 +646,14 @@ fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<String>) {
         Expression::CallExpression(call) => collect_call_source_paths(call, out),
         Expression::ObjectExpression(obj) => collect_object_source_paths(obj, out),
         Expression::ArrayExpression(array) => collect_array_source_paths(array, out),
+        Expression::ChainExpression(chain) => {
+            if let Some(path) = flatten_member_path(expr) {
+                push_member_source_paths(&path, out);
+            }
+            for operand in request_chain_operands(chain) {
+                collect_source_paths_into(operand, out);
+            }
+        }
         _ => {}
     }
 }
@@ -747,6 +739,11 @@ fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
         Expression::CallExpression(call) => collect_call_idents(call, out),
         Expression::ObjectExpression(obj) => collect_object_idents(obj, out),
         Expression::ArrayExpression(array) => collect_array_idents(array, out),
+        Expression::ChainExpression(chain) => {
+            for operand in request_chain_operands(chain) {
+                collect_idents_into(operand, out);
+            }
+        }
         _ => {}
     }
 }
