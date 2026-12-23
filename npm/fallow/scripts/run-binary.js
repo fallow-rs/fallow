@@ -257,9 +257,9 @@ function readResolvedVersion(manifestPath) {
 // lookup accepts a companion only when it is in the same node_modules tree as
 // the running `fallow` package. The first lookup also reads the directories in
 // `NODE_PATH`, and `pnpm exec` can put those of the project there. Bun with
-// `globalStore` puts each package in its own store directory, so
-// `bunStoreCompanion` does the last lookup. Only an exact version match is
-// accepted.
+// `globalStore` and pnpm with a global virtual store put each package in its own
+// store directory, so `bunStoreCompanion` and `pnpmStoreCompanion` do the last
+// lookups. Only an exact version match is accepted.
 function resolveCompanionManifest(
   packageName,
   fallowVersion,
@@ -269,6 +269,7 @@ function resolveCompanionManifest(
     projectRoot = process.cwd(),
     launcherDir = __dirname,
     startedPath = process.argv[1],
+    nodePath = process.env.NODE_PATH,
   } = {},
 ) {
   const local = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, undefined);
@@ -278,7 +279,10 @@ function resolveCompanionManifest(
   });
   const tree = installTree(launcherDir);
   if (project !== undefined && tree !== null && tree === installTree(project)) return project;
-  return bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath });
+  return (
+    bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath }) ??
+    pnpmStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, nodePath })
+  );
 }
 
 // With `linker = "isolated"` and `globalStore = true`, Bun links `fallow` and
@@ -333,6 +337,106 @@ function bunStore(packageDir, name) {
   return isEntry ? path.dirname(entry) : null;
 }
 
+// The companion of a pnpm project that uses the global virtual store. There,
+// each package is in its own store entry, and the `.bin/fallow` file of pnpm
+// starts the launcher by its store path. That file also puts the
+// `node_modules` directory of its install in NODE_PATH, which a cloned project
+// cannot set. The companion must be next to the `fallow` that runs: the
+// `fallow` of that directory is this launcher, and both packages are entries
+// of one private store outside the project. So this lookup never gives a global
+// `fallow` the companion of a cloned project, also when the project ships a
+// store.
+function pnpmStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, nodePath }) {
+  const launcher = realPath(path.dirname(launcherDir));
+  const store = launcher === null ? null : storeOfEntry(launcher);
+  if (store === null || !isPrivateStore(store)) return undefined;
+  for (const modules of pnpmModulesDirs(nodePath)) {
+    if (realPath(path.join(modules, "fallow")) !== launcher) continue;
+    if (isWithin(repositoryRoot(path.dirname(modules)), store)) continue;
+    const companion = realPath(path.join(modules, packageName));
+    if (companion === null || storeOfEntry(companion) !== store) continue;
+    const manifest = path.join(companion, "package.json");
+    if (matchingManifest(packageName, fallowVersion, () => manifest, readFile)) return manifest;
+  }
+  return undefined;
+}
+
+// The `<project>/node_modules` directory of each NODE_PATH entry with the form
+// `<project>/node_modules/.pnpm/node_modules`.
+function pnpmModulesDirs(nodePath = "") {
+  const hoisted = path.join(path.sep, "node_modules", ".pnpm", "node_modules");
+  return nodePath
+    .split(path.delimiter)
+    .filter((entry) => path.isAbsolute(entry))
+    .map((entry) => path.resolve(entry))
+    .filter((entry) => entry.endsWith(hoisted))
+    .map((entry) => path.resolve(entry, "..", ".."));
+}
+
+// The `links` directory of the pnpm global virtual store that has the package
+// directory `dir` as an entry, or null:
+// `<store>/v11/links/<scope>/<name>/<version>/<64 hex digits>/node_modules/<package>`.
+function storeOfEntry(dir) {
+  const [, links] =
+    /^(.*[\\/]v\d+[\\/]links)[\\/]@[^\\/]*[\\/][^\\/]+[\\/][^\\/]+[\\/][0-9a-f]{64}[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+$/u.exec(
+      dir,
+    ) ?? [];
+  return links ?? null;
+}
+
+// The resolved directory at or above `project` that has a `.git` entry, or
+// `project` when no directory has one.
+function repositoryRoot(project) {
+  const start = realPath(project) ?? project;
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    if (dir === path.dirname(dir)) return start;
+  }
+}
+
+function isWithin(dir, file) {
+  const relative = path.relative(dir, file);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+// The rule of `is_private_store` in `crates/io/src/read_scope.rs`: the current
+// user owns `links` and the versioned directory above it, and no other user
+// can write to them or replace them through a directory above. Node gives no
+// owner on Windows, so a store there does not count. Node also does not give
+// the extended ACL of macOS, which the Rust rule checks.
+function isPrivateStore(links) {
+  if (typeof process.geteuid !== "function") return false;
+  const user = process.geteuid();
+  const version = path.dirname(links);
+  for (let dir = links; ; dir = path.dirname(dir)) {
+    const stats = statOrNull(dir);
+    if (stats === null) return false;
+    const otherUserWrites =
+      (stats.mode & 0o002) !== 0 || ((stats.mode & 0o020) !== 0 && stats.gid !== stats.uid);
+    const isStoreDir = dir === links || dir === version;
+    const ownerIsTrusted = stats.uid === user || (!isStoreDir && stats.uid === 0);
+    const isSticky = !isStoreDir && (stats.mode & 0o1000) !== 0;
+    if (!ownerIsTrusted || (otherUserWrites && !isSticky)) return false;
+    if (dir === path.dirname(dir)) return true;
+  }
+}
+
+function statOrNull(file) {
+  try {
+    return fs.statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function realPath(file) {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return null;
+  }
+}
+
 function matchingManifest(packageName, fallowVersion, resolvePackage, readFile, options) {
   try {
     const manifestPath = resolvePackage(`${packageName}/package.json`, options);
@@ -345,13 +449,8 @@ function matchingManifest(packageName, fallowVersion, resolvePackage, readFile, 
 
 // The outermost node_modules directory of a real path, or null outside one.
 function installTree(file) {
-  let real;
-  try {
-    real = fs.realpathSync.native(file);
-  } catch {
-    return null;
-  }
-  return outerNodeModules(real);
+  const real = realPath(file);
+  return real === null ? null : outerNodeModules(real);
 }
 
 function outerNodeModules(file) {
@@ -367,6 +466,7 @@ function resolveTypeAwareCompanion(
   projectRoot = process.cwd(),
   launcherDir = __dirname,
   startedPath = process.argv[1],
+  nodePath = process.env.NODE_PATH,
 ) {
   const manifestPath = resolveCompanionManifest("fallow-type-aware", fallowVersion, {
     resolvePackage,
@@ -374,6 +474,7 @@ function resolveTypeAwareCompanion(
     projectRoot,
     launcherDir,
     startedPath,
+    nodePath,
   });
   if (manifestPath === undefined) return undefined;
   const companion = path.join(path.dirname(manifestPath), "fallow-type-aware.mjs");

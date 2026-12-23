@@ -56,6 +56,10 @@ same store as the running `fallow`. Bun resolves links before the launcher
 starts for `bun node_modules/fallow/bin/fallow`, so that form does not find the
 companion. Use `bun run fallow` or `bunx fallow`.
 
+For a direct call of `node_modules/.bin/fallow` in a pnpm project with the
+global virtual store, see
+[Files that the type checker reads](#files-that-the-type-checker-reads).
+
 A global `fallow` needs the companion in the same global install
 (`npm install --global fallow-type-aware@<fallow version>`). When npx or
 another package runner installs `fallow` in its own cache, start both packages
@@ -420,6 +424,12 @@ Fallow hashes the checker text as the checker prints it. The checker prints
 a type on one line, so only a string or template literal type can hold
 whitespace. That whitespace is part of the signature.
 
+One part of the text is different. The checker prints a type that the file
+does not import with the path to its module. When this module is in the global
+virtual store of pnpm, fallow replaces the location of the store and the hash of
+the entry. The text then holds the package, its version and the file. So the
+base pass of an audit gives the same text as the head pass.
+
 The API-surface result also reports each entry point. `data.entry_points`
 holds one item for each requested entry point, in request order. A query
 without entry points gets one item for each entry point that discovery
@@ -768,6 +778,71 @@ that it loads. A computed destructure key, such as
 If an external framework declaration cannot be attributed to an exact package,
 Fallow records `framework-contract-provenance` and keeps the candidate.
 Warnings and stable reason codes explain each abstention class.
+
+### Files that the type checker reads
+
+The checker reads a file only when its resolved path is in one of these
+places:
+
+- the scope root that fallow passes: the Git work tree of the analysis root,
+  or the root itself;
+- the package directories of the TypeScript compiler that the companion uses;
+- an entry of the global virtual store of pnpm that the project uses.
+
+Fallow takes the store from `virtualStoreDir` in `node_modules/.modules.yaml`
+of the analysis root, or of its pnpm workspace root. It uses the store only
+when all of these conditions are true:
+
+- The path ends with `v<number>/links`.
+- The store is outside the project. The files of a store in the project, for
+  example with `storeDir: .pnpm-store`, are project files. The checker reads
+  them through the scope root.
+- The current user owns `links` and the directory above it, and no other user
+  can write to them.
+- The current user or root owns each directory above the store, and no other
+  user can write to it. A sticky directory such as `/tmp` is allowed.
+
+Group write is allowed only for the private group of a user, where the group
+id equals the user id. On macOS, an access list entry that lets a user write
+also refuses the store. On Linux, the rule reads the mode only, not the access
+list. On Windows, fallow does not use the store, because the owner of a
+directory does not show who can write to it.
+
+Fallow checks each store one time per process. After you correct the
+permissions of a store, restart a process that runs for a long time, such as
+the language server.
+
+In a workspace without a Git repository, the project is the workspace root.
+The base pass of `fallow audit` runs in a snapshot that has the dependencies of
+the checkout. So it uses the store of the checkout, also when that store is in
+the checkout.
+
+The checker reads paths of this form only:
+
+```text
+<links>/<scope>/<name>/<version>/<64 hex digits>/node_modules/<path>
+```
+
+The scope starts with `@`. It is `@` alone for a package without a scope. The
+hex digits are lowercase.
+
+A link inside an entry gives no access to a file outside these places, because
+the checker tests the resolved path.
+
+When the checker refuses a file of a package, each program that names the
+package has the status `unavailable` with the reason `blocking-diagnostics`.
+The entry in `blocking_diagnostics` names the package. When no program names
+the package, for example because a path mapping hides it, all programs have
+this status. A refused file that is not below a `node_modules` directory has no
+package name, so the entry gives its path from the analysis root. The list
+`blocking_diagnostics` has at most five entries, and
+`blocking_diagnostic_count` gives the number of all entries.
+
+The npm launcher finds a companion in the same store through `NODE_PATH`, which
+the `.bin/fallow` file of pnpm sets. With `hoist: false`, pnpm does not set it,
+so a direct call of that file does not find the companion. When the workspace
+root installs both packages, `pnpm exec fallow` finds it. When only a package
+of the workspace installs them, set `FALLOW_TYPE_AWARE_BIN`.
 
 ### Svelte virtual-module exports
 

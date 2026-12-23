@@ -416,6 +416,102 @@ test("resolveTypeAwareCompanion ignores a project companion for a fallow from an
   );
 });
 
+// With the pnpm global virtual store, `fallow` and its companion are separate
+// store entries, and the project has only links to them.
+function writeStoreProject(t, store = "home/store") {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fallow-store-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const links = path.join(base, store, "v11", "links");
+  const entry = (name, digit = "a") =>
+    path.join(links, "@", name, "4.0.1", digit.repeat(64), "node_modules", name);
+  const write = (dir, name) => {
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, `${name}.mjs`), "");
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version: "4.0.1" }));
+  };
+  const install = (project, targets) => {
+    const modules = path.join(base, project, "node_modules");
+    fs.mkdirSync(modules, { recursive: true });
+    for (const [name, target] of Object.entries(targets)) {
+      fs.symlinkSync(target, path.join(modules, name), "junction");
+    }
+    return path.join(modules, ".bin", "..", ".pnpm", "node_modules");
+  };
+  for (const name of ["fallow", "fallow-type-aware"]) write(entry(name), name);
+  for (let dir = links; dir !== base; dir = path.dirname(dir)) fs.chmodSync(dir, 0o755);
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  const resolve = (nodePath, version = "4.0.1") =>
+    resolveTypeAwareCompanion(
+      version,
+      undefined,
+      undefined,
+      base,
+      path.join(entry("fallow"), "scripts"),
+      null,
+      nodePath,
+    );
+  return { base, links, entry, write, install, resolve };
+}
+
+const storeTest = { skip: process.platform === "win32" && "Node gives no owner on Windows" };
+
+test(
+  "the launcher finds the companion next to it in a pnpm global store project",
+  storeTest,
+  (t) => {
+    const { entry, install, resolve } = writeStoreProject(t);
+    const nodePath = install("project", {
+      fallow: entry("fallow"),
+      "fallow-type-aware": entry("fallow-type-aware"),
+    });
+    const companion = path.join(entry("fallow-type-aware"), "fallow-type-aware.mjs");
+    assert.equal(resolve(nodePath), companion);
+    assert.equal(resolve([entry("fallow"), nodePath].join(path.delimiter)), companion);
+    assert.equal(resolve(nodePath, "4.0.2"), undefined, "another version");
+    assert.equal(resolve(undefined), undefined, "no NODE_PATH, only the working directory");
+  },
+);
+
+test("a store launcher ignores the companion of another install", storeTest, (t) => {
+  const { base, entry, write, install, resolve } = writeStoreProject(t);
+  write(entry("fallow", "b"), "fallow");
+  const companion = entry("fallow-type-aware");
+  const other = install("other", { fallow: entry("fallow", "b"), "fallow-type-aware": companion });
+  assert.equal(resolve(other), undefined, "its fallow is not the running launcher");
+  assert.equal(resolve(install("bare", { "fallow-type-aware": companion })), undefined);
+  const shipped = path.join(base, "shipped", "fallow-type-aware");
+  write(shipped, "fallow-type-aware");
+  const linked = install("linked", { fallow: entry("fallow"), "fallow-type-aware": shipped });
+  assert.equal(resolve(linked), undefined, "the companion is not a store entry");
+});
+
+test("a store that another user can replace gives no companion", storeTest, (t) => {
+  const { base, entry, install, resolve } = writeStoreProject(t);
+  const nodePath = install("project", {
+    fallow: entry("fallow"),
+    "fallow-type-aware": entry("fallow-type-aware"),
+  });
+  for (const dir of ["home/store/v11/links", "home/store/v11", "home/store", "home"]) {
+    fs.chmodSync(path.join(base, dir), 0o777);
+    assert.equal(resolve(nodePath), undefined, dir);
+    fs.chmodSync(path.join(base, dir), 0o755);
+  }
+  fs.chmodSync(path.join(base, "home"), 0o1777);
+  assert.notEqual(resolve(nodePath), undefined, "a sticky directory");
+});
+
+test("a store that a repository ships gives no companion", storeTest, (t) => {
+  const { base, entry, install, resolve } = writeStoreProject(t, "repo/store");
+  const targets = {
+    fallow: entry("fallow"),
+    "fallow-type-aware": entry("fallow-type-aware"),
+  };
+  assert.equal(resolve(install("repo", targets)), undefined, "the project holds the store");
+  fs.mkdirSync(path.join(base, "repo", ".git"));
+  assert.equal(resolve(install("repo/app", targets)), undefined, "its repository holds it");
+  assert.notEqual(resolve(install("elsewhere", targets)), undefined);
+});
+
 test("childEnvironment marks launcher-wired companions as npm-wrapper", (t) => {
   const { childEnvironment } = require(RUN_BINARY);
   const previousBin = process.env.FALLOW_TYPE_AWARE_BIN;

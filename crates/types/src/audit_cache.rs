@@ -190,6 +190,9 @@ pub struct AuditTypeAwareFingerprint {
     pub projects: Vec<String>,
     /// The completeness policy.
     pub require: String,
+    /// The package store that the companion can read, `None` when the project
+    /// uses no store or Fallow refuses it.
+    pub package_store: Option<String>,
 }
 
 /// Typed payload hashed to address an audit base-snapshot cache entry.
@@ -585,6 +588,7 @@ mod tests {
         let selection = |projects: &[&str]| AuditTypeAwareFingerprint {
             projects: projects.iter().map(|p| (*p).to_string()).collect(),
             require: "BestEffort".to_string(),
+            package_store: None,
         };
 
         let syntactic = build(None);
@@ -595,6 +599,11 @@ mod tests {
             default_projects,
             build(Some(selection(&["tsconfig.app.json"])))
         );
+        let with_store = AuditTypeAwareFingerprint {
+            package_store: Some("/store/v11/links".to_string()),
+            ..selection(&[])
+        };
+        assert_ne!(default_projects, build(Some(with_store)));
     }
 
     #[test]

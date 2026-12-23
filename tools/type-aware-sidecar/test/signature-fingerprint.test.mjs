@@ -216,12 +216,18 @@ const fingerprintsAt = (root, env) => {
   );
 };
 
-test("a base snapshot that links the node_modules of the checkout keeps the fingerprints", () => {
+/**
+ * The fingerprints of one source in a checkout and in a base snapshot that
+ * links the `node_modules` directory of the checkout. The snapshot has a
+ * different depth than the checkout. `entryDir` gives the store directory of a
+ * package from its name, and `env` gives more variables for both requests.
+ */
+const checkoutAndSnapshotFingerprints = (entryDir, env = () => ({})) => {
   // fallow gives the companion resolved roots.
   const temp = realpathSync(mkdtempSync(path.join(tmpdir(), "fallow-type-aware-")));
   try {
     const checkout = path.join(temp, "checkout");
-    const snapshot = path.join(temp, "snapshot");
+    const snapshot = path.join(temp, "cache", "base", "snapshot");
     const sources = {
       "tsconfig.json": JSON.stringify({
         compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
@@ -230,35 +236,36 @@ test("a base snapshot that links the node_modules of the checkout keeps the fing
       "src/index.ts": [
         'import { parse as _parse } from "lib";',
         "export const parse: typeof _parse = _parse;",
+        "export const parsed = _parse();",
         "",
       ].join("\n"),
     };
     writeFiles(checkout, sources);
     writeFiles(snapshot, sources);
-    // A pnpm layout: `lib` returns a type of `types`, which the source does
-    // not import, so the checker prints it with its module path.
-    const store = path.join(checkout, "node_modules", ".pnpm");
-    writeFiles(path.join(store, "types@1.0.0", "node_modules", "types"), {
+    // `lib` returns a type of `types`, which the source does not import, so
+    // the checker prints it with its module path.
+    const types = path.join(temp, entryDir("types"), "node_modules");
+    const lib = path.join(temp, entryDir("lib"), "node_modules");
+    writeFiles(path.join(types, "types"), {
       "package.json": '{"name":"types","version":"1.0.0","types":"types.d.ts"}',
       "types.d.ts": "export interface Program { body: string[] }\n",
     });
-    writeFiles(path.join(store, "lib@1.0.0", "node_modules", "lib"), {
+    writeFiles(path.join(lib, "lib"), {
       "package.json": '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
       "index.d.ts":
         'import type { Program } from "types";\nexport declare function parse(): Program;\n',
     });
-    symlinkSync(
-      path.join(store, "types@1.0.0", "node_modules", "types"),
-      path.join(store, "lib@1.0.0", "node_modules", "types"),
-    );
-    symlinkSync(
-      path.join(store, "lib@1.0.0", "node_modules", "lib"),
-      path.join(checkout, "node_modules", "lib"),
-    );
+    symlinkSync(path.join(types, "types"), path.join(lib, "types"));
+    mkdirSync(path.join(checkout, "node_modules"), { recursive: true });
+    symlinkSync(path.join(lib, "lib"), path.join(checkout, "node_modules", "lib"));
     symlinkSync(path.join(checkout, "node_modules"), path.join(snapshot, "node_modules"));
 
-    const head = fingerprintsAt(checkout, { FALLOW_TYPE_AWARE_SCOPE_ROOT: checkout });
+    const head = fingerprintsAt(checkout, {
+      ...env(temp),
+      FALLOW_TYPE_AWARE_SCOPE_ROOT: checkout,
+    });
     const base = fingerprintsAt(snapshot, {
+      ...env(temp),
       FALLOW_TYPE_AWARE_SCOPE_ROOT: snapshot,
       FALLOW_TYPE_AWARE_BASE_SNAPSHOT: JSON.stringify({
         links: [[path.join(snapshot, "node_modules"), path.join(checkout, "node_modules")]],
@@ -266,8 +273,24 @@ test("a base snapshot that links the node_modules of the checkout keeps the fing
       }),
     });
     assert.ok(head.parse);
-    assert.equal(base.parse, head.parse);
+    assert.ok(head.parsed);
+    return { head, base };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+};
+
+test("a base snapshot that links the node_modules of the checkout keeps the fingerprints", () => {
+  const { head, base } = checkoutAndSnapshotFingerprints(
+    (name) => `checkout/node_modules/.pnpm/${name}@1.0.0`,
+  );
+  assert.deepEqual(base, head);
+});
+
+test("a base snapshot keeps the fingerprints of types in a global package store", () => {
+  const { head, base } = checkoutAndSnapshotFingerprints(
+    (name) => `store/v11/links/@/${name}/1.0.0/${"0a".repeat(32)}`,
+    (temp) => ({ FALLOW_TYPE_AWARE_PACKAGE_STORE: path.join(temp, "store/v11/links") }),
+  );
+  assert.deepEqual(base, head);
 });

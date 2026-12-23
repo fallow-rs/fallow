@@ -147,6 +147,12 @@ const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 /// sets it only for a root inside a base snapshot.
 const BASE_SNAPSHOT_ENV: &str = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
+/// The environment variable that names the pnpm global virtual store of the
+/// project (see [`fallow_config::pnpm_package_store`]). fallow sets it only
+/// for a store that passes the owner rule. The companion then lets the
+/// checker read the entries of that store.
+const PACKAGE_STORE_ENV: &str = "FALLOW_TYPE_AWARE_PACKAGE_STORE";
+
 fn snapshot_pair(link: &fallow_config::SnapshotLink) -> Option<[&str; 2]> {
     Some([link.snapshot.to_str()?, link.checkout.to_str()?])
 }
@@ -186,11 +192,15 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
         .and_then(|value| sanitize_search_path(root, &value));
     let scope_root = fallow_config::project_scope_base(root);
     let base_snapshot = base_snapshot_env(root);
+    let package_store = fallow_config::pnpm_package_store(root);
     command.env_clear();
     command.envs(values);
     command.env(SCOPE_ROOT_ENV, scope_root);
     if let Some(base_snapshot) = base_snapshot {
         command.env(BASE_SNAPSHOT_ENV, base_snapshot);
+    }
+    if let Some(package_store) = package_store {
+        command.env(PACKAGE_STORE_ENV, package_store);
     }
     if let Ok(backend) = selected_backend() {
         command.env(BACKEND_ENV, backend.family);

@@ -25,6 +25,13 @@ const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
  */
 const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
+/**
+ * The environment variable that names the `links` directory of the pnpm
+ * global virtual store of the project. fallow sets it only when the owner
+ * rule accepts that store (see `crates/config/src/package_store.rs`).
+ */
+const PACKAGE_STORE_ENV = "FALLOW_TYPE_AWARE_PACKAGE_STORE";
+
 const withSeparator = (dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
 
 const lowerCase = (value) => value.toLowerCase();
@@ -87,7 +94,7 @@ const createResolver = () => {
   return resolve;
 };
 
-const realOrResolved = (file) => {
+export const realOrResolved = (file) => {
   try {
     return realpathSync(file);
   } catch {
@@ -199,6 +206,23 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
 };
 
 /**
+ * True when the resolved path `real` is below the `node_modules` directory of
+ * an entry of the package store `links`:
+ * `<links>/<scope>/<name>/<version>/<64 hex digits>/node_modules/<path>`.
+ * fallow has the same rule in `is_store_entry_path`.
+ */
+const isStoreEntryPath = (links, real) => {
+  if (!links || !isWithin(links, real)) return false;
+  const [scope, name, version, hash, modules, file] = path.relative(links, real).split(path.sep);
+  return (
+    scope.startsWith("@") &&
+    Boolean(name && version && file) &&
+    /^[0-9a-f]{64}$/u.test(hash) &&
+    modules === "node_modules"
+  );
+};
+
+/**
  * The package that holds `file`, from its last `node_modules` directory:
  * `name`, and `holder`, the directory that has that `node_modules`.
  */
@@ -223,12 +247,12 @@ const withPackages = (files) => {
     const target = realOrResolved(dir);
     if (target !== path.resolve(dir)) links.set(dir, { name, holder, target });
   }
-  return files.map(({ file, real, carried }) => {
+  return files.map(({ file, real, explained }) => {
     const own = packageOf(file);
     const isLink = own.name !== null && links.has(path.join(own.holder, "node_modules", own.name));
     const link = isLink ? null : [...links.values()].find(({ target }) => isWithin(target, real));
     const { name, holder } = link ?? own;
-    return { file, name, holder, carried };
+    return { file, real, name, holder, explained };
   });
 };
 
@@ -237,12 +261,13 @@ const withPackages = (files) => {
  *
  * A path is in scope when its resolved path is inside the read scope base
  * (see {@link readScopeBase}), inside the checkout directory of a link of a
- * base snapshot (see {@link parseBaseSnapshot}), or inside one of
- * `compilerDirs`. So a
+ * base snapshot (see {@link parseBaseSnapshot}), inside one of
+ * `compilerDirs`, or below an entry of the package store of the project (see
+ * {@link isStoreEntryPath}). So a
  * `node_modules` directory of the work tree, also a hoisted one above the
  * root, is in scope, and a `node_modules` directory above the base is not. A
  * workspace link or a pnpm virtual store link is in scope when its target is
- * inside the base, and a link to a store outside it is not. A path that is not
+ * inside the base or an entry of that package store. A path that is not
  * absolute, such as a bundled library file of the compiler, is left to the
  * compiler.
  *
@@ -255,8 +280,8 @@ const withPackages = (files) => {
  * `refusedFiles` gives each existing file that the checker asked for and that
  * is outside the scope, with its package. The scope keeps each such file
  * across `reset`, because a checker session does not ask again for a file that
- * it knows. `startRevision` marks the files so far as carried. The list leaves
- * out these files:
+ * it knows. `explainRefusals` marks files whose request a program has, and a
+ * new request for a file clears that mark. The list leaves out these files:
  *
  * - a file that is in scope now;
  * - a `package.json` outside a package, because the compiler looks for one in
@@ -268,13 +293,15 @@ const withPackages = (files) => {
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], startRevision: () => void, reset: () => void }}
+ * @param {string} [packageStore] the `links` directory of the pnpm global virtual store
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], explainRefusals: (files: string[]) => void, reset: () => void }}
  */
 export const createReadScope = (
   root,
   compilerDirs = [],
   scopeRoot = undefined,
   baseSnapshot = parseBaseSnapshot(process.env[BASE_SNAPSHOT_ENV]),
+  packageStore = process.env[PACKAGE_STORE_ENV],
 ) => {
   const base = readScopeBase(root, scopeRoot);
   const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
@@ -285,14 +312,16 @@ export const createReadScope = (
   // `readFile`). A result for an existing path is kept until the next reset.
   // A missing path is checked again, because it can appear later as a link.
   const results = new Map();
-  // Each refused file, and whether it is from an earlier revision.
+  // Each refused file, and whether a program had a request for it.
   const refused = new Map();
   const check = (fileName) => {
     if (!path.isAbsolute(fileName)) return { inScope: true, real: fileName, stats: undefined };
     const cached = results.get(fileName);
     if (cached) return cached;
     const { real, stats } = resolve(fileName);
-    const result = { inScope: allowed.some((dir) => isWithin(dir, real)), real, stats };
+    const inScope =
+      allowed.some((dir) => isWithin(dir, real)) || isStoreEntryPath(packageStore, real);
+    const result = { inScope, real, stats };
     if (stats) results.set(fileName, result);
     return result;
   };
@@ -312,10 +341,10 @@ export const createReadScope = (
       withPackages(
         [...refused]
           .filter(([file]) => isRefusedFile(file))
-          .map(([file, carried]) => ({ file, real: check(file).real, carried })),
+          .map(([file, explained]) => ({ file, real: check(file).real, explained })),
       ),
-    startRevision: () => {
-      for (const file of refused.keys()) refused.set(file, true);
+    explainRefusals: (files) => {
+      for (const file of files) refused.set(file, true);
     },
     reset: () => {
       results.clear();

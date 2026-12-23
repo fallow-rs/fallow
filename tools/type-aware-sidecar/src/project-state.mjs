@@ -11,6 +11,7 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { refusedPackageDiagnostics } from "./refused-packages.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { SymbolFlags } = sync;
@@ -146,12 +147,14 @@ const missingCoreTypes = ({ program, checker }) =>
         }),
       );
 
-const structuralDiagnostics = (project) => [
+const structuralDiagnostics = (project, refusedPackages) => [
   ...project.program
     .getConfigFileParsingDiagnostics()
     .map((diagnostic) => ({ kind: "config", diagnostic })),
   ...project.program.getProgramDiagnostics().map((diagnostic) => ({ kind: "program", diagnostic })),
-  ...missingCoreTypes(project).map((diagnostic) => ({ kind: "program", diagnostic })),
+  ...[...missingCoreTypes(project), ...refusedPackageDiagnostics(refusedPackages)].map(
+    (diagnostic) => ({ kind: "program", diagnostic }),
+  ),
   ...project.program
     .getSyntacticDiagnostics()
     .map((diagnostic) => ({ kind: "syntactic", diagnostic })),
@@ -604,8 +607,8 @@ const effectiveProjectConfigHash = (root, project) => {
   return configDigest(effective);
 };
 
-export const projectState = (root, project, source) => {
-  const diagnostics = structuralDiagnostics(project);
+export const projectState = (root, project, source, refusedPackages = []) => {
+  const diagnostics = structuralDiagnostics(project, refusedPackages);
   const localDiagnosticCount = diagnostics.filter(({ diagnostic }) =>
     isProjectLocalDiagnostic(project, diagnostic),
   ).length;

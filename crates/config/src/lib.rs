@@ -46,6 +46,7 @@ pub mod jsonc;
 pub mod levenshtein;
 mod manifest_pass;
 mod package_manager;
+mod package_store;
 mod parse_error;
 #[doc(hidden)]
 pub mod permutation;
@@ -86,6 +87,7 @@ pub use manifest_pass::{
     begin_snapshot_manifest_read_pass, is_snapshot_active as is_snapshot_manifest_read_pass_active,
 };
 pub use package_manager::PackageManager;
+pub use package_store::{is_store_entry_path, pnpm_package_store};
 #[doc(hidden)]
 pub use permutation::{PermutationSite, sort_permuted};
 pub use production_env::*;

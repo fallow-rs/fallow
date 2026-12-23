@@ -24,6 +24,21 @@ const IN_TYPE_ALIAS = 1 << 23;
 // nodes, for example `keyof T` and `unique symbol` share one node kind.
 const SCALAR_FIELDS = ["operator", "token", "keywordToken", "isTypeOf"];
 
+// The module path of a type in the pnpm global virtual store, from its package,
+// its version and its file: `@/dep/1.0.0/<64 hex digits>/node_modules/dep/a`.
+const STORE_MODULE =
+  /import\("[^"]*\/v\d+\/links\/(@[^/"]*\/[^/"]+\/[^/"]+)\/[0-9a-f]{64}\/node_modules\//gu;
+
+/**
+ * The checker text of `type`. The checker prints a type that the file does not
+ * import with the path from the file to its module. For a package store
+ * outside the project, that path differs between a checkout and its base
+ * snapshot. The hash of a store entry changes when a dependency of the package
+ * changes. So the text has neither of them.
+ */
+const typeText = (project, type, node, flags = NO_TRUNCATION) =>
+  project.checker.typeToString(type, node, flags).replaceAll(STORE_MODULE, 'import("$1/');
+
 const isFunctionBody = (parent, child) => parent.parameters !== undefined && parent.body === child;
 
 // An initializer is a value, not a signature. The type annotation, or else
@@ -53,7 +68,7 @@ const inferredType = (project, node) => {
   try {
     const symbol = project.checker.getSymbolAtLocation(node.name);
     const type = symbol ? project.checker.getTypeOfSymbolAtLocation(symbol, node) : undefined;
-    return type ? project.checker.typeToString(type, node, NO_TRUNCATION) : undefined;
+    return type ? typeText(project, type, node) : undefined;
   } catch {
     return undefined;
   }
@@ -106,7 +121,7 @@ const typeAliasSignature = (project, declaration) => {
   const symbol = symbolForDeclaration(project, declaration);
   const declared = symbol ? project.checker.getDeclaredTypeOfSymbol(symbol) : undefined;
   const expanded = declared
-    ? project.checker.typeToString(declared, declaration, NO_TRUNCATION | IN_TYPE_ALIAS)
+    ? typeText(project, declared, declaration, NO_TRUNCATION | IN_TYPE_ALIAS)
     : "";
   // The checker text resolves indirect types such as `keyof Config`. The
   // shape covers type parameters and their defaults, which the checker text
@@ -117,9 +132,7 @@ const typeAliasSignature = (project, declaration) => {
 const valueSignature = (project, declaration) => {
   const symbol = symbolForDeclaration(project, declaration);
   const type = symbol ? project.checker.getTypeOfSymbolAtLocation(symbol, declaration) : undefined;
-  return type
-    ? project.checker.typeToString(type, declaration, NO_TRUNCATION)
-    : declarationShape(declaration, project);
+  return type ? typeText(project, type, declaration) : declarationShape(declaration, project);
 };
 
 const exportSignature = (project, entry) => {

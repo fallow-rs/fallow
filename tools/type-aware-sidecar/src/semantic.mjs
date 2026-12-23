@@ -25,7 +25,7 @@ import {
 } from "./project-outcomes.mjs";
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
-import { refusedPackageNames, refusedPackageWarnings } from "./refused-packages.mjs";
+import { refusedConfigWarnings, refusedPackagesByProject } from "./refused-packages.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -1791,7 +1791,6 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     ? [...sessionState.openFiles].filter((file) => !openFileSet.has(file))
     : [];
   const allowDefaultFallback = !projectsNamed(projects);
-  api.startRevision?.();
   const { snapshot, openProjects, openProjectSet, warnings } = openSemanticSnapshot({
     root,
     projects,
@@ -1813,14 +1812,19 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     openFiles,
     allowDefaultFallback,
     warnings,
-    refusedFiles: () => api.refusedFiles?.() ?? [],
+    refusedFiles: api.refusedFiles?.() ?? [],
+    explainRefusals: api.explainRefusals,
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
 
-const semanticStates = (root, projects, selectedProjects) => {
+const semanticStates = (root, projects, setup) => {
+  const { selectedProjects, refusedFiles, explainRefusals } = setup;
   const source = projects.length > 0 ? "explicit" : "auto";
-  return selectedProjects.map((project) => projectState(root, project, source));
+  const refused = refusedPackagesByProject(root, selectedProjects, refusedFiles, explainRefusals);
+  return selectedProjects.map((project) =>
+    projectState(root, project, source, refused.get(project)),
+  );
 };
 
 const graphProjectStates = (states, explicitProjects) => {
@@ -1828,9 +1832,6 @@ const graphProjectStates = (states, explicitProjects) => {
   if (explicitProjectSet.size === 0) return states;
   return states.filter((state) => explicitProjectSet.has(state.project));
 };
-
-const refusedWarnings = (root, { selectedProjects, refusedFiles }) =>
-  refusedPackageWarnings(refusedPackageNames(root, selectedProjects, refusedFiles()));
 
 const executeSemanticAnalysis = ({
   root,
@@ -1843,11 +1844,14 @@ const executeSemanticAnalysis = ({
 }) => {
   if (setup.selectedProjects.length === 0) {
     const empty = emptySemanticAnalysis(root, queries, projects, setup.warnings);
-    return { ...empty, warnings: [...empty.warnings, ...refusedWarnings(root, setup)] };
+    return {
+      ...empty,
+      warnings: [...empty.warnings, ...refusedConfigWarnings(root, setup.refusedFiles)],
+    };
   }
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
-  const states = semanticStates(root, projects, setup.selectedProjects);
+  const states = semanticStates(root, projects, setup);
   const diagnosticsMs = performance.now() - diagnosticsStartedAt;
   const statesByProject = new Map(states.map((state) => [state.project, state]));
   const graphStates = graphProjectStates(states, setup.explicitProjects);
@@ -1893,7 +1897,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: [...setup.warnings, ...refusedWarnings(root, setup)],
+    warnings: setup.warnings,
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };

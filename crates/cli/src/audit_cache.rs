@@ -1070,6 +1070,8 @@ fn type_aware_fingerprint(
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect(),
         require: format!("{:?}", values.require),
+        package_store: fallow_config::pnpm_package_store(root)
+            .map(|links| links.to_string_lossy().into_owned()),
     }))
 }
 

@@ -5,7 +5,8 @@
 //! (the Git work tree of the root), also a hoisted
 //! `../../node_modules/@angular/core/index.d.ts` of that work tree. The
 //! companion also reads the library files of its compiler package, which can
-//! be installed outside the project (`npx`, `npm -g`). A returned path, with
+//! be installed outside the project (`npx`, `npm -g`), and the entries of the
+//! pnpm global virtual store of the project. A returned path, with
 //! its `..` segments applied to the root, must stay inside one of those
 //! directories. The caller drops each entry with a path that does not.
 
@@ -15,11 +16,12 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct ResponseScope {
     root: PathBuf,
     allowed: Vec<PathBuf>,
+    package_store: Option<PathBuf>,
 }
 
 impl ResponseScope {
-    /// The scope of `root`: its read scope base and the compiler package
-    /// directories of the companion.
+    /// The scope of `root`: its read scope base, the compiler package
+    /// directories of the companion, and the entries of its package store.
     pub(super) fn new(root: &Path) -> Self {
         Self::with_compiler_dirs(
             root,
@@ -32,7 +34,12 @@ impl ResponseScope {
         let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let mut allowed = vec![fallow_config::project_scope_base(&root)];
         allowed.extend(compiler_dirs);
-        Self { root, allowed }
+        let package_store = fallow_config::pnpm_package_store(&root);
+        Self {
+            root,
+            allowed,
+            package_store,
+        }
     }
 
     /// True when the root-relative `path`, with each `..` and `.` applied to
@@ -53,6 +60,10 @@ impl ResponseScope {
             }
         }
         self.allowed.iter().any(|dir| joined.starts_with(dir))
+            || self
+                .package_store
+                .as_deref()
+                .is_some_and(|store| fallow_config::is_store_entry_path(store, &joined))
     }
 }
 

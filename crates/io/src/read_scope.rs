@@ -85,6 +85,72 @@ pub fn only_owner_writes(dir: &Path) -> bool {
     }) && !access_list_allows_a_write(dir)
 }
 
+/// True when no other user can change the package store with the resolved
+/// `links` directory, so its entries may widen the read scope.
+///
+/// - The current user owns `links` and the versioned store directory above
+///   it, and no other user can write to them.
+/// - The current user or root owns each directory above these two, and no
+///   other user can write to it. A sticky directory such as `/tmp` may allow
+///   that write, because only the owner of an entry can replace it there. The
+///   `StrictModes` rule of OpenSSH is similar.
+///
+/// Group write counts as no other user when the group id equals the user id.
+/// That is the private group of the user, which Debian and Ubuntu use with
+/// umask 002. A metadata error counts as false.
+#[cfg(unix)]
+#[must_use]
+pub fn is_private_store(links: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let euid = rustix::process::geteuid().as_raw();
+    links.is_absolute()
+        && links.ancestors().enumerate().all(|(depth, dir)| {
+            let rule = if depth < STORE_DIRS {
+                store_dir_rule
+            } else {
+                store_parent_rule
+            };
+            std::fs::metadata(dir)
+                .is_ok_and(|metadata| rule(metadata.uid(), metadata.gid(), metadata.mode(), euid))
+                && !access_list_allows_a_write(dir)
+        })
+}
+
+/// [`is_private_store`] on a target without the Unix owner model: the result
+/// is false, so the read scope does not include a store. The owner of a
+/// Windows directory does not show if another user can write to it.
+#[cfg(not(unix))]
+#[must_use]
+pub const fn is_private_store(_links: &Path) -> bool {
+    false
+}
+
+/// The directories of a store in [`is_private_store`]: `links` and the
+/// versioned directory above it.
+#[cfg(unix)]
+const STORE_DIRS: usize = 2;
+
+/// True when a user other than the owner `uid` can write to a directory with
+/// the group `gid` and the `mode`.
+#[cfg(unix)]
+const fn other_user_writes(uid: u32, gid: u32, mode: u32) -> bool {
+    const WRITABLE_BY_GROUP: u32 = 0o020;
+    mode & WRITABLE_BY_ALL != 0 || (mode & WRITABLE_BY_GROUP != 0 && gid != uid)
+}
+
+/// The rule of [`is_private_store`] for a directory of the store.
+#[cfg(unix)]
+const fn store_dir_rule(uid: u32, gid: u32, mode: u32, euid: u32) -> bool {
+    uid == euid && !other_user_writes(uid, gid, mode)
+}
+
+/// The rule of [`is_private_store`] for a directory above the store.
+#[cfg(unix)]
+const fn store_parent_rule(uid: u32, gid: u32, mode: u32, euid: u32) -> bool {
+    const STICKY: u32 = 0o1000;
+    (uid == euid || uid == 0) && (mode & STICKY != 0 || !other_user_writes(uid, gid, mode))
+}
+
 /// True when an access list entry of `dir` lets a principal write to it.
 #[cfg(target_os = "macos")]
 fn access_list_allows_a_write(dir: &Path) -> bool {
@@ -392,6 +458,31 @@ mod tests {
         assert!(!private_dir_rule(1001, PRIVATE_DIR, 501));
         assert!(!private_dir_rule(501, SHARED_DIR, 501));
         assert!(!private_dir_rule(0, 0o040_775, 501));
+    }
+
+    #[test]
+    fn a_store_directory_belongs_to_the_user_and_no_other_user_writes_to_it() {
+        assert!(store_dir_rule(501, 20, PRIVATE_DIR, 501));
+        assert!(store_dir_rule(1000, 1000, 0o040_775, 1000), "private group");
+        assert!(!store_dir_rule(1000, 20, 0o040_775, 1000), "shared group");
+        assert!(!store_dir_rule(501, 501, 0o040_777, 501));
+        assert!(!store_dir_rule(501, 501, 0o041_777, 501), "sticky");
+        assert!(!store_dir_rule(1001, 501, PRIVATE_DIR, 501));
+        assert!(!store_dir_rule(0, 0, PRIVATE_DIR, 501), "root");
+    }
+
+    #[test]
+    fn a_directory_above_a_store_lets_no_other_user_replace_the_store() {
+        assert!(store_parent_rule(501, 20, PRIVATE_DIR, 501));
+        assert!(store_parent_rule(0, 0, PRIVATE_DIR, 501), "root");
+        assert!(store_parent_rule(0, 0, 0o041_777, 501), "sticky");
+        assert!(!store_parent_rule(501, 501, 0o040_777, 501));
+        assert!(!store_parent_rule(501, 20, 0o040_775, 501), "shared group");
+        assert!(!store_parent_rule(1001, 1001, PRIVATE_DIR, 501));
+        assert!(
+            !store_parent_rule(1001, 1001, 0o041_777, 501),
+            "the owner of a sticky directory can replace each entry"
+        );
     }
 
     /// An access list entry that lets all users add files makes a private
