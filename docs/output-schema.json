@@ -38086,7 +38086,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,\n`worktree-changed` or `worktree-check-failed`."
+          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,\n`unreliable-baseline`, `worktree-changed` or `worktree-check-failed`."
         },
         "message": {
           "type": "string",

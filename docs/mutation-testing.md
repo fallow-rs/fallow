@@ -684,7 +684,7 @@ or relational mutant, so it adds little test-strength signal for its run time.
 |---|---|
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
 | `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. |
-| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
+| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run with a minimum whose tests lost a resource of the host (`FALLOW_MUTATION_UNRELIABLE_BASELINE`, see Baseline failures), a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
 
 The `exit_code` of the JSON report is the exit code of the process, also when
@@ -1512,7 +1512,9 @@ exception (see [Timeouts](#timeouts)).
   non-assertion `error` kill runs a fresh control check on the failing test
   (issue #6127). If the control run reproduces the failure, the scheduler
   marks that test as a baseline failure and reruns the remaining covering
-  tests (or reports `no_coverage` when none remain). If the control run
+  tests (or reports `no_coverage` when none remain). The control run also
+  has each earlier test of the file of the failing test that the mutant run
+  had, because the test can depend on it. If the control run
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
   `killed` verdict. The same rule applies to such a kill in the retry of a
@@ -2002,6 +2004,42 @@ mutant. Their results decide no mutant status.
   by `dry_run_progress`. The time budget does not stop a dry run in progress,
   so a companion that hangs in its dry run can extend the run past the budget.
 - A baseline failure makes the completion `partial` (`baseline-failure`).
+- A run can lose a resource of the host while the mutants run (issue #7302).
+  For example, tests that open many short network connections can use each
+  free port of the host. Linux keeps the port of a closed connection for 60
+  seconds, and the default range has 28,232 ports. Tests then fail with no
+  active mutant.
+  - A test contradicts the dry run when it fails with no active mutant,
+    although it ran after the same tests of its file as in the dry run. A
+    test that a control run lost for the same cause can be absent. A test
+    that depends on the test order does not contradict the dry run: it fails
+    only without an earlier test. A test whose ID more than one test has does
+    not count.
+  - When 5 or more tests contradict the dry run, the run is not reliable. The
+    count is for the full run, not for one moment. The report then has an
+    `errors[]` entry with the code `unreliable-baseline`, which gives the count
+    and one example.
+  - In such a run, a mutant that lost a covering test and that no other test
+    detects is `runtime_error`, not `no_coverage`, `survived`,
+    `not_killed_by_target` or `pruned`. Its `covering_tests` list the tests of
+    the dry run. A mutant past a limit stays `pending`. A mutant stays
+    `survived` when each covering test passed in one of its runs, also when a
+    later retry lost a test.
+  - `baseline_failures[]` names each test that contradicts the dry run. The
+    completion is thus `partial`, and `--compare` does not accept the report.
+  - A run with a minimum score or a minimum coverage then exits `2` with
+    `FALLOW_MUTATION_UNRELIABLE_BASELINE`. The `runtime_error` mutants are in
+    neither value, so the values can be higher than the minimum without a
+    reason. Each gate entry is `skipped`.
+  - Without a minimum, or with `--report-only`, the run gets no error for the
+    entry alone. When no mutant has a test result, the run exits `2` with
+    `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
+  - **A run without this entry is not proof of a reliable run.** Fallow sees
+    the problem only when control runs fail. A `killed` mutant can also come
+    from this cause, with or without the entry (issue #7324).
+  - Run again with a lower `--concurrency`. The tests then use fewer ports at
+    the same time. This makes the problem less probable, but it does not
+    exclude it. A single test file can also use all ports.
 - A run in which baseline failures leave each mutant without a test
   result exits `2` (see Exit codes).
 
@@ -2036,7 +2074,8 @@ at least `--setup-timeout`. The scheduler uses control runs in two places:
    - When tests ran and some of them failed, the run continues. Each failed
      test is a baseline failure, the same as a test that fails in the dry
      run: it covers no mutant. A mutant with no covering test left is
-     `no_coverage`. A failed test that ran without a test that passed
+     `no_coverage`, or `runtime_error` when the run is not reliable (see
+     Baseline failures). A failed test that ran without a test that passed
      before it in the dry run of its file is no baseline failure (issue
      #6262). It can depend on the state of that earlier test, so it stays
      a covering test, and the check of a kill in a run of part of a test
@@ -6091,6 +6130,8 @@ for a partial run.
   `summary.coverage` is null. Because `summary.coverage` covers the full plan,
   this gate works on both capped (`--max-mutants`) and uncapped runs. A
   `skipped` entry has `observed: null` and keeps the `threshold`.
+- Both entries are `skipped` when the report has an `unreliable-baseline`
+  error. The run then exits `2`, so a gate does not pass on such a run.
 - `enforced` is always `true`. The exit code 1 of `fallow mutation` and any
   `fail` entry are one rule.
 - A `--recheck` run drops both configured minimums, so its report has no entry.

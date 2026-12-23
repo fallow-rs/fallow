@@ -30,17 +30,7 @@ impl DryRunFacts {
         test: &str,
         is_failed: impl Fn(&str) -> bool,
     ) -> Vec<String> {
-        let Some(order) = self
-            .passing
-            .get(test)
-            .and_then(|(file, _)| self.file_order.get(file))
-        else {
-            return Vec::new();
-        };
-        let Some(position) = order.iter().position(|earlier| earlier == test) else {
-            return Vec::new();
-        };
-        order[..position]
+        self.earlier_in_file(test)
             .iter()
             .filter(|earlier| {
                 !ran.contains(earlier.as_str())
@@ -49,6 +39,19 @@ impl DryRunFacts {
             })
             .cloned()
             .collect()
+    }
+
+    /// The tests that passed before `test` in the dry run of its file, in
+    /// dry-run order. Empty when the dry run gives no order for `test`.
+    pub(super) fn earlier_in_file(&self, test: &str) -> &[String] {
+        self.passing
+            .get(test)
+            .and_then(|(file, _)| self.file_order.get(file))
+            .and_then(|order| {
+                let position = order.iter().position(|earlier| earlier == test)?;
+                order.get(..position)
+            })
+            .unwrap_or_default()
     }
 
     /// The passing tests of the files of `killers`, from the first test of each

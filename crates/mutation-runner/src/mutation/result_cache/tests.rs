@@ -689,6 +689,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
             })
             .collect(),
         baseline_failures: Vec::new(),
+        lost_coverage: crate::mutation::scheduler::LostCoverage::default(),
         unloaded_paths: Vec::new(),
         undiscovered_test_files: Vec::new(),
         findings: Vec::new(),

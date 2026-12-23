@@ -856,6 +856,7 @@ mod tests {
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
             file_order: FxHashMap::default(),
+            duplicates: FxHashSet::default(),
         };
         let part = part_job(
             &facts,
