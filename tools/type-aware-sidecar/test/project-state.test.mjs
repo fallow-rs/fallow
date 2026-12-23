@@ -525,6 +525,7 @@ test("caps blocking_diagnostics at 5 in deterministic local-first and kind-first
         getCompilerOptions: () => ({}),
         getConfigFileParsingDiagnostics: () => entries.config,
         getProgramDiagnostics: () => entries.program,
+        getGlobalDiagnostics: () => [],
         getSyntacticDiagnostics: () => entries.syntactic,
         getBindDiagnostics: () => entries.bind,
         getSourceFile: (fileName) => files.get(fileName),
@@ -687,6 +688,7 @@ test("prioritizes local bind diagnostics over external earlier-stage diagnostics
         getCompilerOptions: () => ({}),
         getConfigFileParsingDiagnostics: () => [],
         getProgramDiagnostics: () => [],
+        getGlobalDiagnostics: () => [],
         getSyntacticDiagnostics: () => syntacticDiagnostics,
         getBindDiagnostics: () => bindDiagnostics,
         getSourceFile: (fileName) => files.get(fileName),
@@ -755,6 +757,7 @@ test("normalizes sibling, spaced, relative, Windows, UNC, deep paths and truncat
         { pos: 0, code: 2300, text: `${astralMessage} (${deepPath})` },
       ],
       getProgramDiagnostics: () => [],
+      getGlobalDiagnostics: () => [],
       getSyntacticDiagnostics: () => [],
       getBindDiagnostics: () => [],
       getSourceFile: () => undefined,
@@ -778,4 +781,36 @@ test("normalizes sibling, spaced, relative, Windows, UNC, deep paths and truncat
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const libraryState = (compilerOptions) => {
+  const root = createRoot();
+  const api = createApi();
+  let snapshot;
+  try {
+    write(root, "tsconfig.json", JSON.stringify({ compilerOptions, files: ["index.ts"] }));
+    write(root, "index.ts", "export function* count() {\n  yield 1;\n}\n");
+    const configFileName = path.join(root, "tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [configFileName] });
+    return projectState(root, snapshot.getProject(configFileName), "explicit");
+  } finally {
+    snapshot?.dispose();
+    api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+test("a program without the library files is not complete", () => {
+  const state = libraryState({ noLib: true });
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reason_code, "blocking-diagnostics");
+  assert.deepEqual(state.blocking_diagnostics[0], {
+    kind: "program",
+    code: 2318,
+    message: "Cannot find global type 'Array'.",
+  });
+});
+
+test("a library without a type that only one syntax form needs stays complete", () => {
+  assert.equal(libraryState({ lib: ["es5"], target: "es2015" }).status, "complete");
 });
