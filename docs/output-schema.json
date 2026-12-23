@@ -550,7 +550,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`duplication` and `complexity`. An absent section with a count above 0\nmeans that `skipped` names the analysis."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`architecture`, `duplication` and `health`. An absent section with a\ncount above 0 means that `skipped` names the analysis."
         },
         "base_ref": {
           "type": "string",
@@ -631,7 +631,7 @@
               "type": "null"
             }
           ],
-          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.duplication_skipped` is true."
+          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `skipped` names `duplication`."
         },
         "diff_risk": {
           "anyOf": [
@@ -711,7 +711,7 @@
               "type": "null"
             }
           ],
-          "description": "Complexity findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.complexity_skipped` is true."
+          "description": "Complexity findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `skipped` names `health`."
         },
         "baseline_staleness": {
           "type": "object",
@@ -874,7 +874,7 @@
             "findings",
             "summary"
           ],
-          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`."
+          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`."
         },
         "protocol_version": {
           "type": "integer",
@@ -26041,7 +26041,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`duplication` and `complexity`."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`architecture`, `duplication` and `health`."
         },
         "base_ref": {
           "type": "string",
@@ -64835,7 +64835,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`duplication` and `complexity`. An absent section with a count above 0\nmeans that `skipped` names the analysis."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`architecture`, `duplication` and `health`. An absent section with a\ncount above 0 means that `skipped` names the analysis."
         },
         "base_ref": {
           "type": "string",
@@ -65028,7 +65028,7 @@
             "total_findings",
             "summary"
           ],
-          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.",
+          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.",
           "not": {
             "required": [
               "findings"
@@ -65321,7 +65321,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`duplication` and `complexity`."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`architecture`, `duplication` and `health`."
         },
         "base_ref": {
           "type": "string",

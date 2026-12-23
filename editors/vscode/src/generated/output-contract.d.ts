@@ -3114,8 +3114,8 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
- * `duplication` and `complexity`. An absent section with a count above 0
- * means that `skipped` names the analysis.
+ * `architecture`, `duplication` and `health`. An absent section with a
+ * count above 0 means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -3176,7 +3176,7 @@ skipped?: SkippedAnalysis[]
 kind?: "audit"
 health?: HealthReportSectionSummary
 /**
- * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.
  */
 architecture?: {
 schema_version: 1
@@ -4516,8 +4516,8 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
- * `duplication` and `complexity`. An absent section with a count above 0
- * means that `skipped` names the analysis.
+ * `architecture`, `duplication` and `health`. An absent section with a
+ * count above 0 means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -4569,7 +4569,7 @@ dead_code?: (DeadCodeSection | null)
 /**
  * Duplication findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.duplication_skipped` is true.
+ * Also absent when `skipped` names `duplication`.
  */
 duplication?: (CombinedDuplicationSection | null)
 /**
@@ -4631,14 +4631,14 @@ kind?: "audit"
 /**
  * Complexity findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.complexity_skipped` is true.
+ * Also absent when `skipped` names `health`.
  */
 health?: (HealthReportSection | null)
 baseline_staleness?: {
 [k: string]: BaselineStaleness
 }
 /**
- * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.
  */
 architecture?: {
 schema_version: 1
@@ -23833,7 +23833,7 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis and the output omits `dead_code`,
- * `duplication` and `complexity`.
+ * `architecture`, `duplication` and `health`.
  */
 changed_files_count: number
 /**
@@ -25440,7 +25440,7 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis and the output omits `dead_code`,
- * `duplication` and `complexity`.
+ * `architecture`, `duplication` and `health`.
  */
 changed_files_count: number
 /**

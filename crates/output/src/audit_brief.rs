@@ -814,7 +814,7 @@ pub struct ReviewBriefHeader<Verdict, Summary, Attribution> {
     pub verdict: Verdict,
     /// Number of changed files in the audit scope. When it is 0, the audit
     /// runs no analysis and the output omits `dead_code`,
-    /// `duplication` and `complexity`.
+    /// `architecture`, `duplication` and `health`.
     pub changed_files_count: u32,
     /// Base ref used to determine the changeset.
     pub base_ref: String,
@@ -868,7 +868,7 @@ pub struct ReviewBriefWireOutput<
     pub verdict: Verdict,
     /// Number of changed files in the audit scope. When it is 0, the audit
     /// runs no analysis and the output omits `dead_code`,
-    /// `duplication` and `complexity`.
+    /// `architecture`, `duplication` and `health`.
     pub changed_files_count: u32,
     /// Base ref used to determine the changeset.
     pub base_ref: String,

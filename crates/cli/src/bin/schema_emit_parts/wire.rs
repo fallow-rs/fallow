@@ -293,13 +293,17 @@ fn shared_architecture_section(defs: &mut Definitions) -> Result<(), String> {
         "workspace_diagnostics",
         "next_steps",
     ];
-    for (envelope, scope) in [
-        ("CombinedOutput", "the combined run"),
-        ("AuditOutput", "the audit"),
+    for (envelope, scope, shared_fields) in [
+        (
+            "CombinedOutput",
+            "the combined run",
+            "`baseline` and `regression`",
+        ),
+        ("AuditOutput", "the audit", "`production`"),
     ] {
         let section = &mut defs[envelope]["properties"]["architecture"];
         section["description"] = json!(format!(
-            "Architecture section of {scope}. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`."
+            "Architecture section of {scope}. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example {shared_fields}."
         ));
         let properties = section["properties"]
             .as_object_mut()
