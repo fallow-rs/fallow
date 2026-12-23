@@ -30,10 +30,21 @@ fn target_in_a_constant_or_a_helper_credits_its_package() {
 
 #[test]
 fn target_in_the_options_of_a_framework_that_wraps_pino_credits_its_package() {
-    let source = r"
-        import Fastify from 'fastify';
-        export const app = Fastify({ logger: { transport: { target: 'pino-pretty' } } });
-    ";
+    for options in [
+        "f({ logger: { transport: { targets: [{ target: 'pino-pretty' }] } } });",
+        "const transport = { target: 'pino-pretty' }; f({ logger: { transport } });",
+        "const make = () => ({ target: 'pino-pretty' }); f({ logger: { transport: make() } });",
+    ] {
+        let source = format!("import f from 'fastify'; {options}");
+        assert_eq!(package_refs(&source), ["pino-pretty"], "{source}");
+    }
+}
+
+/// The left side of `&&` never is the value of the target.
+#[test]
+fn guard_of_a_target_credits_nothing() {
+    let source = "import pino from 'pino'; const dev = 'redis';
+        pino({ transport: pick({ target: dev && 'pino-pretty' }) });";
     assert_eq!(package_refs(source), ["pino-pretty"]);
 }
 
@@ -42,7 +53,8 @@ fn target_that_names_no_transport_credits_nothing() {
     for source in [
         "import { build } from './build'; build({ transport: { target: 'pino-pretty' } });",
         "import pino from 'pino'; pino().info({ target: 'redis', at: { target: 'redis' } });",
-        "import f from 'fastify'; f().get('/', () => ({ target: 'redis' }));",
+        "import pino from 'pino'; pino().info({ transport: { targets: [{ target: 'redis' }] } });",
+        "import f from 'fastify'; f().get('/', () => ({ targets: [{ target: 'redis' }] }));",
     ] {
         assert!(package_refs(source).is_empty(), "{source}");
     }

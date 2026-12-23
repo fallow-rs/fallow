@@ -14,8 +14,11 @@ use super::super::visit_package_resolution::package_from_resolution_specifier;
 
 const TARGET_KEY: &str = "target";
 
-/// Properties that hold one transport or a list of transports.
-const TRANSPORT_KEYS: &[&str] = &["transport", "targets"];
+/// The property that holds the transport options, and the call that makes them.
+const TRANSPORT_KEY: &str = "transport";
+
+/// The property of transport options that holds a list of transports.
+const TARGETS_KEY: &str = "targets";
 
 /// Pino, and the packages that only wrap pino.
 const PINO_PACKAGES: &[&str] = &[
@@ -33,34 +36,38 @@ const PINO_FRAMEWORKS: &[&str] = &["fastify", "@nestjs/platform-fastify"];
 /// Methods of a logger that take the data of a log line as an object.
 const LOG_METHODS: &[&str] = &["trace", "debug", "info", "warn", "error", "fatal"];
 
-/// The static `target` strings of a file. The imports of the file decide at
-/// the end whether they name transports.
+/// The static `target` strings of a file, without the data of its log calls.
+/// The imports of the file decide at the end whether they name transports.
 #[derive(Debug, Default)]
 pub(in crate::visitor) struct LogTransportTargets {
-    /// Packages of a `target` in a transport position: in a `transport` or
-    /// `targets` property, or in the argument of a `transport()` call.
+    /// Packages of a `target` in transport options: in a `transport` property
+    /// or in the argument of a `transport()` call.
     transports: Vec<String>,
-    /// Packages of each `target` property, with the span of the property.
-    properties: Vec<(Span, Vec<String>)>,
-    /// Arguments of log calls. Their `target` is data of a log line.
-    log_data: Vec<Span>,
+    /// Packages of each `target` property.
+    properties: Vec<String>,
+    /// Whether transport options come from another expression, such as a
+    /// constant or a helper call.
+    has_indirect_options: bool,
+    /// The arguments of the last outermost log call. The visitor walks in
+    /// source order, so one span is enough.
+    log_data: Span,
 }
 
 impl ModuleInfoExtractor {
-    /// Record a `target` property, or the transports of a `transport` or
-    /// `targets` property.
+    /// Record a `target` property, or the transports of a `transport` property.
     pub(in crate::visitor) fn record_log_transport_target(&mut self, prop: &ObjectProperty<'_>) {
         let Some(key) = prop.key.static_name() else {
             return;
         };
-        if key == TARGET_KEY {
-            let mut packages = Vec::new();
-            self.collect_target_packages(&prop.value, &mut packages);
-            if !packages.is_empty() {
-                self.log_transports.properties.push((prop.span, packages));
-            }
-        } else if TRANSPORT_KEYS.iter().any(|name| key == *name) {
+        let is_transport = key == TRANSPORT_KEY;
+        if !(is_transport || key == TARGET_KEY) || self.is_log_data(prop.span) {
+            return;
+        }
+        if is_transport {
             self.record_transports(&prop.value);
+        } else {
+            let packages = self.target_packages(&prop.value);
+            self.log_transports.properties.extend(packages);
         }
     }
 
@@ -72,46 +79,53 @@ impl ModuleInfoExtractor {
             Expression::StaticMemberExpression(member) => member.property.name.as_str(),
             _ => return,
         };
-        if name == "transport" {
-            if let Some(options) = call.arguments.first().and_then(Argument::as_expression) {
+        let (Some(first), Some(last)) = (call.arguments.first(), call.arguments.last()) else {
+            return;
+        };
+        let data = Span::new(first.span().start, last.span().end);
+        if self.is_log_data(data) {
+            return;
+        }
+        if name == TRANSPORT_KEY {
+            if let Some(options) = first.as_expression() {
                 self.record_transports(options);
             }
         } else if LOG_METHODS.contains(&name) {
-            self.log_transports
-                .log_data
-                .extend(call.arguments.iter().map(GetSpan::span));
+            self.log_transports.log_data = data;
         }
     }
 
-    /// Record the `target` of each transport object in `value`: the object
-    /// itself, the items of an array and the branches of a conditional.
-    fn record_transports(&mut self, value: &Expression<'_>) {
-        match value.get_inner_expression() {
+    fn is_log_data(&self, span: Span) -> bool {
+        let data = self.log_transports.log_data;
+        data.start <= span.start && span.end <= data.end
+    }
+
+    /// Record the `target` of each transport in `options`: the object itself,
+    /// its `targets`, the items of an array and the branches of a conditional.
+    fn record_transports(&mut self, options: &Expression<'_>) {
+        match options.get_inner_expression() {
             Expression::ObjectExpression(object) => {
-                let mut packages = Vec::new();
                 for property in &object.properties {
-                    if let ObjectPropertyKind::ObjectProperty(property) = property
-                        && property
-                            .key
-                            .static_name()
-                            .is_some_and(|key| key == TARGET_KEY)
-                    {
-                        self.collect_target_packages(&property.value, &mut packages);
+                    let ObjectPropertyKind::ObjectProperty(property) = property else {
+                        continue;
+                    };
+                    let Some(key) = property.key.static_name() else {
+                        continue;
+                    };
+                    if key == TARGET_KEY {
+                        let packages = self.target_packages(&property.value);
+                        self.log_transports.transports.extend(packages);
+                    } else if key == TARGETS_KEY {
+                        self.record_transports(&property.value);
                     }
                 }
-                self.log_transports.transports.extend(packages);
             }
             Expression::ArrayExpression(array) => {
                 for item in &array.elements {
-                    match item {
-                        ArrayExpressionElement::SpreadElement(spread) => {
-                            self.record_transports(&spread.argument);
-                        }
-                        item => {
-                            if let Some(item) = item.as_expression() {
-                                self.record_transports(item);
-                            }
-                        }
+                    if let ArrayExpressionElement::SpreadElement(spread) = item {
+                        self.record_transports(&spread.argument);
+                    } else if let Some(item) = item.as_expression() {
+                        self.record_transports(item);
                     }
                 }
             }
@@ -120,11 +134,26 @@ impl ModuleInfoExtractor {
                 self.record_transports(&conditional.alternate);
             }
             Expression::LogicalExpression(logical) => {
-                self.record_transports(&logical.left);
+                if logical.operator != LogicalOperator::And {
+                    self.record_transports(&logical.left);
+                }
                 self.record_transports(&logical.right);
+            }
+            Expression::Identifier(ident) if ident.name == "undefined" => {}
+            Expression::Identifier(_)
+            | Expression::CallExpression(_)
+            | Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_) => {
+                self.log_transports.has_indirect_options = true;
             }
             _ => {}
         }
+    }
+
+    fn target_packages(&self, value: &Expression<'_>) -> Vec<String> {
+        let mut packages = Vec::new();
+        self.collect_target_packages(value, &mut packages);
+        packages
     }
 
     /// Collect the packages that a `target` value names: a string, a `const`
@@ -136,7 +165,10 @@ impl ModuleInfoExtractor {
                 self.collect_target_packages(&conditional.alternate, packages);
             }
             Expression::LogicalExpression(logical) => {
-                self.collect_target_packages(&logical.left, packages);
+                // The left side of `&&` is a result only when it is falsy.
+                if logical.operator != LogicalOperator::And {
+                    self.collect_target_packages(&logical.left, packages);
+                }
                 self.collect_target_packages(&logical.right, packages);
             }
             leaf => {
@@ -153,11 +185,12 @@ impl ModuleInfoExtractor {
 
     /// Credit the packages of the recorded targets.
     ///
-    /// A target in a transport position counts in a file that imports pino, a
+    /// A target in transport options counts in a file that imports pino, a
     /// wrapper or a framework of pino. Any other `target` can be the options
-    /// object of a constant or a helper, so it counts only in a file that
-    /// imports pino or a wrapper. A type-only import counts, because an
-    /// options module often imports only the `LoggerOptions` type.
+    /// object of a constant or a helper. It counts in a file that imports pino
+    /// or a wrapper, and in a file that passes such an object to a framework.
+    /// A type-only import counts, because an options module often imports only
+    /// the `LoggerOptions` type.
     pub(in crate::visitor) fn finalize_log_transport_targets(&mut self) {
         let targets = std::mem::take(&mut self.log_transports);
         if targets.transports.is_empty() && targets.properties.is_empty() {
@@ -180,20 +213,8 @@ impl ModuleInfoExtractor {
             return;
         }
         self.push_package_path_references(targets.transports);
-        if imports_pino {
-            let is_log_data = |span: Span| {
-                targets
-                    .log_data
-                    .iter()
-                    .any(|data| data.start <= span.start && span.end <= data.end)
-            };
-            let packages = targets
-                .properties
-                .into_iter()
-                .filter(|(span, _)| !is_log_data(*span))
-                .flat_map(|(_, packages)| packages)
-                .collect::<Vec<_>>();
-            self.push_package_path_references(packages);
+        if imports_pino || targets.has_indirect_options {
+            self.push_package_path_references(targets.properties);
         }
     }
 }
