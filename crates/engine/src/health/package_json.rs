@@ -65,9 +65,10 @@ pub(super) fn published_css_paths(config: &ResolvedConfig) -> FxHashSet<String> 
     published
 }
 
-/// True when the project declares a Tailwind plugin through CSS or config.
-pub(super) fn project_uses_tailwind_plugin(any_plugin_directive: bool, root: &Path) -> bool {
-    if any_plugin_directive {
+/// True when a theme token can have a reader that Fallow does not see: a
+/// stylesheet has one, or a root `tailwind.config.*` lists plugins.
+pub(super) fn project_uses_tailwind_plugin(has_opaque_theme_reader: bool, root: &Path) -> bool {
+    if has_opaque_theme_reader {
         return true;
     }
     for name in [

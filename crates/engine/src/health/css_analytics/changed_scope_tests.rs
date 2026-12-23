@@ -114,7 +114,7 @@ fn a_plugin_directive_in_a_comment_or_string_is_not_a_plugin() {
             fallow_extract::css::scan_stylesheet_tokens(source),
             "src/theme.css",
         );
-        assert!(!tokens.any_plugin_directive, "{source}");
+        assert!(!tokens.has_opaque_theme_reader, "{source}");
     }
     for source in [
         "@plugin \"@tailwindcss/typography\";\n@theme {\n  --color-brand: #f00;\n}",
@@ -125,7 +125,158 @@ fn a_plugin_directive_in_a_comment_or_string_is_not_a_plugin() {
             fallow_extract::css::scan_stylesheet_tokens(source),
             "src/theme.css",
         );
-        assert!(tokens.any_plugin_directive, "{source}");
+        assert!(tokens.has_opaque_theme_reader, "{source}");
+    }
+}
+
+/// The unused `@theme` tokens of a project whose stylesheet loads `config`. The
+/// configuration file is not in the scanned files.
+fn unused_tokens_with_config(file: &str, config: &str, at_rule: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    tailwind_project(root);
+    std::fs::write(root.join(file), config).unwrap();
+    let css = format!("{at_rule}\n@theme {{\n  --color-brand: #f00;\n}}\n");
+    let sheet = write_file(root, 0, "src/a.css", &css);
+    deep_report(root, std::slice::from_ref(&sheet), &sheet)
+        .unused_theme_tokens
+        .into_iter()
+        .map(|unused| unused.token)
+        .collect()
+}
+
+#[test]
+fn a_literal_tailwind_config_keeps_the_unused_theme_token() {
+    for (file, config) in [
+        (
+            "admin.config.cjs",
+            "module.exports = { content: ['./src/**/*.html'], plugins: [] };",
+        ),
+        (
+            "admin.config.ts",
+            "import type { Config } from 'tailwindcss';\nimport defaultTheme from 'tailwindcss/defaultTheme';\nconst config = { darkMode: 'class', theme: { extend: { fontFamily: { sans: ['Inter', ...defaultTheme.fontFamily.sans] } } } } satisfies Config;\nexport default config;",
+        ),
+        (
+            "admin.config.ts",
+            "export default { theme: { extend: { colors: { accent: 'var(--color-accent)' } } } } as Config;",
+        ),
+        (
+            "admin.config.js",
+            "const { fontFamily } = require('tailwindcss/defaultTheme');\nconst colors = require('tailwindcss/colors');\nmodule.exports = { theme: { fontFamily, colors: { ...colors, gray: colors.zinc } } };",
+        ),
+    ] {
+        let at_rule = format!("@config \"../{file}\";");
+        assert_eq!(
+            unused_tokens_with_config(file, config, &at_rule),
+            ["--color-brand"],
+            "{config}"
+        );
+    }
+    // An `@config` in a comment or a string loads nothing.
+    let plugin = "export default { plugins: [plugin] };";
+    for at_rule in [
+        "/* @config \"../admin.config.js\"; */",
+        ".a { content: '@config \"../admin.config.js\"'; }",
+    ] {
+        assert_eq!(
+            unused_tokens_with_config("admin.config.js", plugin, at_rule),
+            ["--color-brand"],
+            "{at_rule}"
+        );
+    }
+}
+
+#[test]
+fn a_tailwind_config_that_can_read_the_theme_token_removes_the_finding() {
+    for config in [
+        // The file can read any token.
+        "import plugin from 'my-plugin'; export default { plugins: [plugin] };",
+        "const list = [require('my-plugin')]; module.exports = { plugins: list };",
+        "module.exports = { presets: [require('my-preset')] };",
+        "module.exports = require('./base.cjs');",
+        "import base from './base'; export default { ...base };",
+        "export default { theme: { borderColor: ({ theme }) => theme('colors.brand') } };",
+        "const config = {}; config.plugins = [plugin]; module.exports = config;",
+        "const name = 'color-brand'; export default { theme: { colors: { primary: `var(--${name})` } } };",
+        "module.exports = {",
+        // The default theme has functions that read the theme.
+        "const dt = require('tailwindcss/defaultTheme'); module.exports = { theme: { palette: dt.backgroundColor } };",
+        "import dt from 'tailwindcss/defaultTheme'; export default { theme: { ...dt } };",
+        // Another value changes the exported object.
+        "const config = {}; const all = Object.assign(config, { plugins: [plugin] }); module.exports = config;",
+        "const config = {}; module.exports = { content: [(config.a = 1)], theme: config };",
+        // The literal theme names the token.
+        "export default { theme: { extend: { colors: { primary: 'var(--color-brand)' } } } };",
+        "export default { theme: { extend: { colors: { primary: 'var(--tw-color-brand)' } } } };",
+        "export default { theme: { extend: { colors: { primary: 'theme(colors.brand)' } } } };",
+        "const brand = 'var(--color-brand)'; export default { theme: { colors: { primary: `rgb(${brand})` } } } satisfies Config;",
+    ] {
+        let unused =
+            unused_tokens_with_config("admin.config.ts", config, "@config '../admin.config.ts';");
+        assert!(unused.is_empty(), "{config}: {unused:?}");
+    }
+    // Fallow does not read these files.
+    for at_rule in [
+        "@config '../missing.js';",
+        "@config '@acme/tailwind';",
+        "@config '../../outside.js';",
+        "@config '../admin.config.js/';",
+        "@config '..';",
+    ] {
+        let unused = unused_tokens_with_config("admin.config.js", "export default {};", at_rule);
+        assert!(unused.is_empty(), "{at_rule}: {unused:?}");
+    }
+}
+
+/// Each stylesheet loads a configuration file with a plugin.
+#[test]
+fn a_config_at_rule_is_found_in_each_stylesheet_language() {
+    for (name, start, end) in [
+        ("src/a.css", "@config /* note */ '../admin.config.js';", ""),
+        (
+            "src/a.css",
+            ".a { content: \"a\\\"b\"; } @config \"../admin.config.js\";",
+            "",
+        ),
+        (
+            "src/a.css",
+            ".a { content: '/*'; } @config '../admin.config.js'; /* x */",
+            "",
+        ),
+        (
+            "src/a.css",
+            ".a { background: url(//cdn/a.png); } @config '../admin.config.js';",
+            "",
+        ),
+        ("src/a.scss", "// don't\n@config '../admin.config.js';", ""),
+        (
+            "src/a.vue",
+            "<template><p /></template>\n<style lang=\"scss\">\n@config '../admin.config.js';",
+            "</style>",
+        ),
+        (
+            "src/a.vue",
+            "<template><p /></template>\n<style>\n@config '../admin.config.js';",
+            "</style>",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tailwind_project(root);
+        std::fs::write(
+            root.join("admin.config.js"),
+            "module.exports = { plugins: [require('my-plugin')] };",
+        )
+        .unwrap();
+        let loader = write_file(root, 0, name, &format!("{start}\n{end}\n"));
+        let theme = write_file(
+            root,
+            1,
+            "src/theme.css",
+            "@theme {\n  --color-brand: #f00;\n}\n",
+        );
+        let report = deep_report(root, &[loader, theme.clone()], &theme);
+        assert!(report.unused_theme_tokens.is_empty(), "{name}: {start}");
     }
 }
 

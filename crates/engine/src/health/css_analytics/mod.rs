@@ -21,6 +21,8 @@ mod markup_scan;
 mod near_duplicates;
 mod preprocessor;
 mod reference_surface;
+mod tailwind_config;
+mod tailwind_directives;
 mod tailwind_utilities;
 mod theme_tokens;
 mod token_consumers;
@@ -36,6 +38,8 @@ use markup_scan::*;
 use near_duplicates::*;
 use preprocessor::*;
 use reference_surface::*;
+use tailwind_config::*;
+use tailwind_directives::*;
 use theme_tokens::*;
 use token_consumers::*;
 
@@ -195,11 +199,13 @@ struct CssTokenSets {
     css_var_reads_located: Vec<(String, String, u32)>,
     /// Located class-shaped tokens inside `@apply` bodies: `(token, path, line)`.
     apply_uses_located: Vec<(String, String, u32)>,
-    /// `true` when any analyzed stylesheet declares a Tailwind `@plugin`
-    /// directive: a plugin can consume theme tokens via `theme()` / `addUtilities`
-    /// invisibly to the markup / CSS / `var()` scan, so the unused-theme-token
-    /// candidate hard-abstains on plugin projects (the DI blind spot).
-    any_plugin_directive: bool,
+    /// `true` when a stylesheet has a Tailwind `@plugin`, or an `@config` file
+    /// that can read any token. A plugin reads theme tokens via `theme()` /
+    /// `addUtilities` invisibly to the markup / CSS / `var()` scan, so the
+    /// unused-theme-token candidate hard-abstains (the DI blind spot).
+    has_opaque_theme_reader: bool,
+    /// The Tailwind `@config` at-rules: the stylesheet and the path.
+    tailwind_configs: rustc_hash::FxHashSet<(String, String)>,
     /// Located raw CSS declaration values from authored structural stylesheets.
     /// The project vocabulary reads them from every scanned file.
     raw_style_values: Vec<fallow_output::RawStyleValue>,
@@ -460,7 +466,36 @@ impl CssTokenSets {
                 .into_iter()
                 .map(|(name, line)| (name, rel.to_owned(), line)),
         );
-        self.any_plugin_directive |= tokens.has_plugin_directive;
+        self.has_opaque_theme_reader |= tokens.has_plugin_directive;
+    }
+
+    fn record_tailwind_directives(&mut self, directives: TailwindDirectives, rel: &str) {
+        self.has_opaque_theme_reader |= directives.has_plugin;
+        self.tailwind_configs.extend(
+            directives
+                .configs
+                .into_iter()
+                .map(|path| (rel.to_owned(), path)),
+        );
+    }
+
+    /// Credit the theme tokens that the Tailwind `@config` files read.
+    fn record_tailwind_configs(&mut self, root: &std::path::Path) {
+        for (stylesheet, path) in &self.tailwind_configs {
+            let stylesheet = root.join(stylesheet);
+            let base = stylesheet.parent().unwrap_or(root);
+            match config_theme_reads(root, base, path) {
+                ConfigThemeReads::Unknown => self.has_opaque_theme_reader = true,
+                ConfigThemeReads::Named(texts) => {
+                    for text in texts {
+                        self.theme_var_reads
+                            .extend(custom_property_names(&text).map(str::to_owned));
+                        // A theme prefix changes the name to `--tw-color-brand`.
+                        self.apply_tokens.insert(text);
+                    }
+                }
+            }
+        }
     }
 
     /// Group unused CSS at-rule entities: `@property` registrations never read
@@ -1051,6 +1086,7 @@ struct ParsedCssFile {
     reported: bool,
     scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
     keyframe_hints: Option<KeyframeHints>,
+    tailwind_directives: TailwindDirectives,
     items: Vec<ParsedCssItem>,
     class_inventory: Option<FileClassInventory>,
 }
@@ -1084,6 +1120,7 @@ fn parse_css_file(
             reported: false,
             scoped_unused: None,
             keyframe_hints: None,
+            tailwind_directives: TailwindDirectives::default(),
             items: Vec::new(),
             class_inventory: Some(inv),
         });
@@ -1126,6 +1163,7 @@ fn parse_css_file(
         reported,
         scoped_unused,
         keyframe_hints,
+        tailwind_directives: TailwindDirectives::of_file(&source, kind),
         items,
         class_inventory,
     })
@@ -1153,6 +1191,9 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
     if let Some(hints) = parsed.keyframe_hints {
         accum.tokens.record_keyframe_hints(hints);
     }
+    accum
+        .tokens
+        .record_tailwind_directives(parsed.tailwind_directives, &parsed.rel);
     let mut file_had_sheet = false;
     for mut item in parsed.items {
         file_had_sheet = true;
@@ -1259,6 +1300,7 @@ fn walk_css_files_with_overrides(
         }
         fold_parsed_css_file(parsed, &mut accum);
     }
+    accum.tokens.record_tailwind_configs(&ctx.config.root);
     (accum, class_inventory)
 }
 
@@ -1392,7 +1434,7 @@ fn build_theme_usage_plan(
         && ctx.ws_roots.is_none()
         && !tokens.theme_token_definers.is_empty()
         && uses_tailwind
-        && !project_uses_tailwind_plugin(tokens.any_plugin_directive, &ctx.config.root))
+        && !project_uses_tailwind_plugin(tokens.has_opaque_theme_reader, &ctx.config.root))
     .then(|| {
         let published = published.get_or_init(|| published_css_paths(ctx.config));
         ThemeUsageScanPlan::new(tokens, ctx.config, published, ctx.output_changed_files)
