@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use fallow_config::{FallowConfig, OutputFormat, ProductionAnalysis};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 
 use super::relative_path;
-use crate::duplication::CloneFingerprintSet;
+use crate::duplication::{CloneFingerprintSet, DuplicationReport};
 use crate::session::AnalysisSession;
 
 type Lookup = FxHashMap<String, Option<String>>;
@@ -25,18 +25,58 @@ fn record(map: &mut Lookup, old: String, new: &str) {
         .or_insert_with(|| Some(new.to_owned()));
 }
 
+fn detect_clones(
+    root: &Path,
+    config: &FallowConfig,
+    production: bool,
+) -> Result<DuplicationReport, String> {
+    let mut input = config.clone();
+    input.production = config.production.for_run(production);
+    let resolved = input.resolve(root.to_owned(), OutputFormat::Json, 0, true, true, None);
+    let session = AnalysisSession::from_config_without_run(resolved).map_err(|e| e.to_string())?;
+    let mut options = config.duplication.clone();
+    options.ignored_clones.clear();
+    Ok(session
+        .find_duplication_with_defaults(&options, None)
+        .report)
+}
+
+/// True when a full clone key in `keys` names a clone group that exists only
+/// while the files of `patterns` are part of the analysis.
+///
+/// # Errors
+///
+/// Returns an error if clone detection fails.
+pub fn clone_keys_need_files(
+    root: &Path,
+    keys: &[String],
+    config: &FallowConfig,
+    production: bool,
+    patterns: &[&str],
+) -> Result<bool, String> {
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let mut config = config.clone();
+    config.duplication.tests.ignore = false;
+    let matching = |config: &FallowConfig| -> Result<FxHashSet<String>, String> {
+        let report = detect_clones(root, config, production)?;
+        let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
+        let groups = report.clone_groups.iter();
+        Ok(groups
+            .map(|group| fingerprints.ignored_clone_key_for_group(group))
+            .filter(|key| keys.contains(key))
+            .collect())
+    };
+    let all = matching(&config)?;
+    let ignore = &mut config.duplication.ignore;
+    ignore.extend(patterns.iter().map(|&pattern| pattern.to_owned()));
+    Ok(!all.is_empty() && !all.is_subset(&matching(&config)?))
+}
+
 impl Matches {
     fn detect(root: &Path, config: &FallowConfig, production: bool) -> Result<Self, String> {
-        let mut input = config.clone();
-        input.production = config.production.for_run(production);
-        let resolved = input.resolve(root.to_owned(), OutputFormat::Json, 0, true, true, None);
-        let session =
-            AnalysisSession::from_config_without_run(resolved).map_err(|e| e.to_string())?;
-        let mut options = config.duplication.clone();
-        options.ignored_clones.clear();
-        let report = session
-            .find_duplication_with_defaults(&options, None)
-            .report;
+        let report = detect_clones(root, config, production)?;
         let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
         let mut result = Self::default();
         for group in &report.clone_groups {

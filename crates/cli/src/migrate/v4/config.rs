@@ -136,7 +136,7 @@ pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<
 }
 
 /// The built-in duplication ignores of v3 that v4 does not have in `ignoreDefaults`.
-const V3_TEST_PATTERNS: [&str; 4] = [
+pub(super) const V3_TEST_PATTERNS: [&str; 4] = [
     "**/*.test.*",
     "**/*.spec.*",
     "**/__tests__/**",
@@ -149,6 +149,8 @@ pub(super) enum TestOptInReason {
     #[default]
     None,
     PreserveFileSet,
+    /// The baseline has the state that Fallow 3.59 writes.
+    SavedByFallow3,
     IgnoreDefaultsFalse,
     TestMinimums,
 }
@@ -162,6 +164,12 @@ pub(super) struct PinnedTestFiles {
 }
 
 pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
+    if pinned.opt_in_reason == TestOptInReason::SavedByFallow3 && !pinned.added.is_empty() {
+        let added = pinned.added.join(", ");
+        return Some(format!(
+            "The saved duplication baseline has duplication.tests.ignore set to false, and the config does not have this key. Fallow 3.59 writes this state, and it did not analyze {added}. The migration set duplication.tests.ignore to false and added these patterns to duplication.ignore. To analyze these test files, remove the patterns from duplication.ignore and save the baseline again."
+        ));
+    }
     match (!pinned.added.is_empty(), pinned.set_tests_ignore_false) {
         (true, true) => Some(format!(
             "Set duplication.tests.ignore to false and added {} to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default.",
@@ -180,7 +188,9 @@ pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
                 "Set duplication.tests.ignore to false so duplication.tests minimums still apply. V4 excludes detected test files by default."
                     .to_owned()
             }
-            TestOptInReason::PreserveFileSet | TestOptInReason::None => {
+            TestOptInReason::PreserveFileSet
+            | TestOptInReason::SavedByFallow3
+            | TestOptInReason::None => {
                 "Set duplication.tests.ignore to false to keep the v3 duplication file set. V4 excludes all detected test files by default; remove duplication.tests.ignore to use the v4 default."
                     .to_owned()
             }
@@ -189,7 +199,7 @@ pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
     }
 }
 
-fn set_tests_ignore_false(section: &mut Object) -> Result<(), String> {
+pub(super) fn set_tests_ignore_false(section: &mut Object) -> Result<(), String> {
     let tests = section
         .entry("tests")
         .or_insert_with(|| json!({}))
@@ -279,7 +289,7 @@ impl DuplicationFiles {
     }
 }
 
-fn has_test_patterns(ignore: &Value) -> bool {
+pub(super) fn has_test_patterns(ignore: &Value) -> bool {
     let list = ignore.as_array().map_or(&[][..], Vec::as_slice);
     V3_TEST_PATTERNS
         .iter()
@@ -318,6 +328,7 @@ fn inherited_patterns_note(config: &Value, effective: &Value) -> Option<String> 
 pub(super) fn keep_recorded_files(
     before: &Value,
     after: &mut Value,
+    merged: &Value,
     saved: &support::SavedDuplication,
     pinned: &mut PinnedTestFiles,
 ) {
@@ -357,6 +368,7 @@ pub(super) fn keep_recorded_files(
             pinned.set_tests_ignore_false = false;
             pinned.opt_in_reason = TestOptInReason::None;
         } else if !tests_ignore
+            && merged.pointer("/duplication/tests/ignore") != Some(&false.into())
             && section
                 .get("tests")
                 .and_then(|tests| tests.get("ignore"))
@@ -553,7 +565,7 @@ fn preserve_v3_test_opt_in(
     Ok(true)
 }
 
-fn pin_v3_duplication_files(
+pub(super) fn pin_v3_duplication_files(
     section: &mut Object,
     current: &Value,
     pinned: &mut PinnedTestFiles,
@@ -881,7 +893,7 @@ mod tests {
             ignore: None,
             tests_ignore: Some(true),
         };
-        keep_recorded_files(&before, &mut after, &saved, &mut pinned);
+        keep_recorded_files(&before, &mut after, &before, &saved, &mut pinned);
         assert!(after["duplication"].get("tests").is_none());
         assert!(!pinned.set_tests_ignore_false);
         assert!(test_patterns_note(&pinned).is_none());
@@ -895,7 +907,7 @@ mod tests {
             ignore: Some(Vec::new()),
             tests_ignore: Some(false),
         };
-        keep_recorded_files(&before, &mut after, &saved, &mut pinned);
+        keep_recorded_files(&before, &mut after, &before, &saved, &mut pinned);
         assert_eq!(after["duplication"]["tests"]["ignore"], false);
         assert!(pinned.set_tests_ignore_false);
 

@@ -2016,7 +2016,7 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
 }
 
 /// Write two files with one clone group. Return its full v4 key.
-fn write_clone_pair(root: &std::path::Path) -> String {
+pub fn write_clone_pair(root: &std::path::Path) -> String {
     let body = |name: &str| {
         let lines: Vec<String> = (0..14)
             .map(|i| format!("  const v{i} = items.filter((x) => x.id === {i}).length;\n"))
@@ -2501,8 +2501,8 @@ fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
 }
 
 /// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
-/// does not write it to the config. A second migration adds the config key and
-/// keeps the baseline, so the settings error must name it.
+/// does not write it to the config, so v4 refuses the baseline. The settings
+/// error must name the second migration, and the migration must repair it.
 #[test]
 fn a_project_that_fallow_3_migrated_gets_the_command_that_repairs_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -2521,7 +2521,6 @@ fn a_project_that_fallow_3_migrated_gets_the_command_that_repairs_it() {
     let before = fs::read_to_string(root.join("base.json")).unwrap();
     config("");
     follow_printed_migration(root, &["duplication"]);
-    assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), before);
 
     // The kind of the file comes from the section that has data.
     let null = before.replacen('{', r#"{"dead_code":null,"#, 1);
