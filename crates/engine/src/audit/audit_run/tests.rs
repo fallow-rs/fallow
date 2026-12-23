@@ -579,6 +579,14 @@ fn tokens_equivalent_syntax_without_a_token_is_not_equivalent() {
             "a layout change of {path} must keep reuse"
         );
     }
+    assert!(
+        js_ts_tokens_equivalent(
+            Path::new("a.js"),
+            "if (!ready) return; // note",
+            "if (!ready) return;",
+        ),
+        "a CommonJS file with a top-level return must keep reuse"
+    );
 }
 
 /// The import or export form decides which exports a file credits and
