@@ -941,47 +941,47 @@ mod tests {
     }
 
     #[test]
-    fn listing_scope_caches_tsconfig_lookups_and_clears_on_drop() {
+    fn listing_scope_caches_tsconfig_lookups_until_the_next_scope() {
         let dir = project(
             r#"{ "compilerOptions": { "paths": { "src/*": ["./src/*"] } }, "references": [{ "path": "./tsconfig.app.json" }] }"#,
         );
         let tsconfig = dir.path().join("tsconfig.json");
         let app_tsconfig = dir.path().join("tsconfig.app.json");
         write(&app_tsconfig, "{}");
-        {
-            let _scope = crate::discover::project_read::ListingScope::open();
-            let mut verified_cache_hit = false;
-            for _ in 0..8 {
-                let epoch_before = active_cache_epoch();
-                let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
-                let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
-                let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
-                let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
-                assert!(tsconfig_target("src/clock", &second_opts).is_some());
-                assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
-                if active_cache_epoch() == epoch_before {
-                    assert!(
-                        Arc::ptr_eq(&first_opts, &second_opts),
-                        "calls inside one ListingScope epoch must share parsed tsconfig options"
-                    );
-                    assert!(
-                        Arc::ptr_eq(&first_refs, &second_refs),
-                        "calls inside one ListingScope epoch must share tsconfig references"
-                    );
-                    verified_cache_hit = true;
-                    break;
-                }
+        let _scope = crate::discover::project_read::ListingScope::open();
+        let mut verified_cache_hit = false;
+        for _ in 0..8 {
+            let epoch_before = active_cache_epoch();
+            let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
+            let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
+            let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+            let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+            assert!(tsconfig_target("src/clock", &second_opts).is_some());
+            assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
+            if active_cache_epoch() == epoch_before {
+                assert!(
+                    Arc::ptr_eq(&first_opts, &second_opts),
+                    "calls inside one ListingScope epoch must share parsed tsconfig options"
+                );
+                assert!(
+                    Arc::ptr_eq(&first_refs, &second_refs),
+                    "calls inside one ListingScope epoch must share tsconfig references"
+                );
+                verified_cache_hit = true;
+                break;
             }
-            assert!(
-                verified_cache_hit,
-                "epoch did not stabilize across bounded retries"
-            );
         }
-        // Dropping the scope bumps the epoch and clears cached entries so edits are visible.
+        assert!(
+            verified_cache_hit,
+            "epoch did not stabilize across bounded retries"
+        );
         write(
             &tsconfig,
             r#"{ "compilerOptions": { "paths": { "lib/*": ["./src/*"] } } }"#,
         );
+        // The first scope stays open, as when another analysis of the process
+        // holds one. The new scope must still read the changed file.
+        let _next_scope = crate::discover::project_read::ListingScope::open();
         assert!(credits("src/clock", dir.path()).is_empty());
         assert_eq!(credits("lib/clock", dir.path()).len(), 1);
         assert!(cached_referenced_tsconfigs(dir.path(), &tsconfig).is_empty());
