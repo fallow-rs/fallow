@@ -460,7 +460,7 @@ mod tests {
         HashedToken, IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan,
     };
     use crate::duplication::tokenize::{
-        FileTokens, IdentifierRole, KeywordType, OperatorType, TokenStream,
+        FileTokens, IdentifierRole, KeywordType, OperatorType, ParseStatus, TokenStream,
     };
 
     fn names<'a>(tokens: &[&'a str]) -> Vec<Option<&'a str>> {
@@ -516,7 +516,7 @@ mod tests {
             tokens: stream,
             source,
             line_count: tokens.len(),
-            parse_status: Default::default(),
+            parse_status: ParseStatus::default(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),

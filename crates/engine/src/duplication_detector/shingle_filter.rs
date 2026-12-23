@@ -326,7 +326,7 @@ pub(super) fn has_matching_rolling_shingle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplication::tokenize::FileTokens;
+    use crate::duplication::tokenize::{FileTokens, ParseStatus};
     use proptest::prelude::*;
 
     fn file(path: &str, hashes: &[u64]) -> TokenizedFile {
@@ -340,7 +340,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 1,
-                parse_status: Default::default(),
+                parse_status: ParseStatus::default(),
             },
             metadata: None,
             suppressions: Vec::new(),

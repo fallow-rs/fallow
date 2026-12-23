@@ -12,7 +12,7 @@ use fallow_config::DetectionMode;
 use fallow_engine::duplication::detect::CloneDetector;
 use fallow_engine::duplication::normalize::{HashedToken, normalize_and_hash};
 use fallow_engine::duplication::tokenize::{
-    FileTokens, IdentifierRole, SourceToken, TokenKind, TokenStream,
+    FileTokens, IdentifierRole, ParseStatus, SourceToken, TokenKind, TokenStream,
 };
 use oxc_span::Span;
 
@@ -54,7 +54,7 @@ fn make_file_tokens_for(count: usize) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source,
         line_count,
-        parse_status: Default::default(),
+        parse_status: ParseStatus::default(),
     }
 }
 
@@ -393,7 +393,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 0,
-                parse_status: Default::default(),
+                parse_status: ParseStatus::default(),
             },
         ),
         (
@@ -411,7 +411,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 0,
-                parse_status: Default::default(),
+                parse_status: ParseStatus::default(),
             },
         ),
         (

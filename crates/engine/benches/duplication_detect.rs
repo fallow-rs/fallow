@@ -28,7 +28,7 @@ fn make_hashed_tokens(hashes: &[u64]) -> Vec<fallow_engine::duplication::normali
 )]
 fn make_file_tokens_for(count: usize) -> fallow_engine::duplication::tokenize::FileTokens {
     use fallow_engine::duplication::tokenize::{
-        FileTokens, IdentifierRole, SourceToken, TokenKind,
+        FileTokens, IdentifierRole, ParseStatus, SourceToken, TokenKind,
     };
     use oxc_span::Span;
 
@@ -54,7 +54,7 @@ fn make_file_tokens_for(count: usize) -> fallow_engine::duplication::tokenize::F
         literal_argument_spans: Vec::new(),
         source,
         line_count,
-        parse_status: Default::default(),
+        parse_status: ParseStatus::default(),
     }
 }
 

@@ -14,7 +14,9 @@ use std::time::Instant;
 
 use fallow_engine::duplication::detect::CloneDetector;
 use fallow_engine::duplication::normalize::HashedToken;
-use fallow_engine::duplication::tokenize::{FileTokens, IdentifierRole, SourceToken, TokenKind};
+use fallow_engine::duplication::tokenize::{
+    FileTokens, IdentifierRole, ParseStatus, SourceToken, TokenKind,
+};
 use oxc_span::Span;
 
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
@@ -48,7 +50,7 @@ fn make_file_tokens_for(count: usize) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source,
         line_count,
-        parse_status: Default::default(),
+        parse_status: ParseStatus::default(),
     }
 }
 

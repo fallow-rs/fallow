@@ -738,7 +738,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_owned(),
                 line_count: 1,
-                parse_status: Default::default(),
+                parse_status: ParseStatus::default(),
             },
             suppressions: vec![Suppression::finding(2, 1, Rule::CodeDuplication)],
             range_problems: Vec::new(),
