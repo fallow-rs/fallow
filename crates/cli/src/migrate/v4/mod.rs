@@ -108,6 +108,15 @@ impl NamedFiles<'_> {
         let path = below_root(&plan.root, path);
         support::add_named_baseline(plan, settings, clones, &path)
     }
+
+    /// `settings` are the settings that v4 loads after the migration.
+    fn align_baseline(&self, plan: &mut Plan, settings: &FallowConfig) -> Result<(), String> {
+        let Some(path) = self.baseline else {
+            return Ok(());
+        };
+        let path = below_root(&plan.root, path);
+        bridge_baseline::align_named(plan, &path, settings)
+    }
 }
 
 /// A script that reads an array of a v3 report finds nothing in a v4 report,
@@ -263,11 +272,9 @@ fn plan_without_config(
     }
     add_regressions(&mut plan, named.regression)?;
     let root = plan.root.clone();
-    named.add_baseline(
-        &mut plan,
-        &support::load_upgraded_settings(&defaults)?,
-        &mut support::CloneKeys::new(&root),
-    )?;
+    let settings = support::load_upgraded_settings(&defaults)?;
+    named.add_baseline(&mut plan, &settings, &mut support::CloneKeys::new(&root))?;
+    named.align_baseline(&mut plan, &settings)?;
     invocation_files::add(
         &mut plan,
         &[],
@@ -294,6 +301,7 @@ fn add_package_baselines(
     named: &NamedFiles<'_>,
 ) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing config directory")?;
+    plan.baseline_owners = shared.local_extends.chain.baseline_owners(dir)?;
     let mut merged = settled_config(dir, &plan.root, path, shared)?;
     // A shared key can name a baseline that only some packages have saved.
     config_paths::retain_saved(&plan.root, &mut merged);
@@ -301,7 +309,8 @@ fn add_package_baselines(
     let settings = support::load_package_settings(merged, dir, &root)?;
     let mut clones = support::CloneKeys::new(&root);
     support::add_baselines(plan, &settings, &mut clones)?;
-    named.add_baseline(plan, &settings, &mut clones)
+    named.add_baseline(plan, &settings, &mut clones)?;
+    named.align_baseline(plan, &settings)
 }
 
 /// The merged values of a shared config after the migration in its own `dir`.
@@ -321,7 +330,15 @@ fn settled_config(
         local_extends,
         ..
     } = shared;
-    bridge_baseline::pin_test_files(dir, Some(package), &mut after, &mut merged, &mut pinned)?;
+    let owners = local_extends.chain.baseline_owners(dir)?;
+    bridge_baseline::pin_test_files(
+        dir,
+        Some(package),
+        &mut after,
+        &mut merged,
+        &mut pinned,
+        &owners,
+    )?;
     let mut own = merged.clone();
     config_paths::retain_saved(dir, &mut own);
     let mut settings = support::load_upgraded_settings(&own)?;
@@ -333,12 +350,24 @@ fn settled_config(
             .kept;
         after["duplication"]["ignoredClones"] = json!(kept);
     }
-    let saved = support::recorded_duplication_scope(dir, &settings);
+    let saved = support::recorded_duplication_scope(dir, &settings, &owners)?;
     config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
+    loaded_config(dir, path, &before, &after, merged, local_extends.overrides)
+}
+
+/// The merged values that v4 loads after the migration. `after` is the new
+/// content of the config at `path`, and `overrides` has its upgraded parents.
+fn loaded_config(
+    dir: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    mut merged: Value,
+    mut overrides: rustc_hash::FxHashMap<PathBuf, Value>,
+) -> Result<Value, String> {
     if before.get("extends").is_none() {
-        return Ok(after);
+        return Ok(after.clone());
     }
-    let mut overrides = local_extends.overrides;
     let canonical = dunce::canonicalize(path).map_err(|e| e.to_string())?;
     overrides.insert(canonical, after.clone());
     let (resolved, packages) =
@@ -347,7 +376,7 @@ fn settled_config(
         merged = resolved;
     } else {
         // V4 cannot load the v3 names of an installed package.
-        config::apply_upgraded_duplication(&after, &mut merged);
+        config::apply_upgraded_duplication(after, &mut merged);
     }
     if let Some(fields) = merged.as_object_mut() {
         fields.remove("extends");
@@ -498,11 +527,7 @@ fn plan(
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let mut plan = Plan::new(&root);
-    let path = match explicit {
-        Some(path) => Some(below_root(&root, path)),
-        None => support::try_find_config_file(&root)?,
-    };
-    let Some(path) = path else {
+    let Some(path) = plan.select_config(explicit)? else {
         return plan_without_config(plan, named, preserve);
     };
     if let Some(dir) = ancestor_config_dir(&root, &path) {
@@ -526,7 +551,15 @@ fn plan(
     if !preserve {
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
-    bridge_baseline::pin_test_files(&root, None, &mut after, &mut merged, &mut pinned)?;
+    plan.baseline_owners = local_extends.chain.baseline_owners(&root)?;
+    bridge_baseline::pin_test_files(
+        &root,
+        None,
+        &mut after,
+        &mut merged,
+        &mut pinned,
+        &plan.baseline_owners,
+    )?;
     let private_leak_off = promoted::private_leak_off(&merged);
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
@@ -548,6 +581,12 @@ fn plan(
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     named.add_baseline(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
+    if named.baseline.is_some() {
+        let overrides = local_extends.overrides.clone();
+        let mut loaded = loaded_config(&root, &path, &before, &after, merged.clone(), overrides)?;
+        config_paths::retain_saved(&root, &mut loaded);
+        named.align_baseline(&mut plan, &support::load_upgraded_settings(&loaded)?)?;
+    }
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();
     plan.notes.extend(config::test_patterns_note(&pinned));
