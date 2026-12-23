@@ -1069,16 +1069,17 @@ error by suppressing a downstream detector.
   classes that register a service worker. Extraction records each URL as a
   `WorkerScriptUrl` fact. It reads a string, a `const` string, a path after
   `import.meta.env.BASE_URL` or `process.env.PUBLIC_URL`, and the branches of
-  a conditional.
+  a conditional. The left side of `&&` is no URL.
   A URL without a file extension and a URL with a scheme give no fact. A
-  binding or a value import with the name of the global (`Worker`,
-  `navigator`) drops the fact.
+  binding in scope with the name of the global (`Worker`, `navigator`) also
+  gives no fact.
 - `crates/graph/src/resolve/worker_script_urls.rs` resolves a
   `WorkerScriptUrl` for each app that runs the module. An app runs the module
   when it holds the module or a file that reaches the module through runtime
   imports and re-exports (a `<script src>` and a `modulepreload` link count).
   A dynamic `import()` and a worker edge do not count, because a worker runs
-  with its own base URL.
+  with its own base URL. A library package that only other packages run is not
+  an app, so its own `public/` directory is no base.
   - When HTML documents of the app run the module, each document resolves the
     URL: next to the document, or at the URL path of the document in a
     `public/` directory between the document and the package.

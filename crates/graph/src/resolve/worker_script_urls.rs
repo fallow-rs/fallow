@@ -24,6 +24,7 @@
 //! at resolve time. Both limits can only credit a file too many.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -34,7 +35,6 @@ use fallow_types::extract::{
 };
 use oxc_span::Span;
 
-use super::fallbacks::normalize_path_lexically;
 use super::root_relative::{nearest_package_dir, resolve_public_dir_file};
 use super::specifier::{resolve_import_specifier, resolve_through_mounts, static_mount_url_path};
 use super::types::{ResolveContext, ResolveResult, ResolvedImport, ResolvedModule};
@@ -56,13 +56,12 @@ pub(super) fn synthesize_worker_script_url_edges(
     }
 
     let importers = static_importers(resolved);
+    let mut app_dirs = AppDirs::default();
+    let mut edges_of_module: Vec<(usize, Vec<ResolvedImport>)> = Vec::new();
     for index in worker_modules {
         let module = &resolved[index];
-        let apps = apps_that_run(
-            ctx,
-            resolved,
-            &modules_that_run(index, resolved, &importers),
-        );
+        let runners = modules_that_run(index, resolved, &importers);
+        let apps = apps_that_run(ctx, resolved, &importers, &runners, &mut app_dirs);
 
         let mut edges: Vec<ResolvedImport> = Vec::new();
         for url in worker_script_urls(module) {
@@ -80,6 +79,9 @@ pub(super) fn synthesize_worker_script_url_edges(
                 edges.push(worker_edge(url, target));
             }
         }
+        edges_of_module.push((index, edges));
+    }
+    for (index, edges) in edges_of_module {
         resolved[index].resolved_dynamic_imports.extend(edges);
     }
 }
@@ -124,31 +126,65 @@ fn static_importers(resolved: &[ResolvedModule]) -> FxHashMap<FileId, Vec<usize>
     importers
 }
 
-/// The apps that hold one of the `runners`: the directory of the nearest
-/// `package.json`, else the project root, with the HTML documents among the
-/// runners of that app.
+/// The app directory of each source directory. Many modules share a directory,
+/// and the package lookup reads the disk.
+type AppDirs<'a> = FxHashMap<&'a Path, &'a Path>;
+
+/// The runners of one package.
+#[derive(Default)]
+struct PackageRunners<'a> {
+    documents: Vec<&'a Path>,
+    /// Whether one runner has no runtime importer, so it starts a page itself.
+    has_entry: bool,
+    /// Whether another package imports one of the runners.
+    is_imported: bool,
+}
+
+/// The apps among the packages that hold one of the `runners`: the directory
+/// of the nearest `package.json`, else the project root, with the HTML
+/// documents among the runners of that app.
+///
+/// A library that only other packages run serves no page, so its own `public/`
+/// directory is no base. When packages import each other in a cycle, no package
+/// is an app by that rule, and each of them counts.
 fn apps_that_run<'a>(
     ctx: &'a ResolveContext<'_>,
     resolved: &'a [ResolvedModule],
+    importers: &FxHashMap<FileId, Vec<usize>>,
     runners: &[usize],
+    app_dirs: &mut AppDirs<'a>,
 ) -> BTreeMap<&'a Path, Vec<&'a Path>> {
-    // Many modules share a directory, and the package lookup reads the disk.
-    let mut app_of_dir: FxHashMap<&Path, &Path> = FxHashMap::default();
-    let mut apps: BTreeMap<&Path, Vec<&Path>> = BTreeMap::new();
-    for &runner in runners {
-        let path = resolved[runner].path.as_path();
-        let Some(dir) = path.parent() else {
-            continue;
-        };
-        let app_dir = *app_of_dir
+    let mut app_dir_of = |index: usize| {
+        let path = resolved[index].path.as_path();
+        let dir = path.parent().unwrap_or(ctx.root);
+        *app_dirs
             .entry(dir)
-            .or_insert_with(|| nearest_package_dir(ctx.root, dir).unwrap_or(ctx.root));
-        let documents = apps.entry(app_dir).or_default();
-        if is_html_document(path) {
-            documents.push(path);
+            .or_insert_with(|| nearest_package_dir(ctx.root, dir).unwrap_or(ctx.root))
+    };
+    let mut packages: BTreeMap<&Path, PackageRunners<'_>> = BTreeMap::new();
+    for &runner in runners {
+        let module = &resolved[runner];
+        let app_dir = app_dir_of(runner);
+        let package = packages.entry(app_dir).or_default();
+        if is_html_document(&module.path) {
+            package.documents.push(&module.path);
+            continue;
         }
+        let sources = importers
+            .get(&module.file_id)
+            .map_or(&[][..], Vec::as_slice);
+        package.has_entry |= sources.is_empty();
+        package.is_imported |= sources.iter().any(|&source| app_dir_of(source) != app_dir);
     }
-    apps
+    let is_app = |package: &PackageRunners<'_>| {
+        !package.documents.is_empty() || package.has_entry || !package.is_imported
+    };
+    let has_app = packages.values().any(is_app);
+    packages
+        .into_iter()
+        .filter(|(_, package)| !has_app || is_app(package))
+        .map(|(app_dir, package)| (app_dir, package.documents))
+        .collect()
 }
 
 /// The files that `url` names in the `apps`. Each app resolves the URL on its
@@ -205,14 +241,33 @@ fn document_target(
                 return resolve_public_dir_file(ctx, site_root, url);
             }
             let page_path = page_dir.strip_prefix(site_root).ok()?;
-            let url_path = normalize_path_lexically(&page_path.join(url));
-            resolve_public_dir_file(ctx, site_root, url_path.to_str()?)
+            resolve_public_dir_file(ctx, site_root, &site_path(page_path, url)?)
         })
 }
 
+/// The site path of the relative `url` on a page in the directory `page_path`.
+/// `None` when the URL goes above the root of the site, so the root is a
+/// directory further up.
+fn site_path(page_path: &Path, url: &str) -> Option<String> {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in page_path.iter().map(OsStr::to_str) {
+        segments.push(segment?);
+    }
+    for segment in url.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            name => segments.push(name),
+        }
+    }
+    Some(segments.join("/"))
+}
+
 /// The module at `start` and each module that reaches it through static
-/// imports and re-exports, sorted by index. The walk stops at an HTML document, because a
-/// document runs in its own browsing context.
+/// imports and re-exports, sorted by index. The walk stops at an HTML document,
+/// because a document runs in its own browsing context.
 fn modules_that_run(
     start: usize,
     resolved: &[ResolvedModule],

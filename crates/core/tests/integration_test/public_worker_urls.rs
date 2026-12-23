@@ -10,7 +10,7 @@ fn unused_files(files: &[(&str, &str)]) -> Vec<String> {
     let root = dir.path().canonicalize().expect("canonical root");
     for (path, content) in files {
         let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new("."))).unwrap();
         std::fs::write(path, content).unwrap();
     }
     let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
@@ -45,8 +45,11 @@ fn public_file_of_a_static_worker_url_is_used() {
             window.navigator.serviceWorker?.register(url);
             new Worker('/task.js');
             navigator.serviceWorker.register(dev ? url : `${import.meta.env.BASE_URL}base-sw.js`);
-            const { Workbox } = await import('workbox-window');
-            new Workbox('/workbox-sw.js');
+            const baseUrl = `${import.meta.env.BASE_URL}const-base-sw.js`;
+            void navigator.serviceWorker.register(baseUrl);
+            const { Workbox: Registration } = await import('workbox-window');
+            new Registration('/workbox-sw.js');
+            export const mock = (navigator: object) => navigator;
             const router = { register(path: string) { return path; } };
             router.register('/other.js');
             navigator.serviceWorker.register('/build-output.js');
@@ -62,6 +65,7 @@ fn public_file_of_a_static_worker_url_is_used() {
         ),
         ("public/task.js", "self.onmessage = () => {};\n"),
         ("public/base-sw.js", "self.skipWaiting();\n"),
+        ("public/const-base-sw.js", "self.skipWaiting();\n"),
         ("public/workbox-sw.js", "self.skipWaiting();\n"),
         ("public/other.js", "console.log('unused');\n"),
         ("src/chat-sw.js", "console.log('unused');\n"),
@@ -78,7 +82,15 @@ fn worker_url_of_a_local_binding_credits_nothing() {
             "package.json",
             r#"{ "name": "app", "private": true, "main": "src/main.ts" }"#,
         ),
-        ("src/main.ts", "import './pool';\nimport './mock';\n"),
+        (
+            "src/main.ts",
+            "import './pool';\nimport './mock';\nimport { start } from './param';\nstart();\n",
+        ),
+        (
+            "src/param.ts",
+            "export const start = (navigator?: any) => navigator?.serviceWorker.register('/param-sw.js');\n",
+        ),
+        ("public/param-sw.js", "console.log('unused');\n"),
         (
             "src/pool.ts",
             "import { Worker } from 'node:worker_threads';\nnew Worker('./task.js');\n",
@@ -90,11 +102,15 @@ fn worker_url_of_a_local_binding_credits_nothing() {
         ("public/task.js", "console.log('unused');\n"),
         ("public/sw.js", "console.log('unused');\n"),
     ]);
-    assert_eq!(unused, ["public/sw.js", "public/task.js"]);
+    assert_eq!(
+        unused,
+        ["public/param-sw.js", "public/sw.js", "public/task.js"]
+    );
 }
 
 /// A relative URL of a page in a subdirectory names the file at the same path
-/// in the public directory.
+/// in the public directory. A URL that goes above a directory shows that the
+/// directory is not the root of the site.
 #[test]
 fn relative_worker_url_resolves_from_the_path_of_the_page() {
     let page = r#"<script type="module" src="./page.js"></script>"#;
@@ -102,15 +118,20 @@ fn relative_worker_url_resolves_from_the_path_of_the_page() {
         ("package.json", r#"{ "name": "app", "private": true }"#),
         ("docs/index.html", page),
         ("docs/page.js", "new Worker('./task.js');\n"),
+        ("docs/guide/index.html", page),
+        ("docs/guide/page.js", "new Worker('../../root.js');\n"),
+        ("public/root.js", "self.onmessage = () => {};\n"),
+        ("docs/guide/public/root.js", "console.log('unused');\n"),
         ("public/docs/task.js", "self.onmessage = () => {};\n"),
         ("public/task.js", "console.log('unused');\n"),
     ]);
-    assert_eq!(unused, ["public/task.js"]);
+    assert_eq!(unused, ["docs/guide/public/root.js", "public/task.js"]);
 }
 
 /// Each app that runs a shared module serves the service worker that the
 /// module registers, with or without a known HTML document. The same file name
-/// stays unused in an app that does not run the module.
+/// stays unused in an app that does not run the module, and in the library that
+/// holds the module.
 #[test]
 fn service_worker_resolves_in_the_app_that_runs_the_module() {
     let app = |name: &str, dependency: &str| {
@@ -157,9 +178,14 @@ fn service_worker_resolves_in_the_app_that_runs_the_module() {
             "packages/ui/src/index.ts",
             "export const start = () => navigator.serviceWorker.register('/sw.js');\n",
         ),
+        ("packages/ui/public/sw.js", "self.skipWaiting();\n"),
     ]);
     assert_eq!(
         unused,
-        ["apps/docs/public/sw.js", "apps/types/public/sw.js"]
+        [
+            "apps/docs/public/sw.js",
+            "apps/types/public/sw.js",
+            "packages/ui/public/sw.js"
+        ]
     );
 }

@@ -28,7 +28,7 @@ pub(in crate::visitor) struct NewUrlContext {
     /// file and no export.
     pub(in crate::visitor) worker_spans: FxHashSet<Span>,
     /// Spans of the string worker URLs, each with the global that receives it
-    /// (`Worker`, `navigator`). A binding of that name in the file drops the
+    /// (`Worker`, `navigator`). A module-level binding of that name drops the
     /// URL.
     pub(in crate::visitor) worker_url_globals: Vec<(Span, &'static str)>,
     /// Sources that `module.register()` loads as Node loader hooks. A URL
@@ -168,14 +168,24 @@ fn percent_decode(path: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
+/// The static value of a `const`.
+#[derive(Debug)]
+enum ConstSpecifier {
+    /// A string.
+    Text(String),
+    /// A site path below the base URL of the app. Only a worker URL can name
+    /// such a path, so an `import()` of the name gives no specifier.
+    BaseUrlPath(String),
+}
+
 /// The `const` locals with a string value, such as `const pkg = 'pkg'`, that
 /// a dynamic `import(pkg)` can name. `nested` holds one frame for each frame
 /// of `nested_declaration_stack`, so the frame that declares a name also
 /// tells whether that declaration is such a `const`.
 #[derive(Debug, Default)]
 pub(in crate::visitor) struct ConstSpecifierScopes {
-    module: FxHashMap<String, String>,
-    nested: Vec<FxHashMap<String, String>>,
+    module: FxHashMap<String, ConstSpecifier>,
+    nested: Vec<FxHashMap<String, ConstSpecifier>>,
     /// The bindings that hold a path below the directory of the current
     /// module, each with the number of nested scope frames at its
     /// declaration. A binding leaves the map when its frame closes.
@@ -286,7 +296,12 @@ impl<'a> ModuleInfoExtractor {
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
             return;
         };
-        let Some(value) = const_string_value(init).filter(|value| !value.is_empty()) else {
+        let value = match const_string_value(init) {
+            Some(text) if text.is_empty() => None,
+            Some(text) => Some(ConstSpecifier::Text(text)),
+            None => base_url_path(init.get_inner_expression()).map(ConstSpecifier::BaseUrlPath),
+        };
+        let Some(value) = value else {
             return;
         };
         let frame = if self.is_module_scope() {
@@ -303,6 +318,13 @@ impl<'a> ModuleInfoExtractor {
     /// declaration of the same name, such as a parameter or a `let`, hides
     /// it, so the name then gives no specifier.
     pub(in crate::visitor) fn const_specifier(&self, name: &str) -> Option<&str> {
+        match self.const_value(name)? {
+            ConstSpecifier::Text(text) => Some(text),
+            ConstSpecifier::BaseUrlPath(_) => None,
+        }
+    }
+
+    fn const_value(&self, name: &str) -> Option<&ConstSpecifier> {
         // A catch parameter is not in `nested_declaration_stack`, so any
         // enclosing catch parameter of the same name hides the `const`.
         if self.namespace_depth > 0 || self.is_catch_param_name(name) {
@@ -313,12 +335,7 @@ impl<'a> ModuleInfoExtractor {
             .iter()
             .rposition(|frame| frame.contains(name))
         {
-            return self
-                .const_specifiers
-                .nested
-                .get(index)?
-                .get(name)
-                .map(String::as_str);
+            return self.const_specifiers.nested.get(index)?.get(name);
         }
         // These roots also hold the bindings that no frame of
         // `nested_declaration_stack` records, such as namespace locals.
@@ -329,7 +346,7 @@ impl<'a> ModuleInfoExtractor {
         {
             return None;
         }
-        self.const_specifiers.module.get(name).map(String::as_str)
+        self.const_specifiers.module.get(name)
     }
 
     /// Collect the static specifiers of a dynamic import source. A source
@@ -390,7 +407,7 @@ impl<'a> ModuleInfoExtractor {
         let Some(constructor) = WORKER_CONSTRUCTORS
             .iter()
             .copied()
-            .find(|name| callee.name == *name)
+            .find(|name| callee.name == *name && !self.is_shadowed_global(name))
         else {
             return;
         };
@@ -418,23 +435,38 @@ impl<'a> ModuleInfoExtractor {
     /// Whether `local` is a service worker class, from an `import` declaration
     /// or from `const { Workbox } = await import("workbox-window")`.
     fn is_service_worker_class(&self, local: &str) -> bool {
-        self.imports_for_local(local).any(|import| {
+        let is_class = |name: &str, source: &str| SERVICE_WORKER_CLASSES.contains(&(name, source));
+        let is_imported = self.imports_for_local(local).any(|import| {
             matches!(import.imported_name(), ImportedName::Named(name)
-                if SERVICE_WORKER_CLASSES.contains(&(name, import.source.as_str())))
-        }) || SERVICE_WORKER_CLASSES
-            .iter()
-            .filter(|(class, _)| *class == local)
-            .any(|(class, package)| {
-                self.dynamic_imports.iter().any(|import| {
-                    import.source == *package
-                        && import.destructured_names.iter().any(|name| name == class)
-                })
-            })
+                if is_class(name, import.source.as_str()))
+        });
+        if is_imported && !self.is_shadowed_global(local) {
+            return true;
+        }
+        self.dynamic_imports.iter().any(|import| {
+            import
+                .destructured_locals
+                .iter()
+                .any(|(name, binding)| binding == local && is_class(name, &import.source))
+        })
+    }
+
+    /// Whether a declaration in an enclosing function, block or namespace hides
+    /// the module-level or global binding `name` here.
+    fn is_shadowed_global(&self, name: &str) -> bool {
+        self.nested_scope_shadows(name)
+            || self.is_catch_param_name(name)
+            || self
+                .scoped_direct_object_binding_roots
+                .iter()
+                .any(|roots| roots.contains(name))
     }
 
     /// Record the script URL of `navigator.serviceWorker.register(url)`.
     pub(super) fn record_service_worker_registration(&mut self, expr: &CallExpression<'_>) {
-        let Some(global) = service_worker_register_global(&expr.callee) else {
+        let Some(global) = service_worker_register_global(&expr.callee)
+            .filter(|global| !self.is_shadowed_global(global))
+        else {
             return;
         };
         let argument = expr.arguments.first();
@@ -457,13 +489,23 @@ impl<'a> ModuleInfoExtractor {
                 self.collect_worker_urls(&conditional.alternate, urls);
             }
             Expression::LogicalExpression(logical) => {
-                self.collect_worker_urls(&logical.left, urls);
+                // The left side of `&&` is a result only when it is falsy.
+                if logical.operator != LogicalOperator::And {
+                    self.collect_worker_urls(&logical.left, urls);
+                }
                 self.collect_worker_urls(&logical.right, urls);
             }
             leaf => {
                 let mut sources = Vec::new();
                 self.collect_dynamic_import_specifiers(leaf, &mut sources);
-                urls.extend(sources.into_iter().chain(base_url_path(leaf)));
+                urls.append(&mut sources);
+                urls.extend(base_url_path(leaf));
+                if let Expression::Identifier(ident) = leaf
+                    && let Some(ConstSpecifier::BaseUrlPath(path)) =
+                        self.const_value(ident.name.as_str())
+                {
+                    urls.push(path.clone());
+                }
             }
         }
     }

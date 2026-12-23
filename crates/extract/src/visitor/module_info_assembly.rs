@@ -71,11 +71,12 @@ impl ModuleInfoExtractor {
     }
 
     /// Drop each worker script URL whose global (`Worker`, `navigator`) is a
-    /// binding of this file. Such a `new Worker("x.js")` call can run any code,
+    /// module-level binding of this file. Such a `new Worker("x.js")` call can run any code,
     /// so the URL names no worker script.
     fn finalize_worker_script_urls(&mut self) {
         let is_bound = |name: &str| {
-            self.binding_name_counts.contains_key(name)
+            self.local_declaration_names.contains(name)
+                || self.shadowed_reads.module_vars.contains(name)
                 || self
                     .imports_for_local(name)
                     .any(|import| !import.is_type_only)
