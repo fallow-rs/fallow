@@ -31,7 +31,7 @@ use crate::missed_probes::{is_plain_relative, portable};
 
 /// What a path was when a resolution crossed it. No step follows a link.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Step {
+enum Step {
     Dir,
     File,
     /// The text of the link.
@@ -42,7 +42,7 @@ pub enum Step {
 
 impl Step {
     /// The state of `path` now. `None` when the text of the link is not UTF-8.
-    pub(crate) fn read(path: &Path) -> Option<Self> {
+    fn read(path: &Path) -> Option<Self> {
         let Ok(metadata) = path.symlink_metadata() else {
             return Some(Self::Missing);
         };
@@ -58,7 +58,7 @@ impl Step {
     }
 
     /// True when `path` has this state now.
-    pub(crate) fn holds(&self, path: &Path) -> bool {
+    fn holds(&self, path: &Path) -> bool {
         match self {
             // One system call: `read_link` fails for a path that is no link.
             Self::Link(target) => {
@@ -352,7 +352,7 @@ impl CrossedRecorder {
 /// The path that the link at `path` names, which can cross other links.
 /// A relative target starts at the real directory of the link, so its first
 /// parent steps cross no link.
-pub fn link_target(path: &Path, target: &Path) -> Option<PathBuf> {
+fn link_target(path: &Path, target: &Path) -> Option<PathBuf> {
     if target.is_absolute() {
         return Some(target.to_path_buf());
     }

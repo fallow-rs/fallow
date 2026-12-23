@@ -29,7 +29,7 @@ use dashmap::DashSet;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
-use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found, Step, link_target};
+use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
 use crate::resolve::{extract_package_name, is_bare_specifier};
 
@@ -65,8 +65,8 @@ struct Active {
     /// Absolute missed paths of [`MissRecorder::in_installed_scope`] outside
     /// the project root.
     outside_paths: DashSet<PathBuf, FxBuildHasher>,
-    /// Absolute found paths in the `node_modules` directories outside the
-    /// project root, from the same scope.
+    /// Absolute found paths of the same scope in `node_modules` directories:
+    /// each one outside the project root, and each link.
     outside_found: DashSet<PathBuf, FxBuildHasher>,
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
@@ -212,13 +212,13 @@ pub struct MissedProbes {
     outside: OutsideProbes,
 }
 
-/// What a lookup in the `node_modules` directories outside the project root
-/// learned: the missed paths and the state of each found path.
+/// What the lookup of a preset package learned outside the project root, and
+/// each link that it crossed in a `node_modules` directory.
 ///
 /// A graph cache file from a clone can hold any path. So a stored path is
-/// relative to an ancestor of the current root, and it must be a
-/// `package.json` or have a `node_modules` component. A run that missed
-/// another path outside the root stores no graph.
+/// relative to the root or an ancestor of it, and it must be a `package.json`
+/// or have a `node_modules` component. A run that missed another path outside
+/// the root stores no graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct OutsideProbes {
     /// The number of ancestors of the root. A root at another depth has other
@@ -227,7 +227,7 @@ struct OutsideProbes {
     /// Sorted.
     missed: Vec<OutsidePath>,
     /// Sorted by path.
-    found: Vec<(OutsidePath, Step)>,
+    found: Vec<(OutsidePath, FoundState)>,
     #[serde(skip)]
     uncacheable: bool,
 }
@@ -238,11 +238,10 @@ struct OutsidePath(usize, String);
 
 impl OutsidePath {
     fn new(root: &Path, path: &Path) -> Option<Self> {
-        root.ancestors()
-            .enumerate()
-            .skip(1)
-            .find_map(|(up, base)| Some(Self(up, portable(path.strip_prefix(base).ok()?)?)))
-            .filter(Self::is_allowed)
+        root.ancestors().enumerate().find_map(|(up, base)| {
+            let key = Self(up, portable(path.strip_prefix(base).ok()?)?);
+            key.is_allowed().then_some(key)
+        })
     }
 
     fn is_allowed(&self) -> bool {
@@ -253,6 +252,45 @@ impl OutsidePath {
 
     fn below(&self, root: &Path) -> Option<PathBuf> {
         Some(root.ancestors().nth(self.0)?.join(&self.1))
+    }
+}
+
+/// What is at a found path.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum FoundState {
+    Dir,
+    File,
+    /// The aliases of a config start at its real directory. So a link counts
+    /// with the end of its chain, which another link can change.
+    Link {
+        real: String,
+        is_dir: bool,
+    },
+}
+
+impl FoundState {
+    /// The state of `path` now. `None` when nothing is there, or when the real
+    /// path is not UTF-8.
+    fn read(real_root: &Path, path: &Path) -> Option<Self> {
+        let metadata = path.symlink_metadata().ok()?;
+        if !metadata.is_symlink() {
+            return Some(if metadata.is_dir() {
+                Self::Dir
+            } else {
+                Self::File
+            });
+        }
+        let real = dunce::canonicalize(path).ok()?;
+        // Relative to the root where possible, so a moved project keeps it.
+        let (up, rest) = real_root
+            .ancestors()
+            .enumerate()
+            .find_map(|(up, base)| Some((up, real.strip_prefix(base).ok()?)))
+            .unwrap_or((0, &real));
+        Some(Self::Link {
+            real: "../".repeat(up) + &portable(rest)?,
+            is_dir: real.is_dir(),
+        })
     }
 }
 
@@ -273,12 +311,15 @@ impl OutsideProbes {
                 probes.refuse(&path);
             }
         }
+        let real_root = real_root(root);
         for path in found {
-            match (OutsidePath::new(root, &path), Step::read(&path)) {
-                (Some(key), Some(step)) if is_stable_step(&path, &step) => {
-                    probes.found.push((key, step));
-                }
-                _ => probes.refuse(&path),
+            if let (Some(key), Some(state)) = (
+                OutsidePath::new(root, &path),
+                FoundState::read(&real_root, &path),
+            ) {
+                probes.found.push((key, state));
+            } else {
+                probes.refuse(&path);
             }
         }
         probes.missed.sort_unstable();
@@ -296,15 +337,18 @@ impl OutsideProbes {
         if self.missed.is_empty() && self.found.is_empty() {
             return false;
         }
+        let real_root = real_root(root);
         self.root_depth != root.ancestors().count()
             || self
                 .missed
                 .iter()
                 .any(|key| key.below(root).is_none_or(|path| path.metadata().is_ok()))
-            || self
-                .found
-                .iter()
-                .any(|(key, step)| key.below(root).is_none_or(|path| !step.holds(&path)))
+            || self.found.iter().any(|(key, state)| {
+                key.below(root)
+                    .and_then(|path| FoundState::read(&real_root, &path))
+                    .as_ref()
+                    != Some(state)
+            })
     }
 
     fn has_plain_paths(&self) -> bool {
@@ -314,16 +358,8 @@ impl OutsideProbes {
     }
 }
 
-/// True when `step` describes all of `path`. It does not for a path that is
-/// gone, or for a link that leads through another link.
-fn is_stable_step(path: &Path, step: &Step) -> bool {
-    match step {
-        Step::Dir | Step::File => true,
-        Step::Missing => false,
-        Step::Link(target) => link_target(path, Path::new(target)).is_some_and(|target| {
-            dunce::canonicalize(&target).is_ok_and(|real| real.components().eq(target.components()))
-        }),
-    }
+fn real_root(root: &Path) -> PathBuf {
+    dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -533,13 +569,17 @@ pub(crate) fn note_found(path: &Path, found: Found) {
         {
             if !INSTALLED.get() {
                 active.crossed.note(&active.scopes, path, found);
-            } else if active.scopes.iter().any(|scope| path.starts_with(scope)) {
+                return;
+            }
+            let is_inside = |path: &Path| active.scopes.iter().any(|scope| path.starts_with(scope));
+            if is_inside(path) {
                 active.crossed.keep(&active.scopes, path);
-            } else {
-                for part in path
-                    .ancestors()
-                    .take_while(|part| is_below_node_modules(part))
-                {
+            }
+            for part in path
+                .ancestors()
+                .take_while(|part| is_below_node_modules(part))
+            {
+                if !is_inside(part) || part.is_symlink() {
                     active.outside_found.insert(part.to_path_buf());
                 }
             }

@@ -763,46 +763,93 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
     }
 }
 
-/// The files behind the link are equal, so only the link shows the change. The
-/// aliases of a preset start at its real directory.
+/// The configs of `a` and `b` are equal, so only the links show each change.
+/// The aliases of a preset start at its real directory.
 #[cfg(unix)]
 #[test]
-fn a_changed_link_of_a_preset_above_the_root_gives_the_cache_free_result() {
-    let config = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
-    let mut project = Project::new(&[
-        ("package.json", r#"{"main":"src/index.ts"}"#),
-        ("tsconfig.json", r#"{"extends":"preset"}"#),
-        ("src/index.ts", "import '@/x';\n"),
-        ("a/src/x.ts", "export {};\n"),
-        ("b/src/x.ts", "export {};\n"),
-        ("a/tsconfig.json", config),
-        ("b/tsconfig.json", config),
-        ("../node_modules/readme.md", ""),
-    ]);
-    project.touch("a/tsconfig.json");
-    let time = std::fs::metadata(project.path("a/tsconfig.json"))
-        .unwrap()
-        .modified()
-        .unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(project.path("b/tsconfig.json"))
-        .unwrap()
-        .set_modified(time)
-        .unwrap();
-    // A link through another link, such as `/tmp` on macOS, stores no graph.
-    let real = |name| std::fs::canonicalize(project.path(name)).unwrap();
-    let link = project.path("../node_modules/preset");
-    std::os::unix::fs::symlink(real("a"), &link).unwrap();
-    let (_, skip, original) = run_with_timings(&project);
-    assert_eq!(skip, None);
-    assert_eq!(run_with_timings(&project), (0, None, original.clone()));
+fn a_changed_link_to_a_preset_gives_the_cache_free_result() {
+    use std::os::unix::fs::symlink;
 
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(real("b"), &link).unwrap();
-    let (_, _, edited) = run_with_timings(&project);
-    assert_ne!(edited, original, "the link must change the findings");
-    assert_eq!(edited, project.observe_cold().analysis);
+    let config = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+    for (name, preset) in [
+        ("inside the root", "node_modules/preset"),
+        ("above the root", "../node_modules/preset"),
+    ] {
+        let mut project = Project::new(&[
+            ("package.json", r#"{"main":"src/index.ts"}"#),
+            ("tsconfig.json", r#"{"extends":"preset"}"#),
+            ("src/index.ts", "import '@/x';\n"),
+            ("a/src/x.ts", "export {};\n"),
+            ("b/src/x.ts", "export {};\n"),
+            ("a/tsconfig.json", config),
+        ]);
+        std::fs::copy(
+            project.path("a/tsconfig.json"),
+            project.path("b/tsconfig.json"),
+        )
+        .unwrap();
+        for config in ["a/tsconfig.json", "b/tsconfig.json"] {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(project.path(config))
+                .unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+                .unwrap();
+        }
+        let link = project.path(preset);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let point = |link: &std::path::Path, target: &std::path::Path| {
+            let _ = std::fs::remove_file(link);
+            symlink(target, link).unwrap();
+        };
+        // The second link is outside the root and outside `node_modules`.
+        let hop = project.path("../hop");
+        let mut previous = None;
+        for (step, first, second) in [
+            ("direct", project.path("a"), None),
+            ("another target", project.path("b"), None),
+            ("a chain", hop.clone(), Some(project.path("a"))),
+            ("the end of the chain", hop.clone(), Some(project.path("b"))),
+        ] {
+            point(&link, &first);
+            if let Some(second) = second {
+                point(&hop, &second);
+            }
+            let (_, skip, warm) = run_with_timings(&project);
+            assert_eq!(skip, None, "{name}: {step}");
+            assert_ne!(
+                previous.as_ref(),
+                Some(&warm),
+                "{name}: {step} must change the findings"
+            );
+            assert_eq!(warm, project.observe_cold().analysis, "{name}: {step}");
+            assert_eq!(
+                run_with_timings(&project),
+                (0, None, warm.clone()),
+                "{name}: {step}"
+            );
+            previous = Some(warm);
+        }
+
+        // A link keeps its text when a file replaces the directory behind it.
+        project.write("../shared/readme.md", "");
+        std::fs::remove_file(&link).unwrap();
+        project.write(&format!("{preset}/package.json"), r#"{"main":"cfg"}"#);
+        point(&link.join("cfg"), &project.path("../shared"));
+        let (_, skip, missing) = run_with_timings(&project);
+        assert_eq!(skip, None, "{name}");
+        std::fs::remove_dir_all(project.path("../shared")).unwrap();
+        project.write(
+            "../shared",
+            r#"{"compilerOptions":{"paths":{"@/*":["./project/a/src/*"]}}}"#,
+        );
+        let warm = run_with_timings(&project).2;
+        assert_ne!(
+            warm, missing,
+            "{name}: the new file must change the findings"
+        );
+        assert_eq!(warm, project.observe_cold().analysis, "{name}");
+    }
 }
 
 #[test]
