@@ -1678,40 +1678,39 @@ fn classify_import_usage(
     )
 }
 
+/// The symbol table with the nodes that the semantic pass reads.
+fn build_semantic<'a>(program: &'a Program<'a>) -> oxc_semantic::Semantic<'a> {
+    let builder = oxc_semantic::SemanticBuilder::new().with_build_nodes(true);
+    builder.build(program).semantic
+}
+
 fn compute_semantic_usage_with_candidates(
-    program: &Program<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
     imports: &[ImportInfo],
     exports: &[ExportInfo],
     require_namespace_bindings: &[String],
     template_used: &rustc_hash::FxHashSet<String>,
     candidates: semantic_attachment::SemanticReferenceCandidates<'_>,
 ) -> SemanticUsage {
-    use oxc_semantic::SemanticBuilder;
-
-    let semantic_ret = SemanticBuilder::new().with_build_nodes(true).build(program);
-    let semantic = semantic_ret.semantic;
+    let program = semantic.nodes().program();
     let scoping = semantic.scoping();
     let root_scope = scoping.root_scope_id();
 
-    let (import_binding_usage, import_equals) = classify_import_usage(
-        &semantic,
-        imports,
-        require_namespace_bindings,
-        template_used,
-    );
-    let mock_api_reference_spans = compute_mock_api_reference_spans(&semantic, imports, root_scope);
+    let (import_binding_usage, import_equals) =
+        classify_import_usage(semantic, imports, require_namespace_bindings, template_used);
+    let mock_api_reference_spans = compute_mock_api_reference_spans(semantic, imports, root_scope);
     let module_binding_reference_spans =
-        module_binding_reference_spans(&semantic, candidates.module_bindings);
+        module_binding_reference_spans(semantic, candidates.module_bindings);
     let (unresolved_reference_spans, root_value_wrappers) =
-        proof_scope_facts(&semantic, &candidates);
-    let subclass = subclass_reference_spans(&semantic, imports, candidates);
+        proof_scope_facts(semantic, &candidates);
+    let subclass = subclass_reference_spans(semantic, imports, candidates);
 
     let (imported_call_reference_spans, import_binding_references) =
-        imported_call_facts(&semantic, imports, exports, candidates.imported_calls);
+        imported_call_facts(semantic, imports, exports, candidates.imported_calls);
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     let flags = candidates.flags;
     let namespace_member_uses = crate::namespace_member_uses::collect(
-        &semantic,
+        semantic,
         crate::namespace_member_uses::UseRoots {
             imports,
             exports,
@@ -1723,12 +1722,12 @@ fn compute_semantic_usage_with_candidates(
         import_binding_usage,
         auto_import_candidates,
         unresolved_type_names,
-        declaration_merges: declaration_merge_facts(&semantic),
+        declaration_merges: declaration_merge_facts(semantic),
         mock_api_reference_spans,
-        svelte_context_sites: svelte_context::collect(&semantic, imports),
+        svelte_context_sites: svelte_context::collect(semantic, imports),
         module_binding_reference_spans,
-        local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
-        local_callee_use_sites: local_callee_use_sites(&semantic, imports, &candidates.callee_uses),
+        local_sink_callee_roots: local_callee_roots(semantic, candidates.sink_callee_roots),
+        local_callee_use_sites: local_callee_use_sites(semantic, imports, &candidates.callee_uses),
         unresolved_reference_spans,
         root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,
@@ -1741,14 +1740,14 @@ fn compute_semantic_usage_with_candidates(
         namespace_member_uses,
         unreferenced_import_equals_bindings: import_equals.unreferenced,
         component_contracts: if flags.contains(CandidateFlags::COMPONENT_CONTRACTS) {
-            crate::component_contracts::collect(&semantic, imports, exports)
+            crate::component_contracts::collect(semantic, imports, exports)
         } else {
             fallow_types::extract::ComponentContractFacts::default()
         },
-        effect_facts: crate::effect_facts::collect(&semantic, program, imports, exports),
-        shared_state: crate::shared_state::collect(&semantic, imports, candidates.mode),
+        effect_facts: crate::effect_facts::collect(semantic, program, imports, exports),
+        shared_state: crate::shared_state::collect(semantic, imports, candidates.mode),
         cjs_shadowed_root_spans: cjs_roots::shadowed_spans(
-            &semantic,
+            semantic,
             flags.contains(CandidateFlags::CJS_ROOTS),
         ),
         function_contracts: if flags.contains(CandidateFlags::CALL_FACTS) {
@@ -1756,7 +1755,7 @@ fn compute_semantic_usage_with_candidates(
                 loads: candidates.opaque_loads,
                 template_reads_root: flags.contains(CandidateFlags::TEMPLATE_READS_ROOT),
             };
-            crate::function_contracts::collect(&semantic, program, imports, &opaque)
+            crate::function_contracts::collect(semantic, program, imports, &opaque)
         } else {
             fallow_types::extract::FunctionContractFacts::default()
         },
@@ -1961,7 +1960,7 @@ pub fn compute_import_binding_usage(
     template_used: &rustc_hash::FxHashSet<String>,
 ) -> SemanticUsage {
     let mut semantic_usage = compute_semantic_usage_with_candidates(
-        program,
+        &build_semantic(program),
         imports,
         &[],
         import_equals_bindings,

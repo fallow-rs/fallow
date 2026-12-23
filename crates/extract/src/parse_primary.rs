@@ -12,6 +12,7 @@ pub(super) fn build_primary_extractor(
     source_type: SourceType,
     gates: crate::module_parse::ExtractionGates,
 ) -> (ModuleInfoExtractor, SemanticUsage) {
+    let semantic = build_semantic(program);
     let mut cjs_shadowed_root_spans = rustc_hash::FxHashSet::default();
     loop {
         let mut extractor = ModuleInfoExtractor::new();
@@ -31,8 +32,8 @@ pub(super) fn build_primary_extractor(
 
         let template_used_imports =
             collect_glimmer_template_into_extractor(&mut extractor, path, source);
-        let mut semantic_usage = compute_semantic_usage_for_extractor_with_mode(
-            program,
+        let mut semantic_usage = semantic_attachment::semantic_usage_for_extractor(
+            &semantic,
             &mut extractor,
             &template_used_imports,
             gates,

@@ -25,6 +25,17 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     template_used: &rustc_hash::FxHashSet<String>,
     gates: crate::module_parse::ExtractionGates,
 ) -> SemanticUsage {
+    let semantic = build_semantic(program);
+    semantic_usage_for_extractor(&semantic, extractor, template_used, gates)
+}
+
+/// Compute the semantic usage with a symbol table that has its nodes.
+pub(super) fn semantic_usage_for_extractor(
+    semantic: &oxc_semantic::Semantic<'_>,
+    extractor: &mut ModuleInfoExtractor,
+    template_used: &rustc_hash::FxHashSet<String>,
+    gates: crate::module_parse::ExtractionGates,
+) -> SemanticUsage {
     // Both candidate sets ask which spans resolve to a root-scope binding,
     // and each resolver below reads only its own spans.
     let mut module_binding_candidates = extractor.computed_enum_key_reference_spans();
@@ -37,7 +48,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     let opaque_loads = extractor.opaque_load_candidates();
     let loaded_bindings = extractor.loaded_module_bindings();
     let mut semantic_usage = compute_semantic_usage_with_candidates(
-        program,
+        semantic,
         &extractor.imports,
         &extractor.exports,
         &require_namespace_bindings,
