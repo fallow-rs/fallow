@@ -507,6 +507,8 @@ fn render_saved_ci_target(
                     gates: &crate::report::gate_outcome_text::gate_rows(envelope),
                     config_patterns: &config_patterns,
                     audit_gate,
+                    no_changed_files: kind == EnvelopeKind::Audit
+                        && envelope["changed_files_count"] == 0,
                 },
                 mutation,
             )

@@ -187,6 +187,8 @@ GitHub Check Runs are posted from the typed PR decision sidecar by a dedicated `
 - `true`: posts a `Fallow` Check Run independently of `comment` on `pull_request`, `merge_group`, `push`, `schedule`, and `workflow_dispatch` events (skipped for `command: fix` and `command: security`). `pull_request_target` is excluded.
 - `false`: disables Check Run publication even when `comment: true`.
 
+The Check Run is `neutral` with the title `Quality gate failed` when a gate fails without a finding, for example a stale baseline. It is `neutral` with the title `No change checked` when an audit finds no changed file against its base. GitHub accepts `neutral` for a required check. To block the merge when a gate fails, make the workflow job the required check.
+
 Grant `permissions: checks: write` to publish the native Check Run. without that permission (including read-only `GITHUB_TOKEN` on fork PRs) the step warns and exits 0. On public repositories with fork PRs, make the workflow job itself the required branch-protection check rather than the API-posted Check Run. The render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
 
 Set `comment-layout: gate-only` to use the native Check Run for the full result and keep the PR timeline compact.
