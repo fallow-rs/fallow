@@ -126,6 +126,10 @@ impl ModuleInfoExtractor {
         }
         let properties = function_body_returns_object_shape(body);
         if let Some(properties) = &properties {
+            if !returned_object_literal_is_final(body) {
+                self.changeable_factory_object_shapes
+                    .insert(name.to_string());
+            }
             let is_strict_eligible = strict_eligible && function_body_is_terminal(body);
             self.factory_return_object_candidates.push(
                 crate::visitor::FactoryReturnObjectCandidate {
@@ -254,12 +258,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        let (call, awaited) = match init {
-            Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
-            _ => (init, false),
-        };
-        let Some(callee_name) = self.factory_call_callee_name(self.class_carrying_init(call))
-        else {
+        let Some((callee_name, awaited)) = self.factory_call(init) else {
             return;
         };
 
@@ -297,7 +296,7 @@ impl ModuleInfoExtractor {
                     crate::visitor::ScopedFactoryLocal::Call {
                         callee_name: callee_name.clone(),
                         awaited,
-                        candidate: self.factory_return_candidates.len(),
+                        candidate: Some(self.factory_return_candidates.len()),
                     },
                 );
                 self.factory_local_names.insert(id.name.to_string());
@@ -391,6 +390,17 @@ impl ModuleInfoExtractor {
                     is_passed_on: false,
                 });
         }
+    }
+
+    /// The callee of `init` when it is `callee()` or `await callee()`, and whether
+    /// the call is awaited.
+    pub(super) fn factory_call(&self, init: &Expression<'_>) -> Option<(String, bool)> {
+        let (call, awaited) = match init {
+            Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
+            _ => (init, false),
+        };
+        let callee_name = self.factory_call_callee_name(self.class_carrying_init(call))?;
+        Some((callee_name, awaited))
     }
 
     /// The callee of a bare `identifier(...)` call or an unshadowed

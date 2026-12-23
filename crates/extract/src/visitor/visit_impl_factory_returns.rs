@@ -426,6 +426,29 @@ pub(super) fn function_body_returns_object_shape(
     (!out.is_empty()).then_some(out)
 }
 
+/// Whether the object literal that a function returns gives the final value of
+/// each property. A spread or a computed key can replace a property, and the
+/// function can change a literal that it keeps in a local.
+pub(super) fn returned_object_literal_is_final(body: BodyRef<'_, '_>) -> bool {
+    let returned = match body {
+        BodyRef::Concise(expr) => Some(expr),
+        BodyRef::Block(body) => first_return_arg_in_statements(&body.statements),
+    };
+    returned
+        .and_then(object_expression_of)
+        .is_some_and(object_literal_is_final)
+}
+
+fn object_literal_is_final(object: &ObjectExpression<'_>) -> bool {
+    object.properties.iter().all(|property| match property {
+        ObjectPropertyKind::SpreadProperty(_) => false,
+        ObjectPropertyKind::ObjectProperty(property) => {
+            property.key.static_name().is_some()
+                && object_expression_of(&property.value).is_none_or(object_literal_is_final)
+        }
+    })
+}
+
 /// The object literal a function returns: the sole expression of an
 /// expression-bodied arrow, the argument of a block body's single `return`, or
 /// the same-scope `const <id> = { ... }` initializer of a returned identifier.

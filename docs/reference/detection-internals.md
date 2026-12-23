@@ -369,10 +369,19 @@ error by suppressing a downstream detector.
   needs type inference and gives no credit.
 - A name with different bindings in a module resolves in lexical scope, so the
   result of `const store = createStore()` in one function does not credit the
-  reads on `store` in another function. One exception prevents a false positive
-  (issue #7289): a helper can pass the instance on under the same name
-  (`const store = await createStore(); return { store }`). A read credits that
-  factory result when both of these conditions are true:
+  reads on `store` in another function. A read of a property resolves through
+  the type of the result: `ctx.admin.hit()` credits the class of `Ctx.admin`
+  when the local function declares `Ctx` as its return type or returns
+  `new Ctx()` (issue #7489). An object literal that the function returns comes
+  before the declared type. When the literal has a spread or a computed key, or
+  when the function returns it through a local, the declared type also gives
+  credit. Fallow matches the function by name and does not follow a new
+  assignment, so a parameter with the name of the function also gives credit. A
+  destructured read (`const { hit } = ctx.admin`) and an opaque use
+  (`Object.keys(ctx.admin)`) resolve in the same scope. One exception prevents
+  a false positive (issue #7289): a helper can pass the instance on under the
+  same name (`const store = await createStore(); return { store }`). A read
+  credits that factory result when both of these conditions are true:
   - The helper uses its local as a value, for example in a `return`, an
     argument or an object. A local that has only member reads stays in its
     scope.
