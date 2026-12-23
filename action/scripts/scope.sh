@@ -78,7 +78,7 @@ fallow_scope_validate_artifacts_dir() {
 # `--` is a path. The path prefix options do not reach the analysis.
 read_run_args() {
   local arg previous="" skip=false
-  RUN_BASELINE="" RUN_CONFIG="" RUN_DIFF_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+  RUN_BASELINE="" RUN_CONFIG="" RUN_SCOPE_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
   for arg in "$@"; do
     if [ "$skip" = true ]; then skip=false; continue; fi
     case "$arg" in
@@ -95,20 +95,29 @@ read_run_args() {
     case "$arg" in
       --) return 0 ;;
       --baseline=*) RUN_BASELINE=${arg#*=} ;;
-      --config=*) RUN_CONFIG=${arg#*=} ;;
+      --config=*|-c=*) RUN_CONFIG=${arg#*=} ;;
+      -c?*) RUN_CONFIG=${arg#-c} ;;
       --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
       --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
       --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
-      --diff-file|--diff-file=*|--diff-stdin) RUN_DIFF_FLAG=${arg%%=*} ;;
+      --changed-since|--changed-since=*|--diff-file|--diff-file=*|--diff-stdin) RUN_SCOPE_FLAG=${arg%%=*} ;;
     esac
   done
 }
 
-# Prints the path $1 relative to the repository.
+# Prints the path $1 relative to the repository of the working directory.
+# Returns 1 for a path outside that repository.
 repository_path() {
-  local prefix
-  prefix=$(cd "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-prefix 2> /dev/null) || return 1
-  printf '%s%s\n' "$prefix" "${1##*/}"
+  local top directory
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
+  # `cd -P` reads `..` after a link as the operating system does.
+  directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
+  case "$directory" in
+    "$top") directory="" ;;
+    "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
+    *) return 1 ;;
+  esac
+  printf '%s%s\n' "$directory" "${1##*/}"
 }
 
 # Prints the paths where the CLI looks for the config of root $1, in the order
@@ -127,35 +136,55 @@ config_search_paths() {
   done
 }
 
+# Prints the object of the file $2 at revision $1. Follows a link in the
+# repository.
+config_object() {
+  local object
+  object=$(printf '%s\n' "$1:$2" \
+    | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
+  case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
+}
+
 # Prints the Fallow config of the run that changed since $1. $2 is the root and
-# $3 is the explicit config. Only the config that the CLI loads counts, at the
-# base or at HEAD. A config with `extends` can load the other ones, so each
-# config on the search path then counts. Returns 1 when Git cannot read the base.
+# $3 is the explicit config. When Git cannot read $1, the function uses $4, a
+# JSON list of the old and the new names of the changed files.
+#
+# The CLI loads the first config on the search path. A changed config before the
+# first unchanged one is thus the config of the run, at the base or at HEAD. A
+# config with `extends` can load the other ones, so the search then continues.
 changed_fallow_config() {
-  local base path revision content explicit="" extended=false
-  local -a search=() loaded=()
+  local base path object content explicit="" extended=false changed
+  local extends_key=$'extends["\']?[[:space:]]*[:=]'
+  local -a search=()
   base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
-  git cat-file -e "$base^{commit}" 2> /dev/null || return 1
-  while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
-  if [ -n "$3" ]; then
-    # Git cannot name a config outside the checkout, and the change cannot
-    # contain such a file.
-    explicit=$(repository_path "$3") || return 0
+  if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+    [ -n "$4" ] || return 0
+    base=""
   fi
-  for revision in "$base" HEAD; do
-    for path in ${explicit:+"$explicit"} ${search[@]+"${search[@]}"}; do
-      if content=$(git show "$revision:$path" 2> /dev/null); then
-        loaded+=("$path")
-        case "$content" in *extends*) extended=true ;; esac
-        break
-      fi
-      [ -z "$explicit" ] || break
-    done
-  done
-  if [ "$extended" = true ]; then loaded+=(${search[@]+"${search[@]}"}); fi
-  for path in ${loaded[@]+"${loaded[@]}"}; do
-    if [ "$(git rev-parse -q --verify "$base:$path" 2> /dev/null)" != "$(git rev-parse -q --verify "HEAD:$path" 2> /dev/null)" ]; then
+  if [ -n "$3" ]; then
+    # The change cannot contain a config outside the repository.
+    explicit=$(repository_path "$3") || return 0
+    search+=("$explicit")
+  fi
+  while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
+  for path in ${search[@]+"${search[@]}"}; do
+    object=$(config_object HEAD "$path")
+    changed=false
+    if [ -n "$base" ]; then
+      [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
+    elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
+      changed=true
+    fi
+    if [ "$changed" = true ]; then
       printf '%s\n' "$path"
+      return 0
+    fi
+    [ "$extended" = false ] || continue
+    if [ -n "$object" ]; then
+      content=$(git cat-file blob "$object" 2> /dev/null) || return 0
+      [[ "$content" =~ $extends_key ]] || return 0
+      extended=true
+    elif [ -n "$explicit" ]; then
       return 0
     fi
   done
@@ -418,16 +447,11 @@ fallow_scope_check_config_change() {
   read_run_args --only-analyses "${INPUT_ONLY_ANALYSES:-}" --skip-analyses "${INPUT_SKIP_ANALYSES:-}" \
     ${INPUT_SAVE_BASELINE:+--save-baseline} ${words[@]+"${words[@]}"}
   config="${INPUT_CONFIG:-$RUN_CONFIG}"
-  if ! changed_config=$(changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config"); then
-    # Git has no base commit. The list of the GitHub API has the old and the
-    # new name of a renamed file.
-    changed_config=$( { config_search_paths "$root"; [ -z "$config" ] || repository_path "$config"; } \
-      | jq -Rrs --argjson changed "${_API_CHANGED_JSON:-[]}" 'first(split("\n")[] | select(length > 0 and IN($changed[])))')
-  fi
+  changed_config=$(changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config" "$_API_CHANGED_JSON")
   [ -n "$changed_config" ] || return 0
   compares_dead_code_baseline "${INPUT_COMMAND:-}" "${INPUT_BASELINE:-}" "$root" "$config" || return 0
 
-  limit=$RUN_DIFF_FLAG
+  limit=$RUN_SCOPE_FLAG
   [ "$USER_DIFF_FILE" = "true" ] && limit=diff-file
   if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
     INPUT_CHANGED_SINCE=""
@@ -447,7 +471,7 @@ fallow_scope_check_config_change() {
     : > "$AUTO_DIFF_FILE"
     FALLOW_DIFF_FILE="$AUTO_DIFF_FILE"
   fi
-  echo "::warning::fallow: The analysis covers the whole project because '${changed_config}' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
+  echo "::warning::fallow: The analysis is not limited to the changed files, because '${changed_config}' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
 }
 
 # Resolve the scope, export it to this process and write it to $GITHUB_ENV.
@@ -550,10 +574,11 @@ fallow_scope_main() {
       _API_TMP=$(mktemp)
       _API_ERR=$(mktemp)
       trap 'rm -f "$_API_TMP" "$_API_ERR"' EXIT
-      if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty) | @json' \
+      if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | [.filename, .previous_filename // empty] | @json' \
            > "$_API_TMP" 2> "$_API_ERR"; then
-        _CHANGED_JSON=$(jq -s '.' "$_API_TMP")
-        _API_CHANGED_JSON=$_CHANGED_JSON
+        # Each line has the name and, for a renamed file, the old name.
+        _CHANGED_JSON=$(jq -s 'map(.[0])' "$_API_TMP")
+        _API_CHANGED_JSON=$(jq -s 'add // []' "$_API_TMP")
         if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
           _API_ROOT=$(repo_relative_root || true)
           if [ -z "$_API_ROOT" ]; then
