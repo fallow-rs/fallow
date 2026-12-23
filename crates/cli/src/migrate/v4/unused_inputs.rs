@@ -35,6 +35,18 @@ fn rules() -> Vec<Rule> {
         .collect()
 }
 
+/// The name in version 4, then the name in version 3.
+fn names(name: &'static str) -> [&'static str; 2] {
+    let old = match name {
+        "only-analyses" => "only",
+        "skip-analyses" => "skip",
+        "FALLOW_ONLY_ANALYSES" => "FALLOW_ONLY",
+        "FALLOW_SKIP_ANALYSES" => "FALLOW_SKIP",
+        _ => name,
+    };
+    [name, old]
+}
+
 impl Rule {
     /// Whether the wrappers read the value as set. An expression can give any
     /// value.
@@ -46,18 +58,6 @@ impl Rule {
             "number" => value != "0",
             _ => true,
         }
-    }
-
-    /// The name in version 4, then the name in version 3.
-    fn names(&self, name: &'static str) -> [&'static str; 2] {
-        let old = match name {
-            "only-analyses" => "only",
-            "skip-analyses" => "skip",
-            "FALLOW_ONLY_ANALYSES" => "FALLOW_ONLY",
-            "FALLOW_SKIP_ANALYSES" => "FALLOW_SKIP",
-            _ => name,
-        };
-        [name, old]
     }
 
     /// The commands that use the input, as advice.
@@ -151,10 +151,8 @@ fn step_notes(rules: &[Rule], source: &str, inputs: YamlNode<'_>) -> Vec<Note> {
     {
         let name = rule.input;
         let entry = inputs.as_mapping().and_then(|map| {
-            map.iter().find(|(key, _)| {
-                key.as_str()
-                    .is_some_and(|key| rule.names(name).contains(&key))
-            })
+            map.iter()
+                .find(|(key, _)| key.as_str().is_some_and(|key| names(name).contains(&key)))
         });
         let Some((key, value)) = entry else { continue };
         let value = value.scalar_text().unwrap_or_default();
@@ -194,8 +192,7 @@ pub(super) fn gitlab_notes(jobs: &Jobs) -> FxHashMap<String, Vec<Note>> {
                 .iter()
                 .filter(|rule| !rule.commands.contains(&command))
             {
-                let Some(setting) = rule
-                    .names(rule.variable)
+                let Some(setting) = names(rule.variable)
                     .into_iter()
                     .find_map(|name| run.get(name))
                     .filter(|setting| rule.is_set_by(&text(setting)))

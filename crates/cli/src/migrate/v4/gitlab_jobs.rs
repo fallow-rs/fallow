@@ -149,7 +149,7 @@ pub(super) struct Jobs {
     workflow: Option<Vec<Variables>>,
     /// Each top-level key, also of a job without variables.
     names: FxHashSet<String>,
-    pub jobs: FxHashMap<String, Job>,
+    pub by_name: FxHashMap<String, Job>,
     /// The names in the order of the source.
     pub order: Vec<String>,
     /// The variables of a rule that sets none.
@@ -179,7 +179,7 @@ impl Jobs {
             {
                 continue;
             }
-            let job = self.jobs.entry(name.to_owned()).or_insert_with(|| {
+            let job = self.by_name.entry(name.to_owned()).or_insert_with(|| {
                 self.order.push(name.to_owned());
                 let site = node
                     .get("variables")
@@ -238,7 +238,7 @@ impl Jobs {
             if !seen.insert(parent) {
                 continue;
             }
-            let Some(job) = self.jobs.get(parent) else {
+            let Some(job) = self.by_name.get(parent) else {
                 continue;
             };
             chain.push(job);
@@ -251,7 +251,7 @@ impl Jobs {
 
     /// The names that another job extends.
     pub(super) fn parents(&self) -> FxHashSet<&str> {
-        self.jobs
+        self.by_name
             .values()
             .filter_map(|job| job.parents.as_ref())
             .flatten()

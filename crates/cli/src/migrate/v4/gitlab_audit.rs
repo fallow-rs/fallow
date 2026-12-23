@@ -101,7 +101,7 @@ impl AuditJobs {
                     "Check job `{name}` with `FALLOW_COMMAND: audit` from {origin}. Change the local `FALLOW_ARGS`. {GUIDANCE}"
                 )));
             } else {
-                let location = &self.jobs.jobs[name].location;
+                let location = &self.jobs.by_name[name].location;
                 notes.push(format!(
                     "{location}: left unchanged. Check job `{name}` for inherited `FALLOW_ARGS` from {}. Override `FALLOW_ARGS` in this job only. {GUIDANCE}",
                     origin(args)

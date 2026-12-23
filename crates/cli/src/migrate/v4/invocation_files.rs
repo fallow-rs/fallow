@@ -174,6 +174,31 @@ fn collect_audit_jobs(root: &std::path::Path, files: &[Invocation]) -> gitlab_au
     jobs
 }
 
+/// Rewrite the workflows and the GitLab files after all of them are read.
+fn rewrite_ci_files(
+    plan: &mut Plan,
+    root: &std::path::Path,
+    ci_files: Vec<Invocation>,
+    health_gates: HealthGateOptions,
+    pipeline: &wrapper_args::Pipeline,
+) -> Result<bool, String> {
+    let mut changed = false;
+    // A parent job can appear in a later include. Keep the original file order for the plan.
+    let mut job_notes = Vec::new();
+    let jobs = collect_audit_jobs(root, &ci_files);
+    let mut unused = unused_inputs::gitlab_notes(jobs.jobs());
+    let shared = jobs.resolve_jobs(&mut job_notes);
+    for mut file in ci_files {
+        if matches!(file.kind, Kind::GitLab) {
+            let path = display_path(std::path::Path::new(""), &file.edit.path);
+            file.notices = unused.remove(&path).unwrap_or_default();
+        }
+        changed |= file.rewrite(plan, health_gates, &shared, pipeline)?;
+    }
+    plan.notes.extend(job_notes);
+    Ok(changed)
+}
+
 /// Add the rewrites of the project files to the plan.
 pub(super) fn add(
     plan: &mut Plan,
@@ -252,19 +277,7 @@ pub(super) fn add(
         }
         ci_files.push(file);
     }
-    // A parent job can appear in a later include. Keep the original file order for the plan.
-    let mut job_notes = Vec::new();
-    let jobs = collect_audit_jobs(&root, &ci_files);
-    let mut unused = unused_inputs::gitlab_notes(jobs.jobs());
-    let shared = jobs.resolve_jobs(&mut job_notes);
-    for mut file in ci_files {
-        if matches!(file.kind, Kind::GitLab) {
-            let path = display_path(std::path::Path::new(""), &file.edit.path);
-            file.notices = unused.remove(&path).unwrap_or_default();
-        }
-        changed |= file.rewrite(plan, health_gates, &shared, &pipeline)?;
-    }
-    plan.notes.extend(job_notes);
+    changed |= rewrite_ci_files(plan, &root, ci_files, health_gates, &pipeline)?;
     super::baseline_files::note_unconverted(plan, handled.iter(), &candidates);
     for (path, line, suggestion) in other_files(
         &root,
