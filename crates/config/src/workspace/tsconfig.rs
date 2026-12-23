@@ -443,7 +443,7 @@ pub(super) fn malformed_extends_parents(
 
 /// The files that `config_path` pulls in, transitively: the tsconfig files
 /// through `extends` (one string or an array) and `references[].path`, and the
-/// manifest of each installed package that an `extends` names.
+/// package manifests that select the config of an `extends`.
 ///
 /// The result excludes `config_path` and is in walk order. A target that does
 /// not resolve to a file, or a file that does not parse, ends the walk on that
@@ -469,6 +469,7 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
         }
         let targets = extends_parents(&path, &value)
             .into_iter()
+            .chain(directory_extends_files(&path, &value))
             .chain(reference_targets(&path, &value));
         for target in targets {
             if visited.insert(target.clone()) {
@@ -524,39 +525,63 @@ fn extends_specifiers(value: &serde_json::Value) -> Vec<&str> {
     }
 }
 
-/// The `extends` specifiers of the tsconfig file `config_path` that name a
-/// package. The result is empty when the file cannot be read or parsed.
-#[must_use]
-pub fn tsconfig_extends_packages(config_path: &Path) -> Vec<String> {
-    read_tsconfig_value(config_path)
-        .iter()
-        .flat_map(extends_specifiers)
-        .filter(|specifier| names_package(specifier))
-        .map(str::to_owned)
-        .collect()
+/// True when `oxc_resolver` finds an `extends` specifier with a package lookup
+/// or in the `imports` field.
+fn needs_manifest(specifier: &str) -> bool {
+    !specifier.is_empty() && !specifier.starts_with('.') && !is_local_extends(specifier)
 }
 
-/// True when an `extends` specifier names a package. A `#` specifier names an
-/// entry of the `imports` field.
-fn names_package(specifier: &str) -> bool {
-    !specifier.is_empty() && !specifier.starts_with(['.', '#']) && !is_local_extends(specifier)
-}
-
-/// The manifest of each installed package that `value` extends. Its fields
-/// select the config, so an edit of it can change the result.
+/// The existing manifests that the lookup of each package in `extends` can
+/// read. Their fields select the config, so an edit of one can change the
+/// result:
+///
+/// - the nearest `package.json` of the config, which can name the package
+///   itself or hold the `imports` field;
+/// - the `package.json` of each installed copy, and of each directory on the
+///   way to a subpath.
 fn extends_manifests(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
+    let Some(config_dir) = config_path.parent() else {
+        return Vec::new();
+    };
+    let specifiers: Vec<&str> = extends_specifiers(value)
+        .into_iter()
+        .filter(|specifier| needs_manifest(specifier))
+        .collect();
+    if specifiers.is_empty() {
+        return Vec::new();
+    }
+    let mut manifests = Vec::new();
+    for dir in fallow_io::audit_snapshot::lookup_ancestors(config_dir) {
+        manifests.push(dir.join("package.json"));
+        for (package, subpath) in specifiers
+            .iter()
+            .filter_map(|specifier| package_extends_parts(specifier))
+        {
+            let mut package_dir = dir.join("node_modules").join(package);
+            manifests.push(package_dir.join("package.json"));
+            for step in subpath.iter().flat_map(|subpath| subpath.split('/')) {
+                package_dir.push(step);
+                manifests.push(package_dir.join("package.json"));
+            }
+        }
+    }
+    manifests.retain(|manifest| manifest.is_file());
+    manifests
+}
+
+/// The files of the directory that an `extends` of `"."` or `".."` names.
+/// TypeScript prefers the `tsconfig` field of the manifest, and
+/// `oxc_resolver` always reads `tsconfig.json`. So the cache key needs both.
+fn directory_extends_files(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
     let Some(config_dir) = config_path.parent() else {
         return Vec::new();
     };
     extends_specifiers(value)
         .into_iter()
-        .filter(|specifier| names_package(specifier))
-        .filter_map(|specifier| package_extends_parts(specifier))
-        .flat_map(|(package, _)| {
-            fallow_io::audit_snapshot::lookup_ancestors(config_dir)
-                .map(move |dir| dir.join("node_modules").join(&package).join("package.json"))
-        })
-        .filter(|manifest| manifest.is_file())
+        .filter(|specifier| is_directory_extends(specifier))
+        .filter_map(|specifier| normalize_path(&config_dir.join(specifier)))
+        .flat_map(|dir| [dir.join("package.json"), dir.join("tsconfig.json")])
+        .filter(|path| path.is_file())
         .collect()
 }
 

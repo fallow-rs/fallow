@@ -7,68 +7,82 @@
 //! missed path inside an install, because an install marker covers the
 //! packages. A build step or a manual edit changes no marker.
 //!
-//! So this module does the lookup of each such `extends` again and records
-//! each missed path. A warm run refuses the graph cache when one of them
-//! exists. The lookup starts only from the config that names the package: a
-//! copy that another workspace has installed cannot supply the target.
+//! So this module does the lookup of each such `extends` again, and keeps
+//! everything that the lookup learns:
 //!
-//! Two kinds of target have no path that this module can record. It then adds
-//! a path to the log of the tsconfig reads. The cache key does not cover that
-//! path, and the run stores no graph:
+//! - Each missed path becomes a missed probe. A warm run refuses the graph
+//!   cache when one of them exists.
+//! - Each manifest that the lookup read goes to the log of the tsconfig reads.
+//!   Its fields select the config. When the cache key does not cover the
+//!   manifest, the run stores no graph.
 //!
-//! - The `imports` field can map a missing `#` specifier to any package.
-//! - The missed probes hold no path outside the project root. For a package
-//!   there that has no such config, the log gets the package directory.
+//! The lookup starts from the config that names the package: a copy that
+//! another workspace has installed cannot supply the target.
 //!
 //! A missing file of a relative `extends` needs no record. The cache key lists
 //! each file that a relative `extends` names, so a new file changes the key.
 
 use std::path::Path;
 
-use oxc_resolver::ResolveOptions;
-use rustc_hash::FxHashSet;
+use oxc_resolver::{ExtendsField, ResolveOptions, TsConfig};
 
-use super::path_info::extract_package_name;
 use super::specifier::build_resolve_options;
-use super::types::TsconfigError;
 use crate::missed_probes::MissRecorder;
-use crate::read_trace::{Resolver, TsconfigReadLog, resolver_for_root};
+use crate::read_trace::{Resolver, TsconfigReadLog, extends_resolver_for_root};
 
-/// Record the package lookups of each config in `reads`, and add the targets
-/// that have no such record to `reads`. `root` is the project root.
-pub(super) fn note(
-    root: &Path,
-    errors: &FxHashSet<TsconfigError>,
-    reads: &TsconfigReadLog,
-    probes: &MissRecorder,
-) {
+/// Record the package lookups of each config in `reads`. `root` is the project
+/// root.
+pub(super) fn note(root: &Path, reads: &TsconfigReadLog, probes: &MissRecorder) {
     if !probes.is_recording() {
         return;
     }
-    for target in errors.iter().filter_map(|error| error.not_found.as_deref()) {
-        if target.to_string_lossy().starts_with('#') {
-            reads.note(target);
-        }
-    }
-    let resolver = extends_resolver(root);
+    let resolver = extends_resolver(root, reads);
     for config in reads.paths() {
         let Some(dir) = config.parent() else {
             continue;
         };
-        for specifier in fallow_config::tsconfig_extends_packages(&config) {
-            let found = probes.in_installed_scope(|| resolver.resolve(dir, &specifier).is_ok());
-            if !found {
-                note_outside_packages(root, dir, &specifier, reads);
+        for specifier in package_specifiers(&config) {
+            // `resolve` splits a query and a fragment from the specifier. The
+            // lookup of an `extends` does not, so the two can differ.
+            if specifier.chars().skip(1).any(|c| matches!(c, '?' | '#')) {
+                reads.note(&dir.join(&specifier));
+                continue;
             }
+            probes.in_installed_scope(|| {
+                let _ = resolver.resolve(dir, &specifier);
+            });
         }
     }
+}
+
+/// The `extends` specifiers of `config` that `oxc_resolver` resolves as a
+/// package or as an entry of the `imports` field.
+///
+/// This uses the parser of `oxc_resolver`. A file that this parser rejects has
+/// no `extends` lookup.
+fn package_specifiers(config: &Path) -> Vec<String> {
+    let Ok(json) = std::fs::read_to_string(config) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = TsConfig::parse(false, config, config, json) else {
+        return Vec::new();
+    };
+    let specifiers = match parsed.extends {
+        Some(ExtendsField::Single(specifier)) => vec![specifier],
+        Some(ExtendsField::Multiple(specifiers)) => specifiers,
+        None => Vec::new(),
+    };
+    specifiers
+        .into_iter()
+        .filter(|specifier| !specifier.is_empty() && !specifier.starts_with(['.', '/']))
+        .collect()
 }
 
 /// The resolver that `oxc_resolver` uses for the `extends` of a tsconfig.
 ///
 /// It has its own cache, because a lookup that another resolver did before
 /// makes no file system call and gives no record.
-fn extends_resolver(root: &Path) -> Resolver {
+fn extends_resolver(root: &Path, manifests: &TsconfigReadLog) -> Resolver {
     let project = build_resolve_options(root, &[], &[]);
     let options = ResolveOptions {
         tsconfig: None,
@@ -79,22 +93,5 @@ fn extends_resolver(root: &Path) -> Resolver {
         cwd: project.cwd,
         ..ResolveOptions::default()
     };
-    resolver_for_root(root, options, TsconfigReadLog::default())
-}
-
-/// Add each installed copy of the package of `specifier` that a lookup from
-/// `dir` reaches outside `root`.
-fn note_outside_packages(root: &Path, dir: &Path, specifier: &str, reads: &TsconfigReadLog) {
-    let package = extract_package_name(specifier);
-    let canonical_root = dunce::canonicalize(root).ok();
-    for ancestor in fallow_io::audit_snapshot::lookup_ancestors(dir) {
-        let is_inside = ancestor.starts_with(root)
-            || canonical_root
-                .as_deref()
-                .is_some_and(|canonical| ancestor.starts_with(canonical));
-        let package_dir = ancestor.join("node_modules").join(&package);
-        if !is_inside && package_dir.is_dir() {
-            reads.note(&package_dir);
-        }
-    }
+    extends_resolver_for_root(root, options, manifests.clone())
 }

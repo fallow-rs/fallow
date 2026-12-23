@@ -1246,11 +1246,8 @@ fn a_directory_extends_follows_the_typescript_lookup() {
         let config = root.join(config);
         write(&config, &format!(r#"{{"extends":"{extends}"}}"#));
         assert_eq!(
-            tsconfig_linked_files(&config),
-            expected
-                .map(|path| root.join(path))
-                .into_iter()
-                .collect::<Vec<_>>(),
+            find_extends_path(&config, extends),
+            expected.map(|path| root.join(path)),
             "{} extends {extends}",
             config.display()
         );

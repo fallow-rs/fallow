@@ -522,6 +522,9 @@ fn a_directory_extends_keeps_the_graph_cache_and_keys_the_parent() {
             r#"{"extends":"./config/ts/tsconfig.json"}"#,
         ),
         ("config/ts/tsconfig.json", r#"{"extends":".."}"#),
+        // TypeScript uses this field. The resolver reads `tsconfig.json`.
+        ("config/package.json", r#"{"tsconfig":"other.json"}"#),
+        ("config/other.json", "{}"),
         (
             "config/tsconfig.json",
             r#"{"compilerOptions":{"paths":{"@/*":["../src/a/*"]}}}"#,
@@ -564,9 +567,11 @@ fn a_preset_that_one_workspace_lacks_keeps_the_graph_cache_until_its_install() {
 }
 
 /// A package can get its config without an install marker: a build step
-/// writes the file, or a new copy appears closer to the config.
+/// writes the file, or a new copy appears closer to the config. The new files
+/// of each case change no install marker. Only the last case stores no graph.
 #[test]
 fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
+    const OUTSIDE: &str = "the main field names a file outside the root and each package";
     let base = [
         ("package.json", MONOREPO),
         (
@@ -624,28 +629,78 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
                 ),
                 ("packages/docs/config/base.json", r#"{"extends":"preset"}"#),
             ],
+            vec![(
+                "packages/docs/config/node_modules/preset/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
+            )],
+        ),
+        (
+            "the manifest of a subpath selects another config",
             vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset/sub"}"#),
+                ("packages/docs/node_modules/preset/package.json", "{}"),
                 (
-                    "packages/docs/config/node_modules/preset/package.json",
-                    manifest,
+                    "packages/docs/node_modules/preset/sub/package.json",
+                    r#"{"main":"gone.json"}"#,
                 ),
                 (
-                    "packages/docs/config/node_modules/preset/generated.json",
+                    "packages/docs/node_modules/preset/sub/other.json",
                     r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
                 ),
             ],
+            vec![(
+                "packages/docs/node_modules/preset/sub/package.json",
+                r#"{"main":"other.json"}"#,
+            )],
+        ),
+        (
+            "a preset above the root has a config that a build creates",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
+                ("../node_modules/preset/package.json", manifest),
+                (
+                    "../node_modules/preset/tsconfig.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["../../project/packages/docs/src/a/*"]}}}"#,
+                ),
+            ],
+            vec![(
+                "../node_modules/preset/generated.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../project/packages/docs/src/b/*"]}}}"#,
+            )],
+        ),
+        (
+            "a missing preset appears above the root",
+            vec![("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#)],
+            vec![(
+                "../node_modules/preset/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../project/packages/docs/src/b/*"]}}}"#,
+            )],
+        ),
+        (
+            OUTSIDE,
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
+                (
+                    "packages/docs/node_modules/preset/package.json",
+                    r#"{"name":"preset","main":"../../../../../generated.json"}"#,
+                ),
+            ],
+            vec![(
+                "../generated.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["project/packages/docs/src/b/*"]}}}"#,
+            )],
         ),
     ];
     for (name, before, after) in cases {
         let files: Vec<_> = base.iter().copied().chain(before).collect();
         let mut project = Project::new(&files);
         let (_, skip, original) = run_with_timings(&project);
-        assert_eq!(skip, None, "{name}");
-        assert_eq!(
-            run_with_timings(&project),
-            (0, None, original.clone()),
-            "{name}"
-        );
+        let expected =
+            (name == OUTSIDE).then_some(fallow_types::cache_rejection::GraphCacheSkip::UnkeyedPath);
+        assert_eq!(skip, expected, "{name}");
+        let (calls, _, warm) = run_with_timings(&project);
+        assert_eq!(calls == 0, skip.is_none(), "{name}");
+        assert_eq!(warm, original, "{name}");
         for (path, content) in after {
             project.write(path, content);
         }

@@ -172,9 +172,10 @@ package parity.
   names the reason and the path, and `--performance` prints them. A new
   `extends` form must be in the walk of `fallow_config::tsconfig_linked_files`,
   or each project that uses the form loses its graph cache. For an `extends`
-  of a package, `crates/graph/src/resolve/missing_tsconfigs.rs` also records
-  each missed path inside the install, because a build step can create the
-  config without a change to an install marker.
+  of a package, `crates/graph/src/resolve/missing_tsconfigs.rs` does the lookup
+  again. It records each missed path, also inside an install and above the
+  root, because a build step can create the config without a change to an
+  install marker. The key must cover each manifest that this lookup reads.
 - The graph cache has two levels of reuse. A run reuses the persisted graph
   only when each file has the same content hash. When a content hash differs
   and each file kept its resolve hash, the run reuses the resolver payload
