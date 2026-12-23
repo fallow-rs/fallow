@@ -344,6 +344,36 @@ is not the default branch. In a full clone, `fallow audit` can detect a base.
 Both integrations write their output files after the analysis. The audit no
 longer counts `fallow-results.json` and `fallow-stderr.log` as changed files.
 
+### Inputs for one command
+
+In v3, both integrations ignored most inputs that the command did not use, and
+the job passed. In v4, the job exits with code 2. The Action checks the inputs
+in its first step. The GitLab template checks them before mutation testing and
+the analysis. The error names each such input and the commands that use it.
+
+| Action input | GitLab variable | Commands that use it |
+|---|---|---|
+| `fail-on-regression`, `tolerance`, `regression-baseline`, `save-regression-baseline` | `FALLOW_FAIL_ON_REGRESSION`, `FALLOW_TOLERANCE`, `FALLOW_REGRESSION_BASELINE`, `FALLOW_SAVE_REGRESSION_BASELINE` | combined run, `dead-code`, `architecture` |
+| `only-analyses`, `skip-analyses` | `FALLOW_ONLY_ANALYSES`, `FALLOW_SKIP_ANALYSES` | combined run, `audit` |
+| `gate`, `worsened` | `FALLOW_AUDIT_GATE`, `FALLOW_AUDIT_WORSENED` | `audit` |
+| `security-gate` | `FALLOW_SECURITY_GATE` | `security` |
+| `score`, `trend`, `save-snapshot`, `min-score`, `min-severity` | `FALLOW_SCORE`, `FALLOW_TREND`, `FALLOW_SAVE_SNAPSHOT`, `FALLOW_MIN_SCORE`, `FALLOW_MIN_SEVERITY` | `health` |
+| `coverage`, `coverage-root` | `FALLOW_COVERAGE`, `FALLOW_COVERAGE_ROOT` | combined run, `health`, `audit` |
+| `runtime-coverage` | `FALLOW_PRODUCTION_COVERAGE` | `health`, `audit`, `security` |
+| `production` | `FALLOW_PRODUCTION` | combined run and each command except `security` |
+| `fail-on-findings` | `FALLOW_FAIL_ON_FINDINGS` | combined run and each command except `fix` |
+| `baseline`, `fail-on-stale-baseline` | `FALLOW_BASELINE`, `FALLOW_FAIL_ON_STALE_BASELINE` | combined run and each command except `fix` and `security` |
+| `save-baseline` | `FALLOW_SAVE_BASELINE` | combined run, `dead-code`, `architecture`, `duplication`, `health` |
+
+In v3, a run without a command also used `score`, `trend` and `save-snapshot`.
+In v4, move them to a separate step or job with the `health` command.
+
+Remove the input, or select a command that uses it. A default value never
+causes this error. In GitLab, a variable in the global `variables:` section
+applies to every job. Set it to `""` in a job whose command does not use it.
+`fallow migrate v4` renames `only` and `skip`, but it does not remove an input
+that the command does not use.
+
 ### GitHub Action
 
 Use `fallow-rs/fallow@v4` with fallow 4. The `version` input defaults to `^4`.
@@ -1946,7 +1976,6 @@ gate at the scope of the saved baseline. A valid empty diff still exits 0.
 ## Notable behavior changes within v4
 
 - **`full_run_reasons[].reason` of `fallow project info --affected-tests` has the new value `test-alias`** (2026-12-22, [#7122](https://github.com/fallow-rs/fallow/issues/7122)): a changed file that only a test alias of the runner config names had the reason `setup-file`. It now has `test-alias`. The full run stays required, and a file that is also a setup file keeps `setup-file`. A script that compares the reason with `setup-file` must also accept `test-alias`.
-- **The GitLab template rejects health and coverage inputs that the command does not use** (2026-12-22, [#7121](https://github.com/fallow-rs/fallow/issues/7121)): with an explicit `FALLOW_COMMAND`, `FALLOW_SCORE`, `FALLOW_TREND` and `FALLOW_SAVE_SNAPSHOT` need `health`, and `FALLOW_COVERAGE` and `FALLOW_COVERAGE_ROOT` need `health` or `audit`. The template ignored them for other commands, and the job now exits 2 before the analysis. Remove the variable from the job, or set the command that uses it.
 - **A code lens of `fallow-lsp` carries a VS Code command only for a client that lists it** (2026-12-22, [#7120](https://github.com/fallow-rs/fallow/issues/7120)): the client lists `fallow.showReferences` and `fallow.noop` in `capabilities.experimental.commands.commands` of `initialize`. Other clients get the same lens title with an empty command. An older VS Code extension with a newer server shows the lens without its click action. Update the extension to restore the action.
 
 ## Notable behavior changes within v3

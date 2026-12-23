@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-case "${INPUT_COMMAND:-}" in
-  ""|dead-code|architecture|duplication|health|audit|security|fix) ;;
-  check) echo "::error::Fallow v4 removed command: check. Use command: dead-code. For the CLI, use \`fallow dead-code\`."; exit 2 ;;
-  dupes) echo "::error::Fallow v4 removed command: dupes. Use command: duplication. For the CLI, use \`fallow duplication\`."; exit 2 ;;
-  *) echo "::error::Invalid Fallow command."; exit 2 ;;
-esac
+# shellcheck source=check-inputs.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/check-inputs.sh"
 
 # shellcheck source=artifacts.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
@@ -151,39 +147,6 @@ refuse_fix_apply() {
 if [ "${INPUT_COMMAND:-}" = fix ] && [ "${INPUT_DRY_RUN:-true}" != true ]; then
   refuse_fix_apply
 fi
-if [ "$INPUT_COMMAND" = security ]; then
-  if [ "${INPUT_PRODUCTION:-}" = true ]; then
-    echo "::error::security does not accept production."
-    exit 2
-  fi
-  if [ -n "${INPUT_BASELINE:-}" ]; then
-    echo "::error::security does not accept baseline."
-    exit 2
-  fi
-  if [ -n "${INPUT_SAVE_BASELINE:-}" ]; then
-    echo "::error::security does not accept save-baseline."
-    exit 2
-  fi
-  if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = true ]; then
-    echo "::error::security does not accept fail-on-stale-baseline."
-    exit 2
-  fi
-fi
-if [ "$INPUT_COMMAND" != health ] && [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVERITY:-}" ]; then
-  echo "::error::Use min-score and min-severity with command: health."
-  exit 2
-fi
-if [ -z "$INPUT_COMMAND" ]; then
-  if [ "${INPUT_SCORE:-}" = true ] || [ "${INPUT_TREND:-}" = true ] || [ -n "${INPUT_SAVE_SNAPSHOT:-}" ]; then
-    echo "::error::Use score, trend and save-snapshot with command: health."
-    exit 2
-  fi
-  if [ -n "${INPUT_COVERAGE:-}${INPUT_COVERAGE_ROOT:-}" ]; then
-    echo "::error::Use coverage and coverage-root with command: health or command: audit."
-    exit 2
-  fi
-fi
-
 
 ARGS=()
 [ -n "$INPUT_COMMAND" ] && ARGS+=("$INPUT_COMMAND")
@@ -236,7 +199,6 @@ case "$INPUT_COMMAND" in
   health)
     [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
-    [ -n "${INPUT_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_PRODUCTION_COVERAGE")
     [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
     [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
     case "${INPUT_SAVE_SNAPSHOT:-}" in
@@ -261,6 +223,17 @@ case "$INPUT_COMMAND" in
   health|audit)
     [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
     [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
+    ;;
+  "")
+    # The run without a command has no coverage flags. The CLI reads these
+    # variables instead.
+    if [ -n "${INPUT_COVERAGE:-}" ]; then export FALLOW_COVERAGE="$INPUT_COVERAGE"; fi
+    if [ -n "${INPUT_COVERAGE_ROOT:-}" ]; then export FALLOW_COVERAGE_ROOT="$INPUT_COVERAGE_ROOT"; fi
+    ;;
+esac
+case "$INPUT_COMMAND" in
+  health|audit|security)
+    [ -n "${INPUT_RUNTIME_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_RUNTIME_COVERAGE")
     ;;
 esac
 

@@ -110,51 +110,92 @@ for command in security duplication dead-code; do
     fi
   done
 done
-for setting in PRODUCTION BASELINE SAVE_BASELINE FAIL_ON_STALE_BASELINE; do
-  rm -f "$RUNNER_TMP/argv"
-  out=$(run_health_gate "$RUNNER_TMP/0.json" security "${prefix}${setting}=true")
-  if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
-    label="${prefix}${setting}"
-    if [ "$prefix" = INPUT_ ]; then label=$(printf '%s' "$setting" | tr '[:upper:]_' '[:lower:]-'); fi
-    assert_contains "$out" "security does not accept $label" "security rejects $label"
-  else
-    fail "security rejects $setting before analysis" "$out"
-  fi
-done
 
-check_health_inputs() {
-  local health_error=$1 coverage_error=$2 setting expected command out
-  for setting in SCORE=true TREND=true SAVE_SNAPSHOT=true SAVE_SNAPSHOT=report.json COVERAGE=coverage.json COVERAGE_ROOT=/src; do
-    expected=$health_error
-    if [[ "$setting" == COVERAGE* ]]; then expected=$coverage_error; fi
-    rm -f "$RUNNER_TMP/argv"
-    out=$(run_health_gate "$RUNNER_TMP/0.json" "" "${prefix}$setting")
-    if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
-      assert_contains "$out" "$expected" "combined run rejects $setting"
+# Each command runs three times: with every input that it uses, with every
+# other input, and with the default of every input. $1 is `action` or
+# `gitlab`, and $2 is the file that declares the defaults.
+check_inputs_per_command() {
+  local integration=$1 declarations=$2 command label input variable type commands name value argv out
+  # shellcheck source=../scripts/input-rules.sh
+  source "$DIR/../../action/scripts/input-rules.sh"
+  # Each input that the Action maps to the CLI has a rule, or this list names
+  # it: the CLI rejects it, or it asks nothing of a command that skips it.
+  local without_rule=" ARGS CHANGED_SINCE CHANGED_WORKSPACES COMMAND CONFIG DRY_RUN FAIL_ON_EMPTY_ANALYSIS
+    FINDINGS_GATE FORMAT NO_CACHE ONLY_RULES REPORT_ONLY ROOT SARIF SKIP_RULES THREADS TYPE_AWARE WORKSPACE "
+  local rules
+  rules=$(input_rules | cut -d " " -f 1 | tr '[:lower:]-' '[:upper:]_')
+  while read -r variable; do
+    if grep -qx "$variable" <<< "$rules" || [[ "$without_rule" == *[[:space:]]"$variable"[[:space:]]* ]]; then
+      pass "$variable has an input rule or needs none"
     else
-      fail "combined run rejects $setting before analysis" "$out"
+      fail "$variable has an input rule or needs none" "add a row to action/scripts/input-rules.sh"
     fi
-  done
+  done < <(grep -o 'INPUT_[A-Z_]*' "$DIR/../../action/scripts/analyze.sh" | sed 's/^INPUT_//' | sort -u)
 
-  for command in health audit; do
-    local inputs=("${prefix}COVERAGE=coverage.json" "${prefix}COVERAGE_ROOT=/src")
-    if [ "$command" = health ]; then
-      inputs+=("${prefix}SCORE=true" "${prefix}TREND=true" "${prefix}SAVE_SNAPSHOT=report.json")
+  # The empty command is the combined run.
+  for command in "" dead-code architecture duplication health audit security fix; do
+    label=${command:-combined}
+    local used=() unused=() defaults=() used_names=() unused_names=()
+    while read -r input variable type commands; do
+      name=$input
+      if [ "$integration" = action ]; then
+        variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
+        value=$(awk -v key="  $input:" '$0 == key { found = 1; next } found && /^  [a-z]/ { exit }
+          found && /^    default:/ { gsub(/^    default: *|\047/, ""); print }' "$declarations")
+      else
+        name=$variable
+        value=$(sed -n "s/^  $variable: \"\([^\"]*\)\".*/\1/p" "$declarations")
+      fi
+      # A user can also write the inactive value of an input without a default.
+      if [ -z "$value" ] && [ "$type" = switch ]; then value=false; fi
+      defaults+=("$variable=$value")
+      # The colon checks that the type prefix of a rule does not match a value.
+      value="x-$input:"
+      if [ "$type" = switch ]; then value=true; fi
+      case " $commands " in
+        *" $label "*) used+=("$variable=$value"); used_names+=("$input") ;;
+        *) unused+=("$variable=$value"); unused_names+=("$name") ;;
+      esac
+    done < <(input_rules)
+
+    rm -f "$RUNNER_TMP/argv" "$RUNNER_TMP/ci-baseline" "$RUNNER_TMP/coverage-env"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${used[@]}")
+    if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
+      argv=$(cat "$RUNNER_TMP/argv")
+      for input in "${used_names[@]}"; do
+        case "$input:$label" in
+          baseline:combined | baseline:audit)
+            assert_contains "$(cat "$RUNNER_TMP/ci-baseline")" "x-baseline" "$label uses baseline"
+            continue ;;
+          coverage:combined | coverage-root:combined)
+            assert_contains "$(cat "$RUNNER_TMP/coverage-env")" "$input=x-$input:" "$label uses $input"
+            continue ;;
+          security-gate:*) value=$'--gate\nx-security-gate' ;;
+          production:* | fail-on-*:* | score:* | trend:*) value="--$input" ;;
+          *) value="--$input"$'\n'"x-$input" ;;
+        esac
+        assert_contains "$argv" "$value" "$label uses $input"
+      done
+    else
+      fail "$label accepts the inputs that it uses" "$out"
     fi
+
     rm -f "$RUNNER_TMP/argv"
-    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${inputs[@]}")
-    if [ "$?" != 0 ]; then
-      fail "$command accepts the inputs" "$out"
-      continue
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${unused[@]}")
+    if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+      for name in "${unused_names[@]}"; do
+        assert_contains "$out" " does not accept $name. " "$label rejects $name"
+      done
+    else
+      fail "$label rejects the inputs that it does not use before analysis" "$out"
     fi
-    local argv
-    argv=$(cat "$RUNNER_TMP/argv")
-    assert_contains "$argv" $'--coverage\ncoverage.json' "$command passes coverage"
-    assert_contains "$argv" $'--coverage-root\n/src' "$command passes the coverage root"
-    if [ "$command" = health ]; then
-      assert_contains "$argv" "--score" "health requests the score"
-      assert_contains "$argv" "--trend" "health requests the trend"
-      assert_contains "$argv" $'--save-snapshot\nreport.json' "health passes the snapshot path"
+
+    rm -f "$RUNNER_TMP/argv"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${defaults[@]}")
+    if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
+      pass "$label accepts the default of each input"
+    else
+      fail "$label accepts the default of each input" "$out"
     fi
   done
 }

@@ -137,11 +137,12 @@ GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new
 ```yaml
 - uses: fallow-rs/fallow@v4
   with:
+    command: health
     score: true
     changed-since: main
 ```
 
-Computes a health score (0-100 with letter grade) in combined mode and enables the health delta header in PR comments.
+Computes a health score (0-100 with letter grade) and enables the health delta header in PR comments. `score`, `trend` and `save-snapshot` need `command: health`. The Action exits 2 when an input is set that the command does not use.
 
 ### GitHub Actions: Severity-Aware PR Quality Gate (Audit)
 
@@ -291,6 +292,7 @@ include:
 fallow:
   extends: .fallow
   variables:
+    FALLOW_COMMAND: "health"
     FALLOW_SCORE: "true"
     FALLOW_TREND: "true"
     FALLOW_COMMENT: "true"
