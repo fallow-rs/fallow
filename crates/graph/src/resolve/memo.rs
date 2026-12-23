@@ -22,7 +22,7 @@ use super::ResolveResult;
 struct FileMemo {
     from_file: PathBuf,
     /// Results for each [`StyleImport`] value.
-    results: [FxHashMap<Box<str>, ResolveResult>; 4],
+    results: [FxHashMap<Box<str>, ResolveResult>; StyleImport::COUNT],
 }
 
 impl FileMemo {

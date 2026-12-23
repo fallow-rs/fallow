@@ -145,7 +145,7 @@ impl StylesheetIds {
 /// import has no syntax of its own.
 pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup {
     match style {
-        StyleImport::Sass => StyleLookup::Sass,
+        StyleImport::Sass | StyleImport::CssFromSass => StyleLookup::Sass,
         StyleImport::Css => StyleLookup::Css,
         StyleImport::Plugin => StyleLookup::Script,
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
@@ -153,6 +153,15 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
             Some("css") => StyleLookup::Css,
             _ => StyleLookup::Script,
         },
+    }
+}
+
+/// The kind of a plain Sass import in this file: a Sass file, or an SFC with a
+/// Sass `<style>` block.
+pub(super) fn sass_import_of(from_file: &Path) -> StyleImport {
+    match style_lookup(StyleImport::None, from_file) {
+        StyleLookup::Sass => StyleImport::None,
+        StyleLookup::Script | StyleLookup::Css => StyleImport::Sass,
     }
 }
 

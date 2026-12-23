@@ -763,3 +763,92 @@ fn stylesheet_imports_through_an_alias_use_the_names_of_their_syntax() {
         );
     }
 }
+
+/// Sass leaves an `@import` with `url()` or a condition in the output, and the CSS
+/// step of the build loads the `.css` file. Sass loads a plain `@import "./theme"`.
+#[test]
+fn a_sass_import_with_a_url_or_a_condition_selects_the_css_file() {
+    for (importer, contents, selected) in [
+        ("a.scss", "@import \"./theme\";", "theme.scss"),
+        ("a.scss", "@import url(\"./theme\");", "theme.css"),
+        ("a.scss", "@import url(theme);", "theme.css"),
+        ("a.scss", "@import \"./theme\" screen;", "theme.css"),
+        ("a.scss", "@import \"./theme\"\n  screen;", "theme.css"),
+        ("a.scss", "@import \"@/theme\" print;", "theme.css"),
+        ("a.scss", "@import \"./theme\", \"b\";", "theme.scss"),
+        ("a.scss", "@import \"./theme\"\n  , \"b\";", "theme.scss"),
+        (
+            "a.sass",
+            "@import \"./theme\"\n.b\n  color: red",
+            "theme.scss",
+        ),
+        (
+            "a.sass",
+            "@import \"./theme\"\n.b\n  background: url(data:a;b)",
+            "theme.scss",
+        ),
+        ("a.sass", "@import \"./theme\" screen\n", "theme.css"),
+        (
+            "a.scss",
+            "@import \"./theme\"\n  supports(font-family: \"b\");",
+            "theme.css",
+        ),
+        (
+            "A.vue",
+            "<style lang=\"scss\">\n@import url(\"./theme\");\n</style>",
+            "theme.css",
+        ),
+        (
+            "A.vue",
+            "<style lang=\"scss\">\n@import \"./theme\";\n</style>",
+            "theme.scss",
+        ),
+        // No `.css` file has this name, so the Sass lookup selects the partial.
+        ("a.scss", "@import \"./only\" screen;", "_only.scss"),
+        ("a.scss", "@import url(\"kit/theme\");", "kit"),
+    ] {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        for (path, contents) in [
+            (
+                "package.json",
+                r#"{"name":"app","main":"src/index.ts","dependencies":{"kit":"1"}}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#,
+            ),
+            ("node_modules/kit/package.json", r#"{"name":"kit"}"#),
+            ("node_modules/kit/theme.css", "a { color: red }\n"),
+            ("src/index.ts", &format!("import './{importer}';\n")),
+            ("src/theme.css", "a { color: red }\n"),
+            ("src/theme.scss", "a { color: red }\n"),
+            ("src/_only.scss", "a { color: red }\n"),
+            (&format!("src/{importer}"), contents),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            std::fs::write(path, contents).expect("file");
+        }
+
+        let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+
+        let unused: Vec<_> = results
+            .unused_files
+            .iter()
+            .filter_map(|issue| issue.file.path.file_name()?.to_str())
+            .chain(
+                results
+                    .unused_dependencies
+                    .iter()
+                    .map(|issue| issue.dep.package_name.as_str()),
+            )
+            .collect();
+        let used: Vec<_> = ["theme.css", "theme.scss", "_only.scss", "kit"]
+            .into_iter()
+            .filter(|name| !unused.contains(name))
+            .collect();
+        assert_eq!(used, [selected], "{contents}");
+        assert!(results.unresolved_imports.is_empty(), "{contents}");
+    }
+}
