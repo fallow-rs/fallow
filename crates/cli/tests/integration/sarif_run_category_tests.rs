@@ -874,7 +874,16 @@ fn bare_sarif_file_includes_health_findings_when_dead_code_is_clean() {
         file_sarif, direct_sarif,
         "health-only --sarif-file must match direct combined --format sarif"
     );
-    assert_distinct_categories(&file_sarif, &["fallow/dead-code/", "fallow/health/"]);
+    // The project has no clones. The empty duplication run closes old alerts.
+    assert_distinct_categories(&file_sarif, &BARE_CATEGORIES);
+    let saved_dir = TempDir::new().expect("saved dir");
+    let saved = saved_dir.path().join("health-only.json");
+    fs::write(&saved, &json_out.stdout).expect("write saved json");
+    assert_eq!(
+        report_from(&saved, root_str),
+        direct_sarif,
+        "report --from must emit the same runs as direct combined SARIF"
+    );
     let health_run = file_sarif["runs"]
         .as_array()
         .expect("runs array")
@@ -890,45 +899,51 @@ fn bare_sarif_file_includes_health_findings_when_dead_code_is_clean() {
     );
 }
 
+/// Code scanning closes the alerts of a category when an upload has a run for
+/// it. A clean analysis gives an empty run, so its fixed alerts close. An
+/// analysis that did not run gives no run, so its real alerts stay open.
 #[test]
-fn clean_duplication_only_combined_sarif_emits_empty_duplication_run() {
+fn clean_combined_sarif_has_a_run_for_each_analysis_that_ran_and_no_other() {
     let tmp = clean_git_project();
     let root = tmp.path().to_str().expect("UTF-8 root");
     let saved_dir = TempDir::new().expect("saved dir");
+    let [dead_code, duplication, health] = BARE_CATEGORIES;
 
-    let direct_out = run_ok(&[
-        "--root",
-        root,
-        "--quiet",
-        "--no-cache",
-        "--only-analyses",
-        "duplication",
-        "--format",
-        "sarif",
-    ]);
-    let direct = parse_json(&direct_out);
-    assert_distinct_categories(&direct, &["fallow/duplication/"]);
-    assert_all_runs_zero_results(&direct);
-    assert_eq!(
-        direct["runs"][0]["tool"]["driver"]["rules"][0]["id"],
-        "fallow/code-duplication"
-    );
+    let cases: [(&[&str], &[&str]); 7] = [
+        (&[], &BARE_CATEGORIES),
+        (&["--only-analyses", "dead-code"], &[dead_code]),
+        (&["--only-analyses", "duplication"], &[duplication]),
+        (&["--only-analyses", "health"], &[health]),
+        // Dead code and architecture share one run.
+        (
+            &["--skip-analyses", "dead-code,architecture"],
+            &[duplication, health],
+        ),
+        (&["--skip-analyses", "duplication"], &[dead_code, health]),
+        (&["--skip-analyses", "health"], &[dead_code, duplication]),
+    ];
+    for (index, (selection, expected)) in cases.into_iter().enumerate() {
+        let run = |format| {
+            let mut args = bare_args(root, format);
+            args.extend_from_slice(selection);
+            run_ok(&args)
+        };
+        let direct = parse_json(&run("sarif"));
+        assert_distinct_categories(&direct, expected);
+        assert_all_runs_zero_results(&direct);
+        if expected == [duplication] {
+            assert_eq!(
+                direct["runs"][0]["tool"]["driver"]["rules"][0]["id"],
+                "fallow/code-duplication"
+            );
+        }
 
-    let json_out = run_ok(&[
-        "--root",
-        root,
-        "--quiet",
-        "--no-cache",
-        "--only-analyses",
-        "duplication",
-        "--format",
-        "json",
-    ]);
-    let saved = saved_dir.path().join("duplication-only.json");
-    fs::write(&saved, &json_out.stdout).expect("write saved json");
-    let replayed = report_from(&saved, root);
-    assert_eq!(
-        replayed, direct,
-        "report --from must emit the same empty duplication run as direct combined SARIF"
-    );
+        let saved = saved_dir.path().join(format!("{index}.json"));
+        fs::write(&saved, &run("json").stdout).expect("write saved json");
+        assert_eq!(
+            report_from(&saved, root),
+            direct,
+            "{selection:?}: report --from must match direct combined SARIF"
+        );
+    }
 }

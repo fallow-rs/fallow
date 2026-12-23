@@ -1434,18 +1434,12 @@ fn build_combined_sarif<'a>(
 
     if let Some(result) = duplication {
         let input = report::api_duplication_sarif_input(&result.report, &result.config.root);
-        let sarif = fallow_output::duplication_run_sarif_document(input).or_else(|| {
-            (check.is_none() && health.is_none()).then(|| {
-                fallow_output::duplication_sarif_document(
-                    input.report,
-                    input.root,
-                    input.rule_builder,
-                )
-            })
+        // Code scanning closes the alerts of a category only when an upload has
+        // a run for it, so a report with no clone groups gives an empty run.
+        let sarif = fallow_output::duplication_run_sarif_document(input).unwrap_or_else(|| {
+            fallow_output::duplication_sarif_document(input.report, input.root, input.rule_builder)
         });
-        if let Some(sarif) = sarif {
-            combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
-        }
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
 
     if let Some(result) = health {
