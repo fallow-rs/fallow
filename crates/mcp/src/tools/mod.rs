@@ -220,6 +220,15 @@ fn min_occurrences_from_param(value: Option<u32>) -> Result<Option<usize>, Strin
     }
 }
 
+fn min_tokens_from_param(value: Option<u32>) -> Result<Option<usize>, String> {
+    let value = value.map(|value| value as usize);
+    if let Some(tokens) = value {
+        fallow_config::validate_min_tokens(tokens)
+            .map_err(|reason| validation_error_body(format!("min_tokens {reason}")))?;
+    }
+    Ok(value)
+}
+
 fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
     fallow_engine::programmatic::validate_duplication_threshold(value)
         .map_err(|err| validation_error_body(err.message))

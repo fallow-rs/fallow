@@ -540,7 +540,7 @@ impl ToApiOptions for DuplicationOptions {
             )?,
             mode: parse_duplication_mode(value.mode)?,
             near: value.near,
-            min_tokens: value.min_tokens.map(|n| n as usize),
+            min_tokens: analysis_input::min_tokens(value.min_tokens)?,
             min_lines: value.min_lines.map(|n| n as usize),
             min_occurrences: match value.min_occurrences {
                 Some(n) if n < 2 => {

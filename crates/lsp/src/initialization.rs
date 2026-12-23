@@ -121,13 +121,13 @@ pub struct LspDuplicationOptions {
 }
 
 impl LspDuplicationOptions {
-    /// The duplication inputs of the editor. A `minOccurrences` below 2 is
-    /// not an input, so the config value stays.
+    /// The duplication inputs of the editor. A `minOccurrences` below 2 or a
+    /// `minTokens` of 0 is not an input, so the config value stays.
     pub fn inputs(&self) -> DuplicationInputs {
         DuplicationInputs {
             mode: self.mode,
             near: self.near,
-            min_tokens: self.min_tokens,
+            min_tokens: self.min_tokens.filter(|min| *min >= 1),
             min_lines: self.min_lines,
             min_occurrences: self.min_occurrences.filter(|min| *min >= 2),
             threshold: self.threshold,

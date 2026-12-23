@@ -210,6 +210,14 @@ variable to a function in the class.
   `audit.worsened` on, a function can exceed its anchor and margin without an
   edit. The same command saves new anchors.
 
+## Minimum token count in v4 (2026-12-23)
+
+`duplication.minTokens: 0` and `fallow duplication --min-tokens 0` exit with
+code 2. The MCP tools and the Node bindings refuse the value too. In version 3,
+Fallow found no clone with this value, so the duplication gate passed on every
+project. Use 1 or more. To turn duplication off, set the `code-duplication`
+rule to `off`.
+
 ## Health exit gates in v4 (2026-12-16)
 
 Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`,

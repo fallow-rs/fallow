@@ -254,6 +254,9 @@ fn duplication_and_trace_refuse_a_bad_mode_or_occurrence_count() {
         );
         assert!(text.contains("(got 1)"), "{text}");
     }
+    for text in refusals(json!({ "min_tokens": 0 })) {
+        assert!(text.contains("min_tokens must be at least 1"), "{text}");
+    }
     let blank = duplication(json!({ "mode": "" })).expect("a blank mode is not set");
     assert_eq!(blank.mode, None);
 }
