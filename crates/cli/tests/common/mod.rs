@@ -534,7 +534,11 @@ fn json_file_path(cmd: &Command) -> Option<std::path::PathBuf> {
 /// file means that the run printed no report, so the process must exit with 2
 /// and stdout must not hold a report.
 fn assert_json_file_exit_code(cmd: &Command, output: &CommandOutput) {
-    let Some(text) = json_file_path(cmd).and_then(|path| std::fs::read_to_string(path).ok()) else {
+    // A second read of a named pipe waits for a writer and never returns.
+    let Some(text) = json_file_path(cmd)
+        .filter(|path| path.is_file())
+        .and_then(|path| std::fs::read_to_string(path).ok())
+    else {
         return;
     };
     if text.is_empty() {

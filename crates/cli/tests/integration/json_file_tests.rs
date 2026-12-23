@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::common::{
     CommandOutput, commit_all, copy_fixture, fixture_path, git, run_fallow, run_fallow_combined,
-    run_fallow_raw, strip_volatile_fields,
+    run_fallow_raw, run_fallow_raw_with_env, strip_volatile_fields,
 };
 
 const FIXTURE: &str = "basic-project";
@@ -267,16 +267,22 @@ fn a_trace_option_is_refused_before_the_file_is_touched() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
     fs::write(&file, "{\"old\": true}\n").unwrap();
-    for (command, trace) in [
-        ("dead-code", ["--trace-file", "src/utils.ts"]),
-        ("duplication", ["--trace", "src/utils.ts:1"]),
+    for (command, trace, option) in [
+        ("dead-code", ["--trace-file", "src/utils.ts"], "--json-file"),
+        (
+            "dead-code",
+            ["--trace-file", "src/utils.ts"],
+            "--sarif-file",
+        ),
+        ("duplication", ["--trace", "src/utils.ts:1"], "--json-file"),
     ] {
         let mut args = trace.to_vec();
-        args.extend(["--json-file", arg(&file)]);
+        args.extend([option, arg(&file)]);
         let result = run_fallow(command, FIXTURE, &args);
         assert_eq!(result.code, 2, "{command}: {}", result.stderr);
         assert!(
-            result.stderr.contains("A trace option replaces the report"),
+            result.stderr.contains("A trace option replaces the report")
+                && result.stderr.contains(option),
             "{command}: {}",
             result.stderr
         );
@@ -370,6 +376,65 @@ fn sarif_file_and_json_file_write_both_files() {
         report["request_outcomes"]["sarif-file"]["status"], "applied",
         "{report}"
     );
+}
+
+/// The JSON file is complete before the run writes its other output. A later
+/// write that fails gives exit code 2, and the file must not say that the run
+/// passed.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_json_file_has_the_exit_code_of_a_later_failed_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("report.json");
+    let run = |args: &[&str], envs: &[(&str, &str)]| {
+        let root = fixture_path(FIXTURE);
+        let mut all = vec!["dead-code", "--root", arg(&root), "--report-only"];
+        all.extend_from_slice(args);
+        all.extend(["--json-file", arg(&file)]);
+        run_fallow_raw_with_env(&all, envs)
+    };
+
+    let passed = run(&["--format", "json"], &[]);
+    assert_eq!(passed.code, 0, "stderr: {}", passed.stderr);
+    let mut expected = canonical(&read(&file));
+    assert_eq!(expected["exit_code"], 0);
+    expected["exit_code"] = 2.into();
+
+    let details = ("FALLOW_PR_DETAILS_FILE", "/dev/full");
+    for (args, envs) in [
+        (&["--output-file", "/dev/full"][..], &[][..]),
+        (&["--format", "pr-comment-github"], &[details]),
+    ] {
+        let failed = run(args, envs);
+        assert_eq!(failed.code, 2, "{args:?}: {}", failed.stderr);
+        assert_eq!(canonical(&read(&file)), expected, "{args:?}");
+    }
+}
+
+/// The reader of a named pipe sees the end of the file when the last writer
+/// closes it, so the run must open the pipe one time only.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_gets_the_whole_report() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo: {made}");
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let pipe = pipe.clone();
+        move || sender.send(read(&pipe))
+    });
+    let result = run_fallow("dead-code", FIXTURE, &["--json-file", arg(&pipe)]);
+    assert!(result.code <= 1, "stderr: {}", result.stderr);
+    let text = received
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the reader sees the end of the report");
+    let report = canonical(&text);
+    assert_eq!(report["kind"], "dead-code");
 }
 
 fn audit_repo() -> tempfile::TempDir {

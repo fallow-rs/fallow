@@ -713,8 +713,11 @@ fn write_pr_details_sidecar(artifact: &PrDetailsArtifact) {
 /// it is set and not empty. The write goes through the same check as
 /// `--output-file`, so a sidecar path that resolves outside the allowed
 /// directories, for example through a symlink in the checkout, is not
-/// written. A failed write is a warning, because the comment itself is the
-/// main output.
+/// written.
+///
+/// A failed write keeps the old file and gives the run exit code 2. The
+/// comment still prints. A reader that closes its pipe early keeps the exit
+/// code, as on stdout.
 fn write_sidecar(var: &str, label: &str, value: &impl serde::Serialize) {
     let Ok(path) = std::env::var(var) else {
         return;
@@ -723,17 +726,24 @@ fn write_sidecar(var: &str, label: &str, value: &impl serde::Serialize) {
         return;
     }
     let result = serde_json::to_string_pretty(value)
-        .map_err(|e| e.to_string())
+        .map_err(std::io::Error::from)
         .and_then(|json| {
-            fallow_engine::write_guard::write_file(
+            fallow_engine::write_guard::replace_file(
                 std::path::Path::new(&path),
                 json.as_bytes(),
                 fallow_engine::write_guard::WriteTarget::Path,
             )
-            .map_err(|e| e.to_string())
+            .map_err(std::io::Error::from)
         });
-    if let Err(e) = result {
-        eprintln!("warning: failed to write {label} '{path}': {e}");
+    match result {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            eprintln!("Warning: failed to write {label} '{path}': {e}");
+        }
+        Err(e) => {
+            eprintln!("Error: failed to write {label} '{path}': {e}");
+            crate::requests::unwritten_report_file();
+        }
     }
 }
 

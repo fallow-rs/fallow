@@ -2211,15 +2211,25 @@ These reports have a different meaning of `exit_code`:
 If Fallow cannot write a report file, the process exits 2, with or without
 findings and also with `--report-only`. This applies to `--output-file`,
 `--json-file`, `--sarif-file`, `--save-baseline`, `--save-regression-baseline`
-and `--save-snapshot`.
+and `--save-snapshot`. It also applies to the three files that the GitHub
+Action and the GitLab template request for a pull request comment. The comment
+itself still prints. A failed write keeps the old content of the file.
 
 - When only the file of `--sarif-file` or `--json-file` fails after the
   analysis, the report on stdout is complete and its `exit_code` is 2. Version
   3 kept the exit code of the findings for `--sarif-file`. `security` printed
   an error document in place of its report.
-- When `--output-file` or `--sarif-file` points to a named pipe and the reader
-  closes it before the end of the report, the exit code does not change. The same applies
-  to `fallow | head`.
+- When a save option fails, stdout has an error document in place of the
+  report. The saved file is the purpose of that run.
+- When another output fails after Fallow wrote the file of `--json-file`,
+  Fallow changes the `exit_code` in that file to 2. If Fallow cannot change
+  the file, it empties the file. A device or a named pipe keeps the first
+  document.
+- When a report option names a pipe and the reader closes it before the end of
+  the report, the exit code does not change. The same applies to
+  `fallow | head`.
+- A trace option of `dead-code` replaces the findings report. With
+  `--sarif-file` or `--json-file`, the run exits 2 before the analysis.
 
 Findings and completeness answer different questions. Thus `exit_code` can be
 2 when the audit `verdict` is `pass` or a gate has a different status. A CI
