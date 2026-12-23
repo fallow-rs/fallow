@@ -43,6 +43,9 @@ pub const DUPLICATE_TEST_IDS_CODE: &str = "duplicate-test-ids";
 /// The code of the run finding for tests that the dry run skipped or marked as
 /// todo, in a test file of the plan. Such a test checks nothing.
 pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
+/// The code of the run finding for a run whose tests failed with no active
+/// mutant after they passed in the dry run.
+pub const UNRELIABLE_BASELINE_CODE: &str = "unreliable-baseline";
 
 crate::wire::report_version!(MutationSchemaVersion);
 
@@ -970,7 +973,7 @@ pub struct MutationRunFinding {
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
     /// `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
-    /// `worktree-changed` or `worktree-check-failed`.
+    /// `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
     pub code: String,
     /// A description.
     pub message: String,

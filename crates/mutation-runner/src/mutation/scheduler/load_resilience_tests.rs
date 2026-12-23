@@ -1095,3 +1095,58 @@ fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_o
     let cached = reloaded_ok.get("m1", key).expect("cached survivor");
     assert_eq!(cached.status, MutantStatus::Survived);
 }
+
+/// A request lists the fast test `t2` before the slow test `t1`, and the runner
+/// runs the file in its own order. The control run of a kill by `t2` thus needs
+/// `t1`, which gives `t2` its state.
+#[test]
+fn the_control_run_of_an_error_kill_has_the_earlier_tests_of_its_file() {
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            dry.tests[0].duration_ms = Some(11_000.0);
+            dry
+        },
+        |_, run| Ok(error_kill(run, &tid("t2"), 120_000.0)),
+    ))
+    .with_control(|_, run| {
+        Ok(if run.test_ids.contains(&tid("t1")) {
+            default_control(run)
+        } else {
+            error_kill(run, &tid("t2"), 5.0)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(outcome.baseline_failures, []);
+}
+
+/// The request is `t3`, `t2`, `t1` and the file order is `t1`, `t2`, `t3`. The
+/// killer `t2` ends the run, so `t3` did not run. A control run with `t3` can
+/// fail it for another reason, and Fallow then drops a valid test.
+#[test]
+fn the_control_run_of_an_error_kill_has_no_later_test_of_its_file() {
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            dry.tests = [("t1", 11_000.0), ("t2", 2.0), ("t3", 1.0)]
+                .map(|(name, ms)| test(name, ms, TestStatus::Pass))
+                .to_vec();
+            dry.hits = dry
+                .tests
+                .iter()
+                .map(|test| (test.test_id.clone(), vec!["m1".to_owned()]))
+                .collect();
+            dry
+        },
+        |_, run| Ok(error_kill(run, &tid("t2"), 120_000.0)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(spawner.runs()[0].1.test_ids, ["t3", "t2", "t1"].map(tid));
+    let controls = spawner.controls();
+    let (_, control) = controls.last().expect("a control run");
+    assert_eq!(control.test_ids, ["t2", "t1"].map(tid));
+}

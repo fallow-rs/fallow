@@ -190,6 +190,7 @@ pub(super) fn retry_suspects(
         let Some(first) = firsts.get(&job.id) else {
             continue;
         };
+        outcome.lost_coverage.note_run(&job, &attempt);
         let id = job.id.clone();
         let mut attempts = first_runs.remove(&id).unwrap_or_default();
         attempts.extend(attempt.records());
@@ -323,6 +324,7 @@ fn confirm_retries(
         let Some(mut entry) = pending.remove(&job.id) else {
             continue;
         };
+        outcome.lost_coverage.note_run(&job, &attempt);
         let decision = entry.confirm(&job, &attempt);
         let id = job.id.clone();
         entry.attempts.extend(attempt.records());

@@ -170,6 +170,13 @@ impl Worker<'_> {
                         );
                     }
                 }
+                self.note_contradictions(
+                    RESTARTED_DRY_RUN_FAILURE,
+                    result
+                        .tests
+                        .iter()
+                        .map(|test| (test.test_id.as_str(), test.status, test.message.as_deref())),
+                );
                 self.known_tests = result
                     .tests
                     .into_iter()
@@ -375,6 +382,7 @@ impl Worker<'_> {
                 Proven::Kept(attempt)
             }
             Some(failed) if !failed.failed_tests.is_empty() => {
+                self.note_control_contradictions(ADOPTED_TEST_FAILURE, &result);
                 for test in &failed.failed_tests {
                     self.known_tests.remove(&test.test_id);
                     self.unproven.remove(&test.test_id);

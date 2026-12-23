@@ -57,6 +57,7 @@ pub mod modes;
 mod retry_set;
 mod split;
 pub mod targets;
+mod unreliable;
 mod verdict;
 mod window;
 mod worker_checks;
@@ -72,6 +73,7 @@ use jobs::build_jobs;
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
 use targets::{TargetFiles, check_targets, config_targets, retries_unique_kill};
+pub use unreliable::LostCoverage;
 use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
@@ -337,6 +339,9 @@ pub struct ScheduleOutcome {
     /// The test ids that the dry run reports more than one time, sorted.
     pub duplicate_test_ids: Vec<String>,
     pub baseline_failures: Vec<BaselineFailure>,
+    /// The mutants that ran without one of their covering tests. Empty after
+    /// the schedule ends.
+    pub lost_coverage: LostCoverage,
     pub unloaded_paths: Vec<String>,
     /// The static test files that the runner does not list, in plan order. Their
     /// tests never ran, so the result of their mutants is not conclusive.
@@ -390,6 +395,7 @@ impl ScheduleOutcome {
             test_files: FxHashMap::default(),
             duplicate_test_ids: Vec::new(),
             baseline_failures: Vec::new(),
+            lost_coverage: LostCoverage::default(),
             unloaded_paths: Vec::new(),
             undiscovered_test_files: Vec::new(),
             findings: Vec::new(),
@@ -705,7 +711,7 @@ struct Worker<'a> {
     memo: &'a ControlMemo,
     /// The test index of the first dry run, when the runner can take it.
     index: Option<&'a TestIndex>,
-    /// The dry-run facts of the mutant phases. `None` in the setup checks.
+    /// The facts of the dry run.
     facts: Option<&'a DryRunFacts>,
     /// The taken tests that did not yet pass in this companion, with the
     /// test file of each.
@@ -1141,7 +1147,13 @@ impl<'a> Worker<'a> {
             ));
         };
         let outcome = match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) => control_outcome(&tests, &result, timeout_ms),
+            Ok(Response::Run(result)) => {
+                let outcome = control_outcome(&tests, &result, timeout_ms);
+                if let ControlOutcome::Failed(_) = outcome {
+                    self.note_control_contradictions(CONTROL_RUN_FAILURE, &result);
+                }
+                outcome
+            }
             Ok(_) => ControlOutcome::Fault("run gave no run_result".to_owned()),
             Err(LinkFault::Timeout) => ControlOutcome::TimedOut(format!(
                 "the companion gave no result within {} ms",
@@ -1697,6 +1709,7 @@ fn record_first_runs(
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
     for (job, mut attempt) in attempts {
+        outcome.lost_coverage.note_run(&job, &attempt);
         let mut suspect = match retry_of(
             config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             &job,
@@ -1729,12 +1742,16 @@ fn record_first_runs(
             suspect.flags = suspect.flags.without(JobFlags::SHARE_PROCESS);
         }
         if let Some(suspect) = &mut suspect
-            && attempt.status == MutantStatus::Timeout
+            && matches!(
+                attempt.status,
+                MutantStatus::Timeout | MutantStatus::Survived
+            )
             && (!attempt.dropped_tests.is_empty()
                 || attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS))
         {
             // The first pass ran without every covering test, so a timed-out
-            // retry does not confirm the full test set for the cache.
+            // retry does not confirm the full test set for the cache or the
+            // journal.
             suspect.cache_key = None;
         }
         if let Some(suspect) = suspect {
@@ -1973,6 +1990,7 @@ pub fn run_schedule_with_progress(
     }
     start.restore_covering(&mut outcome);
     overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
+    unreliable::mark_unreliable_run(plan, &facts, &mut outcome, &memo);
     finish_outcome(&mut outcome, &memo);
     outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)

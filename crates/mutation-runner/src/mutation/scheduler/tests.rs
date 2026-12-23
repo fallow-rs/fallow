@@ -3898,6 +3898,8 @@ mod time_cap_tests;
 mod timeout_cause_tests;
 #[path = "timeout_check_tests.rs"]
 mod timeout_check_tests;
+#[path = "unreliable_tests.rs"]
+mod unreliable_tests;
 #[path = "verdict_model.rs"]
 mod verdict_model;
 #[path = "worker_checks_tests.rs"]

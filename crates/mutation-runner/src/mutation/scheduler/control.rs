@@ -256,7 +256,10 @@ pub(super) type ControlCell = Arc<Mutex<Option<ControlVerdict>>>;
 pub(super) struct ControlMemo {
     entries: Mutex<FxHashMap<Vec<String>, ControlCell>>,
     pub(super) failed_tests: Mutex<BTreeMap<String, String>>,
-    restarted_failures: Mutex<BTreeMap<String, RestartedFailure>>,
+    restarted_failures: Mutex<BTreeMap<String, TestFailure>>,
+    /// The tests that failed in a control run although they ran after the same
+    /// tests as in the dry run, with their failure. See [`super::unreliable`].
+    pub(super) contradicted: Mutex<super::unreliable::ContradictedTests>,
     /// The control result of each killer of a run of part of a test file,
     /// in a run of only that killer. See [`super::partial_kill`].
     partial: Mutex<FxHashMap<String, PartialCell>>,
@@ -272,8 +275,8 @@ pub(super) struct ControlMemo {
 /// failed with no active mutant, `None` before a result.
 pub(super) type PartialCell = Arc<Mutex<Option<bool>>>;
 
-/// Why a test did not pass in a restarted companion, and its first error.
-type RestartedFailure = (&'static str, Option<String>);
+/// Why a test did not pass with no active mutant, and its first error.
+pub(super) type TestFailure = (&'static str, Option<String>);
 
 impl ControlMemo {
     /// The cell of `tests`. A thread that holds the lock of the cell runs
@@ -354,7 +357,7 @@ impl ControlMemo {
 
     /// The first failure of `test` in a restarted companion. A test with no
     /// noted failure did not pass in the dry run of a restarted companion.
-    fn restarted_failure(&self, test: &str) -> RestartedFailure {
+    fn restarted_failure(&self, test: &str) -> TestFailure {
         self.restarted_failures
             .lock()
             .ok()

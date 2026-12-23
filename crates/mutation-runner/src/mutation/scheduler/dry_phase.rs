@@ -589,6 +589,7 @@ fn self_check(
     };
     let mut worker = Worker::new(runner.spawner, runner.config, scope, runner.memo);
     worker.index = runner.index;
+    worker.facts = Some(facts);
     if let Some(warm) = warm {
         worker.link = Some(warm.link);
         worker.known_tests = warm.known;
@@ -727,6 +728,7 @@ pub(super) fn checked_jobs(
     for test in &kept {
         runner.memo.note_fails_without_earlier(&test.test_id);
     }
+    unreliable::note_self_check((plan, facts, context), &failed, &mut outcome.lost_coverage);
     runner.memo.mark_failed(&failed, CONTROL_RUN_FAILURE);
     let (jobs, links) = if failed.is_empty() {
         outcome.results.extend(first_jobs.results);

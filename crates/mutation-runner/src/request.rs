@@ -140,15 +140,12 @@ fn run(
     if let Some(bytes) = &verdicts {
         runner::apply_mutation_verdicts(&mut report, bytes)?;
     }
-    report.gate_outcomes = mutation_gate_outcomes(
-        report.summary.score,
-        min_score,
-        report.summary.coverage,
-        min_coverage,
-    );
+    let (score, coverage) = runner::mutation::gate_measurements(&report);
+    report.gate_outcomes = mutation_gate_outcomes(score, min_score, coverage, min_coverage);
     if report_only && let Some(gates) = &mut report.gate_outcomes {
         gates.make_advisory();
     }
+    let blocked = runner::mutation::unreliable_gate_error(&report).or(blocked);
     let exit_code = blocked
         .as_ref()
         .map_or_else(|| run_exit_code(&report), |error| error.exit_code);

@@ -18,7 +18,8 @@ use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::mutation::run_exit_code;
 use fallow_mutation_runner::mutation::complete_file_digests;
 use fallow_mutation_runner::mutation::{
-    MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error,
+    MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error, gate_measurements,
+    unreliable_gate_error,
 };
 use fallow_mutation_runner::{
     MutationReportOptions, MutationRunOptions, MutationRunScope, WitnessValues,
@@ -337,13 +338,18 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     }
     // After the verdicts: an equivalent mutant is no lost detection.
     let compare_blocked = compare::apply(baseline.as_ref(), &mut report)?;
-    let blocked = blocked.or(compare_blocked);
+    let (score, coverage) = gate_measurements(&report);
     report.gate_outcomes = crate::gates::mutation_gate_outcomes(
-        report.summary.score,
+        score,
         thresholds.min_score,
-        report.summary.coverage,
+        coverage,
         thresholds.min_coverage,
     );
+    // First: a run with no test result can have the same cause, and the other
+    // errors then name a wrong repair.
+    let blocked = unreliable_gate_error(&report)
+        .or(blocked)
+        .or(compare_blocked);
     let exit = blocked
         .as_ref()
         .map_or_else(|| run_exit_code(&report), |error| error.exit_code);

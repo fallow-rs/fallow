@@ -446,6 +446,7 @@ mod tests {
             file_setup: BTreeMap::from([(FILE.to_owned(), 50.0)]),
             foreign_durations: FxHashSet::default(),
             file_order: FxHashMap::default(),
+            duplicates: FxHashSet::default(),
         };
         let second = Duration::from_secs(1);
         let dry_run = CompanionStart::new(Duration::ZERO, second, &facts, false);
