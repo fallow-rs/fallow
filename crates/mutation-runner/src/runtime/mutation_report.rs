@@ -196,7 +196,8 @@ fn recheck_command(
 /// `windows` the shell is not known: `cmd` and PowerShell have no common
 /// quoting for the listed characters.
 fn has_one_reading(path: &str, windows: bool) -> bool {
-    !path.contains(char::is_control) && !(windows && path.contains(['$', '`', '%', '!', '"']))
+    let expands_on_windows = windows && path.contains(['$', '`', '%', '!', '"']);
+    !path.contains(char::is_control) && !expands_on_windows
 }
 
 /// `path` as a command in `root` names it: relative to `root` when `root`
