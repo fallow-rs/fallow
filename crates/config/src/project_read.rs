@@ -160,6 +160,8 @@ pub fn scope_generation() -> u64 {
 /// lock opens. So no thread can read an old entry in the new generation and
 /// keep it in a cache of its own.
 pub fn clear_project_scope_bases() {
+    #[cfg(test)]
+    let _turn = tests::clear_turn();
     let mut bases = SCOPE_BASES
         .get_or_init(Mutex::default)
         .lock()
@@ -606,6 +608,17 @@ mod tests {
     /// race test hides the race of the other one, so they take turns.
     static RACE_TURN: Mutex<()> = Mutex::new(());
 
+    /// Each clear in this test binary waits for this lock.
+    static CLEAR_TURN: Mutex<()> = Mutex::new(());
+
+    /// Keep the shared scope bases until the guard drops. A clear on the same
+    /// thread waits forever.
+    pub fn clear_turn() -> std::sync::MutexGuard<'static, ()> {
+        CLEAR_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Run the hook of this thread one time when it waits for `point`.
     pub(super) fn run_hook(point: Pause) {
         let action = HOOK.with_borrow_mut(|hook| hook.take_if(|(at, _)| *at == point));
@@ -689,6 +702,8 @@ mod tests {
 
     #[test]
     fn a_directory_inside_the_scope_base_is_checked_once() {
+        // A clear from another test between two calls causes one more check.
+        let _turn = clear_turn();
         let base = Path::new("/scope-cache-test/base");
         let dir = base.join("packages/a");
         let checks = std::cell::Cell::new(0);
