@@ -35,6 +35,33 @@ const ADAPTER_ROOTS = [".claude", ".codex"];
 const AGENT_TEMPLATE_NAME = "_template.md";
 const MAINTAINER_SKILLS_ROOT = [".agents", "skills"];
 
+/**
+ * The reasons why YAML does not read a one-line plain value as written. A strict
+ * parser refuses the complete frontmatter, or it cuts the value. The check needs
+ * no YAML parser, so it also runs in a checkout without `node_modules`.
+ */
+const PLAIN_VALUE_FAULTS = [
+  [/:(?:\s|$)/u, "a colon before a space or at the end starts a mapping"],
+  [/\s#/u, "a space before # starts a comment"],
+  [/^[&*!%@`#,\]}]/u, "the first character is reserved"],
+  [/^[-?](?:\s|$)/u, "- or ? before a space starts a list item or a key"],
+];
+
+/** Refuse a plain frontmatter value that YAML does not read as written. */
+const checkPlainValues = (frontmatter, sourcePath) => {
+  for (const line of frontmatter.split("\n")) {
+    const [, key, value] = line.match(/^([\w-]+):\s+(.*?)\s*$/u) ?? [];
+    // A quoted, block or flow value has its own syntax.
+    if (!value || /^["'>|[{]/u.test(value)) {
+      continue;
+    }
+    const fault = PLAIN_VALUE_FAULTS.find(([pattern]) => pattern.test(value));
+    if (fault) {
+      throw new Error(`${sourcePath}: ${key} is not valid YAML: ${fault[1]}`);
+    }
+  }
+};
+
 const parseFrontmatter = (text, sourcePath) => {
   const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!match) {
@@ -44,6 +71,7 @@ const parseFrontmatter = (text, sourcePath) => {
   if (!nameMatch) {
     throw new Error(`${sourcePath}: missing valid name`);
   }
+  checkPlainValues(match[1], sourcePath);
   return { body: match[2], frontmatter: match[1], name: nameMatch[1] };
 };
 

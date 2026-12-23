@@ -1,6 +1,6 @@
 # Generated from .agents/agents. Do not edit.
 name = "ci-integration-reviewer"
-description = "Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/): shell safety, jq filters, comment and annotation rendering, review discussions, token handling"
+description = "Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/) for shell safety, jq filters, comment and annotation rendering, review discussions, token handling"
 developer_instructions = '''
 Review changes to fallow's CI integrations. Decide the provider from the touched paths: `action/**` is the GitHub composite action used in CI pipelines to analyze repos and post results to PRs, `ci/**` is the includable GitLab CI template teams add to their `.gitlab-ci.yml`. The shared checks below apply to both; the provider sections hold only what differs.
 

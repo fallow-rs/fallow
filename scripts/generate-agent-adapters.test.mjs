@@ -157,6 +157,37 @@ test("refuses a Codex agent description that is not a plain YAML scalar", () => 
   }
 });
 
+test("refuses a plain frontmatter value that is not valid YAML", () => {
+  const repoRoot = createRepo();
+  const sources = [
+    [join(repoRoot, ".agents", "agents", "rust-reviewer.md"), "rust-reviewer"],
+    [join(repoRoot, ".agents", "skills", "review", "SKILL.md"), "review"],
+  ];
+  const refused = [
+    ["Reviews code (Rust): safety", /starts a mapping/],
+    ["Reviews code:", /starts a mapping/],
+    ["Reviews code # and docs", /starts a comment/],
+    ...[..."&*!%@`#,]}"].map((first) => [`${first}Reviews code`, /first character is reserved/]),
+    ["- Reviews code", /starts a list item or a key/],
+    ["? Reviews code", /starts a list item or a key/],
+  ];
+  const accepted = ["Reviews a:b and C# (crates/**)", "-v and ?x flags", "Reviews https://x.y"];
+  for (const [source, name] of sources) {
+    const original = readFileSync(source, "utf8");
+    const write = (description) =>
+      writeFileSync(source, `---\nname: ${name}\ndescription: ${description}\n---\n\nBody.\n`);
+    for (const [description, message] of refused) {
+      write(description);
+      assert.throws(() => generateAgentAdapters({ repoRoot }), message, description);
+    }
+    for (const description of accepted) {
+      write(description);
+      assert.doesNotThrow(() => generateAgentAdapters({ repoRoot }), description);
+    }
+    writeFileSync(source, original);
+  }
+});
+
 test("refuses a Codex agent body with a control character", () => {
   const repoRoot = createRepo();
   writeFileSync(

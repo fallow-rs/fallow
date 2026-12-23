@@ -1,6 +1,6 @@
 ---
 name: ci-integration-reviewer
-description: Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/): shell safety, jq filters, comment and annotation rendering, review discussions, token handling
+description: Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/) for shell safety, jq filters, comment and annotation rendering, review discussions, token handling
 tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
