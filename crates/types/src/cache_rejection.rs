@@ -144,6 +144,8 @@ pub enum GraphCacheSkip {
     },
     /// A resolved path has no cache key that is safe to restore.
     UnkeyedPath,
+    /// The cache file could not be written.
+    WriteFailed,
 }
 
 impl GraphCacheSkip {
@@ -155,6 +157,9 @@ impl GraphCacheSkip {
                 format!("the cache key does not cover the tsconfig input {path}")
             }
             Self::UnkeyedPath => "a resolved path has no safe cache key".to_string(),
+            Self::WriteFailed => {
+                "the cache file could not be written; check the path and permissions".to_string()
+            }
         }
     }
 }

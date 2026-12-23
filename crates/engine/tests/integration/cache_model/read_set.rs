@@ -553,8 +553,6 @@ fn a_preset_that_one_workspace_lacks_keeps_the_graph_cache_until_its_install() {
     assert_eq!(skip, None);
     assert_eq!(run_with_timings(&project), (0, None, original.clone()));
 
-    // A copy of the package without an install marker, so only the missed
-    // lookup can refuse the cache.
     project.write(
         "packages/lib/node_modules/preset/base.json",
         r##"{"compilerOptions":{"paths":{"#dep":["../../src/dep.ts"]}}}"##,
@@ -565,18 +563,114 @@ fn a_preset_that_one_workspace_lacks_keeps_the_graph_cache_until_its_install() {
     assert_eq!(installed, project.observe_cold().analysis);
 }
 
+/// A package can get its config without an install marker: a build step
+/// writes the file, or a new copy appears closer to the config.
+#[test]
+fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
+    let base = [
+        ("package.json", MONOREPO),
+        (
+            "packages/docs/package.json",
+            r#"{"name":"docs","main":"src/index.ts"}"#,
+        ),
+        ("packages/docs/src/index.ts", "import '@/x';\n"),
+        ("packages/docs/src/a/x.ts", "export {};\n"),
+        ("packages/docs/src/b/x.ts", "export {};\n"),
+        (
+            "packages/lib/package.json",
+            r#"{"name":"lib","main":"src/index.ts"}"#,
+        ),
+        ("packages/lib/tsconfig.json", r#"{"extends":"preset"}"#),
+        ("packages/lib/src/index.ts", "export {};\n"),
+    ];
+    let manifest = r#"{"name":"preset","main":"generated.json"}"#;
+    let new_config = r#"{"compilerOptions":{"paths":{"@/*":["../../src/b/*"]}}}"#;
+    let cases = [
+        (
+            "the main field names a file that a build creates",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
+                ("packages/docs/node_modules/preset/package.json", manifest),
+                (
+                    "packages/docs/node_modules/preset/tsconfig.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["../../src/a/*"]}}}"#,
+                ),
+            ],
+            vec![(
+                "packages/docs/node_modules/preset/generated.json",
+                new_config,
+            )],
+        ),
+        (
+            "the installed package has no such config yet",
+            vec![
+                (
+                    "packages/docs/tsconfig.json",
+                    r#"{"extends":"preset/generated.json"}"#,
+                ),
+                ("packages/docs/node_modules/preset/package.json", manifest),
+            ],
+            vec![(
+                "packages/docs/node_modules/preset/generated.json",
+                new_config,
+            )],
+        ),
+        (
+            "a parent config in another directory names the package",
+            vec![
+                (
+                    "packages/docs/tsconfig.json",
+                    r#"{"extends":"./config/base.json"}"#,
+                ),
+                ("packages/docs/config/base.json", r#"{"extends":"preset"}"#),
+            ],
+            vec![
+                (
+                    "packages/docs/config/node_modules/preset/package.json",
+                    manifest,
+                ),
+                (
+                    "packages/docs/config/node_modules/preset/generated.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
+                ),
+            ],
+        ),
+    ];
+    for (name, before, after) in cases {
+        let files: Vec<_> = base.iter().copied().chain(before).collect();
+        let mut project = Project::new(&files);
+        let (_, skip, original) = run_with_timings(&project);
+        assert_eq!(skip, None, "{name}");
+        assert_eq!(
+            run_with_timings(&project),
+            (0, None, original.clone()),
+            "{name}"
+        );
+        for (path, content) in after {
+            project.write(path, content);
+        }
+        let (_, _, edited) = run_with_timings(&project);
+        assert_ne!(
+            edited, original,
+            "{name}: the file must change the findings"
+        );
+        assert_eq!(edited, project.observe_cold().analysis, "{name}");
+    }
+}
+
 #[test]
 fn an_uncovered_tsconfig_input_names_the_reason_for_no_graph_cache() {
     let mut project = preset_monorepo();
-    // The package is installed for `lib`, but the config that it names is not
-    // there. No install marker changes when a build creates it.
+    // The resolver follows `main`, which the walk of the cache key does not.
+    project.write("packages/lib/tsconfig.json", r#"{"extends":"preset"}"#);
     project.write(
         "packages/lib/node_modules/preset/package.json",
-        r#"{"name":"preset"}"#,
+        r#"{"name":"preset","main":"other.json"}"#,
     );
+    project.write("packages/lib/node_modules/preset/other.json", "{}");
     let expected = Some(
         fallow_types::cache_rejection::GraphCacheSkip::UncoveredTsconfig {
-            path: "packages/lib/node_modules/preset".to_string(),
+            path: "packages/lib/node_modules/preset/other.json".to_string(),
         },
     );
     for run in ["cold", "second"] {

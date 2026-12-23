@@ -424,11 +424,16 @@ fn resolve_all_imports_inner(
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
-    let probes = missed_probes.finish(input.files);
     let tsconfig_errors = tsconfig_errors
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    missing_tsconfigs::note(input.root, &tsconfig_errors, &session.tsconfig_reads);
+    missing_tsconfigs::note(
+        input.root,
+        &tsconfig_errors,
+        &session.tsconfig_reads,
+        &missed_probes,
+    );
+    let probes = missed_probes.finish(input.files);
 
     (
         ResolvedProject {

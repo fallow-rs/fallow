@@ -19,7 +19,7 @@
 //! The recorder also collects each package manifest below `node_modules` that
 //! the resolver read, for [`crate::installed_versions`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -35,6 +35,16 @@ use crate::resolve::{extract_package_name, is_bare_specifier};
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Active>>> = const { RefCell::new(None) };
+    /// True while the current task records paths inside installed packages.
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+struct InstalledGuard(bool);
+
+impl Drop for InstalledGuard {
+    fn drop(&mut self) {
+        INSTALLED.set(self.0);
+    }
 }
 
 struct ScopeGuard(Option<Arc<Active>>);
@@ -50,6 +60,8 @@ struct Active {
     scopes: Vec<PathBuf>,
     /// Root-relative missed paths.
     paths: DashSet<PathBuf, FxBuildHasher>,
+    /// Root-relative missed paths of [`MissRecorder::in_installed_scope`].
+    installed_paths: DashSet<PathBuf, FxBuildHasher>,
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
@@ -76,6 +88,7 @@ impl MissRecorder {
         Self(Some(Arc::new(Active {
             scopes,
             paths: DashSet::with_hasher(FxBuildHasher),
+            installed_paths: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
             dotted_packages: DashSet::with_hasher(FxBuildHasher),
             crossed: CrossedRecorder::new(root, files),
@@ -87,6 +100,19 @@ impl MissRecorder {
     pub(crate) fn in_scope<T>(&self, task: impl FnOnce() -> T) -> T {
         let _guard = ScopeGuard(CURRENT.replace(self.0.clone()));
         task()
+    }
+
+    /// Like [`Self::in_scope`], and also record each missed path inside a
+    /// `node_modules` directory. A build step or a manual edit can create such
+    /// a path without a change to an install marker.
+    pub(crate) fn in_installed_scope<T>(&self, task: impl FnOnce() -> T) -> T {
+        let _guard = InstalledGuard(INSTALLED.replace(true));
+        self.in_scope(task)
+    }
+
+    /// False when this run records nothing.
+    pub(crate) const fn is_recording(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Stop, with the same `files` as [`Self::start`].
@@ -103,6 +129,11 @@ impl MissRecorder {
             .paths
             .iter()
             .filter_map(|path| key.record(&active.scopes[0], &path))
+            .collect();
+        let installed_paths: Vec<String> = active
+            .installed_paths
+            .iter()
+            .filter_map(|path| key.record_installed(&active.scopes[0], &path))
             .collect();
         let mut missed = MissedProbes {
             key,
@@ -128,6 +159,9 @@ impl MissRecorder {
                 });
             }
         }
+        // The extension filter above is for imports, so these paths join after
+        // it.
+        missed.add_paths(installed_paths);
         let mut package_manifests: Vec<String> = active
             .package_manifests
             .iter()
@@ -193,6 +227,14 @@ impl MissedProbes {
             dirs,
             ..Self::default()
         }
+    }
+
+    fn add_paths(&mut self, mut paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        paths.extend(self.paths());
+        self.dirs = Self::from_paths(paths).dirs;
     }
 
     /// The number of missed paths.
@@ -335,6 +377,10 @@ pub(crate) fn note(path: &Path) {
         if is_below_node_modules(relative) {
             active.crossed.note_lost(&active.scopes, path);
         }
+        if INSTALLED.get() {
+            active.installed_paths.insert(relative.to_path_buf());
+            return;
+        }
         if covered_by_install(relative) && !is_package_directory(relative) {
             return;
         }
@@ -433,6 +479,13 @@ impl ProbeKey {
     /// Refuse the graph cache write if a probe has no safe key.
     /// An incomplete key can hide a change on the next run.
     pub(crate) fn record(&mut self, root: &Path, relative: &Path) -> Option<String> {
+        let path = self.record_installed(root, relative)?;
+        let relative = Path::new(&path);
+        (!is_below_node_modules(relative) || is_package_directory(relative)).then_some(path)
+    }
+
+    /// Like [`Self::record`], and also accept a path inside a package.
+    fn record_installed(&mut self, root: &Path, relative: &Path) -> Option<String> {
         if self.uncacheable {
             return None;
         }
@@ -441,8 +494,7 @@ impl ProbeKey {
             self.uncacheable = true;
             return None;
         };
-        let relative = Path::new(&path);
-        (!is_below_node_modules(relative) || is_package_directory(relative)).then_some(path)
+        Some(path)
     }
 
     fn normalize(&mut self, root: &Path, relative: &Path) -> Option<String> {

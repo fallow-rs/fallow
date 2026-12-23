@@ -705,11 +705,11 @@ fn build_analysis_graph(
             graph,
             resolved_project,
         };
-        store.save(input.config.cache_target());
+        let saved = store.save(input.config.cache_target());
         // `save` borrows the store, so the built graph moves back out. The
         // warm path loads an identical graph from the same blob (the
         // cold-vs-warm correctness gate proves this).
-        return (store.graph, None);
+        return (store.graph, (!saved).then_some(GraphCacheSkip::WriteFailed));
     }
 
     (graph, None)

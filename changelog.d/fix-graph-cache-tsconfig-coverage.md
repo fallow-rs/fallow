@@ -1,7 +1,9 @@
 ### Fixed
 
-- **Warm runs use the graph cache again on projects with two common `tsconfig` shapes.** One tsconfig input that the cache key did not cover made Fallow store no graph cache for the whole project, so each run resolved every import again. This occurred for `"extends": ".."` or `"extends": "."`, and for a preset package that one workspace has installed and another does not. Fallow now reads `"."` and `".."` as a directory, as TypeScript does, so it also uses the path aliases from that parent config. Import resolution already read that parent, so the findings that depend only on it stay the same. (Closes [#7418](https://github.com/fallow-rs/fallow/issues/7418))
+- **Warm runs use the graph cache again on projects with some common `tsconfig` shapes.** One tsconfig input that the cache key did not cover made Fallow store no graph cache for the whole project, so each run resolved every import again. This occurred for `"extends": ".."` and `"extends": "."`. It also occurred for a preset package that one workspace has installed and another does not, and for an installed package without the config that `extends` names. (Closes [#7418](https://github.com/fallow-rs/fallow/issues/7418))
+- **A warm run sees a config that appears later in a preset package.** When a build step or a manual copy created the config that a package `extends` needs, a warm run could keep the old path aliases and report wrong findings. The cache now records each path that the lookup did not find.
+- **`"extends": ".."` and `"extends": "."` name a directory in each place that reads a `tsconfig`.** Fallow follows the rule of TypeScript: the `tsconfig` field of the `package.json` in that directory, then its `tsconfig.json`. Before, only import resolution read this parent config.
 
 ### Added
 
-- **`--performance` names the reason when a run stores no graph cache.** The human table and the `graph_cache_skip` field of the JSON give the reason and the path of the input that the cache key does not cover.
+- **`--performance` names the reason when a run stores no graph cache.** The human table and the `graph_cache_skip` field of the JSON give the reason, and the path when a tsconfig input is the cause.

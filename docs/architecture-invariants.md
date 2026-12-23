@@ -171,7 +171,10 @@ package parity.
   that the cache key does not cover. `PipelineTimings::graph_cache_skip` then
   names the reason and the path, and `--performance` prints them. A new
   `extends` form must be in the walk of `fallow_config::tsconfig_linked_files`,
-  or each project that uses the form loses its graph cache.
+  or each project that uses the form loses its graph cache. For an `extends`
+  of a package, `crates/graph/src/resolve/missing_tsconfigs.rs` also records
+  each missed path inside the install, because a build step can create the
+  config without a change to an install marker.
 - The graph cache has two levels of reuse. A run reuses the persisted graph
   only when each file has the same content hash. When a content hash differs
   and each file kept its resolve hash, the run reuses the resolver payload

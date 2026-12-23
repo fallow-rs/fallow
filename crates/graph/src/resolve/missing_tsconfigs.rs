@@ -1,25 +1,29 @@
-//! The missing `extends` targets that no other record of the graph cache holds.
+//! The lookups of the `extends` packages that no other record of the graph
+//! cache holds.
 //!
-//! The `main` field of an installed package can name a config that does not
-//! exist. [`crate::missed_probes`] drops each missed path inside a package,
-//! because an install marker covers the package. A build step or a manual edit
-//! can create the file without a change to a marker.
+//! An `extends` of a package can depend on a path that does not exist: the
+//! package is not installed, or the `main` field of its manifest names a
+//! config that a build step creates later. [`crate::missed_probes`] drops each
+//! missed path inside an install, because an install marker covers the
+//! packages. A build step or a manual edit changes no marker.
 //!
-//! The error of the resolver gives only the `extends` specifier. So this
-//! module records the package directory in the log of the tsconfig reads. The
-//! cache key does not cover a directory, and the run stores no graph.
+//! So this module does the lookup of each such `extends` again and records
+//! each missed path. A warm run refuses the graph cache when one of them
+//! exists. The lookup starts only from the config that names the package: a
+//! copy that another workspace has installed cannot supply the target.
 //!
-//! Only the lookup directories of the configs that extend the missing target
-//! count. Another workspace can have the same package installed, and its copy
-//! cannot supply the target.
+//! Two kinds of target have no path that this module can record. It then adds
+//! a path to the log of the tsconfig reads. The cache key does not cover that
+//! path, and the run stores no graph:
 //!
-//! The other missing targets need no record here:
+//! - The `imports` field can map a missing `#` specifier to any package.
+//! - The missed probes hold no path outside the project root. For a package
+//!   there that has no such config, the log gets the package directory.
 //!
-//! - The cache key lists each file that a relative `extends` names, so a new
-//!   file changes the key.
-//! - The missed probes hold the directory of a package that is not installed.
+//! A missing file of a relative `extends` needs no record. The cache key lists
+//! each file that a relative `extends` names, so a new file changes the key.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use oxc_resolver::ResolveOptions;
 use rustc_hash::FxHashSet;
@@ -27,84 +31,70 @@ use rustc_hash::FxHashSet;
 use super::path_info::extract_package_name;
 use super::specifier::build_resolve_options;
 use super::types::TsconfigError;
+use crate::missed_probes::MissRecorder;
 use crate::read_trace::{Resolver, TsconfigReadLog, resolver_for_root};
 
-/// Add the missing targets of `errors` to `reads`. `root` is the project root.
-pub(super) fn note(root: &Path, errors: &FxHashSet<TsconfigError>, reads: &TsconfigReadLog) {
-    let mut missing: FxHashSet<String> = FxHashSet::default();
-    for target in errors.iter().filter_map(|error| error.not_found.as_deref()) {
-        if target.is_absolute() {
-            continue;
-        }
-        let specifier = target.to_string_lossy();
-        if specifier.starts_with('#') {
-            // The `imports` field can map the specifier to any package.
-            reads.note(target);
-        } else {
-            missing.insert(specifier.into_owned());
-        }
-    }
-    if missing.is_empty() {
+/// Record the package lookups of each config in `reads`, and add the targets
+/// that have no such record to `reads`. `root` is the project root.
+pub(super) fn note(
+    root: &Path,
+    errors: &FxHashSet<TsconfigError>,
+    reads: &TsconfigReadLog,
+    probes: &MissRecorder,
+) {
+    if !probes.is_recording() {
         return;
     }
+    for target in errors.iter().filter_map(|error| error.not_found.as_deref()) {
+        if target.to_string_lossy().starts_with('#') {
+            reads.note(target);
+        }
+    }
     let resolver = extends_resolver(root);
-    let configs = reads.paths();
-    for specifier in &missing {
-        let package = extract_package_name(specifier);
-        let failing: Vec<&Path> = configs
-            .iter()
-            .map(PathBuf::as_path)
-            .filter(|config| misses(&resolver, config, specifier))
-            .collect();
-        for dir in lookup_dirs(&failing) {
-            let package_dir = dir.join("node_modules").join(&package);
-            if package_dir.is_dir() {
-                reads.note(&package_dir);
+    for config in reads.paths() {
+        let Some(dir) = config.parent() else {
+            continue;
+        };
+        for specifier in fallow_config::tsconfig_extends_packages(&config) {
+            let found = probes.in_installed_scope(|| resolver.resolve(dir, &specifier).is_ok());
+            if !found {
+                note_outside_packages(root, dir, &specifier, reads);
             }
         }
     }
 }
 
-/// A resolver that loads one config and its `extends` chain.
+/// The resolver that `oxc_resolver` uses for the `extends` of a tsconfig.
 ///
-/// It does not load `references`, because an error of a referenced project is
-/// not an error of the config. It has its own cache, because the project
-/// resolvers must not reuse a config without its references.
+/// It has its own cache, because a lookup that another resolver did before
+/// makes no file system call and gives no record.
 fn extends_resolver(root: &Path) -> Resolver {
+    let project = build_resolve_options(root, &[], &[]);
     let options = ResolveOptions {
         tsconfig: None,
-        ..build_resolve_options(root, &[], &[])
+        condition_names: vec!["node".into(), "import".into()],
+        extensions: vec![".json".into()],
+        main_files: vec!["tsconfig".into()],
+        yarn_pnp: project.yarn_pnp,
+        cwd: project.cwd,
+        ..ResolveOptions::default()
     };
     resolver_for_root(root, options, TsconfigReadLog::default())
 }
 
-/// True when `config` extends `specifier` and does not load because of it. A
-/// config that this crate cannot parse counts as one that extends `specifier`.
-fn misses(resolver: &Resolver, config: &Path, specifier: &str) -> bool {
-    let extends = fallow_config::tsconfig_extends_specifiers(config);
-    if extends.is_some_and(|names| !names.iter().any(|name| name == specifier)) {
-        return false;
-    }
-    resolver.resolve_tsconfig(config).is_err()
-}
-
-/// Each directory where the resolver looks for a `node_modules` directory for
-/// one of `configs`. The resolver starts at the real path of a config.
-fn lookup_dirs(configs: &[&Path]) -> FxHashSet<PathBuf> {
-    let mut dirs = FxHashSet::default();
-    for config in configs {
-        let real = dunce::canonicalize(config).ok();
-        for start in [Some(*config), real.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter_map(Path::parent)
-        {
-            for dir in fallow_io::audit_snapshot::lookup_ancestors(start) {
-                if !dirs.insert(dir.to_path_buf()) {
-                    break;
-                }
-            }
+/// Add each installed copy of the package of `specifier` that a lookup from
+/// `dir` reaches outside `root`.
+fn note_outside_packages(root: &Path, dir: &Path, specifier: &str, reads: &TsconfigReadLog) {
+    let package = extract_package_name(specifier);
+    let canonical_root = dunce::canonicalize(root).ok();
+    for ancestor in fallow_io::audit_snapshot::lookup_ancestors(dir) {
+        let is_inside = ancestor.starts_with(root)
+            || canonical_root
+                .as_deref()
+                .is_some_and(|canonical| ancestor.starts_with(canonical));
+        let package_dir = ancestor.join("node_modules").join(&package);
+        if !is_inside && package_dir.is_dir() {
+            reads.note(&package_dir);
         }
     }
-    dirs
 }

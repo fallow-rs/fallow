@@ -112,10 +112,12 @@ impl GraphCacheStore {
     /// surrounding analysis run.
     ///
     /// A symlink that leaves the base of `target` skips the save.
-    pub fn save(&self, target: CacheTarget<'_>) {
+    ///
+    /// Returns true when the cache file is written.
+    pub fn save(&self, target: CacheTarget<'_>) -> bool {
         if let Err(error) = target.check(&target.dir().join(GRAPH_CACHE_FILE)) {
             tracing::debug!("Skipped the graph cache save: {error}");
-            return;
+            return false;
         }
         if let Err(error) = target.write_gitignore() {
             tracing::debug!("Failed to write graph cache .gitignore: {error}");
@@ -126,13 +128,15 @@ impl GraphCacheStore {
             Ok(bytes) => bytes,
             Err(error) => {
                 tracing::debug!("Failed to encode graph cache: {error}");
-                return;
+                return false;
             }
         };
 
         if let Err(error) = target.write_file(GRAPH_CACHE_FILE, &framed(self.version, &encoded)) {
             tracing::debug!("Failed to write graph cache: {error}");
+            return false;
         }
+        true
     }
 
     /// Remove the graph cache from the cache directory of `target`,

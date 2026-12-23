@@ -441,8 +441,9 @@ pub(super) fn malformed_extends_parents(
     malformed
 }
 
-/// The tsconfig files that `config_path` pulls in, transitively, through
-/// `extends` (one string or an array) and `references[].path`.
+/// The files that `config_path` pulls in, transitively: the tsconfig files
+/// through `extends` (one string or an array) and `references[].path`, and the
+/// manifest of each installed package that an `extends` names.
 ///
 /// The result excludes `config_path` and is in walk order. A target that does
 /// not resolve to a file, or a file that does not parse, ends the walk on that
@@ -461,6 +462,11 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
         let Some(value) = read_tsconfig_value(&path) else {
             continue;
         };
+        for manifest in extends_manifests(&path, &value) {
+            if visited.insert(manifest.clone()) {
+                linked.push(manifest);
+            }
+        }
         let targets = extends_parents(&path, &value)
             .into_iter()
             .chain(reference_targets(&path, &value));
@@ -518,17 +524,40 @@ fn extends_specifiers(value: &serde_json::Value) -> Vec<&str> {
     }
 }
 
-/// The `extends` specifiers that the tsconfig file `config_path` names itself,
-/// or `None` when the file cannot be read or parsed.
+/// The `extends` specifiers of the tsconfig file `config_path` that name a
+/// package. The result is empty when the file cannot be read or parsed.
 #[must_use]
-pub fn tsconfig_extends_specifiers(config_path: &Path) -> Option<Vec<String>> {
-    let value = read_tsconfig_value(config_path)?;
-    Some(
-        extends_specifiers(&value)
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-    )
+pub fn tsconfig_extends_packages(config_path: &Path) -> Vec<String> {
+    read_tsconfig_value(config_path)
+        .iter()
+        .flat_map(extends_specifiers)
+        .filter(|specifier| names_package(specifier))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// True when an `extends` specifier names a package. A `#` specifier names an
+/// entry of the `imports` field.
+fn names_package(specifier: &str) -> bool {
+    !specifier.is_empty() && !specifier.starts_with(['.', '#']) && !is_local_extends(specifier)
+}
+
+/// The manifest of each installed package that `value` extends. Its fields
+/// select the config, so an edit of it can change the result.
+fn extends_manifests(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
+    let Some(config_dir) = config_path.parent() else {
+        return Vec::new();
+    };
+    extends_specifiers(value)
+        .into_iter()
+        .filter(|specifier| names_package(specifier))
+        .filter_map(|specifier| package_extends_parts(specifier))
+        .flat_map(|(package, _)| {
+            fallow_io::audit_snapshot::lookup_ancestors(config_dir)
+                .map(move |dir| dir.join("node_modules").join(&package).join("package.json"))
+        })
+        .filter(|manifest| manifest.is_file())
+        .collect()
 }
 
 fn read_tsconfig_value(config_path: &Path) -> Option<serde_json::Value> {
@@ -782,7 +811,15 @@ fn directory_tsconfig(scope: &Path, directory: &Path) -> Option<PathBuf> {
             crate::PackageJson::read_source_in_scope(scope, &directory.join("package.json"))
                 .ok()?;
         let manifest: serde_json::Value = serde_json::from_str(&source).ok()?;
-        resolve_package_tsconfig_field(directory, manifest.get("tsconfig")?.as_str()?)
+        let target = normalize_path(&directory.join(manifest.get("tsconfig")?.as_str()?))?;
+        let with_suffix = append_path_suffix(&target, ".json");
+        std::iter::once(target)
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .chain(with_suffix)
+            .find(|path| path.is_file())
     };
     from_field().or_else(|| {
         let conventional = directory.join("tsconfig.json");

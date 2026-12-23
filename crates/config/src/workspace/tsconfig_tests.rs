@@ -1203,6 +1203,8 @@ fn a_directory_extends_follows_the_typescript_lookup() {
         "field/tsconfig.json",
         "field/other.json",
         "dangling/tsconfig.json",
+        "up/dir/tsconfig.json",
+        "up/shared.json",
         "stem.json",
     ] {
         write(&root.join(file), "{}");
@@ -1214,6 +1216,11 @@ fn a_directory_extends_follows_the_typescript_lookup() {
     write(
         &root.join("dangling/package.json"),
         r#"{"tsconfig":"gone.json"}"#,
+    );
+
+    write(
+        &root.join("up/dir/package.json"),
+        r#"{"tsconfig":"../shared"}"#,
     );
 
     for (config, extends, expected) in [
@@ -1233,6 +1240,7 @@ fn a_directory_extends_follows_the_typescript_lookup() {
             "..",
             Some("dangling/tsconfig.json"),
         ),
+        ("up/dir/child/tsconfig.json", "..", Some("up/shared.json")),
         ("stem/child/tsconfig.json", "..", None),
     ] {
         let config = root.join(config);
