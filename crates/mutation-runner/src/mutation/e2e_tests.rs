@@ -252,6 +252,124 @@ fn a_runner_that_cannot_load_components_leaves_them_out_of_the_plan() {
     assert!(plan.skipped_files.is_empty());
 }
 
+/// The default test files of the configured runner apply when no script and
+/// no dependency names the runner. Without them the plan has no test file,
+/// and a complete run with exit code 0 hides the setup error (#7306).
+#[test]
+fn a_configured_runner_plans_its_default_test_files() {
+    const MANIFEST: (&str, &str) = ("package.json", r#"{"name":"p","main":"index.js"}"#);
+    const CHECKS_CONFIG: &str = "export default { test: { include: [\"checks/*.js\"] } };\n";
+    // The `mutation` config, the other files, the test files, and the test
+    // files that the plan must use.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let cases: &[Case] = &[
+        (
+            r#""runner":"node-test""#,
+            &[MANIFEST],
+            &["checks/c.js", "lib/a-test.js", "test/b.js"],
+            &["lib/a-test.js", "test/b.js"],
+        ),
+        // A project without a manifest.
+        (
+            r#""runner":"node-test""#,
+            &[],
+            &["lib/a.test.js"],
+            &["lib/a.test.js"],
+        ),
+        (
+            r#""runner":"node-test""#,
+            &[MANIFEST],
+            &["checks/c.js"],
+            &[],
+        ),
+        // A script that names the test files decides alone.
+        (
+            r#""runner":"node-test""#,
+            &[(
+                "package.json",
+                r#"{"name":"p","main":"index.js","scripts":{"test":"node --test ignored/a.js"}}"#,
+            )],
+            &["ignored/a.js", "lib/a.test.js"],
+            &[],
+        ),
+        (
+            r#""runner":"bun-test""#,
+            &[MANIFEST],
+            &["lib/a-test.js", "lib/a_test.js"],
+            &["lib/a_test.js"],
+        ),
+        // The root `bunfig.toml` sets the test directory of the root only.
+        (
+            r#""runner":"bun-test""#,
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"p","main":"index.js","workspaces":["packages/*"]}"#,
+                ),
+                ("packages/w/package.json", r#"{"name":"w"}"#),
+                ("bunfig.toml", "[test]\nroot = \"[abc]\"\n"),
+            ],
+            &[
+                "[abc]/a.test.js",
+                "a/a.test.js",
+                "packages/w/[abc]/a.test.js",
+            ],
+            &["[abc]/a.test.js"],
+        ),
+        (
+            r#""runner":"vitest""#,
+            &[MANIFEST],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["lib/a.spec.js"],
+        ),
+        (
+            r#""runner":"vitest""#,
+            &[("vitest.config.js", CHECKS_CONFIG)],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["checks/c.js"],
+        ),
+        (
+            r#""runner":"vitest","runnerConfig":"alt.config.js""#,
+            &[MANIFEST, ("alt.config.js", CHECKS_CONFIG)],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["checks/c.js"],
+        ),
+        (r#""runner":"auto""#, &[MANIFEST], &["lib/a.test.js"], &[]),
+    ];
+    for &(config, files, tests, expected) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let write = |path: &str, text: &str| {
+            let target = dir.path().join(path);
+            fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+            fs::write(target, text).expect("write");
+        };
+        write("index.js", "exports.add = (a, b) => a + b;\n");
+        write(
+            ".fallowrc.json",
+            &format!(
+                r#"{{"entry":["index.js"],"ignorePatterns":["ignored/**"],"mutation":{{{config}}}}}"#
+            ),
+        );
+        for (path, text) in files {
+            write(path, text);
+        }
+        for path in tests {
+            let up = "../".repeat(path.matches('/').count());
+            write(path, &format!("require(\"{up}index.js\").add(1, 2);\n"));
+        }
+        let plan = plan_mutation(&options(dir.path(), MutationRunScope::All)).expect("plan");
+        let case = format!("{config} {tests:?}");
+        assert_eq!(plan.test_files, expected, "{case}");
+        assert_eq!(plan.no_test_files, expected.is_empty(), "{case}");
+        assert_eq!(plan.counts.planned > 0, !expected.is_empty(), "{case}");
+    }
+}
+
 /// A type test (`tsd`, Vitest `*.test-d.ts`) is checked by a compiler, not
 /// run by a test runner. It must not count as a test file of the plan.
 #[test]

@@ -248,6 +248,9 @@ fallow_types::flag_set! {
         /// for a rule: the side-effect check of `fallow mutation` reads the sink
         /// sites. Set before the session parses.
         SECURITY_FACTS_REQUESTED,
+        /// The run plans mutants. When the analysis finds no test file, the
+        /// default test files of `mutation.runner` are test entry points.
+        DEFAULT_TEST_FILES,
         /// Production mode for this analysis pass: test/spec/story/dev files are
         /// excluded from discovery. Out of [`FallowConfig::resolve`] this is the
         /// global `production` bool ([`super::ProductionConfig::global`]); the

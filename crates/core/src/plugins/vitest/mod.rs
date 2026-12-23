@@ -98,6 +98,34 @@ const VITEST_CONFIG_FILES: &[&str] = &[
     "vite.config.cjs",
 ];
 
+/// The test files of a `vitest run` at `root`: the includes of `config`, else
+/// of the config that Vitest finds at `root`. The default include applies
+/// unless the config replaces it. A config that cannot be read gives none.
+#[must_use]
+pub(super) fn run_test_files(root: &Path, config: Option<&str>) -> Vec<PathRule> {
+    let path = match config {
+        Some(config) => Some(root.join(config)),
+        None => VITEST_CONFIG_FILES
+            .iter()
+            .map(|file| root.join(file))
+            .find(|path| crate::discover::project_read::probed_exists(path)),
+    };
+    let default_include = || PathRule::new(VITEST_DEFAULT_INCLUDE);
+    let Some(path) = path else {
+        return vec![default_include()];
+    };
+    let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
+        return Vec::new();
+    };
+    let mut result = config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+        VitestPlugin.resolve_script_config(ast, root, root)
+    });
+    if !result.replace_entry_patterns {
+        result.entry_patterns.push(default_include());
+    }
+    result.entry_patterns
+}
+
 impl Plugin for VitestPlugin {
     fn name(&self) -> &'static str {
         "vitest"

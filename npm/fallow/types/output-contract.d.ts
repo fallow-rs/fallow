@@ -26960,7 +26960,8 @@ mutants: MutantResult[]
  */
 functions: MutationFunctionResult[]
 /**
- * True when the project has no test files.
+ * True when Fallow found no test files. When the project has tests, set
+ * `mutation.runner`, or name the test files in a `package.json` script.
  */
 no_test_files: boolean
 /**
@@ -28812,7 +28813,8 @@ files: MutationPlanFile[]
  */
 test_files: string[]
 /**
- * True when the project has no test files.
+ * True when Fallow found no test files. When the project has tests, set
+ * `mutation.runner`, or name the test files in a `package.json` script.
  */
 no_test_files: boolean
 /**

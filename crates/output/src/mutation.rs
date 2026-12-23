@@ -1323,7 +1323,8 @@ pub struct MutationReport {
     pub mutants: Vec<MutantResult>,
     /// The results per enclosing function, by file and line.
     pub functions: Vec<MutationFunctionResult>,
-    /// True when the project has no test files.
+    /// True when Fallow found no test files. When the project has tests, set
+    /// `mutation.runner`, or name the test files in a `package.json` script.
     pub no_test_files: bool,
     /// The tests and test files that failed with no active mutant.
     pub baseline_failures: Vec<MutationBaselineFailure>,
@@ -1702,7 +1703,8 @@ pub struct MutationPlanOutput {
     pub files: Vec<MutationPlanFile>,
     /// The union of the static test files, sorted.
     pub test_files: Vec<String>,
-    /// True when the project has no test files.
+    /// True when Fallow found no test files. When the project has tests, set
+    /// `mutation.runner`, or name the test files in a `package.json` script.
     pub no_test_files: bool,
     /// True when the plan applied the `framework-config` and
     /// `build-tool-only` prune rules.

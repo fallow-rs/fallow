@@ -863,6 +863,27 @@ impl PluginRegistry {
         Ok(())
     }
 
+    /// The test files that `mutation.runner` runs at the project root without
+    /// file arguments. `auto` names no runner and gives none.
+    #[must_use]
+    pub fn default_test_files(config: &fallow_config::ResolvedConfig) -> Vec<PathRule> {
+        use fallow_config::MutationRunner;
+
+        let root = &config.root;
+        let globs = match config.mutation.runner {
+            MutationRunner::Auto => Vec::new(),
+            MutationRunner::NodeTest => crate::scripts::node_test::node_default_test_patterns(),
+            MutationRunner::BunTest => super::bun::default_test_patterns(root),
+            MutationRunner::Vitest => {
+                return super::vitest::run_test_files(
+                    root,
+                    config.mutation.runner_config.as_deref(),
+                );
+            }
+        };
+        globs.into_iter().map(PathRule::new).collect()
+    }
+
     /// The preload files of the `bunfig.toml` at `root`, as absolute paths.
     /// Bun runs them before the tests of each `bun test` run, also when no
     /// package enables the Bun plugin.

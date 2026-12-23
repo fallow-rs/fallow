@@ -31,7 +31,7 @@ mod file_target_tools;
 mod flag_credits;
 pub mod hooks;
 mod manager_prefix;
-mod node_test;
+pub mod node_test;
 pub mod nx_targets;
 use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
 mod pnpm_flags;

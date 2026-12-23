@@ -2078,6 +2078,31 @@ selects one. The default `auto` reads the project in this order:
    selects `node:test`.
 6. Otherwise Vitest.
 
+The analysis finds the test files of a project through its plugins, for
+example a `vitest` dependency, and through the test commands in the
+`package.json` scripts. When this gives no test file and `mutation.runner`
+names a runner, the plan uses the test files that the runner runs at the
+project root without file arguments:
+
+- `node-test`: the default patterns of `node --test`, with each source file
+  below a `test` directory.
+- `bun-test`: the default patterns of `bun test`, inside the `[test] root`
+  directory of `bunfig.toml`.
+- `vitest`: the `include` of the selected `runnerConfig`, else of the Vitest
+  or Vite config at the root, else the default `include` of Vitest.
+
+These files are never added in the following cases:
+
+- The analysis found a test file.
+- A script names test files, also when `ignorePatterns` excludes them.
+- Production mode is on, because it excludes the tests on purpose.
+- The runner is `auto`, because `auto` names no runner.
+
+When the plan has no test file, `no_test_files` is `true`, and the human
+output names the settings that select the test files. The exit code stays 0,
+because a project without tests is not an error. Set a `--min-coverage` above
+0 to fail a run without tests.
+
 | Runner | Config value | Versions | Runtime of the companion |
 |---|---|---|---|
 | Vitest | `vitest` | 4.1 to 5 | `node`, then `bun` |

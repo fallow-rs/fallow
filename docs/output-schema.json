@@ -35941,7 +35941,7 @@
         },
         "no_test_files": {
           "type": "boolean",
-          "description": "True when the project has no test files."
+          "description": "True when Fallow found no test files. When the project has tests, set\n`mutation.runner`, or name the test files in a `package.json` script."
         },
         "baseline_failures": {
           "type": "array",
@@ -36207,7 +36207,7 @@
         },
         "no_test_files": {
           "type": "boolean",
-          "description": "True when the project has no test files."
+          "description": "True when Fallow found no test files. When the project has tests, set\n`mutation.runner`, or name the test files in a `package.json` script."
         },
         "framework_config_checked": {
           "type": "boolean",

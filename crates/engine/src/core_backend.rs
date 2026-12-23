@@ -381,10 +381,7 @@ pub fn prepare_dead_code_backend_prelude<'a>(
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
     fallow_core::prepare_dead_code_backend_prelude(config, core_discovery(discovery))
-        .map(|inner| DeadCodeBackendPrelude {
-            inner,
-            root: &config.root,
-        })
+        .map(|inner| finish_prelude(inner, config, discovery))
         .map_err(engine_error)
 }
 
@@ -402,11 +399,39 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
             crate::run_beside::run_beside(side, main);
         },
     )
-    .map(|inner| DeadCodeBackendPrelude {
+    .map(|inner| finish_prelude(inner, config, discovery))
+    .map_err(engine_error)
+}
+
+/// Adds the default test files of `mutation.runner` when the run asks for
+/// them and the project has no file that a test runner executes. Production
+/// mode excludes the tests on purpose, so it gets no default.
+fn finish_prelude<'a>(
+    mut inner: fallow_core::DeadCodeBackendPrelude<'a>,
+    config: &'a ResolvedConfig,
+    discovery: &AnalysisDiscovery,
+) -> DeadCodeBackendPrelude<'a> {
+    let wants_defaults = config
+        .runtime
+        .contains(fallow_config::ResolvedConfigFlags::DEFAULT_TEST_FILES)
+        && config.mutation.runner != fallow_config::MutationRunner::Auto
+        && !config.production();
+    if wants_defaults {
+        let includes = BackendTestIncludes {
+            inner: inner.plugin_result().test_includes(),
+        };
+        let has_test_file = discovery.files().iter().any(|file| {
+            let path = crate::module_graph::relative_key_path(&file.path, &config.root);
+            includes.selects(&path) && crate::runner_entry::runs_as_test(&path)
+        });
+        if !has_test_file {
+            inner.add_default_test_files();
+        }
+    }
+    DeadCodeBackendPrelude {
         inner,
         root: &config.root,
-    })
-    .map_err(engine_error)
+    }
 }
 
 fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscovery {

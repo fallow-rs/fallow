@@ -933,7 +933,7 @@ fn human_run_report_has_one_line_for_no_tests_and_no_data() {
     let text = run_text(&no_tests, &OPTIONS);
     assert!(
         text.contains(
-            "No tests: the project has no test files, so the 3 mutants have no coverage."
+            "No tests: Fallow found no test files, so the 3 mutants have no coverage.\n  hint: name the test runner in `mutation.runner`."
         ),
         "{text}"
     );
@@ -957,7 +957,7 @@ fn human_run_report_has_one_line_for_no_tests_and_no_data() {
     all_pruned.no_test_files = true;
     let text = run_text(&all_pruned, &OPTIONS);
     assert!(
-        text.contains("No tests: the project has no test files, so no mutant can be killed.\n"),
+        text.contains("No tests: Fallow found no test files, so no mutant can be killed.\n"),
         "{text}"
     );
 

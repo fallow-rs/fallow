@@ -45,9 +45,12 @@ pub fn runner_runs_test_entry(
         return false;
     };
     let path = relative_key_path(&node.path, root);
-    !is_type_test_path(&path)
-        && !is_bench_path(&path)
-        && !is_test_helper(graph, test_includes, entry, &path)
+    runs_as_test(&path) && !is_test_helper(graph, test_includes, entry, &path)
+}
+
+/// True for a path that is no type test and no bench file.
+pub fn runs_as_test(path: &str) -> bool {
+    !is_type_test_path(path) && !is_bench_path(path)
 }
 
 /// True for a bench file that is not also a test file. `perf.bench.test.ts`
