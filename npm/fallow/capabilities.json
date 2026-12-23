@@ -12311,7 +12311,7 @@
     ]
   },
   "plugins": {
-    "count": 168,
+    "count": 169,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12404,6 +12404,7 @@
       "rstest",
       "eslint",
       "biome",
+      "dprint",
       "stylelint",
       "prettier",
       "oxfmt",
