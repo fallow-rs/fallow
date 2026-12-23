@@ -227,6 +227,24 @@ fn boolean_sequence_same_operator() {
 }
 
 #[test]
+fn boolean_sequences_follow_the_source_order_of_one_expression() {
+    for (body, expected) in [
+        ("a && !(b && c)", 2),
+        ("f(a && b) && c", 2),
+        ("<div>{a && <p>{b && <i/>}</p>}</div>", 2),
+        ("a || (x ? p || q : r)", 3),
+        ("a || b && c || d", 3),
+        ("a && b && (c && d)", 1),
+        ("(a && b) && ((c) && d)", 1),
+        ("a && (b || c) && d", 3),
+        ("[a && b, c && d]", 2),
+    ] {
+        let results = analyze(&format!("function foo() {{ return {body}; }}"));
+        assert_eq!(find_fn(&results, "foo").cognitive, expected, "{body}");
+    }
+}
+
+#[test]
 fn boolean_sequence_mixed_operators() {
     let results = analyze("function foo(a, b, c) { return a && b || c; }");
     let f = find_fn(&results, "foo");

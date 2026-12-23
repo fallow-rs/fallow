@@ -9,7 +9,7 @@
 //!
 //! **Cognitive complexity** (SonarSource): structural increments with nesting penalty.
 //! Counts control flow breaks weighted by nesting depth. Boolean operator sequences
-//! add +1 per operator kind change. Optional chaining (`?.`) is NOT counted (Principle 3).
+//! add +1 per operator kind change, in source order. Optional chaining (`?.`) is NOT counted (Principle 3).
 //!
 //! **React context**: JSX max depth, hook calls, and destructured prop counts
 //! are tracked as descriptive hotspot context and do not alter cognitive
@@ -46,8 +46,6 @@ struct FunctionFrame {
     cyclomatic: u16,
     cognitive: u16,
     nesting_level: u16,
-    /// Track the last logical operator for cognitive boolean sequence detection.
-    last_logical_operator: Option<LogicalOperator>,
     /// Number of parameters (excluding TypeScript's `this` parameter).
     param_count: u8,
     /// Current JSX element nesting depth: how many JSX elements/fragments are
@@ -128,10 +126,9 @@ pub struct ComplexityVisitor<'a> {
     /// membership chain. Its cyclomatic `||` increments carry the
     /// `literal_membership` flag.
     literal_membership_chain: Option<Span>,
-    /// Spans of `||` expressions that are direct operands of an enclosing
-    /// `||` expression. Such an expression is part of a longer chain, so it
-    /// cannot open a literal membership chain of its own.
-    nested_or_operands: Vec<Span>,
+    /// The logical expression that the visitor enters next as an operand of
+    /// another logical expression, with the operator of that parent.
+    logical_child: Option<(Span, LogicalOperator)>,
     split: SplitRecorder,
 }
 
@@ -145,7 +142,7 @@ impl<'a> ComplexityVisitor<'a> {
             pending_identity: None,
             named_generator_call: None,
             literal_membership_chain: None,
-            nested_or_operands: Vec::new(),
+            logical_child: None,
             split: SplitRecorder::default(),
         }
     }
@@ -179,7 +176,6 @@ impl<'a> ComplexityVisitor<'a> {
             cyclomatic: 1,
             cognitive: 0,
             nesting_level: 0,
-            last_logical_operator: None,
             param_count,
             jsx_depth: 0,
             jsx_max_depth: 0,
@@ -459,39 +455,31 @@ impl<'a> ComplexityVisitor<'a> {
         }
     }
 
-    /// Handle a logical expression for cognitive complexity.
-    /// Sequences of the same operator get +1 total; each operator change adds +1.
-    /// `span` anchors the recorded contribution to the same node as the
-    /// cyclomatic sibling so consumers can group both by line.
-    fn handle_logical_operator(&mut self, op: LogicalOperator, span: Span) {
-        let changed = match self
-            .stack
-            .last()
-            .and_then(|frame| frame.last_logical_operator)
-        {
-            Some(prev) => prev != op,
-            None => true,
+    /// Count the operator sequences of one logical expression for cognitive
+    /// complexity: +1 for the first operator, and +1 for each operator that
+    /// differs from the operator before it in the source. Parentheses do not
+    /// start a sequence. An operand of another kind (a call, `!`, a ternary, a
+    /// JSX element) is not part of the sequence, so a logical expression in it
+    /// starts at `None`. Returns the last operator.
+    ///
+    /// The contribution has the span of the cyclomatic one of the same node,
+    /// so consumers can group both by line.
+    fn count_logical_sequences(
+        &mut self,
+        expr: &LogicalExpression<'_>,
+        previous: Option<LogicalOperator>,
+    ) -> LogicalOperator {
+        let previous = match logical_operand(&expr.left) {
+            Some(left) => Some(self.count_logical_sequences(left, previous)),
+            None => previous,
         };
-        if changed {
-            self.push_contribution(span, ComplexityMetric::Cognitive, logical_kind(op), 1, 0);
-            if let Some(frame) = self.stack.last_mut() {
-                frame.cognitive = frame.cognitive.saturating_add(1);
-                frame.last_logical_operator = Some(op);
-            }
+        if previous != Some(expr.operator) {
+            self.inc_cognitive_flat(expr.span, logical_kind(expr.operator));
         }
-    }
-
-    /// Reset the logical operator tracking (end of a logical expression chain).
-    fn reset_logical_operator(&mut self) {
-        if let Some(frame) = self.stack.last_mut() {
-            frame.last_logical_operator = None;
+        match logical_operand(&expr.right) {
+            Some(right) => self.count_logical_sequences(right, Some(expr.operator)),
+            None => expr.operator,
         }
-    }
-
-    /// Check if a node is the direct child of a `LogicalExpression`.
-    /// Used to avoid resetting the logical operator tracker in the middle of a chain.
-    const fn is_nested_logical(expr: &Expression<'_>) -> bool {
-        matches!(expr, Expression::LogicalExpression(_))
     }
 
     /// Mark the generator call that the current function returns, so that the
@@ -644,6 +632,14 @@ impl<'a> ComplexityVisitor<'a> {
                 }
             }
         }
+    }
+}
+
+/// The logical expression that `operand` is, also in parentheses.
+fn logical_operand<'e, 'ast>(operand: &'e Expression<'ast>) -> Option<&'e LogicalExpression<'ast>> {
+    match operand.without_parentheses() {
+        Expression::LogicalExpression(inner) => Some(inner),
+        _ => None,
     }
 }
 
@@ -910,22 +906,16 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'ast>) {
-        let chain_root = !self.nested_or_operands.contains(&expr.span);
-        let opens_chain = chain_root
+        let parent = self
+            .logical_child
+            .take()
+            .filter(|(child, _)| *child == expr.span)
+            .map(|(_, operator)| operator);
+        let opens_chain = parent != Some(LogicalOperator::Or)
             && self.literal_membership_chain.is_none()
             && crate::literal_membership::is_literal_membership_chain(expr);
         if opens_chain {
             self.literal_membership_chain = Some(expr.span);
-        }
-        let nested_operands_before = self.nested_or_operands.len();
-        if expr.operator == LogicalOperator::Or {
-            for operand in [&expr.left, &expr.right] {
-                if let Expression::LogicalExpression(inner) = operand.without_parentheses()
-                    && inner.operator == LogicalOperator::Or
-                {
-                    self.nested_or_operands.push(inner.span);
-                }
-            }
         }
         if self.literal_membership_chain.is_some() && expr.operator == LogicalOperator::Or {
             self.inc_cyclomatic_literal_membership(expr.span);
@@ -933,17 +923,14 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             self.inc_cyclomatic(expr.span, logical_kind(expr.operator));
         }
 
-        self.handle_logical_operator(expr.operator, expr.span);
-
-        self.visit_expression(&expr.left);
-
-        self.visit_expression(&expr.right);
-
-        if !Self::is_nested_logical(&expr.right) && !Self::is_nested_logical(&expr.left) {
-            self.reset_logical_operator();
+        if parent.is_none() {
+            self.count_logical_sequences(expr, None);
+        }
+        for operand in [&expr.left, &expr.right] {
+            self.logical_child = logical_operand(operand).map(|child| (child.span, expr.operator));
+            self.visit_expression(operand);
         }
 
-        self.nested_or_operands.truncate(nested_operands_before);
         if opens_chain {
             self.literal_membership_chain = None;
         }
