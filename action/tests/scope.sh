@@ -444,7 +444,10 @@ check_combined_scope "combined-all" "" "" "" off
 check_combined_scope "combined-only-health" "health" "" "" on
 check_combined_scope "combined-only-list" "duplication,health" "" "" on
 check_combined_scope "combined-only-architecture" "health,architecture" "" "" off
-check_combined_scope "combined-only-args" "" "" "--only-analyses health --quiet" on
+check_combined_scope "combined-only-args" "" "" "--only-analyses health --threads 2" on
+check_combined_scope "combined-only-args-prefix" "" "" "--only-analyses --report-path-prefix health dead-code" off
+check_combined_scope "combined-only-args-prefix-equals" "" "" "--only-analyses --annotations-path-prefix=src health" on
+check_combined_scope "combined-args-after-separator" "" "" "-- --only-analyses=health" off
 check_combined_scope "combined-only-input-and-args" "health" "" "--only-analyses=dead-code" off
 check_combined_scope "combined-skip-both" "" "dead-code,architecture" "" on
 check_combined_scope "combined-skip-args" "" "" "--skip-analyses dead-code --skip-analyses=architecture" on
@@ -455,6 +458,11 @@ check_combined_scope "combined-skip-health" "" "health" "" off
 SC_SCOPE_STEP=$(awk '/^      id: scope$/ { on = 1 } on && /^      run:/ { exit } on' "$DIR/../../action.yml")
 for name in $(grep -oE '\$\{INPUT_[A-Z_]+' "$SC_SCRIPTS/scope.sh" | tr -d '${' | sort -u); do
   assert_contains "$SC_SCOPE_STEP" " $name: " "scope: action.yml maps $name to the scope step"
+done
+for name in only-analyses skip-analyses; do
+  assert_contains "$SC_SCOPE_STEP" \
+    "INPUT_$(printf '%s' "$name" | tr 'a-z-' 'A-Z_'): \${{ inputs.$name }}" \
+    "scope: action.yml gives $name its own input"
 done
 
 OUT=$(run_scope_case "explicit-config-root-prefix" "packages/app/config/fallow.jsonc" "baseline.json" "" "" "packages/app" "config/fallow.jsonc")
