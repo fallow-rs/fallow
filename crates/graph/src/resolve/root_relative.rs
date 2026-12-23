@@ -3,16 +3,76 @@
 //! Vite, Docusaurus and similar tools read such a specifier from a root
 //! directory, not from the filesystem root.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::application_root::application_roots;
+use super::fallbacks::{lookup_internal_file_id, matches_plugin_path_alias};
+use super::literal_question_mark::with_appended_extension;
 use super::project_root::is_inside_project_root;
 use super::specifier::{
     is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
 };
-use super::style_context::StyleLookup;
+use super::style_context::{StyleLookup, is_style_file};
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
 use crate::read_trace::TracedPath;
+
+/// The kind of importer, which decides the root directories of a `/...`
+/// specifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RootImporter {
+    /// An HTML or MDX page. It can be in the root of an app without a
+    /// `package.json`.
+    Page,
+    /// A script. A tool can run it with its own directory as the working
+    /// directory.
+    Script,
+    /// A stylesheet or a component file. Only a bundler reads it.
+    Bundled(BundledSyntax),
+}
+
+/// The syntax of an import that only a bundler reads. Each one has its own
+/// file names, as in the resolvers of Vite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundledSyntax {
+    /// A script import of a component file.
+    Script,
+    Css,
+    Sass,
+    Less,
+}
+
+impl BundledSyntax {
+    /// The extensions that a stylesheet import can leave out, in lookup order.
+    const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Script => &[],
+            Self::Css => &[".css"],
+            Self::Sass => &[".scss", ".sass", ".css"],
+            Self::Less => &[".less", ".css"],
+        }
+    }
+}
+
+impl RootImporter {
+    fn of(from_file: &Path, lookup: StyleLookup) -> Option<Self> {
+        let extension = from_file.extension()?.to_str()?;
+        match extension {
+            "html" | "mdx" => return Some(Self::Page),
+            "jsx" | "tsx" | "js" | "ts" | "mjs" | "cjs" | "mts" | "cts" | "gts" | "gjs" => {
+                return Some(Self::Script);
+            }
+            "css" | "scss" | "sass" | "less" | "vue" | "svelte" | "astro" => {}
+            _ => return None,
+        }
+        Some(Self::Bundled(match lookup {
+            StyleLookup::Css => BundledSyntax::Css,
+            StyleLookup::Sass => BundledSyntax::Sass,
+            StyleLookup::Script if extension == "less" => BundledSyntax::Less,
+            StyleLookup::Script => BundledSyntax::Script,
+        }))
+    }
+}
 
 pub(super) fn try_root_relative_specifier(
     ctx: &ResolveContext<'_>,
@@ -20,13 +80,18 @@ pub(super) fn try_root_relative_specifier(
     specifier: &str,
     lookup: StyleLookup,
 ) -> Option<ResolveResult> {
-    if !specifier.starts_with('/') || !is_root_relative_importer(from_file) {
+    if !specifier.starts_with('/') {
         return None;
     }
-
     let relative = format!(".{specifier}");
     let source_dir = from_file.parent().unwrap_or(ctx.root);
-    let base_dirs = root_relative_base_dirs(ctx.root, from_file, source_dir);
+    let importer = match RootImporter::of(from_file, lookup)? {
+        RootImporter::Bundled(syntax) => {
+            return resolve_bundled(ctx, from_file, specifier, syntax);
+        }
+        importer => importer,
+    };
+    let base_dirs = root_relative_base_dirs(ctx.root, importer, source_dir);
     if let Some(result) = base_dirs
         .iter()
         .flatten()
@@ -34,10 +99,15 @@ pub(super) fn try_root_relative_specifier(
     {
         return Some(result);
     }
-    if let Some(result) = try_html_root_relative_asset(ctx, from_file, &base_dirs, specifier) {
+    if has_extension(from_file, "html")
+        && let Some(result) = base_dirs
+            .iter()
+            .flatten()
+            .find_map(|dir| try_public_asset(ctx, dir, specifier))
+    {
         return Some(result);
     }
-    if is_mdx_importer(from_file)
+    if has_extension(from_file, "mdx")
         && let Some(result) = base_dirs
             .iter()
             .flatten()
@@ -48,37 +118,128 @@ pub(super) fn try_root_relative_specifier(
     Some(ResolveResult::Unresolvable(specifier.to_string()))
 }
 
-fn try_html_root_relative_asset(
+/// Resolve a root-relative import of a stylesheet or a component file as Vite
+/// does. A plain CSS import reads the `public` directory first. A bundler alias
+/// goes next, also when its target does not exist. The application root goes
+/// last.
+///
+/// Sass and Less keep an `@import` of a `.css` file as a plain CSS import. A
+/// Sass `@use` does not read `public`, but the import does not say which
+/// directive it comes from.
+///
+/// `None` leaves the specifier to the later steps, which apply the aliases.
+fn resolve_bundled(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
-    base_dirs: &[Option<&Path>],
     specifier: &str,
+    syntax: BundledSyntax,
 ) -> Option<ResolveResult> {
-    if from_file.extension().and_then(|ext| ext.to_str()) != Some("html") {
+    let roots = application_roots(ctx, from_file.parent().unwrap_or(ctx.root));
+    let is_plain_css = match syntax {
+        BundledSyntax::Script => false,
+        BundledSyntax::Css => true,
+        BundledSyntax::Sass | BundledSyntax::Less => {
+            has_extension(Path::new(strip_url_suffix(specifier)), "css")
+        }
+    };
+    if is_plain_css
+        && roots.serves_public
+        && let Some(result) = roots
+            .dirs
+            .iter()
+            .find_map(|root| try_public_asset(ctx, root, specifier))
+    {
+        return Some(result);
+    }
+    if matches_plugin_path_alias(ctx, from_file, specifier) {
         return None;
     }
+    if syntax == BundledSyntax::Script {
+        return roots
+            .dirs
+            .iter()
+            .find_map(|root| resolve_component_script(ctx, root, specifier));
+    }
+    let relative = strip_url_suffix(specifier).strip_prefix('/')?;
+    roots
+        .dirs
+        .iter()
+        .flat_map(|root| stylesheet_names(&root.join(relative), syntax))
+        .find_map(|path| resolve_existing_file(ctx, &path))
+}
 
+/// Resolve a script import of a component file. A script import names a
+/// stylesheet only with its extension.
+fn resolve_component_script(
+    ctx: &ResolveContext<'_>,
+    root: &Path,
+    specifier: &str,
+) -> Option<ResolveResult> {
+    let relative = format!(".{specifier}");
+    let resolved = resolve_with_extension_policy(ctx, root, &relative, StyleLookup::Script).ok()?;
+    let is_stylesheet = |path: &Path| is_style_file(path) || has_extension(path, "less");
+    if is_stylesheet(resolved.path()) && !is_stylesheet(Path::new(strip_url_suffix(specifier))) {
+        return None;
+    }
+    lookup_internal_file_id(ctx, resolved.path()).map(ResolveResult::InternalModule)
+}
+
+/// The files that a stylesheet import of `target` can mean, in the lookup order
+/// of Vite: the exact name, then each extension. Sass then tries the partial
+/// and the index file of a directory, which can also have the partial prefix.
+fn stylesheet_names(target: &Path, syntax: BundledSyntax) -> Vec<PathBuf> {
+    let mut stems = vec![target.to_path_buf()];
+    if syntax == BundledSyntax::Sass {
+        let partial = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| target.with_file_name(format!("_{name}")));
+        stems.extend(partial.clone());
+        for dir in std::iter::once(stems[0].clone()).chain(partial) {
+            stems.extend([dir.join("index"), dir.join("_index")]);
+        }
+    }
+    stems
+        .into_iter()
+        .flat_map(|stem| {
+            let named = syntax
+                .extensions()
+                .iter()
+                .map(|extension| with_appended_extension(&stem, extension))
+                .collect::<Vec<_>>();
+            std::iter::once(stem).chain(named)
+        })
+        .filter(|path| StyleLookup::Css.accepts(path))
+        .collect()
+}
+
+/// Resolve a file of the `public` directory, which the server gives at `/`.
+fn try_public_asset(
+    ctx: &ResolveContext<'_>,
+    base_dir: &Path,
+    specifier: &str,
+) -> Option<ResolveResult> {
     let relative = strip_url_suffix(specifier).strip_prefix('/')?;
     if relative.is_empty() || !is_safe_static_dir_relative_path(relative) {
         return None;
     }
 
-    base_dirs.iter().flatten().find_map(|dir| {
-        let candidate = dir.join("public").join(relative);
-        let resolved = resolve_filesystem_path(ctx, &candidate)?;
-        if let ResolveResult::ExternalFile(_) = resolved
-            && !candidate.traced_is_file()
-        {
-            return None;
-        }
-        Some(resolved)
-    })
+    resolve_existing_file(ctx, &base_dir.join("public").join(relative))
 }
 
-fn is_mdx_importer(from_file: &Path) -> bool {
-    from_file
-        .extension()
-        .is_some_and(|extension| extension == "mdx")
+fn resolve_existing_file(ctx: &ResolveContext<'_>, path: &Path) -> Option<ResolveResult> {
+    let resolved = resolve_filesystem_path(ctx, path)?;
+    if let ResolveResult::ExternalFile(_) = resolved
+        && !path.traced_is_file()
+    {
+        return None;
+    }
+    Some(resolved)
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == expected)
 }
 
 /// Resolve a root-relative specifier to an existing project file that is not
@@ -109,10 +270,10 @@ fn resolve_root_relative_external(
 /// root matches.
 fn root_relative_base_dirs<'p>(
     root: &'p Path,
-    from_file: &Path,
+    importer: RootImporter,
     source_dir: &'p Path,
 ) -> [Option<&'p Path>; 3] {
-    if is_html_or_mdx_importer(from_file) {
+    if importer == RootImporter::Page {
         let package_dir = nearest_package_dir_below_root(root, source_dir);
         return [
             Some(source_dir),
@@ -122,15 +283,9 @@ fn root_relative_base_dirs<'p>(
     }
     let package_dir = nearest_package_dir(root, source_dir);
     let fallback_source =
-        (source_dir != root && package_dir != Some(source_dir)).then_some(source_dir);
+        (importer == RootImporter::Script && source_dir != root && package_dir != Some(source_dir))
+            .then_some(source_dir);
     [package_dir, Some(root), fallback_source]
-}
-
-fn is_html_or_mdx_importer(from_file: &Path) -> bool {
-    from_file
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "html" | "mdx"))
 }
 
 /// Return the nearest directory at or above `source_dir` that holds a
@@ -154,28 +309,6 @@ fn nearest_package_dir_below_root<'p>(root: &Path, source_dir: &'p Path) -> Opti
         .skip(1)
         .take_while(|dir| *dir != root && dir.starts_with(root))
         .find(|dir| dir.join("package.json").traced_is_file())
-}
-
-fn is_root_relative_importer(from_file: &Path) -> bool {
-    from_file.extension().is_some_and(|extension| {
-        matches!(
-            extension.to_str(),
-            Some(
-                "html"
-                    | "jsx"
-                    | "tsx"
-                    | "js"
-                    | "ts"
-                    | "mjs"
-                    | "cjs"
-                    | "mts"
-                    | "cts"
-                    | "gts"
-                    | "gjs"
-                    | "mdx"
-            )
-        )
-    })
 }
 
 fn resolve_root_relative_from_dir(
@@ -266,6 +399,130 @@ mod tests {
             canonicalize_cache: &canonicalize_cache,
         };
         f(&ctx);
+    }
+
+    /// `expected` is the target, or `None` for an unresolved import.
+    fn assert_resolves(
+        ctx: &ResolveContext<'_>,
+        from: &Path,
+        style: StyleImport,
+        specifier: &str,
+        expected: Option<FileId>,
+    ) {
+        let result = specifier::resolve_specifier(ctx, from, specifier, style);
+        let message = format!("{} {style:?} {specifier}: {result:?}", from.display());
+        assert_eq!(result.internal_file_id(), expected, "{message}");
+        assert_eq!(
+            matches!(result, ResolveResult::Unresolvable(_)),
+            expected.is_none(),
+            "{message}"
+        );
+    }
+
+    /// A bundler reads `/a.css` from the application root with the file names of
+    /// the stylesheet syntax. Only an import of plain CSS reads `public`.
+    #[test]
+    fn stylesheets_and_components_resolve_from_the_package_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let files = [
+            "web/src/theme.css",
+            "web/src/_grid.scss",
+            "web/src/vars.less",
+            "web/src/util.ts",
+            "web/public/reset.css",
+            "shared/tokens.css",
+            "web/src/deep/local.css",
+            "web/public/both.css",
+            "web/both.css",
+            "web/src/vars.ts",
+            "web/public/only.scss",
+            "web/src/_kit/_index.scss",
+            "nuxt/main.css",
+            "nuxt/app/main.css",
+            "nuxt/public/icons.css",
+            "plain/main.css",
+            "plain/site/main.css",
+            "plain/site/page.css",
+            "nuxt3/main.css",
+            "nuxt3/app/main.css",
+            "laravel/public/main.css",
+            "plain/nx/main.css",
+        ]
+        .map(|file| root.join(file));
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        fs::write(root.join("web/package.json"), r#"{"name":"web"}"#).unwrap();
+        fs::write(root.join("web/index.html"), "").unwrap();
+        fs::write(root.join("web/src/package.json"), r#"{"type":"module"}"#).unwrap();
+        fs::write(root.join("nuxt/nuxt.config.ts"), "").unwrap();
+        fs::write(root.join("plain/package.json"), r#"{"dependencies":{}}"#).unwrap();
+        fs::write(root.join("plain/site/index.html"), "").unwrap();
+        for (file, contents) in [
+            ("nuxt3/package.json", r#"{"dependencies":{"nuxt":"3"}}"#),
+            ("nuxt3/app.vue", ""),
+            (
+                "laravel/package.json",
+                r#"{"devDependencies":{"laravel-vite-plugin":"3"}}"#,
+            ),
+            ("plain/nx/index.html", ""),
+            ("plain/nx/project.json", "{}"),
+        ] {
+            fs::write(root.join(file), contents).unwrap();
+        }
+        let indexed: Vec<_> = files
+            .iter()
+            .map(|file| file.as_path())
+            .zip((1..).map(FileId))
+            .collect();
+
+        with_indexed_ctx(root, &indexed, |ctx| {
+            for (importer, style, specifier, expected) in [
+                ("a.css", StyleImport::None, "/src/theme.css", Some(1)),
+                ("a.css", StyleImport::None, "/src/theme", Some(1)),
+                ("a.css", StyleImport::None, "/src/grid", None),
+                ("a.css", StyleImport::None, "/src/missing.css", None),
+                ("a.css", StyleImport::None, "/reset.css", Some(5)),
+                ("a.css", StyleImport::None, "/shared/tokens.css", None),
+                ("a.css", StyleImport::None, "/both.css", Some(8)),
+                ("a.css", StyleImport::None, "/local.css", None),
+                ("a.css", StyleImport::Plugin, "/src/util", Some(4)),
+                ("a.scss", StyleImport::None, "/src/grid", Some(2)),
+                ("a.scss", StyleImport::None, "/src/grid?v=1", Some(2)),
+                ("a.scss", StyleImport::None, "/only.scss", None),
+                ("a.scss", StyleImport::None, "/reset.css", Some(5)),
+                ("a.less", StyleImport::None, "/src/vars", Some(3)),
+                ("a.less", StyleImport::None, "/both.css", Some(8)),
+                ("A.vue", StyleImport::Css, "/src/theme.css", Some(1)),
+                ("A.vue", StyleImport::Css, "/src/grid", None),
+                ("A.vue", StyleImport::Sass, "/src/grid", Some(2)),
+                ("A.vue", StyleImport::None, "/src/util", Some(4)),
+                ("A.vue", StyleImport::None, "/src/theme", None),
+                ("A.svelte", StyleImport::None, "/src/missing", None),
+                ("a.scss", StyleImport::None, "/src/kit", Some(12)),
+                // Nuxt reads from its `app` directory only.
+                ("nuxt/app/a.css", StyleImport::None, "/main.css", Some(14)),
+                ("nuxt/app/a.css", StyleImport::None, "/icons.css", None),
+                // Here the root of the Nuxt project has the application.
+                ("nuxt3/app/a.css", StyleImport::None, "/main.css", Some(19)),
+                // The Laravel plugin turns `public` off.
+                ("laravel/css/a.css", StyleImport::None, "/main.css", None),
+                // An Nx application has no manifest of its own.
+                ("plain/nx/a.css", StyleImport::None, "/main.css", Some(22)),
+                // A page below the package is the root only for its own files.
+                ("plain/site/a.css", StyleImport::None, "/main.css", Some(16)),
+                ("plain/site/a.css", StyleImport::None, "/page.css", Some(18)),
+            ] {
+                let from = if importer.contains('/') {
+                    root.join(importer)
+                } else {
+                    root.join("web/src/deep").join(importer)
+                };
+                assert_resolves(ctx, &from, style, specifier, expected.map(FileId));
+            }
+        });
     }
 
     #[test]
