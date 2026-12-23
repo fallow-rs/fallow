@@ -1,7 +1,7 @@
 //! A `jsconfig.json` gives the import aliases of a JavaScript project.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fallow_types::discover::FileId;
 use fallow_types::extract::StyleImport;
@@ -11,6 +11,12 @@ use super::tests::with_ctx_at_root_and_files;
 use crate::resolve::ResolveResult;
 
 const JSCONFIG_PATHS: &str = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+
+/// Write a file and the directories above it.
+fn write_file(path: &Path, content: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
 
 /// Resolve `specifier` from `from` in a project with `configs`. The project
 /// has `src/util.js`, `lib/util.js` and `packages/a/src/util.js`. Returns the
@@ -27,9 +33,7 @@ fn resolve(configs: &[(&str, &str)], from: &str, specifier: &str) -> Option<&'st
         .chain([(from, "")])
         .chain(configs.iter().copied())
     {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
+        write_file(&root.join(path), content);
     }
     let paths: Vec<PathBuf> = MODULES.iter().map(|path| root.join(path)).collect();
     let files: Vec<_> = paths
@@ -75,6 +79,33 @@ fn jsconfig_aliases_resolve_and_a_missing_target_does_not() {
         resolve(&base_url, "src/index.js", "util"),
         Some("src/util.js")
     );
+
+    let package_import = [
+        ("package.json", r##"{"imports":{"#config":"./base.json"}}"##),
+        ("jsconfig.json", r##"{"extends":"#config"}"##),
+        ("base.json", JSCONFIG_PATHS),
+    ];
+    assert_eq!(
+        resolve(&package_import, "src/index.js", "@/util"),
+        Some("src/util.js")
+    );
+}
+
+/// A broken `extends` value must not break the other imports, and the fallback
+/// keeps the rule that a relative import uses no alias.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn a_broken_extends_target_keeps_the_other_imports() {
+    let config = r#"{"extends":"./base.json","compilerOptions":{"paths":{"*":["./src/*"]}}}"#;
+    let malformed = ("base.json", r#"{"compilerOptions": "#);
+    for name in ["jsconfig.json", "tsconfig.json"] {
+        for configs in [&[(name, config)][..], &[(name, config), malformed]] {
+            let resolve = |from, specifier| resolve(configs, from, specifier);
+            assert_eq!(resolve("src/index.js", "./util"), Some("src/util.js"));
+            assert_eq!(resolve("test/index.js", "util"), Some("src/util.js"));
+            assert_eq!(resolve("test/index.js", "./util"), None);
+        }
+    }
 }
 
 #[test]
@@ -141,6 +172,16 @@ fn a_jsconfig_that_excludes_the_file_does_not_decide_its_aliases() {
         resolve(&configs, "packages/a/src/index.js", "@/util"),
         Some("packages/a/src/util.js")
     );
+
+    let other_target = r#"{"compilerOptions":{"paths":{"@/*":["./gone/*"]}}}"#;
+    let configs = [
+        ("jsconfig.json", other_target),
+        ("packages/a/jsconfig.json", nested),
+    ];
+    assert_eq!(
+        resolve(&configs, "packages/a/test/index.js", "@/util"),
+        None
+    );
 }
 
 #[test]
@@ -178,9 +219,7 @@ fn aliases_reach_assets_and_do_not_hide_installed_packages() {
         ),
         ("node_modules/@acme/ui/index.js", ""),
     ] {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
+        write_file(&root.join(path), content);
     }
     with_ctx_at_root_and_files(&root, &[], |ctx| {
         let from = root.join("src/index.js");
@@ -197,4 +236,36 @@ fn aliases_reach_assets_and_do_not_hide_installed_packages() {
             ResolveResult::Unresolvable(_)
         ));
     });
+}
+
+/// `assets/data.json` has the shape of a package subpath, but `baseUrl` or a
+/// catch-all pattern gives a file of the project.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn a_base_url_asset_is_not_a_package() {
+    for options in [r#""baseUrl":"src""#, r#""paths":{"*":["./src/*"]}"#] {
+        let temp = tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        fs::create_dir_all(root.join("src/assets")).unwrap();
+        fs::write(
+            root.join("jsconfig.json"),
+            format!(r#"{{"compilerOptions":{{{options}}}}}"#),
+        )
+        .unwrap();
+        fs::write(root.join("src/index.js"), "").unwrap();
+        let data = root.join("src/assets/data.json");
+        fs::write(&data, "{}").unwrap();
+        with_ctx_at_root_and_files(&root, &[], |ctx| {
+            let result = super::resolve_specifier(
+                ctx,
+                &root.join("src/index.js"),
+                "assets/data.json",
+                StyleImport::None,
+            );
+            assert!(
+                matches!(&result, ResolveResult::ExternalFile(path) if *path == data),
+                "{options}: {result:?}"
+            );
+        });
+    }
 }

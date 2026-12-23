@@ -45,6 +45,7 @@ mod static_imports;
 mod style_context;
 #[cfg(test)]
 mod tests;
+mod tsconfig_alias_match;
 mod tsconfig_scope;
 mod types;
 pub(crate) use types::multiline_statement_spans;

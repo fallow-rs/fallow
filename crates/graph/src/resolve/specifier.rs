@@ -27,6 +27,7 @@ use super::file_attempt::{
     resolve_file_with_tsconfig_fallback,
 };
 use super::inline_loaders::InlineLoaderRequest;
+use super::jsx_runtime::is_relative;
 use super::literal_question_mark::{
     LiteralOrOxcResolution, is_script_extension, resolve_file_with_literal_question_mark,
     with_appended_extension, with_exact_extension,
@@ -44,6 +45,7 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{is_style_context, is_style_file, try_scss_fallbacks, uses_sass_lookup};
+use super::tsconfig_alias_match::{is_tsconfig_mapped_file, matches_nearest_tsconfig_path_alias};
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
 use super::tsconfig_scope::{
@@ -318,7 +320,7 @@ fn read_json_file(path: &Path) -> Option<Value> {
     fallow_config::jsonc::parse_to_value::<Value>(&content).ok()
 }
 
-fn path_alias_pattern_matches(pattern: &str, specifier: &str) -> bool {
+pub(super) fn path_alias_pattern_matches(pattern: &str, specifier: &str) -> bool {
     if pattern == "*" {
         return false;
     }
@@ -342,32 +344,16 @@ fn path_alias_capture<'a>(pattern: &str, specifier: &'a str) -> Option<&'a str> 
     }
 }
 
-fn matches_nearest_tsconfig_path_alias(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-) -> bool {
-    for tsconfig_path in local_tsconfig_chain(ctx, from_file).iter() {
-        let Some(merged) = merged_tsconfig_cached(ctx, tsconfig_path) else {
-            continue;
-        };
-        let Some(paths) = merged.paths() else {
-            continue;
-        };
-        return paths
-            .patterns
-            .keys()
-            .any(|pattern| path_alias_pattern_matches(pattern, specifier));
-    }
-    false
-}
-
 fn try_nearest_tsconfig_path_alias(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
+    // TypeScript applies `paths` and `baseUrl` to non-relative imports only.
+    if is_relative(specifier) {
+        return None;
+    }
     let style_context = style.loads_stylesheet() || uses_sass_lookup(style, from_file);
     let chain = local_tsconfig_chain(ctx, from_file);
     for tsconfig_path in chain.iter() {
@@ -904,7 +890,8 @@ impl ResolvedPathContext<'_, '_> {
         // ignorePatterns excluded it. Keep the concrete target instead of reclassifying
         // the alias's bare-looking specifier as an npm package.
         if is_inside_project_root(self.ctx, path)
-            && matches_nearest_tsconfig_path_alias(self.ctx, self.from_file, self.specifier)
+            && (matches_nearest_tsconfig_path_alias(self.ctx, self.from_file, self.specifier)
+                || is_tsconfig_mapped_file(self.ctx, self.from_file, self.specifier, path))
         {
             return Some(ResolveResult::ExternalFile(path.to_path_buf()));
         }

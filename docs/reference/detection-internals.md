@@ -2102,7 +2102,8 @@ only when it sets `paths` or `baseUrl`, because a `jsconfig.json` without
 aliases must not hide a tsconfig in a parent directory. The discovery of
 `oxc_resolver` does not know the name, so `resolve_file_in_root` gives the
 config that contains the file to the resolver, which applies it like a
-tsconfig. The `jsconfig.json` files and their `extends` targets key the graph
+tsconfig. The alias fallbacks use a `jsconfig.json` only for a file that it
+contains. The `jsconfig.json` files and their `extends` targets key the graph
 cache in `resolution_inputs.rs`. A `paths` target resolves against
 `baseUrl` (TypeScript 5), then against the config that sets `paths`
 (TypeScript 7, which has no `baseUrl`), in each reader that checks that the

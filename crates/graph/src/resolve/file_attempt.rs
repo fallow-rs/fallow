@@ -31,6 +31,7 @@ pub(super) const fn is_tsconfig_error(err: &ResolveError) -> bool {
         ResolveError::TsconfigNotFound(_)
             | ResolveError::TsconfigCircularExtend(_)
             | ResolveError::TsconfigSelfReference(_)
+            | ResolveError::TsconfigLoadFailed { .. }
             | ResolveError::Json(_)
             | ResolveError::IOError(_)
     )

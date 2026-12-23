@@ -677,6 +677,20 @@ mod tests {
             added,
             "an edit to the extends target must change it"
         );
+
+        write(
+            &root.join("jsconfig.json"),
+            r#"{"files":[],"references":[{"path":"./config/app"}]}"#,
+        );
+        let referenced = root.join("config/app.json");
+        write(&referenced, r#"{"compilerOptions":{"baseUrl":"src"}}"#);
+        let with_reference = resolution_inputs_hash(root, &[], &[]);
+        write(&referenced, r#"{"compilerOptions":{"baseUrl":"lib"}}"#);
+        assert_ne!(
+            resolution_inputs_hash(root, &[], &[]),
+            with_reference,
+            "an edit to a reference without an extension must change it"
+        );
     }
 
     #[test]

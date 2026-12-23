@@ -483,7 +483,8 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
 }
 
 /// The config files that `references[].path` names. A reference path is a
-/// config file or a directory that holds a `tsconfig.json`.
+/// config file or a directory that holds a `tsconfig.json`. The import
+/// resolver also accepts a config file without the `.json` extension.
 fn reference_targets(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
     let (Some(config_dir), Some(references)) = (
         config_path.parent(),
@@ -501,8 +502,14 @@ fn reference_targets(config_path: &Path, value: &serde_json::Value) -> Vec<PathB
             if target.is_file() {
                 return Some(target);
             }
-            let directory_config = target.join("tsconfig.json");
-            directory_config.is_file().then_some(directory_config)
+            if target.is_dir() {
+                let directory_config = target.join("tsconfig.json");
+                return directory_config.is_file().then_some(directory_config);
+            }
+            let mut with_json = target.into_os_string();
+            with_json.push(".json");
+            let with_json = PathBuf::from(with_json);
+            with_json.is_file().then_some(with_json)
         })
         .collect()
 }

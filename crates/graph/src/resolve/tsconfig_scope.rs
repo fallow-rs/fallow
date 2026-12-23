@@ -43,12 +43,22 @@ fn config_of_directory(ctx: &ResolveContext<'_>, dir: &Path) -> Option<PathBuf> 
     if !jsconfig.traced_is_file() {
         return None;
     }
-    let merged = merged_tsconfig_cached(ctx, &jsconfig)?;
-    (merged.paths().is_some() || merged.compiler_option("baseUrl").is_some()).then_some(jsconfig)
+    // The resolver applies the config, so its reader decides. It also follows
+    // an `extends` value that names a package import such as `#config`. The
+    // merged reader still finds the aliases beside a broken `extends`.
+    let has_aliases = match ctx.resolver.resolve_tsconfig(&jsconfig) {
+        Ok(config) => {
+            config.compiler_options.paths.is_some() || config.compiler_options.base_url.is_some()
+        }
+        Err(_) => merged_tsconfig_cached(ctx, &jsconfig).is_some_and(|merged| {
+            merged.paths().is_some() || merged.compiler_option("baseUrl").is_some()
+        }),
+    };
+    has_aliases.then_some(jsconfig)
 }
 
 /// The nearest config on the walk from `from_file` up to the root.
-fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
+fn nearest_config_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
     let dir = from_file.parent()?;
     if let NearestTsconfig::Found(cached) = ctx.tsconfig_cache.get_nearest(dir) {
         return cached;
@@ -95,13 +105,13 @@ pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> Config
     ctx.tsconfig_cache.owner(from_file, || {
         let mut probe = from_file.to_path_buf();
         let mut owner = ConfigOwner::NoConfig;
-        while let Some(config) = nearest_tsconfig_path(ctx, &probe) {
-            if let Some(owning) = owning_config(ctx, &config, from_file) {
-                return if config.ends_with(JSCONFIG) {
-                    ConfigOwner::Jsconfig(owning.into())
-                } else {
-                    ConfigOwner::Tsconfig
-                };
+        while let Some(config) = nearest_config_path(ctx, &probe) {
+            if config.ends_with(JSCONFIG) {
+                if let Some(owning) = owning_jsconfig(ctx, &config, from_file) {
+                    return ConfigOwner::Jsconfig(owning.into());
+                }
+            } else if tsconfig_or_reference_applies(ctx, &config, from_file) {
+                return ConfigOwner::Tsconfig;
             }
             owner = ConfigOwner::Unowned;
             let Some(dir) = config.parent() else {
@@ -110,7 +120,7 @@ pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> Config
             if dir == ctx.root {
                 break;
             }
-            // `nearest_tsconfig_path` starts at the parent of its argument, so
+            // `nearest_config_path` starts at the parent of its argument, so
             // the next lookup starts above this directory.
             probe = dir.to_path_buf();
         }
@@ -118,9 +128,33 @@ pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> Config
     })
 }
 
+fn tsconfig_or_reference_applies(
+    ctx: &ResolveContext<'_>,
+    tsconfig: &Path,
+    from_file: &Path,
+) -> bool {
+    tsconfig_applies_to_file(ctx, tsconfig, from_file)
+        || tsconfig_references(ctx, tsconfig)
+            .iter()
+            .any(|reference| tsconfig_applies_to_file(ctx, reference, from_file))
+}
+
+/// The nearest `tsconfig.json` on the walk from `from_file` up to the root.
+fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
+    let mut config = nearest_config_path(ctx, from_file)?;
+    while config.ends_with(JSCONFIG) {
+        let dir = config.parent()?;
+        if dir == ctx.root {
+            return None;
+        }
+        config = nearest_config_path(ctx, dir)?;
+    }
+    Some(config)
+}
+
 /// The direct reference of `config` that contains the file, else `config` when
 /// it contains the file. `oxc_resolver` uses the same order.
-fn owning_config(ctx: &ResolveContext<'_>, config: &Path, from_file: &Path) -> Option<PathBuf> {
+fn owning_jsconfig(ctx: &ResolveContext<'_>, config: &Path, from_file: &Path) -> Option<PathBuf> {
     tsconfig_references(ctx, config)
         .iter()
         .find(|reference| tsconfig_applies_to_file(ctx, reference, from_file))
@@ -137,10 +171,17 @@ fn owning_config(ctx: &ResolveContext<'_>, config: &Path, from_file: &Path) -> O
 /// configs that contain the file come first, and the nearest config is left
 /// out. The `paths` that it inherits through `extends` then do not hide the
 /// `paths` of the config that owns the file. When no config of the chain
-/// contains the file, the nearest config is the fallback.
+/// contains the file, the nearest tsconfig is the fallback. A `jsconfig.json`
+/// counts only for a file that it contains.
 fn local_tsconfig_chain_uncached(ctx: &ResolveContext<'_>, from_file: &Path) -> Vec<PathBuf> {
-    let Some(first) = nearest_tsconfig_path(ctx, from_file) else {
-        return Vec::new();
+    let first = match config_owner(ctx, from_file) {
+        ConfigOwner::Jsconfig(path) => path.to_path_buf(),
+        ConfigOwner::NoConfig | ConfigOwner::Unowned | ConfigOwner::Tsconfig => {
+            let Some(tsconfig) = nearest_tsconfig_path(ctx, from_file) else {
+                return Vec::new();
+            };
+            tsconfig
+        }
     };
     let mut chain = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();

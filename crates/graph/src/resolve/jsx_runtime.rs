@@ -162,7 +162,7 @@ fn resolve_runtime(
     }
 }
 
-fn is_relative(source: &str) -> bool {
+pub(super) fn is_relative(source: &str) -> bool {
     matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")
 }
 
