@@ -284,7 +284,11 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
             break;
         }
         // A line break ends a command, as in a script with several lines.
-        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r');
+        let bytes = line.as_bytes();
+        // `2>&1` and `&>out.txt` are redirections.
+        let redirects = byte == b'&'
+            && (bytes.get(index + 1) == Some(&b'>') || (index > 0 && bytes[index - 1] == b'>'));
+        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r') && !redirects;
         if byte.is_ascii_whitespace() || separator {
             if let Some(from) = start.take() {
                 push_token(&mut out, line, from, index);
@@ -320,7 +324,7 @@ fn is_value(text: &str) -> bool {
         && !text.ends_with('=')
         && !text
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'>')
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'>' | b'&'))
 }
 
 /// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them

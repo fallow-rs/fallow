@@ -5,7 +5,7 @@
 
 use super::super::gates::{Command, Origin};
 use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher};
-use super::gate_calls::{Place, Use, can_start_commands};
+use super::gate_calls::{Place, Use, can_start_commands, changes_directory};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
 use std::path::Path;
@@ -22,12 +22,13 @@ pub(super) fn of_edited_file(file: &str, source: &str, kind: Kind) -> Vec<Comman
                     scan.script(line_of(source, start), &script);
                 }
             }
+            scan.unit = None;
             // Other tools have commands in this file too, such as lint-staged.
             let scripts: Vec<usize> = scan.found.iter().map(|command| command.line).collect();
             let lines: Vec<&str> = source.lines().collect();
             for (index, line) in lines.iter().enumerate() {
                 if line.contains("fallow") && !scripts.contains(&(index + 1)) {
-                    scan.literals(index + 1, Place::new(&lines, index));
+                    scan.literals(index + 1, Place::new(&lines, index), false);
                 }
             }
         }
@@ -74,9 +75,13 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     let shell = is_shell_file(path, extension, source);
     let lines: Vec<&str> = source.lines().collect();
     let stops = path.parent().is_some_and(|dir| dir.ends_with(".husky"))
-        || lines.iter().any(|line| line.trim().starts_with("set -e"));
+        || lines
+            .iter()
+            .find(|line| !line.trim().is_empty() && !is_comment(line))
+            .is_some_and(|line| line.trim().starts_with("set -e"));
     let is_unit = shell && stops && always_runs(source);
     scan.start_unit(source);
+    scan.is_dir_known = shell || !changes_directory(source);
     let starts_commands = can_start_commands(file, extension, source);
     for (index, line) in lines.iter().enumerate() {
         let changes_dir = shell && line.trim_start().starts_with("cd ");
@@ -90,8 +95,15 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
         }
         if shell && !is_exec_form(line) {
             scan.script(index + 1, command_text(&text));
-        } else if starts_commands {
-            scan.code(index + 1, &text, Place::new(&lines, index));
+        } else {
+            // A condition in the code can select one of two commands.
+            scan.unit = None;
+            scan.code(
+                index + 1,
+                &text,
+                Place::new(&lines, index),
+                !starts_commands,
+            );
         }
     }
     scan.found
@@ -173,6 +185,8 @@ struct Scan<'a> {
     file: &'a str,
     /// The directory of the next command, relative to the project root.
     dir: String,
+    /// The code of the file does not change the directory of a program.
+    is_dir_known: bool,
     /// The unit of the next command. See `Command::unit`.
     unit: Option<usize>,
     units: usize,
@@ -184,6 +198,7 @@ impl<'a> Scan<'a> {
         Self {
             file,
             dir: String::new(),
+            is_dir_known: true,
             unit: None,
             units: 0,
             found: Vec::new(),
@@ -217,10 +232,19 @@ impl<'a> Scan<'a> {
 
     /// A command in a text that can also be prose or a label.
     fn text(&mut self, line: usize, text: &str) {
-        if text.trim().contains(' ') {
-            let runs = FallowRun::parse(text, Source::Text, &mut self.dir.clone());
-            self.push(line, runs, Origin::Script);
+        self.quoted(line, text, Source::Text);
+    }
+
+    /// The commands of one quoted text.
+    fn quoted(&mut self, line: usize, text: &str, source: Source) {
+        if !text.trim().contains(char::is_whitespace) {
+            return;
         }
+        let mut runs = FallowRun::parse(text, source, &mut self.dir.clone());
+        if !self.is_dir_known {
+            runs = runs.into_iter().map(|run| run.start_in(None)).collect();
+        }
+        self.push(line, runs, Origin::Script);
     }
 
     fn command(&mut self, line: usize, text: &str, source: Source) {
@@ -230,31 +254,27 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The commands in the quoted texts of a line.
-    fn literals(&mut self, line: usize, place: Place<'_>) {
+    /// The commands in the quoted texts of a line. `started` is true when only
+    /// the text of a process call counts.
+    fn literals(&mut self, line: usize, place: Place<'_>, started: bool) {
         for (literal, usage) in place.literals() {
             match usage {
-                Use::Started if literal.trim().contains(' ') => {
-                    let runs = FallowRun::parse(literal, Source::Shell, &mut self.dir.clone());
-                    self.push(line, runs, Origin::Script);
-                }
-                Use::Unknown => self.text(line, literal),
-                Use::Started | Use::Shown => {}
+                Use::Started => self.quoted(line, &literal, Source::Shell),
+                Use::Unknown if !started => self.text(line, &literal),
+                Use::Unknown | Use::Shown => {}
             }
         }
     }
 
     /// The command that a line of code starts from a string or from a list.
-    fn code(&mut self, line: usize, continued: &str, place: Place<'_>) {
+    fn code(&mut self, line: usize, continued: &str, place: Place<'_>, started: bool) {
         let before = self.found.len();
-        self.literals(line, place);
-        if self.found.len() == before
-            && let Some(run) = place.call()
-        {
-            let run = run.start_in(&self.dir);
-            self.push(line, vec![run], Origin::Script);
-        }
-        if self.found.len() == before && place.literals().is_empty() {
+        self.literals(line, place, started);
+        let dir = self.is_dir_known.then(|| self.dir.clone());
+        let runs = place.calls(started);
+        let runs = runs.into_iter().map(|run| run.start_in(dir.as_deref()));
+        self.push(line, runs.collect(), Origin::Script);
+        if self.found.len() == before && !started && place.literals().is_empty() {
             self.text(line, continued);
         }
     }
@@ -305,8 +325,14 @@ impl<'a> Scan<'a> {
         }
         // An anchor gives the same command more than once.
         let mut seen = rustc_hash::FxHashSet::default();
-        self.found
-            .retain(|command| seen.insert((command.line, command.origin, command.runs.clone())));
+        self.found.retain(|command| {
+            seen.insert((
+                command.line,
+                command.unit,
+                command.origin,
+                command.runs.clone(),
+            ))
+        });
         self.found.sort_by_key(|command| command.line);
     }
 
@@ -555,8 +581,12 @@ fn before_script<'a>(root: YamlNode<'a>, job: YamlNode<'a>) -> Option<YamlNode<'
         let inherit = job_value(root, job, "inherit", MAX_EXTENDS);
         let is_off = inherit
             .and_then(|inherit| inherit.get("default"))
-            .and_then(YamlNode::as_bool)
-            == Some(false);
+            .is_some_and(|names| {
+                names.as_bool() == Some(false)
+                    || names.as_sequence().is_some_and(|mut names| {
+                        !names.any(|name| name.as_str() == Some("before_script"))
+                    })
+            });
         if is_off {
             return None;
         }
@@ -568,7 +598,7 @@ fn before_script<'a>(root: YamlNode<'a>, job: YamlNode<'a>) -> Option<YamlNode<'
 
 /// Whether CI can skip a step, or can ignore its failure.
 fn is_conditional(step: YamlNode<'_>) -> bool {
-    ["if", "when", "continue-on-error"]
+    ["if", "when", "continue-on-error", "shell"]
         .iter()
         .any(|key| step.get(key).is_some())
 }
@@ -593,6 +623,10 @@ fn always_runs(script: &str) -> bool {
     let script = script.trim();
     // `set -e` ignores a failure on the left of `&&`.
     if script.contains('\n') && script.contains("&&") {
+        return false;
+    }
+    // The shell ignores the status of a command in a substitution.
+    if script.contains("$(") || script.contains('`') {
         return false;
     }
     let operators = script

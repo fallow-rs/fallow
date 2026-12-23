@@ -1842,7 +1842,10 @@ when the migration finds no command, because the user chose that check.
 
 A command can read the config of another directory, for example with `--root`,
 `--config`, `cd` or `working-directory`. The step then names that config, and
-the migration does not change it.
+the migration does not change it. For a workspace filter such as
+`pnpm --filter app`, or for program code that sets a working directory, the
+migration does not know the config. The step then says "the config that the
+command reads".
 
 `audit.worsened: error` is a choice for a gate that fails. For this setting the
 migration writes `error` for the complexity rules that the config does not set:
@@ -1863,10 +1866,8 @@ with `--root` or `--config`, and when another config of the project has
 Check these commands by hand:
 
 - a command that a program makes from variables
-- a command in a JavaScript or TypeScript file that starts no program and
-  exports nothing
-- a command behind a workspace filter such as `pnpm --filter app`: the step
-  names the config of the current directory
+- a command text in a JavaScript or TypeScript file that has no process call
+  and no export
 - a GitLab job that extends a job of another file: the scan does not follow
   the `cd` of that job
 

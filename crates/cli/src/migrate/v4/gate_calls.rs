@@ -74,11 +74,16 @@ impl<'a> Place<'a> {
     }
 
     /// The quoted texts of the line, with their use.
-    pub(super) fn literals(self) -> Vec<(&'a str, Use)> {
+    pub(super) fn literals(self) -> Vec<(String, Use)> {
         let line = self.lines[self.index];
         literal_spans(line)
             .into_iter()
-            .map(|span| (&line[span.clone()], self.use_of(&line[..span.start - 1])))
+            .map(|span| {
+                (
+                    unescaped(&line[span.clone()]),
+                    self.use_of(&line[..span.start - 1]),
+                )
+            })
             .collect()
     }
 
@@ -108,13 +113,19 @@ impl<'a> Place<'a> {
         }
     }
 
-    /// The Fallow command that has the program and its arguments in separate
-    /// texts.
-    pub(super) fn call(self) -> Option<FallowRun> {
+    /// The Fallow commands that have the program and its arguments in separate
+    /// texts. `started` is true when only the program of a process call counts.
+    pub(super) fn calls(self, started: bool) -> Vec<FallowRun> {
         let line = self.lines[self.index];
-        let program = literal_spans(line)
+        literal_spans(line)
             .into_iter()
-            .find(|span| is_launcher(&line[span.clone()]))?;
+            .filter(|span| is_launcher(&line[span.clone()]))
+            .filter(|span| !started || self.use_of(&line[..span.start - 1]) == Use::Started)
+            .filter_map(|span| self.call(line, span))
+            .collect()
+    }
+
+    fn call(self, line: &str, program: Range<usize>) -> Option<FallowRun> {
         let head = &line[..program.start - 1];
         let usage = self.use_of(head);
         let before = self.before(head);
@@ -133,10 +144,11 @@ impl<'a> Place<'a> {
             rest.push_str(next);
         }
         let arguments = Arguments::parse(&rest, is_in_list(&before));
+        let words: Vec<&str> = arguments.words.iter().map(String::as_str).collect();
         FallowRun::from_call(
             &words_before,
             &line[program],
-            &arguments.words,
+            &words,
             usage == Use::Started,
             arguments.dynamic,
         )
@@ -144,15 +156,15 @@ impl<'a> Place<'a> {
 }
 
 /// The arguments after the program.
-struct Arguments<'a> {
-    words: Vec<&'a str>,
+struct Arguments {
+    words: Vec<String>,
     /// A variable has some of the arguments.
     dynamic: bool,
 }
 
-impl<'a> Arguments<'a> {
+impl Arguments {
     /// `in_list` is true for a program in the same list as its arguments.
-    fn parse(rest: &'a str, in_list: bool) -> Self {
+    fn parse(rest: &str, in_list: bool) -> Self {
         let list = if in_list {
             Some(rest)
         } else {
@@ -185,7 +197,7 @@ impl<'a> Arguments<'a> {
         for span in spans.into_iter().filter(|span| span.end < end) {
             code.push_str(&list[from..span.start - 1]);
             from = span.end + 1;
-            words.push(&list[span]);
+            words.push(unescaped(&list[span]));
         }
         code.push_str(&list[from..end]);
         Self {
@@ -243,6 +255,13 @@ fn has_display_name(head: &str) -> bool {
     DISPLAY_NAMES.iter().any(|known| name.ends_with(known))
 }
 
+/// Whether the code can change the directory of the programs that it starts.
+pub(super) fn changes_directory(source: &str) -> bool {
+    ["cwd", "chdir", "current_dir", ".Dir"]
+        .iter()
+        .any(|word| source.contains(word))
+}
+
 /// Whether a source file can start a command or give it to another file.
 /// Without such code, a command in a quoted text is only a text.
 pub(super) fn can_start_commands(file: &str, extension: &str, source: &str) -> bool {
@@ -279,7 +298,7 @@ fn literal_spans(text: &str) -> Vec<Range<usize>> {
         let mut at = 0;
         while let Some(open) = line[at..].find(['"', '\'', '`']).map(|open| at + open) {
             let quote = &line[open..=open];
-            let Some(length) = line[open + 1..].find(quote) else {
+            let Some(length) = closing_quote(&line[open + 1..], quote) else {
                 break;
             };
             let close = open + 1 + length;
@@ -289,4 +308,40 @@ fn literal_spans(text: &str) -> Vec<Range<usize>> {
         start += line.len();
     }
     found
+}
+
+/// The position of the next quote that has no backslash before it.
+fn closing_quote(text: &str, quote: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (at, letter) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if letter == '\\' {
+            escaped = true;
+        } else if text[at..].starts_with(quote) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The text without the backslashes before a quote or a backslash. An escaped
+/// tab or line break becomes a space.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        match letters.peek() {
+            Some(&next @ ('"' | '\'' | '`' | '\\')) if letter == '\\' => {
+                out.push(next);
+                letters.next();
+            }
+            Some('n' | 'r' | 't') if letter == '\\' => {
+                out.push(' ');
+                letters.next();
+            }
+            _ => out.push(letter),
+        }
+    }
+    out
 }

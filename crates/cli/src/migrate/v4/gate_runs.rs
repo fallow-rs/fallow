@@ -103,7 +103,8 @@ pub(in super::super) struct FallowRun {
     /// The text has the program in a variable, and the command elsewhere.
     unnamed: bool,
     /// The directory where the command starts, relative to the project root.
-    dir: String,
+    /// `None` is a directory that the scan cannot read with certainty.
+    dir: Option<String>,
     /// The path before the command, as in `fallow app audit`. It limits the
     /// findings and does not select a config.
     scope: Option<String>,
@@ -122,13 +123,13 @@ impl FallowRun {
         found
     }
 
-    pub(in super::super) fn start_in(mut self, dir: &str) -> Self {
-        dir.clone_into(&mut self.dir);
+    pub(in super::super) fn start_in(mut self, dir: Option<&str>) -> Self {
+        self.dir = dir.map(str::to_owned);
         self
     }
 
-    pub(in super::super) fn dir(&self) -> &str {
-        &self.dir
+    pub(in super::super) fn dir(&self) -> Option<&str> {
+        self.dir.as_deref()
     }
 
     fn from_args(args: &[Token<'_>]) -> Self {
@@ -415,6 +416,14 @@ fn manager_dir<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
     })
 }
 
+/// Whether the package manager starts Fallow in a package that it selects.
+fn selects_workspace(prefix: &[Token<'_>]) -> bool {
+    prefix.iter().any(|token| {
+        let name = token.text.split('=').next().unwrap_or_default();
+        matches!(name, "--filter" | "-F" | "--workspace" | "workspace")
+    })
+}
+
 fn joined(dir: &str, next: &str) -> String {
     let path = std::path::Path::new(dir).join(plain(next));
     path.to_string_lossy().replace('\\', "/")
@@ -447,8 +456,10 @@ fn collect(text: &str, source: Source, depth: usize, dir: &mut String, found: &m
         }
         if let Some(mut run) = fallow_run(&tokens, source) {
             let launcher = tokens.iter().position(|token| is_launcher(token.text));
-            run.dir = manager_dir(&tokens[..launcher.unwrap_or(0)])
-                .map_or_else(|| dir.clone(), |next| joined(dir, next));
+            let prefix = &tokens[..launcher.unwrap_or(0)];
+            let next = manager_dir(prefix);
+            run.dir = (next.is_some() || !selects_workspace(prefix))
+                .then(|| next.map_or_else(|| dir.clone(), |next| joined(dir, next)));
             found.push(run);
             continue;
         }

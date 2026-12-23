@@ -337,7 +337,8 @@ impl GateSettings {
         }));
         steps.extend(security.step(|lines, _| {
             format!(
-                "These commands gate on security candidates: {lines}. By default, v4 reports only matches with source evidence, and it exits 2 when that scope leaves out each finding of the gate. To keep the v3 result, add `--candidates` to each command, or set `security.candidates` to `[\"security-sinks\", \"server-leaks\"]` in the config. In an Action step, add the option to `args`. In a GitLab job, add it to `FALLOW_ARGS`."
+                "These commands gate on security candidates: {lines}. By default, v4 reports only matches with source evidence, and it exits 2 when that scope leaves out each finding of the gate. To keep the v3 result, add `--candidates` to each command, or set `security.candidates` to `[\"security-sinks\", \"server-leaks\"]` in {}. In an Action step, add the option to `args`. In a GitLab job, add it to `FALLOW_ARGS`.",
+                self.place().as_deref().unwrap_or("a `.fallowrc.json` file")
             )
         }));
         steps.extend(counted.step(|lines, _| {
@@ -413,7 +414,7 @@ impl GateSettings {
 /// The steps for the checks that v4 moved out of `dead-code`, one for each
 /// command that the user must add.
 fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
-    let mut found: Vec<((String, &str), Affected)> = Vec::new();
+    let mut found: Vec<((String, Option<&str>), Affected)> = Vec::new();
     for command in commands {
         for run in command.runs.iter().filter(|run| is_plain_dead_code(run)) {
             let covered = commands
@@ -437,10 +438,10 @@ fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
         .into_iter()
         .filter_map(|((text, dir), affected)| {
             affected.step(|lines, _| {
-                let place = if dir.is_empty() {
-                    String::new()
-                } else {
-                    format!(" in the directory `{dir}`")
+                let place = match dir {
+                    None => " in the directory of the command".to_owned(),
+                    Some("") => String::new(),
+                    Some(dir) => format!(" in the directory `{dir}`"),
                 };
                 format!(
                     "V4 moved cycles, boundary violations and policy violations out of `dead-code`: {lines}. To keep these checks{place}, also run `{text}` in the same job or script."

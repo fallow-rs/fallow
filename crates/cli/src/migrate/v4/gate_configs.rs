@@ -144,13 +144,19 @@ const MAX_CONFIG_BYTES: u64 = 256 * 1024;
 
 fn source_of(root: &Path, own: Option<&Path>, run: &FallowRun) -> Source {
     let is_known = |text: &str| !text.contains(['$', '`']);
-    let cwd = root.join(run.dir());
     let path = if let Some(config) = run.value(CONFIG) {
         if !is_known(config) {
             return Source::Unknown;
         }
-        Some(cwd.join(config))
+        let Some(dir) = run.dir() else {
+            return Source::Unknown;
+        };
+        Some(root.join(dir).join(config))
     } else {
+        let Some(dir) = run.dir() else {
+            return Source::Unknown;
+        };
+        let cwd = root.join(dir);
         let base = run
             .value(ROOT)
             .filter(|base| is_known(base))

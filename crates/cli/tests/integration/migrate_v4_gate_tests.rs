@@ -274,6 +274,11 @@ fn a_security_gate_keeps_the_v3_scope() {
             assert!(step.contains("`security.candidates`"), "{step}");
         }
     }
+    let dir = project(Some(&json!({})), "fallow security --ci --root app");
+    fs::create_dir(dir.path().join("app")).unwrap();
+    fs::write(dir.path().join("app/.fallowrc.json"), "{}").unwrap();
+    let output = migrate(&dir);
+    assert!(output.stdout.contains("in `app/.fallowrc.json`"));
     let config = json!({"security": {"candidates": ["security-sinks"]}});
     let dir = project(Some(&config), gate);
     migrate(&dir);
@@ -455,6 +460,7 @@ fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
     for (script, command) in [
         ("timeout 9 fallow dead-code", "`fallow architecture`"),
         ("timeout 9 fallow . dead-code", "`fallow architecture`"),
+        ("timeout 9 fallow 2>&1 dead-code", "`fallow architecture`"),
         (
             "timeout 9 fallow dead-code --root app",
             "`fallow architecture --root app`",
@@ -481,10 +487,15 @@ fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
     let package = json!({"name": "app", "scripts": {
         "gate": "timeout 9 fallow dead-code",
         "other": "fallow architecture",
-    }});
+        "last": "timeout 9 fallow dead-code",
+    }, "config": {"check": "fallow architecture"}});
     let text = serde_json::to_string_pretty(&package).unwrap();
     fs::write(dir.path().join("package.json"), text).unwrap();
-    assert!(step(&dir).is_some());
+    assert!(
+        step(&dir)
+            .unwrap()
+            .contains("package.json:4, package.json:6")
+    );
     fs::write(dir.path().join("package.json"), package.to_string()).unwrap();
     assert!(step(&dir).is_some());
     fs::write(
@@ -605,6 +616,28 @@ fn only_a_command_that_always_runs_covers_the_architecture_gate() {
             format!("fallow architecture\n{dead_code}\n"),
             true,
         ),
+        (
+            "gate.sh",
+            format!("fallow architecture\nset -e\n{dead_code}\n"),
+            true,
+        ),
+        (
+            "gate.sh",
+            format!("set -e\n{dead_code}\necho \"$(fallow architecture)\"\n"),
+            true,
+        ),
+        (
+            "gate.mjs",
+            "execSync(full ? 'fallow architecture' : 'fallow dead-code')\n".to_owned(),
+            true,
+        ),
+        (
+            ".github/workflows/ci.yml",
+            format!(
+                "jobs:\n  a:\n    steps:\n      - run: &gate {dead_code}\n  b:\n    steps:\n      - run: *gate\n      - run: fallow architecture\n"
+            ),
+            true,
+        ),
     ] {
         let dir = project(None, "echo ok");
         let path = dir.path().join(file);
@@ -628,6 +661,12 @@ fn a_call_in_the_code_gets_a_step_and_a_text_does_not() {
         ),
         ("spawnSync(\n  'fallow',\n  ['app', 'health'],\n)", true),
         ("execSync('fallow app health')", true),
+        ("execSync('fallow\thealth')", true),
+        ("require('./runner.cjs').run('fallow health')", true),
+        (
+            "console.log('fallow'); spawnSync('fallow', ['health'])",
+            true,
+        ),
         ("export const gate = 'fallow health'", true),
         ("spawnSync('npm', ['install', 'fallow', 'knip'])", false),
         ("export const title = 'fallow health'", false),
@@ -650,6 +689,7 @@ fn a_gitlab_job_starts_in_the_directory_of_the_job_that_it_extends() {
         ".base:\n  before_script: [cd app]\ngate:\n  extends: .base\n  script: [fallow health]\n",
         ".a:\n  script: [fallow health]\n.b:\n  extends: .a\ngate:\n  extends: [.b]\n  before_script:\n    - cd app\n",
         "gate:\n  before_script: [cd app]\n  script: [pwd, fallow]\n",
+        "default:\n  before_script: [cd lib]\ngate:\n  inherit: {default: [image]}\n  script: [cd app, fallow health]\n",
     ] {
         let dir = project(None, "echo ok");
         fs::create_dir(dir.path().join("app")).unwrap();
@@ -660,6 +700,31 @@ fn a_gitlab_job_starts_in_the_directory_of_the_job_that_it_extends() {
             notes.iter().any(|note| note.contains(".gitlab-ci.yml:")
                 && note.contains("values in `app/.fallowrc.json`")),
             "{text}: {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_call_with_another_directory_gets_a_step_for_the_config_that_it_reads() {
+    let rules = json!({"rules": {"complexity": "error", "complexity-crap": "error"}});
+    for (code, text) in [
+        (
+            "spawnSync('fallow', ['health'], { cwd: 'app' })",
+            "in the config that the command reads",
+        ),
+        (
+            r#"execSync("fallow dead-code --root \"my app\"")"#,
+            "`fallow architecture --root 'my app'`",
+        ),
+    ] {
+        let dir = project(Some(&rules), "echo ok");
+        fs::write(dir.path().join("gate.mjs"), code).unwrap();
+        let notes = notes(&migrate(&dir));
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("gate.mjs:1") && note.contains(text)),
+            "{code}: {notes:?}"
         );
     }
 }
