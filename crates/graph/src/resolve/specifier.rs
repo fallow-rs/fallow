@@ -44,12 +44,15 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{is_style_context, is_style_file, try_scss_fallbacks, uses_sass_lookup};
+use super::tsconfig_scope::config_owner;
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
 use super::tsconfig_scope::{
     collect_local_tsconfig_chain, resolve_tsconfig_reference_path, tsconfig_applies_to_file,
 };
-use super::types::{CanonicalizeCache, DenoImportMapEntry, ResolveContext, ResolveResult};
+use super::types::{
+    CanonicalizeCache, ConfigOwner, DenoImportMapEntry, ResolveContext, ResolveResult,
+};
 use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
 use super::workspace_alias::{
     resolve_failed_bare_package_specifier, try_aliased_workspace_package_fallback,
@@ -1211,7 +1214,11 @@ fn resolve_resolved_specifier(
         {
             return result;
         }
-        if matches_nearest_tsconfig_path_alias(ctx, from_file, specifier) {
+        // No alias target exists here. TypeScript then takes the installed
+        // package, so an alias of a `jsconfig.json` must not reject it.
+        if config_owner(ctx, from_file) != ConfigOwner::Jsconfig
+            && matches_nearest_tsconfig_path_alias(ctx, from_file, specifier)
+        {
             return ResolveResult::Unresolvable(specifier.to_string());
         }
     }

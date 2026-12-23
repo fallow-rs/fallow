@@ -2101,7 +2101,10 @@ without its own tsconfig keeps the tsconfig above it. A directory without a
 only when it sets `paths` or `baseUrl`, because a `jsconfig.json` without
 aliases must not hide a tsconfig in a parent directory. `oxc_resolver` does not
 know the name, so a file that a `jsconfig.json` contains resolves without
-tsconfig discovery, and the fallbacks above apply its `paths`. A `paths` target resolves against
+tsconfig discovery, and the fallbacks above apply its `paths`. When no target
+of a matching alias exists, an installed package of that name resolves, as in
+TypeScript. The `jsconfig.json` files and their `extends` targets key the graph
+cache in `resolution_inputs.rs`. A `paths` target resolves against
 `baseUrl` (TypeScript 5), then against the config that sets `paths`
 (TypeScript 7, which has no `baseUrl`), in each reader that checks that the
 target exists. Every target of a pattern is tried against `baseUrl` before

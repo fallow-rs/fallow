@@ -3,10 +3,11 @@
 //!
 //! The graph-cache manifest fingerprints discovered source files only. The
 //! resolver also reads `package.json` (`imports`, `exports`, `name`), Deno
-//! configs (`name`, `exports`, import maps) and every `tsconfig.json` that
-//! `oxc_resolver` discovers next to a source file, plus its `extends` and
-//! `references` chain. An edit to one of these files changes import targets
-//! without a change to any source file, so the mode must cover them.
+//! configs (`name`, `exports`, import maps) and every `tsconfig.json` or
+//! `jsconfig.json` in the directory of a source file or above it, plus its
+//! `extends` and `references` chain. An edit to one of these files changes
+//! import targets without a change to any source file, so the mode must cover
+//! them.
 //!
 //! The resolver also reads `node_modules`, so an install changes import
 //! targets too. A walk of `node_modules` costs too much, so the hash reads the
@@ -28,10 +29,12 @@ use rustc_hash::{FxHashSet, FxHasher};
 /// workspace root (package maps, Deno names, exports and import maps).
 const PACKAGE_MANIFESTS: &[&str] = &["package.json", "deno.json", "deno.jsonc"];
 
-/// Files that `oxc_resolver` looks up in every ancestor directory of an
+/// Files that the resolver looks up in every ancestor directory of an
 /// importing file: the nearest `package.json` (for `imports`) and the nearest
-/// owning `tsconfig.json` (automatic tsconfig discovery).
-const NEAREST_CONFIGS: &[&str] = &["package.json", "tsconfig.json"];
+/// owning `tsconfig.json` or `jsconfig.json` (for the aliases).
+const NEAREST_CONFIGS: &[&str] = &["package.json", "tsconfig.json", JSCONFIG];
+
+const JSCONFIG: &str = "jsconfig.json";
 
 /// Lockfiles and install markers that change when a package manager adds,
 /// removes or updates a package in `node_modules`. Each path is relative to
@@ -397,7 +400,7 @@ fn collect_input_files(
 
     let tsconfigs: Vec<PathBuf> = inputs
         .iter()
-        .filter(|path| is_tsconfig_name(path))
+        .filter(|path| is_tsconfig_name(path) || path.ends_with(JSCONFIG))
         .cloned()
         .collect();
     for config in tsconfigs {
@@ -648,6 +651,31 @@ mod tests {
             resolution_inputs_hash(&root, &[], &[]),
             with_pnp,
             "a PnP data file at the root must change it"
+        );
+    }
+
+    /// The resolver reads the aliases of a `jsconfig.json` (issue #7373). A
+    /// warm run would replay the old import targets without this key.
+    #[test]
+    fn a_jsconfig_and_its_extends_target_key_the_hash() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path();
+        let initial = resolution_inputs_hash(root, &[], &[]);
+
+        write(
+            &root.join("jsconfig.json"),
+            r#"{"extends":"./config/base.json"}"#,
+        );
+        let base = root.join("config/base.json");
+        write(&base, r#"{"compilerOptions":{"baseUrl":"src"}}"#);
+        let added = resolution_inputs_hash(root, &[], &[]);
+        assert_ne!(added, initial, "a new jsconfig must change it");
+
+        write(&base, r#"{"compilerOptions":{"baseUrl":"lib"}}"#);
+        assert_ne!(
+            resolution_inputs_hash(root, &[], &[]),
+            added,
+            "an edit to the extends target must change it"
         );
     }
 

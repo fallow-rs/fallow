@@ -123,3 +123,41 @@ fn nested_jsconfig_decides_only_when_it_has_aliases() {
         Some("src/util.js")
     );
 }
+
+/// TypeScript looks in `node_modules` when no target of a matching pattern
+/// exists. An alias for local packages can share its scope with an installed
+/// package.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn an_installed_package_that_matches_an_alias_without_a_target_resolves() {
+    let temp = tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    for (path, content) in [
+        (
+            "jsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@acme/*":["./src/*"]}}}"#,
+        ),
+        ("src/index.js", ""),
+        (
+            "node_modules/@acme/ui/package.json",
+            r#"{"name":"@acme/ui","main":"index.js"}"#,
+        ),
+        ("node_modules/@acme/ui/index.js", ""),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    with_ctx_at_root_and_files(&root, &[], |ctx| {
+        let from = root.join("src/index.js");
+        let resolve =
+            |specifier| super::resolve_specifier(ctx, &from, specifier, StyleImport::None);
+        assert!(
+            matches!(resolve("@acme/ui"), ResolveResult::NpmPackage(name) if name == "@acme/ui")
+        );
+        assert!(matches!(
+            resolve("@acme/gone"),
+            ResolveResult::Unresolvable(_)
+        ));
+    });
+}
