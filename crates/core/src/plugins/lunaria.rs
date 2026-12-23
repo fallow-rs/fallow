@@ -5,6 +5,8 @@
 //! command copies the text of each `dashboard.customCss` file into the
 //! translation dashboard.
 
+use std::path::Path;
+
 use super::{Plugin, PluginResult, config_parser};
 
 const ENABLERS: &[&str] = &["@lunariajs/core"];
@@ -13,51 +15,94 @@ const CONFIG_PATTERNS: &[&str] = &["lunaria.config.{mjs,js,ts,mts,cjs,cts}"];
 
 const SCRIPT_CONFIG_BINARIES: &[&str] = &["lunaria"];
 
-define_plugin! {
-    struct LunariaPlugin => "lunaria",
-    enablers: ENABLERS,
-    config_patterns: CONFIG_PATTERNS,
-    always_used: CONFIG_PATTERNS,
-    tooling_dependencies: ENABLERS,
-    script_config_binaries: SCRIPT_CONFIG_BINARIES,
-    resolve_config(ast, root) {
-        let mut result = PluginResult::default();
-        crate::plugins::add_import_referenced_dependencies(&mut result, ast);
-        for file in ast.string_array(&["dashboard", "customCss"]) {
-            // Lunaria resolves the path from its working directory: the
-            // directory of the config, or the package directory for a script
-            // that passes `--config`.
-            for base in [ast.path, &root.join("package.json")] {
-                if let Some(path) = config_parser::normalize_config_path(&file, base, root)
-                    && !result.always_used_files.contains(&path)
-                {
-                    result.always_used_files.push(path);
-                }
-            }
+/// Built-in plugin for the Lunaria translation dashboard.
+pub struct LunariaPlugin;
+
+impl Plugin for LunariaPlugin {
+    fn name(&self) -> &'static str {
+        "lunaria"
+    }
+
+    fn enablers(&self) -> &'static [&'static str] {
+        ENABLERS
+    }
+
+    fn config_patterns(&self) -> &'static [&'static str] {
+        CONFIG_PATTERNS
+    }
+
+    fn always_used(&self) -> &'static [&'static str] {
+        CONFIG_PATTERNS
+    }
+
+    fn tooling_dependencies(&self) -> &'static [&'static str] {
+        ENABLERS
+    }
+
+    fn script_config_binaries(&self) -> &'static [&'static str] {
+        SCRIPT_CONFIG_BINARIES
+    }
+
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        // Lunaria searches only its working directory, so it does not load a
+        // config below the package directory.
+        if ast.path.parent() == Some(root) {
+            read_config(ast, root)
+        } else {
+            PluginResult::default()
         }
-        result
-    },
+    }
+
+    /// A script runs in the package directory `root`, also when `--config`
+    /// names a file in another directory.
+    fn resolve_script_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        _project_root: &Path,
+    ) -> PluginResult {
+        read_config(ast, root)
+    }
+}
+
+/// Read a config that Lunaria loads with the working directory `cwd`. Lunaria
+/// resolves the custom CSS from that directory. It accepts only a relative path
+/// to a `.css` file.
+fn read_config(ast: &config_parser::ParsedConfigAst<'_, '_>, cwd: &Path) -> PluginResult {
+    let mut result = PluginResult::default();
+    crate::plugins::add_import_referenced_dependencies(&mut result, ast);
+    result.setup_files.extend(
+        ast.string_array(&["dashboard", "customCss"])
+            .iter()
+            .filter(|file| config_parser::is_relative_specifier(file) && file.ends_with(".css"))
+            .map(|file| config_parser::lexical_normalize(&cwd.join(file))),
+    );
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
 
     use super::*;
 
     #[test]
     fn custom_css_starts_at_the_working_directory() {
-        let source = "export default { dashboard: { customCss: ['./lunaria/a.css'] } };";
-        let used = |config: &str| {
-            let root = Path::new("/project");
-            LunariaPlugin
-                .resolve_fixture(&root.join(config), source, root)
-                .always_used_files
-        };
-        assert_eq!(used("lunaria.config.ts"), ["lunaria/a.css"]);
-        assert_eq!(
-            used("i18n/dashboard.ts"),
-            ["i18n/lunaria/a.css", "lunaria/a.css"]
-        );
+        let source = "export default { dashboard: { customCss: ['./a.css', 'b.css'] } };";
+        let root = Path::new("/project");
+        let found = LunariaPlugin.resolve_fixture(&root.join("lunaria.config.ts"), source, root);
+        assert_eq!(found.setup_files, [PathBuf::from("/project/a.css")]);
+
+        let config = root.join("i18n/lunaria.config.ts");
+        let not_loaded = LunariaPlugin.resolve_fixture(&config, source, root);
+        assert!(not_loaded.setup_files.is_empty());
+        let named = config_parser::ParsedConfigAst::with(source, &config, |ast| {
+            LunariaPlugin.resolve_script_config(ast, root, root)
+        });
+        assert_eq!(named.setup_files, [PathBuf::from("/project/a.css")]);
     }
 }

@@ -194,12 +194,12 @@ A plugin with more detail also has its own section in this file.
   - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
 - **Astro**: Starlight `components` and `customCss`, and `vite.resolve.alias`.
   - The `layout` in the frontmatter of a Markdown or MDX page is a used file. The package hook reads the pages, because Astro needs no config file.
-- **Markdoc for Astro** (`@astrojs/markdoc`): keeps `markdoc.config.{js,mjs,mts,ts}` used and credits the package imports of the config.
-  - Each `component(path, name)` call of `@astrojs/markdoc/config` credits the export `name`, or the default export, of its file. Another export of that file is still reported.
-  - A path that is not relative is a `paths` alias of the tsconfig or a package.
+- **Markdoc for Astro** (`@astrojs/markdoc`): keeps `markdoc.config.{js,mjs,mts,ts}` used and credits the package imports of the config. A config below the package root is not read, because Astro does not load it.
+  - Each `component(path, name)` call of `@astrojs/markdoc/config` credits the export `name`, or the default export, of its file. Another export of that file is still reported. A `name` that is not a string literal credits each export.
+  - A path that is not relative is a `paths` alias of the tsconfig or a package. A Vite alias from the Astro config stays unread.
   - A call in a file that the config imports stays unread, because the plugin reads only the config file.
-- **Lunaria** (`@lunariajs/core`): keeps `lunaria.config.{mjs,js,ts,mts,cjs,cts}` used, also when a script passes another file with `lunaria --config <path>`.
-  - The files of `dashboard.customCss` are used files. Lunaria resolves them from its working directory, so the plugin tries the config directory and the package directory.
+- **Lunaria** (`@lunariajs/core`): keeps `lunaria.config.{mjs,js,ts,mts,cjs,cts}` used, also when a script passes another file with `lunaria build --config <path>`.
+  - The files of `dashboard.customCss` are used files. Lunaria resolves them from its working directory. That is the package directory, also for a config in another directory that a script passes with `--config`.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
   - A relative directory in `imports.dirs` resolves against the source directory.
@@ -285,8 +285,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `browserslist`, `changesets`, `eslint`, `prettier` or
-`typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of the `browserslist`, `changesets`, `eslint`, `lunaria`,
+`markdoc`, `prettier` or `typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a

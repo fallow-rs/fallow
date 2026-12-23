@@ -2,8 +2,8 @@
 
 - **Lunaria plugin.** A project with `@lunariajs/core` keeps `lunaria.config.*`
   and its default export used. Fallow also reads the files in
-  `dashboard.customCss`, and the config that a `lunaria --config <path>` script
-  names.
+  `dashboard.customCss`, and the config that a
+  `lunaria build --config <path>` script names.
   (Closes [#7223](https://github.com/fallow-rs/fallow/issues/7223))
 
 ### Fixed
