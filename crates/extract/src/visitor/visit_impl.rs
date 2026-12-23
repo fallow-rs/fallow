@@ -122,6 +122,8 @@ mod visit_security_sanitizers;
 mod visit_security_sinks;
 #[path = "visit_impl_signature.rs"]
 pub(super) mod visit_signature;
+#[path = "visit_impl_sink_argument_walk.rs"]
+mod visit_sink_argument_walk;
 #[path = "visit_impl_sink_value_reads.rs"]
 mod visit_sink_value_reads;
 #[path = "visit_impl_source_paths.rs"]
