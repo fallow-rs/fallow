@@ -627,6 +627,12 @@ context into resolution so a stylesheet cannot resolve to a same-named
 component through the JavaScript extension order. Preserve template-local
 bindings, whole-object credit and framework metadata when changing scanners.
 
+A value that a Svelte instance script exports is a prop (`export let`) or an
+accessor of the instance (`export const`, `export function`). The script merge
+marks it with `ExportInfo::mark_component_instance`, and the `duplicate-export`
+rule leaves it out. An export of the module script has no mark, and a type
+export of the instance script has none either.
+
 A markup snippet (a Vue or Svelte template expression, an Astro template
 region) and an inline HTML script give their host the same facts as the same
 code in a script block. The rules are:

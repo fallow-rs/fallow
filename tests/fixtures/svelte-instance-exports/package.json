@@ -1,0 +1,9 @@
+{
+  "name": "svelte-instance-exports",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "dependencies": {
+    "svelte": "4.2.19"
+  }
+}

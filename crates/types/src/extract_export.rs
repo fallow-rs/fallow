@@ -31,6 +31,7 @@ impl ExportInfo {
     // A named declaration has a local binding, but a synthetic export can
     // have the same public name and no local binding.
     const SAME_LOCAL: u8 = 8;
+    const COMPONENT_INSTANCE: u8 = 16;
 
     /// A declaration without a local binding, annotations or members.
     #[must_use]
@@ -98,6 +99,19 @@ impl ExportInfo {
     /// Record registration at module load.
     pub const fn mark_side_effect_used(&mut self) {
         self.flags |= Self::SIDE_EFFECT;
+    }
+
+    /// Whether the export is a prop or an accessor of a component instance.
+    /// Svelte gives this meaning to a value that the instance script exports,
+    /// so no module can import it.
+    #[must_use]
+    pub const fn is_component_instance(&self) -> bool {
+        self.flags & Self::COMPONENT_INSTANCE != 0
+    }
+
+    /// Record an export that belongs to the component instance.
+    pub const fn mark_component_instance(&mut self) {
+        self.flags |= Self::COMPONENT_INSTANCE;
     }
 
     /// Whether the leading JSDoc carries a deprecated tag, with or without a message.

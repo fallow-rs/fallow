@@ -728,3 +728,19 @@ fn a_static_directory_no_framework_serves_is_not_a_document_root() {
          {unresolved_specs:?}"
     );
 }
+
+/// Two Svelte components with one prop name do not export one thing twice,
+/// because no module can import a prop or an instance accessor (issue #7375).
+/// The module script has real exports, in the Svelte 4 and the Svelte 5 form.
+#[test]
+fn svelte_instance_exports_are_not_duplicate_exports() {
+    let config = create_config(fixture_path("svelte-instance-exports"));
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let names: Vec<&str> = results
+        .duplicate_exports
+        .iter()
+        .map(|finding| finding.export.export_name.as_str())
+        .collect();
+    assert_eq!(names, ["defaultSize"]);
+}

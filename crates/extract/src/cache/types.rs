@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4008;
+pub(super) const CACHE_VERSION: u32 = 4024;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -331,6 +331,9 @@ pub struct CachedExport<S = String> {
     /// `customElements.define` call). Persisted so warm-cache runs continue
     /// to skip unused-export reporting for these classes.
     pub(crate) is_side_effect_used: bool,
+    /// Whether this export is a prop or an accessor of a Svelte component
+    /// instance.
+    pub(crate) is_component_instance: bool,
     /// Visibility tag discriminant (0=None, 1=Public, 2=Internal, 3=Beta, 4=Alpha).
     pub(crate) visibility: u8,
     /// Human-authored reason on `@expected-unused -- <reason>`, when present.

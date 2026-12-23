@@ -134,7 +134,17 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     input
         .html_template_assets
         .append(&mut extractor.take_html_template_assets());
+    // Svelte compiles a value that the instance script exports to a prop or an
+    // accessor of the instance. A value of the module script stays an export.
+    let export_base = input.combined.exports.len();
     extractor.merge_into(input.combined);
+    if input.kind == SfcKind::Svelte && is_template_visible_script(input.kind, input.script) {
+        for export in &mut std::sync::Arc::make_mut(&mut input.combined.exports)[export_base..] {
+            if !export.is_type_only() {
+                export.mark_component_instance();
+            }
+        }
+    }
     crate::visitor::mark_template_callers(input.combined);
     input.combined.update_sfc_facts(|facts| {
         for event in &mut facts.svelte_dispatched_events[dispatch_base..] {

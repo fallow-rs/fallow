@@ -213,6 +213,9 @@ fn cached_exports_to_module(exports: Vec<CachedExport>) -> Vec<crate::ExportInfo
             if export.is_side_effect_used {
                 export_info.mark_side_effect_used();
             }
+            if export.is_component_instance {
+                export_info.mark_component_instance();
+            }
             if export.deprecated {
                 export_info.mark_deprecated(export.deprecated_reason.map(String::into_boxed_str));
             }
@@ -535,6 +538,7 @@ fn module_exports_to_cached(exports: &[crate::ExportInfo]) -> Vec<CachedExport<&
             is_default: matches!(export.name, ExportName::Default),
             is_type_only: export.is_type_only(),
             is_side_effect_used: export.is_side_effect_used(),
+            is_component_instance: export.is_component_instance(),
             visibility: export.visibility as u8,
             expected_unused_reason: export.expected_unused_reason(),
             deprecated: export.deprecated(),
