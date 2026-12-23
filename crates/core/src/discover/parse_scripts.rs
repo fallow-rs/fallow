@@ -1,6 +1,7 @@
 use crate::scripts::{
-    ArgumentEntries, DeclaredScriptCall, IgnoredCommandEntries, MAX_SCRIPT_EXPANSIONS,
-    MAX_SCRIPT_INDIRECTION_DEPTH, MAX_SUBSTITUTION_DEPTH, ScriptCatalog,
+    ArgumentEntries, DeclaredScriptCall, IgnoredCommandEntries, InvokedCommand,
+    MAX_SCRIPT_EXPANSIONS, MAX_SCRIPT_INDIRECTION_DEPTH, MAX_SUBSTITUTION_DEPTH,
+    PackageScriptCommand, ScriptCatalog,
 };
 
 /// Shells whose `-c` value is a command.
@@ -33,6 +34,9 @@ fn extract_script_file_refs(script: &str, context: CommandRefContext<'_>) -> Vec
 /// (`npm run lint -- src/a.ts`) resolves to the script body with the
 /// forwarded arguments appended, as the package manager runs it. The rules
 /// above then apply to that command.
+///
+/// A reference is relative to the directory of the package, also after a `cd`
+/// to a literal directory (`cd app && node build.js` gives `app/build.js`).
 ///
 /// The body of a `$(...)` or backtick command substitution is scanned as a
 /// script of its own, because the shell runs it.
@@ -87,8 +91,8 @@ impl ScriptFileRefs {
         self.modules.extend(other.modules);
     }
 
-    /// Add the references of a script of the package in `dir`, each rebased
-    /// to the calling package.
+    /// Add the references of a command that runs in `dir`, each rebased to the
+    /// calling package.
     fn extend_rebased(&mut self, dir: &str, other: Self) {
         let rebase = |path: String| crate::scripts::rebase_path(dir, &path);
         self.paths.extend(other.paths.into_iter().map(rebase));
@@ -131,6 +135,22 @@ fn collect_script_file_refs(
     expansions: &mut usize,
     refs: &mut ScriptFileRefs,
 ) {
+    let is_plain_list = context.scripts.read_plain_list(script, |command, scripts| {
+        let context = CommandRefContext {
+            ignored: context.ignored,
+            scripts,
+        };
+        collect_rebased(&command.dir, refs, |refs| {
+            collect_segment_file_refs(command.text, context, depth, expansions, refs);
+        });
+    });
+    if is_plain_list {
+        return;
+    }
+    let context = CommandRefContext {
+        ignored: context.ignored,
+        scripts: &context.scripts.within(script),
+    };
     if depth.substitutions < MAX_SUBSTITUTION_DEPTH {
         let inner = Depth {
             substitutions: depth.substitutions + 1,
@@ -140,99 +160,150 @@ fn collect_script_file_refs(
             collect_script_file_refs(body, context, inner, expansions, refs);
         }
     }
+    for segment in crate::scripts::split_shell_operators(script) {
+        collect_segment_file_refs(segment, context, depth, expansions, refs);
+    }
+}
+
+/// Collect references with `collect`, and rebase them from `dir`.
+fn collect_rebased(
+    dir: &str,
+    refs: &mut ScriptFileRefs,
+    collect: impl FnOnce(&mut ScriptFileRefs),
+) {
+    if dir.is_empty() {
+        collect(refs);
+        return;
+    }
+    let mut dir_refs = ScriptFileRefs::default();
+    collect(&mut dir_refs);
+    refs.extend_rebased(dir, dir_refs);
+}
+
+fn collect_segment_file_refs(
+    segment: &str,
+    context: CommandRefContext<'_>,
+    depth: Depth,
+    expansions: &mut usize,
+    refs: &mut ScriptFileRefs,
+) {
     let called = Depth {
         scripts: depth.scripts + 1,
         ..depth
     };
-    for segment in crate::scripts::split_shell_operators(script) {
-        let segment = segment.trim();
-        if segment.is_empty() {
-            continue;
-        }
+    let segment = segment.trim();
+    if segment.is_empty() {
+        return;
+    }
 
-        let tokens = crate::scripts::split_unquoted_tokens(segment);
-        if tokens.is_empty() {
-            continue;
-        }
-        let mut unknown_body = false;
-        match crate::scripts::declared_script_call(&tokens, context.scripts) {
-            Some(DeclaredScriptCall::NoFileRefs) => continue,
-            Some(DeclaredScriptCall::Command(command)) => {
-                if depth.scripts < MAX_SCRIPT_INDIRECTION_DEPTH
-                    && *expansions < MAX_SCRIPT_EXPANSIONS
-                    && context.scripts.take_expansion(command.len())
-                {
-                    *expansions += 1;
-                    collect_script_file_refs(&command, context, called, expansions, refs);
-                }
-                continue;
+    let tokens = crate::scripts::split_unquoted_tokens(segment);
+    if tokens.is_empty() {
+        return;
+    }
+    let mut unknown_body = false;
+    match crate::scripts::declared_script_call(&tokens, context.scripts) {
+        Some(DeclaredScriptCall::NoFileRefs) => return,
+        Some(DeclaredScriptCall::Command(command)) => {
+            if depth.scripts < MAX_SCRIPT_INDIRECTION_DEPTH
+                && *expansions < MAX_SCRIPT_EXPANSIONS
+                && context.scripts.take_expansion(command.len())
+            {
+                *expansions += 1;
+                let home = CommandRefContext {
+                    ignored: context.ignored,
+                    scripts: &context.scripts.at_scripts(),
+                };
+                collect_rebased(context.scripts.scripts_dir(), refs, |refs| {
+                    collect_script_file_refs(&command, home, called, expansions, refs);
+                });
             }
-            Some(DeclaredScriptCall::InPackages(commands)) => {
-                for command in &commands {
-                    if depth.scripts >= MAX_SCRIPT_INDIRECTION_DEPTH
-                        || *expansions >= MAX_SCRIPT_EXPANSIONS
-                        || !context.scripts.take_expansion(command.command.len())
-                    {
-                        break;
-                    }
-                    *expansions += 1;
-                    let scripts = context.scripts.for_package_command(command);
-                    let mut package_refs = ScriptFileRefs::default();
-                    collect_script_file_refs(
-                        &command.command,
-                        CommandRefContext {
-                            ignored: context.ignored,
-                            scripts: &scripts,
-                        },
-                        called,
-                        expansions,
-                        &mut package_refs,
-                    );
-                    refs.extend_rebased(&command.dir, package_refs);
-                }
-                continue;
-            }
-            Some(DeclaredScriptCall::UnknownBody) => unknown_body = true,
-            None => {}
+            return;
         }
-        // A call of a script with an unknown body, such as
-        // `npm run gen -- scripts/a.ts` with no `gen` body, has no binary;
-        // scan the whole segment for script files. This includes
-        // `yarn eslint src/a.ts` when `eslint` is a declared script: the
-        // package manager runs the script, not the `eslint` binary.
-        let invoked = crate::scripts::invoked_command(&tokens, 0, context.scripts);
-        if invoked
+        Some(DeclaredScriptCall::InPackages(commands)) => {
+            collect_package_script_refs(&commands, context, called, expansions, refs);
+            return;
+        }
+        Some(DeclaredScriptCall::UnknownBody) => unknown_body = true,
+        None => {}
+    }
+    // A call of a script with an unknown body, such as
+    // `npm run gen -- scripts/a.ts` with no `gen` body, has no binary;
+    // scan the whole segment for script files. This includes
+    // `yarn eslint src/a.ts` when `eslint` is a declared script: the
+    // package manager runs the script, not the `eslint` binary.
+    let invoked = crate::scripts::invoked_command(&tokens, 0, context.scripts);
+    if invoked
+        .as_ref()
+        .is_some_and(InvokedCommand::runs_in_other_packages)
+    {
+        return;
+    }
+    let start = invoked.as_ref().map_or(0, |invoked| invoked.index);
+    let resolve = |path: &str| {
+        invoked
             .as_ref()
-            .is_some_and(crate::scripts::InvokedCommand::runs_in_other_packages)
-        {
-            continue;
-        }
-        let start = invoked.as_ref().map_or(0, |invoked| invoked.index);
-        let resolve = |path: &str| {
-            invoked
-                .as_ref()
-                .map_or_else(|| vec![path.to_string()], |invoked| invoked.file_refs(path))
-        };
+            .map_or_else(|| vec![path.to_string()], |invoked| invoked.file_refs(path))
+    };
 
-        let cmd = tokens[start];
-        if context.ignored.contains(cmd) || crate::scripts::is_task_runner(cmd) {
-            continue;
-        }
-        let Some((cmd, start)) = crate::scripts::vite_plus::scan_command(&tokens, start) else {
-            continue;
+    let cmd = tokens[start];
+    if context.ignored.contains(cmd) || crate::scripts::is_task_runner(cmd) {
+        return;
+    }
+    let Some((cmd, start)) = crate::scripts::vite_plus::scan_command(&tokens, start) else {
+        return;
+    };
+    if let Some(body) = shell_command_body(cmd, &tokens, start, segment)
+        && depth.substitutions < MAX_SUBSTITUTION_DEPTH
+    {
+        let inner = Depth {
+            substitutions: depth.substitutions + 1,
+            ..depth
         };
-        if let Some(body) = shell_command_body(cmd, &tokens, start, segment)
-            && depth.substitutions < MAX_SUBSTITUTION_DEPTH
-        {
-            let inner = Depth {
-                substitutions: depth.substitutions + 1,
-                ..depth
-            };
-            collect_script_file_refs(body, context, inner, expansions, refs);
-            continue;
-        }
-        let (files, modules) = script_file_args(cmd, &tokens, start, unknown_body);
+        collect_script_file_refs(body, context, inner, expansions, refs);
+        return;
+    }
+    let (files, modules) = script_file_args(cmd, &tokens, start, unknown_body);
+    // The package manager runs the script in the directory of its package.
+    let script_dir = if unknown_body {
+        context.scripts.scripts_dir()
+    } else {
+        ""
+    };
+    collect_rebased(script_dir, refs, |refs| {
         refs.extend(files.iter().flat_map(|path| resolve(path)), modules);
+    });
+}
+
+/// Collect the references of `commands`, the scripts that one call runs in
+/// other packages. `depth` is the depth of those scripts.
+fn collect_package_script_refs(
+    commands: &[PackageScriptCommand],
+    context: CommandRefContext<'_>,
+    depth: Depth,
+    expansions: &mut usize,
+    refs: &mut ScriptFileRefs,
+) {
+    for command in commands {
+        if depth.scripts > MAX_SCRIPT_INDIRECTION_DEPTH
+            || *expansions >= MAX_SCRIPT_EXPANSIONS
+            || !context.scripts.take_expansion(command.command.len())
+        {
+            break;
+        }
+        *expansions += 1;
+        let scripts = context.scripts.for_package_command(command);
+        let mut package_refs = ScriptFileRefs::default();
+        collect_script_file_refs(
+            &command.command,
+            CommandRefContext {
+                ignored: context.ignored,
+                scripts: &scripts,
+            },
+            depth,
+            expansions,
+            &mut package_refs,
+        );
+        refs.extend_rebased(&command.dir, package_refs);
     }
 }
 
@@ -994,6 +1065,54 @@ mod tests {
     fn looks_like_script_file_rejects_gha_and_regex_fragments() {
         assert!(!looks_like_script_file("${{ env.X }}/path.ts"));
         assert!(!looks_like_script_file(r"path\file.ts"));
+    }
+
+    /// Two readers find the files of a script, and a third one finds the
+    /// scripts that it calls. They must read a `cd` in the same way
+    /// (issue #7304).
+    #[test]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the scripts of a workspace package are a std HashMap"
+    )]
+    fn the_script_readers_follow_a_cd_into_a_workspace_package() {
+        use crate::scripts::{parse_script_with_catalog, referenced_workspace_scripts};
+
+        let normalized = |path: &str| {
+            let path = crate::plugins::config_parser::lexical_normalize(std::path::Path::new(path));
+            path.to_string_lossy().replace('\\', "/")
+        };
+        let scripts = std::collections::HashMap::from([("gen".to_string(), "mocha".to_string())]);
+        let mut packages = crate::scripts::WorkspacePackages::default();
+        packages.add("web", "packages/web", Some(&scripts));
+        let project = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir_all(project.path().join("packages/web/lib")).expect("directories");
+        let packages = packages.with_project_root(project.path());
+        let catalog = ScriptCatalog::default().with_workspaces(std::sync::Arc::new(packages), "");
+        for script in [
+            "cd packages/web && npm run gen -- src/a.ts",
+            "cd packages && cd web/lib && npm run gen -- src/a.ts",
+            "cd packages && pnpm -C web run gen src/a.ts",
+        ] {
+            let parsed: Vec<String> = parse_script_with_catalog(script, &catalog)
+                .into_iter()
+                .flat_map(|command| command.file_args)
+                .filter(|file| file.contains("src/a.ts"))
+                .map(|file| normalized(&file))
+                .collect();
+            assert_eq!(parsed, ["packages/web/src/a.ts"], "{script}");
+            let refs = extract_script_file_refs(script, with_scripts(&catalog));
+            assert_eq!(
+                refs.iter().map(|file| normalized(file)).collect::<Vec<_>>(),
+                ["packages/web/src/a.ts"],
+                "{script}"
+            );
+            assert_eq!(
+                referenced_workspace_scripts(script, &catalog),
+                [("packages/web".to_string(), "gen".to_string())],
+                "{script}"
+            );
+        }
     }
 
     mod proptests {

@@ -95,6 +95,11 @@ impl ShellHelperFiles {
         }
     }
 
+    /// The canonical project root, when it is known.
+    pub(super) fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
+    }
+
     /// Count one helper analysis. `false` once the analysis budget is spent.
     fn take_expansion(&self) -> bool {
         self.expansions.fetch_add(1, Ordering::Relaxed) < MAX_HELPER_EXPANSIONS
@@ -212,7 +217,7 @@ fn helper_roots(root: &Path, context: &ScriptCommandContext<'_>) -> Option<Helpe
         .and_then(|workspaces| workspaces.shell_helpers().project_root.clone())
         .or_else(|| crate::discover::project_read::canonicalize_cached(root))?;
     let dir = match &context.scripts.helper_base {
-        HelperBase::Package => context.scripts.package_dir.as_str(),
+        HelperBase::Package => context.scripts.base_dir.as_str(),
         HelperBase::Directory(dir) => dir.as_str(),
         HelperBase::Unknown => return None,
     };
@@ -293,7 +298,15 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         cwd: Option<&Path>,
         result: &mut ScriptAnalysis,
     ) {
-        let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, self.context);
+        // The catalog holds the scripts of the base directory. In another
+        // directory, a called script can be a different one.
+        let in_other_dir = cwd != Some(self.base.as_path());
+        let other_scripts = in_other_dir.then(|| self.context.scripts.clone().without_cd());
+        let context = ScriptCommandContext {
+            scripts: other_scripts.as_ref().unwrap_or(self.context.scripts),
+            ..*self.context
+        };
+        let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, &context);
         let known = cwd.and_then(|cwd| {
             let prefix = cwd.strip_prefix(&self.base).ok()?;
             Some((cwd, prefix.to_string_lossy().replace('\\', "/")))

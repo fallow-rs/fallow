@@ -89,7 +89,9 @@ pub fn analyze_ci_files(
         root,
         bin_map,
         declared_packages,
-        scripts,
+        // The lines of one step share a directory, and each line is a script
+        // here. A workspace anchor is also relative to the start directory.
+        scripts: &scripts.clone().without_cd(),
         ignored,
     };
 
@@ -551,7 +553,7 @@ fn working_directory_catalog<'a>(
     }
     let mut foreign = catalog.clone();
     foreign.helper_base = dir.map_or(HelperBase::Unknown, HelperBase::Directory);
-    for body in foreign.bodies.values_mut() {
+    for body in foreign.declared_mut().bodies.values_mut() {
         body.local = false;
     }
     Cow::Owned(foreign)
