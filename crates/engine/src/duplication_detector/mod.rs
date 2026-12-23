@@ -263,7 +263,7 @@ fn tokenize_corpus_for_duplication_with_plan(
         .cache_root
         .filter(|_| !config.near && kept.len() >= config.min_corpus_size_for_token_cache);
     let token_cache = cache_root.map(|cache_root| {
-        TokenCache::load(
+        TokenCache::new(
             cache_root,
             &fallow_io::path_guard::cache_write_base(input.root, cache_root),
         )

@@ -2482,6 +2482,20 @@ reads a source again in these cases:
 The key of an entry is the bytes of the path, not its lossy text. Two paths
 that are not UTF-8 can have one lossy text.
 
+The cache is 64 shard files, `00.bin` to `3f.bin`. The hash of the path selects
+the shard of an entry. For each shard, the run loads it, tokenizes the files
+that it does not hold, saves it when an entry changed, and then moves the
+tokens into the result. The run works on 8 shards at a time, also with more
+threads. So it holds the bytes, the decoded entries and the encoded entries of
+only a part of the cache at one time. The three copies of a whole cache needed
+more memory than the cache saved time (issue #7069).
+
+The save of a shard is atomic, but the save of the cache is not. A run that
+stops, or two runs at the same time, can leave shards of two runs next to each
+other. This is safe, because the run validates each entry against its source.
+A run also removes the cache directories of older versions, with the
+`dupes-tokens-v*` directories of Fallow 3.
+
 Near detection reads the names and the function spans of every file, so a run
 with `duplication.near` does not use the token cache.
 

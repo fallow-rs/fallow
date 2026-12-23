@@ -9,13 +9,13 @@ use std::path::PathBuf;
 
 use fallow_types::discover::DiscoveredFile;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::SmallFileMarkers;
 
 use super::{
     DuplicationTokenizeContext, TokenCacheEntry, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
-    cache::{TokenCache, TokenPayload},
+    cache::{TokenCache, TokenCacheShard, TokenPayload, cache_keys},
     normalize::{NormalizationPlan, normalize_and_hash_plan},
     range_mask, shingle_filter, tokenize, tokenize_uncached_file,
 };
@@ -27,9 +27,9 @@ const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::Corpus
 };
 
 /// The result of the first pass over one file.
-enum FileStep<'a> {
+enum FileStep {
     /// The token cache holds the tokens of this file.
-    Cached(&'a DiscoveredFile, std::fs::Metadata),
+    Cached(std::fs::Metadata),
     Done(TokenizeOutcome),
 }
 
@@ -56,9 +56,10 @@ fn compact(outcome: &mut TokenizeOutcome) {
 /// Tokenize `files`, and keep the `code-duplication` markers of the files
 /// too small to hold a clone.
 ///
-/// A run with a token cache saves the cache first and then moves the cached
-/// tokens into the result. So the run never holds two copies of them, and the
-/// saved cache has every entry. `cache` comes with the time before the run
+/// A run with a token cache works on a fixed number of shards at a time. It
+/// saves a shard first and then moves the cached tokens into the
+/// result. So the run never holds two copies of all tokens, and the saved
+/// shard has every entry. `cache` comes with the time before the run
 /// took file metadata and read sources.
 pub(super) fn tokenize_duplication_files(
     input: &super::TokenizeCorpusInput<'_>,
@@ -69,7 +70,13 @@ pub(super) fn tokenize_duplication_files(
     let can_compact = can_compact(input, ctx.normalization);
     let outcomes: Vec<TokenizeOutcome> = match cache {
         Some((cache, read_started_ns)) => {
-            tokenize_with_cache(input, files, ctx, cache, read_started_ns, can_compact)
+            let run = CachedRun {
+                ctx,
+                cache: &cache,
+                read_started_ns,
+                can_compact,
+            };
+            run.tokenize(input.files, files)
         }
         // Drop unused token data on the worker that allocated it. The next
         // file can reuse that memory before the corpus reaches the shingle
@@ -98,95 +105,160 @@ pub(super) fn tokenize_duplication_files(
     (tokenized, small)
 }
 
-fn tokenize_with_cache(
-    input: &super::TokenizeCorpusInput<'_>,
-    files: &[&DiscoveredFile],
-    ctx: &DuplicationTokenizeContext<'_>,
-    mut cache: TokenCache,
+/// The outcome of each file of one shard, with the position of the file, and
+/// the result of the save.
+type ShardResult = (Vec<(usize, TokenizeOutcome)>, Result<(), String>);
+
+/// A tokenization that reads and writes the token cache.
+struct CachedRun<'a> {
+    ctx: &'a DuplicationTokenizeContext<'a>,
+    cache: &'a TokenCache,
     read_started_ns: u64,
     can_compact: bool,
-) -> Vec<TokenizeOutcome> {
-    let steps: Vec<FileStep<'_>> = files
-        .par_iter()
-        .filter_map(|&file| {
-            let metadata = std::fs::metadata(&file.path).ok()?;
-            if cache
-                .get(&file.path, &metadata, ctx.token_cache_mode)
-                .is_some()
-            {
-                return Some(FileStep::Cached(file, metadata));
-            }
-            tokenize_uncached_file(file, ctx, Some(metadata)).map(FileStep::Done)
-        })
-        .collect();
+}
 
-    for step in &steps {
-        match step {
-            FileStep::Cached(file, metadata) => {
-                cache.refresh_fingerprint(&file.path, metadata, read_started_ns);
-            }
-            FileStep::Done(TokenizeOutcome::Tokenized(file)) => {
-                if let Some(metadata) = &file.metadata {
-                    cache.insert(
-                        &file.path,
-                        metadata,
-                        read_started_ns,
-                        ctx.token_cache_mode,
-                        &TokenPayload {
-                            hashed_tokens: &file.hashed_tokens,
-                            file_tokens: &file.file_tokens,
-                            suppressions: &file.suppressions,
-                            range_problems: &file.range_problems,
-                        },
-                    );
-                }
-            }
-            FileStep::Done(TokenizeOutcome::TooSmall(_)) => {}
+impl CachedRun<'_> {
+    /// Tokenize `files`, in their order. The cache keeps the entries of
+    /// `all_files`.
+    fn tokenize(
+        &self,
+        all_files: &[DiscoveredFile],
+        files: &[&DiscoveredFile],
+    ) -> Vec<TokenizeOutcome> {
+        let current = cache_keys(all_files);
+        let mut by_shard: FxHashMap<usize, Vec<(usize, &DiscoveredFile)>> = FxHashMap::default();
+        for (position, &file) in files.iter().enumerate() {
+            by_shard
+                .entry(TokenCache::shard_of(&file.path))
+                .or_default()
+                .push((position, file));
         }
-    }
-    cache.retain_paths(input.files);
-    match cache.save_if_dirty() {
-        Ok(true) => tracing::debug!("saved duplication token cache"),
-        Ok(false) => tracing::debug!("duplication token cache unchanged"),
-        Err(err) => tracing::warn!("Failed to save duplication token cache: {err}"),
+
+        let prepared = self.cache.prepare_save();
+        let shards: Vec<ShardResult> = TokenCache::shard_groups()
+            .into_par_iter()
+            .with_max_len(1)
+            .flat_map_iter(|group| {
+                let (by_shard, current) = (&by_shard, &current);
+                let can_save = prepared.is_ok();
+                group.map(move |index| {
+                    let files = by_shard.get(&index).map_or(&[][..], Vec::as_slice);
+                    self.tokenize_shard(index, files, current, can_save)
+                })
+            })
+            .collect();
+
+        let mut outcomes = Vec::with_capacity(files.len());
+        let mut result = prepared;
+        for (shard_outcomes, saved) in shards {
+            outcomes.extend(shard_outcomes);
+            result = result.and(saved);
+        }
+        if let Err(err) = result {
+            tracing::warn!("Failed to save duplication token cache: {err}");
+        }
+        outcomes.sort_unstable_by_key(|(position, _)| *position);
+        outcomes.into_iter().map(|(_, outcome)| outcome).collect()
     }
 
-    let mut entries = cache.into_entries();
-    let cached: Vec<_> = steps
-        .iter()
-        .map(|step| match step {
-            FileStep::Cached(file, _) => Some((*file, entries.take(&file.path))),
-            FileStep::Done(_) => None,
-        })
-        .collect();
-    drop(entries);
-    let min_tokens = ctx.config.min_tokens;
-    let reads_names =
-        super::consistency_scope_for_plan(ctx.normalization) != super::ConsistencyScope::Disabled;
-    let restored: Vec<Option<TokenizeOutcome>> = cached
-        .into_par_iter()
-        .map(|cached| {
-            let (file, entry) = cached?;
-            entry
-                .filter(|entry| !entry.needs_source(min_tokens, reads_names))
-                .and_then(|entry| entry.into_outcome(&file.path, min_tokens, reads_names).ok())
-                .unwrap_or_else(|| tokenize_uncached_file(file, ctx, None))
-        })
-        .collect();
+    /// Load one shard, bring it up to date, save it, and give its tokens.
+    fn tokenize_shard(
+        &self,
+        index: usize,
+        files: &[(usize, &DiscoveredFile)],
+        current: &FxHashSet<&[u8]>,
+        can_save: bool,
+    ) -> ShardResult {
+        let mut shard = self.cache.load_shard(index);
+        let steps = self.update_shard(&mut shard, files);
+        shard.retain_paths(current);
+        let saved = if can_save {
+            self.cache.save_shard(&shard)
+        } else {
+            Ok(())
+        };
+        (self.take_outcomes(shard, files, steps), saved)
+    }
 
-    steps
-        .into_par_iter()
-        .zip(restored)
-        .filter_map(|(step, restored)| match step {
-            FileStep::Cached(..) => restored,
-            FileStep::Done(mut outcome) => {
-                if can_compact {
-                    compact(&mut outcome);
+    /// Tokenize the files that `shard` does not hold, and store their tokens.
+    fn update_shard(
+        &self,
+        shard: &mut TokenCacheShard,
+        files: &[(usize, &DiscoveredFile)],
+    ) -> Vec<Option<FileStep>> {
+        let mode = self.ctx.token_cache_mode;
+        let steps: Vec<Option<FileStep>> = files
+            .par_iter()
+            .map(|(_, file)| {
+                let metadata = std::fs::metadata(&file.path).ok()?;
+                if shard.get(&file.path, &metadata, mode).is_some() {
+                    return Some(FileStep::Cached(metadata));
                 }
-                Some(outcome)
+                tokenize_uncached_file(file, self.ctx, Some(metadata)).map(FileStep::Done)
+            })
+            .collect();
+
+        for ((_, file), step) in files.iter().zip(&steps) {
+            match step {
+                Some(FileStep::Cached(metadata)) => {
+                    shard.refresh_fingerprint(&file.path, metadata, self.read_started_ns);
+                }
+                Some(FileStep::Done(TokenizeOutcome::Tokenized(file))) => {
+                    if let Some(metadata) = &file.metadata {
+                        shard.insert(
+                            &file.path,
+                            metadata,
+                            self.read_started_ns,
+                            mode,
+                            &TokenPayload {
+                                hashed_tokens: &file.hashed_tokens,
+                                file_tokens: &file.file_tokens,
+                                suppressions: &file.suppressions,
+                                range_problems: &file.range_problems,
+                            },
+                        );
+                    }
+                }
+                Some(FileStep::Done(TokenizeOutcome::TooSmall(_))) | None => {}
             }
-        })
-        .collect()
+        }
+        steps
+    }
+
+    /// The result of each file, with the cached tokens moved out of `shard`.
+    fn take_outcomes(
+        &self,
+        shard: TokenCacheShard,
+        files: &[(usize, &DiscoveredFile)],
+        steps: Vec<Option<FileStep>>,
+    ) -> Vec<(usize, TokenizeOutcome)> {
+        let mut entries = shard.into_entries();
+        let min_tokens = self.ctx.config.min_tokens;
+        let reads_names = super::consistency_scope_for_plan(self.ctx.normalization)
+            != super::ConsistencyScope::Disabled;
+        files
+            .iter()
+            .zip(steps)
+            .filter_map(|(&(position, file), step)| {
+                let outcome = match step? {
+                    FileStep::Cached(_) => entries
+                        .take(&file.path)
+                        .filter(|entry| !entry.needs_source(min_tokens, reads_names))
+                        .and_then(|entry| {
+                            entry.into_outcome(&file.path, min_tokens, reads_names).ok()
+                        })
+                        .unwrap_or_else(|| tokenize_uncached_file(file, self.ctx, None))?,
+                    FileStep::Done(mut outcome) => {
+                        if self.can_compact {
+                            compact(&mut outcome);
+                        }
+                        outcome
+                    }
+                };
+                Some((position, outcome))
+            })
+            .collect()
+    }
 }
 
 /// Read and tokenize `file`.
