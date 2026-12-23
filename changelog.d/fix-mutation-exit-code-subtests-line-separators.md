@@ -4,8 +4,10 @@
   `fallow mutation` run that exited 2, or that a signal stopped, had
   `exit_code` 0 or 1. The CI integrations read this field, so a run in which
   the tests failed without a mutant had the outcome `ok`. The report now has
-  the exit code of the process. The report of the signed mutation extension
-  follows the same rule, also for `verify-tests`.
+  the exit code of the process, also when the `--output-file` cannot be written.
+  The report of the signed mutation extension follows the same rule, also for
+  `verify-tests`. A signal that arrives while the command writes its finished
+  report no longer changes the exit code.
   (Closes [#7246](https://github.com/fallow-rs/fallow/issues/7246))
 - **`fallow mutation` runs `node:test` subtests whose parent test is not in the
   run.** `node:test` runs a subtest only when its parent test also matches the
@@ -17,7 +19,7 @@
   (Closes [#7221](https://github.com/fallow-rs/fallow/issues/7221))
 - **One transient error no longer turns a survivor into a killed mutant.** On a
   host under load, an error such as a port that is not free could fail one test
-  in the retry of a survivor. The mutant then became `killed`. The kill must now
+  in the retry of a survivor or of a timeout. The mutant then became `killed`. The kill must now
   repeat in one more run with the mutant. Otherwise the mutant is `flaky`.
 - **A Unicode line separator in a test name or a file path no longer stops a
   run.** U+2028 and U+2029 are legal in JSON strings, but the mutation companion

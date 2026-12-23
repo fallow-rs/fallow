@@ -690,6 +690,11 @@ or relational mutant, so it adds little test-strength signal for its run time.
 The `exit_code` of the JSON report is the exit code of the process, also when
 a run that fails with code `2` or that a signal stops writes a report. The
 report on stdout, the `-o` file and `last-report.json` have the same value.
+When the `-o` file cannot be written, the command exits `2`, and
+`last-report.json` has that code. A signal that arrives after the command
+decided the exit code does not change it: the command writes the rest of its
+report and ends with that code. A second signal, or 10 seconds without the end
+of the write, ends the process with the code of the signal.
 
 Each flag wins over its config key, and both minimums use percent (0 to 100).
 A run with a minimum writes the results into the report as
@@ -1425,7 +1430,8 @@ exception (see [Timeouts](#timeouts)).
   confirmation pass widens to those tests and keeps the timeout and loop
   budget at least doubled. A second clean survival confirms `survived` and
   lets the cache and journal store it. A kill by a new confirmation test is
-  `killed` after its control check. A timeout or a kill by a covering test
+  `killed` after its control check. A non-assertion `error` kill under load
+  must also repeat in one more run. A timeout or a kill by a covering test
   that passed in the retry gives `flaky`. If the `--time-budget` deadline
   ends before the confirmation pass runs, the mutant keeps `survived` as an
   unretried result so the cache does not store it. A staged mutant that
@@ -1511,7 +1517,9 @@ exception (see [Timeouts](#timeouts)).
   `killed` verdict. The same rule applies to such a kill in the retry of a
   timeout or a survivor, also after a pass in a shared process. The two kills
   must have the same first killing test, or in kill-matrix mode the same
-  killing tests. Otherwise the mutant is `flaky`.
+  killing tests. Otherwise the mutant is `flaky`. When the `--time-budget`
+  deadline ends before the repeat of a retry kill, the kill does not count.
+  The mutant keeps the status that it had before that kill.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active
