@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 import {
   CALL_EVIDENCE_OPERATION,
@@ -79,30 +80,12 @@ const sessionFileChanges = (value, root) => {
   };
 };
 
-const withoutCarriageReturn = (line) => (line.endsWith("\r") ? line.slice(0, -1) : line);
-
-/**
- * Gives each line of `input` without its line break, LF or CRLF.
- * `node:readline` also splits at U+2028 and U+2029, which are legal in a JSON
- * string such as a file path.
- */
-const readLines = async function* (input) {
-  let rest = "";
-  input.setEncoding("utf8");
-  for await (const chunk of input) {
-    const lines = chunk.split("\n");
-    lines[0] = rest + lines[0];
-    rest = lines.pop();
-    yield* lines.map(withoutCarriageReturn);
-  }
-  if (rest.length > 0) yield withoutCarriageReturn(rest);
-};
-
 const runSession = async (input, output) => {
+  const lines = createInterface({ input, crlfDelay: Infinity });
   let session;
   let root;
   try {
-    for await (const line of readLines(input)) {
+    for await (const line of lines) {
       if (Buffer.byteLength(line, "utf8") > MAX_REQUEST_BYTES) {
         throw new Error(`session request exceeded the ${MAX_REQUEST_BYTES} byte limit`);
       }
