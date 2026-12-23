@@ -1100,7 +1100,7 @@
       "name": "--baseline",
       "type": "string",
       "required": false,
-      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
+      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For `migrate v4`, it names a saved baseline to convert. Other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -1151,6 +1151,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ],
         "mode_restrictions": {

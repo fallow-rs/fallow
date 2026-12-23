@@ -182,7 +182,7 @@ impl Plan {
         self.add(edit)
     }
 
-    pub(super) fn has(&self, path: &Path) -> bool {
+    pub(in crate::migrate) fn has(&self, path: &Path) -> bool {
         self.edits.iter().any(|e| e.path == path)
     }
 
@@ -190,7 +190,7 @@ impl Plan {
         self.noted_baselines.insert(path);
     }
 
-    pub(super) fn is_noted_baseline(&self, path: &Path) -> bool {
+    pub(in crate::migrate) fn is_noted_baseline(&self, path: &Path) -> bool {
         self.noted_baselines.contains(path)
     }
 

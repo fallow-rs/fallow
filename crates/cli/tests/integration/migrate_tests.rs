@@ -4,8 +4,9 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{fallow_bin, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, fallow_bin, parse_json, run_fallow_raw, run_fallow_raw_in_dir};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 /// Create a temp dir with a knip config for migration testing.
@@ -2395,6 +2396,163 @@ fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
     );
     let run = run_fallow_raw(&["dead-code", "--root", path, "--quiet"]);
     assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
+/// The arguments of the last migration command in a load error.
+fn printed_migration(message: &str) -> Vec<String> {
+    let command = message
+        .split('`')
+        .rfind(|part| part.starts_with("fallow migrate v4") && part.contains("--baseline"))
+        .unwrap_or_else(|| panic!("no migration command: {message}"));
+    let mut args = Vec::new();
+    for (index, part) in command.split('\'').enumerate() {
+        if index % 2 == 1 {
+            args.push(part.to_owned());
+        } else {
+            args.extend(part.split_whitespace().map(str::to_owned));
+        }
+    }
+    args.split_off(1)
+}
+
+/// Run `args` with a v3 baseline and follow the printed command in the same
+/// directory. The analysis must then read the converted file.
+fn follow_printed_migration(cwd: &Path, args: &[&str]) -> CommandOutput {
+    let run = |args: &[&str]| {
+        run_fallow_raw_in_dir(cwd, &[args, &["--format", "json", "--quiet"]].concat())
+    };
+    let failed = run(args);
+    assert_eq!(failed.code, 2, "{args:?}: {}", failed.stdout);
+    let message = parse_json(&failed)["message"].as_str().unwrap().to_owned();
+    let printed = printed_migration(&message);
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let first = run(&printed);
+    assert_eq!(first.code, 0, "{message}: {}", first.stdout);
+    let again = run(&printed);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+    let passed = run(args);
+    assert_ne!(passed.code, 2, "{args:?}: {message}: {}", passed.stdout);
+    passed
+}
+
+/// A command option can name a v3 baseline that the config does not name. The
+/// load error must print a command that converts this file.
+#[test]
+fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let root = cwd.join("pkg");
+    fs::create_dir(&root).unwrap();
+    let full = write_clone_pair(&root);
+    let short = format!("dup:{}", &full["dup:".len() + 8..]);
+    fs::write(root.join("dead.js"), "export const dead = 1;\n").unwrap();
+    fs::write(
+        root.join("ci.json"),
+        r#"{"health":{"maxCyclomatic":9},"duplication":{"minTokens":18}}"#,
+    )
+    .unwrap();
+    let health = r#"{"file_lines_categories":true,"identity_finding_counts":{}}"#;
+    let empty_health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
+    let duplication = format!(r#"{{"normalized_clone_fingerprints":["{short}"]}}"#);
+    let dead_code = r#"{"unused_files":["dead.js"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+    for (command, content) in [
+        ("dead-code", dead_code),
+        ("architecture", dead_code),
+        ("health", health),
+        ("health", empty_health),
+        ("duplication", duplication.as_str()),
+        ("", dead_code),
+    ] {
+        for (dir, prefix) in [(cwd, "pkg/"), (root.as_path(), "")] {
+            for config in [None, Some(format!("{prefix}ci.json"))] {
+                // The migration must not select a file of this name in the
+                // working directory.
+                fs::write(cwd.join("old base.json"), dead_code).unwrap();
+                fs::write(root.join("old base.json"), content).unwrap();
+                let file = format!("{prefix}old base.json");
+                let mut args = vec!["--baseline", file.as_str()];
+                if !command.is_empty() {
+                    args.insert(0, command);
+                }
+                if !prefix.is_empty() {
+                    args.extend(["--root", "pkg"]);
+                }
+                if let Some(config) = &config {
+                    args.extend(["--config", config]);
+                }
+                let passed = follow_printed_migration(dir, &args);
+                let other = fs::read_to_string(cwd.join("old base.json")).unwrap();
+                assert_eq!(other, dead_code, "{args:?}");
+                if matches!(command, "dead-code" | "duplication") {
+                    let findings = &parse_json(&passed)["findings"];
+                    assert_eq!(findings, &serde_json::json!([]), "{args:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The migration reads only files in the project root, so the advice for
+/// another file starts with a move.
+#[test]
+fn a_v3_baseline_outside_the_root_gets_advice_that_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pkg");
+    fs::create_dir(&root).unwrap();
+    write_clone_pair(&root);
+    let outside = dir.path().join("base.json");
+    fs::write(
+        &outside,
+        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    )
+    .unwrap();
+    let args = [
+        "dead-code",
+        "--baseline",
+        "../base.json",
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    let failed = run_fallow_raw_in_dir(&root, &args);
+    assert_eq!(failed.code, 2, "{}", failed.stdout);
+    let message = parse_json(&failed)["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("Move the file to the project root"),
+        "{message}"
+    );
+    fs::rename(&outside, root.join("base.json")).unwrap();
+    let printed = printed_migration(&message);
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let migrated = run_fallow_raw_in_dir(&root, &printed);
+    assert_eq!(migrated.code, 0, "{}", migrated.stderr);
+    fs::rename(root.join("base.json"), &outside).unwrap();
+    let passed = run_fallow_raw_in_dir(&root, &args);
+    assert_ne!(passed.code, 2, "{}", passed.stdout);
+}
+
+#[test]
+fn migrate_v4_refuses_a_named_file_that_is_no_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    fs::write(root.join("data.json"), r#"{"unused_files":["a.js"]}"#).unwrap();
+    let run = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--baseline",
+        "data.json",
+        "--quiet",
+    ]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        run.stderr.contains("data.json: Expected a Fallow baseline"),
+        "{}",
+        run.stderr
+    );
 }
 
 #[test]

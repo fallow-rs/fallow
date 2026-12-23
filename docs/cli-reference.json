@@ -1631,7 +1631,7 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
+      "help": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For `migrate v4`, it names a saved baseline to convert. Other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
@@ -1691,6 +1691,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ],
         "mode_restrictions": {
@@ -14212,7 +14216,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Preview the v4 upgrade of project files and baselines",
-          "long_about": "Preview the v4 upgrade of project files and baselines.\n\nCheck the diff before you use --write. Use --regression-baseline to select a count baseline outside the default location. Use --config to select a config in the project.",
+          "long_about": "Preview the v4 upgrade of project files and baselines.\n\nCheck the diff before you use --write. Use --regression-baseline to select a count baseline outside the default location. Use --baseline to also convert a saved baseline that the config does not name. Repeat the command for each such file. Use --config to select a config in the project.",
           "hidden": false,
           "usage": "fallow migrate v4 [OPTIONS]",
           "always_json": false,

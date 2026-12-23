@@ -125,6 +125,7 @@ mod identity_counts;
 pub(crate) use identity_counts::match_severity_slots;
 use identity_counts::severity_tightenings;
 mod container;
+pub(crate) use container::root_relative_arg;
 pub use container::{BaselineFile, BaselineSettings};
 mod prune;
 pub mod saved_file;

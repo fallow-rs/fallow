@@ -138,7 +138,7 @@ impl BaselineSettings {
             return Ok(());
         }
         Err(format!(
-            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. {MIGRATE}",
+            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings.",
             fields.join(", ")
         ))
     }
@@ -366,7 +366,7 @@ impl BaselineFile {
 
     pub(crate) fn missing(kind: BaselineKind) -> String {
         format!(
-            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`. {MIGRATE}",
+            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`.",
             kind.as_str(),
             kind.as_str()
         )
@@ -383,6 +383,49 @@ impl BaselineFile {
             return Err(Self::missing(kind));
         }
         Ok(value)
+    }
+
+    /// Name the baseline file in the migration advice of a load error.
+    ///
+    /// `fallow migrate v4` reads the baselines that the config names. Only a
+    /// command can name this file, so the advice passes its path. `config` is
+    /// the config that the command names. The converted file must record the
+    /// settings of this config.
+    #[must_use]
+    pub fn with_migration_path(
+        error: &str,
+        path: &Path,
+        root: &Path,
+        config: Option<&Path>,
+    ) -> String {
+        if !error.contains(MIGRATE) {
+            return error.to_owned();
+        }
+        migration_advice(path, root, config).map_or_else(
+            || error.to_owned(),
+            |advice| error.replace(MIGRATE, &advice),
+        )
+    }
+
+    /// The analysis of a v3 single-analysis baseline, or `None` when `value`
+    /// is not one. Early v3 files have no `kind`, so their fields decide.
+    #[must_use]
+    pub fn legacy_kind(value: &Value) -> Option<BaselineKind> {
+        if value.get("version").is_some() {
+            return None;
+        }
+        let is_dead_code = match value.get("kind").and_then(Value::as_str) {
+            Some(kind) => kind == "dead-code",
+            None => ["unused_files", "unused_exports"]
+                .iter()
+                .all(|field| value.get(*field).is_some_and(Value::is_array)),
+        };
+        if is_dead_code {
+            return Some(BaselineKind::DeadCode);
+        }
+        [BaselineKind::Health, BaselineKind::Duplication]
+            .into_iter()
+            .find(|kind| Self::is_legacy_single_analysis_baseline(value, *kind))
     }
 
     /// True when `value` matches the strict v3 single-analysis baseline schema for `kind`.
@@ -431,6 +474,68 @@ impl BaselineFile {
     }
 }
 
+/// The steps that convert the baseline at `path`. `None` when a shell cannot
+/// quote one of the paths.
+fn migration_advice(path: &Path, root: &Path, config: Option<&Path>) -> Option<String> {
+    let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let real_root = canonical(root);
+    let mut command = "fallow migrate v4".to_owned();
+    let mut option = |name: &str, value: &str| {
+        command.push_str(name);
+        command.push_str(value);
+    };
+    let cwd = std::env::current_dir().map_or_else(|_| real_root.clone(), |cwd| canonical(&cwd));
+    if cwd != real_root {
+        option(" --root ", &root_relative_arg(&real_root, &cwd)?);
+    }
+    // The migration reads only the files in the project root, and it finds the
+    // default config without an option.
+    let default = crate::project_config::find_config_file(root).map(|path| canonical(&path));
+    if let Some(config) = config
+        .map(canonical)
+        .filter(|config| config.starts_with(&real_root) && default.as_ref() != Some(config))
+    {
+        option(" --config ", &root_relative_arg(&config, &real_root)?);
+    }
+    let inside = canonical(path).starts_with(&real_root);
+    let named = if inside {
+        path
+    } else {
+        Path::new(path.file_name()?)
+    };
+    option(" --baseline ", &root_relative_arg(named, root)?);
+    Some(if inside {
+        format!("Run `{command}` to preview, then `{command} --write`.")
+    } else {
+        format!(
+            "The migration reads only files in the project root. Move the file to the project root and run `{command} --write`. Then move the file back."
+        )
+    })
+}
+
+/// The path of a file as a shell argument from the project root. An outside
+/// path stays as it is. `None` when a shell cannot quote the path.
+pub fn root_relative_arg(path: &Path, root: &Path) -> Option<String> {
+    let canonical = dunce::canonicalize(path).ok();
+    let shown = path
+        .strip_prefix(root)
+        .ok()
+        .or_else(|| canonical.as_deref()?.strip_prefix(root).ok())
+        .unwrap_or(path)
+        .to_string_lossy();
+    let shown = if std::path::MAIN_SEPARATOR == '\\' {
+        shown.replace('\\', "/")
+    } else {
+        shown.into_owned()
+    };
+    let guarded = if shown.starts_with('-') {
+        format!("./{shown}")
+    } else {
+        shown
+    };
+    fallow_types::display_text::shell_word(&guarded).map(std::borrow::Cow::into_owned)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LegacyDuplicationBaseline {
@@ -464,6 +569,8 @@ struct LegacyHealthBaseline {
     findings: Option<Vec<String>>,
     finding_counts: Option<LegacyHealthCountMap>,
     identity_finding_counts: Option<LegacyHealthCountMap>,
+    // The name in the baselines of early v2 releases.
+    #[serde(alias = "production_coverage_findings")]
     runtime_coverage_findings: Option<Vec<String>>,
     runtime_coverage_source_hashes: Option<Vec<String>>,
     target_keys: Option<Vec<String>>,

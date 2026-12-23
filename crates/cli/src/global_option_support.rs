@@ -694,6 +694,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY,
             DOCTOR,
             SIMILAR_CODE,
+            &[supported("migrate v4")],
         ],
     ),
     baseline_row(

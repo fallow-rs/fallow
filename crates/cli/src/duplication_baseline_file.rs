@@ -3,7 +3,9 @@
 use std::process::ExitCode;
 
 use fallow_config::ResolvedConfig;
-use fallow_engine::baseline::{BaselineKind, apply_duplication_baseline as apply_saved_baseline};
+use fallow_engine::baseline::{
+    BaselineFile, BaselineKind, apply_duplication_baseline as apply_saved_baseline,
+};
 use fallow_engine::saved_file::read_saved_file;
 
 use fallow_types::duplication::DuplicationReport;
@@ -44,7 +46,13 @@ pub(super) fn apply_duplication_baseline(
     )
     .map_err(|position| {
         let shown = fallow_output::display_path(path);
-        let message = format!("failed to apply duplication baseline {shown}: {position}");
+        let advice = BaselineFile::with_migration_path(
+            &position,
+            path,
+            &config.root,
+            opts.run.run().config_file().value().as_deref(),
+        );
+        let message = format!("failed to apply duplication baseline {shown}: {advice}");
         emit_input_error(&message, opts.output)
     })?;
     if !opts

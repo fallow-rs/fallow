@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use fallow_engine::baseline::{BASELINE_KEY_SCHEME, BaselineFile, BaselineSettings};
+use fallow_engine::baseline::{BASELINE_KEY_SCHEME, BaselineFile, BaselineKind, BaselineSettings};
 use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -200,6 +200,7 @@ fn convert_health(
         && !["identity_finding_counts", "finding_counts", "findings"]
             .iter()
             .any(|key| data.get(*key).is_some())
+        && !BaselineFile::is_legacy_single_analysis_baseline(&data, BaselineKind::Health)
     {
         return Err(ConvertError::Message("Expected a Fallow baseline".into()));
     }

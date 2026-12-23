@@ -13,7 +13,7 @@ pub(super) fn load_and_compare_baseline(
     baseline_path: &std::path::Path,
     io: &BaselineIo<'_>,
 ) -> Result<LoadedBaselineStaleness, ExitCode> {
-    use fallow_engine::baseline::{DeadCodeBaselineError, apply_dead_code_baseline};
+    use fallow_engine::baseline::{BaselineFile, DeadCodeBaselineError, apply_dead_code_baseline};
 
     let content = fallow_engine::saved_file::read_saved_file(&io.config.root, baseline_path)
         .map_err(|e| emit_input_error(&format!("failed to read baseline: {e}"), io.output))?;
@@ -33,8 +33,14 @@ pub(super) fn load_and_compare_baseline(
     .map_err(|err| match err {
         DeadCodeBaselineError::Parse(message) => emit_input_error(
             &format!(
-                "failed to parse baseline {}: {message}",
-                fallow_output::display_path(baseline_path)
+                "failed to parse baseline {}: {}",
+                fallow_output::display_path(baseline_path),
+                BaselineFile::with_migration_path(
+                    &message,
+                    baseline_path,
+                    &io.config.root,
+                    io.config_path
+                )
             ),
             io.output,
         ),
@@ -173,6 +179,7 @@ mod tests {
         let io = BaselineIo {
             save_path: None,
             load_path: None,
+            config_path: None,
             command: surface.command(),
             config: &config,
             quiet: true,

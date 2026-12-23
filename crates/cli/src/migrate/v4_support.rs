@@ -292,6 +292,54 @@ pub(super) fn add_baselines(
     Ok(saved)
 }
 
+/// Convert the baseline at `path`, which only a command names.
+pub(super) fn add_named_baseline(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    clones: &mut CloneKeys<'_>,
+    path: &Path,
+) -> Result<(), String> {
+    let edit = Edit::read(&plan.root, path)?;
+    if plan.has(&edit.path) || plan.is_noted_baseline(&edit.path) {
+        return Ok(());
+    }
+    let display_path = edit.path.to_string_lossy().replace('\\', "/");
+    let kind = serde_json::from_str::<Value>(edit.before())
+        .ok()
+        .and_then(|source| baseline_kind(&source))
+        .ok_or_else(|| format!("--baseline {display_path}: Expected a Fallow baseline"))?;
+    add_baseline(
+        plan,
+        config,
+        clones,
+        kind,
+        path,
+        &mut SavedDuplication::default(),
+    )
+    .map_err(|error| baseline_error(kind, &display_path, &error))
+}
+
+/// The analysis of a saved v3 or v4 baseline.
+fn baseline_kind(source: &Value) -> Option<BaselineKind> {
+    BaselineFile::legacy_kind(source).or_else(|| {
+        source.get("version")?;
+        [
+            ("dead_code", BaselineKind::DeadCode),
+            ("health", BaselineKind::Health),
+            ("duplication", BaselineKind::Duplication),
+            ("dupes", BaselineKind::Duplication),
+        ]
+        .into_iter()
+        .find_map(|(section, kind)| source.get(section).map(|_| kind))
+    })
+}
+
+/// True for a baseline in the v3 format.
+pub(super) fn is_v3_baseline(source: &str) -> bool {
+    serde_json::from_str(source)
+        .is_ok_and(|value: Value| BaselineFile::legacy_kind(&value).is_some())
+}
+
 fn add_baseline(
     plan: &mut Plan,
     config: &FallowConfig,

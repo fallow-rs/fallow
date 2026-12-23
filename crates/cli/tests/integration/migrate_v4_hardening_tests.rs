@@ -305,44 +305,46 @@ fn health_unupgradable_legacy_baselines_point_to_recovery_instead_of_migrate_v4(
     )
     .unwrap();
 
-    // 1. Legacy v3 count baseline (non-empty finding_counts, no identity_finding_counts).
+    // 1. Legacy v3 baselines without function identities. The second one has
+    // the field names of an early release.
     let count_path = root.join("health-count.json");
-    fs::write(
-        &count_path,
+    for content in [
         r#"{"kind":"health","finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}}}"#,
-    )
-    .unwrap();
-    let count_out = run_fallow_raw(&[
-        "health",
-        "--root",
-        root.to_str().unwrap(),
-        "--baseline",
-        count_path.to_str().unwrap(),
-        "--quiet",
-    ]);
-    assert_eq!(count_out.code, 2, "stderr: {}", count_out.stderr);
-    assert!(
+        r#"{"findings":["src/index.ts:complex:1"],"production_coverage_findings":[],"target_keys":[]}"#,
+    ] {
+        fs::write(&count_path, content).unwrap();
+        let count_out = run_fallow_raw(&[
+            "health",
+            "--root",
+            root.to_str().unwrap(),
+            "--baseline",
+            count_path.to_str().unwrap(),
+            "--quiet",
+        ]);
+        assert_eq!(count_out.code, 2, "stderr: {}", count_out.stderr);
+        assert!(
         count_out.stderr.contains(
             "From the project root, save a v4 identity baseline with `fallow health --save-baseline health-count.json`"
         ),
         "stderr: {}",
         count_out.stderr
     );
-    assert!(
-        count_out.stderr.contains("remove `--baseline`"),
-        "stderr: {}",
-        count_out.stderr
-    );
-    assert!(
-        count_out.stderr.contains("--no-baseline"),
-        "stderr: {}",
-        count_out.stderr
-    );
-    assert!(
-        !count_out.stderr.contains("migrate v4"),
-        "stderr should not loop back to migrate v4: {}",
-        count_out.stderr
-    );
+        assert!(
+            count_out.stderr.contains("remove `--baseline`"),
+            "stderr: {}",
+            count_out.stderr
+        );
+        assert!(
+            count_out.stderr.contains("--no-baseline"),
+            "stderr: {}",
+            count_out.stderr
+        );
+        assert!(
+            !count_out.stderr.contains("migrate v4"),
+            "stderr should not loop back to migrate v4: {}",
+            count_out.stderr
+        );
+    }
 
     // 2. Legacy v3 ambiguous identity baseline (missing file_lines_categories: true).
     let ambig_path = root.join("health-ambig.json");
@@ -728,4 +730,42 @@ fn managed_agent_files_get_one_note_and_no_edit() {
         "{notes:#?}"
     );
     assert_eq!(fs::read_to_string(root.join("AGENTS.md")).unwrap(), guide);
+}
+
+/// A script that reads the v3 report can pass without a check, so each run
+/// must tell the user, also when the migration has nothing to change.
+#[test]
+fn each_migration_run_has_one_note_about_scripts_that_read_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.to_str().unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-files":"error"}}"#,
+    )
+    .unwrap();
+    let note = "Scripts that read the JSON report or a baseline file must use the v4 fields.";
+    for (options, sentence) in [
+        (&[][..], "Preview only."),
+        (&["--write"], "Applied the v4 migration."),
+        (&["--write"], "No v4 migration changes required."),
+    ] {
+        let run =
+            run_fallow_raw(&[&["migrate", "v4", "--root", path, "--quiet"], options].concat());
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        let (_, after) = run.stdout.split_once(sentence).unwrap();
+        assert_eq!(after.matches(note).count(), 1, "{}", run.stdout);
+        assert_eq!(run.stdout.matches(note).count(), 1, "{}", run.stdout);
+    }
+    let json = run_fallow_raw(&[
+        "migrate", "v4", "--root", path, "--format", "json", "--quiet",
+    ]);
+    assert_eq!(json.code, 0, "{} {}", json.stdout, json.stderr);
+    let notes = parse_json(&json)["notes"].as_array().unwrap().clone();
+    let count = notes
+        .iter()
+        .filter(|n| n.as_str().unwrap().starts_with(note))
+        .count();
+    assert_eq!(count, 1, "{notes:?}");
 }

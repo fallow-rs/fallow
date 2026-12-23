@@ -351,6 +351,7 @@ fn save_baseline_writes_trailing_newline() {
         &BaselineIo {
             save_path: Some(&baseline_path),
             load_path: None,
+            config_path: None,
             command: "dead-code",
             config: &resolved_config(false),
             quiet: true,
