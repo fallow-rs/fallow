@@ -107,12 +107,20 @@ args_have_flag() {
 }
 
 # Print each value that the `args` input gives the flag `--<name>`, one per
-# line, from `--<name> value` and `--<name>=value`.
+# line, from `--<name> value` and `--<name>=value`. It reads the arguments
+# as the CLI gets them: analyze.sh removes the path prefix options first, and
+# each word after `--` is a path.
 args_flag_values() {
-  local name=$1 prev="" word
+  local name=$1 prev="" word skip=false
   local -a words=()
   read -ra words <<< "${INPUT_ARGS:-}"
   for word in ${words[@]+"${words[@]}"}; do
+    if [ "$skip" = true ]; then skip=false; continue; fi
+    case "$word" in
+      --report-path-prefix|--annotations-path-prefix) skip=true; continue ;;
+      --report-path-prefix=*|--annotations-path-prefix=*) continue ;;
+      --) return 0 ;;
+    esac
     [ "$prev" = "--${name}" ] && printf '%s\n' "$word"
     case "$word" in
       "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
