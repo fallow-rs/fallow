@@ -1753,6 +1753,7 @@ mod end_to_end {
             serde_json::from_str(&fs::read_to_string(&saved_path).expect("saved report"))
                 .expect("json");
         assert_eq!(saved["kind"], "mutation", "{saved}");
+        assert_eq!(saved["exit_code"], 2, "{saved}");
         assert!(
             saved["baseline_failures"]
                 .as_array()
@@ -1779,6 +1780,7 @@ mod end_to_end {
         let written: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&file).expect("output file")).expect("json");
         assert_eq!(written["kind"], "mutation", "{written}");
+        assert_eq!(written["exit_code"], 2, "{written}");
 
         let human = mutation(&root, &["src/math.ts", "--concurrency", "1", "--quiet"]);
         assert_eq!(human.code, 2, "{}", human.stderr);
