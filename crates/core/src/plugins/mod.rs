@@ -94,6 +94,8 @@ pub struct PluginResult {
     /// the importing file retry against each include path using the SCSS
     /// partial / directory-index conventions.
     scss_include_paths: Vec<PathBuf>,
+    /// The Sass and Less load paths that the config gives to Vite.
+    style_load_paths: Vec<fallow_graph::resolve::StyleLoadPaths>,
     /// URL-to-filesystem static directory mappings discovered from tool config.
     /// Each tuple is `(absolute_source_dir, normalized_url_mount)`.
     static_dir_mappings: Vec<(PathBuf, String)>,
@@ -1859,6 +1861,7 @@ mod solid_start;
 mod storybook;
 mod strapi;
 mod stryker;
+mod style_load_paths;
 mod stylelint;
 mod supabase;
 mod sveltekit;
@@ -1888,6 +1891,7 @@ mod varlock;
 mod velite;
 mod vercel;
 mod vite;
+mod vite_additional_data;
 mod vite_plugin_pages;
 mod vite_plugin_pwa;
 pub(crate) mod vite_plus;

@@ -307,6 +307,10 @@ define_plugin! {
                 }
             }
 
+            for section in VITE_SECTIONS {
+                super::style_load_paths::add_style_load_paths(&mut result, ast, root, &[section]);
+            }
+
             let input_sections: &[&str] = if node_sections.is_some() {
                 &["renderer"]
             } else {

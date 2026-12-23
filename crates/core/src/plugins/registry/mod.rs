@@ -577,6 +577,8 @@ pub struct AggregatedPluginResult {
     /// Angular's `stylePreprocessorOptions.includePaths` and equivalent
     /// framework settings. See issue #103.
     pub scss_include_paths: Vec<PathBuf>,
+    /// The Sass and Less load paths that the Vite configs set.
+    pub style_load_paths: Vec<fallow_graph::resolve::StyleLoadPaths>,
     /// Static directory mappings contributed by plugins.
     pub static_dir_mappings: Vec<(PathBuf, String)>,
     /// Mounts a framework serves for the whole project, so any HTML document

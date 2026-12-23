@@ -21,6 +21,7 @@ use super::root_relative::try_root_relative_specifier;
 use super::specifier::{
     resolve_request, resolve_specifier, try_style_condition_package_resolution,
 };
+use super::style_load_paths::try_config_load_paths;
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::{installed_package_dir, strip_url_suffix};
 use super::workspace_alias::try_unscoped_workspace_stylesheet;
@@ -85,7 +86,7 @@ impl StyleLookup {
     /// Whether a bare name is a file next to the stylesheet first, and then a
     /// file of a load path or of a package. The extractor writes such a name
     /// with a `./` prefix.
-    const fn reads_load_paths(self) -> bool {
+    pub(super) const fn reads_load_paths(self) -> bool {
         matches!(self, Self::Sass | Self::Less)
     }
 
@@ -277,8 +278,8 @@ pub(super) fn stylesheet_candidates(target: &Path, lookup: StyleLookup) -> Vec<P
 }
 
 /// Try the load-path fallbacks of a Sass or Less import in order: the file next
-/// to the stylesheet, framework-supplied include paths, workspace packages, and
-/// `node_modules/`.
+/// to the stylesheet, framework-supplied include paths, workspace packages,
+/// `node_modules/`, and the load paths of a bundler config.
 ///
 /// Applies to an import that [`StyleLookup::reads_load_paths`].
 /// Returns `None` when none of the fallbacks produce a hit, so the outer error
@@ -304,6 +305,7 @@ pub(super) fn try_load_path_fallbacks(
             let path = package_path(style, specifier)?;
             try_node_modules_stylesheet(ctx, from_file, path, lookup)
         })
+        .or_else(|| try_config_load_paths(ctx, from_file, specifier, style))
 }
 
 /// [`try_load_path_fallbacks`] for an import in a style block. The extensions of the

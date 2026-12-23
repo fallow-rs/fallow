@@ -1,0 +1,159 @@
+//! The stylesheets that `css.preprocessorOptions.*.additionalData` of Vite loads.
+
+use fallow_graph::resolve::StyleLanguage;
+use fallow_types::extract::StyleImport;
+
+use super::PluginResult;
+use super::config_parser::{self, ParsedConfigAst};
+
+/// Credit each file and package that an `additionalData` string imports.
+pub(super) fn credit_additional_data(
+    result: &mut PluginResult,
+    ast: &ParsedConfigAst<'_, '_>,
+    root: &std::path::Path,
+) {
+    for preprocessor in ["scss", "sass", "less", "stylus"] {
+        let load_dirs = load_path_dirs(result, preprocessor, root);
+        let syntax = StyleImport::of_lang(Some(preprocessor));
+        let body =
+            ast.string_or_array(&["css", "preprocessorOptions", preprocessor, "additionalData"]);
+        for blob in body {
+            for spec in fallow_extract::css::extract_css_import_sources(&blob, syntax) {
+                if let Some(dep) = additional_data_package_name(root, &load_dirs, &spec) {
+                    result.referenced_dependencies.push(dep);
+                }
+                if let Some(pattern) = additional_data_entry_pattern(root, &load_dirs, &spec) {
+                    result.push_entry_pattern(pattern);
+                }
+            }
+        }
+    }
+}
+
+/// The root-relative load paths of the language that `preprocessor` names. A
+/// file of `node_modules` is not an entry, so its directories do not count.
+fn load_path_dirs(
+    result: &PluginResult,
+    preprocessor: &str,
+    root: &std::path::Path,
+) -> Vec<String> {
+    let language = match preprocessor {
+        "scss" => StyleLanguage::Scss,
+        "sass" => StyleLanguage::Sass,
+        "less" => StyleLanguage::Less,
+        _ => return Vec::new(),
+    };
+    result
+        .style_load_paths
+        .iter()
+        .filter(|config| config.language == language)
+        .flat_map(|config| &config.dirs)
+        .filter_map(|dir| dir.strip_prefix(root).ok())
+        .filter(|dir| {
+            !dir.as_os_str().is_empty() && !dir.iter().any(|component| component == "node_modules")
+        })
+        .map(config_parser::path_to_config_string)
+        .collect()
+}
+
+fn additional_data_entry_pattern(
+    root: &std::path::Path,
+    load_dirs: &[String],
+    source: &fallow_extract::css::CssImportSource,
+) -> Option<String> {
+    let normalized = source.normalized.trim_start_matches("./");
+    if normalized.is_empty()
+        || normalized.starts_with('/')
+        || is_additional_data_package_import(root, load_dirs, source, normalized)
+    {
+        return None;
+    }
+    // Sass resolves `@use "src/styles/tokens"` to `_tokens.scss`, `tokens.scss`
+    // or a directory index. An entry pattern is a glob, so it must name the
+    // file that Sass loads, not the specifier text.
+    Some(
+        additional_data_file(root, load_dirs, normalized).unwrap_or_else(|| normalized.to_string()),
+    )
+}
+
+/// The root-relative file that `normalized` names in the root or in a load path.
+fn additional_data_file(
+    root: &std::path::Path,
+    load_dirs: &[String],
+    normalized: &str,
+) -> Option<String> {
+    local_style_candidate(root, normalized).or_else(|| {
+        load_dirs
+            .iter()
+            .find_map(|dir| local_style_candidate(root, &format!("{dir}/{normalized}")))
+    })
+}
+
+fn additional_data_package_name(
+    root: &std::path::Path,
+    load_dirs: &[String],
+    source: &fallow_extract::css::CssImportSource,
+) -> Option<String> {
+    let normalized = source.normalized.trim_start_matches("./");
+    is_additional_data_package_import(root, load_dirs, source, normalized)
+        .then(|| crate::resolve::extract_package_name(normalized))
+}
+
+fn is_additional_data_package_import(
+    root: &std::path::Path,
+    load_dirs: &[String],
+    source: &fallow_extract::css::CssImportSource,
+    normalized: &str,
+) -> bool {
+    let raw = source.raw.strip_prefix("pkg:").unwrap_or(&source.raw);
+    if raw.starts_with('.') || raw.starts_with('/') || raw.contains(':') {
+        return false;
+    }
+    if local_style_candidate(root, normalized).is_some() {
+        return false;
+    }
+    // Sass reads an installed package before the load paths.
+    let package = crate::resolve::extract_package_name(normalized);
+    root.join("node_modules").join(package).is_dir()
+        || additional_data_file(root, load_dirs, normalized).is_none()
+}
+
+/// The root-relative path of the local style file that a preprocessor loads
+/// for `normalized`: the exact file, then `<name>.<ext>`, the `_<name>.<ext>`
+/// partial, and the `<name>/_index.<ext>` and `<name>/index.<ext>` indexes.
+fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<String> {
+    let path = std::path::Path::new(normalized);
+    if root.join(path).is_file() {
+        return Some(normalized.to_string());
+    }
+
+    let has_style_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "css" | "scss" | "sass" | "less" | "stylus"
+        )
+    });
+    if has_style_ext {
+        return None;
+    }
+
+    let file_name = path.file_name().and_then(|name| name.to_str())?;
+    let parent = normalized
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .filter(|parent| !parent.is_empty());
+    let with_parent =
+        |name: &str| parent.map_or_else(|| name.to_string(), |p| format!("{p}/{name}"));
+
+    ["scss", "sass", "css", "less", "stylus"]
+        .iter()
+        .flat_map(|ext| {
+            [
+                with_parent(&format!("{file_name}.{ext}")),
+                with_parent(&format!("_{file_name}.{ext}")),
+                format!("{normalized}/_index.{ext}"),
+                format!("{normalized}/index.{ext}"),
+            ]
+        })
+        .find(|candidate| root.join(candidate).is_file())
+}

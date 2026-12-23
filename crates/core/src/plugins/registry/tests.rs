@@ -602,6 +602,7 @@ fn check_plugin_detection_any_empty_conditions() {
 
 #[test]
 fn process_config_result_merges_all_fields() {
+    let self_contained = super::super::ProductionOutputBundling::SelfContained;
     let mut aggregated = AggregatedPluginResult::default();
     let config_result = PluginResult {
         entry_patterns: vec![path_rule("src/routes/**/*.ts")],
@@ -623,6 +624,7 @@ fn process_config_result_merges_all_fields() {
         test_alias_files: vec![PathBuf::from("/project/test/mock.ts")],
         fixture_patterns: vec![],
         scss_include_paths: vec![],
+        style_load_paths: vec![],
         static_dir_mappings: vec![],
         framework_static_dir_mappings: vec![],
         provided_dependencies: vec![],
@@ -633,10 +635,7 @@ fn process_config_result_merges_all_fields() {
         tsconfig_jsx_dirs: Vec::new(),
         tsconfig_references: Vec::new(),
         web_server_app_dirs: Vec::new(),
-        production_output_bundling: vec![(
-            String::new(),
-            super::super::ProductionOutputBundling::SelfContained,
-        )],
+        production_output_bundling: vec![(String::new(), self_contained)],
     };
     process_config_result("test-plugin", config_result, &mut aggregated, None).unwrap();
 

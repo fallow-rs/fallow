@@ -27,6 +27,7 @@ pub fn plugin_resolve_input<'a>(
         auto_imports: &plugin_result.auto_imports,
         jsx_import_sources: &plugin_result.jsx_import_sources,
         scss_include_paths: &plugin_result.scss_include_paths,
+        style_load_paths: &plugin_result.style_load_paths,
         static_dir_mappings: &plugin_result.static_dir_mappings,
         framework_static_dir_mappings: &plugin_result.framework_static_dir_mappings,
         root,
@@ -257,6 +258,7 @@ pub fn plugin_config_hash(
         auto_imports,
         jsx_import_sources,
         scss_include_paths,
+        style_load_paths,
         static_dir_mappings,
         framework_static_dir_mappings,
     } = plugin_resolve_input(plugin_result, root, &[]);
@@ -323,10 +325,43 @@ pub fn plugin_config_hash(
         path.hash(&mut hasher);
     }
 
+    hash_style_load_paths(style_load_paths, root, &mut hasher);
+
     hash_static_dir_mappings(static_dir_mappings, root, &mut hasher);
     hash_static_dir_mappings(framework_static_dir_mappings, root, &mut hasher);
 
     hasher.finish()
+}
+
+/// Hash the load paths of the bundler configs. The order of the directories is
+/// the lookup order, so it stays.
+fn hash_style_load_paths(
+    configs: &[resolve::StyleLoadPaths],
+    root: &std::path::Path,
+    hasher: &mut rustc_hash::FxHasher,
+) {
+    use std::hash::Hash;
+    let mut keys: Vec<_> = configs
+        .iter()
+        .map(|config| {
+            let dirs: Vec<String> = config
+                .dirs
+                .iter()
+                .map(|dir| root_relative_key(root, dir))
+                .collect();
+            (
+                root_relative_key(root, &config.config_dir),
+                config.language,
+                dirs,
+                config.has_unknown_dirs,
+            )
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.len().hash(hasher);
+    for key in keys {
+        key.hash(hasher);
+    }
 }
 
 /// Hash `(directory, mount)` pairs sorted, with each directory root-relative.

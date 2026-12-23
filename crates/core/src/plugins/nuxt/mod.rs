@@ -392,17 +392,17 @@ fn resolve_nuxt_main_config(
         add_src_dir_support(result, configured_src_dir);
     }
 
-    let imports = ast.imports();
-    add_referenced_packages(result, &imports);
+    add_referenced_packages(result, &ast.imports());
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
 
+    crate::plugins::style_load_paths::add_style_load_paths(result, ast, root, &["vite"]);
+
     let css = ast.string_array(&["css"]);
     add_nuxt_css_entries(result, &css, config_path, root, &src_dir);
 
-    let postcss_plugins = ast.object_keys(&["postcss", "plugins"]);
-    add_referenced_packages(result, &postcss_plugins);
+    add_referenced_packages(result, &ast.object_keys(&["postcss", "plugins"]));
 
     let mut plugins = ast.string_array(&["plugins"]);
     plugins.extend(ast.array_object_strings(&["plugins"], "src"));

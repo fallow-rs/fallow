@@ -98,7 +98,7 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
 
     assert!(PluginResult::default().is_empty());
 
-    let rows: [(&str, Fill); 20] = [
+    let rows: [(&str, Fill); 21] = [
         ("entry_patterns", |r| {
             r.entry_patterns.push(PathRule::new("src/*.ts"));
         }),
@@ -131,6 +131,15 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
         }),
         ("scss_include_paths", |r| {
             r.scss_include_paths.push(PathBuf::from("/project/styles"));
+        }),
+        ("style_load_paths", |r| {
+            r.style_load_paths
+                .push(fallow_graph::resolve::StyleLoadPaths {
+                    config_dir: PathBuf::from("/project"),
+                    language: fallow_graph::resolve::StyleLanguage::Scss,
+                    dirs: vec![PathBuf::from("/project/styles")],
+                    has_unknown_dirs: false,
+                });
         }),
         ("static_dir_mappings", |r| {
             r.static_dir_mappings

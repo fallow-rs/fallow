@@ -157,6 +157,7 @@ impl Plugin for AstroPlugin {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
         super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
+        super::style_load_paths::add_style_load_paths(&mut result, ast, root, &["vite"]);
         result.set_config_production_output_bundling(
             config_path,
             root,

@@ -518,6 +518,7 @@ fn resolve_css_in_js_import_targets(
         auto_imports: &auto_imports,
         jsx_import_sources: &[],
         scss_include_paths: &scss_include_paths,
+        style_load_paths: &[],
         static_dir_mappings: &static_dir_mappings,
         framework_static_dir_mappings: &static_dir_mappings,
         root: &config.root,

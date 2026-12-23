@@ -2231,6 +2231,17 @@ CSS step does not know the option, so a missing file is still reported. Less
 writes `./kit/theme` as `kit/theme` for the CSS step, so such a path can also
 name a package.
 
+The load paths of a Vite config are the last step of `try_load_path_fallbacks`.
+`try_config_load_paths` in `style_load_paths.rs` reads the nearest config above
+the stylesheet first. The `scss` and `sass` blocks apply to both Sass syntaxes,
+because the options of the entry file stay active in the files that it loads.
+Less also reads the working directory of the build, with or without an option.
+`apply_config_load_paths` adds the other files with the same name in a load path,
+because Fallow does not always know the order of the directories. It also handles
+a config with paths that Fallow cannot read. A bare name then uses each stylesheet whose path ends with that name, by full path
+segments. Without a match, the name gives no `unresolved-import`. An explicit
+`../` path still gives the finding.
+
 An `@import` with a variable becomes an import pattern: `@{name}` of Less, and
 `#{$name}` of Sass in a `url()`. The stylesheet or the build configuration can
 set the variable, so each matching file is in use and a missing file gives no

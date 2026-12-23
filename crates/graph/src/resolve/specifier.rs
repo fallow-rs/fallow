@@ -1636,7 +1636,6 @@ mod tests {
             crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id = FxHashMap::default();
-        let raw_path_to_id = FxHashMap::default();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
@@ -1650,7 +1649,7 @@ mod tests {
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
-            raw_path_to_id: &raw_path_to_id,
+            raw_path_to_id: &path_to_id,
             workspace_roots: &workspace_roots,
             package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
@@ -1658,6 +1657,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &project_root,
@@ -2137,7 +2137,6 @@ mod tests {
             crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id: FxHashMap<&Path, FileId> = files.iter().copied().collect();
-        let raw_path_to_id = path_to_id.clone();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
@@ -2151,7 +2150,7 @@ mod tests {
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
-            raw_path_to_id: &raw_path_to_id,
+            raw_path_to_id: &path_to_id,
             workspace_roots: &workspace_roots,
             package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
@@ -2159,6 +2158,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root,
