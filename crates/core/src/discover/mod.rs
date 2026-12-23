@@ -7,6 +7,7 @@ mod hidden_dir_scope;
 mod infrastructure;
 mod orphan_declarations;
 mod output_entry_source;
+pub(crate) mod package_major;
 mod parse_scripts;
 mod production_excludes;
 pub(crate) mod project_read;
