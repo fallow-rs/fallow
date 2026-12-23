@@ -16,6 +16,8 @@ use fallow_types::extract::{
 };
 
 use crate::resolve::ResolvedModule;
+use fallow_types::discover::FileId;
+use rustc_hash::FxHashSet;
 
 #[derive(Default)]
 pub(super) struct MemberFactIndex<'a> {
@@ -23,6 +25,11 @@ pub(super) struct MemberFactIndex<'a> {
     pub(super) has_playwright_fixture_uses: bool,
     pub(super) has_playwright_fixture_definitions: bool,
     pub(super) factory_call_accesses: Vec<(&'a ResolvedModule, &'a FactoryCallMemberAccessFact)>,
+    /// The reads directly on a call without an `await`.
+    pub(super) unawaited_factory_call_accesses:
+        Vec<(&'a ResolvedModule, &'a FactoryCallMemberAccessFact)>,
+    /// `(file, class, method)` for each static factory that gives a promise.
+    pub(super) async_static_factories: FxHashSet<(FileId, &'a str, &'a str)>,
     pub(super) factory_fn_accesses: Vec<(&'a ResolvedModule, &'a FactoryFnMemberAccessFact)>,
     pub(super) factory_fn_whole_objects: Vec<(&'a ResolvedModule, &'a FactoryFnWholeObjectFact)>,
     pub(super) factory_return_object_accesses: Vec<(
@@ -87,6 +94,16 @@ impl<'a> MemberFactIndex<'a> {
                 }
                 SemanticFact::FactoryCallMemberAccess(access) => {
                     self.factory_call_accesses.push((module, access));
+                }
+                SemanticFact::UnawaitedFactoryCallMemberAccess(access) => {
+                    self.unawaited_factory_call_accesses.push((module, access));
+                }
+                SemanticFact::AsyncStaticFactory(factory) => {
+                    self.async_static_factories.insert((
+                        module.file_id,
+                        &factory.class_local_name,
+                        &factory.method,
+                    ));
                 }
                 SemanticFact::FactoryFnMemberAccess(access) => {
                     self.factory_fn_accesses.push((module, access));

@@ -1097,6 +1097,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// `(callee, member, awaited)` for a factory result read without being named:
     /// `f().member`, `const { member } = await f()`.
     factory_unnamed_result_accesses: Vec<(String, String, bool)>,
+    /// The reads directly on the result of a static method call.
+    static_factory_reads: Vec<visit_impl::visit_static_factory_reads::StaticFactoryRead>,
+    /// `(class, method)` for each `async` static method at module scope.
+    async_static_methods: Vec<(String, String)>,
     /// The top-level locals that hold `new Context()` from `runed`.
     runed_context_locals: FxHashSet<String>,
     /// The count of factory candidates that can be a context read.

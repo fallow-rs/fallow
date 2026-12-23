@@ -163,6 +163,13 @@ pub enum SemanticFact {
     /// re-export it.
     /// Appended because bitcode encodes enum variants by ordinal.
     ForwardOnlyImportBinding(ForwardOnlyImportBindingFact),
+    /// A read directly on the call of a static method, without an `await`. An
+    /// `async` method then gives a promise, so its class gets no credit.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    UnawaitedFactoryCallMemberAccess(FactoryCallMemberAccessFact),
+    /// An `async` static method that resolves to an instance of its class.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    AsyncStaticFactory(AsyncStaticFactoryFact),
 }
 
 /// A string URL of a worker script.
@@ -201,6 +208,17 @@ pub struct DecoratorMetadataReferenceFact {
     /// TypeScript emits the name only without `strictNullChecks`: the
     /// annotation is a union of the name with `null` or `undefined`.
     pub without_strict_null_checks: bool,
+}
+
+/// An `async` static method that resolves to an instance of its class, as in
+/// `static async load() { return new Store(); }`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AsyncStaticFactoryFact {
+    /// Local name of the class.
+    pub class_local_name: String,
+    /// Name of the static method.
+    pub method: String,
 }
 
 /// An import binding that the module only forwards: every reference to it is

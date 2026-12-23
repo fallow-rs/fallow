@@ -15,21 +15,42 @@ pub(super) fn propagate_factory_call_accesses(
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if !indexes.has_instance_returning_static || indexes.facts.factory_call_accesses.is_empty() {
+    if !indexes.has_instance_returning_static {
         return;
     }
-    for &(resolved, access) in &indexes.facts.factory_call_accesses {
-        let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let Some(seed_keys) = local_to_export_keys.get(access.callee_object.as_str()) else {
-            continue;
-        };
-        for seed_key in seed_keys {
+    let facts = &indexes.facts;
+    let awaited_or_held = facts.factory_call_accesses.iter().map(|read| (read, true));
+    let unawaited = facts
+        .unawaited_factory_call_accesses
+        .iter()
+        .map(|read| (read, false));
+    let mut namespace_targets = FxHashMap::default();
+    for (&(resolved, access), accepts_promise) in awaited_or_held.chain(unawaited) {
+        let seed_keys = callee_seed_keys(
+            graph,
+            resolved,
+            indexes,
+            &access.callee_object,
+            &mut namespace_targets,
+        );
+        for seed_key in seed_keys.iter() {
             let Some(origin) =
                 walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
             else {
                 continue;
             };
-            if !export_has_instance_factory(indexes, &origin, &access.callee_method) {
+            let gives_instance = instance_factory_class(indexes, &origin, &access.callee_method)
+                .is_some_and(|class| {
+                    accepts_promise
+                        || !class.is_some_and(|class| {
+                            facts.async_static_factories.contains(&(
+                                origin.file_id,
+                                class,
+                                access.callee_method.as_str(),
+                            ))
+                        })
+                });
+            if !gives_instance {
                 continue;
             }
             accessed_members
@@ -47,17 +68,30 @@ pub(super) fn export_has_instance_factory(
     key: &ExportKey,
     method: &str,
 ) -> bool {
-    let Some(module) = indexes.module_by_id.get(&key.file_id) else {
-        return false;
-    };
-    module.exports.iter().any(|export| {
-        export.name.matches_str(key.export_name.as_str())
-            && export.members().iter().any(|member| {
-                member.is_instance_returning_static
-                    && member.kind == MemberKind::ClassMethod
-                    && member.name == method
-            })
-    })
+    instance_factory_class(indexes, key, method).is_some()
+}
+
+/// The local name of the class export at `key`, when the class has a static
+/// method `method` that returns an instance of it. The name of an anonymous
+/// class is `None`.
+fn instance_factory_class<'a>(
+    indexes: &MemberPassIndexes<'a>,
+    key: &ExportKey,
+    method: &str,
+) -> Option<Option<&'a str>> {
+    let module = *indexes.module_by_id.get(&key.file_id)?;
+    module
+        .exports
+        .iter()
+        .find(|export| {
+            export.name.matches_str(key.export_name.as_str())
+                && export.members().iter().any(|member| {
+                    member.is_instance_returning_static
+                        && member.kind == MemberKind::ClassMethod
+                        && member.name == method
+                })
+        })
+        .map(|export| export.local_name())
 }
 
 pub(super) struct FactoryReturnCreditContext<'a, 'ctx> {

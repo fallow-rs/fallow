@@ -379,6 +379,14 @@ error by suppressing a downstream detector.
   A static method that returns `Ctx.set(new Self(...))` gives an instance of
   its class when `Ctx` is an import or a runed context of the module. The `set`
   of another local object can return a different value.
+- A read directly on the call of a static factory credits the class (issue
+  #7325): `Store.create().value`, `(await Store.load()).value` and
+  `const { value } = Store.create()`. The root is an import, a class of the
+  module, or `ns.Store` with a namespace import `ns`. The extractor records at
+  most one fact for each callee and member. It cannot know if an imported method
+  is `async`, so a read without `await` has its own fact, and the member pass
+  drops it when the class has a matching `AsyncStaticFactory` fact. A pattern with
+  a rest element or a computed key gives no credit.
 - Markup of a component reads a factory result in two forms: a top-level local
   of the script (`const c = make()` or `const c = Store.create()`, then
   `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,

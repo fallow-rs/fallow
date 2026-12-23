@@ -41,6 +41,7 @@ impl ModuleInfoExtractor {
         // `export const sm = Cls.getInstance()` binds the export to the class.
         // See issue #5233.
         self.resolve_factory_call_candidates();
+        self.resolve_static_factory_reads();
         self.record_exported_instance_bindings();
         self.resolve_object_binding_candidates();
         self.resolve_playwright_factory_call_definitions();
