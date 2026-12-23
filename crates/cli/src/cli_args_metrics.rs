@@ -91,9 +91,7 @@ pub struct HealthArgs {
     /// Privacy mode for author emails with `--ownership` (default:
     /// `handle`, local part only). Use `raw` for full addresses or
     /// `anonymized` for non-reversible pseudonyms. Implies `--ownership`.
-    ///
-    /// `hash` is an older name for `anonymized` and still works. Set the
-    /// default in `health.ownership.emailMode`.
+    /// Set the default in `health.ownership.emailMode`.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Sections")]
     pub ownership_emails: Option<EmailModeArg>,
 

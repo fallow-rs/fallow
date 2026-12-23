@@ -29,27 +29,42 @@ fn has(value: &serde_json::Value, section: &str, key: &str) -> bool {
     holder.is_some_and(|holder| holder.get(key).is_some())
 }
 
+fn has_removed_email_mode_hash(value: &serde_json::Value) -> bool {
+    value
+        .get("health")
+        .and_then(|health| health.get("ownership"))
+        .and_then(|ownership| ownership.get("emailMode"))
+        .and_then(serde_json::Value::as_str)
+        == Some("hash")
+}
+
 /// Refuse a merged config with a removed key. `path` is the project config.
 pub(super) fn check(
     path: &Path,
     merged: &serde_json::Value,
     local_values: &[LocalValue],
 ) -> Result<(), miette::Report> {
-    let Some(&(section, key, replacement)) = REMOVED
+    if let Some(&(section, key, replacement)) = REMOVED
         .iter()
         .find(|(section, key, _)| has(merged, section, key))
-    else {
-        return Ok(());
-    };
-    let name = if section.is_empty() {
-        key.to_owned()
-    } else {
-        format!("{section}.{key}")
-    };
-    let advice = advice(path, local_values, |value| has(value, section, key));
-    Err(miette::miette!(
-        "{name} was removed in v4. Use {replacement}. {advice}"
-    ))
+    {
+        let name = if section.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{section}.{key}")
+        };
+        let advice = advice(path, local_values, |value| has(value, section, key));
+        return Err(miette::miette!(
+            "{name} was removed in v4. Use {replacement}. {advice}"
+        ));
+    }
+    if has_removed_email_mode_hash(merged) {
+        let advice = advice(path, local_values, has_removed_email_mode_hash);
+        return Err(miette::miette!(
+            "health.ownership.emailMode \"hash\" was removed in v4. Use \"anonymized\". {advice}"
+        ));
+    }
+    Ok(())
 }
 
 /// The next step for the file that holds the key. The project config can be
@@ -144,6 +159,24 @@ mod tests {
             load_error(&root),
             format!(
                 "duplicates was removed in v4. Use duplication. {}",
+                fallow_types::MIGRATE_V4_HINT
+            )
+        );
+    }
+
+    #[test]
+    fn removed_email_mode_hash_names_anonymized() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"health":{"ownership":{"emailMode":"hash"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load_error(&root),
+            format!(
+                "health.ownership.emailMode \"hash\" was removed in v4. Use \"anonymized\". {}",
                 fallow_types::MIGRATE_V4_HINT
             )
         );

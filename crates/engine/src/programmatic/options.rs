@@ -437,8 +437,6 @@ pub enum OwnershipEmailMode {
     Handle,
     /// Show a stable non-cryptographic pseudonym derived from the raw email.
     Anonymized,
-    /// Legacy spelling retained for embedders that already pass `hash`.
-    Hash,
 }
 
 /// Effort filter for refactoring targets.
@@ -865,7 +863,6 @@ pub(super) const fn ownership_email_mode_to_config(mode: OwnershipEmailMode) -> 
         OwnershipEmailMode::Raw => EmailMode::Raw,
         OwnershipEmailMode::Handle => EmailMode::Handle,
         OwnershipEmailMode::Anonymized => EmailMode::Anonymized,
-        OwnershipEmailMode::Hash => EmailMode::Hash,
     }
 }
 
@@ -937,7 +934,7 @@ mod tests {
             top: Some(7),
             sort: ComplexitySort::Severity,
             flags: ComplexityFlags::COMPLEXITY_BREAKDOWN,
-            ownership_emails: Some(OwnershipEmailMode::Hash),
+            ownership_emails: Some(OwnershipEmailMode::Anonymized),
             effort: Some(TargetEffort::High),
             coverage: Some(PathBuf::from("coverage/coverage-final.json")),
             coverage_root: Some(PathBuf::from("/ci/workspace")),
@@ -959,7 +956,7 @@ mod tests {
         assert!(run.sections.contains(DerivedComplexityOptions::TARGETS));
         assert!(matches!(
             run.ownership_emails,
-            Some(OwnershipEmailMode::Hash)
+            Some(OwnershipEmailMode::Anonymized)
         ));
         assert!(matches!(run.effort, Some(TargetEffort::High)));
         assert_eq!(run.since, Some("30d"));

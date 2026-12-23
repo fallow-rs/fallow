@@ -667,3 +667,21 @@ fn subcommand_scan_matches_every_top_level_clap_option() {
         }
     }
 }
+
+#[test]
+fn removed_ownership_emails_hash_names_anonymized() {
+    let args = ["fallow", "health", "--ownership-emails", "hash"]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let err = parse_host_args(args, &[])
+        .err()
+        .expect("hash should be rejected");
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("--ownership-emails hash")
+            && rendered.contains("--ownership-emails anonymized")
+            && rendered.contains(fallow_types::MIGRATE_V4_HINT),
+        "unexpected error: {rendered}"
+    );
+}

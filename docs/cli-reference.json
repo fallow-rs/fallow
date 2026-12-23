@@ -6819,18 +6819,12 @@
               "aliases": [],
               "help": "Show stable non-cryptographic pseudonyms (`xxh3:<hex>`)",
               "hidden": false
-            },
-            {
-              "name": "hash",
-              "aliases": [],
-              "help": "Alias for `anonymized`",
-              "hidden": true
             }
           ],
           "default": null,
           "env": null,
-          "help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`",
-          "long_help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`.\n\n`hash` is an older name for `anonymized` and still works. Set the default in `health.ownership.emailMode`.",
+          "help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`. Set the default in `health.ownership.emailMode`",
+          "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,

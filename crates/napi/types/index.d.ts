@@ -122,7 +122,7 @@ export interface FeatureFlagsOptions extends AnalysisOptions {
 }
 
 export type ComplexitySort = 'cyclomatic' | 'cognitive' | 'lines' | 'severity';
-export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized' | 'hash';
+export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized';
 export type TargetEffort = 'low' | 'medium' | 'high';
 
 export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptions {
@@ -299,7 +299,7 @@ export interface InspectOptions extends TypeAwareAnalysisOptions {
 }
 
 export function guard(options: GuardOptions): Promise<GuardReport>;
-export function inspect(options: InspectOptions): Promise<Report<"inspect_target">>;
+export function inspect(options: InspectOptions): Promise<Report<"inspect-target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
 
 type ReportInput = Pick<AnalysisOptions, "root" | "configPath" | "allowRemoteExtends" | "noCache" | "threads">;

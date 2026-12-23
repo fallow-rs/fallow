@@ -801,7 +801,7 @@ type RunReport<'a> = dyn Fn(&[&str], &str) -> Value + 'a;
 #[cfg(feature = "connect")]
 fn validate_read_only_reports(run: &RunReport<'_>) {
     run(&["explain", "unused-export"], "explain");
-    run(&["inspect", "--file", "src/domain/a.ts"], "inspect_target");
+    run(&["inspect", "--file", "src/domain/a.ts"], "inspect-target");
     run(&["project", "boundaries"], "list-boundaries");
     run(&["project", "workspaces"], "list-workspaces");
     run(&["project", "impact", "--all"], "impact-cross-repo");

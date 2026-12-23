@@ -23,13 +23,33 @@ impl FindingsParams {
 }
 
 /// Privacy mode for author emails emitted by `--ownership`.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum EmailModeParam {
     Raw,
     Handle,
     Anonymized,
-    Hash,
+}
+
+impl<'de> Deserialize<'de> for EmailModeParam {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "raw" => Ok(Self::Raw),
+            "handle" => Ok(Self::Handle),
+            "anonymized" => Ok(Self::Anonymized),
+            "hash" => Err(serde::de::Error::custom(
+                "ownership_email_mode \"hash\" was removed in v4. Use \"anonymized\".",
+            )),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["raw", "handle", "anonymized"],
+            )),
+        }
+    }
 }
 
 /// How a health baseline matches findings, mirroring the CLI's

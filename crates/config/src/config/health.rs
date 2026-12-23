@@ -99,8 +99,6 @@ pub enum EmailMode {
     /// it. Use it in regulated environments where even local parts are
     /// sensitive.
     Anonymized,
-    /// Alias for `anonymized`, kept for compatibility.
-    Hash,
 }
 
 /// Configuration for ownership analysis (`fallow health --hotspots --ownership`).
@@ -115,8 +113,7 @@ pub struct OwnershipConfig {
     pub bot_patterns: Vec<String>,
 
     /// Privacy mode for author emails in ownership output (default: `handle`).
-    /// Override on the CLI with `--ownership-emails=raw|handle|anonymized`. The
-    /// `hash` alias is also accepted.
+    /// Override on the CLI with `--ownership-emails=raw|handle|anonymized`.
     #[serde(default = "default_email_mode")]
     pub email_mode: EmailMode,
 }
@@ -1022,7 +1019,6 @@ mod tests {
             (EmailMode::Raw, "\"raw\""),
             (EmailMode::Handle, "\"handle\""),
             (EmailMode::Anonymized, "\"anonymized\""),
-            (EmailMode::Hash, "\"hash\""),
         ] {
             let s = serde_json::to_string(&mode).unwrap();
             assert_eq!(s, repr);

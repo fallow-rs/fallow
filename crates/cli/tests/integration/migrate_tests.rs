@@ -3077,3 +3077,76 @@ fn migrate_v4_reports_invalid_baseline_not_production_mismatch_for_malformed_pay
         );
     }
 }
+
+#[test]
+fn migrate_v4_upgrades_extended_json_and_toml_parents_with_only_email_mode_hash() {
+    for (parent_name, parent_body) in [
+        (
+            "base.json",
+            "{\"health\":{\"ownership\":{\"emailMode\":\"hash\"}}}\n",
+        ),
+        ("base.toml", "[health.ownership]\nemailMode = \"hash\"\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(parent_name), parent_body).unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            format!("{{\"extends\":\"./{parent_name}\"}}\n"),
+        )
+        .unwrap();
+
+        let first = run_migrate_v4_write(root);
+        assert_eq!(
+            first.code, 0,
+            "{parent_name}: stdout: {}\nstderr: {}",
+            first.stdout, first.stderr
+        );
+        let first_json = parse_json(&first);
+        let changed: Vec<&str> = first_json["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["path"].as_str())
+            .collect();
+        assert_eq!(changed, vec![parent_name], "{parent_name}");
+
+        let rewritten = fs::read_to_string(root.join(parent_name)).unwrap();
+        assert!(
+            rewritten.contains("anonymized") && !rewritten.contains("hash"),
+            "{parent_name}: {rewritten}"
+        );
+
+        let loaded = fallow_config::FallowConfig::load_for_root(
+            &root.join(".fallowrc.json"),
+            root,
+            fallow_config::ConfigLoadOptions::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{parent_name}: failed to load after migration: {e}"));
+        assert_eq!(
+            loaded.health.ownership.email_mode,
+            fallow_config::EmailMode::Anonymized,
+            "{parent_name}"
+        );
+
+        let second = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(
+            second.code, 0,
+            "{parent_name} second preview: stdout: {}\nstderr: {}",
+            second.stdout, second.stderr
+        );
+        assert_eq!(
+            parse_json(&second)["changes"],
+            serde_json::json!([]),
+            "{parent_name}"
+        );
+    }
+}
