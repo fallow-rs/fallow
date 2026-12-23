@@ -69,6 +69,8 @@ struct Active {
     /// Absolute found paths of the same scope in `node_modules` directories:
     /// each one outside the project root, and each link.
     outside_found: DashSet<PathBuf, FxBuildHasher>,
+    /// Absolute paths of the manifests that a lookup of the same scope read.
+    lookup_manifests: DashSet<PathBuf, FxBuildHasher>,
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
@@ -98,6 +100,7 @@ impl MissRecorder {
             installed_paths: DashSet::with_hasher(FxBuildHasher),
             outside_paths: DashSet::with_hasher(FxBuildHasher),
             outside_found: DashSet::with_hasher(FxBuildHasher),
+            lookup_manifests: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
             dotted_packages: DashSet::with_hasher(FxBuildHasher),
             crossed: CrossedRecorder::new(root, files),
@@ -175,6 +178,7 @@ impl MissRecorder {
             &active.scopes[0],
             active.outside_paths.iter().map(|path| path.clone()),
             active.outside_found.iter().map(|path| path.clone()),
+            active.lookup_manifests.iter().map(|path| path.clone()),
         );
         let mut package_manifests: Vec<String> = active
             .package_manifests
@@ -484,7 +488,18 @@ fn win32_code_of_hresult(raw: i32) -> Option<i32> {
 /// Report a read of `path`: a missing path as a missed probe, and a read
 /// package manifest below `node_modules` for
 /// [`crate::installed_versions`].
+///
+/// Inside [`MissRecorder::in_installed_scope`], each manifest that exists
+/// counts with its content. An unreadable one counts too, because a repair can
+/// change the result.
 pub(crate) fn note_read<T>(path: &Path, result: &io::Result<T>) {
+    if INSTALLED.get() && (result.is_ok() || path.exists()) {
+        CURRENT.with_borrow(|current| {
+            if let Some(active) = current {
+                active.lookup_manifests.insert(path.to_path_buf());
+            }
+        });
+    }
     if result.is_ok() {
         note_package_manifest(path);
     } else {

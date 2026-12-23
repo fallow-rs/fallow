@@ -443,7 +443,7 @@ pub(super) fn malformed_extends_parents(
 
 /// The files that `config_path` pulls in, transitively: the tsconfig files
 /// through `extends` (one string or an array) and `references[].path`, and the
-/// package manifests that select the config of an `extends`.
+/// manifest of each directory that an `extends` names.
 ///
 /// The result excludes `config_path` and is in walk order. A target that does
 /// not resolve to a file, or a file that does not parse, ends the walk on that
@@ -462,11 +462,6 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
         let Some(value) = read_tsconfig_value(&path) else {
             continue;
         };
-        for manifest in extends_manifests(&path, &value) {
-            if visited.insert(manifest.clone()) {
-                linked.push(manifest);
-            }
-        }
         let targets = extends_parents(&path, &value)
             .into_iter()
             .chain(directory_extends_files(&path, &value))
@@ -523,50 +518,6 @@ fn extends_specifiers(value: &serde_json::Value) -> Vec<&str> {
         }
         _ => Vec::new(),
     }
-}
-
-/// True when `oxc_resolver` finds an `extends` specifier with a package lookup
-/// or in the `imports` field.
-fn needs_manifest(specifier: &str) -> bool {
-    !specifier.is_empty() && !specifier.starts_with('.') && !is_local_extends(specifier)
-}
-
-/// The existing manifests that the lookup of each package in `extends` can
-/// read. Their fields select the config, so an edit of one can change the
-/// result:
-///
-/// - the nearest `package.json` of the config, which can name the package
-///   itself or hold the `imports` field;
-/// - the `package.json` of each installed copy, and of each directory on the
-///   way to a subpath.
-fn extends_manifests(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
-    let Some(config_dir) = config_path.parent() else {
-        return Vec::new();
-    };
-    let specifiers: Vec<&str> = extends_specifiers(value)
-        .into_iter()
-        .filter(|specifier| needs_manifest(specifier))
-        .collect();
-    if specifiers.is_empty() {
-        return Vec::new();
-    }
-    let mut manifests = Vec::new();
-    for dir in fallow_io::audit_snapshot::lookup_ancestors(config_dir) {
-        manifests.push(dir.join("package.json"));
-        for (package, subpath) in specifiers
-            .iter()
-            .filter_map(|specifier| package_extends_parts(specifier))
-        {
-            let mut package_dir = dir.join("node_modules").join(package);
-            manifests.push(package_dir.join("package.json"));
-            for step in subpath.iter().flat_map(|subpath| subpath.split('/')) {
-                package_dir.push(step);
-                manifests.push(package_dir.join("package.json"));
-            }
-        }
-    }
-    manifests.retain(|manifest| manifest.is_file());
-    manifests
 }
 
 /// The files of the directory that an `extends` of `"."` or `".."` names.

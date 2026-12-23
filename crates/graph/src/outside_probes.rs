@@ -1,5 +1,6 @@
-//! What the lookup of a preset package learned outside the project root, and
-//! each link that it crossed in a `node_modules` directory.
+//! What the lookup of a preset package learned outside the project root, each
+//! link that it crossed in a `node_modules` directory, and each manifest that
+//! it read.
 //!
 //! [`crate::missed_probes`] holds the paths below the root. A graph cache file
 //! from a clone can hold any path. So a path here is relative to the root or an
@@ -8,9 +9,11 @@
 
 use std::path::{Path, PathBuf};
 
+use xxhash_rust::xxh3::xxh3_64;
+
 use crate::missed_probes::{is_below_node_modules, is_plain_relative, portable};
 
-/// The missed paths and the found paths of the preset lookups.
+/// The missed paths, the found paths and the manifests of the preset lookups.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutsideProbes {
     /// The number of ancestors of the root. A root at another depth has other
@@ -20,6 +23,9 @@ pub struct OutsideProbes {
     missed: Vec<OutsidePath>,
     /// Sorted by path.
     found: Vec<(OutsidePath, FoundState)>,
+    /// Sorted by path, each with the hash of its content. These can also be
+    /// below the root. The hash is `None` for an unreadable manifest.
+    manifests: Vec<(OutsidePath, Option<u64>)>,
     #[serde(skip)]
     uncacheable: bool,
 }
@@ -38,8 +44,11 @@ impl OutsidePath {
 
     fn is_allowed(&self) -> bool {
         let relative = Path::new(&self.1);
-        is_plain_relative(&self.1)
-            && (is_below_node_modules(relative) || relative.ends_with("package.json"))
+        is_plain_relative(&self.1) && (is_below_node_modules(relative) || self.is_manifest())
+    }
+
+    fn is_manifest(&self) -> bool {
+        Path::new(&self.1).ends_with("package.json")
     }
 
     fn below(&self, root: &Path) -> Option<PathBuf> {
@@ -91,6 +100,7 @@ impl OutsideProbes {
         root: &Path,
         missed: impl Iterator<Item = PathBuf>,
         found: impl Iterator<Item = PathBuf>,
+        manifests: impl Iterator<Item = PathBuf>,
     ) -> Self {
         let mut probes = Self {
             root_depth: root.ancestors().count(),
@@ -114,6 +124,14 @@ impl OutsideProbes {
                 probes.refuse(&path);
             }
         }
+        for path in manifests {
+            if let Some(key) = OutsidePath::new(root, &path).filter(OutsidePath::is_manifest) {
+                probes.manifests.push((key, content_hash(&path)));
+            } else {
+                probes.refuse(&path);
+            }
+        }
+        probes.manifests.sort_unstable();
         probes.missed.sort_unstable();
         probes.found.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         probes
@@ -124,9 +142,10 @@ impl OutsideProbes {
         self.uncacheable = true;
     }
 
-    /// True when a missed path exists now, or a found path has another state.
+    /// True when a missed path exists now, a found path has another state, or a
+    /// manifest has other content.
     pub(crate) fn changed(&self, root: &Path) -> bool {
-        if self.missed.is_empty() && self.found.is_empty() {
+        if self.missed.is_empty() && self.found.is_empty() && self.manifests.is_empty() {
             return false;
         }
         let real_root = real_root(root);
@@ -141,13 +160,25 @@ impl OutsideProbes {
                     .as_ref()
                     != Some(state)
             })
+            || self.manifests.iter().any(|(key, hash)| {
+                key.below(root)
+                    .is_none_or(|path| content_hash(&path) != *hash)
+            })
     }
 
     pub(crate) fn has_plain_paths(&self) -> bool {
         !self.uncacheable
             && self.missed.iter().all(OutsidePath::is_allowed)
             && self.found.iter().all(|(key, _)| key.is_allowed())
+            && self
+                .manifests
+                .iter()
+                .all(|(key, _)| key.is_allowed() && key.is_manifest())
     }
+}
+
+fn content_hash(path: &Path) -> Option<u64> {
+    std::fs::read(path).ok().map(|content| xxh3_64(&content))
 }
 
 fn real_root(root: &Path) -> PathBuf {

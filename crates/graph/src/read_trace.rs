@@ -207,23 +207,6 @@ pub(crate) fn resolver_for_root(
         os: FileSystemOs::new(options.yarn_pnp),
         ceiling: fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf),
         tsconfig_reads,
-        manifest_reads: None,
-    };
-    Resolver::new_with_file_system(fs, options)
-}
-
-/// Like [`resolver_for_root`], for the `extends` packages of a tsconfig. Each
-/// package manifest that the resolver reads goes to `manifest_reads`.
-pub(crate) fn extends_resolver_for_root(
-    root: &Path,
-    options: oxc_resolver::ResolveOptions,
-    manifest_reads: TsconfigReadLog,
-) -> Resolver {
-    let fs = ProbeFs {
-        os: FileSystemOs::new(options.yarn_pnp),
-        ceiling: fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf),
-        tsconfig_reads: TsconfigReadLog::default(),
-        manifest_reads: Some(manifest_reads),
     };
     Resolver::new_with_file_system(fs, options)
 }
@@ -236,13 +219,10 @@ pub(crate) struct ProbeFs {
     /// The snapshot root.
     ceiling: Option<PathBuf>,
     tsconfig_reads: TsconfigReadLog,
-    /// The log of the package manifests, for the resolver of the `extends`
-    /// packages.
-    manifest_reads: Option<TsconfigReadLog>,
 }
 
-/// The paths of the tsconfig files that a resolver read, and the paths that
-/// `resolve::missing_tsconfigs` adds: each manifest that selects a config.
+/// The paths of the tsconfig files that a resolver read, and each `extends`
+/// that `resolve::missing_tsconfigs` cannot look up again.
 ///
 /// `oxc_resolver` reads only tsconfig files as text. It reads a package
 /// manifest as bytes.
@@ -253,11 +233,6 @@ impl TsconfigReadLog {
     pub(crate) fn note(&self, path: &Path) {
         let mut paths = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         paths.insert(path.to_path_buf());
-    }
-
-    /// Empty the log and give its paths.
-    pub(crate) fn take(&self) -> FxHashSet<PathBuf> {
-        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The paths, sorted.
@@ -288,18 +263,12 @@ impl FileSystem for ProbeFs {
             os: FileSystemOs::new(yarn_pnp),
             ceiling: None,
             tsconfig_reads: TsconfigReadLog::default(),
-            manifest_reads: None,
         }
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.refuse(path)?;
         let result = self.os.read(path);
-        if let Some(log) = &self.manifest_reads
-            && result.is_ok()
-        {
-            log.note(path);
-        }
         missed_probes::note_read(path, &result);
         note(path, content_kind(result.is_ok()));
         result
@@ -308,8 +277,9 @@ impl FileSystem for ProbeFs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.refuse(path)?;
         let result = self.os.read_to_string(path);
-        // A file with invalid text gives an error, and an edit can repair it.
-        if result.is_ok() || path.is_file() {
+        // A read of invalid text or of a directory gives an error, and a later
+        // config at this path can be valid.
+        if result.is_ok() || path.exists() {
             self.tsconfig_reads.note(path);
         }
         missed_probes::note_read(path, &result);

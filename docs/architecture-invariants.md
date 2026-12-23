@@ -175,7 +175,8 @@ package parity.
   of a package, `crates/graph/src/resolve/missing_tsconfigs.rs` does the lookup
   again. It records each missed path, also inside an install and above the
   root, because a build step can create the config without a change to an
-  install marker. The key must cover each manifest that this lookup reads.
+  install marker. It also records a hash of each manifest that the lookup
+  reads, because the fields of a manifest select the config.
 - The graph cache has two levels of reuse. A run reuses the persisted graph
   only when each file has the same content hash. When a content hash differs
   and each file kept its resolve hash, the run reuses the resolver payload

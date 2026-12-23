@@ -681,6 +681,59 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
             )],
         ),
         (
+            "the manifest of an exported directory selects another config",
+            vec![
+                (
+                    "packages/docs/tsconfig.json",
+                    r#"{"extends":["preset/base","preset/dir"]}"#,
+                ),
+                // The first lookup also reads the manifest in `dist`.
+                (
+                    "packages/docs/node_modules/preset/package.json",
+                    r#"{"exports":{"./base":"./dist/base.json","./dir":"./dist"}}"#,
+                ),
+                (
+                    "packages/docs/node_modules/preset/dist/package.json",
+                    r#"{"main":"gone.json"}"#,
+                ),
+                ("packages/docs/node_modules/preset/dist/base.json", "{}"),
+                (
+                    "packages/docs/node_modules/preset/dist/other.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
+                ),
+            ],
+            vec![(
+                "packages/docs/node_modules/preset/dist/package.json",
+                r#"{"main":"other.json"}"#,
+            )],
+        ),
+        (
+            "the manifest of a directory that the package itself exports",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"docs/cfg"}"#),
+                (
+                    "packages/docs/package.json",
+                    r#"{"name":"docs","main":"src/index.ts","exports":{".":"./src/index.ts","./cfg":"./dist"}}"#,
+                ),
+                (
+                    "packages/docs/dist/package.json",
+                    r#"{"main":"../tsconfig.a.json"}"#,
+                ),
+                (
+                    "packages/docs/tsconfig.a.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["./src/a/*"]}}}"#,
+                ),
+                (
+                    "packages/docs/tsconfig.b.json",
+                    r#"{"compilerOptions":{"paths":{"@/*":["./src/b/*"]}}}"#,
+                ),
+            ],
+            vec![(
+                "packages/docs/dist/package.json",
+                r#"{"main":"../tsconfig.b.json"}"#,
+            )],
+        ),
+        (
             "a preset above the root has a config that a build creates",
             vec![
                 ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
@@ -871,6 +924,32 @@ fn a_changed_link_to_a_preset_gives_the_cache_free_result() {
         }
         std::fs::remove_dir_all(&link).unwrap();
 
+        // A link replaces a plain directory between the package and the config.
+        project.write(
+            &format!("{preset}/tsconfig.json"),
+            r#"{"extends":"./nested/tsconfig.json"}"#,
+        );
+        std::fs::create_dir(link.join("nested")).unwrap();
+        std::fs::copy(
+            project.path("a/tsconfig.json"),
+            link.join("nested/tsconfig.json"),
+        )
+        .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(link.join("nested/tsconfig.json"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+            .unwrap();
+        let (_, skip, plain) = run_with_timings(&project);
+        assert_eq!(skip, None, "{name}: plain directory");
+        std::fs::remove_dir_all(link.join("nested")).unwrap();
+        point(&link.join("nested"), &project.path("a"));
+        let warm = run_with_timings(&project).2;
+        assert_ne!(warm, plain, "{name}: the link must change the findings");
+        assert_eq!(warm, project.observe_cold().analysis, "{name}: new link");
+        std::fs::remove_dir_all(&link).unwrap();
+
         // A link keeps its text when a file replaces the directory behind it.
         project.write("../shared/readme.md", "");
         project.write(&format!("{preset}/package.json"), r#"{"main":"cfg"}"#);
@@ -916,6 +995,30 @@ fn a_repaired_config_of_a_preset_gives_the_cache_free_result() {
     );
     let edited = run_with_timings(&project).2;
     assert_ne!(edited, original, "the repair must change the findings");
+    assert_eq!(edited, project.observe_cold().analysis);
+}
+
+#[test]
+fn a_config_that_replaces_a_directory_gives_the_cache_free_result() {
+    let mut project = Project::new(&[
+        ("package.json", r#"{"main":"src/index.ts"}"#),
+        ("tsconfig.json", r#"{"extends":"preset"}"#),
+        ("src/index.ts", "import '@/x';\n"),
+        ("src/a/x.ts", "export {};\n"),
+        (
+            "node_modules/preset/tsconfig.json",
+            r#"{"extends":".base"}"#,
+        ),
+        ("node_modules/preset/.base.json/readme.md", ""),
+    ]);
+    let original = run_with_timings(&project).2;
+    std::fs::remove_dir_all(project.path("node_modules/preset/.base.json")).unwrap();
+    project.write(
+        "node_modules/preset/.base.json",
+        r#"{"compilerOptions":{"paths":{"@/*":["../../src/a/*"]}}}"#,
+    );
+    let edited = run_with_timings(&project).2;
+    assert_ne!(edited, original, "the config must change the findings");
     assert_eq!(edited, project.observe_cold().analysis);
 }
 

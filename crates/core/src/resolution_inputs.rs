@@ -152,8 +152,6 @@ pub fn resolution_inputs(
 /// find. The `main` field of a package can name the file, or the file is a
 /// parent at the end of a long `extends` chain. An edit to such a file does not
 /// change the hash. So the caller must not store a result that depends on it.
-/// `reads` also has each package manifest that selects the config of an
-/// `extends`.
 pub fn first_uncovered<'a>(
     input_files: &FxHashSet<PathBuf>,
     reads: &'a [PathBuf],
