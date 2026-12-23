@@ -1682,6 +1682,7 @@ macro_rules! define_plugin {
 }
 
 mod config_dependencies;
+mod config_modules;
 pub mod config_parser;
 mod config_parser_array_pushes;
 mod config_parser_option_paths;
@@ -1803,6 +1804,7 @@ mod gulp;
 mod hardhat;
 mod husky;
 mod i18next;
+mod installed_packages;
 mod ionic;
 mod jest;
 mod k6;

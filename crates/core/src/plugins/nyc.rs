@@ -7,8 +7,8 @@ use std::path::Path;
 
 use fallow_config::PackageJson;
 
+use super::config_modules::{config_dir, credit_module, read_data_config};
 use super::config_parser::ParsedConfigAst;
-use super::module_request::{is_local_module_specifier, push_local_module};
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["nyc"];
@@ -65,66 +65,18 @@ impl Plugin for NycPlugin {
 
     fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        let is_yaml = ast
-            .path
-            .extension()
-            .is_none_or(|ext| ext == "yml" || ext == "yaml");
-        let modules = if is_yaml {
-            yaml_modules(ast.source)
-        } else {
-            for import in ast.imports() {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&import));
-            }
+        super::add_import_referenced_dependencies(&mut result, ast);
+        let modules = read_data_config(ast, |ast| {
             MODULE_KEYS
                 .iter()
                 .flat_map(|key| ast.string_or_array(&[key]))
-                .collect()
-        };
-        let config_dir = ast
-            .path
-            .parent()
-            .filter(|dir| dir.is_absolute())
-            .unwrap_or(root);
+                .collect::<Vec<_>>()
+        });
         for module in modules {
-            credit_module(&mut result, config_dir, &module);
+            credit_module(&mut result, config_dir(ast, root), &module);
         }
         result
     }
-}
-
-fn credit_module(result: &mut PluginResult, dir: &Path, module: &str) {
-    if is_local_module_specifier(module) {
-        push_local_module(result, dir, module);
-    } else {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(module));
-    }
-}
-
-/// Read the module options of a YAML config. nyc reads `.nycrc` as JSON, which
-/// is also valid YAML.
-fn yaml_modules(source: &str) -> Vec<String> {
-    let Ok(document) = fallow_config::yaml::parse(source) else {
-        return Vec::new();
-    };
-    let mut modules = Vec::new();
-    for value in MODULE_KEYS
-        .iter()
-        .filter_map(|key| document.root().get(key))
-    {
-        modules.extend(value.as_str().map(str::to_owned));
-        modules.extend(
-            value
-                .as_sequence()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item.as_str().map(str::to_owned)),
-        );
-    }
-    modules
 }
 
 #[cfg(test)]
@@ -164,7 +116,7 @@ mod tests {
             ),
             (
                 "nyc.config.js",
-                "module.exports = { extends: '@istanbuljs/nyc-config-typescript', require: ['./hooks.js'] };",
+                "module.exports = { extends: '@istanbuljs/nyc-config-typescript', require: [`./hooks.js`] };",
             ),
         ] {
             let result = NycPlugin.resolve_fixture(&root.join(file), source, Path::new(&root));
