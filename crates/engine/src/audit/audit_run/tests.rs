@@ -542,6 +542,45 @@ fn tokens_equivalent_comment_markers_force_false() {
     }
 }
 
+/// This syntax has no duplication token, but it changes complexity, member
+/// usage or types. Reuse would report a new finding as inherited.
+#[test]
+fn tokens_equivalent_syntax_without_a_token_is_not_equivalent() {
+    for (path, current, base) in [
+        ("a.ts", "f(a?.b);", "f(a.b);"),
+        ("a.ts", "a?.();", "a();"),
+        ("a.ts", "f(a!.b);", "f(a.b);"),
+        (
+            "a.ts",
+            "class A { #a; #b; f() { return this.#a; } }",
+            "class A { #a; #b; f() { return this.#b; } }",
+        ),
+        (
+            "a.ts",
+            "class A { private f() {} }",
+            "class A { public f() {} }",
+        ),
+        ("a.ts", "type T = A | B;", "type T = A & B;"),
+        ("a.js", "f((a + b) * a);", "f(a + b * a);"),
+        ("a.js", "f(<p>One</p>);", "f(<p>Two</p>);"),
+    ] {
+        assert!(
+            !js_ts_tokens_equivalent(Path::new(path), current, base),
+            "must refuse reuse: {current:?} versus {base:?}"
+        );
+    }
+    for path in ["a.js", "a.jsx", "a.tsx"] {
+        assert!(
+            js_ts_tokens_equivalent(
+                Path::new(path),
+                "f(<p>One</p>, a?.b); // note",
+                "f( <p>One</p>,\n  a?.b );",
+            ),
+            "a layout change of {path} must keep reuse"
+        );
+    }
+}
+
 /// The import or export form decides which exports a file credits and
 /// whether the edge is type-only, so a change of the form must refuse reuse.
 #[test]

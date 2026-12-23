@@ -343,6 +343,40 @@ pub(crate) fn source_token_kinds_equivalent(
         })
 }
 
+/// Whether two versions of a JS/TS file have the same syntax tree.
+///
+/// Positions, comments and whitespace outside JSX text do not count. The
+/// duplication tokenizer gives no token for some syntax, such as `?.`, `!`, a
+/// `#private` name or a class member modifier. That syntax can change the
+/// findings of a file, so equal tokens do not prove that a finding exists at
+/// the base. A file that does not parse is not equivalent.
+#[must_use]
+pub(crate) fn source_programs_equivalent(path: &Path, current: &str, base: &str) -> bool {
+    use fallow_extract::parse_bounded_for_file;
+    use oxc_allocator::Allocator;
+    use oxc_parser::Parser;
+    use oxc_span::ContentEq;
+
+    let Some(source_type) = detector::tokenize::standard_script_source_type(path) else {
+        return false;
+    };
+    // The comparison goes as deep as the deepest of the two trees, so it runs
+    // inside the nesting guard of both sources.
+    parse_bounded_for_file(path, current, || {
+        parse_bounded_for_file(path, base, || {
+            let allocator = Allocator::default();
+            let current = Parser::new(&allocator, current, source_type).parse();
+            let base = Parser::new(&allocator, base, source_type).parse();
+            let parsed = [&current, &base]
+                .iter()
+                .all(|parsed| !parsed.fatal_error && !parsed.diagnostics.has_errors());
+            parsed && current.program.content_eq(&base.program)
+        })
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 pub use crate::effective_severity::{apply_clone_severities, apply_duplication_marker_severities};
 
 /// `config` with the stale-marker check of clone detection turned off when
