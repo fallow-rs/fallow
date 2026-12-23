@@ -5,6 +5,7 @@
 //! restarted companions.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -277,6 +278,8 @@ pub(super) struct ControlMemo {
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
+    /// Set when more than one worker ran a phase, see [`super::serial_repeat`].
+    pub(super) parallel: AtomicBool,
 }
 
 /// The control result of one killer alone: `Some(true)` when the killer

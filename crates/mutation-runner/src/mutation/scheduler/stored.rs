@@ -99,6 +99,10 @@ pub trait OutcomeJournal: std::fmt::Debug + Send + Sync {
 
     /// Adds one final result. The scheduler calls it from worker threads.
     fn append(&self, mutant_id: &str, key: &str, result: &CachedResult);
+
+    /// Removes the result of `mutant_id`, when the journal has one. A resumed
+    /// run then runs the mutant again.
+    fn retract(&self, mutant_id: &str, key: &str);
 }
 
 /// Where a result of an earlier run comes from.
@@ -322,4 +326,29 @@ pub(super) fn journal_verdict(
             timeout_cause: None,
         },
     );
+}
+
+/// Journals a kill that its serial repeat confirmed.
+pub(super) fn journal_repeat(config: &ScheduleConfig, job: &Job, attempt: &Attempt) {
+    journal_result(
+        config,
+        job,
+        &CachedResult {
+            status: attempt.status,
+            killing_tests: attempt.killing_tests.clone(),
+            kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
+            killed_by: attempt.killed_by.clone(),
+            duration_ms: attempt.duration_ms,
+            retried: true,
+            timeout_cause: None,
+        },
+    );
+}
+
+/// Removes the journaled kill of `job`, because its serial repeat did not
+/// confirm it.
+pub(super) fn retract_journaled(config: &ScheduleConfig, job: &Job) {
+    if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
+        journal.retract(&job.id, key);
+    }
 }

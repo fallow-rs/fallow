@@ -1608,7 +1608,8 @@ exception (see [Timeouts](#timeouts)).
   a new worker for each test file.
 - `retried: true` on a mutant result marks a status from a first run and
   a retry. `unretried: true` marks a `survived` or `timeout` mutant that got
-  no retry, because the time budget ended first. A static survivor with no
+  no retry, because the time budget ended first. It also marks a doubtful
+  `killed` mutant with no serial repeat. A static survivor with no
   retry has neither field.
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
@@ -1634,6 +1635,49 @@ exception (see [Timeouts](#timeouts)).
   first `timeout`. The completion is then `partial` (`runtime-error`).
 - A `killed` result after a retry reports the duration of the retry. Each
   other status keeps the duration of the first run.
+
+### Serial repeat of doubtful kills
+
+Parallel companions can share files, a database or a port. One companion can
+then fail a test of another companion, and a mutant that no test detects
+becomes `killed` (issue #7464). The control run usually passes, because the
+collision is over when it starts. Thus one worker runs the doubtful kills again
+after the retries, while no other companion works. A kill is doubtful in these
+cases:
+
+- It is late: an earlier run of the mutant passed, or the killing test does not
+  cover the mutant.
+- Its killing test failed with no active mutant during the mutant runs.
+- Its killing test gave another kill that did not repeat.
+- It names no killing test, and the run has a test of one of the two cases
+  above.
+
+| Kill | Repeat | Final status |
+|---|---|---|
+| each doubtful kill | `killed` by any test | `killed`, with the killing test of the repeat |
+| late | `survived` or `timeout` | `survived` |
+| other | `survived` or `timeout` | `flaky` |
+| each doubtful kill | `runtime_error` or `no_coverage` | the status of the repeat |
+| late | none, the time budget or a signal ended the run | `flaky` |
+| other | none, the time budget or a signal ended the run | `killed`, with `unretried: true` |
+
+- The repeat can remove a kill. It never adds one.
+- The repeat of a late kill runs each test of the files of its covering tests.
+  Each other repeat runs the covering tests. Both have twice the time limit.
+- `attempts` has the repeat as its last entry.
+- A run without the repeat of each doubtful kill is `partial` (`time-budget`).
+- The result cache and the journal do not keep a kill that did not repeat. The
+  journal gets a late kill only after its repeat.
+- A run in which only one worker ran at a time has no repeat. A
+  `--kill-matrix-for` run and the whole-file edits of `--mutants` have none
+  either. A `cached` kill gets no repeat.
+- The added time is one run for each doubtful kill, on one worker, and the start
+  of a companion for each round. A run with no doubtful kill has no added time.
+  The time reserve of `--time-budget` does not include the repeats.
+- The repeat does not find each wrong kill. When a covering test gives a wrong
+  kill in the first run, and no kill of that test is late and the test never
+  fails without a mutant, the kill stays. Use `--concurrency 1` when the tests
+  share files and you need an exact score.
 
 ### Retry scope
 

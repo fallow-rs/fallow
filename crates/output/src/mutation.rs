@@ -507,11 +507,12 @@ pub struct MutantResult {
     pub retried: bool,
     /// True when the mutant is `survived` or `timeout` and got no retry,
     /// because the time budget ended first. Its status comes from one run,
-    /// so a slow or flaky first run can give it.
+    /// so a slow or flaky first run can give it. Also true for a `killed`
+    /// mutant whose killing test is doubtful, when the kill got no repeat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unretried: bool,
     /// The runs that gave the status of a `retried` mutant: the first run,
-    /// then the retry. Absent when the mutant got no retry, and absent for a
+    /// then each later run. Absent when the mutant got no retry, and absent for a
     /// `cached` mutant. Each duration is evidence of one run, so no
     /// fingerprint or baseline comparison uses this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

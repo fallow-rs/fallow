@@ -3676,6 +3676,13 @@ impl OutcomeJournal for FakeJournal {
             result.clone(),
         ));
     }
+
+    fn retract(&self, mutant_id: &str, _key: &str) {
+        self.appended
+            .lock()
+            .expect("appended")
+            .retain(|(id, _, _)| id != mutant_id);
+    }
 }
 
 /// The mutant id, the companion index and the journal ids at each run.
@@ -3884,6 +3891,8 @@ mod reach_select_tests;
 mod repeat_dry_tests;
 #[path = "retry_order_tests.rs"]
 mod retry_order_tests;
+#[path = "serial_repeat_tests.rs"]
+mod serial_repeat_tests;
 #[path = "shard_tests.rs"]
 mod shard_tests;
 #[path = "split_tests.rs"]
