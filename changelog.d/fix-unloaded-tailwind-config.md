@@ -4,13 +4,16 @@
   `unused-file`.** Tailwind 4 loads a configuration file only when a stylesheet
   names it with `@config`. A project that moved to Tailwind 4 can keep the old
   file, and Fallow did not report it. Fallow also no longer uses the `content`
-  globs and the plugin names of such a file. You can see new `unused-file` and
+  globs and the plugin names of such a file. A `content` glob such as
+  `src/**/*.ts` marked each source file as used, so it could hide other unused
+  code. You can see new `unused-file`, `unused-export` and
   `unused-dev-dependency` findings, and a gate can fail on them.
 
   The file stays in use when one of these conditions applies:
   - The project uses Tailwind 3, or Fallow cannot find the Tailwind version.
-  - A stylesheet, a source file, a package script, or the configuration of
-    Prettier, ESLint, VS Code or shadcn contains the path of the file.
+  - A stylesheet, a source file, a package script, a `tsconfig` path alias, or
+    the configuration of Prettier, ESLint, VS Code or shadcn contains the path of
+    the file.
   - A package declares `@nuxtjs/tailwindcss`, or a second Tailwind before
     version 4.
 

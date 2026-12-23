@@ -205,10 +205,21 @@ const ANALYSIS_FINGERPRINT_SCHEME: &str = "af1";
 const IGNORE_FILE_NAMES: &[&str] = &[".gitignore", ".ignore"];
 
 /// Non-source files that import resolution and entry-point discovery read,
-/// in every directory: manifests and TypeScript or JavaScript project files.
+/// in every directory: manifests, TypeScript or JavaScript project files, and
+/// the files that can name a Tailwind config file.
 /// The built-in and external plugin config patterns are added to these.
-const RESOLUTION_FILE_GLOBS: &[&str] =
-    &["**/package.json", "**/tsconfig*.json", "**/jsconfig*.json"];
+const RESOLUTION_FILE_GLOBS: &[&str] = &[
+    "**/package.json",
+    "**/tsconfig*.json",
+    "**/jsconfig*.json",
+    // These files can name a Tailwind config file.
+    "**/components.json",
+    "**/*.{pcss,postcss,sss}",
+];
+
+/// The non-source files in hidden directories of the root. The fingerprint walk
+/// skips these directories.
+const HIDDEN_INPUT_FILES: &[&str] = &[".vscode/settings.json"];
 
 /// The maximum depth of a followed tsconfig `extends` chain.
 const MAX_EXTENDS_DEPTH: usize = 8;
@@ -225,8 +236,9 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 ///   requirement and project list, the file size limit;
 /// - the root-relative path and content of the repository ignore files, the
 ///   `package.json` files, the `tsconfig*.json` and `jsconfig*.json` files and
-///   the `extends` files they name, and every file that matches a built-in or
-///   external plugin config pattern.
+///   the `extends` files they name, the files that can name a Tailwind config
+///   file, and every file that matches a built-in or external plugin config
+///   pattern.
 ///
 /// File content is normalized (CRLF to LF, trailing newlines removed) and the
 /// entries are sorted, so two checkouts of one commit give the same value on
@@ -369,6 +381,11 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
     let mut files: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     if let Some(content) = read_input_file(root, &root.join(".git/info/exclude"), true) {
         files.insert(".git/info/exclude".to_owned(), normalized_text(&content));
+    }
+    for name in HIDDEN_INPUT_FILES {
+        if let Some(content) = read_input_file(root, &root.join(name), false) {
+            files.insert((*name).to_owned(), normalized_text(&content));
+        }
     }
     let mut project_configs: Vec<PathBuf> = Vec::new();
     for entry in fingerprint_walk_builder(root).build().flatten() {

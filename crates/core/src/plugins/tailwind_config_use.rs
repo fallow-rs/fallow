@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use crate::discover::DiscoveredFile;
-use crate::discover::package_major::package_major;
+use super::package_major::{package_major_is_at_least, range_starts_at};
 use crate::discover::project_read::read_project_file;
 
 /// The name of the file without its extension.
@@ -32,31 +32,12 @@ const FIRST_EXPLICIT_MAJOR: u64 = 4;
 /// The Nuxt module that finds the file by its name for each layer.
 const NUXT_MODULE: &str = "@nuxtjs/tailwindcss";
 
-/// Tool configs with an option for the path of the file. Discovery does not
-/// collect them.
-const TOOL_CONFIGS: &[&str] = &[
-    "package.json",
-    "components.json",
-    ".vscode/settings.json",
-    ".prettierrc",
-    ".prettierrc.json",
-    ".prettierrc.json5",
-    ".prettierrc.yaml",
-    ".prettierrc.yml",
-    ".prettierrc.toml",
-    ".prettierrc.js",
-    ".prettierrc.cjs",
-    ".prettierrc.mjs",
-    ".prettierrc.ts",
-    ".prettierrc.cts",
-    ".prettierrc.mts",
-    ".eslintrc",
-    ".eslintrc.json",
-    ".eslintrc.yaml",
-    ".eslintrc.yml",
-    ".eslintrc.js",
-    ".eslintrc.cjs",
-];
+/// The editor settings with an option for the path of the file. Git often
+/// ignores this file.
+const EDITOR_SETTINGS: &str = ".vscode/settings.json";
+
+/// Stylesheets that are not in the source files.
+const OTHER_STYLES: &[&str] = &["pcss", "postcss", "sss"];
 
 /// The Tailwind config files of the project that nothing loads.
 pub fn unloaded_configs(
@@ -83,20 +64,22 @@ pub fn unloaded_configs(
         return FxHashSet::default();
     }
     open.retain(|path| {
-        path.parent()
-            .and_then(|dir| package_major("tailwindcss", dir, root))
-            .is_some_and(|major| major >= FIRST_EXPLICIT_MAJOR)
+        path.parent().is_some_and(|dir| {
+            package_major_is_at_least("tailwindcss", dir, root, FIRST_EXPLICIT_MAJOR)
+        })
     });
 
-    let package_dirs = workspace_pkgs.iter().map(|(ws, _)| ws.root.as_path());
-    let tool_configs = tool_configs(root, &open, package_dirs);
-    drop_named(&mut open, &tool_configs, root);
     // Most projects name the file in a stylesheet, so those files go first.
     let (styles, others): (Vec<&Path>, Vec<&Path>) = files
         .iter()
         .map(|file| file.path.as_path())
         .partition(|path| style_syntax(path).is_some());
     drop_named(&mut open, &styles, root);
+    if !open.is_empty() {
+        let package_dirs = workspace_pkgs.iter().map(|(ws, _)| ws.root.as_path());
+        let readers = other_readers(root, package_dirs);
+        drop_named(&mut open, &readers, root);
+    }
     let unread: FxHashSet<&Path> = open.iter().copied().collect();
     let others: Vec<&Path> = others
         .into_iter()
@@ -116,7 +99,7 @@ pub fn unloaded_configs(
     }
 }
 
-fn is_tailwind_config(path: &Path) -> bool {
+pub fn is_tailwind_config(path: &Path) -> bool {
     path.file_stem().is_some_and(|stem| stem == STEM)
         && path
             .extension()
@@ -150,39 +133,67 @@ fn loads_by_name(pkg: &PackageJson) -> bool {
     .flatten()
     .any(|(name, range)| {
         name == NUXT_MODULE
-            || range
-                .strip_prefix("npm:tailwindcss@")
-                .is_some_and(|range| !names_explicit_major(range))
+            || (range.starts_with("npm:tailwindcss")
+                && !range_starts_at(range, FIRST_EXPLICIT_MAJOR))
     })
 }
 
-fn names_explicit_major(range: &str) -> bool {
-    let digits = range.trim_start_matches(|c: char| !c.is_ascii_digit());
-    digits
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|major| major.parse::<u64>().ok())
-        .is_some_and(|major| major >= FIRST_EXPLICIT_MAJOR)
+/// The files outside the source files that can name a config: manifests, tool
+/// configs in each folder, and stylesheets of other languages.
+fn other_readers<'a>(root: &'a Path, package_dirs: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let sources = fallow_config::IgnoreFileSources {
+        git_ignore: true,
+        git_exclude: true,
+        git_global: true,
+    };
+    let walk = fallow_config::checked_walk_builder(
+        root,
+        sources,
+        fallow_config::WalkKind::Serial,
+        |entry| {
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            let name = entry.file_name().to_string_lossy();
+            !is_dir || entry.depth() == 0 || (!name.starts_with('.') && name != "node_modules")
+        },
+    );
+    std::iter::once(root)
+        .chain(package_dirs)
+        .map(|dir| dir.join(EDITOR_SETTINGS))
+        .chain(
+            walk.build()
+                .flatten()
+                .map(ignore::DirEntry::into_path)
+                .filter(|path| is_other_reader(path)),
+        )
+        .collect()
 }
 
-/// The tool config paths of each package, and of each folder between a
-/// candidate and the project root.
-fn tool_configs<'a>(
-    root: &'a Path,
-    candidates: &[&'a Path],
-    package_dirs: impl Iterator<Item = &'a Path>,
-) -> Vec<PathBuf> {
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-    let dirs: FxHashSet<&Path> = candidates
-        .iter()
-        .flat_map(|path| dirs_up_to(path, root))
-        .chain(package_dirs)
-        .collect();
-    dirs.into_iter()
-        .flat_map(|dir| TOOL_CONFIGS.iter().map(|name| dir.join(name)))
-        .collect()
+fn is_other_reader(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    matches!(name, "package.json" | "components.json")
+        || is_project_config(name)
+        || name.starts_with(".prettierrc")
+        || name.starts_with(".eslintrc")
+        || extension.is_some_and(|ext| OTHER_STYLES.contains(&ext))
+        // Production mode leaves these files out of the source files.
+        || (name.contains(".config.")
+            && !name.starts_with(STEM)
+            && extension.is_some_and(|ext| EXTENSIONS.contains(&ext)))
+}
+
+/// A `tsconfig` or `jsconfig` file.
+fn is_project_config(name: &str) -> bool {
+    (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
+        && Path::new(name).extension().is_some_and(|ext| ext == "json")
+}
+
+/// Whether a change of `source`, the text of the file `path`, can change which
+/// config files are in use.
+pub fn can_name_a_config(path: &Path, source: &str) -> bool {
+    !mentions(path, source).is_empty()
 }
 
 /// The folders from the one that holds `path` up to `root`.
@@ -204,6 +215,9 @@ fn drop_named<P: AsRef<Path> + Sync>(candidates: &mut Vec<&Path>, readers: &[P],
             let mentions = read_project_file(root, reader)
                 .map(|text| mentions(reader, &text))
                 .unwrap_or_default();
+            if mentions.is_empty() {
+                return Vec::new();
+            }
             candidates
                 .iter()
                 .enumerate()
@@ -225,12 +239,30 @@ fn drop_named<P: AsRef<Path> + Sync>(candidates: &mut Vec<&Path>, readers: &[P],
 
 /// One place where a file names a Tailwind config.
 #[derive(Debug, PartialEq, Eq)]
-enum Mention {
-    /// A path whose folder is relative to the file, or to a folder above it.
-    Relative(String),
-    /// A path behind an alias, a package or an expression. The folder is the
-    /// part after that unknown start.
-    Suffix(PathBuf),
+struct Mention {
+    folder: Folder,
+    extension: PathExtension,
+}
+
+/// The extension of a mentioned path.
+#[derive(Debug, PartialEq, Eq)]
+enum PathExtension {
+    /// The path has no extension, or a glob.
+    Any,
+    Named(String),
+}
+
+/// The folder of a mentioned path.
+#[derive(Debug, PartialEq, Eq)]
+enum Folder {
+    /// Relative to the folder of the file that has the path.
+    Here(String),
+    /// Relative to that folder or to a folder above it, because a tool can
+    /// start in each of them.
+    HereOrAbove(String),
+    /// Behind an alias, a package or an expression. This is the part after that
+    /// unknown start.
+    Unknown(PathBuf),
 }
 
 impl Mention {
@@ -238,25 +270,42 @@ impl Mention {
         let Some(dir) = candidate.parent() else {
             return false;
         };
-        match self {
-            Self::Relative(folder) => {
+        let is_folder = match &self.folder {
+            Folder::Here(folder) => reader
+                .parent()
+                .is_some_and(|base| lexically_normalized(&base.join(folder)) == dir),
+            Folder::HereOrAbove(folder) => {
                 dirs_up_to(reader, root).any(|base| lexically_normalized(&base.join(folder)) == dir)
             }
-            Self::Suffix(suffix) => dir.ends_with(suffix),
-        }
+            Folder::Unknown(suffix) => dir.ends_with(suffix),
+        };
+        // A script can import `x.ts` as `x.js`, but a file with the exact name
+        // goes first.
+        is_folder
+            && match &self.extension {
+                PathExtension::Any => true,
+                PathExtension::Named(extension) => {
+                    let named = candidate.with_extension(extension);
+                    named == candidate || !named.is_file()
+                }
+            }
     }
+}
 
-    /// `folder` is the text of the path in front of the file name.
-    fn of_folder(folder: &str, is_code: bool) -> Self {
-        // Code can join a bare file name to a folder that is not in the text.
-        if folder.is_empty() && is_code {
-            return Self::Suffix(PathBuf::new());
+impl Folder {
+    /// `text` is the part of the path in front of the file name.
+    fn of_path(text: &str, reader: Reader) -> Self {
+        // A JSON file escapes the separator of Windows.
+        let text = text.replace("\\\\", "/").replace('\\', "/");
+        match reader {
+            // Code can join a bare file name to a folder that is not in the text.
+            Reader::Code if text.is_empty() => return Self::Unknown(PathBuf::new()),
+            Reader::Stylesheet if text.starts_with('.') => return Self::Here(text),
+            _ if text.is_empty() || text.starts_with('.') => return Self::HereOrAbove(text),
+            _ => {}
         }
-        if folder.is_empty() || folder.starts_with('.') {
-            return Self::Relative(folder.to_owned());
-        }
-        let segments: Vec<&str> = folder.trim_end_matches('/').split('/').collect();
-        let unknown = if folder.starts_with('@') && segments[0].len() > 1 {
+        let segments: Vec<&str> = text.trim_end_matches('/').split('/').collect();
+        let unknown = if text.starts_with('@') && segments[0].len() > 1 {
             2
         } else {
             1
@@ -265,8 +314,16 @@ impl Mention {
             .iter()
             .rposition(|segment| matches!(*segment, "." | ".."))
             .map_or(0, |index| index + 1);
-        Self::Suffix(segments.iter().skip(unknown.max(after_parents)).collect())
+        Self::Unknown(segments.iter().skip(unknown.max(after_parents)).collect())
     }
+}
+
+/// The kind of a file that names a config.
+#[derive(Clone, Copy)]
+enum Reader {
+    Stylesheet,
+    Code,
+    Tool,
 }
 
 /// The places where `text`, the content of the file `reader`, names a config.
@@ -280,45 +337,78 @@ fn mentions(reader: &Path, text: &str) -> Vec<Mention> {
             .filter(|source| source.directive == CssDirective::Config)
             .flat_map(|source| {
                 if source.raw.contains("#{") || source.raw.contains("@{") {
-                    vec![Mention::Suffix(PathBuf::new())]
+                    vec![Mention {
+                        folder: Folder::Unknown(PathBuf::new()),
+                        extension: PathExtension::Any,
+                    }]
                 } else {
-                    path_mentions(&source.raw, false)
+                    path_mentions(&format!("'{}'", source.raw), Reader::Stylesheet)
                 }
             })
             .collect();
     }
-    path_mentions(text, crate::discover::has_source_extension(reader))
+    let name = reader.file_name().and_then(|name| name.to_str());
+    if name.is_some_and(is_project_config) {
+        return path_mentions(alias_section(text), Reader::Tool);
+    }
+    let kind = if crate::discover::has_source_extension(reader) {
+        Reader::Code
+    } else {
+        Reader::Tool
+    };
+    path_mentions(text, kind)
 }
 
-fn path_mentions(text: &str, is_code: bool) -> Vec<Mention> {
+/// The `paths` object of a `tsconfig` text. An import can name the config by an
+/// alias from this object. The other options only select files for the compiler.
+fn alias_section(text: &str) -> &str {
+    let Some(start) = text.find("\"paths\"") else {
+        return "";
+    };
+    let rest = &text[start..];
+    &rest[..rest.find('}').unwrap_or(rest.len())]
+}
+
+fn path_mentions(text: &str, reader: Reader) -> Vec<Mention> {
     text.match_indices(STEM)
-        .filter(|(at, _)| is_config_extension(&text[at + STEM.len()..]))
         .filter_map(|(at, _)| {
+            let extension = config_extension(&text[at + STEM.len()..])?;
             let before = &text[..at];
             let start = before
-                .rfind(|c: char| !(c.is_alphanumeric() || "_-./@~$#".contains(c)))
+                .rfind(|c: char| !(c.is_alphanumeric() || "_-./@~$#\\".contains(c)))
                 .map_or(0, |index| {
                     index + before[index..].chars().next().map_or(1, char::len_utf8)
                 });
             let folder = &before[start..];
-            (folder.is_empty() || folder.ends_with('/'))
-                .then(|| Mention::of_folder(folder, is_code))
+            (folder.is_empty() || folder.ends_with(['/', '\\'])).then(|| Mention {
+                folder: Folder::of_path(folder, reader),
+                extension,
+            })
         })
         .collect()
 }
 
-/// `rest` follows the file stem. The name of another file, such as
-/// `tailwind.config.css`, is no mention. A path without an extension ends at a
-/// quote. The browser build of Tailwind has a `tailwind.config = {}` setting.
-fn is_config_extension(rest: &str) -> bool {
+/// The extension of a path, from the text after the file stem. `None` means that
+/// the text is no mention, such as `tailwind.config.css`. A path without an
+/// extension ends at a quote. The browser build of Tailwind has a
+/// `tailwind.config = {}` setting.
+fn config_extension(rest: &str) -> Option<PathExtension> {
     let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     let Some(extension) = rest.strip_prefix('.') else {
-        return rest.starts_with(['"', '\'', '`']);
+        return rest
+            .starts_with(['"', '\'', '`', '\\'])
+            .then_some(PathExtension::Any);
     };
     let word = extension
         .find(|c: char| !is_name(c))
         .map_or(extension, |end| &extension[..end]);
-    word.is_empty() || EXTENSIONS.contains(&word)
+    // A glob, such as `tailwind.config.{js,ts}`.
+    if word.is_empty() {
+        return Some(PathExtension::Any);
+    }
+    EXTENSIONS
+        .contains(&word)
+        .then(|| PathExtension::Named(word.to_owned()))
 }
 
 fn style_syntax(path: &Path) -> Option<StyleImport> {
@@ -326,6 +416,8 @@ fn style_syntax(path: &Path) -> Option<StyleImport> {
         "css" => Some(StyleImport::Css),
         "scss" | "sass" => Some(StyleImport::Sass),
         "less" => Some(StyleImport::Less),
+        // These languages have the quotes of CSS and `//` comments.
+        ext if OTHER_STYLES.contains(&ext) => Some(StyleImport::Sass),
         _ => None,
     }
 }

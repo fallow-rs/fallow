@@ -141,6 +141,20 @@ impl OwnedDeadCodePreludeParts {
             .any(|(rule, _)| rule.selects_call(path, module))
     }
 
+    /// True when a change between the text `source` and the text on disk of
+    /// `path` can change which Tailwind config files are in use.
+    #[must_use]
+    pub fn can_change_tailwind_config_use(&self, path: &Path, source: &str) -> bool {
+        use plugins::tailwind_config_use::{can_name_a_config, is_tailwind_config};
+        self.discovery
+            .files()
+            .iter()
+            .any(|file| is_tailwind_config(&file.path))
+            && (is_tailwind_config(path)
+                || can_name_a_config(path, source)
+                || std::fs::read_to_string(path).is_ok_and(|text| can_name_a_config(path, &text)))
+    }
+
     /// True when `source` at `path` would be excluded by discovery size or
     /// minified-file filters.
     #[must_use]

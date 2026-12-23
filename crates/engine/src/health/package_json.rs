@@ -24,10 +24,15 @@ fn root_declares(root: &Path, is_wanted: impl Fn(&str) -> bool) -> bool {
     let Some(json) = root_package_json(root) else {
         return false;
     };
-    ["dependencies", "devDependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|key| json.get(key)?.as_object())
-        .any(|deps| deps.keys().any(|name| is_wanted(name)))
+    [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ]
+    .iter()
+    .filter_map(|key| json.get(key)?.as_object())
+    .any(|deps| deps.keys().any(|name| is_wanted(name)))
 }
 
 /// Project-root-relative CSS/SCSS paths published as package entry surfaces.

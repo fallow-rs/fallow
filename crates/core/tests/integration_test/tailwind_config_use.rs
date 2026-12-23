@@ -81,6 +81,7 @@ fn a_tailwind_4_config_that_nothing_loads_is_unused() {
             "import './app.css';\ntailwind.config = {};\n",
         ),
         ("components.json", r#"{ "tailwind": { "config": "" } }"#),
+        ("tsconfig.json", r#"{ "include": ["tailwind.config.js"] }"#),
     ] {
         assert_eq!(findings_with(V4, path, text), UNUSED, "{path}: {text}");
     }
@@ -90,6 +91,23 @@ fn a_tailwind_4_config_that_nothing_loads_is_unused() {
 fn a_tailwind_config_that_a_tool_can_load_is_used() {
     let none: [&str; 0] = [];
     for (path, text) in [
+        (
+            "components.json",
+            r#"{ "tailwind": { "config": ".\\tailwind.config.js" } }"#,
+        ),
+        (
+            "src/app.css",
+            "@import 'tailwindcss';\n@config '../tailwind.config';\n",
+        ),
+        ("src/theme.pcss", "@config '../tailwind.config.js';\n"),
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "@config": ["./tailwind.config.js"] } } }"#,
+        ),
+        (
+            "src/.prettierrc.json",
+            r#"{ "tailwindConfig": "../tailwind.config.js" }"#,
+        ),
         (
             "src/app.css",
             "@import 'tailwindcss';\n@config '../tailwind.config.js';\n",
@@ -118,6 +136,7 @@ fn a_tailwind_config_that_a_tool_can_load_is_used() {
     for (tailwind, expected) in [
         (V3, None),
         (NO_VERSION, None),
+        (r#""tailwindcss": "<4""#, None),
         (V4_NUXT, Some("@nuxtjs/tailwindcss")),
         (V4_AND_V3, Some("tw3")),
     ] {
@@ -138,7 +157,7 @@ fn a_config_belongs_to_the_workspace_that_names_it() {
     let files = [
         (
             "package.json",
-            r#"{ "name": "root", "private": true, "workspaces": ["apps/*"] }"#,
+            r#"{ "name": "root", "private": true, "workspaces": ["apps/*"], "devDependencies": { "tailwindcss": "^4.1.0" } }"#,
         ),
         ("apps/one/package.json", one.as_str()),
         ("apps/one/index.ts", "import './app.css';\n"),
@@ -148,13 +167,13 @@ fn a_config_belongs_to_the_workspace_that_names_it() {
         ),
         (
             "apps/one/tailwind.config.ts",
-            "import preset from '../../tailwind.config';\nexport default { presets: [preset] };\n",
+            "import preset from '../../config/tailwind.config';\nexport default { presets: [preset] };\n",
         ),
         ("apps/two/package.json", two.as_str()),
         ("apps/two/index.ts", "import './app.css';\n"),
         ("apps/two/app.css", "@import 'tailwindcss';\n"),
         ("apps/two/tailwind.config.ts", "export default {};\n"),
-        ("tailwind.config.ts", "export default {};\n"),
+        ("config/tailwind.config.ts", "export default {};\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);

@@ -206,8 +206,11 @@ A plugin with more detail also has its own section in this file.
   find `tailwind.config.*` by its name, so `tailwind_config_use.rs` finds the
   files that nothing loads. The plugin does not read them, and no config
   exemption keeps them in use. A path in a stylesheet `@config`, in a source
-  file or in a tool config keeps the file in use. An unknown Tailwind version
-  and `@nuxtjs/tailwindcss` keep it in use too.
+  file, in the `paths` of a `tsconfig` or in a tool config keeps the file in use.
+  An unknown Tailwind version and `@nuxtjs/tailwindcss` keep it in use too. The
+  search for a reader walks the tree only when no known stylesheet names the
+  file. A base replay of `fallow audit` stops for a changed file that can name a
+  config, because the replay keeps the plugin result of the head.
 - **Webpack**: `entry` (string, array, object, and descriptor with a context), `plugins` `require()` calls, `externals`, and the loaders in `module.rules`.
   - `resolve.alias` gives path aliases. See "Package and exact aliases".
 - **TypeScript**: extends (string/array TS 5.0+), compilerOptions.types → @types/*, jsxImportSource, plugins, references, JSONC

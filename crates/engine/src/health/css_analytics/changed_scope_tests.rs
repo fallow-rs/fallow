@@ -235,7 +235,7 @@ fn a_root_tailwind_config_reads_tokens_only_when_a_tool_loads_it() {
     for (dependencies, expected) in [
         (r#""tailwindcss":"4.0.0""#, vec!["--color-brand"]),
         (
-            r#""tailwindcss":"4.0.0","@nuxtjs/tailwindcss":"7.0.0""#,
+            r#""tailwindcss":"4.0.0"},"optionalDependencies":{"@nuxtjs/tailwindcss":"7.0.0""#,
             vec![],
         ),
     ] {
