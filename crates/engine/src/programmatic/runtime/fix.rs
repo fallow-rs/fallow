@@ -391,6 +391,17 @@ fn append_apply_messages(fixes: &[serde_json::Value], messages: &mut Vec<String>
             continue;
         }
         let Some(path) = fix["path"].as_str() else {
+            // The record of a dependency names its manifest in `file`.
+            if fix["type"] == "remove_dependency"
+                && fix["skipped"] == true
+                && let (Some(package), Some(file), Some(help)) = (
+                    fix["package"].as_str(),
+                    fix["file"].as_str(),
+                    fix["help"].as_str(),
+                )
+            {
+                messages.push(format!("Kept `{package}` in {file}. {help}"));
+            }
             continue;
         };
         if fix["applied"] == true && fix["adds_module_marker"] == true && marked.insert(path) {

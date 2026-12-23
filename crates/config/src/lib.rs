@@ -36,11 +36,13 @@ mod config;
 mod config_inputs;
 mod config_value_writer;
 mod config_writer;
+mod declared_package_manager;
 mod external_plugin;
 /// Extglob groups, such as `!(*.spec)`, rewritten for `globset`.
 pub mod extglob;
 mod fixability;
 mod ignore_files;
+mod install_references;
 /// JSONC parsing helpers pinning the dialect fallow accepts.
 pub mod jsonc;
 pub mod levenshtein;
@@ -75,12 +77,17 @@ pub use config::*;
 pub use config_inputs::*;
 pub use config_value_writer::*;
 pub use config_writer::*;
+pub use declared_package_manager::{
+    DeclaredPackageManager, DeclaredVersion, PackageJsonOverrideReads, PnpmOverrideSyntax,
+    declared_pnpm_major, pnpm_workspace_overrides_ignored,
+};
 pub use external_plugin::*;
 pub use fixability::*;
 pub use ignore_files::{
     IgnoreFileSources, WalkKind, checked_global_gitignore, checked_walk_builder,
     readable_ignore_file,
 };
+pub use install_references::{InstallReferences, PatchedDependency};
 pub use manifest_pass::{
     ManifestReadPass, begin_analysis_canonical_dirs, begin_manifest_read_pass,
     begin_snapshot_manifest_read_pass, is_snapshot_active as is_snapshot_manifest_read_pass_active,

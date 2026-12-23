@@ -27,6 +27,8 @@ use crate::resolve::has_custom_scheme;
 mod bundled;
 #[path = "unused_deps_dev_in_prod.rs"]
 mod dev_in_prod;
+#[path = "unused_deps_manifest_references.rs"]
+mod manifest_references;
 #[path = "unused_deps_peer_closure.rs"]
 mod peer_closure;
 #[path = "unused_deps_platform.rs"]
@@ -44,6 +46,9 @@ use bundled::{
     collect_externalizing_workspaces, workspace_bundle_mode,
 };
 pub use dev_in_prod::find_dev_dependencies_in_production;
+use manifest_references::{
+    RootManifest, manifest_references, override_references, script_used_set,
+};
 use peer_closure::{
     PeerDependencyResolver, PeerSeedInput, UnusedDependencyScanResult, closure_listed_names,
     peer_closure_shared_seeds,
@@ -948,19 +953,6 @@ fn own_peer_dependency_names(pkg: &PackageJson) -> FxHashSet<&str> {
         .collect()
 }
 
-fn package_referenced_dependencies_by_path(
-    plugin_result: &crate::plugins::AggregatedPluginResult,
-) -> FxHashMap<PathBuf, FxHashSet<&str>> {
-    let mut by_path: FxHashMap<PathBuf, FxHashSet<&str>> = FxHashMap::default();
-    for (pkg_path, dep) in &plugin_result.package_referenced_dependencies {
-        by_path
-            .entry(pkg_path.clone())
-            .or_default()
-            .insert(dep.as_str());
-    }
-    by_path
-}
-
 fn plugin_tooling_set(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> FxHashSet<&str> {
@@ -1015,14 +1007,6 @@ fn credited_plugin_tooling(
         .collect()
 }
 
-fn script_used_set(
-    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
-) -> FxHashSet<&str> {
-    plugin_result
-        .map(|pr| pr.script_used_packages.iter().map(String::as_str).collect())
-        .unwrap_or_default()
-}
-
 /// Find unused dependencies together with the manifest paths whose
 /// peer-dependency closure was incomplete due to missing installed manifests.
 pub(super) fn find_unused_dependencies_with_peers(
@@ -1033,13 +1017,17 @@ pub(super) fn find_unused_dependencies_with_peers(
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> UnusedDependencyScanResult {
     let root_declared = pkg.all_dependency_names();
+    let override_references = override_references(config, workspaces);
     let scan = build_unused_dependency_scan(
         graph,
         config,
         plugin_result,
         workspaces,
-        pkg.name.as_deref(),
-        &root_declared,
+        RootManifest {
+            name: pkg.name.as_deref(),
+            declared: &root_declared,
+        },
+        &override_references,
     );
     let shared = scan.root_shared(config);
     let linked_workspaces = fallow_config::link_only_workspace_dependencies(
@@ -1118,15 +1106,13 @@ fn build_unused_dependency_scan<'a>(
     config: &'a ResolvedConfig,
     plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     workspaces: &'a [fallow_config::WorkspaceInfo],
-    root_name: Option<&str>,
-    root_declared: &'a [String],
+    root: RootManifest<'a>,
+    override_references: &'a [(PathBuf, Vec<String>)],
 ) -> UnusedDependencyScan<'a> {
     let peer_extra_seeds = plugin_result
         .map(peer_closure_shared_seeds)
         .unwrap_or_default();
-    let package_referenced = plugin_result
-        .map(package_referenced_dependencies_by_path)
-        .unwrap_or_default();
+    let package_referenced = manifest_references(plugin_result, override_references);
     let root_peer_seeds = PeerSeedInput {
         shared: &peer_extra_seeds,
         manifest: package_referenced.get(&config.root.join("package.json")),
@@ -1135,13 +1121,13 @@ fn build_unused_dependency_scan<'a>(
         graph,
         config,
         workspaces,
-        root_name,
-        root_declared,
+        root.name,
+        root.declared,
         &root_peer_seeds,
     );
     UnusedDependencyScan {
         plugin_referenced: required::plugin_referenced_set(plugin_result),
-        plugin_tooling: plugin_tooling_sets(plugin_result, root_declared),
+        plugin_tooling: plugin_tooling_sets(plugin_result, root.declared),
         script_used: script_used_set(plugin_result),
         peer_extra_seeds,
         package_referenced,

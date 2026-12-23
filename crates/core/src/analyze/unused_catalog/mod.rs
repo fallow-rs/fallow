@@ -18,8 +18,8 @@
 //! not empty, pnpm 10 and earlier ignore the `pnpm-workspace.yaml` overrides.
 //! pnpm before 10.5.1 does not read the `pnpm-workspace.yaml` overrides at
 //! all. The `packageManager` field selects the sources; see
-//! `package_manager::PackageJsonOverrideReads` and
-//! `package_manager::pnpm_workspace_overrides_ignored`. These override
+//! `fallow_config::PackageJsonOverrideReads` and
+//! `fallow_config::pnpm_workspace_overrides_ignored`. These override
 //! values are catalog consumers too, keyed by the override target package.
 //!
 //! Two findings are emitted:
@@ -86,7 +86,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::package_json_utils::{
     DEPENDENCIES, DEV_DEPENDENCIES, OPTIONAL_DEPENDENCIES, PEER_DEPENDENCIES, visit_section_keys,
 };
-use super::package_manager::{
+use fallow_config::{
     DeclaredPackageManager, PackageJsonOverrideReads, PnpmOverrideSyntax, declared_pnpm_major,
     pnpm_workspace_overrides_ignored,
 };

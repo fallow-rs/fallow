@@ -16,6 +16,7 @@ mod document;
 mod enum_members;
 mod erased_imports;
 mod export_list;
+mod patches;
 mod plan;
 mod script_binaries;
 mod snapshot_input;
