@@ -2186,6 +2186,9 @@ before `main`. The
 extractor writes the bare Sass specifier `styles/theme` as `./styles/theme`.
 The alias lookups remove the prefix again, and they accept only an existing
 stylesheet, because the source can also name a missing relative file.
+Sass leaves an `@import` with `url()` or a condition in the output, and the CSS
+step of the build loads the file. `StyleImport::CssFromSass` marks such an
+import. `resolve_specifier` uses the CSS lookup first and the Sass lookup next.
 `stylesheet_candidates` gives the file names of a target in lookup order. A CSS
 import tries `.css` first and reads the `style` condition. A Sass import tries
 `.scss` first and reads the `sass` and `style` conditions. It also uses a

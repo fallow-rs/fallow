@@ -44,8 +44,8 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, style_lookup, stylesheet_candidates,
-    try_scss_fallbacks, uses_sass_lookup,
+    StyleLookup, is_style_context, is_style_file, sass_import_of, style_lookup,
+    stylesheet_candidates, try_scss_fallbacks, uses_sass_lookup,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -944,6 +944,15 @@ pub(super) fn resolve_specifier(
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
+    if style == StyleImport::CssFromSass {
+        // A bare path has the `./` prefix of a Sass path, so the CSS lookup alone
+        // can miss a package.
+        let target = resolve_specifier(ctx, from_file, specifier, StyleImport::Css);
+        if target.internal_file_id().is_some() || matches!(target, ResolveResult::ExternalFile(_)) {
+            return target;
+        }
+        return resolve_specifier(ctx, from_file, specifier, sass_import_of(from_file));
+    }
     let Some(request) = InlineLoaderRequest::parse(specifier) else {
         return resolve_plain_specifier(ctx, from_file, specifier, style);
     };

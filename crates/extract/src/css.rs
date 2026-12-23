@@ -18,8 +18,8 @@ use std::sync::LazyLock;
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
-use crate::css_imports::build_css_imports;
 pub use crate::css_imports::{CssImportSource, extract_css_import_sources, extract_css_imports};
+use crate::css_imports::{StyleSyntax, build_css_imports};
 use crate::css_mask::{
     is_indented_stylesheet, mask_sass_module_members, mask_view_transition_arguments,
     mask_with_whitespace,
@@ -892,13 +892,11 @@ pub(crate) fn parse_css_to_module(
     content_hash: u64,
 ) -> ModuleInfo {
     let parsed_suppressions = crate::suppress::parse_suppressions_from_source(source);
-    let is_scss = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| matches!(ext, "scss" | "sass" | "less"));
+    let syntax = StyleSyntax::of_extension(path.extension().and_then(|e| e.to_str()));
+    let is_scss = syntax.is_preprocessor();
 
     let stripped = crate::css_mask::mask_sass_shorthand(mask_css_comments(source, is_scss), path);
-    let (mut imports, semantic_facts) = build_css_imports(&stripped, is_scss);
+    let (mut imports, semantic_facts) = build_css_imports(&stripped, syntax);
     let exports = if is_css_module_file(path) {
         crate::css_composes::push_composes_from_imports(&stripped, &mut imports);
         let mut exports = css_module_exports(source, &stripped, is_scss);

@@ -28,6 +28,34 @@ static SCSS_USE_RE: LazyLock<regex::Regex> =
 static CSS_PLUGIN_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"@plugin\s+["']([^"']+)["']"#));
 
+/// The syntax of a stylesheet or of a `<style>` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleSyntax {
+    Css,
+    Scss,
+    /// The indented Sass syntax: the end of the line ends a statement.
+    Sass,
+    Less,
+}
+
+impl StyleSyntax {
+    /// The syntax of a stylesheet file. A file with another extension is CSS.
+    pub fn of_extension(extension: Option<&str>) -> Self {
+        match extension {
+            Some("scss") => Self::Scss,
+            Some("sass") => Self::Sass,
+            Some("less") => Self::Less,
+            _ => Self::Css,
+        }
+    }
+
+    /// Whether the syntax has `//` comments and import paths without an
+    /// extension.
+    pub const fn is_preprocessor(self) -> bool {
+        !matches!(self, Self::Css)
+    }
+}
+
 /// A CSS import source with both the literal source and fallow's resolver-normalized form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssImportSource {
@@ -35,8 +63,10 @@ pub struct CssImportSource {
     pub raw: String,
     /// The source normalized for fallow's resolver (`variables` -> `./variables` in SCSS).
     pub normalized: String,
-    /// Whether this source came from Tailwind CSS `@plugin`.
-    pub is_plugin: bool,
+    /// [`StyleImport::Plugin`] for a Tailwind CSS `@plugin`,
+    /// [`StyleImport::CssFromSass`] for an `@import` that Sass does not load, and
+    /// else [`StyleImport::None`].
+    pub style: StyleImport,
     /// Span of the source specifier in the original CSS/SCSS input.
     pub span: Span,
 }
@@ -136,15 +166,22 @@ fn normalize_css_plugin_path(path: String) -> String {
 /// no parser-backed set to defer the membership decision to.
 #[must_use]
 pub fn extract_css_import_sources(source: &str, is_scss: bool) -> Vec<CssImportSource> {
-    import_sources_from_masked(&mask_css_comments(source, is_scss), is_scss)
+    let syntax = if is_scss {
+        StyleSyntax::Scss
+    } else {
+        StyleSyntax::Css
+    };
+    import_sources_from_masked(&mask_css_comments(source, is_scss), syntax)
 }
 
 /// [`extract_css_import_sources`] on a source whose comments are already
 /// masked by [`mask_css_comments`].
-pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImportSource> {
+pub fn import_sources_from_masked(stripped: &str, syntax: StyleSyntax) -> Vec<CssImportSource> {
+    let is_scss = syntax.is_preprocessor();
     let mut out = Vec::new();
 
     for cap in CSS_IMPORT_RE.captures_iter(stripped) {
+        let is_url = cap.get(3).is_none();
         let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3));
         if let Some(m) = raw {
             let (src, span) = trimmed_match_with_span(m);
@@ -152,7 +189,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
                 out.push(CssImportSource {
                     normalized: normalize_css_import_path(src.clone(), is_scss),
                     raw: src,
-                    is_plugin: false,
+                    style: import_style(syntax, is_url, &stripped[cap.get_match().end()..]),
                     span,
                 });
             }
@@ -166,7 +203,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
                 out.push(CssImportSource {
                     normalized: normalize_css_import_path(raw.clone(), true),
                     raw,
-                    is_plugin: false,
+                    style: StyleImport::None,
                     span,
                 });
             }
@@ -180,7 +217,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
                 out.push(CssImportSource {
                     normalized: normalize_css_plugin_path(raw.clone()),
                     raw,
-                    is_plugin: true,
+                    style: StyleImport::Plugin,
                     span,
                 });
             }
@@ -188,6 +225,25 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
     }
 
     out
+}
+
+/// The kind of an `@import` before the text `rest`. Fallow has no lookup for
+/// Less, so only the two Sass syntaxes have a kind of their own.
+fn import_style(syntax: StyleSyntax, is_url: bool, rest: &str) -> StyleImport {
+    let rest = match syntax {
+        StyleSyntax::Css | StyleSyntax::Less => return StyleImport::None,
+        StyleSyntax::Scss => rest,
+        StyleSyntax::Sass => rest.lines().next().unwrap_or_default(),
+    };
+    // A condition such as `screen` follows the path. A `,` starts the next path.
+    let has_condition = rest
+        .trim_start()
+        .starts_with(|c| !matches!(c, ',' | ';' | '{' | '}'));
+    if is_url || has_condition {
+        StyleImport::CssFromSass
+    } else {
+        StyleImport::None
+    }
 }
 
 pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
@@ -222,13 +278,13 @@ pub fn extract_css_imports(source: &str, is_scss: bool) -> Vec<String> {
 /// span start.
 pub fn build_css_imports(
     stripped: &str,
-    is_scss: bool,
+    syntax: StyleSyntax,
 ) -> (Vec<ImportInfo>, Vec<SemanticFact>) {
     let mut imports = Vec::new();
     let mut semantic_facts = Vec::new();
 
-    for css_source in import_sources_from_masked(stripped, is_scss) {
-        if css_source.is_plugin {
+    for css_source in import_sources_from_masked(stripped, syntax) {
+        if css_source.style == StyleImport::Plugin {
             semantic_facts.push(SemanticFact::ImportLoadKindOverride(
                 ImportLoadKindOverrideFact {
                     span_start: css_source.span.start,
@@ -239,7 +295,7 @@ pub fn build_css_imports(
         imports.push(
             ImportInfo::new(
                 css_source.normalized,
-                if css_source.is_plugin {
+                if css_source.style == StyleImport::Plugin {
                     ImportedName::Default
                 } else {
                     ImportedName::SideEffect
@@ -247,7 +303,7 @@ pub fn build_css_imports(
                 String::new(),
             )
             .with_spans(css_source.span, css_source.span, oxc_span::Span::default())
-            .with_style(StyleImport::None.or_plugin(css_source.is_plugin)),
+            .with_style(css_source.style),
         );
     }
 
