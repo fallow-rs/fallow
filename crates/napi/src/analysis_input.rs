@@ -2,6 +2,7 @@
 
 use fallow_engine::programmatic::gates::health::validate_min_score;
 use fallow_engine::resolved_run::{validate_max_crap, validate_tolerance};
+use fallow_types::unused_option;
 use napi::Status;
 use serde_json::Value;
 
@@ -31,6 +32,23 @@ pub fn take_summary(args: &mut Value) -> napi::Result<bool> {
         .map(super::decode::<bool>)
         .transpose()
         .map(Option::unwrap_or_default)
+}
+
+/// Refuse each option of `options` that `args` sets, because `command` does not
+/// read it. A default value (`null`, `false` or an empty list) passes.
+pub fn refuse_unread(command: &str, args: &Value, options: &[&str]) -> napi::Result<()> {
+    let set = |value: &Value| match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Array(items) => !items.is_empty(),
+        _ => true,
+    };
+    match options
+        .iter()
+        .find(|option| args.get(**option).is_some_and(set))
+    {
+        Some(option) => Err(invalid(unused_option::not_read(command, option))),
+        None => Ok(()),
+    }
 }
 
 fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
@@ -76,7 +94,27 @@ fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
     Ok(())
 }
 
+/// The addon has no coverage provider, so it cannot read a runtime coverage
+/// capture. The CLI and the MCP server can.
+fn refuse_runtime_coverage(kind: &Value, args: &Value) -> napi::Result<()> {
+    let command = if kind == "audit" { "audit" } else { "health" };
+    for option in [
+        "runtimeCoverage",
+        "minInvocationsHot",
+        "minObservationVolume",
+        "lowTrafficThreshold",
+    ] {
+        if args.get(option).is_some_and(|value| !value.is_null()) {
+            return Err(invalid(format!(
+                "The Node API does not support {option}. Run `fallow {command} --runtime-coverage <path> --format json --quiet` instead."
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    refuse_runtime_coverage(kind, args)?;
     validate_selection_input(kind, args)?;
     if kind == "architecture" {
         for (old, rule) in [

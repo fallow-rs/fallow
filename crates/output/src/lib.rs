@@ -295,7 +295,7 @@ pub use check::ArchitectureSchemaVersion;
 pub use check::{
     ARCHITECTURE_SCHEMA_VERSION, CHECK_SCHEMA_VERSION, CheckEnvelope, CheckGroupedEntry,
     CheckGroupedOutput, CheckOutput, CheckOutputInput, GroupByMode,
-    apply_config_fixable_to_duplicate_exports, build_check_output,
+    apply_config_fixable_to_duplicate_exports, build_check_output, build_check_summary,
     harmonize_dead_code_health_suppress_line_actions, harmonize_multi_kind_suppress_line_actions,
     serialize_architecture_grouped_json_output, serialize_architecture_json_output,
     serialize_check_grouped_json_output, serialize_check_json_output,

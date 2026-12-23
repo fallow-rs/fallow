@@ -157,6 +157,59 @@ explains how to save anchors. Each worsened finding includes `details.anchor`,
 `worsened_metrics` keeps the actual base and head values. Cache version 39
 includes measured coverage. See [#6657](https://github.com/fallow-rs/fallow/issues/6657).
 
+## Complexity values and function names in v4 (2026-12-23)
+
+Some functions get a higher complexity value, and some get another name
+([#7387](https://github.com/fallow-rs/fallow/issues/7387)). A gate or a
+baseline can report them after the upgrade.
+
+Each `?.` adds 1 to the cyclomatic complexity of its function. Version 3
+counted only the last access or call of a chain.
+
+| Expression | Version 3 adds | Version 4 adds |
+| --- | --- | --- |
+| `a?.b` | 1 | 1 |
+| `a?.b.c` | 0 | 1 |
+| `a?.b?.c` | 1 | 2 |
+| `a.b?.().c` | 0 | 1 |
+
+Cognitive complexity reads the operators of one logical expression in source
+order. The first operator adds 1, and each change of operator adds 1. An
+expression in a call argument, a ternary branch, a JSX element or after `!`
+is separate. The value can also fall: parentheses on the right side do
+not start a sequence.
+
+| Expression | Version 3 adds | Version 4 adds |
+| --- | --- | --- |
+| `a && !(b && c)` | 1 | 2 |
+| `f(a && b) && c` | 1 | 2 |
+| `a \|\| b && c \|\| d` | 2 | 3 |
+| `a && b && (c && d)` | 2 | 1 |
+
+Component templates counted each `?.` before. Their operator sequences now
+follow the same rule: `a && f(x) && b` adds 1 in place of 2.
+
+A method or class field keeps its name below a decorator with a function or
+an object, for example `@Query(() => [Recipe]) recipes() {}` or
+`@Query({ nullable: true }) recipes() {}`. Version 3 gave the name `recipes`
+to a callback without a name of its own. It reported the method as
+`<anonymous>`, and an arrow function in a class field as `<arrow>`. The
+callback is now `<arrow>` or `<anonymous>`. An `accessor` field also gives its
+name to its function. A class expression does not give the name of its
+variable to a function in the class.
+
+- CRAP scores rise with the cyclomatic value, and the health score can go
+  down. `HEALTH_SCORE_FORMULA_VERSION` moves from 4 to 5, so `--trend` gives
+  no score change across the two versions. No `schema_version` moves.
+- A saved health baseline holds the old values and names. A function whose
+  severity tier rises, or whose name changes, is reported again.
+  `fallow migrate v4` prints a note when a baseline has a function name that a
+  decorator or an accessor field changed. Review the findings, then run
+  `fallow health --save-baseline <path>` with version 4.
+- Function anchors (`health.anchors`) hold the old values also. With
+  `audit.worsened` on, a function can exceed its anchor and margin without an
+  edit. The same command saves new anchors.
+
 ## Health exit gates in v4 (2026-12-16)
 
 Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`,
@@ -455,6 +508,8 @@ variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.
+MCP and Node reject an option that the selected report does not use, as the
+CLI does. An option with its default value passes.
 
 Set `report-only: true` to publish findings without enforcing analysis gates.
 Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
@@ -993,6 +1048,9 @@ versions describe those releases.
   a `location`, an `actions` array and rule-specific `details`. The optional
   `attribution` object is reserved for change attribution. Use
   `summary.by_rule` for counts. Group entries use the same finding shape.
+  The other counts in `summary` cover only the rules of the command. A
+  `dead-code` report has no count for cycles, boundaries or policy, and an
+  `architecture` report has no count for a dead-code rule.
   The `_meta` object carries abstention flags.
 - See `docs/output-schema.json` for the fields of each variant. The saved
   report reader also accepts known v3 envelopes without a protocol header.

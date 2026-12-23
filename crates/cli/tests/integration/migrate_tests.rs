@@ -1817,6 +1817,75 @@ fn run_migrate_v4_write(root: &std::path::Path) -> crate::common::CommandOutput 
 }
 
 #[test]
+fn migrate_v4_notes_old_function_names_of_decorated_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"app","main":"a.ts"}"#).unwrap();
+    fs::write(
+        root.join("a.ts"),
+        "export class A { @Query(() => A) load() {} @Query() save() {} }\n",
+    )
+    .unwrap();
+    fs::write(root.join("b.ts"), "export default [() => 1];\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"health":"health.json"}}"#,
+    )
+    .unwrap();
+    let baseline = |path: &str, name: &str| {
+        serde_json::json!({
+            "kind": "health",
+            "file_lines_categories": true,
+            "finding_counts": {path: {"complexity_high": {"count": 1}}},
+            "identity_finding_counts": {
+                format!("{path}\0{name}"): {"complexity_high": {"count": 1}}
+            }
+        })
+        .to_string()
+    };
+    let is_noted = |root: &Path| {
+        let output = run_migrate_v4_write(root);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        let notes = parse_json(&output)["notes"].to_string();
+        notes.contains("health.json can have old function names in 1 file")
+            && notes.contains("run `fallow health --save-baseline health.json`")
+    };
+    for (path, name, noted) in [
+        ("a.ts", "<anonymous>", true),
+        ("a.ts", "<arrow>", false),
+        ("a.ts", "load", true),
+        ("a.ts", "save", false),
+        ("b.ts", "<arrow>", false),
+    ] {
+        fs::write(root.join("health.json"), baseline(path, name)).unwrap();
+        assert_eq!(is_noted(root), noted, "{path} {name}");
+    }
+
+    // The migration of 3.59 writes the version 4 format with the old names.
+    fs::write(root.join("health.json"), baseline("a.ts", "<anonymous>")).unwrap();
+    assert!(is_noted(root));
+    assert!(is_noted(root), "the second run reads the converted file");
+
+    let both = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--baseline",
+        "health.json",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    let notes = parse_json(&both)["notes"].to_string();
+    assert_eq!(
+        notes.matches("can have old function names").count(),
+        1,
+        "the config and `--baseline` name one file: {notes}"
+    );
+}
+
+#[test]
 fn migrate_v4_leaves_legacy_health_baseline_without_identities_and_allows_resave() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -267,10 +267,7 @@ fn complexity_all_logical_assignments() {
 fn complexity_optional_chaining_cyclomatic_only() {
     let info = parse_source("function oc(obj: any) { return obj?.a?.b; }");
     let f = info.complexity.iter().find(|c| c.name == "oc").unwrap();
-    assert!(
-        f.cyclomatic >= 2,
-        "optional chaining should add to cyclomatic"
-    );
+    assert_eq!(f.cyclomatic, 3);
     assert_eq!(f.cognitive, 0);
 }
 
