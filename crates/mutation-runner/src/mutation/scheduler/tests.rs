@@ -3510,7 +3510,7 @@ fn a_kill_by_a_new_test_that_fails_its_control_run_stays_survived() {
             .iter()
             .any(
                 |failure| failure.test_id.as_deref() == Some(tid("t2").as_str())
-                    && failure.message.as_deref() == Some(CONFIRMATION_RUN_FAILURE)
+                    && failure.message.as_deref() == Some(control::CONFIRMATION_RUN_FAILURE)
             ),
         "the test that fails without a mutant is a baseline failure, with the cause of a retry control run: {:#?}",
         outcome.baseline_failures

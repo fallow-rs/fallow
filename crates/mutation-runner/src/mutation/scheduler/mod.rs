@@ -82,10 +82,9 @@ pub use stored::overlay_entry_id;
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
 
 use control::{
-    CONFIRMATION_RUN_FAILURE, CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome,
-    ControlVerdict, FailedTest, RESTARTED_DRY_RUN_FAILURE, control_fault, control_outcome,
-    first_line, note_control_failures, note_restarted_baseline_failure, parallel_state_hint,
-    sorted_tests,
+    CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome, ControlVerdict, FailedTest,
+    RESTARTED_DRY_RUN_FAILURE, control_fault, first_line, note_control_failures,
+    note_restarted_baseline_failure, parallel_state_hint, sorted_tests,
 };
 
 /// The extra wait of the watchdog after `timeout_ms` (section 8).
@@ -1087,104 +1086,6 @@ impl<'a> Worker<'a> {
         caps: Capabilities,
     ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
         self.control_run_in(tests, job, caps, true)
-    }
-
-    /// [`Self::control_run`]. With `mark_failed`, each test that fails in
-    /// the run becomes a baseline failure of the run, and each later mutant
-    /// run leaves it out. Without it, the failure stays a fact about this
-    /// test set only.
-    fn control_run_in(
-        &mut self,
-        tests: &[String],
-        job: &Job,
-        caps: Capabilities,
-        mark_failed: bool,
-    ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
-        if !caps.hot_switch && self.link.is_some() {
-            self.reload();
-        }
-        // The control tests are a subset of the tests of `job`.
-        match self.ensure_for(job, caps) {
-            Ok(_) => {}
-            Err(EnsureError::Fatal(error)) => return Err(error),
-            Err(EnsureError::Fault(message, _)) => {
-                self.reset();
-                return Ok((ControlOutcome::Fault(message), Vec::new()));
-            }
-        }
-        let tests: Vec<String> = tests
-            .iter()
-            .filter(|test| self.known_tests.contains(*test) && !self.memo.is_failed(test))
-            .cloned()
-            .collect();
-        if tests.is_empty() {
-            return Ok((
-                ControlOutcome::Fault(
-                    "no covering test passed in the dry run of the companion".to_owned(),
-                ),
-                tests,
-            ));
-        }
-        let setup_ms = u64::try_from(self.config.runner_timeout.as_millis()).unwrap_or(u64::MAX);
-        let timeout_ms = job.timeout_ms.max(setup_ms);
-        // No bail: the run must name each covering test that fails without a
-        // mutant, so that each later mutant run leaves it out.
-        let request = Request::Run(RunRequest {
-            mutant_id: None,
-            test_ids: tests.clone(),
-            timeout_ms,
-            loop_budget_ms: None,
-            bail: false,
-            worker_mode: None,
-            confirm_reused_kills: false,
-            shared_pass: SharedPass::Unconfirmed,
-        });
-        let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);
-        let Some(link) = self.link.as_mut() else {
-            return Ok((
-                ControlOutcome::Fault("the companion is gone".to_owned()),
-                tests,
-            ));
-        };
-        let outcome = match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) => {
-                self.note_repeated(&result);
-                let outcome = control_outcome(&tests, &result, timeout_ms);
-                if let ControlOutcome::Failed(_) = outcome {
-                    self.note_control_contradictions(CONTROL_RUN_FAILURE, &result);
-                }
-                outcome
-            }
-            Ok(_) => ControlOutcome::Fault("run gave no run_result".to_owned()),
-            Err(LinkFault::Timeout) => ControlOutcome::TimedOut(format!(
-                "the companion gave no result within {} ms",
-                watchdog.as_millis()
-            )),
-            Err(fault) => ControlOutcome::Fault(fault.to_string()),
-        };
-        match &outcome {
-            ControlOutcome::Passed => {
-                for test in &tests {
-                    self.unproven.remove(test);
-                }
-            }
-            // Failed tests are a fact about the tests. The companion stays.
-            ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {
-                if !mark_failed {
-                    return Ok((outcome, tests));
-                }
-                let message = if job.first_tests.is_empty() {
-                    CONTROL_RUN_FAILURE
-                } else {
-                    CONFIRMATION_RUN_FAILURE
-                };
-                self.memo.mark_failed(&fault.failed_tests, message);
-            }
-            ControlOutcome::Failed(_) | ControlOutcome::Fault(_) | ControlOutcome::TimedOut(_) => {
-                self.reset();
-            }
-        }
-        Ok((outcome, tests))
     }
 
     /// Sends `reload`. A restart request or a fault replaces the companion.
