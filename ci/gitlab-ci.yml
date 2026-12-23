@@ -108,7 +108,7 @@ variables:
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # Set true to enable production. The security command rejects true. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
-  # "true" passes --fail-on-findings. For audit, this fails the verdict on counted warnings.
+  # "true" passes --fail-on-findings, and the fix command rejects it. For audit, this fails the verdict on counted warnings.
   # "false" passes no flag, so audit.failOnFindings: true in the config still applies.
   FALLOW_FAIL_ON_FINDINGS: "false"
   FALLOW_FINDINGS_GATE: "true" # Set false to disable the default findings gates. Other gates stay active.
@@ -145,9 +145,9 @@ variables:
 
   # Diff-based filtering
   FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
-  FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security command rejects this input.
+  FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
-  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security rejects true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
+  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
   FALLOW_WORKSPACE: ""
@@ -563,7 +563,8 @@ variables:
       production FALLOW_PRODUCTION switch combined dead-code architecture duplication health audit fix
       baseline FALLOW_BASELINE text combined dead-code architecture duplication health audit
       save-baseline FALLOW_SAVE_BASELINE text combined dead-code architecture duplication health
-      fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit fix
+      fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit
+      fail-on-findings FALLOW_FAIL_ON_FINDINGS switch combined dead-code architecture duplication health audit security
       only-analyses FALLOW_ONLY_ANALYSES text combined audit
       skip-analyses FALLOW_SKIP_ANALYSES text combined audit
       fail-on-regression FALLOW_FAIL_ON_REGRESSION switch combined dead-code architecture
@@ -597,8 +598,9 @@ variables:
             variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
           fi
           value=${!variable:-}
+          [ -n "$value" ] || continue
           case "$type:$value" in
-            *: | number:0) continue ;;
+            number:0) continue ;;
             switch:true) ;;
             switch:*) continue ;;
           esac

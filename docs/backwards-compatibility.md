@@ -346,7 +346,7 @@ longer counts `fallow-results.json` and `fallow-stderr.log` as changed files.
 
 ### Inputs for one command
 
-In v3, both integrations ignored an input that the command did not use, and
+In v3, both integrations ignored most inputs that the command did not use, and
 the job passed. In v4, the job exits with code 2. The Action checks the inputs
 in its first step. The GitLab template checks them before mutation testing and
 the analysis. The error names each such input and the commands that use it.
@@ -359,6 +359,14 @@ the analysis. The error names each such input and the commands that use it.
 | `security-gate` | `FALLOW_SECURITY_GATE` | `security` |
 | `score`, `trend`, `save-snapshot`, `min-score`, `min-severity`, `runtime-coverage` | `FALLOW_SCORE`, `FALLOW_TREND`, `FALLOW_SAVE_SNAPSHOT`, `FALLOW_MIN_SCORE`, `FALLOW_MIN_SEVERITY`, `FALLOW_PRODUCTION_COVERAGE` | `health` |
 | `coverage`, `coverage-root` | `FALLOW_COVERAGE`, `FALLOW_COVERAGE_ROOT` | `health`, `audit` |
+| `production` | `FALLOW_PRODUCTION` | combined run and each command except `security` |
+| `fail-on-findings` | `FALLOW_FAIL_ON_FINDINGS` | combined run and each command except `fix` |
+| `baseline`, `fail-on-stale-baseline` | `FALLOW_BASELINE`, `FALLOW_FAIL_ON_STALE_BASELINE` | combined run and each command except `fix` and `security` |
+| `save-baseline` | `FALLOW_SAVE_BASELINE` | combined run, `dead-code`, `architecture`, `duplication`, `health` |
+
+In v3, a run without a command also used `score`, `trend`, `save-snapshot`,
+`coverage` and `coverage-root`. In v4, move them to a separate step or job
+with the `health` command.
 
 Remove the input, or select a command that uses it. A default value never
 causes this error. In GitLab, a variable in the global `variables:` section

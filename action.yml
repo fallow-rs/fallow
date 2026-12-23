@@ -54,7 +54,7 @@ inputs:
     required: false
     default: 'true'
   fail-on-findings:
-    description: 'Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. For audit, fail on counted warnings.'
+    description: 'Fix rejects true. Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. For audit, fail on counted warnings.'
     required: false
     default: 'false'
   changed-since:
@@ -65,13 +65,13 @@ inputs:
     required: false
     default: 'true'
   baseline:
-    description: 'Security rejects this input. Path to a v4 baseline container. The selected analyses read their sections.'
+    description: 'Security and fix reject this input. Path to a v4 baseline container. The selected analyses read their sections.'
     required: false
   save-baseline:
     description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Security rejects true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
+    description: 'Security and fix reject true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
     required: false
     default: 'false'
   version:
@@ -566,6 +566,7 @@ runs:
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
         INPUT_FAIL_ON_STALE_BASELINE: ${{ inputs.fail-on-stale-baseline }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
         INPUT_SCORE: ${{ inputs.score }}

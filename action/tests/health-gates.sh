@@ -118,6 +118,20 @@ check_inputs_per_command() {
   local integration=$1 declarations=$2 command label input variable type commands name value argv out
   # shellcheck source=../scripts/input-rules.sh
   source "$DIR/../../action/scripts/input-rules.sh"
+  # Each input that the Action maps to the CLI has a rule, or this list names
+  # it: the CLI rejects it, or it asks nothing of a command that skips it.
+  local without_rule=" ARGS CHANGED_SINCE CHANGED_WORKSPACES COMMAND CONFIG DRY_RUN FAIL_ON_EMPTY_ANALYSIS
+    FINDINGS_GATE FORMAT NO_CACHE ONLY_RULES REPORT_ONLY ROOT SARIF SKIP_RULES THREADS TYPE_AWARE WORKSPACE "
+  local rules
+  rules=$(input_rules | cut -d " " -f 1 | tr '[:lower:]-' '[:upper:]_')
+  while read -r variable; do
+    if grep -qx "$variable" <<< "$rules" || [[ "$without_rule" == *[[:space:]]"$variable"[[:space:]]* ]]; then
+      pass "$variable has an input rule or needs none"
+    else
+      fail "$variable has an input rule or needs none" "add a row to action/scripts/input-rules.sh"
+    fi
+  done < <(grep -o 'INPUT_[A-Z_]*' "$DIR/../../action/scripts/analyze.sh" | sed 's/^INPUT_//' | sort -u)
+
   # The empty command is the combined run.
   for command in "" dead-code architecture duplication health audit security fix; do
     label=${command:-combined}
@@ -135,7 +149,8 @@ check_inputs_per_command() {
       # A user can also write the inactive value of an input without a default.
       if [ -z "$value" ] && [ "$type" = switch ]; then value=false; fi
       defaults+=("$variable=$value")
-      value="x-$input"
+      # The colon checks that the type prefix of a rule does not match a value.
+      value="x-$input:"
       if [ "$type" = switch ]; then value=true; fi
       case " $commands " in
         *" $label "*) used+=("$variable=$value"); used_names+=("$input") ;;

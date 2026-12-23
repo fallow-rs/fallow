@@ -62,9 +62,10 @@ causes this error.
 | `security-gate` | `security` |
 | `score`, `trend`, `save-snapshot`, `min-score`, `min-severity`, `runtime-coverage` | `health` |
 | `coverage`, `coverage-root` | `health`, `audit` |
-| `baseline` | combined run and each command except `fix` and `security` |
 | `save-baseline` | combined run, `dead-code`, `architecture`, `duplication`, `health` |
-| `production`, `fail-on-stale-baseline` | combined run and each command except `security` |
+| `production` | combined run and each command except `security` |
+| `fail-on-findings` | combined run and each command except `fix` |
+| `baseline`, `fail-on-stale-baseline` | combined run and each command except `fix` and `security` |
 
 The GitLab template has the same rule for the matching variables.
 

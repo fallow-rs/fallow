@@ -14,7 +14,8 @@ input_rules() {
 production FALLOW_PRODUCTION switch combined dead-code architecture duplication health audit fix
 baseline FALLOW_BASELINE text combined dead-code architecture duplication health audit
 save-baseline FALLOW_SAVE_BASELINE text combined dead-code architecture duplication health
-fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit fix
+fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit
+fail-on-findings FALLOW_FAIL_ON_FINDINGS switch combined dead-code architecture duplication health audit security
 only-analyses FALLOW_ONLY_ANALYSES text combined audit
 skip-analyses FALLOW_SKIP_ANALYSES text combined audit
 fail-on-regression FALLOW_FAIL_ON_REGRESSION switch combined dead-code architecture
@@ -48,8 +49,9 @@ check_input_rules() {
       variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
     fi
     value=${!variable:-}
+    [ -n "$value" ] || continue
     case "$type:$value" in
-      *: | number:0) continue ;;
+      number:0) continue ;;
       switch:true) ;;
       switch:*) continue ;;
     esac
