@@ -12,10 +12,10 @@ use super::normalize::NormalizationPlan;
 use super::symlinks::SymlinkMemo;
 use super::tokenize::TypeStripping;
 use super::{
-    DuplicationTokenizeContext, TokenCacheMode, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
-    build_default_ignore_skips, build_ignore_set, detect_and_postprocess, shingle_filter,
-    should_skip_duplicate_file, stale_markers, token_cache_entry, tokenize_duplication_source,
-    without_byte_order_mark,
+    DuplicationTokenizeContext, IgnoreSet, PreparedCorpus, TokenCacheMode, TokenizeOutcome,
+    TokenizedCorpus, build_default_ignore_skips, build_ignore_set, detect_and_postprocess,
+    exact_copies::exact_copies_config, shingle_filter, should_skip_duplicate_file, stale_markers,
+    token_cache_entry, tokenize_duplication_source, without_byte_order_mark,
 };
 use crate::results::DuplicationAnalysis;
 
@@ -28,15 +28,8 @@ pub struct AuditDupeDeltaState {
     pub(super) corpus: TokenizedCorpus,
 }
 
-pub(super) struct CapturedDeltaCorpus {
-    pub(super) file_data: Vec<TokenizedFile>,
-    pub(super) corpus_totals: crate::duplication::CorpusTotals,
-    pub(super) stale_check: stale_markers::StaleMarkerCheck,
-    pub(super) already_focus_filtered: bool,
-}
-
-/// Capture `corpus` into `delta_slot` and return the active files, full corpus
-/// totals, and stale-marker state for HEAD detection.
+/// Capture `corpus` into `delta_slot` and return the prepared corpus for HEAD
+/// detection.
 ///
 /// When focused exact detection meets the shingle-filter threshold, only the
 /// focus files and their shingle-matching candidates are cloned while the
@@ -46,11 +39,22 @@ pub(super) fn capture_corpus_for_delta(
     delta_slot: &AuditDupeDeltaSlot,
     focus_files: Option<&FxHashSet<PathBuf>>,
     config: &DuplicationConfig,
-) -> CapturedDeltaCorpus {
+) -> PreparedCorpus {
+    let prepared = prepare_copy(&mut corpus, focus_files, config);
+    if let Ok(mut guard) = delta_slot.lock() {
+        *guard = Some(AuditDupeDeltaState { corpus });
+    }
+    prepared
+}
+
+fn prepare_copy(
+    corpus: &mut TokenizedCorpus,
+    focus_files: Option<&FxHashSet<PathBuf>>,
+    config: &DuplicationConfig,
+) -> PreparedCorpus {
     for file in &mut corpus.files {
         file.metadata = None;
     }
-    let corpus_totals = corpus.totals;
     let stale_check = stale_markers::StaleMarkerCheck::prepare(
         &corpus.files,
         &corpus.small_files,
@@ -86,16 +90,19 @@ pub(super) fn capture_corpus_for_delta(
             false,
         )
     };
+    let exact_config = exact_copies_config(config);
+    let exact = corpus
+        .exact
+        .as_deref_mut()
+        .zip(exact_config.as_ref())
+        .map(|(exact, config)| Box::new(prepare_copy(exact, focus_files, config)));
 
-    if let Ok(mut guard) = delta_slot.lock() {
-        *guard = Some(AuditDupeDeltaState { corpus });
-    }
-
-    CapturedDeltaCorpus {
+    PreparedCorpus {
         file_data,
-        corpus_totals,
+        totals: corpus.totals,
         stale_check,
         already_focus_filtered,
+        exact,
     }
 }
 
@@ -121,79 +128,35 @@ impl AuditDupeDeltaState {
             })
             .unwrap_or_default();
         let symlinks = SymlinkMemo::new(root);
-        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
-            config.mode,
-            &config.normalization,
-        ));
-        let type_stripping = TypeStripping::for_config(config);
-        let skip_imports = config.ignore_imports;
-        let ctx = DuplicationTokenizeContext {
+        // The exact comparison reads the same files, so it counts no skips.
+        let exact_skip_counts: Vec<AtomicUsize> = default_skip_counts
+            .iter()
+            .map(|_| AtomicUsize::new(0))
+            .collect();
+        let scope = BaseFiles {
             root,
-            config,
-            extra_ignores: extra_ignores.as_ref(),
-            default_skip_counts: &default_skip_counts,
-            token_cache_mode: TokenCacheMode::new(normalization, type_stripping, skip_imports),
-            normalization,
-            type_stripping,
-            skip_imports,
-            shared_parse: None,
+            files,
+            base_sources,
+            ignores: extra_ignores.as_ref(),
+            skip_counts: &default_skip_counts,
             symlinks: &symlinks,
         };
-
-        let file_order: FxHashMap<&Path, usize> = files
-            .iter()
-            .enumerate()
-            .map(|(idx, file)| (file.path.as_path(), idx))
-            .collect();
-        self.corpus
-            .files
-            .retain(|file| !base_sources.contains_key(&file.path));
-        self.corpus
-            .small_files
-            .retain(|file| !base_sources.contains_key(&file.path));
-
-        for file in files {
-            let Some(raw) = base_sources.get(&file.path) else {
-                continue;
+        replace_base_files(&mut self.corpus, config, &scope);
+        if let (Some(exact), Some(config)) = (
+            self.corpus.exact.as_deref_mut(),
+            exact_copies_config(config),
+        ) {
+            let scope = BaseFiles {
+                skip_counts: &exact_skip_counts,
+                ..scope
             };
-            match tokenize_in_memory_file(file, raw, &ctx) {
-                Some(TokenizeOutcome::Tokenized(tokenized)) => {
-                    self.corpus.files.push(*tokenized);
-                }
-                Some(TokenizeOutcome::TooSmall(markers)) => {
-                    self.corpus.small_files.push(markers);
-                }
-                None => {}
-            }
+            replace_base_files(exact, &config, &scope);
         }
-        self.corpus.files.sort_by_key(|file| {
-            file_order
-                .get(file.path.as_path())
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-        self.corpus.small_files.sort_by_key(|file| {
-            file_order
-                .get(file.path.as_path())
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-
-        let detected = || {
-            self.corpus
-                .files
-                .iter()
-                .filter(|file| !file.file_suppressed)
-        };
-        self.corpus.totals = crate::duplication::CorpusTotals {
-            files: detected().count(),
-            lines: detected().map(|file| file.file_tokens.line_count).sum(),
-            tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
-        };
 
         let problems = super::range_mask::collect_problems(&self.corpus, focus_files);
+        let prepared = PreparedCorpus::new(self.corpus, focus_files, config);
         let (mut report, ignored_clone_groups) =
-            detect_and_postprocess(root, config, self.corpus, focus_files, &symlinks);
+            detect_and_postprocess(root, config, prepared, focus_files, &symlinks);
         report.range_marker_problems = problems;
         let default_ignore_skips =
             build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
@@ -203,6 +166,92 @@ impl AuditDupeDeltaState {
             ignored_clone_groups,
         }
     }
+}
+
+/// The base content of the files that a base delta pass replaces.
+#[derive(Clone, Copy)]
+struct BaseFiles<'a> {
+    root: &'a Path,
+    files: &'a [DiscoveredFile],
+    base_sources: &'a FxHashMap<PathBuf, String>,
+    ignores: Option<&'a IgnoreSet>,
+    skip_counts: &'a [AtomicUsize],
+    symlinks: &'a SymlinkMemo<'a>,
+}
+
+/// Replace the tokens of the changed files in `corpus` with those of their
+/// base content.
+fn replace_base_files(
+    corpus: &mut TokenizedCorpus,
+    config: &DuplicationConfig,
+    scope: &BaseFiles<'_>,
+) {
+    let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+        config.mode,
+        &config.normalization,
+    ));
+    let type_stripping = TypeStripping::for_config(config);
+    let skip_imports = config.ignore_imports;
+    let ctx = DuplicationTokenizeContext {
+        root: scope.root,
+        config,
+        extra_ignores: scope.ignores,
+        default_skip_counts: scope.skip_counts,
+        token_cache_mode: TokenCacheMode::new(normalization, type_stripping, skip_imports),
+        normalization,
+        type_stripping,
+        skip_imports,
+        shared_parse: None,
+        exact_store: None,
+        symlinks: scope.symlinks,
+    };
+
+    let file_order: FxHashMap<&Path, usize> = scope
+        .files
+        .iter()
+        .enumerate()
+        .map(|(idx, file)| (file.path.as_path(), idx))
+        .collect();
+    corpus
+        .files
+        .retain(|file| !scope.base_sources.contains_key(&file.path));
+    corpus
+        .small_files
+        .retain(|file| !scope.base_sources.contains_key(&file.path));
+
+    for file in scope.files {
+        let Some(raw) = scope.base_sources.get(&file.path) else {
+            continue;
+        };
+        match tokenize_in_memory_file(file, raw, &ctx) {
+            Some(TokenizeOutcome::Tokenized(tokenized)) => {
+                corpus.files.push(*tokenized);
+            }
+            Some(TokenizeOutcome::TooSmall(markers)) => {
+                corpus.small_files.push(markers);
+            }
+            None => {}
+        }
+    }
+    corpus.files.sort_by_key(|file| {
+        file_order
+            .get(file.path.as_path())
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    corpus.small_files.sort_by_key(|file| {
+        file_order
+            .get(file.path.as_path())
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+
+    let detected = || corpus.files.iter().filter(|file| !file.file_suppressed);
+    corpus.totals = crate::duplication::CorpusTotals {
+        files: detected().count(),
+        lines: detected().map(|file| file.file_tokens.line_count).sum(),
+        tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
+    };
 }
 
 fn tokenize_in_memory_file(
@@ -230,6 +279,12 @@ mod tests {
 
     #[test]
     fn zero_copy_focused_capture_matches_full_detection_and_replays_base_delta() {
+        for mode in [DetectionMode::Exact, DetectionMode::Structural] {
+            assert_capture_matches_full_detection(mode);
+        }
+    }
+
+    fn assert_capture_matches_full_detection(mode: DetectionMode) {
         let dir = tempfile::tempdir().expect("create temp dir");
         let src_dir = dir.path().join("src");
         std::fs::create_dir_all(&src_dir).expect("create src dir");
@@ -283,7 +338,7 @@ export function unrelated(text: string): string {
             .collect();
 
         let config = DuplicationConfig {
-            mode: DetectionMode::Exact,
+            mode,
             min_tokens: 5,
             min_lines: 2,
             min_corpus_size_for_shingle_filter: 1,

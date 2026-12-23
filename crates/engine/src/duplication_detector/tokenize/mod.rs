@@ -90,8 +90,14 @@ pub(crate) fn tokenize_file_with_role_tracking(
     skip_imports: bool,
     track_roles: bool,
 ) -> FileTokens {
-    let mut file_tokens =
-        tokenize_file_without_source(path, source, type_stripping, skip_imports, track_roles);
+    let mut file_tokens = tokenize_file_without_source(
+        path,
+        source,
+        type_stripping,
+        skip_imports,
+        track_roles,
+        |_| {},
+    );
     file_tokens.source = source.to_string();
     file_tokens
 }
@@ -100,6 +106,8 @@ pub(crate) fn tokenize_file_with_role_tracking(
 ///
 /// Strips a single leading UTF-8 byte order mark in place so spans, lines, and
 /// columns match [`tokenize_file_with_options`] on BOM-stripped slices.
+///
+/// `on_parse` gets the parse of a standard JS/TS file.
 #[must_use]
 pub(crate) fn tokenize_owned_with_options(
     path: &Path,
@@ -107,12 +115,19 @@ pub(crate) fn tokenize_owned_with_options(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     if source.starts_with('\u{feff}') {
         source.drain(..'\u{feff}'.len_utf8());
     }
-    let mut file_tokens =
-        tokenize_file_without_source(path, &source, type_stripping, skip_imports, track_roles);
+    let mut file_tokens = tokenize_file_without_source(
+        path,
+        &source,
+        type_stripping,
+        skip_imports,
+        track_roles,
+        on_parse,
+    );
     file_tokens.source = source;
     file_tokens
 }
@@ -123,6 +138,7 @@ fn tokenize_file_without_source(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     use fallow_extract::{extract_astro_frontmatter, is_sfc_file};
 
@@ -147,7 +163,14 @@ fn tokenize_file_without_source(
         if matches!(ext, "css" | "scss" | "sass" | "less") {
             return tokenize_style_source(source);
         }
-        tokenize_js_ts_without_source(path, source, type_stripping, skip_imports, track_roles)
+        tokenize_js_ts_without_source(
+            path,
+            source,
+            type_stripping,
+            skip_imports,
+            track_roles,
+            on_parse,
+        )
     })
     .unwrap_or_else(|| FileTokens {
         tokens: TokenStream::default(),
@@ -501,6 +524,7 @@ fn tokenize_js_ts_without_source(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     let source_type = js_ts_source_type(path);
     let stripped_glimmer_source = fallow_extract::is_glimmer_file(path)
@@ -509,18 +533,14 @@ fn tokenize_js_ts_without_source(
     let parser_source = stripped_glimmer_source.as_deref().unwrap_or(source);
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, parser_source, source_type).parse();
-    tokenize_js_ts_program_inner(
-        &ParsedScript {
-            source,
-            parser_source,
-            source_type,
-            program: &parser_return.program,
-        },
-        type_stripping,
-        skip_imports,
-        false,
-        track_roles,
-    )
+    let parsed = ParsedScript {
+        source,
+        parser_source,
+        source_type,
+        program: &parser_return.program,
+    };
+    on_parse(&parsed);
+    tokenize_js_ts_program_inner(&parsed, type_stripping, skip_imports, false, track_roles)
 }
 
 /// The parse of a standard JS/TS file.

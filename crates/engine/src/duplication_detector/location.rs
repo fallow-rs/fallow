@@ -71,6 +71,16 @@ pub(super) fn tag_locations(
     }
 }
 
+/// Whether the `duplication.tests` minimums keep `group`.
+pub(super) fn meets_test_minimums(
+    group: &fallow_types::duplication::CloneGroup,
+    config: &DuplicationConfig,
+) -> bool {
+    group.location != CloneLocation::Test
+        || (group.token_count >= config.tests.min_tokens.unwrap_or(0)
+            && group.line_count >= config.tests.min_lines.unwrap_or(0))
+}
+
 /// Drop each `test` clone group below the `duplication.tests` minimums, and
 /// count the dropped groups in `stats.clone_groups_below_test_minimum`.
 /// Returns whether a group was dropped.
@@ -84,10 +94,9 @@ pub(super) fn apply_test_minimums(
         return false;
     }
     let before = report.clone_groups.len();
-    report.clone_groups.retain(|group| {
-        group.location != CloneLocation::Test
-            || (group.token_count >= min_tokens && group.line_count >= min_lines)
-    });
+    report
+        .clone_groups
+        .retain(|group| meets_test_minimums(group, config));
     let hidden = before - report.clone_groups.len();
     report.stats.clone_groups_below_test_minimum = hidden;
     hidden > 0

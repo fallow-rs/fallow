@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::cache::TokenCacheEntry;
+use super::exact_copies::exact_copies_config;
 use super::normalize::{HashedToken, NormalizationPlan, normalize_and_hash_plan};
 use super::tokenize::{
     FileTokens, ParsedScript, TokenStream, TypeStripping, standard_script_source_type,
@@ -109,6 +110,8 @@ pub struct SharedParseTokens {
     compact_min_tokens: Option<usize>,
     /// The tokens of each file, sharded by path hash.
     entries: [Mutex<FxHashMap<PathBuf, SharedParseEntry>>; SHARED_PARSE_SHARDS],
+    /// The tokens for the exact comparison of [`exact_copies_config`].
+    exact: Option<Box<Self>>,
 }
 
 #[cfg(test)]
@@ -157,7 +160,10 @@ impl SharedParseTokens {
     /// time of this call as the time before the source reads.
     #[must_use]
     pub fn new(root: &Path, config: &DuplicationConfig) -> Self {
-        Self::new_inner(root, config, None, None)
+        Self {
+            exact: exact_copies_config(config).map(|config| Box::new(Self::new(root, &config))),
+            ..Self::new_inner(root, config, None, None)
+        }
     }
 
     /// An empty store for an uncached exact-clone analysis that compacts
@@ -172,7 +178,11 @@ impl SharedParseTokens {
             && super::consistency_scope_for_plan(normalization)
                 == super::ConsistencyScope::Disabled)
             .then_some(config.min_tokens);
-        Self::new_inner(root, config, None, compact_min_tokens)
+        Self {
+            exact: exact_copies_config(config)
+                .map(|config| Box::new(Self::new_compact(root, &config))),
+            ..Self::new_inner(root, config, None, compact_min_tokens)
+        }
     }
 
     /// An empty store for an uncached focused exact-clone analysis.
@@ -187,7 +197,11 @@ impl SharedParseTokens {
         focus_files: &FxHashSet<PathBuf>,
     ) -> Self {
         let focused = (!config.near).then(|| FocusedDeferral::new(focus_files, config.min_tokens));
-        Self::new_inner(root, config, focused, None)
+        Self {
+            exact: exact_copies_config(config)
+                .map(|config| Box::new(Self::new_focused(root, &config, focus_files))),
+            ..Self::new_inner(root, config, focused, None)
+        }
     }
 
     fn new_inner(
@@ -216,6 +230,7 @@ impl SharedParseTokens {
             focused,
             compact_min_tokens,
             entries: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
+            exact: None,
         }
     }
 
@@ -250,6 +265,24 @@ impl SharedParseTokens {
                     == super::ConsistencyScope::Disabled;
         }
         true
+    }
+
+    /// An empty store for a run that tokenizes each file itself, and whose
+    /// token cache, scope and delta slot `input` describes.
+    pub(super) fn for_input(input: &super::TokenizeCorpusInput<'_>) -> Self {
+        let (root, config) = (input.root, input.config);
+        if input.cache_root.is_some() || input.retain_full_corpus {
+            return Self::new(root, config);
+        }
+        match input.focus_files {
+            Some(focus_files) => Self::new_focused(root, config, focus_files),
+            None => Self::new_compact(root, config),
+        }
+    }
+
+    /// The tokens for the exact comparison of [`exact_copies_config`].
+    pub(super) fn exact(&self) -> Option<&Self> {
+        self.exact.as_deref()
     }
 
     /// The time before the parse read the sources.
@@ -288,18 +321,31 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
         {
             return;
         }
-        let parsed = ParsedScript {
-            source: program.source,
-            parser_source: program.parser_source,
-            source_type: program.source_type,
-            program: program.program,
-        };
+        if let Some(exact) = &self.exact {
+            exact.observe(program);
+        }
+        self.record(
+            program.path,
+            &ParsedScript {
+                source: program.source,
+                parser_source: program.parser_source,
+                source_type: program.source_type,
+                program: program.program,
+            },
+        );
+    }
+}
+
+impl SharedParseTokens {
+    /// Store the tokens of the parse of `path`, a standard JS/TS file that no
+    /// ignore pattern skips.
+    pub(super) fn record(&self, path: &Path, parsed: &ParsedScript<'_, '_>) {
         if let Some(focused) = &self.focused
-            && !focused.is_focus(program.path)
-            && !program.source.contains("fallow-")
+            && !focused.is_focus(path)
+            && !parsed.source.contains("fallow-")
         {
             let file_tokens = tokenize_js_ts_program_without_source(
-                &parsed,
+                parsed,
                 self.type_stripping,
                 self.skip_imports,
             );
@@ -313,17 +359,17 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                     SharedParseEntry::Deferred {
                         hashed_tokens,
                         line_count,
-                        source_digest: super::SourceDigest::of(program.source),
+                        source_digest: super::SourceDigest::of(parsed.source),
                     }
                 };
-            self.insert(program.path.to_path_buf(), entry);
+            self.insert(path.to_path_buf(), entry);
             return;
         }
         if let Some(min_tokens) = self.compact_min_tokens
-            && !program.source.contains("fallow-")
+            && !parsed.source.contains("fallow-")
         {
             let file_tokens = tokenize_js_ts_program_without_source(
-                &parsed,
+                parsed,
                 self.type_stripping,
                 self.skip_imports,
             );
@@ -339,18 +385,15 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                     atomic_invocation_spans: file_tokens.atomic_invocation_spans,
                     literal_argument_spans: file_tokens.literal_argument_spans,
                     line_count: file_tokens.line_count,
-                    source_digest: super::SourceDigest::of(program.source),
+                    source_digest: super::SourceDigest::of(parsed.source),
                 }
             };
-            self.insert(program.path.to_path_buf(), entry);
+            self.insert(path.to_path_buf(), entry);
             return;
         }
-        let file_tokens = tokenize_js_ts_program(&parsed, self.type_stripping, self.skip_imports);
-        let entry = token_cache_entry(program.source, file_tokens, self.normalization);
-        self.insert(
-            program.path.to_path_buf(),
-            SharedParseEntry::Full(Box::new(entry)),
-        );
+        let file_tokens = tokenize_js_ts_program(parsed, self.type_stripping, self.skip_imports);
+        let entry = token_cache_entry(parsed.source, file_tokens, self.normalization);
+        self.insert(path.to_path_buf(), SharedParseEntry::Full(Box::new(entry)));
     }
 }
 

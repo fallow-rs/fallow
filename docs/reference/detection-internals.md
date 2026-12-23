@@ -2494,6 +2494,26 @@ that are not UTF-8 can have one lossy text.
 Near detection reads the names and the function spans of every file, so a run
 with `duplication.near` does not use the token cache.
 
+In `structural` mode a run compares the corpus two times (issue #7390,
+`exact_copies.rs`). The structural tokens replace local names and leave out the
+annotations in function bodies, so they miss some exact copies: a helper can be
+local in one file and imported in the other, and a block can fall below
+`minTokens` without its annotations. The second comparison uses the tokens of
+`mode: exact`:
+
+- `TokenizedCorpus::exact` holds its tokens. The token cache stores them in
+  `exact-copies.bin`, and `SharedParseTokens` makes them from the same parse.
+- The report gets each exact group that no structural group covers. An added
+  group replaces each structural group that it covers.
+- An added group stores its handle in `CloneGroup::handle`. When structural
+  groups have the same content hash, its `-rN` ordinal starts after theirs, so
+  their handles do not change.
+- An `ignoredClones` key of a structural group also hides the exact copies
+  inside that group.
+- The corpus totals come from the exact tokens, because these include the
+  tokens of the annotations.
+- A suppression marker is stale only when no comparison uses it.
+
 In a bare run where health shares the parse of the dead-code analysis, the
 duplication analysis uses that parse (issue #5793):
 

@@ -203,6 +203,11 @@ pub(super) fn read_token_cache_entry(
         ctx.type_stripping,
         ctx.skip_imports,
         track_roles,
+        |parsed| {
+            if let Some(exact_store) = ctx.exact_store {
+                exact_store.record(&file.path, parsed);
+            }
+        },
     );
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(&file_tokens.source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
@@ -341,6 +346,7 @@ fn tokenize_focused_streaming(
         files: kept.into_iter().map(|(_, file)| file).collect(),
         small_files,
         totals,
+        exact: None,
     }
 }
 
