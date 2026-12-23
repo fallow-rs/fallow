@@ -22,7 +22,7 @@ use fallow_output::{
     MutationRecheck, MutationRecheckMutant, MutationRecheckOutcome, MutationReport,
 };
 
-use crate::mutation_authored_saved::{AuthoredDocument, check_patch, mutant_status};
+use crate::mutation_authored_saved::{AuthoredDocument, check_patch, find_by_id, mutant_status};
 
 use crate::mutation_inspect::{
     SavedMutant, SavedReport, parse_saved_report, read_report_bytes, report_input_error,
@@ -406,14 +406,7 @@ fn split_ids(
     let mut entries: Vec<AuthoredMutantResult> = Vec::new();
     for id in ids {
         let operator = report.mutants.iter().any(|mutant| &mutant.mutant_id == id);
-        let entry = authored.iter().find(|entry| {
-            &entry.id == id
-                || entry
-                    .result
-                    .as_ref()
-                    .is_some_and(|result| &result.mutant_id == id)
-        });
-        match entry {
+        match find_by_id(authored, id) {
             Some(entry) if !operator => {
                 if !entries.iter().any(|known| known.id == entry.id) {
                     entries.push(entry.clone());

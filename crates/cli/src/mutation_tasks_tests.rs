@@ -197,6 +197,15 @@ fn a_project_prefixed_test_id_maps_to_its_static_test_file() {
 }
 
 #[test]
+fn a_test_title_with_a_file_name_does_not_change_the_test_file() {
+    let files = covering_test_files(
+        &["test/z.test.ts::test/a.test.ts::case".to_owned()],
+        &["test/a.test.ts".to_owned(), "test/z.test.ts".to_owned()],
+    );
+    assert_eq!(files, ["test/z.test.ts"]);
+}
+
+#[test]
 fn covering_tests_rank_the_files_by_test_count_then_path() {
     let plus = find(SOURCE, "+", "-");
     let greater = find(SOURCE, ">", ">=");

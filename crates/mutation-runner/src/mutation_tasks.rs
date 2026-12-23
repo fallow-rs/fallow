@@ -364,13 +364,19 @@ pub fn covering_test_files(test_ids: &[String], static_test_files: &[String]) ->
 
 /// The test file of one test id. An id is `<file>::<name>`, or
 /// `<project>::<file>::<name>` in a Vitest workspace with more than one
-/// project. A static test file that the id names wins; otherwise the file is
+/// project. A static test file at the start of the id wins, then one after a
+/// `::`, because a test title can also hold a file name. Otherwise the file is
 /// the first `::` part with a JavaScript or TypeScript extension. An id
 /// without such a part gives no file.
 pub fn test_file_of(id: &str, static_test_files: &[String]) -> Option<String> {
     static_test_files
         .iter()
-        .find(|file| id.starts_with(&format!("{file}::")) || id.contains(&format!("::{file}::")))
+        .find(|file| id.starts_with(&format!("{file}::")))
+        .or_else(|| {
+            static_test_files
+                .iter()
+                .find(|file| id.contains(&format!("::{file}::")))
+        })
         .cloned()
         .or_else(|| {
             id.split("::")

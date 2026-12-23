@@ -1,8 +1,8 @@
 //! Authored patch input and terminal output for saved mutation reports.
 
 pub use fallow_mutation_runner::mutation_authored_saved::{
-    AuthoredDocument, SavedAuthored, authored_document, check_patch, is_open, mutant_status,
-    read_authored_document,
+    AuthoredDocument, SavedAuthored, authored_document, check_patch, find_by_id, is_open,
+    mutant_status, read_authored_document,
 };
 
 /// `text` without control characters, so a document cannot send terminal

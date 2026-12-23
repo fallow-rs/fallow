@@ -5116,7 +5116,12 @@ person or a coding agent writes. `tasks` runs no code.
 - `recheck` is the shell command that runs this one mutant again with the
   current tests: `fallow mutation --recheck --mutant <id>`. Run it from the
   project root. A stale task has no `recheck`, because a recheck refuses a
-  changed file or patch.
+  changed file or patch. An authored task also has none when the
+  `source_sha256` of its document entry is not the digest of the report.
+- A task has no `recheck` when the path of the report, the config or the
+  document has a control character. On Windows, this also applies to a path
+  with `$`, `%`, `!`, a backquote or a double quote, because `cmd` and
+  PowerShell have no common quoting for them.
 - The `recheck` command repeats the `--report` and `--config` of the `tasks`
   call. For an authored task, it also repeats `--mutants`. A path inside the
   project root is relative to the root, and each other path is absolute.
@@ -5127,6 +5132,10 @@ person or a coding agent writes. `tasks` runs no code.
   Add the same flags. Without them, the recheck can use another runner config,
   and its result can differ. The config keys `mutation.runnerConfig` and
   `mutation.runnerProjects` apply without a flag.
+- The `recheck` command does not have `--allow-side-effects`, because the flag
+  is a decision of the user. When the run had it, the recheck can prune the
+  mutant and give the outcome `unsettled`. Add the flag when the side effects
+  are safe.
 - The source lines come from the current file, with the freshness rule of
   `inspect`. A task whose file changed after the run has a `stale_reason` and
   no lines.

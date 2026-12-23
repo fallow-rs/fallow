@@ -40006,7 +40006,7 @@
             "string",
             "null"
           ],
-          "description": "The shell command that runs this mutant again with the current tests.\nRun it from the project root. It names the report, the authored\nmutants document and the config file that gave the task. Absent for a\nstale task, because a recheck refuses it."
+          "description": "The shell command that runs this mutant again with the current tests.\nRun it from the project root. It names the report, the authored\nmutants document and the config file that gave the task. Absent for a\nstale task, because a recheck refuses it, and for an input path that the\nshell can change."
         },
         "test_reach": {
           "anyOf": [

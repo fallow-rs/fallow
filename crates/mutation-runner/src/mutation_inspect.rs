@@ -188,13 +188,7 @@ pub fn inspect(
         .find(|mutant| mutant.mutant_id == mutant_id);
     if operator_mutant.is_none()
         && let Some(entry) = report.authored.as_ref().and_then(|authored| {
-            authored.entries().into_iter().find(|entry| {
-                entry.id == mutant_id
-                    || entry
-                        .result
-                        .as_ref()
-                        .is_some_and(|result| result.mutant_id == mutant_id)
-            })
+            crate::mutation_authored_saved::find_by_id(&authored.entries(), mutant_id).cloned()
         })
     {
         return inspect_authored(report, &entry, root, document);

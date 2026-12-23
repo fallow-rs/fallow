@@ -7,7 +7,7 @@ use fallow_engine::shell_quote::shell_quote;
 use fallow_output::{MutationInspectOutput, MutationTask, MutationTasksOutput};
 
 use crate::mutation::{last_mutation_report_path, mutation_witness_store};
-use crate::mutation_authored_saved::authored_document;
+use crate::mutation_authored_saved::{AuthoredDocument, SavedAuthored, authored_document};
 use crate::mutation_inspect::{SavedReport, inspect, read_saved_report};
 use crate::mutation_tasks::tasks;
 use crate::{AnalysisOptions, ProgrammaticError};
@@ -125,14 +125,40 @@ pub fn list_mutation_tasks(
         store.as_ref()?.values(mutant_id, input_id)
     })?;
     for task in &mut output.tasks {
-        task.recheck = recheck_command(options, &root, task);
+        if !names_another_source(&saved, &document, task) {
+            task.recheck = recheck_command(options, &root, task);
+        }
     }
     Ok(output)
 }
 
+/// True when the document entry of an authored `task` has a `source_sha256`
+/// that is not the digest of the report. A recheck refuses such an entry.
+fn names_another_source(
+    saved: &SavedReport,
+    document: &AuthoredDocument,
+    task: &MutationTask,
+) -> bool {
+    let Some(id) = task.authored.as_ref().map(|authored| &authored.id) else {
+        return false;
+    };
+    let Some(digest) = document
+        .get(id)
+        .and_then(|spec| spec.source_sha256.as_deref())
+    else {
+        return false;
+    };
+    saved
+        .authored
+        .iter()
+        .flat_map(SavedAuthored::entries)
+        .any(|entry| &entry.id == id && entry.source_sha256.as_deref() != Some(digest))
+}
+
 /// The command that runs the mutant of `task` again from the project root,
 /// with the inputs that gave the task. `None` for a stale task, because a
-/// recheck refuses a changed file or patch, and for a path that is not UTF-8.
+/// recheck refuses a changed file or patch, and for a path that a shell can
+/// change (see [`has_one_reading`]).
 fn recheck_command(
     options: &MutationReportOptions,
     root: &Path,
@@ -156,10 +182,21 @@ fn recheck_command(
     ] {
         if let Some(path) = path {
             let path = path_from_root(root, path)?;
-            let _ = write!(command, " {flag} {}", shell_quote(path.to_str()?));
+            let path = path
+                .to_str()
+                .filter(|path| has_one_reading(path, cfg!(windows)))?;
+            let _ = write!(command, " {flag} {}", shell_quote(path));
         }
     }
     Some(command)
+}
+
+/// True when a quoted `path` in a printed command names only that path. A
+/// control character can split the printed line or change the terminal. On
+/// `windows` the shell is not known: `cmd` and PowerShell have no common
+/// quoting for the listed characters.
+fn has_one_reading(path: &str, windows: bool) -> bool {
+    !path.contains(char::is_control) && !(windows && path.contains(['$', '`', '%', '!', '"']))
 }
 
 /// `path` as a command in `root` names it: relative to `root` when `root`
@@ -193,4 +230,24 @@ fn project_ancestors(root: &Path) -> Vec<PathBuf> {
         }
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_one_reading;
+
+    #[test]
+    fn a_path_that_a_shell_can_change_has_no_command() {
+        for path in ["a\nb.json", "a\r\nb.json", "\u{1b}[2J.json", "a\u{85}b"] {
+            assert!(!has_one_reading(path, false), "{path:?}");
+            assert!(!has_one_reading(path, true), "{path:?}");
+        }
+        for path in ["$5 & notes.json", "%TEMP%.json", "a`b.json", "a!b.json"] {
+            assert!(has_one_reading(path, false), "{path}");
+            assert!(!has_one_reading(path, true), "{path}");
+        }
+        for path in ["it's saved/the report.json", r"C:\Program Files\a&b.json"] {
+            assert!(has_one_reading(path, true), "{path}");
+        }
+    }
 }

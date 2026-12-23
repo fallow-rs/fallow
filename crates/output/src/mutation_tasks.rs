@@ -62,7 +62,8 @@ pub struct MutationTask {
     /// The shell command that runs this mutant again with the current tests.
     /// Run it from the project root. It names the report, the authored
     /// mutants document and the config file that gave the task. Absent for a
-    /// stale task, because a recheck refuses it.
+    /// stale task, because a recheck refuses it, and for an input path that the
+    /// shell can change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recheck: Option<String>,
     /// The test reach of the mutant in the report. A `survived` static

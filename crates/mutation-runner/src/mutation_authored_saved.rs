@@ -100,6 +100,24 @@ pub fn is_open(entry: &AuthoredMutantResult) -> bool {
         )
 }
 
+/// The authored mutant that `id` names by its `mutant_id` or its entry `id`.
+/// An author chooses the entry id, so it can have the text of the `mutant_id`
+/// of another entry. The `mutant_id` then wins.
+pub fn find_by_id<'a>(
+    entries: &'a [AuthoredMutantResult],
+    id: &str,
+) -> Option<&'a AuthoredMutantResult> {
+    entries
+        .iter()
+        .find(|entry| {
+            entry
+                .result
+                .as_ref()
+                .is_some_and(|result| result.mutant_id == id)
+        })
+        .or_else(|| entries.iter().find(|entry| entry.id == id))
+}
+
 /// Checks that `spec` is the patch of `entry`.
 ///
 /// # Errors

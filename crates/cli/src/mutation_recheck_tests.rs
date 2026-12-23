@@ -334,6 +334,28 @@ fn a_document_adds_the_open_authored_mutants_bound_to_the_report_digest() {
     assert_eq!(named.mutant_ids(), ["done-mutant"]);
 }
 
+/// The entry id `z-mutant` is also the `mutant_id` of the entry `z`.
+#[test]
+fn a_mutant_id_wins_over_the_same_entry_id_of_another_entry() {
+    let sha = current_sha();
+    let value = authored_report(
+        &[],
+        &[
+            authored_entry("z-mutant", "survived", &sha),
+            authored_entry("z", "survived", &sha),
+        ],
+    );
+    let (dir, path) = project(&value);
+    let doc = document(&[
+        authored_spec("z-mutant", "a - b"),
+        authored_spec("z", "a - b"),
+    ]);
+
+    let selection = select(&path, dir.path(), &["z-mutant".to_owned()], Some(&doc)).unwrap();
+
+    assert_eq!(selection.authored_specs()[0].id, "z");
+}
+
 #[test]
 fn an_authored_recheck_needs_the_document_patch_and_the_report_source() {
     let value = authored_report(&[], &[authored_entry("open", "survived", &current_sha())]);
