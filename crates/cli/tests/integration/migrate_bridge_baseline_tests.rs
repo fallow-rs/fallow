@@ -674,6 +674,33 @@ fn a_gate_of_a_package_with_v3_names_keeps_its_test_files() {
     }
 }
 
+/// The migration of 4.0.0-rc.1 wrote this state for a v3 config with `extends`.
+/// No gate fails here, so only a note can show the smaller file set.
+#[test]
+fn a_baseline_without_the_test_files_gets_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(&root.join("tests"));
+    fs::write(root.join("base.json"), "{}").unwrap();
+    let note = "The duplication baseline excludes all detected test files";
+    for (duplication, expected) in [
+        (r#"{"mode":"exact"}"#, true),
+        (r#"{"mode":"exact","tests":{"ignore":true}}"#, false),
+    ] {
+        let config = format!(
+            r#"{{"extends":"./base.json","duplication":{duplication},"baselines":{{"duplication":"saved.json"}}}}"#
+        );
+        fs::write(root.join(".fallowrc.json"), config).unwrap();
+        let save = ["duplication", "--save-baseline", "saved.json"];
+        assert_eq!(run_json(root, &save).code, 0);
+        let report = run_json(root, &["migrate", "v4", "--write"]);
+        assert_eq!(report.code, 0, "{}", report.stdout);
+        assert_eq!(report.stdout.contains(note), expected, "{}", report.stdout);
+        assert_eq!(parse_json(&report)["changes"], serde_json::json!([]));
+        assert_eq!(run_json(root, &["duplication"]).code, 0);
+    }
+}
+
 /// The migration records changed settings in the baseline. It must not accept
 /// a clone that only the new settings report.
 #[test]

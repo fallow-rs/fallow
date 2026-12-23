@@ -167,27 +167,49 @@ pub(super) struct PinnedTestFiles {
     pub opt_in_reason: TestOptInReason,
 }
 
-/// The step for a duplication gate when the config does not say if v4 analyzes
-/// test files. `effective` has the inherited values from before the upgrade.
+/// The text for a config that does not say if v4 analyzes test files.
+pub(super) enum UnsettledFiles {
+    /// A required step, because a duplication gate can pass with fewer files.
+    Gate(String),
+    /// A note for a baseline without the test files. The migration of
+    /// 4.0.0-rc.1 did not report this change for a config with `extends`.
+    Baseline(String),
+}
+
+/// `before` is the config itself. `effective` has the inherited values from before the upgrade.
 /// The upgrade settles a v3 config. V4 names without the state that Fallow
 /// 3.59 writes, or a baseline without the test files, can come from Fallow 3
 /// or from v4.
-pub(super) fn unsettled_gate(effective: &Value) -> Result<Option<String>, String> {
+pub(super) fn unsettled_files(
+    before: &Value,
+    effective: &Value,
+) -> Result<Option<UnsettledFiles>, String> {
     let mut config = effective.clone();
     super::config_names::to_v4(&mut config)?;
     let section = &config["duplication"];
-    if !has_gate(section) || section.pointer("/tests/ignore").is_some() {
+    if section.pointer("/tests/ignore").is_some() {
         return Ok(None);
     }
-    let advice = DuplicationFiles::from_config(&config).advice();
-    let save = if config.pointer("/baselines/duplication").is_some() {
-        " After a change of the file set, save each duplication baseline again."
-    } else {
-        ""
-    };
-    Ok(Some(format!(
-        "{advice} To exclude all detected test files, set `duplication.tests.ignore` to `true`.{save}"
-    )))
+    let files = DuplicationFiles::from_config(&config);
+    let baseline = config.pointer("/baselines/duplication").is_some();
+    if has_gate(section) {
+        let advice = files.advice();
+        let save = if baseline {
+            " After a change of the file set, save each duplication baseline again."
+        } else {
+            ""
+        };
+        return Ok(Some(UnsettledFiles::Gate(format!(
+            "{advice} To exclude all detected test files, set `duplication.tests.ignore` to `true`.{save}"
+        ))));
+    }
+    if !baseline || before.get("extends").is_none() || !section["mode"].is_string() {
+        return Ok(None);
+    }
+    let settings = files.missing_settings();
+    Ok(Some(UnsettledFiles::Baseline(format!(
+        "The duplication baseline excludes all detected test files, while v3 skipped only four test patterns. The migration of 4.0.0-rc.1 can have made this change without a note. To get the v3 file set, {settings} in the config, and save the baseline again. To confirm the v4 file set, set `duplication.tests.ignore` to `true`."
+    ))))
 }
 
 pub(super) fn has_gate(duplication: &Value) -> bool {
@@ -304,6 +326,13 @@ impl DuplicationFiles {
     /// The manual step for a threshold outside the config. The scan finds it
     /// after the upgrade wrote the config, so the user adds only the missing settings.
     pub(super) fn advice(self) -> String {
+        let settings = self.missing_settings();
+        format!(
+            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {settings} in the config."
+        )
+    }
+
+    fn missing_settings(self) -> String {
         let mut steps = Vec::new();
         if !self.sets_symlinks {
             steps.push("set `duplication.ignoreSymlinks` to `false`".to_owned());
@@ -323,15 +352,12 @@ impl DuplicationFiles {
                 .join(", ");
             steps.push(format!("add {patterns} to `duplication.ignore`"));
         }
-        let joined = match steps.as_slice() {
+        match steps.as_slice() {
             [] => "keep your test-file ignore settings".to_owned(),
             [one] => one.clone(),
             [first, second] => format!("{first} and {second}"),
             [head @ .., last] => format!("{}, and {last}", head.join(", ")),
-        };
-        format!(
-            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in the config."
-        )
+        }
     }
 }
 
