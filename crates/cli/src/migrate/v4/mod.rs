@@ -482,7 +482,7 @@ struct ConfigUpgrade {
     ignored: Option<Vec<String>>,
     pinned: config::PinnedTestFiles,
     coverage_parent: Option<String>,
-    unsettled_gate: Option<String>,
+    unsettled_files: Option<config::UnsettledFiles>,
     local_extends: extends_upgrade::LocalExtendsState,
 }
 
@@ -502,7 +502,7 @@ fn upgrade_config(
         coverage_parent,
         has_v3_package,
     } = effective;
-    let unsettled_gate = config::unsettled_gate(&effective)?;
+    let unsettled_files = config::unsettled_files(&before, &effective)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
@@ -558,7 +558,7 @@ fn upgrade_config(
         ignored,
         pinned,
         coverage_parent,
-        unsettled_gate,
+        unsettled_files,
         local_extends,
     })
 }
@@ -598,7 +598,7 @@ fn plan(
         ignored,
         mut pinned,
         coverage_parent,
-        unsettled_gate,
+        unsettled_files,
         local_extends,
     } = upgrade_config(&mut plan, &path, config, preserve)?;
     extract_embedded_regression(&mut plan, &path, &before)?;
@@ -636,10 +636,8 @@ fn plan(
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     named.add_baseline(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
-    if let Some(step) = unsettled_gate
-        && after.pointer("/duplication/tests/ignore").is_none()
-    {
-        plan.require(format!("{}: {step}", shown_path(&root, &path)));
+    if after.pointer("/duplication/tests/ignore").is_none() {
+        plan.report_unsettled(unsettled_files, &saved, &shown_path(&root, &path));
     }
     if named.baseline.is_some() {
         let overrides = local_extends.overrides.clone();

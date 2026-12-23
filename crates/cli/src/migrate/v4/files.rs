@@ -148,6 +148,22 @@ impl Plan {
         Ok(Some(path))
     }
 
+    pub(super) fn report_unsettled(
+        &mut self,
+        files: Option<super::config::UnsettledFiles>,
+        saved: &super::support::SavedDuplication,
+        config: &str,
+    ) {
+        use super::config::UnsettledFiles::{Baseline, Gate};
+        match files {
+            Some(Gate(step)) => self.require(format!("{config}: {step}")),
+            Some(Baseline(note)) if saved.tests_ignore == Some(true) => {
+                self.notes.push(format!("{config}: {note}"));
+            }
+            Some(Baseline(_)) | None => {}
+        }
+    }
+
     /// A plan that gives the upgraded values of a shared config to a package
     /// run. The run in the directory of that config reports its conflicts.
     pub(super) fn dropped(root: &Path) -> Self {
