@@ -1361,6 +1361,7 @@ pub(crate) struct ModuleInfoExtractor {
     /// Function-scope constants and `if` equality guards for security sink
     /// arguments.
     constant_bindings: visit_impl::visit_constant_bindings::ConstantBindings,
+    procedure_inputs: visit_impl::visit_procedure_input::ProcedureInputs,
     /// Nested lexical literal allowlist bindings.
     literal_allowlist_binding_stack: Vec<FxHashMap<String, bool>>,
     /// Module-scope locals initialized from risky literal regex patterns.

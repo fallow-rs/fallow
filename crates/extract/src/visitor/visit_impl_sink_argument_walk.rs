@@ -2,26 +2,7 @@
 
 use oxc_ast::ast::*;
 
-use super::{flatten_member_path, push_ident};
-
-/// Collect the bare identifier names referenced anywhere inside a sink argument
-/// expression, deduped in source order. Used by the analyze layer to back-trace
-/// the argument to a source-tainted local binding. This is a bounded, shallow
-/// structural walk over the common taint-carrying shapes (member roots, binary /
-/// template / call / paren / conditional / sequence / await / unary), NOT a full
-/// expression evaluator: an identifier that never surfaces in these shapes is
-/// simply not collected (a conservative miss, never a false source link).
-pub(super) fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    collect_idents_into(expr, &mut out);
-    out
-}
-
-pub(super) fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    collect_source_paths_into(expr, &mut out);
-    out
-}
+use super::flatten_member_path;
 
 fn push_source_path(path: String, out: &mut Vec<String>) {
     if !out.iter().any(|existing| existing == &path) {
@@ -151,9 +132,19 @@ fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut Vec<String>
     }
 }
 
-pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
+/// Collect the bare identifier names referenced anywhere inside a sink argument
+/// expression, deduped in source order. Used by the analyze layer to back-trace
+/// the argument to a source-tainted local binding. This is a bounded, shallow
+/// structural walk over the common taint-carrying shapes (member roots, binary /
+/// template / call / paren / conditional / sequence / await / unary), NOT a full
+/// expression evaluator: an identifier that never surfaces in these shapes is
+/// simply not collected (a conservative miss, never a false source link).
+pub(super) fn collect_idents_into(
+    expr: &Expression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     match expr {
-        Expression::Identifier(ident) => push_ident(&ident.name, out),
+        Expression::Identifier(ident) => out(ident),
         Expression::ParenthesizedExpression(paren) => collect_idents_into(&paren.expression, out),
         Expression::TSAsExpression(ts_as) => collect_idents_into(&ts_as.expression, out),
         Expression::TSSatisfiesExpression(ts_sat) => collect_idents_into(&ts_sat.expression, out),
@@ -183,35 +174,50 @@ pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) 
     }
 }
 
-fn collect_binary_idents(bin: &BinaryExpression<'_>, out: &mut Vec<String>) {
+fn collect_binary_idents(
+    bin: &BinaryExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&bin.left, out);
     collect_idents_into(&bin.right, out);
 }
 
-fn collect_logical_idents(logical: &LogicalExpression<'_>, out: &mut Vec<String>) {
+fn collect_logical_idents(
+    logical: &LogicalExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&logical.left, out);
     collect_idents_into(&logical.right, out);
 }
 
-fn collect_conditional_idents(cond: &ConditionalExpression<'_>, out: &mut Vec<String>) {
+fn collect_conditional_idents(
+    cond: &ConditionalExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&cond.test, out);
     collect_idents_into(&cond.consequent, out);
     collect_idents_into(&cond.alternate, out);
 }
 
-fn collect_sequence_idents(seq: &SequenceExpression<'_>, out: &mut Vec<String>) {
+fn collect_sequence_idents(
+    seq: &SequenceExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for expr in &seq.expressions {
         collect_idents_into(expr, out);
     }
 }
 
-fn collect_template_idents(tpl: &TemplateLiteral<'_>, out: &mut Vec<String>) {
+fn collect_template_idents(
+    tpl: &TemplateLiteral<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for expr in &tpl.expressions {
         collect_idents_into(expr, out);
     }
 }
 
-fn collect_call_idents(call: &CallExpression<'_>, out: &mut Vec<String>) {
+fn collect_call_idents(call: &CallExpression<'_>, out: &mut dyn FnMut(&IdentifierReference<'_>)) {
     collect_idents_into(&call.callee, out);
     for arg in &call.arguments {
         if let Some(arg_expr) = arg.as_expression() {
@@ -220,7 +226,10 @@ fn collect_call_idents(call: &CallExpression<'_>, out: &mut Vec<String>) {
     }
 }
 
-fn collect_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
+fn collect_object_idents(
+    obj: &ObjectExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for prop in &obj.properties {
         match prop {
             ObjectPropertyKind::ObjectProperty(prop) => {
@@ -240,7 +249,10 @@ fn collect_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
     }
 }
 
-fn collect_array_idents(array: &ArrayExpression<'_>, out: &mut Vec<String>) {
+fn collect_array_idents(
+    array: &ArrayExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for element in &array.elements {
         if let Some(element_expr) = element.as_expression() {
             collect_idents_into(element_expr, out);

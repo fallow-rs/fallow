@@ -10,9 +10,6 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
-use super::visit_sink_argument_walk::{
-    collect_arg_idents, collect_arg_source_paths, collect_idents_into, collect_source_paths_into,
-};
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
 use super::visit_source_paths::join_member_path;
 use super::{
@@ -588,8 +585,8 @@ impl ModuleInfoExtractor {
             object_properties: Vec::new(),
             object_property_keys: Vec::new(),
             object_property_keys_complete: false,
-            arg_idents: collect_arg_idents(input_expr),
-            arg_source_paths: collect_arg_source_paths(input_expr),
+            arg_idents: self.collect_arg_idents(input_expr),
+            arg_source_paths: self.collect_arg_source_paths(input_expr),
             arg_reads_only_identifiers: false,
             span_start: expr.span.start,
             span_end: expr.span.end,
@@ -735,12 +732,12 @@ impl ModuleInfoExtractor {
             object_property_keys: object_keys.keys,
             object_property_keys_complete: object_keys.complete,
             arg_idents: if arg_is_non_literal {
-                collect_arg_idents(arg_expr)
+                self.collect_arg_idents(arg_expr)
             } else {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(arg_expr)
+                self.collect_arg_source_paths(arg_expr)
             } else {
                 Vec::new()
             },
@@ -1553,12 +1550,12 @@ impl ModuleInfoExtractor {
             object_property_keys: object_keys.keys,
             object_property_keys_complete: object_keys.complete,
             arg_idents: if arg_is_non_literal {
-                collect_arg_idents(&expr.right)
+                self.collect_arg_idents(&expr.right)
             } else {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(&expr.right)
+                self.collect_arg_source_paths(&expr.right)
             } else {
                 Vec::new()
             },
@@ -1595,8 +1592,8 @@ impl ModuleInfoExtractor {
         let mut arg_idents: Vec<String> = Vec::new();
         let mut arg_source_paths: Vec<String> = Vec::new();
         for substitution in &expr.quasi.expressions {
-            collect_idents_into(substitution, &mut arg_idents);
-            collect_source_paths_into(substitution, &mut arg_source_paths);
+            self.push_arg_idents(substitution, &mut arg_idents);
+            self.push_arg_source_paths(substitution, &mut arg_source_paths);
         }
         self.security_sinks.push(SinkSite {
             sink_shape: SinkShape::TaggedTemplate,
@@ -1737,8 +1734,8 @@ impl ModuleInfoExtractor {
             object_properties: object_literal_properties(value_expr),
             object_property_keys: object_keys.keys,
             object_property_keys_complete: object_keys.complete,
-            arg_idents: collect_arg_idents(value_expr),
-            arg_source_paths: collect_arg_source_paths(value_expr),
+            arg_idents: self.collect_arg_idents(value_expr),
+            arg_source_paths: self.collect_arg_source_paths(value_expr),
             arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: span.start,

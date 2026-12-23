@@ -9,6 +9,16 @@ use oxc_span::Span;
 
 use super::{ModuleInfoExtractor, PendingBindingForward};
 
+/// Move the offset in the `name#offset` key of a local. Two scripts of one
+/// component can declare the same name at the same offset of their own body.
+fn remap_symbol_key(key: &mut String, remap_start: &mut impl FnMut(u32) -> u32) {
+    if let Some((name, offset)) = key.rsplit_once('#')
+        && let Ok(offset) = offset.parse()
+    {
+        *key = format!("{name}#{}", remap_start(offset));
+    }
+}
+
 impl ModuleInfoExtractor {
     pub(crate) fn remap_spans_with(&mut self, mut remap: impl FnMut(Span) -> Span) {
         self.remap_graph_spans(&mut remap);
@@ -79,6 +89,14 @@ impl ModuleInfoExtractor {
             if binding.source_span_start != 0 {
                 binding.source_span_start = remap_start(binding.source_span_start);
             }
+            remap_symbol_key(&mut binding.local, &mut remap_start);
+        }
+        for ident in self
+            .security_sinks
+            .iter_mut()
+            .flat_map(|sink| &mut sink.arg_idents)
+        {
+            remap_symbol_key(ident, &mut remap_start);
         }
         for fact in &mut self.semantic_facts {
             if let fallow_types::extract::SemanticFact::NewDynamicImportMember(span_start)

@@ -615,6 +615,7 @@ impl ModuleInfoExtractor {
         }
         self.record_source_returning_helper_from_variable_declarator(decl, declarator, init);
         self.record_sanitizer_helper_from_variable_declarator(decl, declarator, init);
+        self.record_procedure_input_declarator(&declarator.id, init);
         if let BindingPattern::ObjectPattern(pattern) = &declarator.id {
             self.record_sink_pattern_bindings(pattern, init);
             self.record_tainted_destructure_bindings(pattern, init);

@@ -1,8 +1,11 @@
 //! Route and procedure callback helpers for security source extraction.
 
 use oxc_ast::ast::*;
+use oxc_span::GetSpan;
+use rustc_hash::FxHashMap;
 
-use super::unwrap_parens;
+use super::{unwrap_parens, unwrap_static_expr};
+use crate::js_text::JsText;
 
 pub(super) fn is_http_route_handler_name(name: &str) -> bool {
     matches!(
@@ -22,22 +25,67 @@ pub(super) fn is_trpc_procedure_method(method: &str) -> bool {
     matches!(method, "query" | "mutation" | "subscription")
 }
 
-pub(super) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
-    let Expression::StaticMemberExpression(member) = unwrap_parens(expr) else {
-        return false;
-    };
-    member.property.name == method && trpc_chain_has_procedure(&member.object)
+/// Tells whether the receiver of `.query`, `.mutation` or `.subscription` is a
+/// tRPC procedure: the chain has a `procedure` name, or it calls
+/// `.input(schema)`. The second form covers a builder that a project function
+/// returns, such as `withPermission("read").input(schema).mutation(...)`.
+///
+/// The receivers of one chain start at the same offset. The visitor asks for
+/// the longest one first, so one answer also covers the shorter receivers.
+#[derive(Default)]
+pub(in crate::visitor) struct TrpcReceivers {
+    /// The end of the procedure in the chain at each offset, or `None` for a
+    /// chain without one.
+    by_start: FxHashMap<u32, Option<u32>>,
 }
 
-fn trpc_chain_has_procedure(expr: &Expression<'_>) -> bool {
-    match unwrap_parens(expr) {
-        Expression::Identifier(ident) => ident.name.to_ascii_lowercase().ends_with("procedure"),
-        Expression::StaticMemberExpression(member) => {
-            member.property.name == "procedure" || trpc_chain_has_procedure(&member.object)
+impl TrpcReceivers {
+    pub(super) fn is_procedure(&mut self, receiver: &Expression<'_>) -> bool {
+        let span = receiver.span();
+        match self.by_start.get(&span.start) {
+            Some(None) => return false,
+            Some(Some(end)) if *end <= span.end => return true,
+            _ => {}
         }
-        Expression::CallExpression(call) => trpc_chain_has_procedure(&call.callee),
-        _ => false,
+        let end = trpc_procedure_end(receiver);
+        self.by_start.insert(span.start, end);
+        end.is_some()
     }
+}
+
+/// The end of the outermost part of `expr` that makes it a tRPC procedure.
+fn trpc_procedure_end(expr: &Expression<'_>) -> Option<u32> {
+    let mut expr = expr;
+    loop {
+        crate::cost::walk_step();
+        let value = unwrap_static_expr(expr);
+        let end = value.span().end;
+        expr = match value {
+            Expression::Identifier(ident) => {
+                let is_procedure = ident.name.to_ascii_lowercase().ends_with("procedure");
+                return is_procedure.then_some(end);
+            }
+            Expression::CallExpression(call) => {
+                if has_static_name(&call.callee, "input") {
+                    return Some(end);
+                }
+                &call.callee
+            }
+            value => {
+                if has_static_name(value, "procedure") {
+                    return Some(end);
+                }
+                value.as_member_expression()?.object()
+            }
+        };
+    }
+}
+
+fn has_static_name(expr: &Expression<'_>, name: &str) -> bool {
+    unwrap_static_expr(expr)
+        .as_member_expression()
+        .and_then(MemberExpression::static_property_name)
+        .is_some_and(|property| property.text() == name)
 }
 
 pub(super) fn is_framework_route_receiver_path(callee_path: &str, method: &str) -> bool {

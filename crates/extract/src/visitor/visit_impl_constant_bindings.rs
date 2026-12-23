@@ -24,6 +24,7 @@ use crate::template_usage::StaticSinkValue;
 
 use super::super::ModuleInfoExtractor;
 use super::unwrap_static_expr;
+use super::visit_procedure_input::ProcedureInputs;
 
 /// The value of a function-scope `const` that cannot carry caller input.
 #[derive(Debug, Clone)]
@@ -75,8 +76,11 @@ impl ConstantBindings {
 /// Collects the names that a program writes: an assignment, an update, a
 /// `for...in` or `for...of` head, a destructuring assignment, a write through
 /// a TypeScript wrapper such as `(x as T) = v`, or a `var` declaration.
+///
+/// It also looks for a procedure call, so that one pass serves both.
 struct WrittenNames<'s> {
     names: &'s mut FxHashSet<String>,
+    procedures: &'s mut ProcedureInputs,
 }
 
 fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
@@ -87,6 +91,11 @@ fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
 }
 
 impl<'a> Visit<'a> for WrittenNames<'_> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.procedures.record_call(call);
+        walk::walk_call_expression(self, call);
+    }
+
     fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
         let name = match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.as_str()),
@@ -131,16 +140,19 @@ impl<'a> Visit<'a> for WrittenNames<'_> {
 }
 
 impl ModuleInfoExtractor {
-    /// Record the names that `program` writes. An SFC visits several
-    /// programs with one extractor, so the set keeps the names of each.
+    /// Record the names that `program` writes, and its procedure input. An SFC
+    /// visits several programs with one extractor, so the set keeps the names
+    /// of each.
     pub(in crate::visitor) fn record_program_written_names(&mut self, program: &Program<'_>) {
         if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         WrittenNames {
             names: &mut self.constant_bindings.written,
+            procedures: &mut self.procedure_inputs,
         }
         .visit_program(program);
+        self.resolve_procedure_inputs(program);
     }
 
     /// Record the value of a `const` (or the absence of one for `let` and

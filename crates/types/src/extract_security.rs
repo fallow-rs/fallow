@@ -119,7 +119,9 @@ pub struct SanitizedSinkArg {
 /// (`const { id } = req.query` -> `{ local: "id", source_path: "req.query" }`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, bitcode::Encode, bitcode::Decode)]
 pub struct TaintedBinding {
-    /// The local binding name introduced by the declarator.
+    /// The local binding name introduced by the declarator. A local that holds
+    /// tRPC or oRPC procedure input has the key `name#offset`, which matches
+    /// only the reads of that one binding.
     pub local: String,
     /// The flattened object member-access path the binding was sourced from.
     pub source_path: String,
@@ -316,7 +318,8 @@ pub struct SinkSite {
     /// token-like `Math.random()` assignment target. Deduped in source order.
     /// Used by the analyze layer to back-trace the sink argument to a known
     /// untrusted source or to apply narrow context gates. Intra-module,
-    /// name-based, conservative; it is never a taint proof.
+    /// name-based, conservative; it is never a taint proof. A read of a local
+    /// that holds procedure input also adds the key of its [`TaintedBinding`].
     pub arg_idents: Vec<String>,
     /// Flattened static member paths referenced inside the captured non-literal
     /// sink argument. Includes both the full path and source-object path for

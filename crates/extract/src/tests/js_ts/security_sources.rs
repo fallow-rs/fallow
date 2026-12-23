@@ -1,6 +1,12 @@
 //! Issue #859: extract-layer capture of sink argument identifiers and
 //! tainted-source bindings that feed the analyze-layer source-to-sink trace.
 
+use std::path::Path;
+
+use fallow_types::discover::FileId;
+use fallow_types::extract::ModuleInfo;
+
+use crate::parse_source_to_module;
 use crate::tests::{parse_ts, parse_tsx};
 
 #[test]
@@ -548,27 +554,6 @@ fn plain_object_method_with_destructured_second_param_is_not_a_resolver() {
 }
 
 #[test]
-fn trpc_procedure_destructured_input_records_source() {
-    let info = parse_ts(
-        r"
-        export const router = t.router({
-            user: t.procedure
-                .input(schema)
-                .query(({ input }) => {
-                    eval(input.id);
-                }),
-        });
-        ",
-    );
-    let binding = info
-        .tainted_bindings()
-        .iter()
-        .find(|b| b.local == "input")
-        .expect("tRPC input source");
-    assert_eq!(binding.source_path, "trpc.procedure-input");
-}
-
-#[test]
 fn orpc_handler_records_only_the_input_of_its_options() {
     let info = parse_ts(
         r"
@@ -585,7 +570,8 @@ fn orpc_handler_records_only_the_input_of_its_options() {
         .tainted_bindings()
         .iter()
         .filter(|binding| binding.source_path == "orpc.procedure-input")
-        .map(|binding| binding.local.as_str())
+        // The key of a procedure local is `name#offset`.
+        .filter_map(|binding| binding.local.split('#').next())
         .collect();
     assert_eq!(locals, ["url", "b", "first", "rest"]);
 }
@@ -597,6 +583,367 @@ fn non_trpc_query_callback_does_not_record_input_source() {
         info.tainted_bindings()
             .iter()
             .all(|b| b.source_path != "trpc.procedure-input")
+    );
+}
+
+/// The procedure sources that each `eval` argument reads, directly or through
+/// a local, in source order. Two sources of one argument give `orpc+trpc`.
+fn procedure_sources_of_evals(info: &ModuleInfo) -> Vec<Option<String>> {
+    let mut sinks: Vec<_> = info
+        .security_sinks()
+        .iter()
+        .filter(|sink| sink.callee_path == "eval")
+        .collect();
+    sinks.sort_by_key(|sink| sink.span_start);
+    sinks
+        .into_iter()
+        .map(|sink| {
+            let from_locals = info
+                .tainted_bindings()
+                .iter()
+                .filter(|binding| sink.arg_idents.contains(&binding.local))
+                .map(|binding| &binding.source_path);
+            let mut sources: Vec<_> = sink
+                .arg_source_paths
+                .iter()
+                .chain(from_locals)
+                .filter_map(|path| path.strip_suffix(".procedure-input"))
+                .collect();
+            sources.sort_unstable();
+            sources.dedup();
+            (!sources.is_empty()).then(|| sources.join("+"))
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_procedure_sources(source: &str, expected: &[Option<&str>]) {
+    let found = procedure_sources_of_evals(&parse_ts(source));
+    let found: Vec<_> = found.iter().map(Option::as_deref).collect();
+    assert_eq!(found, expected, "{source}");
+}
+
+const TRPC: Option<&str> = Some("trpc");
+const ORPC: Option<&str> = Some("orpc");
+const BOTH: Option<&str> = Some("orpc+trpc");
+
+#[test]
+fn a_procedure_callback_reads_its_input_from_its_options() {
+    for (source, expected) in [
+        (
+            "t.procedure.input(schema).query(({ input }) => eval(input.id));",
+            TRPC,
+        ),
+        ("t.procedure.query((opts) => eval(opts.input.id));", TRPC),
+        (
+            "t.procedure.mutation(async function (o) { eval(`${o.input}`); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.subscription((async (o: any) => eval(o.input.a.b)) as any);",
+            TRPC,
+        ),
+        ("t.procedure.query((o) => eval(o['input'].id));", TRPC),
+        (
+            "t.procedure.query((o) => eval((o as Opts).input.id));",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { const id = o.input.id; eval(id); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { const { id } = o.input; eval(id); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { const { ctx, input: { id } } = o; eval(id); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.query(({ ctx, ...rest }) => eval(rest.input.id));",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { const all = o; eval(all.input.id); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.query(({ input }) => { const all = input; eval(`${all}`); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { [1].map(() => eval(o.input.id)); });",
+            TRPC,
+        ),
+        (
+            "function pick(req) { return req.input.id; }
+             t.procedure.query((o) => { const id = pick(o); eval(id); });",
+            TRPC,
+        ),
+        (
+            "export namespace N { export const r = t.procedure.query((o) => eval(o.input.id)); }",
+            TRPC,
+        ),
+        (
+            "allow(role).input(schema).mutation(({ input }) => eval(input.id));",
+            TRPC,
+        ),
+        (
+            "t.procedure.query((o) => { const [id] = o.input; eval(id); });",
+            TRPC,
+        ),
+        (
+            "function pick(input) { return input.id; }
+             t.procedure.query(({ input }) => { const id = pick(input) as string; eval(id); });",
+            TRPC,
+        ),
+        ("(t.procedure as P).query((o) => eval(o.input.id));", TRPC),
+        ("t['procedure']!.query((o) => eval(o.input.id));", TRPC),
+        (
+            "(allow(role)['input'](schema) satisfies P).query((o) => eval(o.input.id));",
+            TRPC,
+        ),
+        ("os.handler((opts) => eval(opts.input.id));", ORPC),
+        ("os['handler'](({ input }) => eval(input.id));", ORPC),
+    ] {
+        assert_procedure_sources(source, &[expected]);
+    }
+}
+
+#[test]
+fn a_named_callback_or_a_middleware_reads_the_procedure_input() {
+    for (source, expected) in [
+        // A callback that the file declares by name, before or after the call.
+        (
+            "const run = (o) => eval(o.input.id); t.procedure.query(run);",
+            TRPC,
+        ),
+        (
+            "os.handler(run); async function run(o) { eval(o.input.id); }",
+            ORPC,
+        ),
+        (
+            "function run({ input: value }) { eval(value.id); } os.handler(run);",
+            ORPC,
+        ),
+        (
+            "function run(o) { eval(o.input.id); } function add() { type run = 1; os.handler(run); }",
+            ORPC,
+        ),
+        (
+            "const run = (o) => eval(o.input.id); const alias = run; t.procedure.query(alias);",
+            TRPC,
+        ),
+        (
+            "let run; run = (o) => eval(o.input.id); t.procedure.query(run);",
+            TRPC,
+        ),
+        // The declared dependency selects one of the sources later.
+        (
+            "function run(o) { eval(o.input.id); } os.handler(run); t.procedure.query(run);",
+            BOTH,
+        ),
+        // Middleware.
+        (
+            "t.procedure.use(({ input, next }) => { eval(input.id); return next(); });",
+            TRPC,
+        ),
+        (
+            "t.middleware((opts) => { eval(opts.input.id); return opts.next(); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.use((o) => { const { next } = o; eval(o.input.id); return next(); });",
+            TRPC,
+        ),
+        (
+            "t.procedure.use((o) => { const all = o; eval(all.input.id); return all.next(); });",
+            TRPC,
+        ),
+        (
+            "os.middleware(({ next }, input) => { eval(input.id); return next(); });",
+            ORPC,
+        ),
+        (
+            "os.use((options, { id }) => { eval(id); return options.next(); });",
+            ORPC,
+        ),
+        (
+            "base.use(check, (input) => input);
+             function check({ next }, value) { eval(value.id); return next(); }",
+            ORPC,
+        ),
+    ] {
+        assert_procedure_sources(source, &[expected]);
+    }
+}
+
+#[test]
+fn a_procedure_input_stays_in_its_scope() {
+    for (source, expected) in [
+        ("t.procedure.query((opts) => eval(opts.ctx.id));", None),
+        ("t.procedure.query((opts) => eval(opts.inputs.id));", None),
+        ("t.procedure.query((opts) => eval(opts));", None),
+        (
+            "t.procedure.query((o) => { const { ctx } = o; eval(ctx.id); });",
+            None,
+        ),
+        ("t.procedure.query((input) => eval(input.ctx.id));", None),
+        // An inner binding hides the options object.
+        (
+            "t.procedure.query((o) => list.map((o) => eval(o.input.id)));",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { { const o = load(); eval(o.input.id); } });",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { try { o.next(); } catch (o) { eval(o.input.id); } });",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { function f() { { var o = load(); } eval(o.input.id); } });",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { const g = function o() { eval(o.input.id); }; });",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { function h(...[o]) { eval(o.input.id); } });",
+            None,
+        ),
+        // Another function uses the same names.
+        (
+            "t.procedure.query((o) => o.input.id); const other = (o) => eval(o.input.id);",
+            None,
+        ),
+        (
+            "t.procedure.query(({ input }) => input); const other = (input) => eval(input.id);",
+            None,
+        ),
+        (
+            "t.procedure.query((o) => { const id = o.input.id; return id; });
+             const other = (o) => { const id = o.ctx.id; eval(id); };",
+            None,
+        ),
+        // A middleware of oRPC does not change the source of a tRPC resolver.
+        (
+            "os.use(({ next }, input) => next());
+             t.procedure.query(({ input }) => eval(input.id));",
+            TRPC,
+        ),
+        ("db.query((opts) => eval(opts.input.id));", None),
+        ("app.use((req, res) => eval(res.id));", None),
+        ("emitter.use((o) => eval(o.input.id));", None),
+        (
+            "const lib = { use(f) { f({ input: 1, next() {} }); } };
+             lib.use((o) => { eval(o.input); o.next(); });",
+            None,
+        ),
+        // The name in the call refers to another function.
+        (
+            "function run(o) { eval(o.input.id); } const add = (run) => t.procedure.query(run);",
+            None,
+        ),
+        (
+            "let run = (o) => eval(o.input.id); run = safe; t.procedure.query(run);",
+            None,
+        ),
+    ] {
+        assert_procedure_sources(source, &[expected]);
+    }
+    // A function with the name of the helper is not the helper.
+    for helper in ["{ var pick = (x) => x.ctx.id; }", "pick = (x) => x.ctx.id;"] {
+        assert_procedure_sources(
+            &format!(
+                "function pick(x) {{ return x.input.id; }}
+                 t.procedure.query((o) => {{ {helper} const id = pick(o); eval(id); }});"
+            ),
+            &[None],
+        );
+    }
+    assert_procedure_sources(
+        "function run(o) { eval(o.input.id); }
+         function add() { { var run = (o) => eval(o.input.id); } t.procedure.query(run); }",
+        &[None, TRPC],
+    );
+}
+
+#[test]
+fn a_value_without_input_replaces_the_procedure_input() {
+    for (body, expected) in [
+        (
+            "eval(o.input.id); o = { input: { id: 1 } }; eval(o.input.id);",
+            [TRPC, None],
+        ),
+        (
+            "let id = o.input.id; eval(id); id = 'ok'; eval(id);",
+            [TRPC, None],
+        ),
+        (
+            "var id = o.input.id; eval(id); var id = o.ctx.id; eval(id);",
+            [TRPC, None],
+        ),
+        (
+            "eval(o.input); o.input = 'ok'; eval(o.input);",
+            [TRPC, None],
+        ),
+        (
+            "let id = o.input.id; for (id of list) { eval(id); } eval(id);",
+            [None, TRPC],
+        ),
+        (
+            "let all = o; all = o.ctx; eval(all.input.id); eval(o.input.id);",
+            [None, TRPC],
+        ),
+        // The new value still holds input, or the write can be skipped.
+        (
+            "let id = o.input.id; id = id.trim(); eval(id); eval(1 + id);",
+            [TRPC, TRPC],
+        ),
+        (
+            "let id = o.input.id; if (!id) id = 'none'; eval(id); if (!id) { id = 'none'; } eval(id);",
+            [TRPC, TRPC],
+        ),
+        (
+            "let id = o.input.id; id ||= 'none'; eval(id); const reset = () => { id = ''; }; eval(id);",
+            [TRPC, TRPC],
+        ),
+    ] {
+        let source = format!("t.procedure.query((o) => {{ {body} }});");
+        assert_procedure_sources(&source, &expected);
+    }
+}
+
+#[test]
+fn each_component_script_keeps_its_procedure_source() {
+    // Both scripts declare `id` at the same offset of their own body.
+    let source = "<script>\nt.procedure.query(o=>{const id=o.input.id;eval(id)})\n</script>\n\
+                  <script setup>\n       os.handler(o=>{const id=o.input.id;eval(id)})\n</script>\n";
+    let info = parse_source_to_module(FileId(0), Path::new("a.vue"), source, 0, false);
+    let found = procedure_sources_of_evals(&info);
+    let found: Vec<_> = found.iter().map(Option::as_deref).collect();
+    assert_eq!(found, [TRPC, ORPC]);
+}
+
+#[test]
+fn many_procedures_keep_the_input_of_the_first_one() {
+    let source = format!(
+        "t.procedure.query(({{ input }}) => eval(input.id));{}",
+        "t.procedure.query((o) => o.input);".repeat(5000)
+    );
+    assert_procedure_sources(&source, &[TRPC]);
+}
+
+#[test]
+fn procedure_input_keeps_the_taint_depth_limit() {
+    let chain = "const a = input; const b = a; eval(b); const c = b; eval(c);";
+    assert_procedure_sources(
+        &format!("t.procedure.query(({{ input }}) => {{ {chain} }});"),
+        &[TRPC, None],
     );
 }
 

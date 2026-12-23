@@ -134,13 +134,15 @@ fn graphql_resolver_args_requires_enabler() {
 #[test]
 fn trpc_procedure_input_is_source_backed() {
     let results = analyze_fixture("security-framework-entry-sources-899-trpc");
-    let finding = tainted_sink_at_line(&results, 13);
-    assert!(finding.source_backed);
-    assert!(
-        finding.evidence.contains("trpc procedure input"),
-        "evidence should name the matched tRPC source: {}",
-        finding.evidence
-    );
+    for line in [13, 16] {
+        let finding = tainted_sink_at_line(&results, line);
+        assert!(finding.source_backed, "line {line}");
+        assert!(
+            finding.evidence.contains("trpc procedure input"),
+            "evidence should name the matched tRPC source: {}",
+            finding.evidence
+        );
+    }
 }
 
 #[test]

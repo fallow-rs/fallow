@@ -102,6 +102,8 @@ mod visit_passed_on_locals;
 mod visit_pinia;
 #[path = "visit_impl_playwright.rs"]
 mod visit_playwright;
+#[path = "visit_impl_procedure_input.rs"]
+pub(super) mod visit_procedure_input;
 #[path = "visit_impl_program_facts.rs"]
 mod visit_program_facts;
 #[path = "visit_impl_projections.rs"]
@@ -188,7 +190,7 @@ mod visit_top_level_declarations;
 mod visit_value_bindings;
 #[path = "visit_impl_walk_records.rs"]
 mod visit_walk_records;
-use taint_chain::collect_chained_taint_idents;
+use taint_chain::{collect_chained_taint_idents, for_each_chained_value};
 use visit_expression_shapes::*;
 pub use visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 pub(super) use visit_source_paths::join_member_path;

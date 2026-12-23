@@ -20,42 +20,53 @@ use super::*;
 ///   sanitizers live; #878 already covers proven helper-return shapes
 /// - logical / conditional / sequence expressions (`a || "x"`, `c ? a : b`)
 pub(super) fn collect_chained_taint_idents(expr: &Expression<'_>, out: &mut Vec<String>) {
+    for_each_chained_value(expr, &mut |value| {
+        if let Expression::Identifier(ident) = value {
+            push_ident(ident.name.as_str(), out);
+        }
+    });
+}
+
+/// Visit each value that `expr` passes on through the shapes above.
+pub(super) fn for_each_chained_value(
+    expr: &Expression<'_>,
+    visit: &mut dyn FnMut(&Expression<'_>),
+) {
     match expr {
-        Expression::Identifier(ident) => push_ident(ident.name.as_str(), out),
         Expression::ParenthesizedExpression(paren) => {
-            collect_chained_taint_idents(&paren.expression, out);
+            for_each_chained_value(&paren.expression, visit);
         }
         Expression::TSAsExpression(ts_as) => {
-            collect_chained_taint_idents(&ts_as.expression, out);
+            for_each_chained_value(&ts_as.expression, visit);
         }
         Expression::TSSatisfiesExpression(ts_sat) => {
-            collect_chained_taint_idents(&ts_sat.expression, out);
+            for_each_chained_value(&ts_sat.expression, visit);
         }
         Expression::TSNonNullExpression(ts_non_null) => {
-            collect_chained_taint_idents(&ts_non_null.expression, out);
+            for_each_chained_value(&ts_non_null.expression, visit);
         }
         Expression::AwaitExpression(await_expr) => {
-            collect_chained_taint_idents(&await_expr.argument, out);
+            for_each_chained_value(&await_expr.argument, visit);
         }
         Expression::TemplateLiteral(template) => {
             for expression in &template.expressions {
-                collect_chained_taint_idents(expression, out);
+                for_each_chained_value(expression, visit);
             }
         }
         Expression::BinaryExpression(binary)
             if binary.operator == oxc_ast::ast::BinaryOperator::Addition =>
         {
-            collect_chained_taint_idents(&binary.left, out);
-            collect_chained_taint_idents(&binary.right, out);
+            for_each_chained_value(&binary.left, visit);
+            for_each_chained_value(&binary.right, visit);
         }
         Expression::ObjectExpression(object) => {
             for property in &object.properties {
                 let ObjectPropertyKind::ObjectProperty(property) = property else {
                     continue;
                 };
-                collect_chained_taint_idents(&property.value, out);
+                for_each_chained_value(&property.value, visit);
             }
         }
-        _ => {}
+        _ => visit(expr),
     }
 }

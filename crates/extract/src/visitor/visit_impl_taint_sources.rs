@@ -12,13 +12,12 @@ use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, ORPC_INPUT_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE,
-    apply_source_return_path, binding_source_path_candidates, callback_params, callee_method_name,
+    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, apply_source_return_path,
+    binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
     function_body_has_use_server, function_like_params, is_framework_route_receiver_path,
-    is_http_route_handler_name, is_route_registration_method, is_trpc_procedure_callee,
-    is_trpc_procedure_method, last_callback_params, route_callback_params, source_returning_helper,
-    unwrap_parens,
+    is_http_route_handler_name, is_route_registration_method, last_callback_params,
+    route_callback_params, source_returning_helper, unwrap_parens,
 };
 
 /// The root operation types of a GraphQL schema.
@@ -52,7 +51,7 @@ impl ModuleInfoExtractor {
     /// `or_insert`) and the SHALLOWER hop depth, so a direct source capture
     /// (hop 1) is never demoted past the chain cap by a chained re-record of
     /// the same pair, and a chained record is never inflated by a later one.
-    fn push_tainted_binding(&mut self, binding: TaintedBinding, hop: u8) {
+    pub(super) fn push_tainted_binding(&mut self, binding: TaintedBinding, hop: u8) {
         debug_assert_eq!(
             self.tainted_bindings.len(),
             self.tainted_binding_hops.len(),
@@ -486,24 +485,6 @@ impl ModuleInfoExtractor {
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_first_param_source(params, MCP_TOOL_INPUT_SOURCE);
-            return;
-        }
-        if is_trpc_procedure_method(method)
-            && is_trpc_procedure_callee(&call.callee, method)
-            && let Some(params) = last_callback_params(&call.arguments)
-        {
-            self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
-            return;
-        }
-        // An oRPC handler takes one options object. Real projects build their
-        // procedures in a shared module, so the chain root says nothing about
-        // the framework. The `orpc.procedure-input` source row needs `@orpc/server` as a
-        // declared dependency.
-        if method == "handler"
-            && let Some(param) =
-                last_callback_params(&call.arguments).and_then(|params| params.items.first())
-        {
-            self.record_named_pattern_source(&param.pattern, &["input"], ORPC_INPUT_SOURCE);
         }
     }
 
