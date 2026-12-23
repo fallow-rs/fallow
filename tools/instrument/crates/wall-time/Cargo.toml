@@ -1,0 +1,41 @@
+[package]
+name = "fallow_coverage_extensions"
+version.workspace = true
+authors.workspace = true
+categories = ["development-tools::testing", "web-programming"]
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+publish = false
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Fallow extensions of oxc_coverage_instrument: wall-time sampling and the function identity overlay"
+
+[lints]
+workspace = true
+
+[features]
+default = ["typescript"]
+# `InstrumentOptions::typescript` of the instrumenter, as in that crate.
+typescript = ["oxc_coverage_instrument/typescript"]
+
+[dependencies]
+oxc_coverage_instrument = { workspace = true, features = ["ast-api"] }
+oxc_coverage_transform = { workspace = true }
+oxc_coverage_types = { workspace = true }
+
+oxc_allocator = { workspace = true }
+oxc_ast = { workspace = true }
+oxc_ast_visit = { workspace = true }
+oxc_parser = { workspace = true }
+oxc_semantic = { workspace = true }
+oxc_span = { workspace = true }
+oxc_syntax = { workspace = true }
+oxc_traverse = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+oxc_codegen = { workspace = true }
+oxc_sourcemap = { workspace = true }
