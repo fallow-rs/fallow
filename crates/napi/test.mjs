@@ -713,13 +713,6 @@ for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["archit
 }
 {
   const project = makeFixture();
-  const git = (...args) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-      cwd: project,
-    });
-  git("init", "-q");
-  git("add", ".");
-  git("-c", "commit.gpgsign=false", "commit", "-qm", "base");
   writeFileSync(join(project, "src/added.ts"), "export const added = 1;\n");
   for (const [filters, present, absent] of [
     [{ onlyAnalyses: ["architecture"] }, "architecture", "dead-code"],
