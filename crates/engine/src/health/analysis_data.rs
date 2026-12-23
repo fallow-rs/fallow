@@ -160,6 +160,10 @@ fn prepare_shared_analysis_output(
         None => crate::dead_code::analyze_with_parse_result(config, modules)
             .map_err(|e| HealthError::message(format!("analysis failed: {e}"), 2))?,
     };
+    // The caller can pass results that a rule pass filtered for a report. The
+    // vital signs and file scores measure the code, so they count the findings
+    // that the cascade filter hid.
+    artifacts.results.restore_cascade_findings();
     // The detector runs for the whole project when only an override enables
     // `prop-drilling`. Drop the chains whose source file resolves to `off`.
     crate::effective_severity::apply_prop_drilling_severities(&mut artifacts.results, config);
