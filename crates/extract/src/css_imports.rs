@@ -1,0 +1,263 @@
+//! The imports of a stylesheet: the directives that name a file or a package.
+
+use std::sync::LazyLock;
+
+use fallow_types::extract::{
+    ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
+};
+use oxc_span::Span;
+
+use crate::css::{CSS_APPLY_RE, CSS_TAILWIND_RE, mask_css_comments};
+use crate::{ImportInfo, ImportedName};
+
+/// Regex to extract CSS @import sources.
+/// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
+static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(
+        r#"@import\s+(?:url\(\s*(?:["']([^"']+)["']|([^)]+))\s*\)|["']([^"']+)["'])"#,
+    )
+});
+
+/// Regex to extract SCSS @use and @forward sources.
+/// Matches: @use "path"; @use 'path'; @forward "path"; @forward 'path';
+static SCSS_USE_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+["']([^"']+)["']"#));
+
+/// Regex to extract Tailwind CSS @plugin sources.
+/// Matches: @plugin "package"; @plugin 'package'; @plugin "./local-plugin.js";
+static CSS_PLUGIN_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@plugin\s+["']([^"']+)["']"#));
+
+/// A CSS import source with both the literal source and fallow's resolver-normalized form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CssImportSource {
+    /// The import source exactly as it appeared in `@import` / `@use` / `@forward` / `@plugin`.
+    pub raw: String,
+    /// The source normalized for fallow's resolver (`variables` -> `./variables` in SCSS).
+    pub normalized: String,
+    /// Whether this source came from Tailwind CSS `@plugin`.
+    pub is_plugin: bool,
+    /// Span of the source specifier in the original CSS/SCSS input.
+    pub span: Span,
+}
+
+/// Returns true if a CSS import source is a remote URL or data URI that should be skipped.
+pub fn is_css_url_import(source: &str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://") || source.starts_with("data:")
+}
+
+/// Normalize a CSS/SCSS import path to use `./` prefix for relative paths.
+/// Bare file names such as `reset.css` stay relative for CSS ergonomics, while
+/// package subpaths such as `tailwindcss/theme.css` stay bare so bundler-style
+/// package CSS imports resolve through `node_modules`.
+///
+/// When `is_scss` is true, extensionless specifiers that are not SCSS built-in
+/// modules (`sass:*`) are treated as relative imports (SCSS partial convention).
+/// This handles `@use 'variables'` resolving to `./_variables.scss`.
+///
+/// Scoped npm packages (`@scope/pkg`) are always kept bare, even when they have
+/// CSS extensions (e.g., `@fontsource/monaspace-neon/400.css`). Bundlers like
+/// Vite resolve these from node_modules, not as relative paths.
+///
+/// In Sass, a `pkg:` URL and a webpack `~` prefix name a package, so the result
+/// is the bare package path without the prefix. In plain CSS, the same text can
+/// be the start of a file name.
+pub fn normalize_css_import_path(path: String, is_scss: bool) -> String {
+    if is_scss && let Some(package_path) = strip_package_prefix(&path) {
+        return package_path.to_owned();
+    }
+    if path.starts_with('.') || path.starts_with('/') || path.contains("://") {
+        return path;
+    }
+    if path.starts_with('@') && path.contains('/') {
+        return path;
+    }
+    let path_ref = std::path::Path::new(&path);
+    if !is_scss
+        && path.contains('/')
+        && path_ref
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(is_style_extension)
+    {
+        return path;
+    }
+    let ext = std::path::Path::new(&path)
+        .extension()
+        .and_then(|e| e.to_str());
+    match ext {
+        Some(e) if is_style_extension(e) => format!("./{path}"),
+        _ => {
+            if is_scss && !path.contains(':') {
+                format!("./{path}")
+            } else {
+                path
+            }
+        }
+    }
+}
+
+/// The package path of `pkg:<package>/<path>` or `~<package>/<path>`.
+///
+/// Webpack also applies its aliases to the text after `~`, so `~@/styles` gives
+/// `@/styles`. `~/` and `~~/` are path aliases themselves and stay as they are.
+fn strip_package_prefix(source: &str) -> Option<&str> {
+    source.strip_prefix("pkg:").or_else(|| {
+        source
+            .strip_prefix('~')
+            .filter(|path| !path.is_empty() && !path.starts_with(['/', '~']))
+    })
+}
+
+fn is_style_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("css")
+        || ext.eq_ignore_ascii_case("scss")
+        || ext.eq_ignore_ascii_case("sass")
+        || ext.eq_ignore_ascii_case("less")
+}
+
+/// Normalize a Tailwind CSS `@plugin` target.
+///
+/// Unlike SCSS `@use`, extensionless targets such as `daisyui` are package
+/// specifiers, not local partials. Keep bare specifiers bare and only preserve
+/// explicit relative/root-relative paths.
+fn normalize_css_plugin_path(path: String) -> String {
+    path
+}
+
+/// Extract `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+///
+/// Returns both the raw source and the normalized source. URL imports
+/// (`http://`, `https://`, `data:`) are skipped. Use [`extract_css_imports`]
+/// when only the normalized form is needed.
+///
+/// Regex-based by design: this path also handles the SCSS `@use` / `@forward`
+/// forms, which lightningcss does not parse, so unlike class extraction there is
+/// no parser-backed set to defer the membership decision to.
+#[must_use]
+pub fn extract_css_import_sources(source: &str, is_scss: bool) -> Vec<CssImportSource> {
+    import_sources_from_masked(&mask_css_comments(source, is_scss), is_scss)
+}
+
+/// [`extract_css_import_sources`] on a source whose comments are already
+/// masked by [`mask_css_comments`].
+pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImportSource> {
+    let mut out = Vec::new();
+
+    for cap in CSS_IMPORT_RE.captures_iter(stripped) {
+        let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3));
+        if let Some(m) = raw {
+            let (src, span) = trimmed_match_with_span(m);
+            if !src.is_empty() && !is_css_url_import(&src) {
+                out.push(CssImportSource {
+                    normalized: normalize_css_import_path(src.clone(), is_scss),
+                    raw: src,
+                    is_plugin: false,
+                    span,
+                });
+            }
+        }
+    }
+
+    if is_scss {
+        for cap in SCSS_USE_RE.captures_iter(stripped) {
+            if let Some(m) = cap.get(1).filter(|m| !m.as_str().trim().is_empty()) {
+                let (raw, span) = trimmed_match_with_span(m);
+                out.push(CssImportSource {
+                    normalized: normalize_css_import_path(raw.clone(), true),
+                    raw,
+                    is_plugin: false,
+                    span,
+                });
+            }
+        }
+    }
+
+    for cap in CSS_PLUGIN_RE.captures_iter(stripped) {
+        if let Some(m) = cap.get(1) {
+            let (raw, span) = trimmed_match_with_span(m);
+            if !raw.is_empty() && !is_css_url_import(&raw) {
+                out.push(CssImportSource {
+                    normalized: normalize_css_plugin_path(raw.clone()),
+                    raw,
+                    is_plugin: true,
+                    span,
+                });
+            }
+        }
+    }
+
+    out
+}
+
+pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
+    let raw = m.as_str();
+    let trimmed_start = raw.len() - raw.trim_start().len();
+    let trimmed_end = raw.trim_end().len().max(trimmed_start);
+    let start = m.start() + trimmed_start;
+    let end = m.start() + trimmed_end;
+    (raw.trim().to_string(), Span::new(start as u32, end as u32))
+}
+
+/// Extract normalized `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+///
+/// Returns specifiers normalized via `normalize_css_import_path`. URL imports
+/// (`http://`, `https://`, `data:`) are skipped. Used by callers that only need
+/// entry/dependency source paths; callers that need import kind information
+/// should use [`extract_css_import_sources`].
+#[must_use]
+pub fn extract_css_imports(source: &str, is_scss: bool) -> Vec<String> {
+    extract_css_import_sources(source, is_scss)
+        .into_iter()
+        .map(|source| source.normalized)
+        .collect()
+}
+
+/// Build the import edges and load-kind overrides for a CSS/SCSS source: every
+/// `@import`/`@use`/`@forward`/`@plugin` directive plus a synthetic
+/// `tailwindcss` side-effect import when `@apply` or `@tailwind` is present.
+///
+/// Each `@plugin` directive runs at build time inside the CSS compiler, so it
+/// records an [`ImportLoadKind::BuildTime`] override keyed by its specifier
+/// span start.
+pub fn build_css_imports(
+    stripped: &str,
+    is_scss: bool,
+) -> (Vec<ImportInfo>, Vec<SemanticFact>) {
+    let mut imports = Vec::new();
+    let mut semantic_facts = Vec::new();
+
+    for css_source in import_sources_from_masked(stripped, is_scss) {
+        if css_source.is_plugin {
+            semantic_facts.push(SemanticFact::ImportLoadKindOverride(
+                ImportLoadKindOverrideFact {
+                    span_start: css_source.span.start,
+                    kind: ImportLoadKind::BuildTime,
+                },
+            ));
+        }
+        imports.push(
+            ImportInfo::new(
+                css_source.normalized,
+                if css_source.is_plugin {
+                    ImportedName::Default
+                } else {
+                    ImportedName::SideEffect
+                },
+                String::new(),
+            )
+            .with_spans(css_source.span, css_source.span, oxc_span::Span::default())
+            .with_style(StyleImport::None.or_plugin(css_source.is_plugin)),
+        );
+    }
+
+    if CSS_APPLY_RE.is_match(stripped) || CSS_TAILWIND_RE.is_match(stripped) {
+        imports.push(ImportInfo::new(
+            "tailwindcss".to_string(),
+            ImportedName::SideEffect,
+            String::new(),
+        ));
+    }
+
+    (imports, semantic_facts)
+}

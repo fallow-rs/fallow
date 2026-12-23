@@ -16,9 +16,8 @@ use std::sync::LazyLock;
 
 use rustc_hash::FxHashSet;
 
-use crate::css::{
-    CSS_NON_SELECTOR_RE, is_css_url_import, normalize_css_import_path, trimmed_match_with_span,
-};
+use crate::css::CSS_NON_SELECTOR_RE;
+use crate::css_imports::{is_css_url_import, normalize_css_import_path, trimmed_match_with_span};
 use crate::css_mask::mask_with_whitespace;
 use crate::{ExportInfo, ExportName, ImportInfo};
 

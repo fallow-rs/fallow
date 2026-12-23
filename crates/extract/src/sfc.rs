@@ -903,7 +903,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
     let mut plugin_load_overrides = Vec::new();
-    for source in crate::css::import_sources_from_masked(&masked, is_scss) {
+    for source in crate::css_imports::import_sources_from_masked(&masked, is_scss) {
         let source_span = Span::new(
             style.byte_offset as u32 + source.span.start,
             style.byte_offset as u32 + source.span.end,
