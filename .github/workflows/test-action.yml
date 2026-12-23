@@ -51,7 +51,7 @@ jobs:
             encoding: 'utf8',
           });
           const requestsV4 = /fallow@\^?4(?:\.|$)/m.test(install);
-          const candidate = process.env.GITHUB_HEAD_REF === 'v4' || (requestsV4 && Number(major) < 4);
+          const candidate = requestsV4 && Number(major) >= 4;
           console.log(`use-candidate=${candidate}`);
           JS
 
