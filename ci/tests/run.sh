@@ -671,7 +671,7 @@ whole .fallowrc.jsonc FALLOW_BASELINE=b.json FALLOW_COMMAND=
 whole fallow.toml FALLOW_BASELINE=b.json FALLOW_COMMAND=architecture
 whole .fallow.toml FALLOW_ARGS=--baseline%b.json
 whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
-whole .fallowrc.json DRIFT_CONFIG={"baselines":{"dead_code":"b.json"}}
+whole .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}}
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=-cci/own.json
@@ -681,8 +681,8 @@ whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code
 scoped .fallowrc.json
 scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"health":"b.json"}}
-scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"dead_code":"b.json"}} FALLOW_ARGS=--no-baseline
-scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"dead_code":"b.json"}} FALLOW_SAVE_BASELINE=new.json
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_ARGS=--no-baseline
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_SAVE_BASELINE=new.json
 scoped pkg/app/src/a.ts FALLOW_BASELINE=b.json
 scoped pkg/app/.fallowrc.json FALLOW_BASELINE=b.json
 scoped ci/own.json FALLOW_BASELINE=b.json

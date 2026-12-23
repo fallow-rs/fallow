@@ -621,7 +621,7 @@ check_combined_scope "short-config-in-args" "" "" "-cci/own.json" off ci/own.jso
 check_combined_scope "short-config-equals-in-args" "" "" "-c=ci/own.json" off ci/own.json
 check_combined_scope "baseline-in-args" "" "" "--baseline=b.json" off .fallowrc.json "" ""
 check_combined_scope "baseline-path-after-separator" "" "" "-- --baseline" on .fallowrc.json "" ""
-check_combined_scope "no-baseline-path-after-separator" "" "" "-- --no-baseline" off .fallowrc.json '{"baselines":{"dead_code":"b.json"}}' ""
+check_combined_scope "no-baseline-path-after-separator" "" "" "-- --no-baseline" off .fallowrc.json '{"baselines":{"deadCode":"b.json"}}' ""
 
 # The scope step sees an input only when `action.yml` maps it.
 SC_SCOPE_STEP=$(awk '/^      id: scope$/ { on = 1 } on && /^      run:/ { exit } on' "$DIR/../../action.yml")
