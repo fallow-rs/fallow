@@ -11,7 +11,9 @@ use oxc_ast::ast::{ObjectExpression, ObjectPropertyKind};
 
 use super::config_parser;
 use super::config_parser_option_paths::option_paths;
-use super::source_locations::{SourceLocations, is_active_config};
+use super::source_locations::{
+    SourceLocations, VITE_CONFIG_FILES, has_vite_plugin_call, is_active_config,
+};
 use super::{Plugin, PluginResult};
 use crate::discover::project_read;
 
@@ -68,15 +70,6 @@ const ASSETS_DIR: &str = "static";
 
 /// The config names that SvelteKit and Vite search, in order.
 const SVELTE_CONFIG_FILES: &[&str] = &["svelte.config.js", "svelte.config.ts"];
-const VITE_CONFIG_FILES: &[&str] = &[
-    "vite.config.js",
-    "vite.config.mjs",
-    "vite.config.ts",
-    "vite.config.cjs",
-    "vite.config.mts",
-    "vite.config.cts",
-];
-
 /// Each default location and the key path below `files` that moves it. `src`
 /// comes first, because it moves each default below it.
 const FILES_OPTIONS: &[(&str, &[&str])] = &[
@@ -337,16 +330,26 @@ impl SvelteKitPlugin {
         if !is_active_config(ast.path, VITE_CONFIG_FILES) {
             return result;
         }
+        let has_svelte_config = SVELTE_CONFIG_FILES
+            .iter()
+            .any(|name| project_read::is_probed_file(&ast.path.with_file_name(name)));
         let calls = ast.read_each_vite_plugin_call(
             VITE_PLUGIN_PACKAGE,
             VITE_PLUGIN_EXPORT,
             |_, options| {
-                let options = options?;
+                // Without options, SvelteKit reads the Svelte config.
+                if options.is_none() && has_svelte_config {
+                    return None;
+                }
                 let files: Vec<_> = FILES_OPTIONS
                     .iter()
-                    .map(|(_, keys)| option_paths(options, &[&["files"], *keys].concat()))
+                    .map(|(_, keys)| {
+                        options.map_or_else(Vec::new, |options| {
+                            option_paths(options, &[&["files"], *keys].concat())
+                        })
+                    })
                     .collect();
-                Some((files, alias_entries(options)))
+                Some((files, options.map(alias_entries).unwrap_or_default()))
             },
         );
         for (files, aliases) in calls.unwrap_or_default() {
@@ -397,25 +400,14 @@ fn is_vite_config(path: &Path) -> bool {
 /// Whether the Vite config next to `config_path` passes options to
 /// `sveltekit(...)`. SvelteKit then ignores the Svelte config.
 fn vite_config_has_options(config_path: &Path, root: &Path) -> bool {
-    let Some(vite_config) = VITE_CONFIG_FILES
-        .iter()
-        .map(|name| config_path.with_file_name(name))
-        .find(|path| project_read::is_probed_file(path))
-    else {
-        return false;
-    };
-    let scope = fallow_config::project_scope_base(root);
-    let Some(source) = project_read::read_project_file(&scope, &vite_config)
-        .filter(|source| source.contains(VITE_PLUGIN_PACKAGE))
-    else {
-        return false;
-    };
-    config_parser::ParsedConfigAst::with(&source, &vite_config, |ast| {
-        ast.read_each_vite_plugin_call(VITE_PLUGIN_PACKAGE, VITE_PLUGIN_EXPORT, |_, options| {
-            options.map(|_| ())
-        })
-        .is_some()
-    })
+    let config_dir = config_path.parent().unwrap_or(root);
+    has_vite_plugin_call(
+        config_dir,
+        root,
+        VITE_PLUGIN_PACKAGE,
+        VITE_PLUGIN_EXPORT,
+        |options| options.is_some(),
+    )
 }
 
 /// Add one `alias` entry. `"$ui/*": "shared/*"` maps each path below the alias.

@@ -6,7 +6,9 @@
 //! default locations. This module gives the same patterns for the configured
 //! locations, so the two never differ in names, extensions or exports.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use oxc_ast::ast::{Expression, ObjectExpression};
 
 use super::{Plugin, PluginResult, UsedExportRule, config_parser};
 use crate::discover::project_read;
@@ -14,6 +16,16 @@ use crate::discover::project_read;
 /// Extensions of a location that names one source file, not a directory or an
 /// extensionless module path.
 const SOURCE_EXTENSIONS: &[&str] = &[".js", ".ts", ".mjs", ".mts", ".cjs", ".cts"];
+
+/// The files that Vite reads as its config, in its search order.
+pub(super) const VITE_CONFIG_FILES: &[&str] = &[
+    "vite.config.js",
+    "vite.config.mjs",
+    "vite.config.ts",
+    "vite.config.cjs",
+    "vite.config.mts",
+    "vite.config.cts",
+];
 
 /// Whether the tool loads the config at `config_path`: no sibling comes before
 /// it in `names`, the search order of the tool. A config with another name loads
@@ -30,6 +42,63 @@ pub(super) fn is_active_config(config_path: &Path, names: &[&str]) -> bool {
                 .iter()
                 .any(|other| project_read::is_probed_file(&config_path.with_file_name(other)))
         })
+}
+
+/// Whether the Vite config in `dir` has a call to the export `export` of
+/// `package` in its `plugins`, with options that `accepts` takes. A call with
+/// options that are not static does not count.
+pub(super) fn has_vite_plugin_call(
+    dir: &Path,
+    root: &Path,
+    package: &str,
+    export: &'static str,
+    accepts: impl Fn(Option<&ObjectExpression<'_>>) -> bool + Send + Sync,
+) -> bool {
+    let Some(vite_config) = VITE_CONFIG_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| project_read::is_probed_file(path))
+    else {
+        return false;
+    };
+    let scope = fallow_config::project_scope_base(root);
+    let Some(source) = project_read::read_project_file(&scope, &vite_config)
+        .filter(|source| source.contains(package))
+    else {
+        return false;
+    };
+    config_parser::ParsedConfigAst::with(&source, &vite_config, |ast| {
+        ast.read_each_vite_plugin_call(package, export, |_, options| accepts(options).then_some(()))
+            .is_some()
+    })
+}
+
+/// The package-relative folder that the `root` option of the Vite config
+/// names. `__dirname` and `import.meta.dirname` name the folder of the
+/// config. A config without a static `root` returns `None`.
+pub(super) fn vite_root_dir(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Option<String> {
+    let config_path = ast.path;
+    let raw = ast.read(|program| {
+        let config = config_parser::find_config_object(program)?;
+        let value = &config_parser::find_property(config, "root")?.value;
+        root_value_path(value)
+    })?;
+    let dir = config_parser::normalize_filesystem_config_path(&raw, config_path, root)?;
+    Some(
+        dir.trim_end_matches('/')
+            .trim_start_matches("./")
+            .to_string(),
+    )
+}
+
+fn root_value_path(value: &Expression<'_>) -> Option<PathBuf> {
+    if config_parser::is_dirname_anchor(value.get_inner_expression()) {
+        return Some(PathBuf::from("."));
+    }
+    config_parser::expression_to_path(value)
 }
 
 /// One default location and the locations that the config gives for it.
@@ -115,14 +184,16 @@ impl<'a> SourceLocations<'a> {
 
     /// Add the static patterns of `plugin` for the configured locations to
     /// `result`. The patterns replace the static defaults only for a config in
-    /// the plugin root, because a config below the root is another project.
+    /// the plugin root, because a config below the root is another project. The
+    /// static patterns do not match the files of that project, so it gets its
+    /// default locations too.
     pub(super) fn apply(&self, plugin: &dyn Plugin, result: &mut PluginResult) {
-        if !self.has_moved() {
-            return;
-        }
         let config_dir = self.config_path.parent().unwrap_or(self.root);
         let is_root_config = config_parser::lexical_normalize(config_dir)
             == config_parser::lexical_normalize(self.root);
+        if is_root_config && !self.has_moved() {
+            return;
+        }
         result.accumulate_config_entry_patterns = true;
         result.replace_entry_patterns = is_root_config;
         result.replace_used_export_rules = is_root_config;
@@ -150,6 +221,10 @@ impl<'a> SourceLocations<'a> {
                     .into_iter()
                     .filter(|moved| moved != pattern && !moved.starts_with("../")),
             );
+        }
+        if !is_root_config && let Ok(config) = self.config_path.strip_prefix(self.root) {
+            let config = config.to_string_lossy().replace('\\', "/");
+            result.always_used_files.push(globset::escape(&config));
         }
     }
 

@@ -153,6 +153,24 @@ fn remix_root_and_client_data_exports_are_covered() {
 }
 
 #[test]
+fn remix_markdown_route_modules_are_entry_points() {
+    let root = fixture_path("remix-markdown-routes");
+    let config = create_config(root.clone());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        [
+            "app/routes/docs/deep/route.mdx",
+            "app/routes/docs/unused.mdx",
+            "app/routes/draft.mdx"
+        ]
+    );
+}
+
+#[test]
 fn remix_generated_route_type_imports_are_not_unresolved() {
     let root = fixture_path("remix-conventions");
     let config = create_config(root.clone());
@@ -303,12 +321,15 @@ fn react_router_flat_routes_custom_root_is_framework_used() {
     let config = create_config(root.clone());
     let results = crate::run(&config).expect("analysis should succeed");
 
-    let unused_files = collect_unused_files(&root, &results);
-    assert!(
-        !unused_files
-            .iter()
-            .any(|path| path == "app/file-routes/home.tsx"),
-        "custom flat-routes root should keep route modules alive, unused files: {unused_files:?}"
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        [
+            "app/file-routes/docs/unused.mdx",
+            "app/file-routes/draft.mdx"
+        ],
+        "only the route modules of the custom root are entry points"
     );
 
     let unused_exports = collect_unused_exports(&root, &results);

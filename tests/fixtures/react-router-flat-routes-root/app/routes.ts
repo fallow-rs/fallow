@@ -1,5 +1,8 @@
-import { flatRoutes } from "@react-router/fs-routes";
+import { flatRoutes as fileRoutes } from "@react-router/fs-routes";
 
-export default [flatRoutes({ rootDirectory: "file-routes" })];
+const ignoredRouteFiles = ["**/draft.*"];
+const options = { rootDirectory: "file-routes", ignoredRouteFiles };
+
+export default [...(await fileRoutes({ ...options }))];
 
 export const unusedRouteConfigHelper = true;

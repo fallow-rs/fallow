@@ -120,18 +120,32 @@ pub(super) fn compile_plugin_matchers(
 /// `down` from each migration file (issue #5294).
 const DUPLICATE_EXPORT_CONTRACT_PLUGINS: &[&str] = &[TANSTACK_ROUTER_PLUGIN_NAME, "kysely"];
 
-/// Compile the module contract export rules for duplicate-export filtering.
-fn compile_duplicate_export_contract_matchers(
-    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
-) -> PluginMatchers<'_> {
-    let Some(pr) = plugin_result else {
-        return PluginMatchers::default();
-    };
-    compile_used_export_rules(
-        pr.used_exports
-            .iter()
-            .filter(|rule| DUPLICATE_EXPORT_CONTRACT_PLUGINS.contains(&rule.plugin_name.as_str())),
-    )
+/// The plugins with a contract for types only. Astro reads the `Props` type of
+/// each component. A value with that name is an ordinary export.
+const DUPLICATE_TYPE_CONTRACT_PLUGINS: &[&str] = &["astro"];
+
+/// The compiled contract rules that filter duplicate exports.
+struct DuplicateExportContracts<'a> {
+    any: PluginMatchers<'a>,
+    types: PluginMatchers<'a>,
+}
+
+impl<'a> DuplicateExportContracts<'a> {
+    fn compile(plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>) -> Self {
+        let rules_of = |plugins: &[&str]| {
+            plugin_result.map_or_else(PluginMatchers::default, |pr| {
+                compile_used_export_rules(
+                    pr.used_exports
+                        .iter()
+                        .filter(|rule| plugins.contains(&rule.plugin_name.as_str())),
+                )
+            })
+        };
+        Self {
+            any: rules_of(DUPLICATE_EXPORT_CONTRACT_PLUGINS),
+            types: rules_of(DUPLICATE_TYPE_CONTRACT_PLUGINS),
+        }
+    }
 }
 
 fn is_tanstack_router_active(
@@ -1377,7 +1391,7 @@ fn collect_duplicate_export_locations(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> FxHashMap<String, Vec<ExportEntry>> {
     let ignore_matchers = config.compiled_ignore_exports.as_slice();
-    let duplicate_contract_matchers = compile_duplicate_export_contract_matchers(plugin_result);
+    let duplicate_contracts = DuplicateExportContracts::compile(plugin_result);
     let has_tanstack_router = is_tanstack_router_active(plugin_result);
 
     let mut export_locations: FxHashMap<String, Vec<ExportEntry>> = FxHashMap::default();
@@ -1390,7 +1404,7 @@ fn collect_duplicate_export_locations(
                 config,
                 suppressions,
                 ignore_matchers,
-                duplicate_contract_matchers: &duplicate_contract_matchers,
+                duplicate_contracts: &duplicate_contracts,
                 has_tanstack_router,
                 module_idx: idx,
                 module,
@@ -1407,7 +1421,7 @@ struct DuplicateExportModuleInput<'a> {
     config: &'a ResolvedConfig,
     suppressions: &'a SuppressionContext<'a>,
     ignore_matchers: &'a [CompiledIgnoreExportRule],
-    duplicate_contract_matchers: &'a PluginMatchers<'a>,
+    duplicate_contracts: &'a DuplicateExportContracts<'a>,
     has_tanstack_router: bool,
     module_idx: usize,
     module: &'a ModuleNode,
@@ -1435,16 +1449,18 @@ fn collect_module_duplicate_export_locations(
         &input.config.root,
         input.ignore_matchers,
     );
-    let (_, matching_contracts) = matchers_for_module(
-        &input.module.path,
-        &input.config.root,
-        &[],
-        input.duplicate_contract_matchers,
-    );
+    let contracts_in =
+        |matchers| matchers_for_module(&input.module.path, &input.config.root, &[], matchers).1;
+    let matching_contracts = contracts_in(&input.duplicate_contracts.any);
+    let matching_type_contracts = contracts_in(&input.duplicate_contracts.types);
 
     for export in &input.module.exports {
         let Some((name, entry)) =
-            duplicate_export_entry(export, &input, &matching_ignore, &matching_contracts)
+            duplicate_export_entry(export, &input, &matching_ignore, &matching_contracts).filter(
+                |(name, entry)| {
+                    !(entry.is_type_only && is_export_ignored(name, &[], &matching_type_contracts))
+                },
+            )
         else {
             continue;
         };

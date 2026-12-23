@@ -1778,6 +1778,7 @@ mod expo_packages;
 mod expo_router;
 mod extends_walk;
 mod firebase;
+mod flat_routes;
 mod fumadocs;
 mod gatsby;
 mod github_action;

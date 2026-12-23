@@ -8,16 +8,21 @@ use std::path::{Path, PathBuf};
 use fallow_extract::JsText;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingPattern, CallExpression, Declaration, Expression,
-    ImportDeclarationSpecifier, ObjectExpression, Program, Statement, VariableDeclaration,
+    ImportDeclarationSpecifier, ObjectExpression, ObjectPropertyKind, Program, Statement,
+    VariableDeclaration,
 };
 use rustc_hash::FxHashSet;
 
+use super::flat_routes::{IGNORED_ROUTE_FILES, mdx_route_modules};
 use super::{Plugin, PluginResult, config_parser};
 
 #[path = "react_router_vite_root.rs"]
 mod vite_root;
 
 const ENABLERS: &[&str] = &["@react-router/dev"];
+
+/// The package that exports `flatRoutes()`.
+const FS_ROUTES_PACKAGE: &str = "@react-router/fs-routes";
 
 /// The binary of `@react-router/dev`. Its `--config` option names a Vite
 /// config. The plugin reads that config also when the package of the script
@@ -609,6 +614,7 @@ fn strip_wrappers<'s, 'a>(expr: &'s Expression<'a>) -> &'s Expression<'a> {
         Expression::ParenthesizedExpression(paren) => strip_wrappers(&paren.expression),
         Expression::TSSatisfiesExpression(ts_sat) => strip_wrappers(&ts_sat.expression),
         Expression::TSAsExpression(ts_as) => strip_wrappers(&ts_as.expression),
+        Expression::AwaitExpression(awaited) => strip_wrappers(&awaited.argument),
         _ => expr,
     }
 }
@@ -677,8 +683,11 @@ fn collect_route_call(
         return;
     };
     let root = walk.root;
+    let is_fs_routes =
+        find_import_binding(module.program, name) == Some((FS_ROUTES_PACKAGE, "flatRoutes"));
 
     match name {
+        _ if is_fs_routes => collect_flat_routes(call, true, module, base_dir, walk),
         "route" => {
             add_argument_module_file(call, 1, base_dir, walk);
             collect_argument_children(call, 2, module, base_dir, walk);
@@ -696,9 +705,7 @@ fn collect_route_call(
             collect_argument_children(call, 1, module, &next_base, walk);
         }
         "flatRoutes" => {
-            if let Some(route_dir) = extract_flat_routes_root_dir(call, base_dir, root) {
-                add_route_dir_override(walk.result, &route_dir);
-            }
+            collect_flat_routes(call, false, module, base_dir, walk);
         }
         _ => collect_unknown_call_arguments(call, module, base_dir, walk),
     }
@@ -772,15 +779,119 @@ fn expression_string(expr: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn extract_flat_routes_root_dir(
+/// The value of an option in a config object.
+#[derive(Clone, Copy)]
+enum OptionValue<'a> {
+    Unset,
+    Set(&'a Expression<'a>),
+    /// A spread or a computed key can set the option.
+    Unknown,
+}
+
+/// The nesting limit for spread objects. An object can spread itself.
+const MAX_SPREAD_DEPTH: usize = 8;
+
+/// The option `name` of `object`. Follows top-level constants, also in a spread.
+/// The last property with the name gives the value.
+fn option_value<'a>(
+    program: &'a Program<'a>,
+    object: &'a ObjectExpression<'a>,
+    name: &str,
+    depth: usize,
+) -> OptionValue<'a> {
+    if depth >= MAX_SPREAD_DEPTH {
+        return OptionValue::Unknown;
+    }
+    for property in object.properties.iter().rev() {
+        match property {
+            ObjectPropertyKind::ObjectProperty(property) => match property.key.static_name() {
+                Some(key) if key == name => {
+                    return OptionValue::Set(resolve_constant(program, &property.value));
+                }
+                Some(_) => {}
+                None => return OptionValue::Unknown,
+            },
+            ObjectPropertyKind::SpreadProperty(spread) => {
+                let value =
+                    config_parser::object_expression(resolve_constant(program, &spread.argument))
+                        .map_or(OptionValue::Unknown, |object| {
+                            option_value(program, object, name, depth + 1)
+                        });
+                if !matches!(value, OptionValue::Unset) {
+                    return value;
+                }
+            }
+        }
+    }
+    OptionValue::Unset
+}
+
+/// The value of the top-level constant that `expression` names, or
+/// `expression`.
+fn resolve_constant<'a>(
+    program: &'a Program<'a>,
+    expression: &'a Expression<'a>,
+) -> &'a Expression<'a> {
+    unwrap_identifier_name(expression)
+        .and_then(|name| find_variable_init_expression(program, name))
+        .unwrap_or(expression)
+}
+
+/// Add the routes of a `flatRoutes(options)` call. Only `flatRoutes` of the
+/// framework (`is_fs_routes`) has a known default and loads MDX files. Another
+/// function gets its literal `rootDirectory`.
+fn collect_flat_routes(
     call: &CallExpression<'_>,
+    is_fs_routes: bool,
+    module: RouteModule<'_, '_>,
     base_dir: &Path,
-    root: &Path,
-) -> Option<String> {
-    let options_expr = nth_argument_expression(call, 0)?;
-    let options = config_parser::object_expression(options_expr)?;
-    let raw = config_parser::property_string(options, "rootDirectory")?;
-    normalize_route_path(&raw, base_dir, root)
+    walk: &mut RouteWalk<'_>,
+) {
+    let argument = nth_argument_expression(call, 0);
+    let option = |name: &str| {
+        if !is_fs_routes {
+            return OptionValue::Unknown;
+        }
+        if call.arguments.is_empty() {
+            return OptionValue::Unset;
+        }
+        argument
+            .and_then(|argument| {
+                config_parser::object_expression(resolve_constant(module.program, argument))
+            })
+            .map_or(OptionValue::Unknown, |options| {
+                option_value(module.program, options, name, 0)
+            })
+    };
+    let root_directory = option("rootDirectory");
+    let custom_dir = match root_directory {
+        OptionValue::Unset => None,
+        OptionValue::Set(value) => expression_string(value),
+        OptionValue::Unknown => argument
+            .and_then(config_parser::object_expression)
+            .and_then(|options| config_parser::property_string(options, "rootDirectory")),
+    }
+    .and_then(|raw| normalize_route_path(&raw, base_dir, walk.root));
+    if let Some(custom_dir) = &custom_dir {
+        add_route_dir_override(walk.result, custom_dir);
+    }
+    let routes_dir = match root_directory {
+        OptionValue::Unset => normalize_route_path("routes", base_dir, walk.root),
+        OptionValue::Set(_) => custom_dir,
+        OptionValue::Unknown => None,
+    };
+    let (Some(routes_dir), Some(app_dir)) =
+        (routes_dir, normalize_route_path(".", base_dir, walk.root))
+    else {
+        return;
+    };
+    let ignored = match option(IGNORED_ROUTE_FILES) {
+        OptionValue::Set(value) => config_parser::expression_to_string_or_array(value),
+        OptionValue::Unset | OptionValue::Unknown => Vec::new(),
+    };
+    for mdx_route in mdx_route_modules(walk.root, &app_dir, &routes_dir, &ignored) {
+        add_route_module(walk.result, &mdx_route);
+    }
 }
 
 fn normalize_route_path(raw: &str, base_dir: &Path, root: &Path) -> Option<String> {
@@ -798,7 +909,11 @@ fn add_route_module_file(result: &mut PluginResult, raw_path: &str, base_dir: &P
     let Some(path) = normalize_route_path(raw_path, base_dir, root) else {
         return;
     };
-    let pattern = globset::escape(&path);
+    add_route_module(result, &path);
+}
+
+fn add_route_module(result: &mut PluginResult, path: &str) {
+    let pattern = globset::escape(path);
     result.push_entry_pattern(pattern.clone());
     result.push_used_export_rule(pattern, ROUTE_EXPORTS.iter().copied());
 }
@@ -840,6 +955,21 @@ mod tests {
             .entry_patterns
             .iter()
             .any(|entry_pattern| entry_pattern.pattern == pattern)
+    }
+
+    #[test]
+    fn a_local_flat_routes_function_names_no_routes() {
+        let result = ReactRouterPlugin.resolve_fixture(
+            Path::new("/project/app/routes.ts"),
+            r#"const options = { rootDirectory: "other" };
+            function flatRoutes(_options) { return []; }
+            export default flatRoutes(options);"#,
+            Path::new("/project"),
+        );
+        assert!(!has_entry_pattern(
+            &result,
+            "app/other/**/*.{ts,tsx,js,jsx}"
+        ));
     }
 
     #[test]

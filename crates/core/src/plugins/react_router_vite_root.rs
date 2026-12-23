@@ -11,9 +11,8 @@
 use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
 
-use oxc_ast::ast::Expression;
-
-use super::super::{PluginResult, config_parser};
+use super::super::PluginResult;
+use super::super::source_locations::vite_root_dir;
 use super::{
     ROUTE_CONFIG_EXPORTS, add_app_dir_patterns, add_default_entry_server_dependencies,
     add_referenced_dependencies, collect_route_config_from_disk, extract_app_directory,
@@ -58,31 +57,6 @@ pub(super) fn add_vite_root_app(
     add_app_dir_patterns(result, &app_dir);
     add_default_entry_server_dependencies(result, root, &app_dir);
     collect_route_config_from_disk(result, root, &app_dir);
-}
-
-/// The package-relative folder that the `root` option of the Vite config
-/// names. `__dirname` and `import.meta.dirname` name the folder of the
-/// config. A config without a static `root` returns `None`.
-fn vite_root_dir(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Option<String> {
-    let config_path = ast.path;
-    let raw = ast.read(|program| {
-        let config = config_parser::find_config_object(program)?;
-        let value = &config_parser::find_property(config, "root")?.value;
-        root_value_path(value)
-    })?;
-    let dir = config_parser::normalize_filesystem_config_path(&raw, config_path, root)?;
-    Some(
-        dir.trim_end_matches('/')
-            .trim_start_matches("./")
-            .to_string(),
-    )
-}
-
-fn root_value_path(value: &Expression<'_>) -> Option<PathBuf> {
-    if config_parser::is_dirname_anchor(value.get_inner_expression()) {
-        return Some(PathBuf::from("."));
-    }
-    config_parser::expression_to_path(value)
 }
 
 /// The path and source of the React Router project config in `project_dir`.

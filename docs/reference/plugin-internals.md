@@ -200,7 +200,11 @@ A plugin with more detail also has its own section in this file.
   - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
   - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
   - An alias with `/*` at the end of the name and the target maps each path below the target.
-- **Remix**: `appDirectory` in `remix.config.*` and in the `vitePlugin(...)` call of `@remix-run/dev` moves `app`.
+- **Remix**: `appDirectory` in `remix.config.*` and in the `vitePlugin(...)` call of `@remix-run/dev` moves `app`. The Vite `root` option also moves it.
+  - An MDX file can be a route module. With the flat route convention (the default of Remix 2, or `v2_routeConvention` in Remix 1), the plugin lists the exact files that Remix loads (`flat_routes.rs`). React Router uses the same function for `flatRoutes()`. The list does not follow two rules of the frameworks: a conflict between two route IDs with the same URL, and a negated glob in `ignoredRouteFiles`. In both cases it can hold a file that the framework skips.
+  - Remix 1 reads each folder of `app/routes`. `ignoredRouteFiles` removes files in both conventions.
+  - Each MDX file in `app/routes` is an entry point for an unknown version, or when an option can give the app other routes: `routes`, `presets`, the `v3_routeConfig` flag or a spread.
+  - Remix reads the first of `remix.config.js`, `.cjs` and `.mjs`, and none of them when the first Vite config calls the Vite plugin.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
   - A relative directory in `imports.dirs` resolves against the source directory.
@@ -883,7 +887,10 @@ therefore needs no second list for the moved location.
   config comes first in its search order.
 - A config in the plugin root replaces the static entry patterns and used
   exports. An old module in the default location then becomes a finding. The
-  static always-used files stay. A config below the root only adds patterns.
+  static always-used files stay.
+- A config below the root only adds patterns. It also adds the default
+  locations of its app and the config file, because the static patterns match
+  only files relative to the root.
 
 ## Entries that a source file declares
 

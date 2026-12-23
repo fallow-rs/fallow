@@ -29,6 +29,28 @@ fn astro_template_script_src_and_inline_imports_are_followed() {
 }
 
 #[test]
+fn astro_components_can_each_export_a_props_type() {
+    let root = fixture_path("astro-conventions");
+    let config = create_config(root);
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let duplicates: Vec<(&str, &str)> = results
+        .duplicate_exports
+        .iter()
+        .flat_map(|finding| {
+            let name = finding.export.export_name.as_str();
+            let files = finding.export.locations.iter();
+            files.map(move |file| (name, file.path.file_name().unwrap().to_str().unwrap()))
+        })
+        .collect();
+    assert_eq!(
+        duplicates,
+        [("Props", "Left.astro"), ("Props", "Right.astro")],
+        "a value with the name `Props` is still a duplicate"
+    );
+}
+
+#[test]
 fn astro_current_convention_files_and_exports_are_covered() {
     let root = fixture_path("astro-conventions");
     let config = create_config(root.clone());

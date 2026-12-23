@@ -509,5 +509,17 @@ mod tests {
         );
         assert!(!nested.replace_entry_patterns);
         assert!(entries(&nested).contains(&"docs/www/fetch.{js,ts,mjs,mts}"));
+
+        let unmoved = AstroPlugin.resolve_fixture(
+            &root.join("docs/astro.config.mjs"),
+            "export default {};",
+            root,
+        );
+        assert!(!unmoved.replace_entry_patterns);
+        assert!(entries(&unmoved).contains(&"docs/src/layouts/**/*.astro"));
+        assert_eq!(
+            unmoved.always_used_files.last().unwrap(),
+            "docs/astro.config.mjs"
+        );
     }
 }
