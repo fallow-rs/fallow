@@ -20,7 +20,7 @@ sections keys its baselines by section. Abstention flags are in `_meta`.
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 45,
   "total_findings": 1,
   "summary": { "total_findings": 1, "by_rule": { "unused-export": 1 } },
@@ -45,7 +45,7 @@ Every finding in `dead-code` JSON output includes an `actions` array with struct
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `type` | string | yes | Action type in kebab-case (for example `remove-export`, `remove-file`, `remove-dependency`, `move-dependency`, `suppress-line`, `add-to-config`) |
+| `type` | string | yes | Action type in kebab-case (for example `remove-export`, `delete-file`, `remove-dependency`, `move-dependency`, `suppress-line`, `add-to-config`) |
 | `auto_fixable` | bool | yes | `true` if `fallow fix` handles this action automatically. Evaluated PER FINDING, not per action type: the same `type` may carry `true` on one finding and `false` on another when per-instance guards in the applier discriminate. Filter on this bool of each individual action, not on `type` alone. |
 | `description` | string | yes | Human-readable description of the action |
 | `comment` | string | no | Suppression comment text (on `suppress-line` actions) |
@@ -58,9 +58,11 @@ Example:
 
 ```json
 {
-  "path": "src/utils.ts",
-  "name": "helperFn",
-  "line": 10,
+  "rule": "unused-export",
+  "finding_id": "dc1:unused-export:4957c5e7cf9ff45e",
+  "severity": "error",
+  "location": { "path": "src/utils.ts", "line": 10, "col": 13 },
+  "details": { "export_name": "helperFn" },
   "actions": [
     {
       "type": "remove-export",
@@ -81,8 +83,10 @@ Dependency findings use `add-to-config` with `config_key` and `value`:
 
 ```json
 {
-  "name": "autoprefixer",
-  "line": 5,
+  "rule": "unused-dependency",
+  "severity": "error",
+  "location": { "path": "package.json", "line": 5 },
+  "details": { "package_name": "autoprefixer" },
   "actions": [
     {
       "type": "remove-dependency",
@@ -133,21 +137,17 @@ The `refactor-function` text of a function asks for a function that is easier to
 
 The `suppress-line` action is auto-omitted when `--baseline`/`--save-baseline` is set, OR when `health.suggestInlineSuppression: false` in config. The report root carries an `actions_meta: { suppression_hints_omitted: true, reason: "baseline-active" | "config-disabled" }` breadcrumb in that case.
 
-### `baseline_deltas` Object
+### `baseline` and `baseline_staleness` Objects
 
-When `--baseline` is used in combined output, the JSON includes a `baseline_deltas` object showing per-category changes since the baseline:
+With `--baseline`, a `dead-code` report has a `baseline` object. A combined report has it in the `dead_code` section. `entries` counts the findings in the file, and `matched` counts the entries that match a current finding:
 
 ```json
 {
-  "baseline_deltas": {
-    "total_delta": -3,
-    "per_category": {
-      "unused_files": { "current": 5, "baseline": 7, "delta": -2 },
-      "unused_exports": { "current": 10, "baseline": 11, "delta": -1 }
-    }
-  }
+  "baseline": { "entries": 7, "matched": 6 }
 }
 ```
+
+`baseline_staleness` tells you if the baseline has old entries. In a combined report, it has one object for each analysis, for example `baseline_staleness.dead_code`.
 
 ## `duplication` output
 
@@ -157,7 +157,7 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 45,
   "summary": { "by_rule": { "code-duplication": 1 } },
   "near_clone_groups": [],
@@ -244,7 +244,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 45,
   "summary": { "by_rule": {} },
   "dead_code": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },

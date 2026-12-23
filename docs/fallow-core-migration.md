@@ -63,7 +63,6 @@ To check a selection, use `options.flags.contains(CombinedFlags::HEALTH)`.
 
 | Options | Type of the `flags` field |
 |---|---|
-| `ArchitectureOptions` | `ArchitectureFlags` |
 | `CombinedOptions` | `CombinedFlags` |
 | `ComplexityOptions` | `ComplexityFlags` |
 | `ProjectInfoOptions` | `ProjectInfoFlags` |

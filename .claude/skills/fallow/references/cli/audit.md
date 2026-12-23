@@ -157,7 +157,7 @@ fallow audit \
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "command": "audit",
   "verdict": "fail",
   "changed_files_count": 12,
@@ -166,7 +166,7 @@ fallow audit \
   "head_sha": "d4a2f91",
   "elapsed_ms": 2140,
   "summary": {
-    "by_rule": { "unused-export": 2, "complexity": 1 },
+    "by_rule": { "unused-export": 2, "high-cyclomatic-complexity": 1 },
     "dead_code_findings": 2,
     "dead_code_has_errors": true,
     "complexity_findings": 1,
@@ -192,7 +192,7 @@ fallow audit \
   "architecture": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },
   "health": {
     "schema_version": 1,
-    "summary": { "by_rule": { "complexity": 1 } },
+    "summary": { "by_rule": { "high-cyclomatic-complexity": 1 } },
     "findings": [...]
   },
   "duplication": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] }

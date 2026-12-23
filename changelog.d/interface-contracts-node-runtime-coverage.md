@@ -1,3 +1,0 @@
-### Changed
-
-- **The Node API of v4.0.0 does not read runtime coverage.** The release candidate declared `runtimeCoverage`, `minInvocationsHot`, `minObservationVolume` and `lowTrafficThreshold`, but each call with a capture failed with `FALLOW_EXTENSION`, because the package has no coverage provider. The declarations no longer have these options, and a call with one fails with an error that names the CLI command. Use `fallow health --runtime-coverage <path>`, `fallow audit --runtime-coverage <path>` or the MCP server. Fallow 3.59 did not have these options in Node, so an upgrade from v3 loses nothing.

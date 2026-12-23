@@ -86,11 +86,11 @@ fallow security --format json --quiet
 fallow security --ci --sarif-file fallow-security.sarif
 git diff --unified=0 origin/main...HEAD | fallow security --diff-file -
 # Regression gate: fail (exit 8) only on candidates introduced in the changed lines
-fallow security --gate new --changed-since origin/main
-git diff --cached --unified=0 | fallow security --gate new --diff-stdin
+fallow security --gate new --changed-since origin/main --candidates
+git diff --cached --unified=0 | fallow security --gate new --diff-stdin --candidates
 
 # Reachability gate: fail when existing sinks become entry-point reachable
-fallow security --gate newly-reachable --changed-since origin/main
+fallow security --gate newly-reachable --changed-since origin/main --candidates
 ```
 
 ## JSON Output Structure
@@ -101,7 +101,7 @@ fallow security --gate newly-reachable --changed-since origin/main
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -133,7 +133,7 @@ fallow security --gate newly-reachable --changed-since origin/main
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -253,7 +253,7 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "elapsed_ms": 3,
   "summary": {
     "candidates": 4,

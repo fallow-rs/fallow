@@ -29,7 +29,7 @@ The Action and the GitLab template exit 2 when you set an input that the command
 | `FALLOW_COMMAND` | `""` | Leave this variable empty for a combined run. Set it to `health` for health scores, trends or snapshots. |
 | `FALLOW_FINDINGS_GATE` | `true` | Enforce default findings gates. Explicit gates stay active when false. |
 | `FALLOW_FAIL_ON_FINDINGS` | `false` | Pass `--fail-on-findings` to promote warnings. |
-| `FALLOW_CHANGED_SINCE` | auto | Git ref for incremental analysis. Auto-detected in MR pipelines (`origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`) |
+| `FALLOW_CHANGED_SINCE` | auto | Git ref for incremental analysis. Auto-detected in MR pipelines (`$CI_MERGE_REQUEST_DIFF_BASE_SHA`) |
 | `FALLOW_COMMENT` | `false` | Post a summary comment on the MR with findings |
 | `FALLOW_REVIEW` | `false` | Post inline code review comments on MR diff lines where findings were found |
 | `FALLOW_REVIEW_GUIDANCE` | `false` | Add collapsed "What to do" guidance blocks to inline review comments |
@@ -38,9 +38,9 @@ The Action and the GitLab template exit 2 when you set an input that the command
 | `FALLOW_SCORE` | `false` | `FALLOW_COMMAND=health` only. Set to `true` to calculate the health score and grade. |
 | `FALLOW_TREND` | `false` | `FALLOW_COMMAND=health` only. Set to `true` to include the score and compare metrics with the latest saved snapshot. |
 | `FALLOW_SAVE_SNAPSHOT` | `""` | `FALLOW_COMMAND=health` only. Set to `true` to save a snapshot in `.fallow/snapshots/`, or specify a file path. |
-| `FALLOW_EXTRA_ARGS` | - | Additional CLI flags passed through to fallow |
-| `GITLAB_TOKEN` | - | Project access token with `api` scope (required for `FALLOW_COMMENT` and `FALLOW_REVIEW`). Alternatively, enable job token API access |
+| `FALLOW_ARGS` | - | Additional CLI flags passed through to fallow |
+| `GITLAB_TOKEN` | - | Project access token with `api` scope (required for `FALLOW_COMMENT` and `FALLOW_REVIEW`). `CI_JOB_TOKEN` cannot post comments |
 
 **Package manager detection**: The GitLab template auto-detects the project's package manager (npm, pnpm, or yarn) from lockfiles. MR comments and review comments show the correct install/run commands for the detected manager (e.g., `pnpm add -D` vs `npm install --save-dev`).
 
-**Auto `--changed-since` in MR pipelines**: When running in a merge request pipeline, the template automatically sets `--changed-since origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` unless `FALLOW_CHANGED_SINCE` is explicitly set. This scopes analysis to files changed in the MR without manual configuration.
+**Auto `--changed-since` in MR pipelines**: When running in a merge request pipeline, the template automatically sets `--changed-since $CI_MERGE_REQUEST_DIFF_BASE_SHA` unless `FALLOW_CHANGED_SINCE` is explicitly set. This scopes analysis to files changed in the MR without manual configuration.

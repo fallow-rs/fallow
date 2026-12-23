@@ -16,7 +16,7 @@ A candidate does not prove safe removal. Baseline-failing tests cannot become ca
 Tests with runtime coverage and no observed kills appear separately. Zero kills do not prove that a test has no assertions.
 Sole-file notes use observed instrumented-file coverage. Public-export notes use static test-file reach, without per-test export coverage claims.
 
-The `mutation` and `mutation-inspect` JSON envelopes use schema version `"2"`. The `mutation-plan` envelope and verdict document keep schema version `"1"`.
+The mutation JSON envelopes use the integer schema version `1`. The verdict document uses the string `"1"`.
 
 The `kill_matrix` object has these fields:
 

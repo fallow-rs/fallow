@@ -1,6 +1,6 @@
 {
   "name": "@fallow-cli/fallow-similar-code-darwin-x64",
-  "version": "4.0.0-rc.1",
+  "version": "4.0.0",
   "description": "Fallow similar-code sidecar binary for macOS x64 (Intel)",
   "license": "MIT",
   "repository": {

@@ -47,13 +47,13 @@ harness = false
 [dev-dependencies]
 fallow-coverage-runner = { workspace = true, features = ["commands"] }
 criterion = { workspace = true }
-fallow-cli = { version = "4.0.0-rc.1", path = "../cli" }
+fallow-cli = { version = "4.0.0", path = "../cli" }
 fallow-config = { workspace = true }
 fallow-engine = { workspace = true, default-features = true, features = ["testing"] }
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
-fallow-lsp = { version = "4.0.0-rc.1", path = "../lsp", features = ["testing"] }
+fallow-lsp = { version = "4.0.0", path = "../lsp", features = ["testing"] }
 fallow-output = { workspace = true }
 fallow-types = { workspace = true }
 rayon = { workspace = true }
