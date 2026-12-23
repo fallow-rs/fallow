@@ -1,6 +1,6 @@
 ### Added
 
-- **`unused-component-prop` reports React props that a component declares and never takes.** The rule now reports a member of a same-file props type that no component of the type destructures or reads. Examples are `isLast` in `({ label }: Props)` and in `(props: { label: string; isLast: boolean }) => props.label`. Components that are exported where they are declared stay excluded. A props type that such a component shares with a local component is also excluded. (Refs [#7194](https://github.com/fallow-rs/fallow/issues/7194))
+- **`unused-component-prop` reports React props that a component declares and never takes.** The rule now reports a member of a same-file props type that no component of the type destructures or reads. Examples are `isLast` in `({ label }: Props)` and in `(props: { label: string; isLast: boolean }) => props.label`. Components that are exported where they are declared stay excluded. A props type that such a component shares with a local component is also excluded. The rule abstains when another file can read the prop: a parent reads it from the element (`child.props.value`), or the file has a sibling for another platform (`Card.android.tsx`). (Refs [#7194](https://github.com/fallow-rs/fallow/issues/7194))
 
 ### Changed
 

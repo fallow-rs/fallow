@@ -4,7 +4,10 @@ import { Exported } from "./Exported";
 import { ExportedCard, ExportedFirst } from "./ExportedFirst";
 import { Parent } from "./Local";
 import { ExportedCard as OtherCard, LocalFirst } from "./LocalFirst";
+import { Gallery } from "./Picture";
 import { Quiet } from "./Quiet";
+import { SpreadItems } from "./SpreadItems";
+import { Tabs } from "./Tabs";
 
 const root = document.getElementById("root");
 if (root) {
@@ -17,6 +20,9 @@ if (root) {
       <OtherCard label="h" isLast />
       <LocalFirst />
       <Quiet />
+      <Tabs />
+      <SpreadItems />
+      <Gallery />
     </>,
   );
 }

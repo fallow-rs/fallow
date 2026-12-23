@@ -254,6 +254,12 @@ error by suppressing a downstream detector.
   sufficient, in each source order. `unusedComponentProps.ignorePattern` matches the local name: the
   destructure alias, the prop name, or the props parameter. Prop drilling,
   duplicate prop shapes and the component context read `react_props` only.
+  `OtherPropReaders` abstains when another file can read the prop. A name in
+  `react_element_prop_reads` of any file credits that prop in each file. A file
+  with `has_opaque_element_props_use` credits each prop of the components whose
+  file reaches it through imports. A file with a sibling for another platform
+  (`Card.android.tsx` beside `Card.tsx`) reports no prop. The rule does not see a
+  package in `node_modules` that reads the props of an element.
 - Duplication: `crates/engine/src/duplication.rs` and
   `crates/engine/src/duplication_detector/`.
 - Health, hotspots, ownership, targets, coverage gaps, and styling:

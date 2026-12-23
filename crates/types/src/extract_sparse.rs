@@ -338,6 +338,13 @@ pub struct ReactFacts {
     /// apart from `react_props`, because prop drilling, duplicate prop shapes and the
     /// component context read only the props that a component binds.
     pub react_unread_declared_props: Vec<ReactDeclaredProp>,
+    /// Sorted prop names that the file reads from the props object of a React
+    /// element, for example `value` in `child.props.value`. The component behind
+    /// the element can leave such a prop unread.
+    pub react_element_prop_reads: Vec<String>,
+    /// The file uses the props object of a React element as a value, for example in
+    /// `{ ...child.props }`. The use can read any prop.
+    pub has_opaque_element_props_use: bool,
     /// Calls to built-in and custom React hooks for the complexity analysis.
     pub hook_uses: Vec<HookUse>,
     /// Components that render another component. The graph builder resolves each
@@ -351,10 +358,13 @@ sparse_group!(
         component_functions: ComponentFunction,
         react_props: ComponentProp,
         react_unread_declared_props: ReactDeclaredProp,
+        react_element_prop_reads: String,
         hook_uses: HookUse,
         render_edges: RenderEdge,
     }
-    values {}
+    values {
+        has_opaque_element_props_use: bool,
+    }
 );
 
 /// Stylesheet URLs and auto-import candidates.

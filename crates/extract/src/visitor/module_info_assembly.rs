@@ -273,6 +273,8 @@ impl ModuleInfoExtractor {
                 component_functions: self.component_functions,
                 react_props: self.react_props,
                 react_unread_declared_props: self.react_unread_declared_props,
+                react_element_prop_reads: self.react_element_prop_reads,
+                has_opaque_element_props_use: self.has_opaque_element_props_use,
                 hook_uses: self.hook_uses,
                 render_edges: self.render_edges,
             }

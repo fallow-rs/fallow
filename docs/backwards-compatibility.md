@@ -1920,6 +1920,10 @@ can still contain a skipped gate or an unapplied scope. Fetch the base ref
 and its history for a changed-file analysis. Run a whole-project baseline
 gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
+## Notable behavior changes within v4
+
+- **`unused-component-prop` reports React props that a component declares and never takes** (2026-12-23, [#7194](https://github.com/fallow-rs/fallow/issues/7194)): the rule has the default severity `warn`, so a run can show new warnings after an update. With the severity `error`, or with `--fail-on-findings`, a new finding can fail the gate. A saved baseline does not cover the new findings. To accept them, save the baseline again. The rule also abstains in more cases than before, so a suppression comment can become stale. No JSON field changes, and no `schema_version` moves.
+
 ## Notable behavior changes within v3
 
 **V3 schema history**. The following versions and paths apply to v3 only.

@@ -18,6 +18,7 @@
 //! - `has_define_model`: two-way model props are out of scope for v1.
 
 use fallow_types::sort_rows;
+use std::cell::OnceCell;
 use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -26,6 +27,7 @@ use fallow_types::extract::{ComponentFunction, ComponentPropSource, ModuleInfo};
 
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
+use crate::resolve::platform_family_key;
 use crate::results::UnusedComponentProp;
 
 use super::predicates::{component_name_for, declares_react_runtime, is_react_file};
@@ -211,6 +213,7 @@ pub struct ReactPropScan {
 ///   `unrendered-component` / entry-export logic takes. For
 ///   `react_unread_declared_props`, one exported component makes the shared
 ///   props type abstain, in each source order.
+/// - [`OtherPropReaders`]: another file can read the prop.
 #[must_use]
 pub fn find_unused_react_props(
     graph: &ModuleGraph,
@@ -226,6 +229,7 @@ pub fn find_unused_react_props(
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
         modules.iter().map(|m| (m.file_id, m)).collect();
 
+    let readers = OtherPropReaders::new(graph, modules);
     let mut scan = ReactPropScan::default();
     for node in graph.modules() {
         if !node.is_reachable() {
@@ -238,8 +242,8 @@ pub fn find_unused_react_props(
             continue;
         };
         collect_module_unused_react_props(
-            node,
-            module,
+            (node, module),
+            &readers,
             line_offsets_by_file,
             ignore_pattern,
             &mut scan,
@@ -256,9 +260,116 @@ pub fn find_unused_react_props(
     scan
 }
 
+/// The readers of a React prop outside the file of its component.
+///
+/// - A parent can read the props of an element that it gets, for example
+///   `child.props.value` in a tab list. A static name counts in each file,
+///   because an element can travel through any module. A use that can read any
+///   prop, such as `{...child.props}`, counts for each component whose file
+///   reaches the reader through its imports. Without this limit, one such use
+///   would silence the rule in the whole project.
+/// - `Card.android.tsx` and `Card.tsx` get the same props from their callers, so
+///   one of them can declare a prop that only the other one reads.
+///
+/// Only a file with an unread prop asks, so a project without one builds none
+/// of the sets.
+struct OtherPropReaders<'a> {
+    graph: &'a ModuleGraph,
+    modules: &'a [ModuleInfo],
+    element_reads: OnceCell<ElementReads<'a>>,
+    platform_families: OnceCell<FxHashSet<(&'a Path, &'a str)>>,
+}
+
+struct ElementReads<'a> {
+    names: FxHashSet<&'a str>,
+    /// The files with a use that can read any prop.
+    opaque_files: FxHashSet<FileId>,
+}
+
+impl<'a> OtherPropReaders<'a> {
+    fn new(graph: &'a ModuleGraph, modules: &'a [ModuleInfo]) -> Self {
+        Self {
+            graph,
+            modules,
+            element_reads: OnceCell::new(),
+            platform_families: OnceCell::new(),
+        }
+    }
+
+    /// Whether another file can read each prop of the components in `node`.
+    fn can_read_any_prop(&self, node: &ModuleNode) -> bool {
+        self.has_platform_sibling(&node.path) || self.reaches_opaque_use(node.file_id)
+    }
+
+    /// Whether a file reads `prop` from an element by its name.
+    fn reads_by_name(&self, prop: &str) -> bool {
+        self.element_reads().names.contains(prop)
+    }
+
+    fn element_reads(&self) -> &ElementReads<'a> {
+        self.element_reads.get_or_init(|| ElementReads {
+            names: self
+                .modules
+                .iter()
+                .flat_map(ModuleInfo::react_element_prop_reads)
+                .map(String::as_str)
+                .collect(),
+            opaque_files: self
+                .modules
+                .iter()
+                .filter(|module| module.has_opaque_element_props_use())
+                .map(|module| module.file_id)
+                .collect(),
+        })
+    }
+
+    fn reaches_opaque_use(&self, start: FileId) -> bool {
+        let opaque = &self.element_reads().opaque_files;
+        if opaque.is_empty() {
+            return false;
+        }
+        let mut seen = FxHashSet::from_iter([start]);
+        let mut pending = vec![start];
+        while let Some(file) = pending.pop() {
+            if opaque.contains(&file) {
+                return true;
+            }
+            pending.extend(
+                self.graph
+                    .edges_for(file)
+                    .into_iter()
+                    .filter(|&target| seen.insert(target)),
+            );
+        }
+        false
+    }
+
+    fn has_platform_sibling(&self, path: &Path) -> bool {
+        let families = self.platform_families.get_or_init(|| {
+            let mut members: FxHashMap<(&Path, &str), (usize, bool)> = FxHashMap::default();
+            for key in self
+                .graph
+                .modules()
+                .iter()
+                .filter_map(|node| platform_family_key(&node.path))
+            {
+                let (count, has_variant) = members.entry((key.parent, key.base)).or_default();
+                *count += 1;
+                *has_variant |= key.is_platform_variant;
+            }
+            members
+                .into_iter()
+                .filter(|(_, (count, has_variant))| *count > 1 && *has_variant)
+                .map(|(family, _)| family)
+                .collect()
+        });
+        platform_family_key(path).is_some_and(|key| families.contains(&(key.parent, key.base)))
+    }
+}
+
 fn collect_module_unused_react_props(
-    node: &ModuleNode,
-    module: &ModuleInfo,
+    (node, module): (&ModuleNode, &ModuleInfo),
+    readers: &OtherPropReaders<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
     ignore_pattern: Option<&regex::Regex>,
     scan: &mut ReactPropScan,
@@ -284,9 +395,14 @@ fn collect_module_unused_react_props(
             .iter()
             .any(|component| exported.contains(component.as_str()))
     });
-    let unread = destructured
+    let mut unread = destructured
         .map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start))
-        .chain(declared.map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start)));
+        .chain(declared.map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start)))
+        .filter(|(_, name, ..)| !readers.reads_by_name(name))
+        .peekable();
+    if unread.peek().is_none() || readers.can_read_any_prop(node) {
+        return;
+    }
     for (component, name, local, span_start) in unread {
         // Opt-in `unusedComponentProps.ignorePattern`: exempt props whose local
         // binding name matches: the destructure alias, or the props parameter.

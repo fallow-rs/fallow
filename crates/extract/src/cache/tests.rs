@@ -1535,6 +1535,7 @@ const WARM_CACHE_SOURCE: &str = "import { useEffect } from 'react';\n\
        return <Child id={name} />;\n\
      };\n\
      const Row = ({ name }: { name: string; isLast: boolean }) => <i>{name}</i>;\n\
+     export const readElement = (row: any) => [row.props.isLast, { ...row.props }];\n\
      export default App;";
 
 #[test]
@@ -1585,6 +1586,8 @@ fn warm_cache_load_matches_cold_parse() {
         cold_module.react_unread_declared_props()
     );
     assert_eq!(warm_module.react_unread_declared_props().len(), 1);
+    assert_eq!(warm_module.react_element_prop_reads(), ["isLast"]);
+    assert!(warm_module.has_opaque_element_props_use());
     assert_eq!(warm_module.hook_uses().len(), cold_module.hook_uses().len());
     let member_accesses = |module: &ModuleInfo| {
         module

@@ -269,6 +269,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.finish_promise_import_bindings();
         self.finish_register_loader_new_urls();
         self.finish_react_declared_props(program);
+        self.finish_react_element_props(program);
         self.record_jsx_import_source_pragma(program);
     }
 
@@ -1476,7 +1477,13 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_unary_expression(self, expr);
     }
 
+    fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
+        self.note_element_props_pattern(property);
+        walk::walk_binding_property(self, property);
+    }
+
     fn visit_static_member_expression(&mut self, expr: &StaticMemberExpression<'a>) {
+        self.note_element_props_member(expr);
         self.record_dotted_env_read(expr);
         self.record_pinia_state_access(expr);
         self.capture_factory_property_access(&expr.object, expr.property.name.as_str());

@@ -33,6 +33,7 @@ use std::cell::{Cell, RefCell};
 mod interface_types;
 pub(crate) mod react;
 mod react_declared_props;
+mod react_element_props;
 mod visit_impl;
 #[path = "visit_impl_worker_env.rs"]
 mod worker_env;
@@ -686,6 +687,9 @@ fallow_types::flag_set! {
         IS_MODULE_FILE,
         CAPTURE_SUBCLASS_PROVENANCE,
         CAPTURE_FACTORY_PROPERTIES,
+        /// The walk found `<element>.props` or a `props` key in an object
+        /// pattern, so `finish_react_element_props` walks the program again.
+        READS_ELEMENT_PROPS,
         /// Whether the walk is in a `static` class method, where `this` is the
         /// class constructor and not an instance.
         IN_STATIC_METHOD,
@@ -1426,6 +1430,11 @@ pub(crate) struct ModuleInfoExtractor {
     pending_typed_react_props: Vec<react_declared_props::PendingTypedReactProps>,
     /// Members of a same-file props type that no component of the type reads.
     react_unread_declared_props: Vec<fallow_types::extract::ReactDeclaredProp>,
+    /// Prop names that the file reads from the props object of a React element.
+    react_element_prop_reads: Vec<String>,
+    /// The file uses the props object of a React element in a way that can read
+    /// any prop.
+    has_opaque_element_props_use: bool,
     /// Angular component/directive inputs harvested from Angular-decorated
     /// classes (`@Input()` decorators and signal `input()` / `model()`
     /// initializers). Accumulated across every Angular class in the module and
