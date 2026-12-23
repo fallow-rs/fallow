@@ -13,8 +13,10 @@ fn astro_client_scripts_and_styles_import_like_a_module_and_a_stylesheet() {
     let config = create_config(root.clone());
     let results = crate::run(&config).expect("analysis should succeed");
 
-    // Astro does not bundle a commented block, a script with an attribute or
-    // an `is:inline` style, so their targets stay unused.
+    // Astro does not bundle a block in a comment, in a `<template>` or in an
+    // `<svg>`, an `is:inline` block, a style in an expression or a style whose
+    // body a directive replaces, so their targets stay unused. Markup in a
+    // script string is text. A Sass partial never resolves to a script.
     let mut unused_files: Vec<String> = results
         .unused_files
         .iter()
@@ -25,15 +27,22 @@ fn astro_client_scripts_and_styles_import_like_a_module_and_a_stylesheet() {
         unused_files,
         [
             "src/lib/commented.ts",
-            "src/lib/unprocessed.ts",
+            "src/lib/in-template.ts",
+            "src/lib/inline.ts",
+            "src/styles/_theme.ts",
             "src/styles/commented.css",
             "src/styles/dead.css",
+            "src/styles/in-expression.css",
+            "src/styles/in-string.css",
+            "src/styles/in-svg.css",
             "src/styles/inline.css",
+            "src/styles/replaced.css",
         ]
     );
 
     // A dynamic import of a script credits only the members that this script
-    // reads, also when the frontmatter has a binding of the same name.
+    // reads. The frontmatter has another binding with the same name, and that
+    // one credits only the members that the frontmatter reads.
     let mut unused_exports: Vec<String> = results
         .unused_exports
         .iter()
@@ -52,6 +61,7 @@ fn astro_client_scripts_and_styles_import_like_a_module_and_a_stylesheet() {
             "src/lib/destr.ts:dead",
             "src/lib/dyn.ts:dead",
             "src/lib/named.ts:dead",
+            "src/lib/page.ts:dead",
             "src/lib/then.ts:dead",
         ]
     );
@@ -63,7 +73,10 @@ fn astro_client_scripts_and_styles_import_like_a_module_and_a_stylesheet() {
         .collect();
     assert_eq!(unused_dependencies, ["unused-control"]);
 
-    // The line shows that the spans of both block kinds map to the host file.
+    assert!(results.unused_class_members.is_empty());
+
+    // Astro before 7 ships `<script type="module">` unchanged, so a path from
+    // the site root in it is not unresolved. The line shows that the spans of both block kinds map to the host file.
     let mut unresolved: Vec<(&str, u32)> = results
         .unresolved_imports
         .iter()
@@ -72,6 +85,6 @@ fn astro_client_scripts_and_styles_import_like_a_module_and_a_stylesheet() {
     unresolved.sort_unstable();
     assert_eq!(
         unresolved,
-        [("../lib/missing", 20), ("../styles/missing.css", 39)]
+        [("../lib/missing", 20), ("../styles/missing.css", 59)]
     );
 }

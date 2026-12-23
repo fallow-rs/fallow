@@ -1108,7 +1108,7 @@ pub use dynamic_pattern::DynamicImportPattern;
 
 #[path = "extract_dynamic_import.rs"]
 mod dynamic_import;
-pub use dynamic_import::DynamicImportInfo;
+pub use dynamic_import::{DynamicImportInfo, scope_script_local, source_local_name};
 
 /// A `require()` call.
 #[derive(Debug, Clone)]

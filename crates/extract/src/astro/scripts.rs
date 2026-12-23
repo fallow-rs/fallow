@@ -1,4 +1,5 @@
-//! Health complexity of the inline `<script>` blocks in an Astro template.
+//! The scripts in an Astro template: which ones Astro bundles, and the health
+//! complexity of the inline ones.
 //!
 //! Astro bundles a plain `<script>` and ships an `is:inline` or `define:vars`
 //! script unchanged. Both kinds are client code that the project owns, so the
@@ -7,21 +8,50 @@
 //! holds data instead of code (`type="application/ld+json"`) has no score.
 
 use crate::sfc::SfcScriptFlags;
-use std::sync::LazyLock;
 
 use oxc_span::SourceType;
 
 use fallow_types::extract::FunctionComplexity;
 
-use super::SRC_ATTR_RE;
+use super::attrs::{self, AttrValue};
 use crate::sfc::SfcScript;
 
-/// Regex capturing the value of a `type` attribute on a script tag.
-static TYPE_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(
-        r#"(?i)(?:^|\s)type\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^\s"'>]+))"#,
-    )
-});
+/// Where the code of a script tag comes from, for the import graph.
+pub(super) enum ScriptSource<'a> {
+    /// Every Astro version bundles the body.
+    Bundled,
+    /// `<script type="module">`: Astro 7 bundles the body. Older versions ship
+    /// it unchanged.
+    Module,
+    /// Astro bundles the file at this `src`. The position is in the attributes.
+    File(&'a str, usize),
+    /// Astro ships the tag unchanged.
+    Page,
+}
+
+/// Astro bundles a script with no attribute, with only a `src`, or with only
+/// `type="module"`. `hoist` is the deprecated opt-in of Astro before 7, which
+/// allows other attributes.
+pub(super) fn source_of(attrs: &str) -> ScriptSource<'_> {
+    let attrs = attrs::parse(attrs);
+    let is_hoisted = attrs.iter().any(|attr| attr.name == "hoist");
+    let src = attrs.iter().find(|attr| attr.name == "src");
+    if attrs.len() > 1 && !is_hoisted {
+        return ScriptSource::Page;
+    }
+    match src.map(|src| &src.value) {
+        Some(AttrValue::Text(text, start)) => ScriptSource::File(text, *start),
+        Some(_) => ScriptSource::Page,
+        None if is_hoisted => ScriptSource::Bundled,
+        None => match attrs.first() {
+            None => ScriptSource::Bundled,
+            Some(attr) if attr.name == "type" && attr.text() == Some("module") => {
+                ScriptSource::Module
+            }
+            Some(_) => ScriptSource::Page,
+        },
+    }
+}
 
 /// `type` attribute values that mark a script body as JavaScript. The browser
 /// runs the classic and module types. Partytown runs `text/partytown` scripts
@@ -73,18 +103,20 @@ impl ScriptComplexity<'_> {
 /// Return `true` when a script tag with these attributes runs its own body as
 /// JavaScript: it has no `src` attribute and its `type` is a JavaScript type.
 fn holds_inline_code(attrs: &str) -> bool {
-    if SRC_ATTR_RE.is_match(attrs) {
+    let attrs = attrs::parse(attrs);
+    if attrs
+        .iter()
+        .any(|attr| attr.name.eq_ignore_ascii_case("src"))
+    {
         return false;
     }
-    let Some(cap) = TYPE_ATTR_RE.captures(attrs) else {
+    let Some(script_type) = attrs
+        .iter()
+        .find(|attr| attr.name.eq_ignore_ascii_case("type"))
+    else {
         return true;
     };
-    let value = cap
-        .name("dq")
-        .or_else(|| cap.name("sq"))
-        .or_else(|| cap.name("bare"))
-        .map_or("", |m| m.as_str())
-        .trim();
+    let value = script_type.text().unwrap_or_default().trim();
     JS_SCRIPT_TYPES
         .iter()
         .any(|js_type| value.eq_ignore_ascii_case(js_type))

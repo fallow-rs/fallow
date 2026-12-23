@@ -23,11 +23,19 @@ and parse-cache changes.
   time on a file with many unclosed attribute quotes. The tests in
   `crates/extract/src/tests/sfc_blocks.rs` compare the scan with those
   regexes on generated input.
-- `crates/extract/src/astro/`: the blocks that Astro bundles. A `<script>`
-  without an attribute is a module of its own, so
-  `visitor/client_script.rs` gives the locals of its dynamic imports a name
-  that no other block has. A `<style>` without `is:inline` follows the rules
-  of a Vue or Svelte style block.
+- `crates/extract/src/astro/`: the blocks that Astro bundles.
+  `blocks.rs` finds the blocks and the comments in one pass, so markup in a
+  script string or in a comment is not a block. A block in a `<template>`,
+  `<svg>` or `<noscript>` stays in the page and gives no import.
+  - Astro bundles a `<script>` with no attribute, with only a `src`, or with
+    `hoist` (before Astro 7). Astro 7 also bundles a script with only
+    `type="module"`. An older version ships that script unchanged, so a script
+    that imports from the site root (`/app.js`) gives no import.
+  - Each script is a module of its own. `visitor/client_script.rs` gives the
+    locals of its dynamic imports a name that no other block has. A static
+    import of a script counts as a use of every member.
+  - A `<style>` follows the rules of a Vue or Svelte style block. A style with
+    `is:inline`, `set:html` or `set:text`, or in an expression, gives no import.
 - `crates/extract/src/sfc_template/`: template-visible usage for supported
   component formats.
 - `crates/extract/src/css.rs`, `css_imports.rs`, `css_metrics.rs`, `css_classes.rs`,

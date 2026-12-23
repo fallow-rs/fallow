@@ -7,11 +7,22 @@
 
 use rustc_hash::FxHashSet;
 
-use fallow_types::extract::SemanticFact;
+use fallow_types::extract::{ImportedName, SemanticFact, scope_script_local};
 
 use super::ModuleInfoExtractor;
 
 impl ModuleInfoExtractor {
+    /// Whether the script loads a module by a path from the site root. Astro
+    /// before 7 ships `<script type="module">` unchanged, and there such a path
+    /// names a file that the server gives to the browser.
+    pub(crate) fn imports_from_site_root(&self) -> bool {
+        self.imports
+            .iter()
+            .map(|import| &import.source)
+            .chain(self.dynamic_imports.iter().map(|import| &import.source))
+            .any(|source| source.starts_with('/'))
+    }
+
     /// Append the module references of `script`: its static imports, dynamic
     /// imports, import patterns and worker scripts. Call this before
     /// [`Self::into_module_info`]. `script_id` is unique in the file.
@@ -19,10 +30,22 @@ impl ModuleInfoExtractor {
         script.finalize_worker_script_urls();
         self.import_load_kind_marks
             .append(&mut script.import_load_kind_marks);
-        self.semantic_facts.extend(
+        self.semantic_facts
+            .extend(script.semantic_facts.extract_if(.., |fact| {
+                matches!(
+                    fact,
+                    SemanticFact::WorkerScriptUrl(_) | SemanticFact::NewDynamicImportMember(_)
+                )
+            }));
+        // The member reads of a static import stay in the script, so each of
+        // these bindings counts as a use of every member.
+        self.whole_object_uses.extend(
             script
-                .semantic_facts
-                .extract_if(.., |fact| matches!(fact, SemanticFact::WorkerScriptUrl(_))),
+                .imports
+                .iter()
+                .filter(|import| !matches!(import.imported_name(), ImportedName::SideEffect))
+                .map(|import| import.local_name().to_owned())
+                .filter(|local| !local.is_empty()),
         );
         self.dynamic_import_patterns
             .append(&mut script.dynamic_import_patterns);
@@ -35,8 +58,7 @@ impl ModuleInfoExtractor {
     fn append_script_dynamic_imports(&mut self, script: &mut Self, script_id: usize) {
         let aliases = script.finalize_resolution_phase();
         let mut dynamic_imports = std::mem::take(&mut script.dynamic_imports);
-        // A JavaScript identifier cannot start with a hash.
-        let scoped = |name: &str| format!("#script-{script_id}-{name}");
+        let scoped = |name: &str| scope_script_local(script_id, name);
         let mut locals = FxHashSet::default();
         for import in &mut dynamic_imports {
             let names = import

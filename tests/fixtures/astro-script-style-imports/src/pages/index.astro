@@ -10,7 +10,7 @@ one();
 <script>
 // The name `page` of this script is not the `page` of the frontmatter.
 const page = await import('../lib/dyn');
-page.used();
+page.live();
 const { d } = await import('../lib/destr');
 d();
 import('../lib/then').then((m) => m.t());
@@ -19,22 +19,42 @@ const worker = new Worker(new URL('../workers/w.ts', import.meta.url), { type: '
 const whole = await import('../lib/whole');
 const missing = import('../lib/missing');
 await import('script-only');
-console.log(all, whole, worker, missing);
+new (await import('../lib/job')).Job().run();
+const html = `<style>@import '../styles/in-string.css';</style>`;
+console.log(all, whole, worker, missing, html);
 </script>
 <script type="module">
-import('../lib/unprocessed');
+import('../lib/module');
+</script>
+<script type="module">
+import '/scripts/from-the-server.js';
+</script>
+<script is:inline>
+import('../lib/inline');
 </script>
 <!-- <script>import('../lib/commented');</script> <style>@import '../styles/commented.css';</style> -->
+{/* <style> */}
 <style>
 @import 'style-only/ui.css';
 @import '../styles/a.css';
 </style>
 <style lang="scss" is:global>
+@import "https://example.com/font.css";
 @use '../styles/theme';
+@use '../styles/indented';
+</style>
+<style lang="SCSS">
+@use '../styles/upper';
 </style>
 <style is:inline>
 @import '../styles/inline.css';
 </style>
+<style set:html={y}>
+@import '../styles/replaced.css';
+</style>
+<template><script>import('../lib/in-template');</script></template>
+<svg><style>@import '../styles/in-svg.css';</style></svg>
+{y && <style>@import '../styles/in-expression.css';</style>}
 <style>
 @import '../styles/missing.css';
 </style>

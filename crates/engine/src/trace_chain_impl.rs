@@ -30,7 +30,7 @@ use fallow_types::sort_rows;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use fallow_types::extract::ModuleInfo;
+use fallow_types::extract::{ModuleInfo, source_local_name};
 use fallow_types::semantic::SemanticNamespace;
 use fallow_types::trace_chain::{
     ChainHop, StarExportAmbiguity, SymbolChainQuery, SymbolChainTrace, UnresolvedCallee,
@@ -195,7 +195,7 @@ fn collect_callers(
             hops.push(ChainHop {
                 file: module_path(graph, importer, root),
                 imported_as: sym.imported_name.label().to_owned(),
-                local_name: sym.local_name.to_owned(),
+                local_name: source_local_name(sym.local_name).to_owned(),
                 type_only: sym.is_type_only,
                 depth: current_depth,
             });
@@ -251,7 +251,7 @@ fn collect_callees(
             resolved.push(ChainHop {
                 file: module_path(graph, target, root),
                 imported_as: imported_as.to_owned(),
-                local_name: local_name.to_owned(),
+                local_name: source_local_name(local_name).to_owned(),
                 type_only,
                 depth: current_depth,
             });

@@ -37,6 +37,7 @@ use fallow_types::discover::FileId;
 static ASTRO_FRONTMATTER_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?s)\A\s*---[ \t]*\r?\n(?P<body>.*?\r?\n)---"));
 
+mod attrs;
 mod blocks;
 
 /// The exports that Astro reads from a page component or a Markdown page.
@@ -57,22 +58,8 @@ pub const ENDPOINT_EXPORTS: &[&str] = &[
 mod scripts;
 mod styles;
 
-static SCRIPT_PREFIX_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?i)<script\b"));
-static SCRIPT_CLOSE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?i)</script>"));
-static STYLE_PREFIX_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?i)<style\b"));
-static STYLE_CLOSE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?i)</style>"));
-
-/// Regex detecting and capturing a `src` attribute on a script tag.
-static SRC_ATTR_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"(?i)(?:^|\s)src\s*=\s*["'](?P<src>[^"']+)["']"#));
-
-/// Regex matching HTML comments for stripping before template scanning.
-static HTML_COMMENT_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?s)<!--.*?-->"));
+use blocks::{Markup, Tag};
+use scripts::ScriptSource;
 
 /// Regex matching JavaScript identifier tokens for template-usage scanning.
 static TEMPLATE_IDENT_RE: LazyLock<regex::Regex> =
@@ -93,34 +80,6 @@ static TEMPLATE_MEMBER_TAG_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(r"<\s*([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)")
 });
 
-/// Build the disjoint, ascending list of byte ranges to mask when scanning the
-/// Astro template: whole `<script>` / `<style>` blocks (opening tag included)
-/// and HTML comments. The three `find_iter` passes are concatenated (not
-/// globally sorted, and their ranges overlap when e.g. an HTML comment wraps a
-/// `<script>`), then merged into a non-overlapping ascending list so membership
-/// can be tested by binary search (`pos_in_ranges`) instead of a linear scan
-/// over every range per position. The merged union covers exactly the same byte
-/// positions as the raw ranges, so masking decisions are byte-identical.
-fn build_masked_ranges(template: &str) -> Vec<(usize, usize)> {
-    let mut masked: Vec<(usize, usize)> = Vec::new();
-    masked.extend(
-        blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE))
-            .into_iter()
-            .map(|block| (block.start, block.end)),
-    );
-    masked.extend(
-        blocks::scan(template, &STYLE_PREFIX_RE, Some(&STYLE_CLOSE_RE))
-            .into_iter()
-            .map(|block| (block.start, block.end)),
-    );
-    masked.extend(
-        HTML_COMMENT_RE
-            .find_iter(template)
-            .map(|m| (m.start(), m.end())),
-    );
-    merge_ranges(masked)
-}
-
 /// Collect the set of identifier names that appear USED in the Astro template
 /// markup, so the frontmatter semantic pass does not mark a template-only-used
 /// import (a rendered `<Header/>` component, or a `{fmt(x)}` expression binding)
@@ -133,11 +92,12 @@ fn build_masked_ranges(template: &str) -> Vec<(usize, usize)> {
 /// credit a frontmatter import. The complement (a frontmatter import referenced
 /// in NEITHER the frontmatter script NOR a tag/expression position) is the
 /// genuinely-dead case the `unused-import` / `unrendered-component` arms surface.
-/// `masked` is the template's `build_masked_ranges` result: positions inside it
+/// `masked` is the `Markup::masked_ranges` result: positions inside it
 /// are skipped rather than mutating the source (mutation would corrupt
 /// multibyte UTF-8 inside a masked range).
 fn collect_astro_template_used_names(
     template: &str,
+    markup: &Markup,
     masked: &[(usize, usize)],
 ) -> FxHashSet<String> {
     let mut used = FxHashSet::default();
@@ -162,7 +122,9 @@ fn collect_astro_template_used_names(
     // opening tag attributes (such as `set:html={CSS}` or `define:vars={{ a }}`).
     // Their opening tags are part of the masked block range above, so they are
     // scanned separately over `block.attrs` while keeping block bodies masked.
-    collect_masked_tag_attr_expression_idents(template, &mut used);
+    for block in markup.all_blocks() {
+        scan_tag_attr_brace_idents(template, block.attrs.start, block.attrs.end, &mut used);
+    }
 
     used
 }
@@ -198,43 +160,6 @@ fn brace_body_end(bytes: &[u8], open: usize) -> usize {
     // `j` is one past the matching `}` (or `len` if unterminated); the region body
     // excludes the closing brace.
     if depth == 0 { j - 1 } else { len }
-}
-
-/// Credit identifiers inside `{ ... }` expressions on `<style>` and `<script>`
-/// opening tag attributes (e.g. `set:html={CSS}`, `is:inline src={URL}`,
-/// `define:vars={{ a, b: c }}`, or `data-*={VAL}`). Those opening tags fall
-/// within `(block.start, block.end)` masked by [`build_masked_ranges`] so
-/// their CSS/JS bodies stay hidden from `extend_template_expression_usage`.
-/// Scanning each non-commented, non-nested block's `attrs` slice separately
-/// credits genuine frontmatter imports/props without exposing `<style>` or
-/// `<script>` tag names as rendered components or bypassing #2355 guards.
-fn collect_masked_tag_attr_expression_idents(template: &str, used: &mut FxHashSet<String>) {
-    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
-        .find_iter(template)
-        .map(|m| (m.start(), m.end()))
-        .collect();
-
-    let mut candidate_blocks: Vec<blocks::Block> =
-        blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE))
-            .into_iter()
-            .chain(blocks::scan(
-                template,
-                &STYLE_PREFIX_RE,
-                Some(&STYLE_CLOSE_RE),
-            ))
-            .filter(|b| !pos_in_ranges(&comment_ranges, b.start))
-            .collect();
-    candidate_blocks.sort_unstable_by_key(|b| b.start);
-
-    let mut covered_end = 0;
-    for block in candidate_blocks {
-        // Ignore a `<style>` inside a `<script>` body (or vice versa).
-        if block.start < covered_end {
-            continue;
-        }
-        covered_end = block.end;
-        scan_tag_attr_brace_idents(template, block.attrs.start, block.attrs.end, used);
-    }
 }
 
 /// Scan a `<style>` / `<script>` opening tag's `attrs` byte range for unquoted
@@ -490,9 +415,10 @@ fn extend_template_expression_usage(
 /// structured passes did not see would turn a used sibling into a finding. The
 /// structured passes cover exactly two kinds of span: component tag roots
 /// outside the masked ranges (the tag scans) and `{ ... }` regions the parser
-/// accepted (the region visitor plus the bare-mention scan). Every other
-/// mention of a frontmatter import binding in the raw template text, including
-/// the masked `<script>` / `<style>` blocks and their opening-tag directives
+/// accepted (the region visitor plus the bare-mention scan). The body of a
+/// `<script>` or `<style>` cannot read a frontmatter binding, so a name in it
+/// is no mention. Every other mention of a frontmatter import binding in the
+/// raw template text, including the opening-tag directives of these blocks
 /// (`define:vars={{ accent: NS.accent }}`, `set:html={NS.code}`), HTML
 /// comments, attribute strings, text content, and regions the parser rejected,
 /// records a whole-object use so the graph keeps mark-all crediting for that
@@ -502,6 +428,7 @@ fn extend_template_expression_usage(
 fn extend_unexplained_template_mentions(
     info: &mut ModuleInfo,
     template: &str,
+    markup: &Markup,
     masked: &[(usize, usize)],
     parsed_regions: Vec<(usize, usize)>,
 ) {
@@ -510,6 +437,12 @@ fn extend_unexplained_template_mentions(
         return;
     }
     let mut explained = parsed_regions;
+    explained.extend(
+        markup
+            .all_blocks()
+            .iter()
+            .map(|block| (block.body.start, block.body.end)),
+    );
     explained.extend(
         TEMPLATE_TAG_RE
             .captures_iter(template)
@@ -584,48 +517,39 @@ pub fn extract_astro_frontmatter(source: &str) -> Option<SfcScript> {
 /// Astro client scripts.
 #[must_use]
 pub fn extract_astro_template_regions(source: &str) -> Vec<SourceRegion> {
-    let mut ranges = Vec::new();
-    if let Some(frontmatter) = ASTRO_FRONTMATTER_RE.find(source) {
-        ranges.push((frontmatter.start(), frontmatter.end()));
-    }
+    let template_offset = template_start(source);
+    let mut ranges = vec![(0, template_offset)];
     ranges.extend(
-        blocks::scan(source, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE))
+        Markup::scan(&source[template_offset..])
+            .masked_ranges()
             .into_iter()
-            .map(|block| (block.start, block.end)),
+            .map(|(start, end)| (template_offset + start, template_offset + end)),
     );
-    ranges.extend(
-        blocks::scan(source, &STYLE_PREFIX_RE, Some(&STYLE_CLOSE_RE))
-            .into_iter()
-            .map(|block| (block.start, block.end)),
-    );
-    ranges.extend(
-        HTML_COMMENT_RE
-            .find_iter(source)
-            .map(|m| (m.start(), m.end())),
-    );
-    ranges.sort_unstable_by_key(|(start, _)| *start);
     ranges_to_gaps(source, &ranges)
+}
+
+/// The position after the frontmatter fence.
+fn template_start(source: &str) -> usize {
+    ASTRO_FRONTMATTER_RE
+        .find(source)
+        .map_or(0, |frontmatter| frontmatter.end())
 }
 
 /// Extract Astro `<style>` block bodies while preserving original byte offsets.
 #[must_use]
 pub fn extract_astro_style_regions(source: &str) -> Vec<SourceRegion> {
-    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
-        .find_iter(source)
-        .map(|m| (m.start(), m.end()))
-        .collect();
-
-    blocks::scan(source, &STYLE_PREFIX_RE, Some(&STYLE_CLOSE_RE))
-        .into_iter()
-        .filter(|block| !pos_in_ranges(&comment_ranges, block.start))
+    let template_offset = template_start(source);
+    let template = &source[template_offset..];
+    Markup::scan(template)
+        .blocks(Tag::Style)
         .filter_map(|block| {
-            let text = &source[block.body.clone()];
+            let text = &template[block.body.clone()];
             if text.trim().is_empty() {
                 return None;
             }
             Some(SourceRegion {
                 body: text.to_string(),
-                byte_offset: block.body.start,
+                byte_offset: template_offset + block.body.start,
             })
         })
         .collect()
@@ -719,12 +643,13 @@ pub(crate) fn parse_astro_to_module_with_mode(
     let template = source.get(template_offset..).unwrap_or("");
     // `<script>` / `<style>` blocks and HTML comments, shared by every template
     // scan below.
-    let masked = build_masked_ranges(template);
+    let markup = Markup::scan(template);
+    let masked = markup.masked_ranges();
 
     // Names used in the template markup (rendered components, expression
     // bindings). Passed to the frontmatter semantic pass so a template-only-used
     // import is not falsely classified as an unused binding.
-    let template_used = collect_astro_template_used_names(template, &masked);
+    let template_used = collect_astro_template_used_names(template, &markup, &masked);
 
     let frontmatter_offset = frontmatter.as_ref().map_or(0, |script| script.byte_offset);
 
@@ -746,6 +671,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
     degradation.merge(analyze_template_scripts(
         &mut extractor,
         template,
+        &markup,
         template_offset,
         gates,
         need_complexity.then_some(scripts::ScriptComplexity {
@@ -795,12 +721,18 @@ pub(crate) fn parse_astro_to_module_with_mode(
         &region_context,
         &mut html_template_assets,
     );
-    styles::merge_bundled_styles(&mut info, template, template_offset);
+    styles::merge_bundled_styles(
+        &mut info,
+        template,
+        &markup,
+        template_offset,
+        &parsed_regions,
+    );
     let urls = crate::html::runtime_stylesheet_urls_of_links(&html_template_assets, &info.imports);
     info.update_resolver_facts(|facts| facts.runtime_stylesheet_urls = urls);
     // Every mention the two passes above did not classify keeps its binding on
     // the mark-all path (issue #2355), in the markup and in the frontmatter.
-    extend_unexplained_template_mentions(&mut info, template, &masked, parsed_regions);
+    extend_unexplained_template_mentions(&mut info, template, &markup, &masked, parsed_regions);
     extend_unexplained_frontmatter_mentions(&mut info, frontmatter.as_ref());
     // Astro-only: thread the frontmatter binding usage onto the module so
     // `referenced_import_bindings` (derived from `imports` minus
@@ -935,135 +867,116 @@ fn apply_astro_props(
     }
 }
 
-/// Append `<script src="...">` processed-script references from the template.
-fn extend_processed_script_src_imports(
-    imports: &mut Vec<ImportInfo>,
-    template: &str,
-    template_offset: usize,
-    comment_ranges: &[(usize, usize)],
-) {
-    for open in blocks::scan(template, &SCRIPT_PREFIX_RE, None) {
-        if pos_in_ranges(comment_ranges, open.start) {
-            continue;
-        }
-        let attrs = &template[open.attrs.clone()];
-        if let Some((raw, source_span)) = processed_script_src_with_span(attrs, open.attrs.start) {
-            let tag_span = Span::new(
-                (template_offset + open.start) as u32,
-                (template_offset + open.end) as u32,
-            );
-            imports.push(
-                ImportInfo::new(
-                    normalize_asset_url(raw),
-                    ImportedName::SideEffect,
-                    String::new(),
-                )
-                .with_spans(
-                    tag_span,
-                    Span::new(
-                        template_offset as u32 + source_span.start,
-                        template_offset as u32 + source_span.end,
-                    ),
-                    Span::default(),
-                ),
-            );
-        }
-    }
-}
-
-/// Collect imports from processed scripts and score inline JavaScript in source order.
+/// Collect the imports of the scripts that Astro bundles and score inline
+/// JavaScript in source order.
 fn analyze_template_scripts(
     extractor: &mut ModuleInfoExtractor,
     template: &str,
+    markup: &Markup,
     template_offset: usize,
     gates: crate::module_parse::ExtractionGates,
     mut complexity: Option<scripts::ScriptComplexity<'_>>,
 ) -> crate::parse_degradation::ParseDegradation {
-    if template.is_empty() {
-        return crate::parse_degradation::ParseDegradation::default();
-    }
-
-    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
-        .find_iter(template)
-        .map(|m| (m.start(), m.end()))
-        .collect();
-
-    let import_start = extractor.imports.len();
-    extend_processed_script_src_imports(
-        &mut extractor.imports,
-        template,
-        template_offset,
-        &comment_ranges,
-    );
-    extractor.sync_import_index_from(import_start);
     let mut degradation = crate::parse_degradation::ParseDegradation::default();
-    for open in blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE)) {
-        if pos_in_ranges(&comment_ranges, open.start) {
-            continue;
-        }
-        let attrs = &template[open.attrs.clone()];
-        let body = &template[open.body.clone()];
-        if body.trim().is_empty() {
-            continue;
-        }
-        let offset = template_offset + open.body.start;
-        if !attrs.trim().is_empty() {
-            if let Some(scores) = &mut complexity {
-                scores.score_unprocessed(attrs, body, offset);
+    for block in markup.blocks(Tag::Script) {
+        let attrs = &template[block.attrs.clone()];
+        let body = &template[block.body.clone()];
+        let offset = template_offset + block.body.start;
+        let source = scripts::source_of(attrs);
+        match source {
+            _ if block.stays_in_page => {}
+            ScriptSource::File(src, at) => {
+                if let Some(import) = processed_script_import(
+                    src,
+                    template_offset + block.attrs.start + at,
+                    (template_offset + block.start)..(template_offset + block.open_end()),
+                ) {
+                    let import_start = extractor.imports.len();
+                    extractor.imports.push(import);
+                    extractor.sync_import_index_from(import_start);
+                }
+                continue;
             }
-            continue;
+            ScriptSource::Bundled | ScriptSource::Module if !body.trim().is_empty() => {
+                if !crate::nesting::fragment_within_limits(body) {
+                    continue;
+                }
+                degradation.merge(analyze_bundled_script(
+                    extractor,
+                    body,
+                    offset,
+                    matches!(source, ScriptSource::Module),
+                    gates,
+                    complexity.as_mut(),
+                ));
+                continue;
+            }
+            _ => {}
         }
-        if !crate::nesting::fragment_within_limits(body) {
-            continue;
+        if let Some(scores) = &mut complexity
+            && !body.trim().is_empty()
+        {
+            scores.score_unprocessed(attrs, body, offset);
         }
-
-        let allocator = Allocator::default();
-        let parser_return = Parser::new(&allocator, body, SourceType::ts()).parse();
-        degradation.merge(crate::parse_degradation::ParseDegradation::from_parser(
-            &parser_return,
-        ));
-        if let Some(scores) = &mut complexity {
-            scores.score(&parser_return.program, offset);
-        }
-        let mut inline_extractor = ModuleInfoExtractor::new();
-        inline_extractor.visit_program(&parser_return.program);
-        if gates.mode == fallow_types::shared_state::ExtractionMode::SharedState {
-            crate::parse::compute_semantic_usage_for_extractor_with_mode(
-                &parser_return.program,
-                &mut inline_extractor,
-                &FxHashSet::default(),
-                gates,
-            );
-        }
-        let extraction = ExtractionResult::contiguous(body, offset);
-        inline_extractor.remap_spans_with(|span| extraction.remap_span(span));
-        extractor.append_client_script(inline_extractor, offset);
     }
     degradation
 }
 
-fn processed_script_src_with_span(attrs: &str, attrs_start: usize) -> Option<(&str, Span)> {
-    let cap = SRC_ATTR_RE.captures(attrs)?;
-    let src_match = cap.name("src")?;
-    let src = src_match.as_str().trim();
-    if src.is_empty() || is_remote_url(src) {
+fn analyze_bundled_script(
+    extractor: &mut ModuleInfoExtractor,
+    body: &str,
+    offset: usize,
+    may_ship_unchanged: bool,
+    gates: crate::module_parse::ExtractionGates,
+    complexity: Option<&mut scripts::ScriptComplexity<'_>>,
+) -> crate::parse_degradation::ParseDegradation {
+    let allocator = Allocator::default();
+    let parser_return = Parser::new(&allocator, body, SourceType::ts()).parse();
+    if let Some(scores) = complexity {
+        scores.score(&parser_return.program, offset);
+    }
+    let mut script = ModuleInfoExtractor::new();
+    script.visit_program(&parser_return.program);
+    if may_ship_unchanged && script.imports_from_site_root() {
+        return crate::parse_degradation::ParseDegradation::default();
+    }
+    if gates.mode == fallow_types::shared_state::ExtractionMode::SharedState {
+        crate::parse::compute_semantic_usage_for_extractor_with_mode(
+            &parser_return.program,
+            &mut script,
+            &FxHashSet::default(),
+            gates,
+        );
+    }
+    let extraction = ExtractionResult::contiguous(body, offset);
+    script.remap_spans_with(|span| extraction.remap_span(span));
+    extractor.append_client_script(script, offset);
+    crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
+}
+
+/// The import of a `<script src="...">` that Astro bundles.
+fn processed_script_import(
+    src: &str,
+    src_start: usize,
+    tag: std::ops::Range<usize>,
+) -> Option<ImportInfo> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() || is_remote_url(trimmed) {
         return None;
     }
-
-    let without_src = SRC_ATTR_RE.replace(attrs, "");
-    let extra_attrs = without_src.trim();
-    let extra_attrs = extra_attrs.strip_suffix('/').unwrap_or(extra_attrs).trim();
-    if !extra_attrs.is_empty() {
-        return None;
-    }
-
-    Some((
-        src,
-        Span::new(
-            (attrs_start + src_match.start()) as u32,
-            (attrs_start + src_match.end()) as u32,
+    let span = |range: std::ops::Range<usize>| Span::new(range.start as u32, range.end as u32);
+    Some(
+        ImportInfo::new(
+            normalize_asset_url(trimmed),
+            ImportedName::SideEffect,
+            String::new(),
+        )
+        .with_spans(
+            span(tag),
+            span(src_start..src_start + src.len()),
+            Span::default(),
         ),
-    ))
+    )
 }
 
 // Astro tests use regex-based frontmatter extraction.
@@ -1414,11 +1327,7 @@ mod tests {
     }
 
     /// Template that is roughly half HTML comments (masked) and half `{expr}`
-    /// braces / tags (credited), with an overlapping masked range (a comment that
-    /// wraps a `<script>`). The merged binary-search masking must decide every
-    /// byte position identically to the old linear `.any()` over the raw,
-    /// unsorted, overlapping ranges. Regression for the masking-cost change
-    /// (issue #1843 follow-up): behavior must stay byte-identical.
+    /// braces / tags (credited), with a comment that wraps a `<script>`.
     const MASKED_MIX_TEMPLATE: &str = concat!(
         "<!-- <Widget/> and {Sidebar} -->\n",
         "<Header title={fmt(x)} />\n",
@@ -1429,46 +1338,13 @@ mod tests {
     );
 
     #[test]
-    fn astro_masked_ranges_match_linear_reference() {
-        let template = MASKED_MIX_TEMPLATE;
-
-        let mut raw: Vec<(usize, usize)> = Vec::new();
-        raw.extend(
-            blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE))
-                .into_iter()
-                .map(|block| (block.start, block.end)),
-        );
-        raw.extend(
-            blocks::scan(template, &STYLE_PREFIX_RE, Some(&STYLE_CLOSE_RE))
-                .into_iter()
-                .map(|block| (block.start, block.end)),
-        );
-        raw.extend(
-            HTML_COMMENT_RE
-                .find_iter(template)
-                .map(|m| (m.start(), m.end())),
-        );
-        let linear = |pos: usize| raw.iter().any(|&(s, e)| pos >= s && pos < e);
-
-        let merged = build_masked_ranges(template);
-        // The overlapping comment+script pair must collapse during the merge.
-        assert!(
-            merged.len() < raw.len(),
-            "expected overlapping ranges to merge, raw={raw:?} merged={merged:?}"
-        );
-        for pos in 0..template.len() {
-            assert_eq!(
-                pos_in_ranges(&merged, pos),
-                linear(pos),
-                "masking decision differs at byte {pos}"
-            );
-        }
-    }
-
-    #[test]
     fn astro_template_used_names_masks_comments_credits_braces() {
-        let masked = build_masked_ranges(MASKED_MIX_TEMPLATE);
-        let used = collect_astro_template_used_names(MASKED_MIX_TEMPLATE, &masked);
+        let markup = Markup::scan(MASKED_MIX_TEMPLATE);
+        let used = collect_astro_template_used_names(
+            MASKED_MIX_TEMPLATE,
+            &markup,
+            &markup.masked_ranges(),
+        );
 
         // Credited: tag roots + brace-expression identifiers outside masked regions.
         for name in ["Header", "Footer", "fmt", "x", "items", "map", "i", "label"] {
@@ -1735,8 +1611,9 @@ mod tests {
     }
 
     /// Issue #2355 completeness guard: mentions in an HTML comment, in text
-    /// content, in an attribute string, and in a `<script>` body are outside
-    /// every structured span, so each keeps its binding on the mark-all path.
+    /// content and in an attribute string are outside every structured span, so
+    /// each keeps its binding on the mark-all path. A `<script>` cannot read the
+    /// frontmatter, so an equal name in it is another binding.
     #[test]
     fn astro_template_unstructured_mention_keeps_binding_on_mark_all() {
         let source = "---\n\
@@ -1752,12 +1629,7 @@ mod tests {
         whole.sort();
         assert_eq!(
             whole,
-            vec![
-                "AT".to_string(),
-                "CM".to_string(),
-                "SB".to_string(),
-                "TX".to_string(),
-            ],
+            vec!["AT".to_string(), "CM".to_string(), "TX".to_string(),],
             "got {whole:?}"
         );
     }
@@ -1857,8 +1729,8 @@ mod tests {
 </script>\n\
 <style title=\"{StaticQuoted}\" data-single='{SingleQuoted}'>/* <script set:html={CrossNestedScript}></script> */</style>\n\
 <!-- <script set:html={CommentedOut}></script> -->\n";
-        let masked = build_masked_ranges(template);
-        let used = collect_astro_template_used_names(template, &masked);
+        let markup = Markup::scan(template);
+        let used = collect_astro_template_used_names(template, &markup, &markup.masked_ranges());
 
         for expected in ["CSS", "STYLE_DATA", "VarA", "JS", "SCRIPT_NONCE"] {
             assert!(

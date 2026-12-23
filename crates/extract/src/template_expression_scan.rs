@@ -89,13 +89,21 @@ pub fn recorded_member_pairs<'a>(
 }
 
 /// The import declaration spans in file coordinates, merged for
-/// [`pos_in_ranges`]: the local name inside its own declaration is not a
-/// mention.
+/// [`pos_in_ranges`]: a name inside the declaration, also in the specifier
+/// (`import * as page from './page'`), is not a mention.
 pub fn import_declaration_ranges(imports: &[ImportInfo]) -> Vec<(usize, usize)> {
     merge_ranges(
         imports
             .iter()
-            .map(|import| (import.span.start as usize, import.span.end as usize))
+            .map(|import| {
+                // A synthesized import has no statement of its own.
+                let span = if import.statement_span.is_empty() {
+                    import.span
+                } else {
+                    import.statement_span
+                };
+                (span.start as usize, span.end as usize)
+            })
             .collect(),
     )
 }

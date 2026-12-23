@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::ExportName;
+use fallow_types::extract::{ExportName, source_local_name};
 use fallow_types::trace::{SearchGapReason, SearchVisibility};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -271,17 +271,17 @@ impl SearchTarget {
                     {
                         return Some(Binding::Named {
                             imported,
-                            local: symbol.local_name,
+                            local: source_local_name(symbol.local_name),
                         });
                     }
                     ImportedNameRef::Default if names.iter().any(|name| name == "default") => {
                         return Some(Binding::Default {
-                            local: symbol.local_name,
+                            local: source_local_name(symbol.local_name),
                         });
                     }
                     ImportedNameRef::Namespace => {
-                        namespace_binding.get_or_insert(Binding::Namespace {
-                            local: symbol.local_name,
+                        namespace_binding.get_or_insert_with(|| Binding::Namespace {
+                            local: source_local_name(symbol.local_name),
                         });
                     }
                     _ => {}
