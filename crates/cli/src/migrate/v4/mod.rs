@@ -260,7 +260,7 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
-        let pinned = config::upgrade_duplication(&mut defaults, &Value::Null, preserve)?;
+        let pinned = config::upgrade_duplication(&mut defaults, &Value::Null, preserve, false)?;
         plan.notes.extend(config::test_patterns_note(&pinned));
         if defaults.pointer("/duplication/tests/ignore").is_some() {
             plan.note_v4_only_key("duplication.tests.ignore");
@@ -464,6 +464,7 @@ struct ConfigUpgrade {
     ignored: Option<Vec<String>>,
     pinned: config::PinnedTestFiles,
     coverage_parent: Option<String>,
+    unsettled_gate: Option<String>,
     local_extends: extends_upgrade::LocalExtendsState,
 }
 
@@ -479,11 +480,25 @@ fn upgrade_config(
         coverage_parent,
         local_extends,
     } = config;
+    let unsettled_gate = config::unsettled_gate(&effective)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
-    let pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    // The migration must not add v3 settings to a config chain for v4. A
+    // baseline can still have the v3 format.
+    let keep_section = !preserve
+        && local_extends.overrides.is_empty()
+        && !support::config_needs_v4_upgrade(&before)
+        && effective.pointer("/baselines/duplication").is_none();
+    let section = after.get("duplication").cloned();
+    let upgraded = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    let pinned = if keep_section {
+        restore_duplication(&mut after, section);
+        config::PinnedTestFiles::default()
+    } else {
+        upgraded
+    };
     keep_normalization(
         &plan.root,
         &mut after,
@@ -502,6 +517,10 @@ fn upgrade_config(
         let original = merged.clone();
         config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
         config::apply_upgraded_duplication(&after, &mut merged);
+        config::drop_disabled_gate(&before, &after, &mut merged);
+        if keep_section {
+            restore_duplication(&mut merged, original.get("duplication").cloned());
+        }
     }
     // The resolver has already applied the parent configs.
     merged
@@ -515,8 +534,19 @@ fn upgrade_config(
         ignored,
         pinned,
         coverage_parent,
+        unsettled_gate,
         local_extends,
     })
+}
+
+fn restore_duplication(config: &mut Value, section: Option<Value>) {
+    let Some(fields) = config.as_object_mut() else {
+        return;
+    };
+    match section {
+        Some(section) => fields.insert("duplication".into(), section),
+        None => fields.remove("duplication"),
+    };
 }
 
 fn plan(
@@ -544,6 +574,7 @@ fn plan(
         ignored,
         mut pinned,
         coverage_parent,
+        unsettled_gate,
         local_extends,
     } = upgrade_config(&mut plan, &path, config, preserve)?;
     extract_embedded_regression(&mut plan, &path, &before)?;
@@ -581,6 +612,11 @@ fn plan(
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     named.add_baseline(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
+    if let Some(step) = unsettled_gate
+        && after.pointer("/duplication/tests/ignore").is_none()
+    {
+        plan.require(format!("{}: {step}", shown_path(&root, &path)));
+    }
     if named.baseline.is_some() {
         let overrides = local_extends.overrides.clone();
         let mut loaded = loaded_config(&root, &path, &before, &after, merged.clone(), overrides)?;

@@ -6,8 +6,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::config::{
-    PinnedTestFiles, TestOptInReason, V3_TEST_PATTERNS, apply_upgraded_duplication,
-    has_test_patterns, pin_v3_duplication_files, section, set_tests_ignore_false,
+    PinnedTestFiles, TestOptInReason, V3_TEST_PATTERNS, apply_upgraded_duplication, has_gate,
+    has_test_patterns, pin_v3_duplication_files, preserve_v3_test_opt_in, section,
+    set_tests_ignore_false,
 };
 use super::files::{Edit, Plan};
 use super::support::{
@@ -61,6 +62,42 @@ fn saved_baselines(
         .collect()
 }
 
+/// Fallow 3.59 does not accept `tests.ignore`, so its migration cannot write
+/// the file set of v3 to a config. It writes a v4 mode and `ignoreSymlinks:
+/// false`, which v4 users seldom set. Pin the file set for this state, unless
+/// v4 saved a baseline without the test files.
+fn settle_config_of_fallow_3(
+    root: &Path,
+    package: Option<&Path>,
+    after: &mut Value,
+    merged: &mut Value,
+    pinned: &mut PinnedTestFiles,
+) -> Result<(), String> {
+    let current = merged["duplication"].clone();
+    if !(has_gate(&current) || current.get("ignoredClones").is_some())
+        || current["mode"].is_null()
+        || current["ignoreSymlinks"] != false
+        || current.pointer("/tests/ignore").is_some()
+    {
+        return Ok(());
+    }
+    if merged.pointer("/baselines/duplication").is_some() {
+        let settings = support::load_upgraded_settings(merged)?;
+        let saved = saved_baselines(root, package, &settings);
+        if saved.iter().any(|(_, source)| {
+            let thresholds = &duplication_section(source)["settings"]["thresholds"];
+            thresholds["tests"]["ignore"] == true
+        }) {
+            return Ok(());
+        }
+    }
+    preserve_v3_test_opt_in(after, &current, pinned)?;
+    pin_v3_duplication_files(section(after, "duplication")?, &current, pinned)?;
+    pinned.opt_in_reason = TestOptInReason::WrittenByFallow3;
+    apply_upgraded_duplication(after, merged);
+    Ok(())
+}
+
 /// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
 /// leaves the test patterns of v3 out of the baseline and of the config. Pin
 /// the file set that v3 analyzed, unless a baseline accepts a clone in those
@@ -74,6 +111,7 @@ pub(super) fn pin_test_files(
     pinned: &mut PinnedTestFiles,
     owners: &[OwnerSettings],
 ) -> Result<(), String> {
+    settle_config_of_fallow_3(root, package, after, merged, pinned)?;
     let current = &merged["duplication"];
     let explicit = current.pointer("/tests/ignore").is_some() && !pinned.set_tests_ignore_false;
     if current["ignoreDefaults"] == false || merged.pointer("/baselines/duplication").is_none() {
