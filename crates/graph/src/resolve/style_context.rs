@@ -16,11 +16,10 @@ use super::fallbacks::{
 use super::file_attempt::{ResolveFileAttempt, resolve_file_with_tsconfig_fallback};
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
 use super::path_info::is_bare_specifier;
-use super::root_relative::try_root_relative_specifier;
 use super::react_native::build_condition_names;
+use super::root_relative::try_root_relative_specifier;
 use super::specifier::{
-    resolve_request, resolve_specifier,
-    try_style_condition_package_resolution,
+    resolve_request, resolve_specifier, try_style_condition_package_resolution,
 };
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::{installed_package_dir, strip_url_suffix};

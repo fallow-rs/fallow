@@ -300,7 +300,7 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
 }
 
 /// The unlisted dependencies of a project whose only import is `statement` in
-/// `src/<importer>`. The packages `kit` and `nested` are installed.
+/// `src/<importer>`. The packages `kit`, `kit.css` and `nested` are installed.
 fn unlisted_for_installed_stylesheet(
     importer: &str,
     statement: &str,
@@ -321,6 +321,11 @@ fn unlisted_for_installed_stylesheet(
         r#"{"name":"kit","style":"kit.css"}"#,
     );
     write("node_modules/kit/kit.css", "@import 'nested/nested.css';\n");
+    write(
+        "node_modules/kit.css/package.json",
+        r#"{"name":"kit.css","style":"main.css"}"#,
+    );
+    write("node_modules/kit.css/main.css", "a { color: red }\n");
     write("node_modules/nested/package.json", r#"{"name":"nested"}"#);
     write("node_modules/nested/nested.css", "a { color: red }\n");
 
@@ -345,14 +350,21 @@ fn stylesheet_of_an_installed_package_needs_a_declaration() {
     let undeclared = r#"{"name":"app","main":"src/index.ts"}"#;
     for (importer, statement) in [
         ("a.css", "@import 'kit';"),
+        ("a.css", "@import 'kit.css';"),
+        ("a.scss", "@import 'kit.css';"),
         ("a.css", "@import 'kit/kit.css';"),
         ("a.scss", "@import 'kit/kit.css';"),
         ("a.ts", "import 'kit/kit.css';"),
         ("a.vue", "<style>@import 'kit/kit.css';</style>"),
     ] {
+        let name = if statement.contains("'kit.css'") {
+            "kit.css"
+        } else {
+            "kit"
+        };
         assert_eq!(
             unlisted_for_installed_stylesheet(importer, statement, undeclared),
-            [("kit".to_string(), 2)],
+            [(name.to_string(), 2)],
             "{importer}: {statement}"
         );
     }

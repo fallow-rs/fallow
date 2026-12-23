@@ -72,11 +72,17 @@ struct ExternalStylePackages {
     named: Vec<(String, ResolvedImport)>,
 }
 
-/// The package that `source` names, when `path` is a file of that package. A
+/// The package that `import` names, when `path` is a file of that package. A
 /// Sass load path or an alias can lead to a file in `node_modules` under
 /// another name. Such an import names no package.
-fn named_package(source: &str, path: &Path) -> Option<String> {
-    let specifier = source.strip_prefix('~').unwrap_or(source);
+fn named_package(import: &ImportInfo, path: &Path) -> Option<String> {
+    let source = import.source.as_str();
+    // The extractor writes the bare name `animate.css` as `./animate.css`.
+    let specifier = source
+        .strip_prefix("./")
+        .filter(|_| import.style.can_name_package())
+        .or_else(|| source.strip_prefix('~'))
+        .unwrap_or(source);
     if !is_bare_specifier(specifier) {
         return None;
     }
@@ -106,7 +112,7 @@ fn collect_external_style_packages(
         } else {
             ExternalStylePackageUse::Runtime
         };
-        if let Some(name) = named_package(&import.info.source, path) {
+        if let Some(name) = named_package(&import.info, path) {
             let mut record = synthetic_package_import(name.clone(), edge_kind);
             record.info.source.clone_from(&import.info.source);
             record.info.span = import.info.span;
