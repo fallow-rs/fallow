@@ -584,6 +584,7 @@ runs:
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_WORSENED: ${{ inputs.worsened }}
         INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
+        INPUT_ARGS: ${{ inputs.args }}
       run: |
         bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
         bash "${GITHUB_ACTION_PATH}/action/scripts/check-inputs.sh"

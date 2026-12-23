@@ -696,6 +696,12 @@ assert_contains "$out" "::error::command: health does not accept gate. Remove ga
 # install and before mutation testing.
 first_step=$(awk '/^    - name:/ { steps++ } steps == 1' "$DIR/../../action.yml")
 assert_contains "$first_step" "action/scripts/check-inputs.sh" "the first step checks the inputs"
+assert_contains "$first_step" 'INPUT_ARGS: ${{ inputs.args }}' "the first step passes INPUT_ARGS"
+out=$(INPUT_ARGS="--no-cache --summary" bash "$DIR/../scripts/check-inputs.sh" 2>&1)
+assert_contains "rc=$?" "rc=2" "--summary in the args input stops the job"
+assert_contains "$out" "Remove --summary." "the error names --summary"
+INPUT_ARGS="-- --summary" bash "$DIR/../scripts/check-inputs.sh"
+assert_contains "rc=$?" "rc=0" "a path with the name --summary is valid after --"
 while read -r input _; do
   variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
   assert_contains "$first_step" "$variable: \${{ inputs.$input }}" "the first step passes $variable"
