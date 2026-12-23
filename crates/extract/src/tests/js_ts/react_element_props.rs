@@ -55,6 +55,18 @@ const CASES: &[(&str, &str, &[&str], bool)] = &[
         &[],
         false,
     ),
+    (
+        "argument of a render prop",
+        "const A = () => <B icon={({ props }) => <i {...props} />}>{({ props }) => <b {...props} />}</B>;",
+        &[],
+        false,
+    ),
+    (
+        "element in a callback",
+        "const A = () => <B>{items.map(({ props }) => <b {...props} />)}</B>;",
+        &[],
+        true,
+    ),
     ("computed index", "f(child.props[key]);", &[], true),
     ("spread", "f({ ...child.props });", &[], true),
     ("argument", "f(child.props);", &[], true),

@@ -7,7 +7,8 @@
 //!
 //! The scan is syntactic: each `<object>.props` counts, except `this.props`
 //! and a call such as `wrapper.props()`. A comparator of an imported component,
-//! `memo(Card, areEqual)`, can also read any prop.
+//! `memo(Card, areEqual)`, can also read any prop. The argument of an inline
+//! render prop, `<Button>{({ props }) => ...}</Button>`, is not an element.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -128,6 +129,15 @@ fn is_clone_element(callee: &Expression<'_>) -> bool {
     }
 }
 
+/// The parameters when `expression` is an inline function.
+fn inline_params<'b, 'a>(expression: &'b Expression<'a>) -> Option<&'b FormalParameters<'a>> {
+    match expression.get_inner_expression() {
+        Expression::ArrowFunctionExpression(arrow) => Some(&arrow.params),
+        Expression::FunctionExpression(function) => Some(&function.params),
+        _ => None,
+    }
+}
+
 /// The name `Card` in `Card` and `UI` in `UI.Card`.
 fn root_name<'b>(expression: &'b Expression<'_>) -> Option<&'b str> {
     match expression.get_inner_expression() {
@@ -150,6 +160,8 @@ struct ElementPropsScan<'s> {
     /// The local names of the imports.
     imported: FxHashSet<&'s str>,
     scopes: Vec<Span>,
+    /// The keys that an inline render prop takes from its argument.
+    render_prop_keys: FxHashSet<Span>,
     aliases: Vec<PropsAlias>,
     reads: ElementPropReads,
 }
@@ -277,10 +289,24 @@ impl<'a> Visit<'a> for ElementPropsScan<'_> {
     }
 
     fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
-        if static_key(&property.key).as_deref() == Some(PROPS) {
+        if static_key(&property.key).as_deref() == Some(PROPS)
+            && !self.render_prop_keys.contains(&property.span)
+        {
             self.bind(&property.value);
         }
         walk::walk_binding_property(self, property);
+    }
+
+    fn visit_jsx_expression_container(&mut self, container: &JSXExpressionContainer<'a>) {
+        if let Some(params) = container.expression.as_expression().and_then(inline_params) {
+            for param in &params.items {
+                if let BindingPattern::ObjectPattern(object) = &param.pattern {
+                    self.render_prop_keys
+                        .extend(object.properties.iter().map(|property| property.span));
+                }
+            }
+        }
+        walk::walk_jsx_expression_container(self, container);
     }
 }
 
@@ -377,6 +403,7 @@ impl ModuleInfoExtractor {
             source: program.source_text,
             imported: self.imports.iter().map(ImportInfo::local_name).collect(),
             scopes: vec![program.span],
+            render_prop_keys: FxHashSet::default(),
             aliases: Vec::new(),
             reads: ElementPropReads::default(),
         };

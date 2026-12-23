@@ -265,9 +265,10 @@ pub fn find_unused_react_props(
 /// - A parent can read the props of an element that it gets, for example
 ///   `child.props.value` in a tab list. A static name counts in each file,
 ///   because an element can travel through any module. A use that can read any
-///   prop, such as `{...child.props}`, counts for each component whose file
-///   reaches the reader through imports, or that the reader reaches. Without
-///   this limit, one such use would silence the rule in the whole project.
+///   prop, such as `{...child.props}`, counts for the components that are near
+///   the reader in the import graph, see [`WRAPPER_IMPORT_STEPS`]. Import
+///   cycles connect most files of an app, so without a limit one such use
+///   would silence the rule in the whole project.
 /// - `Card.android.tsx` and `Card.tsx` get the same props from their callers, so
 ///   one of them can declare a prop that only the other one reads.
 ///
@@ -280,20 +281,46 @@ struct OtherPropReaders<'a> {
     platform_families: OnceCell<FxHashSet<(&'a Path, &'a str)>>,
 }
 
-/// `starts` and each file that `next` reaches from them.
-fn closure(starts: &[FileId], next: impl Fn(FileId) -> Vec<FileId>) -> FxHashSet<FileId> {
+/// The import steps from a component to a file that can read its element: the
+/// file imports a wrapper such as `Tabs`, and the wrapper imports a helper that
+/// reads the children.
+const WRAPPER_IMPORT_STEPS: usize = 2;
+
+/// The import steps from a reader to a component that it creates itself.
+const READER_IMPORT_STEPS: usize = 1;
+
+/// `starts` and each file at most `steps` steps from them. `next` gives the
+/// neighbours of a file, and whether the edge to each one is a step.
+fn within_steps(
+    starts: &[FileId],
+    steps: usize,
+    next: impl Fn(FileId) -> Vec<(FileId, bool)>,
+) -> FxHashSet<FileId> {
     let mut seen: FxHashSet<FileId> = starts.iter().copied().collect();
-    let mut pending = starts.to_vec();
-    while let Some(file) = pending.pop() {
-        pending.extend(next(file).into_iter().filter(|&target| seen.insert(target)));
+    let mut level = starts.to_vec();
+    for remaining in (0..=steps).rev() {
+        let mut next_level = Vec::new();
+        while let Some(file) = level.pop() {
+            for (target, is_step) in next(file) {
+                if is_step {
+                    next_level.push(target);
+                } else if seen.insert(target) {
+                    level.push(target);
+                }
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+        next_level.retain(|&target| seen.insert(target));
+        level = next_level;
     }
     seen
 }
 
 struct ElementReads<'a> {
     names: FxHashSet<&'a str>,
-    /// The files with a use that can read any prop, and each file that an
-    /// import chain connects to one of them.
+    /// The files with a use that can read any prop, and the files near them.
     near_opaque_use: FxHashSet<FileId>,
 }
 
@@ -337,9 +364,31 @@ impl<'a> OtherPropReaders<'a> {
             .filter(|module| module.has_opaque_element_props_use())
             .map(|module| module.file_id)
             .collect();
-        let mut near = closure(&readers, |file| self.graph.importers_of(file).to_vec());
-        near.extend(closure(&readers, |file| self.graph.edges_for(file)));
+        let mut near = within_steps(&readers, WRAPPER_IMPORT_STEPS, |file| {
+            let importers = self.graph.importers_of(file).iter();
+            importers
+                .map(|&importer| (importer, !self.re_exports(importer, file)))
+                .collect()
+        });
+        near.extend(within_steps(&readers, READER_IMPORT_STEPS, |file| {
+            let imports = self.graph.edges_for(file).into_iter();
+            imports
+                .map(|import| (import, !self.re_exports(file, import)))
+                .collect()
+        }));
         near
+    }
+
+    /// Whether `file` is a barrel for `source`. Such an edge is no step.
+    fn re_exports(&self, file: FileId, source: FileId) -> bool {
+        self.graph
+            .modules()
+            .get(file.0 as usize)
+            .is_some_and(|node| {
+                node.re_exports
+                    .iter()
+                    .any(|edge| edge.source_file == source)
+            })
     }
 
     fn has_platform_sibling(&self, path: &Path) -> bool {
