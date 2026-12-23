@@ -349,7 +349,7 @@ fn trimmed_span_of_a_blank_match_is_not_inverted() {
         .captures(source)
         .and_then(|cap| cap.get(1))
         .expect("the quoted body matches");
-    let (text, span) = crate::css::trimmed_match_with_span(m);
+    let (text, span) = crate::css_imports::trimmed_match_with_span(m);
     assert_eq!(text, "");
     assert!(span.start <= span.end, "inverted span {span:?}");
     assert!(source.get(span.start as usize..span.end as usize).is_some());
