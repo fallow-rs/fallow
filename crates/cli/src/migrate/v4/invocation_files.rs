@@ -3,6 +3,8 @@
 
 #[path = "gitlab_audit.rs"]
 mod gitlab_audit;
+#[path = "gitlab_jobs.rs"]
+mod gitlab_jobs;
 
 use super::support;
 
