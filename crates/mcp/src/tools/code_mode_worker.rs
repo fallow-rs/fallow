@@ -47,7 +47,7 @@ use super::code_mode_tools::CodeModeTool;
 use super::{
     BatchOutcome, CANCELLED_BY_CLIENT, HostDispatch, MAX_HOST_CALLS, PendingHostCall,
     SnippetLimits, dispatch_host_call, execute_code_mode_with, refuse_before_run,
-    run_batch_dispatches,
+    response_envelope, run_batch_dispatches,
 };
 
 #[path = "code_mode_heap.rs"]
@@ -666,9 +666,9 @@ pub fn run_code_mode_worker() -> ExitCode {
             Ok(start) if start.protocol == PROTOCOL_VERSION && start.version == BUILD_VERSION => {
                 start
             }
-            Ok(start) => return refuse_start(mismatch_message(start.protocol, &start.version)),
+            Ok(start) => return refuse_start(&mismatch_message(start.protocol, &start.version)),
             Err(err) => {
-                return refuse_start(format!(
+                return refuse_start(&format!(
                     "code mode snippet process got an invalid start ({err}); {RESTART_HINT}"
                 ));
             }
@@ -725,10 +725,17 @@ fn needs_replacement(peak: usize) -> bool {
     peak > REPLACE_ENGINE_PEAK_BYTES
 }
 
-fn refuse_start(error: String) -> ExitCode {
+/// Answer a start that this process cannot read or run. Its limits are not
+/// known, so the response has no `limits`.
+fn refuse_start(error: &str) -> ExitCode {
     let _ = send_to_server(&WorkerMessage::Done {
         ok: false,
-        output: error,
+        output: response_envelope(serde_json::json!({
+            "ok": false,
+            "error": error,
+            "calls": [],
+        }))
+        .to_string(),
         replace: true,
     });
     ExitCode::from(2)

@@ -1044,7 +1044,9 @@ versions describe those releases.
 - The response of the MCP tool `code_execute` has the same header:
   `kind: "code-execute"`, `protocol_version: 1` and `schema_version: 1`.
   In version 3, `schema_version` was the string `mcp-code-execute/v1`, and the
-  other two fields were absent. This applies to a result and to an error.
+  other two fields were absent. This applies to a result and to a
+  failed snippet. A call with invalid arguments or a refused root returns the
+  error body that all MCP tools share.
 - Analysis sections use `dead_code`, `architecture`, `duplication` and `health`.
   Each `findings` entry has a singular `rule`, a `finding_id`, a `severity`,
   a `location`, an `actions` array and rule-specific `details`. The optional

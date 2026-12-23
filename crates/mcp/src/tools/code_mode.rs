@@ -148,17 +148,17 @@ fn execute_code_mode_with(
 ) -> Result<String, String> {
     let snippet_limits = SnippetLimits::new(&params);
     refuse_before_run(&params, &snippet_limits, cwd)?;
+    let deadline = Instant::now() + Duration::from_millis(snippet_limits.timeout_ms);
+    let runtime = build_code_mode_runtime(deadline, request.clone())
+        .map_err(|error| snippet_limits.error(&error))?;
+    let context = Context::full(&runtime)
+        .map_err(|err| snippet_limits.error(&format!("failed to create JS context: {err}")))?;
     let SnippetLimits {
-        timeout_ms,
         max_output_bytes,
         envelope: limits,
         error_bytes: error_limit,
+        ..
     } = snippet_limits;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-
-    let runtime = build_code_mode_runtime(deadline, request.clone())?;
-    let context =
-        Context::full(&runtime).map_err(|err| format!("failed to create JS context: {err}"))?;
     let state = Rc::new(RefCell::new(CodeModeState::with_host(
         host,
         params.root,
