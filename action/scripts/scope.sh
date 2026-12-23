@@ -212,7 +212,7 @@ compares_dead_code_baseline() {
   # The command needs no token. The analysis reports an invalid config, so the
   # message is discarded here.
   env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
-    | jq -e '.baselines.dead_code | strings | length > 0' > /dev/null 2>&1
+    | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
 }
 # --- config change: end ---
 
@@ -457,7 +457,7 @@ fallow_scope_check_config_change() {
     INPUT_CHANGED_SINCE=""
     rm -f "$CHANGED_FILES_FILE"
   else
-    limit=changed-since
+    limit="changed-since"
   fi
   changed_config=$(escape_command_data "$changed_config")
   if [ -n "$limit" ]; then

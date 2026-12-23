@@ -1028,7 +1028,7 @@ variables:
         # The command needs no token. The analysis reports an invalid config, so the
         # message is discarded here.
         env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
-          | jq -e '.baselines.dead_code | strings | length > 0' > /dev/null 2>&1
+          | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
       }
       # --- config change: end ---
 
