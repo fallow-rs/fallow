@@ -1548,6 +1548,9 @@ impl ModuleInfoExtractor {
             facts
                 .security_control_sites
                 .append(&mut self.security_control_sites);
+            facts
+                .trpc_builders
+                .extend(std::mem::take(&mut self.trpc_builders));
         });
     }
 

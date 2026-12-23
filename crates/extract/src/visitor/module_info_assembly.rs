@@ -214,6 +214,7 @@ impl ModuleInfoExtractor {
                 tainted_bindings: self.tainted_bindings,
                 sanitized_sink_args: self.sanitized_sink_args,
                 security_control_sites: self.security_control_sites,
+                trpc_builders: self.trpc_builders.into_iter().collect(),
             }
             .into_option(),
             boundary_facts: fallow_types::extract::BoundaryFacts {

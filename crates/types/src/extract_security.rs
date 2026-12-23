@@ -67,6 +67,14 @@ impl SecurityControlSite {
     }
 }
 
+/// The `source_path` of the input of a procedure whose builder this file proves:
+/// `const read = protectedProcedure.use(guard)`.
+pub const TRPC_BUILDER_INPUT: &str = "trpc.builder-input";
+/// The `source_path` of the input of a procedure whose builder is an import.
+/// The local name of the import follows. The security analysis drops the
+/// binding when the import does not come from a tRPC module.
+pub const TRPC_IMPORTED_BUILDER_INPUT: &str = "trpc.builder-input:";
+
 /// Sanitizer output domain. Kept intentionally narrow so a sanitizer for one
 /// domain cannot suppress a different sink family.
 #[derive(

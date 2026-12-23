@@ -31,6 +31,7 @@ use fallow_types::suppress::Rule;
 
 use super::browser_only::BrowserOnly;
 use super::rank::module_input_source_kinds;
+use super::trpc_builders::TrpcBuilders;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
@@ -679,6 +680,10 @@ pub fn find_tainted_sinks(
         graph,
         modules_by_id: &modules_by_id,
         browser_only: &browser_only,
+        trpc_builders: TrpcBuilders {
+            graph,
+            modules_by_id: &modules_by_id,
+        },
         js_yaml: js_yaml.as_ref(),
         suppressions,
         line_offsets_by_file,
@@ -722,6 +727,7 @@ struct TaintedSinkRun<'a> {
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
     browser_only: &'a BrowserOnly<'a>,
+    trpc_builders: TrpcBuilders<'a>,
     js_yaml: Option<&'a super::js_yaml::JsYamlVersionResolver>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
@@ -783,6 +789,7 @@ impl<'m> ModuleSourceKinds<'m> {
                 self.module,
                 run.declared_deps,
                 run.context.request_receivers,
+                &run.trpc_builders,
             )
         })
     }
@@ -815,6 +822,7 @@ impl<'m> ModuleSourceKinds<'m> {
                     module,
                     run.declared_deps,
                     run.context.request_receivers,
+                    &run.trpc_builders,
                 ));
             }
             kinds
@@ -997,11 +1005,16 @@ fn collect_module_tainted_sinks(
 
     // Source-tainted local names for this module (issue #859). Computed once
     // per module; empty for modules with no source-shaped bindings.
-    let tainted_locals = source_tainted_locals(
+    let mut tainted_locals = source_tainted_locals(
         module.tainted_bindings(),
         run.declared_deps,
         run.context.request_receivers,
     );
+    if let Some(((id, title), locals)) = run.trpc_builders.input_locals(module, run.declared_deps) {
+        for local in locals {
+            tainted_locals.entry(local).or_insert((id, title, 0));
+        }
+    }
 
     // A variadic row (`path.join` segments, #3712) or an any-non-literal row
     // (log calls) can admit several arguments of one call. Keep one candidate

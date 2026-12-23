@@ -2,7 +2,11 @@
 
 use oxc_ast::ast::*;
 
+use fallow_types::extract::{TRPC_BUILDER_INPUT, TRPC_IMPORTED_BUILDER_INPUT};
+
+use super::visit_security_controls::has_schema_argument;
 use super::{ReadShape, member_name, read_property, read_shape, unwrap_parens};
+use crate::visitor::{ModuleInfoExtractor, VisitorFlags};
 
 pub(super) fn is_http_route_handler_name(name: &str) -> bool {
     matches!(
@@ -22,28 +26,104 @@ pub(super) fn is_trpc_procedure_method(method: &str) -> bool {
     matches!(method, "query" | "mutation" | "subscription")
 }
 
-pub(super) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
-    read_property(expr)
-        .is_some_and(|(receiver, name)| name == method && trpc_chain_has_procedure(receiver))
+/// The parts of a call chain that show a tRPC procedure.
+pub(super) enum TrpcChain<'b> {
+    /// A name in the chain says it: `t.procedure` or `publicProcedure`.
+    Named,
+    /// No name says it, so the root must be a procedure builder.
+    Rooted {
+        root: &'b str,
+        /// Whether the chain has an `.input(schema)` call.
+        takes_input: bool,
+    },
+    Other,
 }
 
-fn trpc_chain_has_procedure(expr: &Expression<'_>) -> bool {
-    let mut expr = expr;
+/// Read the chain before the last method of a procedure:
+/// `withPermission("read").input(schema)`.
+pub(super) fn trpc_chain<'b>(receiver: &'b Expression<'_>) -> TrpcChain<'b> {
+    let mut expr = receiver;
+    let mut takes_input = false;
     loop {
         crate::cost::walk_step();
         expr = match read_shape(expr) {
             ReadShape::Other(Expression::Identifier(ident)) => {
-                return ident.name.to_ascii_lowercase().ends_with("procedure");
+                let root = ident.name.as_str();
+                return if root.to_ascii_lowercase().ends_with("procedure") {
+                    TrpcChain::Named
+                } else {
+                    TrpcChain::Rooted { root, takes_input }
+                };
             }
             ReadShape::Member(member) => {
                 if member_name(member).is_some_and(|name| name == "procedure") {
-                    return true;
+                    return TrpcChain::Named;
                 }
                 member.object()
             }
-            ReadShape::Call(call) => &call.callee,
-            ReadShape::Other(_) => return false,
+            ReadShape::Call(call) => {
+                takes_input |= is_schema_input_call(call);
+                &call.callee
+            }
+            ReadShape::Other(_) => return TrpcChain::Other,
         };
+    }
+}
+
+/// Whether `call` is `.input(schema)`. The builders of SQL drivers take a
+/// parameter name and a value: `request.input("id", id)`.
+fn is_schema_input_call(call: &CallExpression<'_>) -> bool {
+    read_property(&call.callee).is_some_and(|(_, name)| name == "input")
+        && has_schema_argument(call)
+}
+
+/// Whether a method of a procedure builder returns the next builder.
+fn is_trpc_builder_method(method: &str) -> bool {
+    matches!(
+        method,
+        "use" | "input" | "output" | "meta" | "concat" | "unstable_concat"
+    )
+}
+
+impl ModuleInfoExtractor {
+    /// The source path of the `input` of a procedure whose chain starts at
+    /// `root`, or `None` when nothing shows that `root` is a builder.
+    pub(super) fn trpc_builder_source(&self, root: &str) -> Option<String> {
+        if self.nested_scope_shadows(root) {
+            return None;
+        }
+        if let Some(source) = self.trpc_builders.get(root) {
+            return Some(source.clone());
+        }
+        self.imports_for_local(root)
+            .any(|import| !import.is_type_only)
+            .then(|| format!("{TRPC_IMPORTED_BUILDER_INPUT}{root}"))
+    }
+
+    /// Record a module-scope `const` that holds a procedure builder, such as
+    /// `const read = protectedProcedure.use(guard)`.
+    pub(in crate::visitor) fn record_trpc_builder(&mut self, name: &str, init: &Expression<'_>) {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
+            return;
+        }
+        let is_builder = match read_shape(init) {
+            ReadShape::Call(call) => {
+                read_property(&call.callee).is_some_and(|(_, name)| is_trpc_builder_method(&name))
+            }
+            ReadShape::Member(member) => member_name(member).is_some_and(|n| n == "procedure"),
+            ReadShape::Other(_) => false,
+        };
+        if !is_builder {
+            return;
+        }
+        let source = match trpc_chain(init) {
+            TrpcChain::Named => Some(TRPC_BUILDER_INPUT.to_string()),
+            TrpcChain::Rooted { root, .. } => self.trpc_builder_source(root),
+            TrpcChain::Other => None,
+        };
+        if let Some(source) = source {
+            self.trpc_builders.insert(name.to_string(), source);
+        }
     }
 }
 

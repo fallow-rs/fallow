@@ -164,6 +164,7 @@ impl ModuleInfoExtractor {
         init: &Expression<'_>,
     ) {
         self.record_static_package_values(name, init);
+        self.record_trpc_builder(name, init);
         if super::super::helpers::is_object_literal_initializer(init) {
             self.module_plain_object_consts.insert(name.to_string());
         }

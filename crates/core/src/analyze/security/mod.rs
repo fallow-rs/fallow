@@ -75,6 +75,7 @@ mod js_yaml;
 mod rank;
 mod route_module_split;
 mod tainted_sink;
+mod trpc_builders;
 
 use export_reads::{ConeImports, ReadReach};
 use framework_roots::react_router_client_modules;

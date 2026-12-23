@@ -2,7 +2,7 @@ use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
-use fallow_types::extract::TaintedBinding;
+use fallow_types::extract::{TRPC_INPUT_CONTROL, TaintedBinding};
 
 #[path = "visit_impl_env_reads.rs"]
 mod visit_env_reads;
@@ -12,13 +12,13 @@ use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, ORPC_INPUT_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE,
+    NEXT_REQUEST_SOURCE, ORPC_INPUT_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE, TrpcChain,
     apply_source_return_path, binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
     function_body_has_use_server, function_like_params, is_framework_route_receiver_path,
-    is_http_route_handler_name, is_route_registration_method, is_trpc_procedure_callee,
-    is_trpc_procedure_method, last_callback_params, read_call, read_name, route_callback_params,
-    source_returning_helper, unwrap_parens,
+    is_http_route_handler_name, is_route_registration_method, is_trpc_procedure_method,
+    last_callback_params, read_call, read_name, read_property, route_callback_params,
+    source_returning_helper, trpc_chain, unwrap_parens,
 };
 
 /// The root operation types of a GraphQL schema.
@@ -121,7 +121,7 @@ impl ModuleInfoExtractor {
         }
     }
 
-    fn record_tainted_param_binding(&mut self, name: &str, source_path: &'static str) {
+    fn record_tainted_param_binding(&mut self, name: &str, source_path: &str) {
         if self.tainted_bindings_closed() {
             return;
         }
@@ -300,7 +300,7 @@ impl ModuleInfoExtractor {
         &mut self,
         pattern: &BindingPattern<'_>,
         names: &[&str],
-        source_path: &'static str,
+        source_path: &str,
     ) {
         let BindingPattern::ObjectPattern(obj_pat) = pattern else {
             return;
@@ -490,10 +490,11 @@ impl ModuleInfoExtractor {
             return;
         }
         if is_trpc_procedure_method(method)
-            && is_trpc_procedure_callee(&call.callee, method)
             && let Some(params) = last_callback_params(&call.arguments)
+            && let Some((receiver, name)) = read_property(&call.callee)
+            && name == method
         {
-            self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
+            self.record_trpc_input_source(call, receiver, params);
             return;
         }
         // An oRPC handler takes one options object. Real projects build their
@@ -505,6 +506,33 @@ impl ModuleInfoExtractor {
                 last_callback_params(&call.arguments).and_then(|params| params.items.first())
         {
             self.record_named_pattern_source(&param.pattern, &["input"], ORPC_INPUT_SOURCE);
+        }
+    }
+
+    /// Record the `input` of the callback of a tRPC procedure. `receiver` is the
+    /// chain before the last method.
+    fn record_trpc_input_source(
+        &mut self,
+        call: &CallExpression<'_>,
+        receiver: &Expression<'_>,
+        params: &FormalParameters<'_>,
+    ) {
+        match trpc_chain(receiver) {
+            TrpcChain::Named => {
+                self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
+            }
+            TrpcChain::Rooted {
+                root,
+                takes_input: true,
+            } => {
+                if let Some(source) = self.trpc_builder_source(root)
+                    && let Some(param) = params.items.first()
+                {
+                    self.record_named_pattern_source(&param.pattern, &["input"], &source);
+                    self.capture_chain_inputs(&call.callee, TRPC_INPUT_CONTROL);
+                }
+            }
+            TrpcChain::Rooted { .. } | TrpcChain::Other => {}
         }
     }
 

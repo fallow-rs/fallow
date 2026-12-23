@@ -85,6 +85,10 @@ pub struct SecurityFacts {
     /// Control patterns in the module. These sites do not prove which input the
     /// control checked, when it ran or what it protected.
     pub security_control_sites: Vec<SecurityControlSite>,
+    /// Module-scope `const` names that hold a tRPC procedure builder, each with
+    /// `TRPC_BUILDER_INPUT` or `TRPC_IMPORTED_BUILDER_INPUT`. The security check
+    /// follows the import of a builder to these names.
+    pub trpc_builders: Vec<(String, String)>,
 }
 
 sparse_group!(
@@ -96,6 +100,7 @@ sparse_group!(
         tainted_bindings: TaintedBinding,
         sanitized_sink_args: SanitizedSinkArg,
         security_control_sites: SecurityControlSite,
+        trpc_builders: (String, String),
     }
     values {
         security_sinks_skipped: u32,

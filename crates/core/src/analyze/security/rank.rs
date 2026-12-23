@@ -31,6 +31,7 @@ use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 
 use super::tainted_sink::is_low_value_anchor;
+use super::trpc_builders::TrpcBuilders;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use fallow_security::{catalogue, derive_security_severity};
 
@@ -645,6 +646,10 @@ impl UntrustedSourceIndex {
             .iter()
             .map(|module| (module.file_id, module))
             .collect();
+        let trpc_builders = TrpcBuilders {
+            graph,
+            modules_by_id: &modules_by_id,
+        };
         let mut source_for = vec![None; graph.module_count()];
         let mut parent = vec![None; graph.module_count()];
         let mut queue: VecDeque<FileId> = VecDeque::new();
@@ -657,7 +662,12 @@ impl UntrustedSourceIndex {
             // request reads drive the code under test, so it is never an origin.
             let rel_path = node.path.strip_prefix(root).unwrap_or(&node.path);
             if is_low_value_anchor(rel_path)
-                || !module_contains_untrusted_source(module, declared_deps, request_receivers)
+                || !module_contains_untrusted_source(
+                    module,
+                    declared_deps,
+                    request_receivers,
+                    &trpc_builders,
+                )
             {
                 continue;
             }
@@ -810,8 +820,9 @@ fn module_contains_untrusted_source(
     module: &ModuleInfo,
     declared_deps: &FxHashSet<String>,
     request_receivers: &FxHashSet<String>,
+    trpc_builders: &TrpcBuilders<'_>,
 ) -> bool {
-    !module_input_source_kinds(module, declared_deps, request_receivers).is_empty()
+    !module_input_source_kinds(module, declared_deps, request_receivers, trpc_builders).is_empty()
 }
 
 /// The catalogue source kinds of the attacker-controlled input that a module
@@ -821,9 +832,13 @@ pub(super) fn module_input_source_kinds(
     module: &ModuleInfo,
     declared_deps: &FxHashSet<String>,
     request_receivers: &FxHashSet<String>,
+    trpc_builders: &TrpcBuilders<'_>,
 ) -> FxHashSet<&'static str> {
     let cat = catalogue();
     let mut kinds = FxHashSet::default();
+    if let Some(((id, _), _)) = trpc_builders.input_locals(module, declared_deps) {
+        kinds.insert(id);
+    }
     let mut record = |path: &str| {
         if let Some((id, _)) =
             cat.matching_source_for_deps_with_receivers(path, declared_deps, request_receivers)

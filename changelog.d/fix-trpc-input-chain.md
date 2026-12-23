@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow security` finds the input of a tRPC procedure whose builder has another name.** `withPermission("read").input(schema).mutation(({ input }) => ...)` gave no source-backed candidate, because no name in the chain contains `procedure`. The candidate now appears when the builder comes from a module that uses `initTRPC`, or from a `const` that a known procedure builds. The same chain of another library gives no source. The attack surface lists the `.input(schema)` of the procedure as a validation control. A project can get new candidates. The parse cache version changes, so the first run after the update is a cold run. (Part of [#7315](https://github.com/fallow-rs/fallow/issues/7315))

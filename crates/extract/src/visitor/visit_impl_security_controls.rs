@@ -17,8 +17,8 @@ use super::{
     expression_has_fastify_schema, read_property, read_shape, unwrap_static_expr,
 };
 
-/// The most member and call steps that the oRPC chain walk reads. The visitor
-/// reads each `.handler(...)` call, so a bound keeps nested chains linear.
+/// The most member and call steps that the walk of a procedure chain reads. The
+/// visitor reads each last call of a chain, so a bound keeps nested chains linear.
 const MAX_PROCEDURE_CHAIN_STEPS: usize = 64;
 
 pub(super) fn security_control_kind_for_callee(callee_path: &str) -> Option<SecurityControlKind> {
@@ -91,7 +91,7 @@ fn import_source_matches_package(source: &str, package: &str) -> bool {
 
 /// Whether a procedure `.input(...)` call takes one schema. The builders of
 /// SQL drivers take a parameter name and a value: `request.input("id", id)`.
-fn has_schema_argument(call: &CallExpression<'_>) -> bool {
+pub(super) fn has_schema_argument(call: &CallExpression<'_>) -> bool {
     matches!(
         call.arguments.as_slice(),
         [argument] if argument
@@ -275,13 +275,13 @@ impl ModuleInfoExtractor {
     ) -> bool {
         match callee_path.rsplit('.').next() {
             Some("handler") if !expr.arguments.is_empty() => {
-                self.capture_orpc_handler_inputs(&expr.callee);
+                self.capture_chain_inputs(&expr.callee, ORPC_INPUT_CONTROL);
                 false
             }
             Some("input" | "$input") if has_schema_argument(expr) => {
-                // The visitor reads `.handler(...)` before the calls of its
-                // chain, so the oRPC site of this call is already there.
-                if self.orpc_input_call_ends.contains(&expr.span.end) {
+                // The visitor reads the last call of a chain first, so the
+                // site of this call can already be there.
+                if self.procedure_input_call_ends.contains(&expr.span.end) {
                     return true;
                 }
                 let control = if self.chain_root_is_orpc_import(callee_path) {
@@ -298,10 +298,10 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// Record each `.input(schema)` and `.$input(schema)` call in the chain
-    /// before `.handler(...)`.
-    fn capture_orpc_handler_inputs(&mut self, handler_callee: &Expression<'_>) {
-        let mut expr = handler_callee;
+    /// Record each `.input(schema)` and `.$input(schema)` call in the chain of
+    /// `callee`, the last call of a procedure, as a site of `control`.
+    pub(super) fn capture_chain_inputs(&mut self, callee: &Expression<'_>, control: &'static str) {
+        let mut expr = callee;
         for _ in 0..MAX_PROCEDURE_CHAIN_STEPS {
             expr = match read_shape(expr) {
                 ReadShape::Member(member) => member.object(),
@@ -311,9 +311,9 @@ impl ModuleInfoExtractor {
                             callee_leaf_name(&call.callee).as_deref(),
                             Some("input" | "$input")
                         )
-                        && self.orpc_input_call_ends.insert(call.span.end)
+                        && self.procedure_input_call_ends.insert(call.span.end)
                     {
-                        self.record_validation_control_site(ORPC_INPUT_CONTROL, call.span);
+                        self.record_validation_control_site(control, call.span);
                     }
                     &call.callee
                 }

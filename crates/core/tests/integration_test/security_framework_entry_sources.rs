@@ -180,3 +180,18 @@ fn orpc_procedures_report_their_input_source_and_validation() {
     );
     assert!(!finding("src/other.ts").source_backed);
 }
+
+#[test]
+fn a_trpc_builder_needs_a_trpc_module_and_no_procedure_name() {
+    let results = analyze_fixture("security-trpc-builders");
+    let source_backed: Vec<_> = results
+        .security_findings
+        .iter()
+        .filter(|finding| finding.source_backed)
+        .map(|finding| finding.path.file_name().expect("file name"))
+        .collect();
+
+    assert_eq!(source_backed, ["from-const.ts", "from-function.ts"]);
+    // The same chain of another library keeps its candidate without a source.
+    assert_eq!(results.security_findings.len(), 3);
+}

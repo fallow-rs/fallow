@@ -6,6 +6,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::path::{Component, PathBuf};
 
+use fallow_types::extract::TRPC_BUILDER_INPUT;
+
 use crate::MemberAccess;
 use crate::function_body::BodyRef;
 use crate::js_text::JsText;
@@ -46,7 +48,7 @@ pub(super) fn is_found_source_path(path: &str) -> bool {
             | GRAPHQL_ARGS_SOURCE
             | TRPC_INPUT_SOURCE
             | ORPC_INPUT_SOURCE
-    )
+    ) || path.starts_with(TRPC_BUILDER_INPUT)
 }
 
 /// Hop depth of a directly captured tainted binding: a source read

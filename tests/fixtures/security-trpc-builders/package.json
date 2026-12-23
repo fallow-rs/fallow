@@ -1,0 +1,7 @@
+{
+  "name": "security-trpc-builders",
+  "main": "src/router.ts",
+  "dependencies": {
+    "@trpc/server": "latest"
+  }
+}
