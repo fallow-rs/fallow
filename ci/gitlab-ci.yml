@@ -103,7 +103,7 @@ variables:
   # Core
   FALLOW_VERSION: ""             # Empty selects ^4. The installed major must be 4. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
-  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, duplication and health in one combined run, without audit, security or fix
+  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, architecture, duplication and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # Set true to enable production. The security command rejects true. Empty uses the config file.
