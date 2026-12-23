@@ -512,51 +512,53 @@ mod tests {
         });
     }
 
-    /// Nuxt has one source directory for each project, also for an importer
-    /// outside of it.
+    /// The `~/` alias of the Nuxt plugin names the source directory of a project.
+    /// A layer has no alias, and the project around it builds the layer.
     #[test]
     fn nuxt_stylesheets_resolve_from_the_source_directory() {
         const APP: FileId = FileId(1);
         const ROOT: FileId = FileId(2);
-        for (sources, version, expected) in [
-            (&["app/app.vue"][..], None, APP),
-            (&["app/app.vue", "pages/index.vue"], Some("^4.2.0"), APP),
-            (
-                &["app/router.options.ts", "pages/index.vue"],
-                Some("^4.2.0"),
-                ROOT,
-            ),
-            (&["app/a.ts", "app.vue"], Some("3"), ROOT),
+        const PLAYGROUND: FileId = FileId(3);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for file in [
+            "nuxt.config.ts",
+            "app/theme.css",
+            "theme.css",
+            "public/icons.css",
+            "layers/ui/nuxt.config.ts",
+            "playground/nuxt.config.ts",
+            "playground/app/only.css",
         ] {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let root = dir.path();
-            let manifest = version.map_or_else(String::new, |version| {
-                format!(r#"{{"dependencies":{{"nuxt":"{version}"}}}}"#)
-            });
-            for (file, contents) in sources.iter().map(|file| (*file, "")).chain([
-                ("app/theme.css", ""),
-                ("theme.css", ""),
-                ("public/icons.css", ""),
-                ("nuxt.config.ts", ""),
-                ("package.json", manifest.as_str()),
-            ]) {
-                let file = root.join(file);
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(file, contents).unwrap();
-            }
-            let (app, outer) = (root.join("app/theme.css"), root.join("theme.css"));
-
-            with_indexed_ctx(root, &[(&app, APP), (&outer, ROOT)], |ctx| {
-                for importer in ["app/a.css", "shared/a.css"] {
-                    let from = root.join(importer);
-                    let style = StyleImport::None;
-                    assert_resolves(ctx, &from, style, "/theme.css", Some(expected));
-                    if expected == APP {
-                        assert_resolves(ctx, &from, style, "/icons.css", None);
-                    }
-                }
-            });
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
         }
+        let (app, outer) = (root.join("app/theme.css"), root.join("theme.css"));
+        let playground = root.join("playground/app/only.css");
+        let indexed: &[(&Path, FileId)] = &[(&app, APP), (&outer, ROOT), (&playground, PLAYGROUND)];
+
+        with_indexed_ctx(root, indexed, |ctx| {
+            for (source_dir, expected) in [("app", APP), ("", ROOT)] {
+                let aliases = [("~/".to_owned(), source_dir.to_owned())];
+                let ctx = &ResolveContext {
+                    path_aliases: &aliases,
+                    ..*ctx
+                };
+                let resolves = |importer: &str, specifier: &str, expected| {
+                    let style = StyleImport::None;
+                    assert_resolves(ctx, &root.join(importer), style, specifier, expected);
+                };
+                for importer in ["app/a.css", "shared/a.css", "layers/ui/a.css"] {
+                    resolves(importer, "/theme.css", Some(expected));
+                    resolves(importer, "/only.css", None);
+                }
+                if expected == APP {
+                    resolves("app/a.css", "/icons.css", None);
+                }
+                resolves("playground/app/a.css", "/only.css", Some(PLAYGROUND));
+            }
+        });
     }
 
     #[test]
