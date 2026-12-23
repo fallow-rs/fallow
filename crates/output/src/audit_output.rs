@@ -171,6 +171,8 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
+    /// Each analysis that the audit leaves out, with the reason.
+    pub skipped: Vec<crate::SkippedAnalysis>,
 }
 
 /// The run notices among the workspace diagnostics of the audit sections,
@@ -472,6 +474,7 @@ where
         workspace_changes: input.workspace_changes.filter(|report| !report.is_empty()),
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
+        skipped: input.skipped,
     };
     let mut value = crate::serialize_audit_json_output(output, analysis_run_id)?;
     // The final projection moves the list of a section to the root. That would
@@ -862,6 +865,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             Some("run-1"),
         )
@@ -887,6 +891,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             None,
         )

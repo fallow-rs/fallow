@@ -100,6 +100,7 @@ test("normalize masks nested measurements without dropping their siblings", () =
   const report = (ms) => ({
     check: { elapsed_ms: ms },
     dead_code: { elapsed_ms: ms },
+    architecture: { elapsed_ms: ms },
     _meta: { check: { type_aware: { phase_timings_ms: { diagnostics: ms, queries: 3 } } } },
     mutants: [{ duration_ms: ms, attempts: [{ duration_ms: ms, status: "timeout" }] }],
   });

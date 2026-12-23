@@ -525,6 +525,79 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
     }
 }
 
+/// The streaming writer and the render model omit the same section. The section
+/// that stays holds the baseline and regression data of the shared analysis.
+#[test]
+fn stream_combined_omits_the_section_that_skipped_names() {
+    use crate::{SkipReasonName, SkippedAnalysis, SkippedAnalysisName};
+    let root = Path::new("/project");
+    for (name, present, absent) in [
+        (SkippedAnalysisName::DeadCode, "architecture", "dead_code"),
+        (
+            SkippedAnalysisName::Architecture,
+            "dead_code",
+            "architecture",
+        ),
+    ] {
+        let mut results = sample_results_with_f1_tail(root);
+        if name == SkippedAnalysisName::Architecture {
+            results.exclude_architecture();
+        } else {
+            results = AnalysisResults::default();
+        }
+        let extras = CheckJsonExtraOutputs {
+            production: true,
+            baseline: Some(BaselineMatch {
+                matched: 3,
+                entries: 5,
+            }),
+            baseline_staleness: Some(sample_staleness()),
+            ..CheckJsonExtraOutputs::default()
+        };
+        for explain in [false, true] {
+            let make_input = || CombinedJsonOutputInput::<TestMetadata> {
+                package_baselines: Vec::new(),
+                gate_outcomes: None,
+                request_outcomes: None,
+                check: Some(CombinedCheckJsonSection {
+                    results: &results,
+                    root,
+                    elapsed: Duration::from_millis(5),
+                    config_fixable: false,
+                    extras: extras.clone(),
+                }),
+                duplication: None,
+                health: None,
+                root,
+                elapsed: Duration::from_millis(10),
+                explain,
+                type_aware: None,
+                health_type_aware: None,
+                workspace_diagnostics: Vec::new(),
+                next_steps: Vec::new(),
+                telemetry_analysis_run_id: None,
+                skipped: vec![SkippedAnalysis {
+                    analysis: name,
+                    reason: SkipReasonName::NotRequested,
+                    config_key: None,
+                }],
+            };
+            let expected = render_combined_value_oracle(make_input(), None, false);
+            let mut actual = Vec::new();
+            write_combined_wire_json(&mut actual, make_input(), None, None, false)
+                .expect("stream combined");
+            let actual = String::from_utf8(actual).expect("utf8");
+            assert_eq!(actual, expected, "{absent} (explain={explain})");
+            let report: serde_json::Value = serde_json::from_str(&actual).expect("json");
+            assert!(report.get(absent).is_none(), "{report}");
+            assert_eq!(report[present]["baseline"]["matched"], 3, "{report}");
+            assert!(report["baseline_staleness"][present].is_object());
+            assert_eq!(report["_meta"].get(present).is_some(), explain, "{report}");
+            assert!(report["_meta"].get(absent).is_none(), "{report}");
+        }
+    }
+}
+
 /// Takes a number of bytes and then fails, as a pipe with a closed reader.
 struct ClosingPipe {
     left: usize,

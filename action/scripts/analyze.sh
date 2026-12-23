@@ -501,7 +501,7 @@ fi
     def field($name; $value): "\($name)=\($value | if . == null then "" else tostring end | gsub("[\\r\\n]"; " "))";
     field("verdict"; .verdict),
     field("gate"; if .kind == "security" then .gate.mode else .attribution.gate end),
-    (if .kind == "combined" or .kind == "audit" then .baseline_staleness.dead_code else .baseline_staleness end |
+    (if .kind == "combined" or .kind == "audit" then (.baseline_staleness | .dead_code // .architecture) else .baseline_staleness end |
       field("baseline_entries"; .baseline_entries),
       field("baseline_matched"; .matched_entries),
       field("baseline_stale_entries"; .stale_entries),

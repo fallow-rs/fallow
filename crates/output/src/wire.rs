@@ -482,11 +482,95 @@ const SECTIONS: &[(&str, &str)] = &[
     ("health", "health"),
 ];
 
+/// The reports that a combined run writes from the shared dead-code analysis.
+///
+/// `skipped` names each report that the run leaves out. A section with zero
+/// counts for such a report reads as a check that found nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedReports {
+    /// `dead_code` and `architecture`.
+    Both,
+    /// Only `dead_code`.
+    DeadCode,
+    /// Only `architecture`. This section also holds the data of the analysis,
+    /// such as the baseline match and the regression result.
+    Architecture,
+}
+
+impl SharedReports {
+    pub(crate) fn from_skipped(skipped: &[crate::SkippedAnalysis]) -> Self {
+        let has = |name| skipped.iter().any(|entry| entry.analysis == name);
+        Self::new(
+            has(crate::SkippedAnalysisName::DeadCode),
+            has(crate::SkippedAnalysisName::Architecture),
+        )
+    }
+
+    fn from_report(root: &Object) -> Self {
+        let has = |name: &str| {
+            root.get("skipped")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(|row| row["analysis"] == name))
+        };
+        Self::new(has("dead-code"), has("architecture"))
+    }
+
+    const fn new(skips_dead_code: bool, skips_architecture: bool) -> Self {
+        match (skips_dead_code, skips_architecture) {
+            (true, false) => Self::Architecture,
+            (false, true) => Self::DeadCode,
+            _ => Self::Both,
+        }
+    }
+}
+
+/// The `_meta` block of the `architecture` section. It takes the rules of the
+/// report out of the block of the shared analysis.
+pub(crate) fn take_architecture_meta(shared: &mut Value) -> Option<Value> {
+    let rules = shared.get_mut("rules").and_then(Value::as_object_mut)?;
+    let mut architecture = crate::architecture_meta();
+    architecture
+        .rules
+        .retain(|rule, _| rules.shift_remove(rule).is_some());
+    Some(json!(architecture))
+}
+
+/// Move the `_meta` block of the shared analysis to the `architecture` key,
+/// with the documentation of that report.
+pub(crate) fn move_architecture_meta(meta: &mut Object) {
+    let Some(mut shared) = meta.shift_remove("dead_code") else {
+        return;
+    };
+    if shared.get("docs").is_some() {
+        let mut architecture = take_architecture_meta(&mut shared).unwrap_or_else(|| {
+            let mut empty = crate::architecture_meta();
+            empty.rules.clear();
+            json!(empty)
+        });
+        if let Some(type_aware) = shared.get("type_aware") {
+            architecture["type_aware"] = type_aware.clone();
+        }
+        shared = architecture;
+    }
+    meta.insert("architecture".into(), shared);
+}
+
 // A combined run selects both families in one analysis. Keep the aggregate
 // gate and baseline on that run, and separate its rows for consumers.
 fn split_architecture(root: &mut Object) {
     if root.contains_key("architecture") {
         return;
+    }
+    match SharedReports::from_report(root) {
+        SharedReports::Both => {}
+        SharedReports::DeadCode => return,
+        SharedReports::Architecture => {
+            rename(root, "dead_code", "architecture");
+            if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut) {
+                move_architecture_meta(meta);
+            }
+            return;
+        }
     }
     let Some(check) = root.get_mut("dead_code").and_then(Value::as_object_mut) else {
         return;
@@ -523,16 +607,9 @@ fn split_architecture(root: &mut Object) {
     }
     section.insert("summary".into(), Value::Object(summary));
     if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut)
-        && let Some(rules) = meta
-            .get_mut("dead_code")
-            .and_then(|m| m.get_mut("rules"))
-            .and_then(Value::as_object_mut)
+        && let Some(architecture) = meta.get_mut("dead_code").and_then(take_architecture_meta)
     {
-        let mut architecture = crate::architecture_meta();
-        architecture
-            .rules
-            .retain(|rule, _| rules.shift_remove(rule).is_some());
-        meta.insert("architecture".into(), json!(architecture));
+        meta.insert("architecture".into(), architecture);
     }
     root.insert("architecture".into(), Value::Object(section));
 }
@@ -665,9 +742,14 @@ pub fn into_report(mut value: Value) -> Value {
     let meta = root.get("_meta");
     let semantic = meta
         .and_then(|m| {
-            ["/type_aware", "/dead_code/type_aware", "/health/type_aware"]
-                .into_iter()
-                .find_map(|p| m.pointer(p))
+            [
+                "/type_aware",
+                "/dead_code/type_aware",
+                "/architecture/type_aware",
+                "/health/type_aware",
+            ]
+            .into_iter()
+            .find_map(|p| m.pointer(p))
         })
         .or_else(|| {
             root.get("evidence")?
@@ -1057,12 +1139,39 @@ fn restore_sections(root: &mut Object) -> Result<(), String> {
     if summary.is_empty() {
         root.remove("summary");
     }
+    let reports = SharedReports::from_report(root);
     if let Some(Value::Object(architecture)) = root.remove("architecture") {
+        if reports == SharedReports::Architecture
+            && root.get("dead_code").is_none_or(Value::is_null)
+        {
+            return restore_shared_analysis(root, architecture);
+        }
         let check = root
             .get_mut("dead_code")
             .and_then(Value::as_object_mut)
             .ok_or("architecture section without analysis")?;
         restore_architecture(check, architecture)?;
+    }
+    Ok(())
+}
+
+/// Use the `architecture` section as the shared analysis of the renderers. The
+/// run left the `dead_code` section out, so a dead-code finding is an error.
+fn restore_shared_analysis(root: &mut Object, mut architecture: Object) -> Result<(), String> {
+    for meta in result_finding_metas() {
+        if !crate::ARCHITECTURE_RESULT_KEYS.contains(&meta.result_key)
+            && architecture
+                .get(meta.result_key)
+                .and_then(Value::as_array)
+                .is_some_and(|rows| !rows.is_empty())
+        {
+            return Err(format!("unexpected architecture rule {}", meta.code));
+        }
+    }
+    architecture.insert("schema_version".into(), json!(render_version("dead-code")));
+    root.insert("dead_code".into(), Value::Object(architecture));
+    if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut) {
+        rename(meta, "architecture", "dead_code");
     }
     Ok(())
 }

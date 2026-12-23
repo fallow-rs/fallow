@@ -258,6 +258,8 @@ Each section (`dead_code`, `architecture`, `duplication`, `health`) carries the 
 
 Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them.
 
+The report has a section only for an analysis that ran. `fallow audit` follows the same rule. `skipped` names each absent analysis: `dead-code`, `architecture`, `duplication` or `health`. A section with zero counts ran and found nothing. Do not read an absent section as zero findings. In a run without the dead-code report, `architecture` also holds the data of the shared analysis, for example `baseline` and `regression`.
+
 For a combined run, set `FALLOW_COVERAGE` to the path of the Istanbul or raw V8 coverage data. If the checkout path differs, set `FALLOW_COVERAGE_ROOT` to the original absolute path. Only `fallow health` and `fallow audit` accept `--coverage` and `--coverage-root`.
 
 Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combined run rejects these flags with exit code 2.

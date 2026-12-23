@@ -43,7 +43,7 @@ Use `analyze` with `kind: "architecture"` in MCP and Node.
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 
-Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip-analyses architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
+Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Its JSON has no `dead_code` section. Bare `fallow --skip-analyses architecture` omits the `architecture` section. The `skipped` list names each absent analysis. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. With `--skip-analyses architecture`, the regression counts follow the narrowed section. With `--only-analyses architecture`, `--fail-on-regression` cannot compare the counts and the run exits 2. Use `fallow architecture --fail-on-regression` for that check.
 
 ## Examples
 

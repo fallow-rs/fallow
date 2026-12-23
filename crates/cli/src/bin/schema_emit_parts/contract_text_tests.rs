@@ -197,16 +197,16 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
     let mut failures = Vec::new();
     for envelope in ["AuditOutput", "ReviewBriefWireOutput"] {
         for (section, skipped) in [
-            ("dead_code", "dead_code_skipped"),
-            ("duplication", "duplication_skipped"),
-            ("health", "complexity_skipped"),
+            ("dead_code", "`skipped` names `dead-code`"),
+            ("duplication", "`skipped` names `duplication`"),
+            ("health", "`skipped` names `health`"),
         ] {
             let text = property_description(&document, envelope, section)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
             // A review brief always runs every analysis, so only the audit
-            // envelope names the skip flags.
+            // envelope names the `skipped` list.
             let names_skip = envelope == "ReviewBriefWireOutput" || text.contains(skipped);
             if !text.contains("`changed_files_count` is 0") || !names_skip {
                 failures.push(format!("`{envelope}.{section}`: {text}"));
@@ -216,10 +216,10 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        if !count.contains("omits `dead_code`, `duplication` and `complexity`") {
+        if !count.contains("omits `dead_code`, `architecture`, `duplication` and `health`") {
             failures.push(format!("`{envelope}.changed_files_count`: {count}"));
         }
-        let audit_clauses = ["the verdict is `pass`", "`summary.*_skipped` field is true"];
+        let audit_clauses = ["the verdict is `pass`", "`skipped` names the analysis"];
         if envelope == "AuditOutput" && !audit_clauses.iter().all(|clause| count.contains(clause)) {
             failures.push(format!("`{envelope}.changed_files_count`: {count}"));
         }

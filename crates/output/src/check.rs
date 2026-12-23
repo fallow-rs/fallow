@@ -130,7 +130,8 @@ pub struct CheckOutput<R = AnalysisResults> {
     pub entry_points: Option<EntryPoints>,
     /// `true` when the dead-code analysis ran in production mode. The rules for
     /// dev and optional dependencies are then off, so an empty list does not
-    /// mean that the run checked them. Serialized only when `true`.
+    /// mean that the run checked them. Serialized only when `true`: an absent
+    /// field means that the analysis did not run in production mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub production: bool,
     /// Per-category finding counts.
@@ -280,7 +281,8 @@ pub struct CheckGroupedOutput {
     pub total_findings: usize,
     /// `true` when the dead-code analysis ran in production mode. The rules for
     /// dev and optional dependencies are then off, so an empty list does not
-    /// mean that the run checked them. Serialized only when `true`.
+    /// mean that the run checked them. Serialized only when `true`: an absent
+    /// field means that the analysis did not run in production mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub production: bool,
     /// One bucket per resolver key.

@@ -9,6 +9,42 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 | Bare `fallow --only dead-code` or `fallow --skip dead-code` | Selects or skips both dead code and architecture. | `dead-code` selects or skips only the dead-code report. Use `--only-analyses dead-code,architecture` or `--skip-analyses dead-code,architecture` to keep both together. The same applies to the GitHub Action and GitLab template with an empty command. |
 | Explicit type-aware settings with no selected analysis that uses them | Most options had no effect. | The CLI, MCP and Node reject the input with code 2. A combined run needs dead code, architecture or health. Audit needs its dead-code pass, including architecture. Baseline pruning needs a dead-code or health target. Inherited settings are ignored when no pass uses them. |
 
+### Sections of the combined and audit reports
+
+The JSON of a bare run and of `fallow audit` has a section only for an analysis
+that ran. The CLI, MCP and Node omit the sections of the other analyses. The
+full report, the `--summary` report and the `--lean` report of a bare run follow
+the same rule. Only the CLI has `--lean`.
+
+- `skipped` names each absent analysis: `dead-code`, `architecture`,
+  `duplication` or `health`.
+- A section with zero counts ran and found nothing.
+- Dead code and architecture share one analysis. In a run without the dead-code
+  report, the `architecture` section holds the data of that analysis, for
+  example `baseline`, `regression` and `production`. An audit report has no
+  `baseline` and no `regression` in a section. The stale baseline data is
+  in `baseline_staleness.architecture`.
+- `summary.total_findings`, `gate_outcomes` and the exit code do not change.
+- An audit without changed files runs no analysis. It has no section, and
+  `changed_files_count` is `0`. `skipped` names only the analyses that the
+  selection or the config leaves out.
+- In an audit, the value `dead-code` still selects or skips both reports. The
+  value `architecture` selects or skips only the architecture report.
+- The review brief runs every analysis, so it has no `skipped` list.
+
+To update a script that reads these reports:
+
+1. Read `skipped` before you read a section. Do not read an absent section as
+   zero findings.
+2. In a run without the dead-code report, read `baseline`, `regression` and the
+   other data of the shared analysis from `architecture`, not from `dead_code`.
+3. Read the stale baseline data of that run from
+   `baseline_staleness.architecture`.
+
+The prereleases of v4.0.0 wrote an empty `dead_code` or `architecture` section
+for a report that the selection left out. `fallow report --from` reads both
+forms.
+
 ## Audit report options in v4 (2026-12-18)
 
 `fallow audit` exits with code 2 for an option that the selected report does
@@ -1094,7 +1130,7 @@ versions describe those releases.
 - **Namespace escapes** ([#5054](https://github.com/fallow-rs/fallow/issues/5054)): the new rule `namespace-escapes` is `off` by default. When a config or the `--only-rules namespace-escape` selector turns it on, the `dead-code` and `check` envelopes (grouped included) may carry an additive optional `namespace_escapes[]` array. Each entry has `path`, `line`, `col`, `local_name`, `module`, `hidden_exports`, `reason` (`whole-object-use`, `re-exported-binding` or `no-member-read`), `actions` and the optional `finding_id`, `introduced` and `effective_severity`. The `summary` object may carry a `namespace_escapes` count. The array and the count are omitted when they are empty or zero, so a run with the rule off gives the same JSON as before. The entries count toward `total_findings`. The rule id is `fallow/namespace-escape` and the suppression token is `namespace-escape`. No `schema_version` moves.
 - **Test-only exports** ([#5252](https://github.com/fallow-rs/fallow/issues/5252)): the new rule `test-only-exports` is `off` by default, so a `--ci` gate does not change on upgrade. When a config or the `--only-rules test-only-export` selector turns it on, a default-scope run of `dead-code` and `check` (grouped included) may carry an additive optional `test_only_exports[]` array. Each entry has `path`, `export_name`, `line`, `col`, `test_importers` (`files`, at most 5 root-relative paths, and `remaining`), `colocated_only`, `actions` and the optional `finding_id`, `introduced` and `effective_severity`. The `summary` object may carry a `test_only_exports` count. The array and the count are omitted when they are empty or zero. The entries count toward `total_findings`. A production-scope run never reports the kind, so one export is never in both `unused_exports` and `test_only_exports`. In a production-scope run a `test-only-export` marker is not a stale suppression, and the `--only-rules test-only-export` selector prints a warning on stderr. Only value exports are checked in this version. The shared `actions[].type` enum gains `remove-export-and-tests` and `test-through-interface`, both with `auto_fixable: false`, for the new finding type only. The rule id is `fallow/test-only-export`, the suppression token is `test-only-export` and the `finding_id` prefix is `dc1:test-only-export:`. No `schema_version` moves.
 - **Low-signal tests** ([#6089](https://github.com/fallow-rs/fallow/issues/6089)): the new rule `low-signal-tests` is `off` by default, so default output and CI gates do not change on upgrade. When a config or `--only-rules low-signal-test` enables it, a default-scope run may carry an additive optional `low_signal_tests[]` array and a `summary.low_signal_tests` count. Each entry has `path`, `line`, `col`, `category`, `evidence`, `title_path`, `actions`, and optional `finding_id`, `introduced`, `effective_severity`, `test_id`, `test_id_exact` and `table_row`. `test_id` and `test_id_exact` come together ([#6273](https://github.com/fallow-rs/fallow/issues/6273)): `test_id` is the test ID in the format of `fallow mutation` without a Vitest project prefix, and `test_id_exact` is `false` when the ID can differ from the runner ID or the finding covers more than one test. Both are absent when a title is not a literal. `table_row` is the 1-based repeated row of a `duplicate-table-case` finding. The array and count are omitted when empty or zero. Entries count toward `total_findings`. Production mode skips test files and reports no findings. The rule id is `fallow/low-signal-test`, the suppression token is `low-signal-test`, and the `finding_id` prefix is `dc1:low-signal-test:`. No `schema_version` moves.
-- **Production mode of a dead-code report**: the `dead-code`, `check` and `architecture` envelopes (grouped included), and the `dead_code` section of the combined and audit envelopes, may carry an additive optional `production` boolean. It is `true` when the dead-code analysis ran in production mode, and the output omits it otherwise. Production mode turns the `unused-dev-dependencies` and `unused-optional-dependencies` rules off, so an empty list does not mean that the run checked them. `fallow report --from` reads the field to set the SARIF rule levels. The typed programmatic API does not set it. No `schema_version` moves.
+- **Production mode of a dead-code report**: the `dead-code`, `check` and `architecture` envelopes (grouped included), and the `dead_code` section of the combined and audit envelopes, may carry an additive optional `production` boolean. It is `true` when the dead-code analysis ran in production mode, and the output omits it otherwise. Production mode turns the `unused-dev-dependencies` and `unused-optional-dependencies` rules off, so an empty list does not mean that the run checked them. `fallow report --from` reads the field to set the SARIF rule levels. The CLI, MCP and Node write it. In a run without the dead-code report, the field is in the `architecture` section. No `schema_version` moves.
 - **`@expected-unused` and test-only uses** ([#5252](https://github.com/fallow-rs/fallow/issues/5252)): in a default-scope run, an `@expected-unused` export that only test-side files use no longer gives a `stale-suppression` finding. The tag stays stale when a production file uses the export.
 - **Audit staged mode**: `fallow audit --staged` audits the staged index. The changed files are the staged changes against HEAD, and the analysis reads each file from the index. Git can give a hook another index through `GIT_INDEX_FILE` (for example `git commit -a`), and the audit reads that index. The JSON output keeps its shape: `base_ref` is `HEAD`. `--staged` with `--base` or `--changed-since` exits 2, and so does a repository without a commit at HEAD. The pre-commit hook of `hooks install --target git` and `init --hooks`, the existing-hook hint and the Lefthook hint now run `fallow audit --staged --quiet --gate-marker pre-commit` instead of an audit against the merge-base with the upstream. Before the first commit, the hook skips the audit and prints one line on stderr. A hook from an older fallow keeps its old command until `hooks install --target git --force` rewrites it.
 - **Audit duplication demotion fields**: under `gate: new-only`, an introduced clone group none of whose instances overlap an added line from the run's diff is demoted to inherited (issue #2164). The demotion is observable (issue #2220): the demoted entry in `duplication.clone_groups[]` carries an additive optional `demotion_reason` string (kebab-case, currently `no-added-lines`; further values may be added, so treat unknown values as "some demotion reason"), and audit-family attribution blocks (`fallow audit --format json`, `fallow review --format json`, the MCP `audit` tool) always include an integer `attribution.duplication_demoted` derived from those entries. Demoted groups stay counted in `duplication_inherited`, so `duplication_demoted <= duplication_inherited`. Both fields follow the styling-attribution precedent: additive audit-family JSON, no `schema_version` bump. `fallow duplication --format json` never emits `demotion_reason`.

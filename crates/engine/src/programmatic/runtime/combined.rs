@@ -1,5 +1,5 @@
 use crate::duplication::EngineCloneMetadata;
-use crate::programmatic::CombinedFlags;
+use crate::programmatic::{ArchitectureSelection, CombinedFlags};
 use fallow_output::CombinedNextStepsInputFlags;
 use std::{path::PathBuf, time::Instant};
 
@@ -402,7 +402,7 @@ fn run_typed_combined(
             next_steps,
             telemetry_analysis_run_id: None,
             request_outcomes: resolved.request_outcomes(),
-            skipped: skipped_analyses(&run),
+            skipped: skipped_analyses(&run, options.analysis.gates.architecture),
         })
     })
 }
@@ -499,11 +499,22 @@ fn options_with_run_plan(options: &CombinedOptions, run: &ResolvedRun) -> Combin
     }
 }
 
-/// Each analysis that the run skips, with the reason.
+/// Each analysis that the run skips, with the reason. Dead code and
+/// architecture share one pass. `architecture` tells which of the two reports
+/// the run leaves out when that pass runs.
 #[must_use]
-pub fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
+pub fn skipped_analyses(
+    run: &ResolvedRun,
+    architecture: ArchitectureSelection,
+) -> Vec<SkippedAnalysis> {
+    let left_out = match architecture {
+        ArchitectureSelection::All => None,
+        ArchitectureSelection::Only => Some(SkippedAnalysisName::DeadCode),
+        ArchitectureSelection::Exclude => Some(SkippedAnalysisName::Architecture),
+    };
     [
         (PlannedAnalysis::DeadCode, SkippedAnalysisName::DeadCode),
+        (PlannedAnalysis::DeadCode, SkippedAnalysisName::Architecture),
         (
             PlannedAnalysis::Duplication,
             SkippedAnalysisName::Duplication,
@@ -512,7 +523,11 @@ pub fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
     ]
     .into_iter()
     .filter_map(|(analysis, name)| match run.analysis(analysis) {
-        AnalysisSlot::Runs(_) => None,
+        AnalysisSlot::Runs(_) => (left_out == Some(name)).then_some(SkippedAnalysis {
+            analysis: name,
+            reason: SkipReasonName::NotRequested,
+            config_key: None,
+        }),
         AnalysisSlot::Skipped { reason } => {
             let by_config = matches!(
                 reason.value(),

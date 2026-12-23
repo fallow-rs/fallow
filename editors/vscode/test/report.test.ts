@@ -37,3 +37,30 @@ it("rejects reports without the v4 envelope or with retired sections", () => {
     ),
   ).toThrow("total_findings");
 });
+
+it("reads the findings of a run without the dead-code section", () => {
+  const typeAware = { executed: false };
+  const result = parseReport(
+    JSON.stringify({
+      kind: "combined",
+      protocol_version: 1,
+      schema_version: 1,
+      skipped: [{ analysis: "dead-code", reason: "not-requested" }],
+      _meta: { architecture: { type_aware: typeAware } },
+      architecture: {
+        summary: { by_rule: { "boundary-violation": 1 } },
+        findings: [
+          {
+            rule: "boundary-violation",
+            details: { path: "index.ts" },
+            finding_id: "one",
+            actions: [],
+          },
+        ],
+      },
+    }),
+  ) as { check: CheckResult; _meta: { check: unknown } };
+  expect(result.check.boundary_violations).toHaveLength(1);
+  expect(result.check.unused_exports).toHaveLength(0);
+  expect(result._meta.check).toEqual({ type_aware: typeAware });
+});

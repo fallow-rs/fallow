@@ -75,6 +75,7 @@ pub fn serialize_combined_programmatic_json(
                     elapsed: Duration::from_millis(dead_code.output.elapsed_ms.0),
                     config_fixable: dead_code.config_fixable,
                     extras: fallow_output::json_output::CheckJsonExtraOutputs {
+                        production: dead_code.output.production,
                         baseline: dead_code.output.baseline,
                         regression: dead_code.output.regression.clone(),
                         baseline_staleness: dead_code.output.baseline_staleness,
@@ -245,6 +246,7 @@ pub fn serialize_audit_programmatic_json(
             workspace_changes: Some(output.workspace_changes),
             workspace_diagnostics,
             next_steps: output.next_steps,
+            skipped: output.skipped,
         },
         output.telemetry_analysis_run_id.as_deref(),
     )
@@ -300,6 +302,7 @@ fn serialize_audit_dead_code(
             elapsed: Duration::from_millis(output.output.elapsed_ms.0),
             config_fixable: output.config_fixable,
             extras: fallow_output::json_output::CheckJsonExtraOutputs {
+                production: output.output.production,
                 baseline_staleness: output.output.baseline_staleness,
                 ..fallow_output::json_output::CheckJsonExtraOutputs::default()
             },

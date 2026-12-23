@@ -1,5 +1,6 @@
 //! The only measurements that vary are `elapsed_ms` at the root and in
-//! `dead_code`, plus `_meta.type_aware.elapsed_ms` and its three phase times.
+//! `dead_code`, or in `architecture` when that section holds the shared analysis,
+//! plus `_meta.type_aware.elapsed_ms` and its three phase times.
 //! A CLI process also assigns `_meta.telemetry.analysis_run_id`. Inspect
 //! nests separate reports under `evidence.{dead_code,security,trace_file,
 //! impact_closure}.data`. Symbol inspections also attach the run id to
@@ -11,6 +12,7 @@ pub(super) fn report(mut value: Value) -> Value {
     normalize_run(&mut value);
     for path in [
         "/dead_code",
+        "/architecture",
         "/evidence/dead_code/data",
         "/evidence/security/data",
         "/evidence/trace_file/data",

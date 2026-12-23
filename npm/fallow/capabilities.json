@@ -5903,7 +5903,7 @@
           "name": "--only-analyses",
           "type": "string",
           "required": false,
-          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
+          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. `dead-code` also selects the architecture report. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
           "possible_values": [
             "dead-code",
             "duplication",
@@ -5915,7 +5915,7 @@
           "name": "--skip-analyses",
           "type": "string",
           "required": false,
-          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. Review briefs (`--brief`) and walkthroughs reject this option",
+          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. `dead-code` also skips the architecture report. Review briefs (`--brief`) and walkthroughs reject this option",
           "possible_values": [
             "dead-code",
             "duplication",

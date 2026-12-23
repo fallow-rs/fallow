@@ -112,7 +112,7 @@
           "items": {
             "$ref": "#/definitions/SkippedAnalysis"
           },
-          "description": "Each analysis that the run skips, with the reason, in the order dead\ncode, duplication, health. The typed programmatic API fills it. The\nCLI leaves it absent. Omitted when the run skips no analysis."
+          "description": "Each analysis that the run skips, with the reason, in the order dead\ncode, architecture, duplication, health. The report has no section for\nan analysis in this list. A section that is present ran, also when its\ncounts are zero. Omitted when the run skips no analysis."
         },
         "kind": {
           "type": "string",
@@ -131,7 +131,7 @@
               "type": "null"
             }
           ],
-          "description": "Dead-code section of the combined run."
+          "description": "Dead-code section of the combined run. Absent when `skipped` names\n`dead-code`."
         },
         "baseline_staleness": {
           "type": "object",
@@ -157,6 +157,135 @@
             },
             "summary": {
               "$ref": "#/definitions/ArchitectureSummary"
+            },
+            "version": {
+              "description": "Fallow CLI version that produced this output.",
+              "$ref": "#/definitions/ToolVersion"
+            },
+            "elapsed_ms": {
+              "description": "Wall-clock analysis duration in milliseconds.",
+              "$ref": "#/definitions/ElapsedMs"
+            },
+            "entry_points": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/EntryPoints"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry-point totals per source, when the analysis recorded them."
+            },
+            "production": {
+              "type": "boolean",
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
+            },
+            "shared_state": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SharedStateInventory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional architecture inventory, excluded from finding totals and gates."
+            },
+            "cascade_hidden": {
+              "type": "integer",
+              "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
+            },
+            "misplaced_dependencies_hidden": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
+            },
+            "baseline_deltas": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineDeltas"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count deltas against the matched baseline, in baseline runs."
+            },
+            "baseline": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineMatch"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which baseline snapshot was matched, in baseline runs."
+            },
+            "finding_id_query": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/FindingIdQuery"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The answer to `--finding-id`, present only when the run received one\nor more `--finding-id` values. The report then holds only the\nrequested findings. Read `missing` as resolved only when `conclusive`\nis true; a scope, a baseline or a filter can hide a finding that still\nexists. See [`crate::FindingIdQuery`]."
+            },
+            "regression": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RegressionResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Regression verdict against the baseline, in `--fail-on-regression` runs."
+            },
+            "gate_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GateOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+            },
+            "request_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RequestOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+            },
+            "package_baselines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/PackageBaselineStatus"
+              },
+              "description": "Applied Git refs for exact workspace packages. Absent when no package\nbaselines were selected, including runs with a global changed-since ref."
+            },
+            "_meta": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Meta"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
             }
           },
           "required": [
@@ -164,7 +293,8 @@
             "total_findings",
             "findings",
             "summary"
-          ]
+          ],
+          "description": "Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`."
         },
         "protocol_version": {
           "type": "integer",
@@ -204,7 +334,201 @@
         "exit_code"
       ],
       "title": "fallow --format json (bare, combined)",
-      "description": "Bare `fallow --format json` envelope."
+      "description": "Bare `fallow --format json` envelope.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     },
     "AuditOutput": {
       "type": "object",
@@ -226,7 +550,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`duplication` and `complexity`. An absent section with a count above 0\nmeans that the matching `summary.*_skipped` field is true."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`architecture`, `duplication` and `health`. An absent section with a\ncount above 0 means that `skipped` names the analysis."
         },
         "base_ref": {
           "type": "string",
@@ -296,7 +620,7 @@
               "type": "null"
             }
           ],
-          "description": "Dead-code findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.dead_code_skipped` is true."
+          "description": "Dead-code findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `skipped` names `dead-code`."
         },
         "duplication": {
           "anyOf": [
@@ -307,7 +631,7 @@
               "type": "null"
             }
           ],
-          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.duplication_skipped` is true."
+          "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `skipped` names `duplication`."
         },
         "diff_risk": {
           "anyOf": [
@@ -366,6 +690,13 @@
           },
           "description": "Read-only follow-up commands computed from this run's findings. See\n`CheckOutput::next_steps` for the contract."
         },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkippedAnalysis"
+          },
+          "description": "Each analysis that the audit leaves out, with the reason, in the order\ndead code, architecture, duplication, health. The report has no section\nfor an analysis in this list. Omitted when the audit leaves out no\nanalysis."
+        },
         "kind": {
           "type": "string",
           "const": "audit",
@@ -380,7 +711,7 @@
               "type": "null"
             }
           ],
-          "description": "Complexity findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `summary.complexity_skipped` is true."
+          "description": "Complexity findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis.\nAlso absent when `skipped` names `health`."
         },
         "baseline_staleness": {
           "type": "object",
@@ -406,6 +737,135 @@
             },
             "summary": {
               "$ref": "#/definitions/ArchitectureSummary"
+            },
+            "version": {
+              "description": "Fallow CLI version that produced this output.",
+              "$ref": "#/definitions/ToolVersion"
+            },
+            "elapsed_ms": {
+              "description": "Wall-clock analysis duration in milliseconds.",
+              "$ref": "#/definitions/ElapsedMs"
+            },
+            "entry_points": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/EntryPoints"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry-point totals per source, when the analysis recorded them."
+            },
+            "production": {
+              "type": "boolean",
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
+            },
+            "shared_state": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SharedStateInventory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional architecture inventory, excluded from finding totals and gates."
+            },
+            "cascade_hidden": {
+              "type": "integer",
+              "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
+            },
+            "misplaced_dependencies_hidden": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
+            },
+            "baseline_deltas": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineDeltas"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count deltas against the matched baseline, in baseline runs."
+            },
+            "baseline": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineMatch"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which baseline snapshot was matched, in baseline runs."
+            },
+            "finding_id_query": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/FindingIdQuery"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The answer to `--finding-id`, present only when the run received one\nor more `--finding-id` values. The report then holds only the\nrequested findings. Read `missing` as resolved only when `conclusive`\nis true; a scope, a baseline or a filter can hide a finding that still\nexists. See [`crate::FindingIdQuery`]."
+            },
+            "regression": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RegressionResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Regression verdict against the baseline, in `--fail-on-regression` runs."
+            },
+            "gate_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GateOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+            },
+            "request_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RequestOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+            },
+            "package_baselines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/PackageBaselineStatus"
+              },
+              "description": "Applied Git refs for exact workspace packages. Absent when no package\nbaselines were selected, including runs with a global changed-since ref."
+            },
+            "_meta": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Meta"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
             }
           },
           "required": [
@@ -413,7 +873,8 @@
             "total_findings",
             "findings",
             "summary"
-          ]
+          ],
+          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`."
         },
         "protocol_version": {
           "type": "integer",
@@ -458,7 +919,201 @@
         "exit_code"
       ],
       "title": "fallow audit --format json",
-      "description": "`fallow audit --format json` envelope."
+      "description": "`fallow audit --format json` envelope.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     },
     "AuditIntroduced": {
       "type": "boolean",
@@ -853,7 +1508,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -1067,7 +1722,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -25386,7 +26041,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`duplication` and `complexity`."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`architecture`, `duplication` and `health`."
         },
         "base_ref": {
           "type": "string",
@@ -34022,7 +34677,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -34200,7 +34855,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "$ref": "#/definitions/ArchitectureSummary"
@@ -41631,6 +42286,11 @@
           "type": "string",
           "const": "dead-code",
           "description": "The dead-code analysis: the `dead_code` section."
+        },
+        {
+          "type": "string",
+          "const": "architecture",
+          "description": "The architecture analysis: the `architecture` section."
         },
         {
           "type": "string",
@@ -61447,7 +62107,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -62503,7 +63163,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -62718,7 +63378,7 @@
           "items": {
             "$ref": "#/definitions/SkippedAnalysis"
           },
-          "description": "Each analysis that the run skips, with the reason, in the order dead\ncode, duplication, health. The typed programmatic API fills it. The\nCLI leaves it absent. Omitted when the run skips no analysis."
+          "description": "Each analysis that the run skips, with the reason, in the order dead\ncode, architecture, duplication, health. The report has no section for\nan analysis in this list. A section that is present ran, also when its\ncounts are zero. Omitted when the run skips no analysis."
         },
         "kind": {
           "type": "string",
@@ -62743,6 +63403,95 @@
             },
             "summary": {
               "$ref": "#/definitions/ArchitectureSummary"
+            },
+            "version": {
+              "description": "Fallow CLI version that produced this output.",
+              "$ref": "#/definitions/ToolVersion"
+            },
+            "elapsed_ms": {
+              "description": "Wall-clock analysis duration in milliseconds.",
+              "$ref": "#/definitions/ElapsedMs"
+            },
+            "entry_points": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/EntryPoints"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry-point totals per source, when the analysis recorded them."
+            },
+            "production": {
+              "type": "boolean",
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
+            },
+            "cascade_hidden": {
+              "type": "integer",
+              "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
+            },
+            "misplaced_dependencies_hidden": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
+            },
+            "baseline_deltas": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineDeltas"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count deltas against the matched baseline, in baseline runs."
+            },
+            "regression": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RegressionResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Regression verdict against the baseline, in `--fail-on-regression` runs."
+            },
+            "gate_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GateOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+            },
+            "request_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RequestOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+            },
+            "_meta": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Meta"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
             }
           },
           "required": [
@@ -62750,6 +63499,7 @@
             "total_findings",
             "summary"
           ],
+          "description": "Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.",
           "not": {
             "required": [
               "findings"
@@ -62795,6 +63545,200 @@
       ],
       "title": "fallow --format json (bare, combined)",
       "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
       "anyOf": [
         {
           "required": [
@@ -62849,7 +63793,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -63010,7 +63954,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "$ref": "#/definitions/ArchitectureSummary"
@@ -63163,7 +64107,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -63305,7 +64249,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -63891,7 +64835,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`duplication` and `complexity`. An absent section with a count above 0\nmeans that the matching `summary.*_skipped` field is true."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`architecture`, `duplication` and `health`. An absent section with a\ncount above 0 means that `skipped` names the analysis."
         },
         "base_ref": {
           "type": "string",
@@ -63961,6 +64905,13 @@
           },
           "description": "The complete list of the workspace diagnostics of the audit, one time\neach. The run notices come first, such as a flag without effect. The\ndiagnostics of the dead-code, duplication and health analyses follow,\nsorted by path, kind and message. Absent when the run has none.\n\nOne kind is an exception: `no-source-files-analyzed` is present only\nwhen every analysis that ran had no source file."
         },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkippedAnalysis"
+          },
+          "description": "Each analysis that the audit leaves out, with the reason, in the order\ndead code, architecture, duplication, health. The report has no section\nfor an analysis in this list. Omitted when the audit leaves out no\nanalysis."
+        },
         "kind": {
           "type": "string",
           "const": "audit",
@@ -63981,6 +64932,95 @@
             },
             "summary": {
               "$ref": "#/definitions/ArchitectureSummary"
+            },
+            "version": {
+              "description": "Fallow CLI version that produced this output.",
+              "$ref": "#/definitions/ToolVersion"
+            },
+            "elapsed_ms": {
+              "description": "Wall-clock analysis duration in milliseconds.",
+              "$ref": "#/definitions/ElapsedMs"
+            },
+            "entry_points": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/EntryPoints"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Entry-point totals per source, when the analysis recorded them."
+            },
+            "production": {
+              "type": "boolean",
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
+            },
+            "cascade_hidden": {
+              "type": "integer",
+              "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
+            },
+            "misplaced_dependencies_hidden": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Placement findings in scope before baselines and finding ID selection.\nPresent when the run selects unused dependencies without misplaced dependencies.\nUse `--only-rules unused-deps,misplaced-deps` for the v3 selection."
+            },
+            "baseline_deltas": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/BaselineDeltas"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Count deltas against the matched baseline, in baseline runs."
+            },
+            "regression": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RegressionResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Regression verdict against the baseline, in `--fail-on-regression` runs."
+            },
+            "gate_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GateOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+            },
+            "request_outcomes": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RequestOutcomes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+            },
+            "_meta": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Meta"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
             }
           },
           "required": [
@@ -63988,6 +65028,7 @@
             "total_findings",
             "summary"
           ],
+          "description": "Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.",
           "not": {
             "required": [
               "findings"
@@ -64038,6 +65079,200 @@
       ],
       "title": "fallow audit --format json",
       "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
       "anyOf": [
         {
           "required": [
@@ -64086,7 +65321,7 @@
         },
         "changed_files_count": {
           "type": "integer",
-          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`duplication` and `complexity`."
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`architecture`, `duplication` and `health`."
         },
         "base_ref": {
           "type": "string",

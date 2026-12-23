@@ -105,6 +105,8 @@ pub struct AuditResult {
     /// The eager closure changes of each `--critical-entry` selector.
     /// Populated only on the brief path with at least one selector.
     pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
+    /// Each analysis that the audit leaves out, with the reason.
+    pub skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 impl AuditResult {
@@ -621,6 +623,7 @@ struct AuditResultParts {
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
     critical_entries: Option<fallow_output::CriticalEntriesReport>,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 #[derive(Default)]
@@ -948,9 +951,13 @@ fn execute_audit_for_host(
         .transpose()?;
     let active_head = staged.as_ref().unwrap_or(head);
     validate_audit_type_aware_options(opts, type_aware, active_head)?;
+    let skipped = fallow_engine::programmatic::runtime::skipped_analyses(
+        active_head,
+        opts.analyses.architecture,
+    );
     if changed_files.is_empty() {
         validate_empty_audit_baselines(opts)?;
-        return Ok(empty_audit_result(base, opts, start.elapsed()));
+        return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     }
     let rule_packs = weakening::rule_pack_config(active_head);
     let host = AuditArtifacts {
@@ -968,7 +975,7 @@ fn execute_audit_for_host(
         &base.inherited_refs,
     ))?;
     let Some(run) = audit.comparison else {
-        return Ok(empty_audit_result(base, opts, start.elapsed()));
+        return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     };
     Ok(finish_audit_result(
         AuditFinishInput {
@@ -982,6 +989,7 @@ fn execute_audit_for_host(
                 head_sha: audit.head_sha,
             },
             start,
+            skipped,
         },
         run,
         compute_audit_brief_data,
@@ -998,6 +1006,7 @@ struct AuditFinishInput<'a> {
     base_description: Option<String>,
     shas: AuditShas,
     start: Instant,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 struct AuditShas {
@@ -1134,6 +1143,7 @@ fn finish_audit_result(
         change_anchors: brief.change_anchors,
         diff_index: brief.diff_index,
         critical_entries,
+        skipped: input.skipped,
     })
 }
 
@@ -1414,6 +1424,7 @@ fn benchmark_audit_review_brief_started_at(
                 head_sha: Some("benchmark-head".to_owned()),
             },
             start,
+            skipped: Vec::new(),
         },
         run,
         |input| compute_audit_brief_data_with_lookups(input, Some(external), &head_source),
@@ -1747,6 +1758,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         change_anchors: parts.change_anchors,
         diff_index: parts.diff_index,
         critical_entries: parts.critical_entries,
+        skipped: parts.skipped,
     }
 }
 

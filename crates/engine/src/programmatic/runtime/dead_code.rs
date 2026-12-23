@@ -1237,6 +1237,7 @@ fn build_dead_code_programmatic_output(
         next_steps,
     });
     output.gate_outcomes = check_gates(options, &config, &output, baseline_staleness.as_ref());
+    output.production = config.production();
     output.request_outcomes = resolved.request_outcomes();
     output.package_baselines = package_baselines;
     output.baseline = baseline_staleness.map(|staleness| fallow_types::envelope::BaselineMatch {
