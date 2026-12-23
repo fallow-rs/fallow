@@ -59,7 +59,9 @@ fn rules_default_severities() {
     assert_eq!(rules.type_only_dependencies, Severity::Warn);
     assert_eq!(rules.test_only_dependencies, Severity::Warn);
     assert_eq!(rules.circular_dependencies, Severity::Error);
-    assert_eq!(rules.boundary_violation, Severity::Warn);
+    assert_eq!(rules.boundary_violation, Severity::Error);
+    assert_eq!(rules.boundary_coverage, Severity::Error);
+    assert_eq!(rules.boundary_call_violation, Severity::Error);
     assert_eq!(rules.untested_file, Severity::Off);
     assert_eq!(rules.feature_flags, Severity::Off);
     assert_eq!(rules.stale_suppressions, Severity::Warn);

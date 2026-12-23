@@ -455,14 +455,14 @@ pub struct RulesConfig {
     #[serde(default = "Severity::default_warn")]
     pub package_cycle: Severity,
     /// Imports that cross a forbidden architecture boundary configured under
-    /// `boundaries`. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// `boundaries`. Defaults to `error`.
+    #[serde(default)]
     pub boundary_violation: Severity,
-    /// Files outside all configured zones. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// Files outside all configured zones. Defaults to `error`.
+    #[serde(default)]
     pub boundary_coverage: Severity,
-    /// Calls that a zone forbids. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// Calls that a zone forbids. Defaults to `error`.
+    #[serde(default)]
     pub boundary_call_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
@@ -738,9 +738,9 @@ impl Default for RulesConfig {
             circular_dependencies: Severity::Error,
             re_export_cycle: Severity::Warn,
             package_cycle: Severity::Warn,
-            boundary_violation: Severity::Warn,
-            boundary_coverage: Severity::Warn,
-            boundary_call_violation: Severity::Warn,
+            boundary_violation: Severity::Error,
+            boundary_coverage: Severity::Error,
+            boundary_call_violation: Severity::Error,
             explicitly_disabled: fallow_types::rules::RuleSet::empty(),
             untested_file: Severity::Off,
             untested_export: Severity::Off,

@@ -212,9 +212,10 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
     let explicit = json!({"rules": {"complexity": "warn"}});
     assert_eq!(severity_step(Some(&explicit), "fallow health"), None);
     let boundaries = json!({"boundaries": {"zones": [], "rules": []}});
-    let step = severity_step(Some(&boundaries), "fallow architecture").unwrap();
-    assert!(step.contains(r#""boundary-violation":"error""#), "{step}");
-    assert!(!step.contains(import), "{step}");
+    assert_eq!(
+        severity_step(Some(&boundaries), "fallow architecture"),
+        None
+    );
 }
 
 #[test]
@@ -508,26 +509,17 @@ fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
 
 #[test]
 fn a_limit_of_the_config_gets_a_step_without_a_command() {
-    for (config, rule) in [
-        (json!({"boundaries": {"rules": []}}), "boundary-violation"),
-        (json!({"health": {"maxFileLines": 5}}), "long-file"),
-    ] {
-        let step = |config: &Value| {
-            notes(&migrate(&project(Some(config), "echo ok")))
-                .into_iter()
-                .find(|note| note.contains("configures these checks"))
-        };
-        let text = step(&config).unwrap_or_else(|| panic!("{config}"));
-        assert!(text.contains(&format!("\"{rule}\":\"error\"")), "{text}");
-        let mut settled = config;
-        settled["rules"] = json!({
-            "boundary-violation": "error",
-            "boundary-coverage": "warn",
-            "boundary-call-violation": "warn",
-            "long-file": "warn",
-        });
-        assert_eq!(step(&settled), None);
-    }
+    let step = |config: &Value| {
+        notes(&migrate(&project(Some(config), "echo ok")))
+            .into_iter()
+            .find(|note| note.contains("configures these checks"))
+    };
+    let mut config = json!({"health": {"maxFileLines": 5}});
+    let text = step(&config).expect("a step for the limit");
+    assert!(text.contains(r#""long-file":"error""#), "{text}");
+    config["rules"] = json!({"long-file": "warn"});
+    assert_eq!(step(&config), None);
+    assert_eq!(step(&json!({"boundaries": {"rules": []}})), None);
 }
 
 #[test]

@@ -314,9 +314,9 @@
         "circular-dependency": "error",
         "re-export-cycle": "warn",
         "package-cycle": "warn",
-        "boundary-violation": "warn",
-        "boundary-coverage": "warn",
-        "boundary-call-violation": "warn",
+        "boundary-violation": "error",
+        "boundary-coverage": "error",
+        "boundary-call-violation": "error",
         "untested-file": "off",
         "untested-export": "off",
         "feature-flag": "off",
@@ -365,7 +365,7 @@
       "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
-      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
+      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings. Each of the three has its own severity in `rules`, default `error`.\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
       "$ref": "#/$defs/BoundaryConfig",
       "default": {
         "zones": [],
@@ -2351,19 +2351,19 @@
           "default": "warn"
         },
         "boundary-violation": {
-          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `warn`.",
+          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "boundary-coverage": {
-          "description": "Files outside all configured zones. Defaults to `warn`.",
+          "description": "Files outside all configured zones. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "boundary-call-violation": {
-          "description": "Calls that a zone forbids. Defaults to `warn`.",
+          "description": "Calls that a zone forbids. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "untested-file": {
           "description": "Runtime files or exports not imported (directly or transitively) by any\ntest file. Opt-in; defaults to `off`.",

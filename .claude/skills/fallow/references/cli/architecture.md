@@ -14,6 +14,8 @@ The `dead-code` command excludes these findings. To check both sets of rules, ru
 
 Supply one or more rule codes or groups. Repeat the option or use commas. Use `--skip-rules` to exclude rules. Without a rule list the command reports all enabled architecture rules. Use `--shared-state` for the separate inventory.
 
+The boundary rules default to `error`, so a violation exits 1. They report nothing until the config has `boundaries`. Set `boundary-violation`, `boundary-coverage` or `boundary-call-violation` to `warn` in [`rules`](configuration.md) to report without a failure.
+
 ```json
 {
   "kind": "architecture",

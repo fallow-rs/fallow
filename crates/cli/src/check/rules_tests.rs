@@ -558,6 +558,7 @@ fn config_with_boundary_override(pattern: &str, severity: Severity) -> ResolvedC
     fallow_config::FallowConfig {
         rules: RulesConfig {
             boundary_violation: Severity::Error,
+            boundary_coverage: Severity::Warn,
             ..RulesConfig::default()
         },
         overrides: vec![fallow_config::ConfigOverride {
