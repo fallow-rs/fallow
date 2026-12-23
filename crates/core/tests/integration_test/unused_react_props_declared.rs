@@ -29,6 +29,8 @@ fn findings(config: &fallow_config::ResolvedConfig) -> Vec<(String, u32, String,
 /// `TabList.tsx` reads `value` of the `Tab` element, so only `unread` has no
 /// reader. `SpreadList.tsx` can read any prop of the elements in
 /// `SpreadItems.tsx`, but it does not get the elements of the other files.
+/// `ItemReader.tsx` spreads the props of an element that it imports, and
+/// `Comparator.tsx` compares the props of a component that it imports.
 /// `Picture.tsx` has a sibling for another platform.
 #[test]
 fn reports_each_declared_prop_without_a_read() {

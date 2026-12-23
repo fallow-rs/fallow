@@ -395,9 +395,7 @@ impl ModuleInfoExtractor {
         scope: ComponentScope<'_, '_>,
         wrapper_props_type: Option<WrapperPropsType>,
     ) -> bool {
-        let wrapper_reference = wrapper_props_type
-            .as_ref()
-            .and_then(|(_, reference)| *reference);
+        let wrapper = wrapper_props_type.clone();
         let props_type = match param.type_annotation.as_deref() {
             Some(annotation) => PropsTypeSource::from_type(&annotation.type_annotation),
             None => wrapper_props_type,
@@ -405,6 +403,11 @@ impl ModuleInfoExtractor {
         let Some((type_source, reference)) = props_type else {
             return false;
         };
+        // In `forwardRef<Ref, P>(({ b }: Q) => ...)`, the component is grouped
+        // under `Q` but also reads `P`. The reference to `P` is then unknown.
+        let wrapper_reference = wrapper.and_then(|(source, reference)| {
+            source.names_same_type(&type_source).then_some(reference)?
+        });
         let is_named = matches!(type_source, PropsTypeSource::Named(_));
         let binding = match &param.pattern {
             BindingPattern::BindingIdentifier(id) => {
@@ -902,7 +905,7 @@ pub(super) fn unwrap_component<'b, 'a>(
 }
 
 /// Whether `call` is `memo(...)` or `React.memo(...)` with a comparator.
-fn is_memo_call_with_comparator(call: &CallExpression<'_>) -> bool {
+pub(super) fn is_memo_call_with_comparator(call: &CallExpression<'_>) -> bool {
     wrapper_callee_name(&call.callee) == Some(MEMO_WRAPPER) && call.arguments.len() > 1
 }
 

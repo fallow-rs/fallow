@@ -81,6 +81,13 @@ const C = forwardRef<HTMLElement, P>((props: P, ref) => <b>{props.a}</b>);",
         &["C.dead"],
     ),
     (
+        "forwardRef type argument that differs from the annotation",
+        "type P = { a: string; dead: string };
+const A = ({ a }: P) => <b>{a}</b>;
+const C = forwardRef<HTMLElement, P>(({ dead }: { a: string; dead: string }, ref) => <b>{dead}</b>);",
+        &["C.a"],
+    ),
+    (
         "inline memo",
         "const C = memo(({ a }: { a: string; dead: string }) => <b>{a}</b>);",
         &["C.dead"],

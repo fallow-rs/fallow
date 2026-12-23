@@ -257,9 +257,11 @@ error by suppressing a downstream detector.
   `OtherPropReaders` abstains when another file can read the prop. A name in
   `react_element_prop_reads` of any file credits that prop in each file. A file
   with `has_opaque_element_props_use` credits each prop of the components whose
-  file reaches it through imports. A file with a sibling for another platform
+  file has an import chain to or from it. Two files that only a third file
+  connects do not count. A file with a sibling for another platform
   (`Card.android.tsx` beside `Card.tsx`) reports no prop. The rule does not see a
-  package in `node_modules` that reads the props of an element.
+  package in `node_modules` that reads the props of an element. It also does
+  not see a prop that a method reads from `this` after `props.method()`.
 - Duplication: `crates/engine/src/duplication.rs` and
   `crates/engine/src/duplication_detector/`.
 - Health, hotspots, ownership, targets, coverage gaps, and styling:

@@ -594,13 +594,15 @@ skip the record.
 A parent can read `child.props.value` although the component behind `child`
 does not read `value`. `crates/extract/src/visitor/react_element_props.rs`
 records these reads for the analyzer. The scan is syntactic: each
-`<object>.props` counts, and each `props` key in an object pattern. `this.props`
+`<object>.props` and `<object>["props"]` counts, and each `props` key in an
+object pattern. `this.props`
 and the call `wrapper.props()` do not count.
 
 - `ReactFacts.react_element_prop_reads` holds the static names. They come from a
   member, a static index, a destructure, or a local that holds the props object.
 - `ReactFacts.has_opaque_element_props_use` is true when a use can read any prop:
-  a spread, a rest element, a computed key, or the object as a value. A
+  a spread, a rest element, a computed key, or the object as a value. A `memo`
+  comparator of an imported component also counts. A
   `cloneElement` call that copies the props of its own element does not count.
 
 The first walk only sets the flag `READS_ELEMENT_PROPS`. The program is walked

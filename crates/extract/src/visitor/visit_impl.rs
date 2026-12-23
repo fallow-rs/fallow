@@ -1205,6 +1205,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.skipped_env_callee_span = prev;
         }
         self.react_record_memo_comparator(expr);
+        self.note_memo_comparator(expr);
     }
 
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
@@ -1581,6 +1582,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_computed_member_expression(&mut self, expr: &ComputedMemberExpression<'a>) {
+        self.note_element_props_index(expr);
         self.record_computed_env_read(expr);
         if let Some(member) = expr.static_property_name() {
             self.record_pinia_state_key_read(&expr.object, &member.text());

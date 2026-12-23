@@ -266,8 +266,8 @@ pub fn find_unused_react_props(
 ///   `child.props.value` in a tab list. A static name counts in each file,
 ///   because an element can travel through any module. A use that can read any
 ///   prop, such as `{...child.props}`, counts for each component whose file
-///   reaches the reader through its imports. Without this limit, one such use
-///   would silence the rule in the whole project.
+///   reaches the reader through imports, or that the reader reaches. Without
+///   this limit, one such use would silence the rule in the whole project.
 /// - `Card.android.tsx` and `Card.tsx` get the same props from their callers, so
 ///   one of them can declare a prop that only the other one reads.
 ///
@@ -280,10 +280,21 @@ struct OtherPropReaders<'a> {
     platform_families: OnceCell<FxHashSet<(&'a Path, &'a str)>>,
 }
 
+/// `starts` and each file that `next` reaches from them.
+fn closure(starts: &[FileId], next: impl Fn(FileId) -> Vec<FileId>) -> FxHashSet<FileId> {
+    let mut seen: FxHashSet<FileId> = starts.iter().copied().collect();
+    let mut pending = starts.to_vec();
+    while let Some(file) = pending.pop() {
+        pending.extend(next(file).into_iter().filter(|&target| seen.insert(target)));
+    }
+    seen
+}
+
 struct ElementReads<'a> {
     names: FxHashSet<&'a str>,
-    /// The files with a use that can read any prop.
-    opaque_files: FxHashSet<FileId>,
+    /// The files with a use that can read any prop, and each file that an
+    /// import chain connects to one of them.
+    near_opaque_use: FxHashSet<FileId>,
 }
 
 impl<'a> OtherPropReaders<'a> {
@@ -298,7 +309,8 @@ impl<'a> OtherPropReaders<'a> {
 
     /// Whether another file can read each prop of the components in `node`.
     fn can_read_any_prop(&self, node: &ModuleNode) -> bool {
-        self.has_platform_sibling(&node.path) || self.reaches_opaque_use(node.file_id)
+        self.has_platform_sibling(&node.path)
+            || self.element_reads().near_opaque_use.contains(&node.file_id)
     }
 
     /// Whether a file reads `prop` from an element by its name.
@@ -314,34 +326,20 @@ impl<'a> OtherPropReaders<'a> {
                 .flat_map(ModuleInfo::react_element_prop_reads)
                 .map(String::as_str)
                 .collect(),
-            opaque_files: self
-                .modules
-                .iter()
-                .filter(|module| module.has_opaque_element_props_use())
-                .map(|module| module.file_id)
-                .collect(),
+            near_opaque_use: self.near_opaque_use(),
         })
     }
 
-    fn reaches_opaque_use(&self, start: FileId) -> bool {
-        let opaque = &self.element_reads().opaque_files;
-        if opaque.is_empty() {
-            return false;
-        }
-        let mut seen = FxHashSet::from_iter([start]);
-        let mut pending = vec![start];
-        while let Some(file) = pending.pop() {
-            if opaque.contains(&file) {
-                return true;
-            }
-            pending.extend(
-                self.graph
-                    .edges_for(file)
-                    .into_iter()
-                    .filter(|&target| seen.insert(target)),
-            );
-        }
-        false
+    fn near_opaque_use(&self) -> FxHashSet<FileId> {
+        let readers: Vec<FileId> = self
+            .modules
+            .iter()
+            .filter(|module| module.has_opaque_element_props_use())
+            .map(|module| module.file_id)
+            .collect();
+        let mut near = closure(&readers, |file| self.graph.importers_of(file).to_vec());
+        near.extend(closure(&readers, |file| self.graph.edges_for(file)));
+        near
     }
 
     fn has_platform_sibling(&self, path: &Path) -> bool {

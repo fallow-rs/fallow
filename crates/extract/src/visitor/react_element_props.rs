@@ -6,7 +6,8 @@
 //! the props object can read any prop.
 //!
 //! The scan is syntactic: each `<object>.props` counts, except `this.props`
-//! and a call such as `wrapper.props()`.
+//! and a call such as `wrapper.props()`. A comparator of an imported component,
+//! `memo(Card, areEqual)`, can also read any prop.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -14,6 +15,9 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 
+use fallow_types::extract::ImportInfo;
+
+use super::react::{is_memo_call_with_comparator, unwrap_component};
 use super::{ModuleInfoExtractor, VisitorFlags};
 use crate::js_text::JsText;
 
@@ -94,12 +98,22 @@ fn props_owner<'b, 'a>(member: &'b StaticMemberExpression<'a>) -> Option<&'b Exp
     (member.property.name == PROPS && !is_this(&member.object)).then_some(&member.object)
 }
 
+/// The element in `<element>["props"]`.
+fn indexed_props_owner<'b, 'a>(
+    member: &'b ComputedMemberExpression<'a>,
+) -> Option<&'b Expression<'a>> {
+    (static_index(member).as_deref() == Some(PROPS) && !is_this(&member.object))
+        .then_some(&member.object)
+}
+
 /// The element when `expression` is `<element>.props` or `<element>?.props`.
 fn element_props<'b, 'a>(expression: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
     match unwrap_chain(expression) {
         Expression::StaticMemberExpression(member) => props_owner(member),
+        Expression::ComputedMemberExpression(member) => indexed_props_owner(member),
         Expression::ChainExpression(chain) => match &chain.expression {
             ChainElement::StaticMemberExpression(member) => props_owner(member),
+            ChainElement::ComputedMemberExpression(member) => indexed_props_owner(member),
             _ => None,
         },
         _ => None,
@@ -114,6 +128,15 @@ fn is_clone_element(callee: &Expression<'_>) -> bool {
     }
 }
 
+/// The name `Card` in `Card` and `UI` in `UI.Card`.
+fn root_name<'b>(expression: &'b Expression<'_>) -> Option<&'b str> {
+    match expression.get_inner_expression() {
+        Expression::Identifier(id) => Some(id.name.as_str()),
+        Expression::StaticMemberExpression(member) => root_name(&member.object),
+        _ => None,
+    }
+}
+
 /// A local that holds the props object of an element, with the function that
 /// declares it.
 struct PropsAlias {
@@ -124,12 +147,25 @@ struct PropsAlias {
 /// Records the direct uses of `<element>.props`, and collects the aliases.
 struct ElementPropsScan<'s> {
     source: &'s str,
+    /// The local names of the imports.
+    imported: FxHashSet<&'s str>,
     scopes: Vec<Span>,
     aliases: Vec<PropsAlias>,
     reads: ElementPropReads,
 }
 
 impl ElementPropsScan<'_> {
+    /// Whether `call` is `memo(Card, areEqual)` with an imported `Card`.
+    fn compares_imported_props(&self, call: &CallExpression<'_>) -> bool {
+        is_memo_call_with_comparator(call)
+            && call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .and_then(|component| root_name(unwrap_component(component).component))
+                .is_some_and(|name| self.imported.contains(name))
+    }
+
     fn bind(&mut self, pattern: &BindingPattern<'_>) {
         if let Some(name) = self.reads.read_pattern(pattern)
             && let Some(&scope) = self.scopes.last()
@@ -185,12 +221,16 @@ impl<'a> Visit<'a> for ElementPropsScan<'_> {
             self.reads.read(static_index(member));
             self.visit_expression(owner);
             self.visit_expression(&member.expression);
+        } else if let Some(owner) = indexed_props_owner(member) {
+            self.reads.has_opaque_use = true;
+            self.visit_expression(owner);
         } else {
             walk::walk_computed_member_expression(self, member);
         }
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.reads.has_opaque_use |= self.compares_imported_props(call);
         // `wrapper.props()` calls a method of a test library.
         if let Some(owner) = element_props(&call.callee) {
             self.visit_expression(owner);
@@ -299,22 +339,32 @@ impl<'a> Visit<'a> for AliasScan {
 }
 
 impl ModuleInfoExtractor {
-    /// Mark the file when `member` is `<element>.props`.
-    pub(super) fn note_element_props_member(&mut self, member: &StaticMemberExpression<'_>) {
-        if props_owner(member).is_some() {
+    fn note_element_props(&mut self, found: bool) {
+        if found {
             self.flags = self
                 .flags
                 .with_value(VisitorFlags::READS_ELEMENT_PROPS, true);
         }
     }
 
+    /// Mark the file when `member` is `<element>.props`.
+    pub(super) fn note_element_props_member(&mut self, member: &StaticMemberExpression<'_>) {
+        self.note_element_props(props_owner(member).is_some());
+    }
+
+    /// Mark the file when `member` is `<element>["props"]`.
+    pub(super) fn note_element_props_index(&mut self, member: &ComputedMemberExpression<'_>) {
+        self.note_element_props(indexed_props_owner(member).is_some());
+    }
+
     /// Mark the file when `property` takes the `props` of an object.
     pub(super) fn note_element_props_pattern(&mut self, property: &BindingProperty<'_>) {
-        if static_key(&property.key).as_deref() == Some(PROPS) {
-            self.flags = self
-                .flags
-                .with_value(VisitorFlags::READS_ELEMENT_PROPS, true);
-        }
+        self.note_element_props(static_key(&property.key).as_deref() == Some(PROPS));
+    }
+
+    /// Mark the file when `call` is a `memo` call with a comparator.
+    pub(super) fn note_memo_comparator(&mut self, call: &CallExpression<'_>) {
+        self.note_element_props(is_memo_call_with_comparator(call));
     }
 
     /// Record the props that the file reads from React elements. The program is
@@ -325,6 +375,7 @@ impl ModuleInfoExtractor {
         }
         let mut direct = ElementPropsScan {
             source: program.source_text,
+            imported: self.imports.iter().map(ImportInfo::local_name).collect(),
             scopes: vec![program.span],
             aliases: Vec::new(),
             reads: ElementPropReads::default(),

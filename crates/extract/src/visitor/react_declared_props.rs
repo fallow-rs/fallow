@@ -92,6 +92,11 @@ pub(super) enum PropsTypeSource {
 }
 
 impl PropsTypeSource {
+    /// Whether both sources are the same type name.
+    pub(super) fn names_same_type(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Named(a), Self::Named(b)) if a == b)
+    }
+
     /// The props type that `ty` names or holds, with the offset of the name.
     /// A type with arguments, a qualified name, a union, an intersection and a
     /// mapped type give `None`.
