@@ -55,9 +55,7 @@ pub(super) fn note(root: &Path, reads: &TsconfigReadLog, probes: &MissRecorder) 
             continue;
         };
         for specifier in package_specifiers(&config) {
-            // `resolve` splits a query and a fragment from the specifier. The
-            // lookup of an `extends` does not, so the two can differ.
-            if specifier.chars().skip(1).any(|c| matches!(c, '?' | '#')) {
+            if !can_repeat(&specifier) {
                 reads.note(&dir.join(&specifier));
                 continue;
             }
@@ -68,8 +66,17 @@ pub(super) fn note(root: &Path, reads: &TsconfigReadLog, probes: &MissRecorder) 
     }
 }
 
-/// The `extends` specifiers of `config` that `oxc_resolver` resolves as a
-/// package or as an entry of the `imports` field.
+/// True when `resolve` does the same lookup for `specifier` as an `extends`.
+///
+/// `resolve` splits a query and a fragment from the specifier, and an `extends`
+/// does not. An `extends` of `.base` names the path `.base.json`.
+fn can_repeat(specifier: &str) -> bool {
+    let name = specifier.strip_prefix('#').unwrap_or(specifier);
+    !name.starts_with('.') && !name.contains(['?', '#'])
+}
+
+/// The `extends` specifiers of `config` that need a second lookup: each one
+/// that is not an absolute path or a plain relative path.
 ///
 /// This uses the parser of `oxc_resolver`. A file that this parser rejects has
 /// no `extends` lookup.
@@ -87,7 +94,12 @@ fn package_specifiers(config: &Path) -> Vec<String> {
     };
     specifiers
         .into_iter()
-        .filter(|specifier| !specifier.is_empty() && !specifier.starts_with(['.', '/']))
+        .filter(|specifier| {
+            !matches!(specifier.as_str(), "" | "." | "..")
+                && !["/", "./", "../"]
+                    .iter()
+                    .any(|prefix| specifier.starts_with(prefix))
+        })
         .collect()
 }
 

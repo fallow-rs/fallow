@@ -998,28 +998,61 @@ fn a_repaired_config_of_a_preset_gives_the_cache_free_result() {
     assert_eq!(edited, project.observe_cold().analysis);
 }
 
+/// `oxc_resolver` accepts these forms of `extends`. The second lookup cannot
+/// repeat them.
 #[test]
-fn a_config_that_replaces_a_directory_gives_the_cache_free_result() {
-    let mut project = Project::new(&[
-        ("package.json", r#"{"main":"src/index.ts"}"#),
-        ("tsconfig.json", r#"{"extends":"preset"}"#),
-        ("src/index.ts", "import '@/x';\n"),
-        ("src/a/x.ts", "export {};\n"),
+fn a_config_behind_an_unusual_extends_gives_the_cache_free_result() {
+    const CONFIG: &str = r#"{"compilerOptions":{"paths":{"@/*":["../../src/a/*"]}}}"#;
+    let hidden = r#"{"extends":".base"}"#;
+    for (name, extends, before, after) in [
         (
-            "node_modules/preset/tsconfig.json",
-            r#"{"extends":".base"}"#,
+            "a config replaces a directory",
+            "preset",
+            vec![
+                ("node_modules/preset/tsconfig.json", hidden),
+                ("node_modules/preset/.base.json/readme.md", ""),
+            ],
+            ("node_modules/preset/.base.json", CONFIG),
         ),
-        ("node_modules/preset/.base.json/readme.md", ""),
-    ]);
-    let original = run_with_timings(&project).2;
-    std::fs::remove_dir_all(project.path("node_modules/preset/.base.json")).unwrap();
-    project.write(
-        "node_modules/preset/.base.json",
-        r#"{"compilerOptions":{"paths":{"@/*":["../../src/a/*"]}}}"#,
-    );
-    let edited = run_with_timings(&project).2;
-    assert_ne!(edited, original, "the config must change the findings");
-    assert_eq!(edited, project.observe_cold().analysis);
+        (
+            "a missing config appears",
+            "preset",
+            vec![("node_modules/preset/tsconfig.json", hidden)],
+            ("node_modules/preset/.base.json", CONFIG),
+        ),
+        #[cfg(unix)]
+        (
+            "the manifest of a package with a question mark selects it",
+            "?preset",
+            vec![
+                (
+                    "node_modules/?preset/package.json",
+                    r#"{"main":"gone.json"}"#,
+                ),
+                ("node_modules/?preset/other.json", CONFIG),
+            ],
+            (
+                "node_modules/?preset/package.json",
+                r#"{"main":"other.json"}"#,
+            ),
+        ),
+    ] {
+        let tsconfig = format!(r#"{{"extends":"{extends}"}}"#);
+        let mut files = vec![
+            ("package.json", r#"{"main":"src/index.ts"}"#),
+            ("tsconfig.json", tsconfig.as_str()),
+            ("src/index.ts", "import '@/x';\n"),
+            ("src/a/x.ts", "export {};\n"),
+        ];
+        files.extend(before);
+        let mut project = Project::new(&files);
+        let original = run_with_timings(&project).2;
+        let _ = std::fs::remove_dir_all(project.path(after.0));
+        project.write(after.0, after.1);
+        let edited = run_with_timings(&project).2;
+        assert_ne!(edited, original, "{name}: the findings must change");
+        assert_eq!(edited, project.observe_cold().analysis, "{name}");
+    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::missed_probes::{is_below_node_modules, is_plain_relative, portable};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutsideProbes {
     /// The number of ancestors of the root. A root at another depth has other
-    /// directories to look in, so its lookups are not the recorded ones.
+    /// directories to look in. This counts only when a lookup left the root.
     root_depth: usize,
     /// Sorted.
     missed: Vec<OutsidePath>,
@@ -149,7 +149,7 @@ impl OutsideProbes {
             return false;
         }
         let real_root = real_root(root);
-        self.root_depth != root.ancestors().count()
+        (self.left_root() && self.root_depth != root.ancestors().count())
             || self
                 .missed
                 .iter()
@@ -166,6 +166,16 @@ impl OutsideProbes {
             })
     }
 
+    fn left_root(&self) -> bool {
+        let found = self.found.iter().map(|(key, _)| key);
+        let manifests = self.manifests.iter().map(|(key, _)| key);
+        self.missed
+            .iter()
+            .chain(found)
+            .chain(manifests)
+            .any(|OutsidePath(up, _)| *up > 0)
+    }
+
     pub(crate) fn has_plain_paths(&self) -> bool {
         !self.uncacheable
             && self.missed.iter().all(OutsidePath::is_allowed)
@@ -178,6 +188,11 @@ impl OutsideProbes {
 }
 
 fn content_hash(path: &Path) -> Option<u64> {
+    // The path can come from the cache file of a clone, and a link can lead to
+    // a device that never ends.
+    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
     std::fs::read(path).ok().map(|content| xxh3_64(&content))
 }
 
