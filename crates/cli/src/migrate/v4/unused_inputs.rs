@@ -7,7 +7,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::action_outputs::old_pin;
-use super::gitlab_jobs::{Jobs, Setting};
+use super::gitlab_jobs::{Jobs, Run, Setting};
 use super::support::{ci_input_rules, yaml::YamlNode};
 use super::{Note, dynamic_value, line_of};
 
@@ -35,16 +35,15 @@ fn rules() -> Vec<Rule> {
         .collect()
 }
 
-/// The name in version 4, then the name in version 3.
-fn names(name: &'static str) -> [&'static str; 2] {
-    let old = match name {
-        "only-analyses" => "only",
-        "skip-analyses" => "skip",
-        "FALLOW_ONLY_ANALYSES" => "FALLOW_ONLY",
-        "FALLOW_SKIP_ANALYSES" => "FALLOW_SKIP",
+/// The version 4 name of an input or a variable.
+pub(super) fn current_name(name: &str) -> &str {
+    match name {
+        "only" => "only-analyses",
+        "skip" => "skip-analyses",
+        "FALLOW_ONLY" => "FALLOW_ONLY_ANALYSES",
+        "FALLOW_SKIP" => "FALLOW_SKIP_ANALYSES",
         _ => name,
-    };
-    [name, old]
+    }
 }
 
 impl Rule {
@@ -57,6 +56,22 @@ impl Rule {
             "switch" => value == "true",
             "number" => value != "0",
             _ => true,
+        }
+    }
+
+    /// The start of a note. It names each condition for the exit.
+    fn exit(&self, value: &str, uncertain: bool) -> String {
+        let expression = dynamic_value(value).then_some(match self.kind {
+            "switch" => "this expression gives `true`",
+            "number" => "this expression gives a value other than `0`",
+            _ => "this expression gives a value",
+        });
+        let rules = uncertain.then_some("the workflow rule and the job rule apply together");
+        let conditions: Vec<_> = expression.into_iter().chain(rules).collect();
+        if conditions.is_empty() {
+            "V4 exits with code 2".to_owned()
+        } else {
+            format!("V4 exits with code 2 when {}", conditions.join(" and "))
         }
     }
 
@@ -97,12 +112,43 @@ fn command_name(rules: &[Rule], value: &str) -> Option<&'static str> {
         .copied()
 }
 
-fn exits(value: &str) -> &'static str {
-    if dynamic_value(value) {
-        "V4 exits with code 2 when this expression sets a value"
-    } else {
-        "V4 exits with code 2"
+/// The value of an expression that holds only a literal, for example
+/// `${{ false }}`. Other text stays as it is.
+fn literal(value: &str) -> &str {
+    let Some(inner) = value
+        .trim()
+        .strip_prefix("${{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .map(str::trim)
+    else {
+        return value;
+    };
+    let quoted = inner
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .filter(|text| !text.contains('\''));
+    match quoted {
+        Some(text) => text,
+        None if inner == "null" => "",
+        None if matches!(inner, "true" | "false") || inner.parse::<f64>().is_ok() => inner,
+        None => value,
     }
+}
+
+/// An input of a step. GitHub ignores the case of the name. The version 4 name
+/// wins over the version 3 name.
+fn input<'a>(inputs: YamlNode<'a>, name: &str) -> Option<(YamlNode<'a>, &'a str)> {
+    let entries = || inputs.as_mapping().into_iter().flat_map(|map| map.iter());
+    let find = |old: bool| {
+        entries().find(|(key, _)| {
+            key.as_str().is_some_and(|key| {
+                let key = key.to_ascii_lowercase();
+                current_name(&key) == name && (key != name) == old
+            })
+        })
+    };
+    let (key, value) = find(false).or_else(|| find(true))?;
+    Some((key, literal(value.scalar_text().unwrap_or_default())))
 }
 
 /// The notes for each step that uses the Action, also in a composite action.
@@ -135,8 +181,8 @@ pub(super) fn action_notes(source: &str, root: YamlNode<'_>) -> Vec<Note> {
 }
 
 fn step_notes(rules: &[Rule], source: &str, inputs: YamlNode<'_>) -> Vec<Note> {
-    let selected = inputs.get("command").and_then(|value| value.scalar_text());
-    let Some(command) = command_name(rules, selected.unwrap_or_default()) else {
+    let selected = input(inputs, "command").map_or("", |(_, value)| value);
+    let Some(command) = command_name(rules, selected) else {
         return Vec::new();
     };
     let run = if command == COMBINED {
@@ -150,19 +196,16 @@ fn step_notes(rules: &[Rule], source: &str, inputs: YamlNode<'_>) -> Vec<Note> {
         .filter(|rule| !rule.commands.contains(&command))
     {
         let name = rule.input;
-        let entry = inputs.as_mapping().and_then(|map| {
-            map.iter()
-                .find(|(key, _)| key.as_str().is_some_and(|key| names(name).contains(&key)))
-        });
-        let Some((key, value)) = entry else { continue };
-        let value = value.scalar_text().unwrap_or_default();
+        let Some((key, value)) = input(inputs, name) else {
+            continue;
+        };
         if rule.is_set_by(value) {
             notes.push((
                 key.byte_range()
                     .map_or(1, |span| line_of(source, span.start)),
                 format!(
                     "{}, because {run} does not accept `{name}`. Remove `{name}`, or use it with {}.",
-                    exits(value),
+                    rule.exit(value, false),
                     rule.commands("command", "without a command")
                 ),
             ));
@@ -171,55 +214,58 @@ fn step_notes(rules: &[Rule], source: &str, inputs: YamlNode<'_>) -> Vec<Note> {
     notes
 }
 
+/// A variable that a command does not use, with the jobs where both apply.
+struct Unused<'a> {
+    setting: &'a Setting,
+    rule: &'a Rule,
+    command: &'static str,
+    uncertain: bool,
+    jobs: Vec<&'a str>,
+}
+
 /// The notes for each job that runs the Fallow template, by file. Jobs that
 /// share a variable and a command share one note.
 pub(super) fn gitlab_notes(jobs: &Jobs) -> FxHashMap<String, Vec<Note>> {
     let rules = rules();
-    let parents = jobs.parents();
-    let mut found: Vec<(&Setting, &Rule, &'static str, Vec<&str>)> = Vec::new();
+    let mut found: Vec<Unused<'_>> = Vec::new();
     for name in &jobs.order {
         let job = jobs.resolve(name);
-        if (name.starts_with('.') && parents.contains(name.as_str())) || !job.runs_template() {
+        // GitLab does not start a hidden job.
+        if name.starts_with('.') || !job.runs_template() {
             continue;
         }
         for run in job.runs() {
-            let text = |setting: &Setting| setting.value.clone().unwrap_or_default();
-            let selected = run.get("FALLOW_COMMAND").map(text).unwrap_or_default();
-            let Some(command) = command_name(&rules, &selected) else {
-                continue;
-            };
-            for rule in rules
+            let selected = run.values("FALLOW_COMMAND");
+            let mut commands: Vec<_> = selected
                 .iter()
-                .filter(|rule| !rule.commands.contains(&command))
-            {
-                let Some(setting) = names(rule.variable)
-                    .into_iter()
-                    .find_map(|name| run.get(name))
-                    .filter(|setting| rule.is_set_by(&text(setting)))
-                else {
-                    continue;
-                };
-                let same = found.iter_mut().find(|(other, other_rule, used, _)| {
-                    (&other.path, other.line, *used) == (&setting.path, setting.line, command)
-                        && other_rule.variable == rule.variable
-                });
-                match same {
-                    Some((.., names)) if names.contains(&name.as_str()) => {}
-                    Some((.., names)) => names.push(name),
-                    None => found.push((setting, rule, command, vec![name])),
-                }
+                .filter_map(|setting| command_name(&rules, text(setting)))
+                .collect();
+            if selected.is_empty() {
+                commands.push(COMBINED);
+            }
+            commands.sort_unstable();
+            commands.dedup();
+            for command in commands {
+                collect_unused(&mut found, &rules, &run, command, name);
             }
         }
     }
     let mut notes: FxHashMap<String, Vec<Note>> = FxHashMap::default();
-    for (setting, rule, command, names) in found {
+    for unused in found {
+        let Unused {
+            setting,
+            rule,
+            command,
+            uncertain,
+            jobs,
+        } = unused;
         let name = rule.variable;
         let run = if command == COMBINED {
             "a run without `FALLOW_COMMAND`".to_owned()
         } else {
             format!("`FALLOW_COMMAND: {command}`")
         };
-        let list = names
+        let list = jobs
             .iter()
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -228,7 +274,7 @@ pub(super) fn gitlab_notes(jobs: &Jobs) -> FxHashMap<String, Vec<Note>> {
             setting.line,
             format!(
                 "{}, because {run} does not accept `{name}`. Set `{name}` to an empty string for {list}, or use it with {}.",
-                exits(setting.value.as_deref().unwrap_or_default()),
+                rule.exit(text(setting), uncertain),
                 rule.commands("FALLOW_COMMAND", "without `FALLOW_COMMAND`")
             ),
         ));
@@ -237,6 +283,48 @@ pub(super) fn gitlab_notes(jobs: &Jobs) -> FxHashMap<String, Vec<Note>> {
         notes.sort();
     }
     notes
+}
+
+fn text(setting: &Setting) -> &str {
+    setting.value.as_deref().unwrap_or_default()
+}
+
+fn collect_unused<'a>(
+    found: &mut Vec<Unused<'a>>,
+    rules: &'a [Rule],
+    run: &Run<'_, 'a>,
+    command: &'static str,
+    job: &'a str,
+) {
+    for rule in rules
+        .iter()
+        .filter(|rule| !rule.commands.contains(&command))
+    {
+        let uncertain = run.is_uncertain("FALLOW_COMMAND") || run.is_uncertain(rule.variable);
+        let settings = run.values(rule.variable).iter();
+        for setting in settings.filter(|setting| rule.is_set_by(text(setting))) {
+            let same = found.iter_mut().find(|other| {
+                (&other.setting.path, other.setting.line, other.command)
+                    == (&setting.path, setting.line, command)
+                    && other.rule.variable == rule.variable
+            });
+            match same {
+                Some(other) => {
+                    other.uncertain &= uncertain;
+                    if !other.jobs.contains(&job) {
+                        other.jobs.push(job);
+                    }
+                }
+                None => found.push(Unused {
+                    setting,
+                    rule,
+                    command,
+                    uncertain,
+                    jobs: vec![job],
+                }),
+            }
+        }
+    }
 }
 
 /// The notes for a pipeline file that no other file includes.
@@ -316,7 +404,7 @@ jobs:
             notes[0].1,
             "V4 exits with code 2, because `command: health` does not accept `only-analyses`. Remove `only-analyses`, or use it with `command: audit` or without a command."
         );
-        assert!(notes[3].1.contains("when this expression sets a value"));
+        assert!(notes[3].1.contains("when this expression gives a value"));
     }
 
     #[test]
@@ -369,5 +457,75 @@ direct:
         assert!(notes[0].1.contains("for `bare`,"), "{}", notes[0].1);
         assert!(notes[1].1.contains("health` does not") && notes[1].1.contains("for `global`,"));
         assert!(notes[2].1.contains("security` does not") && notes[2].1.contains("for `matrix`,"));
+    }
+
+    #[test]
+    fn a_job_that_does_not_start_the_wrapper_gets_no_note() {
+        let source = "\
+.base:
+  extends: .fallow
+  variables: { FALLOW_COMMAND: health, FALLOW_AUDIT_GATE: all }
+script:
+  extends: .base
+  script: echo ok
+cleared:
+  extends: .base
+  variables: null
+";
+        assert_eq!(notes(source, pipeline_notes), []);
+        let reference = "\
+job:
+  script:
+    - !reference [.fallow, script]
+  variables: { FALLOW_COMMAND: health, FALLOW_AUDIT_GATE: all }
+";
+        assert_eq!(
+            lines(&notes(reference, pipeline_notes)),
+            [(4, "FALLOW_AUDIT_GATE")]
+        );
+    }
+
+    #[test]
+    fn a_workflow_rule_and_a_job_rule_can_exclude_each_other() {
+        let source = "\
+workflow:
+  rules:
+    - if: $MAIN
+      variables: { FALLOW_COMMAND: audit }
+    - variables: { FALLOW_COMMAND: health }
+scan:
+  extends: .fallow
+  rules:
+    - if: $MAIN
+      variables: { FALLOW_AUDIT_GATE: all }
+";
+        let notes = notes(source, pipeline_notes);
+        assert_eq!(lines(&notes), [(10, "FALLOW_AUDIT_GATE")]);
+        assert!(
+            notes[0]
+                .1
+                .contains("when the workflow rule and the job rule apply together")
+        );
+    }
+
+    #[test]
+    fn a_large_matrix_does_not_expand_to_each_combination() {
+        let mut source = "\
+scan:
+  extends: .fallow
+  parallel:
+    matrix:
+      - FALLOW_COMMAND: [health, audit]
+        FALLOW_AUDIT_GATE: [all]
+"
+        .to_owned();
+        for index in 0..40 {
+            use std::fmt::Write as _;
+            writeln!(source, "        FALLOW_X{index}: [a, b]").unwrap();
+        }
+        assert_eq!(
+            lines(&notes(&source, pipeline_notes)),
+            [(6, "FALLOW_AUDIT_GATE")]
+        );
     }
 }

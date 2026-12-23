@@ -59,6 +59,9 @@ impl AuditJobs {
         let mut shared = std::mem::take(&mut self.shared);
         let parents = self.jobs.parents();
         for name in &self.jobs.order {
+            if !self.jobs.by_name[name].has_variables {
+                continue;
+            }
             let job = self.jobs.resolve(name);
             let Some(args) = job.get("FALLOW_ARGS") else {
                 continue;

@@ -1,0 +1,92 @@
+{
+  "files": {
+    ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          GATE: all\n          only: \"\"\n          only-analyses: dead-code\n          score: true\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: ${{ 'audit' }}\n          score: ${{ false }}\n          tolerance: ${{ 0 }}\n          trend: ${{ inputs.trend }}\n",
+    ".gitlab-ci.yml": "include:\n  - local: ci/jobs.yml\nvariables:\n  FALLOW_ONLY_ANALYSES: \"\"\nlegacy:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_ONLY: dead-code\nmatrix:\n  parallel:\n    matrix:\n      - FALLOW_COMMAND: [health, audit]\nselected:\n  rules:\n    - when: always\n      variables:\n        FALLOW_COMMAND: audit\n    - if: $NIGHTLY\n      variables:\n        FALLOW_COMMAND: health\n",
+    "ci/jobs.yml": "matrix:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\n    FALLOW_AUDIT_GATE: all\nselected:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_AUDIT_GATE: all\n"
+  },
+  "default": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": ".gitlab-ci.yml",
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -6,7 +6,7 @@\n   extends: .fallow\n   variables:\n     FALLOW_COMMAND: health\n-    FALLOW_ONLY: dead-code\n+    FALLOW_ONLY_ANALYSES: dead-code\n matrix:\n   parallel:\n     matrix:\n"
+        }
+      ],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
+        "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
+        ".gitlab-ci.yml:9: V4 exits with code 2, because `FALLOW_COMMAND: health` does not accept `FALLOW_ONLY_ANALYSES`. Set `FALLOW_ONLY_ANALYSES` to an empty string for `legacy`, or use it with `FALLOW_COMMAND: audit` or without `FALLOW_COMMAND`.",
+        ".gitlab-ci.yml:8: left unchanged. In v4, `FALLOW_COMMAND: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or set `FALLOW_FAIL_ON_FINDINGS: \"true\"` if warnings should still fail this job.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:7: V4 exits with code 2, because `command: health` does not accept `gate`. Remove `gate`, or use it with `command: audit`.",
+        ".github/workflows/check.yml:9: V4 exits with code 2, because `command: health` does not accept `only-analyses`. Remove `only-analyses`, or use it with `command: audit` or without a command.",
+        ".github/workflows/check.yml:16: V4 exits with code 2 when this expression gives `true`, because `command: audit` does not accept `trend`. Remove `trend`, or use it with `command: health`.",
+        ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:11: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:11: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:8: left unchanged. Combine `only` and the existing selection under `only-analyses`.",
+        ".github/workflows/check.yml:6: left unchanged. In v4, `command: health` gates on blocking findings for every section, format, and `min-score` run. Add `findings-gate: false` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep v3 behavior while leaving explicit gates active.",
+        ".github/workflows/check.yml:13: left unchanged. Check the expression in `command` and use `command`.",
+        "ci/jobs.yml:5: V4 exits with code 2, because `FALLOW_COMMAND: health` does not accept `FALLOW_AUDIT_GATE`. Set `FALLOW_AUDIT_GATE` to an empty string for `matrix`, or use it with `FALLOW_COMMAND: audit`.",
+        "ci/jobs.yml:9: left unchanged. In v4, `FALLOW_COMMAND: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or set `FALLOW_FAIL_ON_FINDINGS: \"true\"` if warnings should still fail this job.",
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  },
+  "preserve": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": ".fallowrc.json",
+          "diff": "--- v3/.fallowrc.json\n+++ v4/.fallowrc.json\n@@ -0,0 +1,91 @@\n+{\n+  \"security\": {\n+    \"candidates\": [\n+      \"security-sinks\",\n+      \"server-leaks\"\n+    ]\n+  },\n+  \"rules\": {\n+    \"unused-file\": \"error\",\n+    \"unused-export\": \"error\",\n+    \"unused-type\": \"error\",\n+    \"unused-dependency\": \"error\",\n+    \"unused-dev-dependency\": \"warn\",\n+    \"unused-optional-dependency\": \"warn\",\n+    \"unused-enum-member\": \"error\",\n+    \"unused-class-member\": \"error\",\n+    \"unused-namespace-member\": \"warn\",\n+    \"unused-store-member\": \"warn\",\n+    \"unprovided-inject\": \"warn\",\n+    \"unrendered-component\": \"warn\",\n+    \"unused-component-prop\": \"warn\",\n+    \"unused-component-emit\": \"warn\",\n+    \"unused-component-input\": \"warn\",\n+    \"unused-component-output\": \"warn\",\n+    \"unused-svelte-event\": \"warn\",\n+    \"unused-effect-layer\": \"warn\",\n+    \"unused-tagged-error\": \"warn\",\n+    \"unproduced-catch-tag\": \"warn\",\n+    \"unused-server-action\": \"warn\",\n+    \"unused-load-data-key\": \"warn\",\n+    \"prop-drilling\": \"off\",\n+    \"thin-wrapper\": \"off\",\n+    \"duplicate-prop-shape\": \"off\",\n+    \"css-token-drift\": \"warn\",\n+    \"css-duplicate-block\": \"warn\",\n+    \"css-selector-complexity\": \"warn\",\n+    \"css-dead-surface\": \"warn\",\n+    \"css-broken-reference\": \"warn\",\n+    \"high-cyclomatic-complexity\": \"error\",\n+    \"high-cognitive-complexity\": \"error\",\n+    \"high-crap-score\": \"error\",\n+    \"long-file\": \"error\",\n+    \"unresolved-import\": \"error\",\n+    \"unlisted-dependency\": \"error\",\n+    \"unlisted-binary\": \"warn\",\n+    \"duplicate-export\": \"error\",\n+    \"duplicate-export-alias\": \"warn\",\n+    \"type-only-dependency\": \"warn\",\n+    \"test-only-dependency\": \"warn\",\n+    \"dev-dependency-in-production\": \"warn\",\n+    \"circular-dependency\": \"error\",\n+    \"re-export-cycle\": \"warn\",\n+    \"package-cycle\": \"warn\",\n+    \"boundary-violation\": \"error\",\n+    \"boundary-coverage\": \"error\",\n+    \"boundary-call-violation\": \"error\",\n+    \"feature-flag\": \"off\",\n+    \"stale-suppression\": \"warn\",\n+    \"missing-suppression-reason\": \"off\",\n+    \"unused-catalog-entry\": \"warn\",\n+    \"empty-catalog-group\": \"warn\",\n+    \"unresolved-catalog-reference\": \"error\",\n+    \"unused-dependency-override\": \"warn\",\n+    \"misconfigured-dependency-override\": \"error\",\n+    \"policy-violation\": \"warn\",\n+    \"invalid-client-export\": \"warn\",\n+    \"mixed-client-server-barrel\": \"warn\",\n+    \"misplaced-directive\": \"warn\",\n+    \"route-collision\": \"error\",\n+    \"dynamic-segment-name-conflict\": \"error\",\n+    \"weakened-test\": \"warn\",\n+    \"added-suppression\": \"warn\",\n+    \"test-only-branch\": \"warn\",\n+    \"diverged-clone-sibling\": \"off\",\n+    \"added-dependency\": \"off\",\n+    \"introduced-clone-group\": \"warn\"\n+  },\n+  \"duplication\": {\n+    \"mode\": \"exact\",\n+    \"ignoreSymlinks\": false,\n+    \"tests\": {\n+      \"ignore\": false\n+    },\n+    \"ignore\": [\n+      \"**/*.test.*\",\n+      \"**/*.spec.*\",\n+      \"**/__tests__/**\",\n+      \"**/__mocks__/**\"\n+    ]\n+  }\n+}\n"
+        },
+        {
+          "path": ".gitlab-ci.yml",
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -6,7 +6,7 @@\n   extends: .fallow\n   variables:\n     FALLOW_COMMAND: health\n-    FALLOW_ONLY: dead-code\n+    FALLOW_ONLY_ANALYSES: dead-code\n matrix:\n   parallel:\n     matrix:\n"
+        },
+        {
+          "path": ".github/workflows/check.yml",
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,6 +4,7 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n+          findings-gate: false\n           GATE: all\n           only: \"\"\n           only-analyses: dead-code\n"
+        }
+      ],
+      "notes": [
+        "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
+        "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
+        "Set duplication.tests.ignore to false and added **/*.test.*, **/*.spec.*, **/__tests__/**, **/__mocks__/** to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default.",
+        ".gitlab-ci.yml:9: V4 exits with code 2, because `FALLOW_COMMAND: health` does not accept `FALLOW_ONLY_ANALYSES`. Set `FALLOW_ONLY_ANALYSES` to an empty string for `legacy`, or use it with `FALLOW_COMMAND: audit` or without `FALLOW_COMMAND`.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:7: V4 exits with code 2, because `command: health` does not accept `gate`. Remove `gate`, or use it with `command: audit`.",
+        ".github/workflows/check.yml:9: V4 exits with code 2, because `command: health` does not accept `only-analyses`. Remove `only-analyses`, or use it with `command: audit` or without a command.",
+        ".github/workflows/check.yml:16: V4 exits with code 2 when this expression gives `true`, because `command: audit` does not accept `trend`. Remove `trend`, or use it with `command: health`.",
+        ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:11: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:11: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:8: left unchanged. Combine `only` and the existing selection under `only-analyses`.",
+        ".github/workflows/check.yml:13: left unchanged. Check the expression in `command` and use `command`.",
+        "ci/jobs.yml:5: V4 exits with code 2, because `FALLOW_COMMAND: health` does not accept `FALLOW_AUDIT_GATE`. Set `FALLOW_AUDIT_GATE` to an empty string for `matrix`, or use it with `FALLOW_COMMAND: audit`.",
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  }
+}
