@@ -2112,6 +2112,11 @@ dependency credit (`package_credit.rs`). A target that is a declaration file
 keeps the credit on the specifier, because that mapping is for types only.
 Without an install, an alias target in a package directory that does not exist
 credits that package.
+An import that loads a stylesheet in `node_modules` resolves to the file and
+not to a package name. `external_style_usage.rs` reads that file and its nested
+imports, and it credits each declared package. An undeclared package is an
+`unlisted-dependency` only at an import that names it. A nested import of a
+package stylesheet gives no finding.
 Web-root-relative asset resolution must preserve the importer/workspace context
 before considering the analysis root. A workspace package subpath that names a
 non-source file on disk, such as `<pkg>/package.json`, credits the package
