@@ -13,9 +13,10 @@
 use std::cmp::Ordering;
 
 use oxc_ast::ast::{
-    ArrowFunctionExpression, AssignmentExpression, BinaryExpression, ConditionalExpression,
-    DoWhileStatement, Expression, ExpressionStatement, ForStatement, Function, IfStatement,
-    LogicalExpression, Program, Statement, TemplateLiteral, UnaryExpression, WhileStatement,
+    ArrowFunctionExpression, AssignmentExpression, AwaitExpression, BinaryExpression,
+    ConditionalExpression, DoWhileStatement, Expression, ExpressionStatement, ForStatement,
+    Function, IfStatement, ImportMeta, LogicalExpression, Program, Statement, TemplateLiteral,
+    UnaryExpression, WhileStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
@@ -50,7 +51,8 @@ pub enum SkipReason {
     /// the edit keeps the result.
     ProvenComparison,
     /// `nullish-fallback` removes a fallback that never runs, because the
-    /// syntax of the left operand never gives `null` or `undefined`.
+    /// syntax of the left operand never gives `null` or `undefined`. The edit
+    /// makes no directive and does not change how the module loads.
     NeverNullish,
 }
 
@@ -276,6 +278,46 @@ fn is_never_nullish(expression: &Expression<'_>) -> bool {
     }
 }
 
+/// True when `fallback` changes how the engine loads the file, also when it
+/// never runs. An `await` outside each function makes the module asynchronous,
+/// so its importers run later. `import.meta` makes the file a module.
+fn sets_module_mode(fallback: &Expression<'_>, in_function: bool) -> bool {
+    let mut scan = ModuleModeScan {
+        functions: usize::from(in_function),
+        found: false,
+    };
+    scan.visit_expression(fallback);
+    scan.found
+}
+
+struct ModuleModeScan {
+    functions: usize,
+    found: bool,
+}
+
+impl<'a> Visit<'a> for ModuleModeScan {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.functions += 1;
+        walk::walk_function(self, it, flags);
+        self.functions -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.functions += 1;
+        walk::walk_arrow_function_expression(self, it);
+        self.functions -= 1;
+    }
+
+    fn visit_await_expression(&mut self, it: &AwaitExpression<'a>) {
+        self.found |= self.functions == 0;
+        walk::walk_await_expression(self, it);
+    }
+
+    fn visit_import_meta(&mut self, _: &ImportMeta) {
+        self.found = true;
+    }
+}
+
 /// True when `program` has an `import` or `export` statement. The syntax
 /// proves that the file is a module, so no caller reads the completion value
 /// of its last statement.
@@ -427,6 +469,15 @@ impl<'a> Visit<'a> for Facts<'a> {
                 .insert(pair(it.expression.without_parentheses().span()));
         }
         walk::walk_expression_statement(self, it);
+        // Without the fallback, `"use strict" ?? 0` is a directive.
+        if let Expression::LogicalExpression(logical) = &it.expression
+            && matches!(
+                logical.left.without_parentheses(),
+                Expression::StringLiteral(_)
+            )
+        {
+            self.never_nullish.remove(&pair(logical.span));
+        }
     }
 
     fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
@@ -488,7 +539,10 @@ impl<'a> Visit<'a> for Facts<'a> {
     }
 
     fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
-        if it.operator == LogicalOperator::Coalesce && is_never_nullish(&it.left) {
+        if it.operator == LogicalOperator::Coalesce
+            && is_never_nullish(&it.left)
+            && !sets_module_mode(&it.right, self.functions > 0)
+        {
             self.never_nullish.insert(pair(it.span));
         }
         walk::walk_logical_expression(self, it);

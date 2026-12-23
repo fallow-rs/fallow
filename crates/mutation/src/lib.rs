@@ -116,9 +116,9 @@ pub struct MutationOptions {
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
     pub excluded: std::collections::BTreeSet<MutantId>,
-    /// The ids of mutants that the caller names. No [`SkipReason`] leaves out
-    /// such a mutant, so a mutant of a saved report can run again whatever the
-    /// operators of the run that found it.
+    /// The ids of mutants that the caller names. No [`SkipReason`], operator
+    /// selection or duplicate leaves out such a mutant, so a mutant of a saved
+    /// report can run again whatever the operators of the run that found it.
     pub requested: std::collections::BTreeSet<MutantId>,
     /// The text of the file at the base ref. With [`Operator::RevertedChange`],
     /// each changed function of a whole file gets a mutant that replaces its
@@ -666,10 +666,12 @@ fn select_sites(
         );
         let mut emit_mutants = Vec::with_capacity(kept.len());
         for (candidate, hash) in kept {
-            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion) {
+            let id = mutant_id(hash);
+            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion)
+                && !options.requested.contains(&id)
+            {
                 continue;
             }
-            let id = MutantId(format!("{hash:016x}"));
             let reason = skip_reason(&candidate, &kept_flips, options)
                 .filter(|_| !options.requested.contains(&id));
             let excluded = options.excluded.contains(&id);
@@ -954,7 +956,7 @@ fn add_authored(
             continue;
         }
         table.register(hash, edit.region, Operator::Authored)?;
-        let id = MutantId(format!("{hash:016x}"));
+        let id = mutant_id(hash);
         if input.options.excluded.contains(&id) {
             continue;
         }
@@ -1225,6 +1227,10 @@ fn leading_end(program: &oxc_ast::ast::Program<'_>, source: &str) -> u32 {
         .map_or(hashbang_end, |end| end.max(hashbang_end))
 }
 
+fn mutant_id(hash: u64) -> MutantId {
+    MutantId(format!("{hash:016x}"))
+}
+
 fn slice(source: &str, span: (u32, u32)) -> &str {
     source
         .get(span.0 as usize..span.1 as usize)
@@ -1233,6 +1239,8 @@ fn slice(source: &str, span: (u32, u32)) -> &str {
 
 /// Applies the operator and range options, then drops candidates that give
 /// the original text or the same text as an earlier candidate of the site.
+/// A requested candidate needs no operator and is no duplicate, so a mutant
+/// of a saved report stays in the plan.
 fn select_candidates(
     source: &str,
     site: &mut collect::Site,
@@ -1244,7 +1252,8 @@ fn select_candidates(
     let mut texts = std::collections::BTreeSet::new();
     let mut kept = Vec::new();
     for (candidate, &id) in site.candidates.drain(..).zip(ids) {
-        if !options.operators.contains(&candidate.operator) {
+        let requested = !options.requested.is_empty() && options.requested.contains(&mutant_id(id));
+        if !requested && !options.operators.contains(&candidate.operator) {
             continue;
         }
         let (start, end) = candidate.region;
@@ -1277,7 +1286,7 @@ fn select_candidates(
                 replacement,
                 slice(source, (end, site.span.1)),
             );
-            if !texts.insert(mutated) {
+            if !texts.insert(mutated) && !requested {
                 continue;
             }
         }

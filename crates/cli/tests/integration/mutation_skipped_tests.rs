@@ -90,6 +90,18 @@ fn inspect_and_recheck_accept_a_mutant_that_a_default_plan_skips() {
     assert_inspect_and_recheck(root, entry["mutant_id"].as_str().unwrap());
 }
 
+/// A recheck takes no `--operators` flag, so the id alone selects the mutant.
+#[test]
+fn a_recheck_accepts_a_mutant_of_an_opt_in_operator() {
+    let dir = project("export const wrap = (x: number) => [x];\n");
+    let root = dir.path();
+    let (output, report) = plan(root, &["--operators", "array-literal"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let mutant = &report["mutants"][0];
+    assert_eq!(mutant["operator"], "array-literal", "{report}");
+    assert_inspect_and_recheck(root, mutant["mutant_id"].as_str().unwrap());
+}
+
 #[test]
 fn a_plan_flag_with_test_run_exits_2_and_starts_no_command() {
     let dir = project("export const f = (x: number) => x * 2;\n");

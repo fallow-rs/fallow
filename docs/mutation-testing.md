@@ -515,7 +515,7 @@ find such mutants. A plan and a run leave them out, so they are not in
 | `void-operand` | an edit of the literal in `void "x"` | an operand with a call, a member read or an assignment |
 | `bare-string` | an edit of a string statement in a function or in a file with `import` or `export` | a directive, each string that starts with `use `, a template with an expression, a top-level statement of a script |
 | `proven-comparison` | an edit that keeps the result of a comparison of two primitive literals of one type, such as `1 < 2` to `1 <= 2` | a name (also `NaN` and `undefined`), an object, a template with an expression, two types |
-| `never-nullish` | the `nullish-fallback` edit when the left operand of `??` is a non-null literal, an object, an array, a named function or class, `new`, a template, an arithmetic or comparison expression, a unary expression other than `void`, an update, or a `? :` with two such branches | the default edit of `??` to `&&`; a name, a call, a member read, `await`, `void x`; an anonymous function or class, because it can get the name of its variable without the fallback |
+| `never-nullish` | the `nullish-fallback` edit when the left operand of `??` is a non-null literal, an object, an array, a named function or class, `new`, a template, an arithmetic or comparison expression, a unary expression other than `void`, an update, or a `? :` with two such branches | the default edit of `??` to `&&`; a name, a call, a member read, `await`, `void x`; an anonymous function or class, because it can get the name of its variable without the fallback; a string at the start of a statement, because it can become a directive; a fallback with `import.meta` or an `await` outside a function, because it changes how the module loads |
 
 The rules read syntax only. They do not use a type or the value of a name.
 Two edits look equivalent but are not:
@@ -533,7 +533,8 @@ A run with one operator, such as `--operators string-literal`, keeps each
 `literal-truth` mutant, because no other mutant then makes the same flip.
 
 The other mutants keep their ids: Fallow assigns the ids before it applies the
-rules. The rules do not apply to a mutant that a command names by its id. So
+rules. The rules and the operator selection do not apply to a mutant that a
+command names by its id. So
 `inspect`, `inspect --replay` and `--recheck` also accept a mutant of a saved
 report that a new plan leaves out. Examples are a report of a run with one
 operator and a report of an older version. `--compare` lists such a mutant as

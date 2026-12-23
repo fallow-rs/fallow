@@ -239,11 +239,54 @@ fn never_nullish_skips_only_the_fallback_of_a_non_nullish_operand() {
         "(x = 1)",
     ] {
         let source = format!("y = {left} ?? z;");
+        assert_keeps_fallback(&source);
+    }
+}
+
+/// The run has the `nullish-fallback` mutant of `source`.
+fn assert_keeps_fallback(source: &str) {
+    let result = run_all(source);
+    assert!(
+        result
+            .skipped
+            .iter()
+            .all(|entry| entry.reason != SkipReason::NeverNullish),
+        "{source}"
+    );
+    assert!(
+        result
+            .mutants
+            .iter()
+            .any(|mutant| mutant.operator == Operator::NullishFallback),
+        "{source}"
+    );
+}
+
+/// A string alone can become a directive. An `await` at the top level makes
+/// the module asynchronous, and `import.meta` makes the file a module. Both
+/// have this effect also in a fallback that never runs.
+#[test]
+fn the_removal_of_a_fallback_that_changes_the_program_mode_is_no_skip() {
+    for source in [
+        "function f() { \"use strict\" ?? 0; return this; }",
+        "function f() { (\"use strict\") ?? 0; return this; }",
+        "y = 1 ?? await 1;",
+        "y = 1 ?? [await z];",
+        "y = 1 ?? import.meta;",
+        "y = 1 ?? (() => import.meta.url);",
+    ] {
+        assert_keeps_fallback(source);
+    }
+    for source in [
+        "async function f() { return 1 ?? await z; }",
+        "y = 1 ?? (async () => { await z; });",
+        "y = \"use strict\" ?? 0;",
+    ] {
         assert!(
-            run_all(&source)
+            run_all(source)
                 .skipped
                 .iter()
-                .all(|entry| entry.reason != SkipReason::NeverNullish),
+                .any(|entry| entry.reason == SkipReason::NeverNullish),
             "{source}"
         );
     }
@@ -307,6 +350,37 @@ fn a_requested_mutant_is_never_skipped() {
         assert_eq!(result.skipped.len(), 2);
         assert!(result.mutants.contains(&entry.mutant), "{id}");
         assert!(result.code.contains(id.as_str()), "{id}");
+    }
+}
+
+/// A recheck runs with the default operators, and its mutant can come from an
+/// operator that the earlier run named. An edit of another operator with the
+/// same text does not replace the requested one.
+#[test]
+fn a_requested_mutant_runs_without_its_operator() {
+    let source = "const a = () => [x];\nconst b = 1 ?? y;\nif (c) { ~~d; }";
+    let candidates: Vec<_> = Operator::ALL
+        .iter()
+        .flat_map(|&operator| {
+            let options = MutationOptions {
+                operators: vec![operator],
+                ..MutationOptions::default()
+            };
+            let result = run_with(source, JS, &options);
+            let skipped = result.skipped.into_iter().map(|entry| entry.mutant);
+            result.mutants.into_iter().chain(skipped)
+        })
+        .collect();
+    let operators = |operator| candidates.iter().any(|mutant| mutant.operator == operator);
+    assert!(operators(Operator::ArrayLiteral) && operators(Operator::NullishFallback));
+    for mutant in candidates {
+        let options = MutationOptions {
+            requested: std::iter::once(mutant.id.clone()).collect(),
+            ..MutationOptions::default()
+        };
+        let result = run_with(source, JS, &options);
+        assert!(result.mutants.contains(&mutant), "{mutant:?}");
+        assert!(result.code.contains(mutant.id.as_str()), "{mutant:?}");
     }
 }
 
