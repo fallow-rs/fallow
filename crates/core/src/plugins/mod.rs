@@ -1736,6 +1736,7 @@ mod alchemy;
 mod alias_replacement;
 mod analog;
 mod angular;
+mod angular_devkit;
 mod astro;
 mod ava;
 mod babel;

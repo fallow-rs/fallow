@@ -1,0 +1,1 @@
+{ "schematics": { "v2": { "version": "2.0.0", "factory": "./2_0_0/index" } } }
