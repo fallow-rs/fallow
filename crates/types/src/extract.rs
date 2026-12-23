@@ -657,7 +657,7 @@ pub use class_heritage::ClassHeritageInfo;
 /// path mapped to the class the value at that path is an instance of.
 ///
 /// `return { invoke: { orders: factory.ordersPage } }` records
-/// `{ property_path: "invoke.orders", class_local_name: "OrdersPage" }`. The class
+/// `{ property_path: "invoke.orders", value: Class("OrdersPage") }`. The class
 /// name is the factory module's own LOCAL name, resolved at analyze time through the
 /// factory module's imports to the real class export. See issue #1858.
 #[derive(
@@ -673,8 +673,8 @@ pub use class_heritage::ClassHeritageInfo;
 pub struct FactoryReturnObjectProperty {
     /// Dotted property path from the returned object literal (`orders`, `invoke.orders`).
     pub property_path: String,
-    /// The property value's class local name within the factory module.
-    pub class_local_name: String,
+    /// The property value.
+    pub value: FactoryValue,
 }
 
 /// An exported factory function that returns an object literal whose property
@@ -697,7 +697,11 @@ pub struct FactoryReturnObjectProperty {
 pub struct FactoryReturnObjectShapeExport {
     /// Public export name (honors `export { createUi as createOrdersUi }`).
     pub export_name: String,
-    /// Resolved `(property_path -> class_local_name)` entries for the returned literal.
+    /// The factory is `async`, so only an awaited call result has the
+    /// properties.
+    #[serde(default)]
+    pub is_async: bool,
+    /// Resolved `(property_path -> value)` entries for the returned literal.
     pub properties: Box<[FactoryReturnObjectProperty]>,
 }
 

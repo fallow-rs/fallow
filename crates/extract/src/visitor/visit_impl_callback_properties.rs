@@ -397,7 +397,8 @@ impl ModuleInfoExtractor {
             super::super::SemanticFact::ProvenFactoryReturnObjectPropertyAccess(
                 fallow_types::extract::FactoryReturnObjectPropertyAccessFact {
                     callee_name: name.clone(),
-                    property_path: path.to_string(),
+                    awaited: false,
+                    property_path: path.into(),
                     member: member.to_string(),
                 },
             ),

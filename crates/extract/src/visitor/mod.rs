@@ -502,6 +502,13 @@ enum ScopedFactoryLocal {
     /// The declaration does not show the value, for example an untyped
     /// parameter or `const { s } = setup()`.
     PassedOn,
+    /// `let s;`, whose value comes from assignments. `slot` is the position in
+    /// `assigned_factories`.
+    Assigned {
+        slot: usize,
+        /// The type shows no class, so the local also counts as `PassedOn`.
+        is_passed_on: bool,
+    },
 }
 
 /// A member read on a local whose declaration does not show the value.
@@ -524,6 +531,8 @@ pub(crate) enum ObjectPropValueRef {
     /// A flattened identifier / member-expression leaf (`o`, `factory.ordersPage`),
     /// resolved against `binding_target_names` (+ typed-property expansion) at finalize.
     Path(String),
+    /// The result of a call: `make()`, or a `const` of the function that holds it.
+    Call(fallow_types::extract::FactoryCallee),
 }
 
 /// A factory function returning an object literal, captured at visit time with
@@ -816,7 +825,7 @@ pub(crate) struct ModuleInfoExtractor {
     local_import_loaders: FxHashMap<String, LocalImportLoader>,
     /// Imported component loaders whose proven contract reads the default export.
     component_loader_imports: FxHashMap<String, visit_impl::ComponentLoaderImport>,
-    namespace_binding_names: Vec<String>,
+    namespace_binding_names: FxHashSet<String>,
     module_namespace_binding_names: FxHashSet<String>,
     scoped_namespace_binding_names: Vec<FxHashSet<String>>,
     /// The `import * as NS from '...'` locals of this program, pre-registered
@@ -1101,15 +1110,27 @@ pub(crate) struct ModuleInfoExtractor {
     runed_context_locals: FxHashSet<String>,
     /// The count of factory candidates that can be a context read.
     context_read_candidates: usize,
-    /// `(callee, property_path, member)` captured in lexical scope for object-factory
-    /// locals (`const ui = ns.createUi(); ui.orders.member`).
-    factory_scoped_object_property_accesses: Vec<(String, String, String)>,
+    /// The property reads captured in lexical scope for object-factory locals
+    /// (`const ui = ns.createUi(); ui.orders.member`).
+    factory_scoped_object_property_accesses: Vec<FactoryReturnObjectPropertyAccessFact>,
     factory_return_candidates: Vec<FactoryReturnCandidate>,
     /// Module-scope factory locals (`const s = callee()`).
     module_factory_return_locals: FxHashMap<String, ScopedFactoryLocal>,
     /// Per `nested_declaration_stack` frame: lexical factory locals declared in
     /// that frame so sibling scopes never share bindings.
     scoped_factory_return_locals: Vec<FxHashMap<String, ScopedFactoryLocal>>,
+    /// The factories that assignments give to each `let` without a value.
+    assigned_factories: Vec<Vec<fallow_types::extract::FactoryCallee>>,
+    /// `(slot, property path, member)` for each read on such a `let`.
+    assigned_factory_reads: Vec<(usize, Option<String>, String)>,
+    /// The factories of this module whose returns name different classes.
+    mixed_class_factories: FxHashSet<String>,
+    /// `(class, member)` for each `this.member` read in a class that extends
+    /// another class.
+    subclass_this_reads: Vec<(String, String)>,
+    /// The class fields that hold a factory result, by their `this@<id>.field`
+    /// key.
+    factory_fields: Vec<(String, fallow_types::extract::FactoryCallee)>,
     /// Reads that can be on a factory result which another scope passes on.
     passed_on_reads: Vec<PassedOnRead>,
     /// The local names of `factory_return_candidates`.
@@ -1134,7 +1155,7 @@ pub(crate) struct ModuleInfoExtractor {
     /// keyed by wrapper name, valued by the callee the wrapper returns. A
     /// factory call candidate on a wrapper resolves through the callee
     /// (issue #5366).
-    factory_pass_through_functions: FxHashMap<String, String>,
+    factory_pass_through_functions: FxHashMap<String, fallow_types::extract::FactoryCallee>,
     /// Subset of factory-return functions (by local name) whose body provably
     /// returns a SINGLE class across ALL static return paths, the all-paths
     /// unanimity proof required before a factory may be exported as cross-module
@@ -1157,12 +1178,12 @@ pub(crate) struct ModuleInfoExtractor {
     /// resolved at finalize (`resolve_factory_return_object_shapes`). See #1858.
     factory_return_object_candidates: Vec<FactoryReturnObjectCandidate>,
     /// Resolved object-literal factory-return shapes, LOOSE (same-file) form:
-    /// `fn_name -> [(property_path, class_local_name)]`. Feeds the same-file
+    /// `fn_name -> [(property_path, value)]`. Feeds the same-file
     /// consumer arm in `resolve_factory_return_candidates`. See issue #1858.
     factory_return_object_shapes:
         FxHashMap<String, Vec<fallow_types::extract::FactoryReturnObjectProperty>>,
     /// Resolved object-literal factory-return shapes, STRICT (cross-module) form:
-    /// only sync/non-generator/unanimous-terminal factories. Joined against exports
+    /// only non-generator/unanimous-terminal factories. Joined against exports
     /// into `ModuleInfo.exported_factory_return_object_shapes`. See issue #1858.
     strict_factory_return_object_shapes:
         FxHashMap<String, Vec<fallow_types::extract::FactoryReturnObjectProperty>>,

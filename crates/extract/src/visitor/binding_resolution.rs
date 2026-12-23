@@ -339,11 +339,7 @@ impl ModuleInfoExtractor {
             let Some(target_name) = target_name.class_name() else {
                 continue;
             };
-            if !self
-                .namespace_binding_names
-                .iter()
-                .any(|name| name == target_name)
-            {
+            if !self.namespace_binding_names.contains(target_name) {
                 continue;
             }
             let Some((root_local, suffix)) = binding_path.split_once('.') else {

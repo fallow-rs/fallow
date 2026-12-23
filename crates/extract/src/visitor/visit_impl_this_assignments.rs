@@ -22,6 +22,7 @@ impl ModuleInfoExtractor {
             object: "this".to_string(),
             member: member_name.to_string(),
         });
+        self.record_factory_field(member_name, &expr.right);
         if let Expression::NewExpression(new_expr) = &expr.right
             && let Expression::Identifier(callee) = &new_expr.callee
             && !crate::visitor::helpers::is_builtin_constructor(callee.name.as_str())

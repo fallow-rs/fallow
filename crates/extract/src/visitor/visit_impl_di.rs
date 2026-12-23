@@ -22,6 +22,20 @@ pub(in crate::visitor) fn is_context_read(method: &str) -> bool {
     CONTEXT_READS.iter().any(|(name, _)| *name == method)
 }
 
+/// The names of the reads of a React context and of a Vue injection key. The
+/// callee `Ctx.useContext` stands for `useContext(Ctx)`, and `Key.inject`
+/// stands for `inject(Key)`.
+pub(in crate::visitor) const USE_CONTEXT_READ: &str = "useContext";
+pub(in crate::visitor) const INJECT_READ: &str = "inject";
+
+/// Whether `callee_name` is the read of a typed key: `Ctx.useContext` for
+/// `useContext(Ctx)`, or `Key.inject` for `inject(Key)`.
+pub(in crate::visitor) fn is_context_key_read_name(callee_name: &str) -> bool {
+    callee_name
+        .rsplit_once('.')
+        .is_some_and(|(_, reader)| reader == USE_CONTEXT_READ || reader == INJECT_READ)
+}
+
 /// The dotted callee of a call that can read a runed `Context`, such as
 /// `Ctx.get` for `Ctx.get()`. The argument count excludes most other calls,
 /// such as `map.get(key)`.
@@ -205,6 +219,87 @@ impl ModuleInfoExtractor {
         contexts > 0 && crate::visitor::helpers::is_self_construction_expression(expr, class_name)
     }
 
+    /// Record a React context or a Vue injection key that names its value type.
+    fn record_keyed_context(
+        &mut self,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) -> bool {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+            return false;
+        };
+        let annotation = declarator
+            .type_annotation
+            .as_deref()
+            .map(|annotation| &annotation.type_annotation);
+        let cast = match init {
+            Expression::TSAsExpression(cast) => Some(&cast.type_annotation),
+            _ => None,
+        };
+        let declared = |source: &str, name: &str| {
+            [annotation, cast]
+                .into_iter()
+                .flatten()
+                .find_map(|ty| self.library_type_argument(ty, source, name))
+        };
+        let (read, value_type) = if let Some(value_type) = declared("vue", "InjectionKey") {
+            (INJECT_READ, value_type)
+        } else if let Expression::CallExpression(call) = super::unwrap_static_expr(init)
+            && self.is_library_callee(&call.callee, "react", &["createContext"])
+        {
+            let argument = call.type_arguments.as_deref().and_then(|arguments| {
+                super::extract_type_reference_name(arguments.params.first()?)
+            });
+            let has_type = annotation.is_some() || call.type_arguments.is_some();
+            let value_type = argument
+                .or_else(|| declared("react", "Context"))
+                .or_else(|| {
+                    let value = call.arguments.first().filter(|_| !has_type)?;
+                    super::new_expression_class_name(super::unwrap_static_expr(
+                        value.as_expression()?,
+                    ))
+                });
+            let Some(value_type) = value_type else {
+                return true;
+            };
+            (USE_CONTEXT_READ, value_type)
+        } else {
+            return false;
+        };
+        let reader = join_dot(id.name.as_str(), read);
+        self.strict_factory_return_functions
+            .insert(reader.clone(), value_type.clone());
+        self.factory_return_functions.insert(reader, value_type);
+        true
+    }
+
+    /// The class name in `Name<Class>`, when `Name` is the type `name` of the
+    /// package `source`, also as `Library.Name<Class>`.
+    fn library_type_argument(&self, ty: &TSType<'_>, source: &str, name: &str) -> Option<String> {
+        let TSType::TSTypeReference(reference) = ty else {
+            return None;
+        };
+        let is_type = match &reference.type_name {
+            TSTypeName::IdentifierReference(id) => {
+                self.is_named_import_from(id.name.as_str(), source, name)
+            }
+            TSTypeName::QualifiedName(qualified) => {
+                qualified.right.name == name
+                    && matches!(&qualified.left, TSTypeName::IdentifierReference(root)
+                    if self.imports_for_local(root.name.as_str()).any(|import| {
+                        import.source == source
+                            && matches!(import.imported_name(),
+                                super::ImportedName::Default | super::ImportedName::Namespace)
+                    }))
+            }
+            TSTypeName::ThisExpression(_) => false,
+        };
+        if !is_type {
+            return None;
+        }
+        super::extract_type_reference_name(reference.type_arguments.as_deref()?.params.first()?)
+    }
+
     /// Whether `name` can be a runed `Context`: an import, or a local of a
     /// module that imports `runed`. Each other `x.get()` stays out of the
     /// factory candidates, which have a limit for each module.
@@ -220,12 +315,16 @@ impl ModuleInfoExtractor {
     ///   `Ctx.get()`, `Ctx.getOr(fallback)` and `Ctx.set(value)`.
     /// - `const [getT, setT] = createContext<T>()` from `svelte` gives `getT()`
     ///   and `setT(value)`.
+    /// - `const Ctx = createContext<T>(value)` from `react` gives
+    ///   `useContext(Ctx)`.
+    /// - `const Key: InjectionKey<T> = Symbol()` with the type from `vue` gives
+    ///   `inject(Key)`.
     pub(super) fn record_typed_context(
         &mut self,
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if !self.is_module_scope() {
+        if !self.is_module_scope() || self.record_keyed_context(declarator, init) {
             return;
         }
         let readers: Vec<String> = match (&declarator.id, init) {

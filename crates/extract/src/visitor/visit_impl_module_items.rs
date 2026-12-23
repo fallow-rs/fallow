@@ -617,9 +617,10 @@ impl<'a> ModuleInfoExtractor {
         // `await Cls.create()` gives the instance of an async static factory
         // (`static async create(): Promise<Cls>`), as `Cls.build()` gives the
         // instance of a sync one.
-        let static_call_init = match init {
+        let rune_init = super::visit_factory_calls::rune_value(init);
+        let static_call_init = match rune_init {
             Expression::AwaitExpression(awaited) => unwrap_static_expr(&awaited.argument),
-            _ => init,
+            _ => rune_init,
         };
         if let Expression::CallExpression(call) = static_call_init
             && let BindingPattern::BindingIdentifier(id) = &declarator.id
@@ -635,7 +636,7 @@ impl<'a> ModuleInfoExtractor {
                     callee_object.name.as_str(),
                     member.property.name.as_str(),
                 );
-                let awaited = !std::ptr::eq(static_call_init, init);
+                let awaited = !std::ptr::eq(static_call_init, rune_init);
                 if let Some(value) =
                     self.capture_binding_producer_call(&path, callee_object.span, awaited)
                 {
@@ -901,10 +902,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_factory_property_declarator(declarator, init);
 
         if let Expression::Identifier(ident) = init
-            && self
-                .namespace_binding_names
-                .iter()
-                .any(|n| n == ident.name.as_str())
+            && self.namespace_binding_names.contains(ident.name.as_str())
         {
             // A destructure names its members: `handle_namespace_destructuring`
             // records them (or the whole object, for a rest element), so the
@@ -1064,6 +1062,14 @@ impl<'a> ModuleInfoExtractor {
                 let path =
                     super::visit_object_bindings::direct_object_binding_expression_path(callee)?;
                 let (namespace_local, export_name) = path.split_once('.')?;
+                // A dynamic namespace is a local of its scope, so it is in the
+                // roots of that scope itself.
+                if !export_name.contains('.')
+                    && !self.namespace_import_locals.contains(namespace_local)
+                    && self.is_module_namespace(namespace_local)
+                {
+                    return Some(path);
+                }
                 (self.namespace_import_locals.contains(namespace_local)
                     && !export_name.contains('.')
                     && !self

@@ -8,7 +8,8 @@ use rustc_hash::FxHashSet;
 
 use fallow_types::extract::SemanticFact;
 
-use super::{ModuleInfoExtractor, join_dot};
+use super::visit_impl::visit_di::is_context_key_read_name;
+use super::{ModuleInfoExtractor, ScopedFactoryLocal, join_dot};
 use crate::template_usage::{ScriptBindingContext, TemplateFactory};
 use crate::{MemberAccess, ModuleInfo};
 
@@ -119,6 +120,25 @@ impl ModuleInfoExtractor {
                     }
                 };
                 context.factory_bindings.insert(local.to_string(), factory);
+            }
+        }
+        for (local, binding) in &self.module_factory_return_locals {
+            if let ScopedFactoryLocal::Call {
+                callee_name,
+                awaited: false,
+                ..
+            } = binding
+                // `const v = inject(Key)` is also a call of the import `inject`,
+                // which names no class.
+                && (is_context_key_read_name(callee_name)
+                    || !context.factory_bindings.contains_key(local))
+                && !self.identifier_write_values.contains_key(local)
+                && self.is_imported_factory_callee(callee_name)
+            {
+                context.factory_bindings.insert(
+                    local.clone(),
+                    TemplateFactory::Function(callee_name.clone()),
+                );
             }
         }
     }

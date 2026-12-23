@@ -141,6 +141,7 @@ impl<'a> ModuleInfoExtractor {
         // abstain an otherwise class-proven binding. PROOF (module scope, plain
         // `=` only): a dominating module-scope initializer. See #1441 (Part A).
         if let AssignmentTarget::AssignmentTargetIdentifier(ident) = &expr.left {
+            self.record_factory_assignment(expr);
             let classified = classify_factory_assigned_value(&expr.right);
             // Module-scope plain `=` writes also serve as proof; clone only for
             // that rarer case so the common poison-only path moves the value.

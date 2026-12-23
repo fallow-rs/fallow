@@ -1004,7 +1004,7 @@ impl ModuleInfoExtractor {
                 for (path, mut proof) in producer.shape {
                     if !shape.iter().any(|property| {
                         property.property_path == path
-                            && property.class_local_name == proof.target_name
+                            && property.value.class_name() == Some(&proof.target_name)
                     }) {
                         continue;
                     }
@@ -1213,8 +1213,7 @@ impl ModuleInfoExtractor {
         let mut changed = false;
         if self
             .namespace_binding_names
-            .iter()
-            .any(|name| name == candidate.source_name.as_str())
+            .contains(candidate.source_name.as_str())
         {
             changed |= self.insert_binding_target(
                 candidate.binding_path.clone(),

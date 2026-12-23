@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::extract::FactoryValue;
 
 #[path = "factory_callback.rs"]
 mod callback;
@@ -104,7 +105,10 @@ pub(super) fn propagate_factory_fn_accesses(
     }
     let graph = input.graph;
     let contexts = svelte_context_classes(input, indexes);
-    if !indexes.has_exported_factory_returns && contexts.is_empty() {
+    if !indexes.has_exported_factory_returns
+        && !indexes.has_instance_returning_static
+        && contexts.is_empty()
+    {
         return;
     }
     // A file reads many members of one factory call, and many files call the
@@ -128,23 +132,15 @@ pub(super) fn propagate_factory_fn_accesses(
             let classes = classes_by_use
                 .entry((seed_key.clone(), access.awaited, access.element))
                 .or_insert_with(|| {
-                    if !access.element
-                        && !contexts.is_empty()
-                        && let Some(origin) =
-                            walk_re_export_origins(graph, seed_key.file_id, &seed_key.export_name)
-                        && let Some(classes) = contexts.get(&origin)
-                    {
-                        return classes.clone();
-                    }
-                    factory_return_classes_for_callee(
-                        graph,
-                        indexes,
+                    let mut walk = FactoryWalk::new(graph, indexes, &contexts);
+                    walk.follow_key(
                         seed_key,
                         FactoryResultUse {
                             awaited: access.awaited,
                             element: access.element,
                         },
-                    )
+                    );
+                    walk.finish()
                 });
             for class_origin in classes.iter() {
                 accessed_members
@@ -288,6 +284,26 @@ fn context_key_origin(
     walk_re_export_origins(graph, seed.file_id, &seed.export_name)
 }
 
+/// The value of each object-factory property that extraction has proven, by the
+/// export of the factory and the property path.
+fn factory_property_sources<'a>(indexes: &MemberPassIndexes<'a>) -> FactoryPropertySources<'a> {
+    indexes
+        .facts
+        .factory_return_object_sources
+        .iter()
+        .map(|&(module, fact)| {
+            (
+                (
+                    module.file_id,
+                    fact.factory_export_name.as_str(),
+                    fact.property_path.as_str(),
+                ),
+                &fact.source,
+            )
+        })
+        .collect()
+}
+
 /// Credit member accesses produced by cross-module OBJECT-LITERAL factory bindings
 /// (`const ui = importedFactory(); ui.orders.member`) onto the class the factory's
 /// returned object literal exposes at that property path. Mirrors
@@ -315,21 +331,7 @@ pub(super) fn propagate_factory_return_object_accesses(
         return;
     }
     let sources: FactoryPropertySources<'_> = if has_callback_work || has_proven_work {
-        indexes
-            .facts
-            .factory_return_object_sources
-            .iter()
-            .map(|&(module, fact)| {
-                (
-                    (
-                        module.file_id,
-                        fact.factory_export_name.as_str(),
-                        fact.property_path.as_str(),
-                    ),
-                    &fact.source,
-                )
-            })
-            .collect()
+        factory_property_sources(indexes)
     } else {
         FxHashMap::default()
     };
@@ -381,13 +383,18 @@ pub(super) fn propagate_factory_return_object_accesses(
         }
         for seed in seed_keys.iter() {
             let classes = classes_by_path
-                .entry((seed.clone(), access.property_path.as_str(), source_owned))
+                .entry((
+                    seed.clone(),
+                    &*access.property_path,
+                    access.awaited,
+                    source_owned,
+                ))
                 .or_insert_with(|| {
                     factory_return_object_property_classes(
                         graph,
                         indexes,
                         seed,
-                        &access.property_path,
+                        access,
                         class_heritage_by_file,
                         source_owned.then_some(&sources),
                     )
@@ -432,6 +439,26 @@ fn resolve_exported_object_class_origins(
     origins
 }
 
+/// The modules that each namespace local of `module` holds: `import * as ns`,
+/// `const ns = await import()` and `const ns = require()`.
+fn namespace_locals(module: &ResolvedModule) -> FxHashMap<&str, Vec<FileId>> {
+    let mut locals: FxHashMap<&str, Vec<FileId>> = FxHashMap::default();
+    for import in module.all_resolved_imports() {
+        if matches!(
+            import.info.imported_name(),
+            crate::extract::ImportedName::Namespace
+        ) && !import.info.local_name().is_empty()
+            && let Some(file) = import.target.internal_file_id()
+        {
+            locals
+                .entry(import.info.local_name())
+                .or_default()
+                .push(file);
+        }
+    }
+    locals
+}
+
 /// Credit a member reached through a class instance stored in an exported object.
 pub(super) fn propagate_exported_object_instance_accesses(
     graph: &ModuleGraph,
@@ -451,15 +478,30 @@ pub(super) fn propagate_exported_object_instance_accesses(
     let mut emitted_associations = 0usize;
     for consumer in resolved_modules {
         let local_to_export_keys = indexes.local_keys(consumer.file_id);
+        let namespaces = namespace_locals(consumer);
         for access in SemanticFactView::new(&consumer.semantic_facts, &consumer.member_accesses)
             .ordinary_member_accesses()
         {
             let Some((container_local, property_path)) = access.object.split_once('.') else {
                 continue;
             };
-            let Some(container_keys) = local_to_export_keys.get(container_local) else {
-                continue;
-            };
+            let namespace_keys: Vec<ExportKey>;
+            let (container_keys, property_path) =
+                if let Some(files) = namespaces.get(container_local) {
+                    // `ns.registry.client.send()`: the first property is the export.
+                    let Some((export_name, path)) = property_path.split_once('.') else {
+                        continue;
+                    };
+                    namespace_keys = files
+                        .iter()
+                        .map(|&file| ExportKey::new(file, export_name))
+                        .collect();
+                    (namespace_keys.as_slice(), path)
+                } else if let Some(keys) = local_to_export_keys.get(container_local) {
+                    (keys.as_slice(), property_path)
+                } else {
+                    continue;
+                };
             for container_key in container_keys {
                 let Some(container_origin) = origin_cache
                     .entry(container_key.clone())
@@ -532,10 +574,11 @@ fn factory_return_object_property_classes(
     graph: &ModuleGraph,
     indexes: &MemberPassIndexes<'_>,
     seed_key: &ExportKey,
-    property_path: &str,
+    access: &fallow_types::extract::FactoryReturnObjectPropertyAccessFact,
     class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
     sources: Option<&FactoryPropertySources<'_>>,
 ) -> Vec<ExportKey> {
+    let property_path = &*access.property_path;
     let mut out = Vec::new();
     let Some(factory_origin) =
         walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
@@ -545,24 +588,10 @@ fn factory_return_object_property_classes(
     let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
         return out;
     };
-    for shape in factory_module
-        .exported_factory_return_object_shapes
-        .iter()
-        .filter(|_| sources.is_none())
-    {
-        if shape.export_name != factory_origin.export_name.as_str() {
-            continue;
-        }
-        for property in &shape.properties {
-            if property.property_path == property_path {
-                out.extend(factory_return_class_origins(
-                    graph,
-                    indexes,
-                    factory_origin.file_id,
-                    &property.class_local_name,
-                ));
-            }
-        }
+    if sources.is_none() {
+        let mut walk = FactoryWalk::new(graph, indexes, &NO_CONTEXTS);
+        walk.follow_property(&factory_origin, property_path, access.awaited);
+        out.extend(walk.finish());
     }
     if let Some(sources) = sources
         && let Some(source) = sources.get(&(
@@ -603,11 +632,9 @@ fn factory_return_object_property_classes(
                     .get(callee_name.as_str())
                 {
                     for seed in seeds {
-                        for class in
-                            factory_return_classes_for_callee(graph, indexes, seed, PLAIN_CALL)
-                        {
-                            out.push(class);
-                        }
+                        let mut walk = FactoryWalk::new(graph, indexes, &NO_CONTEXTS);
+                        walk.follow_key(seed, PLAIN_CALL);
+                        out.extend(walk.finish());
                     }
                 }
             }
@@ -778,55 +805,198 @@ impl FactoryResultUse {
     }
 }
 
-/// The classes a callee's proven exported factory returns, resolved across modules.
-/// Empty for any callee that is not an internal exported factory with a strict,
-/// value-proven return: each link of the chain is an over-credit gate.
+/// The most calls that a factory result is followed through. A longer chain of
+/// wrappers gives no class.
+const MAX_FACTORY_CALLS: usize = 8;
+
+/// The provider classes of the Svelte context accessors, by accessor export.
+type ContextClasses = FxHashMap<ExportKey, Vec<ExportKey>>;
+
+static NO_CONTEXTS: std::sync::LazyLock<ContextClasses> =
+    std::sync::LazyLock::new(ContextClasses::default);
+
+/// Follows a factory result to the classes that it can hold, across modules
+/// and through wrappers that return the result of another call.
 ///
-/// An `async` factory returns a promise of the class, so it credits the class only
-/// when the consumer awaited the call. A sync factory credits for both call kinds.
-/// A factory with an array return type credits the class only for a read on an
-/// element of the result, and a factory of one instance only for a read on the
-/// result itself.
-fn factory_return_classes_for_callee(
-    graph: &ModuleGraph,
-    indexes: &MemberPassIndexes<'_>,
-    seed_key: &ExportKey,
-    result_use: FactoryResultUse,
-) -> Vec<ExportKey> {
-    let mut origins = Vec::new();
-    // A dotted key such as `Ctx.get` already names the declaring module.
-    let factory_origin = if seed_key.export_name.contains('.') {
-        Some(seed_key.clone())
-    } else {
-        walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-    };
-    let Some(factory_origin) = factory_origin else {
-        return origins;
-    };
-    let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
-        return origins;
-    };
-    let Some(factory_return) =
-        factory_module
-            .exported_factory_returns
-            .iter()
-            .find(|factory_return| {
-                factory_origin.export_name.as_str() == factory_return.export_name.as_str()
-                    && result_use.reads_value_of(factory_return)
-            })
-    else {
-        return origins;
-    };
-    if factory_return.is_async && !result_use.awaited {
-        return origins;
+/// Each link is an over-credit gate: a callee that is not a proven factory, a
+/// cycle, and a chain that is longer than `MAX_FACTORY_CALLS` give no class.
+struct FactoryWalk<'a, 'ctx> {
+    graph: &'ctx ModuleGraph,
+    indexes: &'ctx MemberPassIndexes<'a>,
+    contexts: &'ctx ContextClasses,
+    /// The factories of the current chain.
+    chain: Vec<ExportKey>,
+    classes: Vec<ExportKey>,
+}
+
+impl<'a, 'ctx> FactoryWalk<'a, 'ctx> {
+    const fn new(
+        graph: &'ctx ModuleGraph,
+        indexes: &'ctx MemberPassIndexes<'a>,
+        contexts: &'ctx ContextClasses,
+    ) -> Self {
+        Self {
+            graph,
+            indexes,
+            contexts,
+            chain: Vec::new(),
+            classes: Vec::new(),
+        }
     }
-    origins.extend(factory_return_class_origins(
-        graph,
-        indexes,
-        factory_origin.file_id,
-        factory_return.class_local_name.as_str(),
-    ));
-    origins
+
+    /// The classes, each one time, in a stable order.
+    fn finish(mut self) -> Vec<ExportKey> {
+        self.classes.sort_unstable_by(|left, right| {
+            (left.file_id.0, &left.export_name).cmp(&(right.file_id.0, &right.export_name))
+        });
+        self.classes.dedup();
+        self.classes
+    }
+
+    /// Follow a call of the export `seed`.
+    ///
+    /// An `async` factory returns a promise of the class, so it credits the
+    /// class only when the consumer awaited the call. A sync factory credits
+    /// for both call kinds. A factory with an array return type credits the
+    /// class only for a read on an element of the result, and a factory of one
+    /// instance only for a read on the result itself.
+    fn follow_key(&mut self, seed: &ExportKey, result_use: FactoryResultUse) {
+        // A dotted key such as `Ctx.get` already names the declaring module.
+        let origin = if seed.export_name.contains('.') {
+            Some(seed.clone())
+        } else {
+            walk_re_export_origins(self.graph, seed.file_id, &seed.export_name)
+        };
+        let Some(origin) = origin else {
+            return;
+        };
+        if !result_use.element
+            && let Some(classes) = self.contexts.get(&origin)
+        {
+            self.classes.extend(classes.iter().cloned());
+            return;
+        }
+        let Some(module) = self.indexes.module_by_id.get(&origin.file_id) else {
+            return;
+        };
+        let factory_return = module.exported_factory_returns.iter().find(|factory| {
+            origin.export_name.as_str() == factory.export_name.as_str()
+                && result_use.reads_value_of(factory)
+        });
+        if let Some(factory_return) = factory_return {
+            if !factory_return.is_async || result_use.awaited {
+                self.enter(&origin, |walk| {
+                    walk.follow_value(origin.file_id, &factory_return.value, result_use);
+                });
+            }
+            return;
+        }
+        // `Store.create()`, a static method that returns an instance.
+        if !result_use.element
+            && let Some((class, method)) = origin.export_name.split_once('.')
+        {
+            let class = ExportKey::new(origin.file_id, class);
+            if export_has_instance_factory(self.indexes, &class, method) {
+                self.classes.push(class);
+            }
+        }
+    }
+
+    /// Follow the property `path` of the object that the factory `origin`
+    /// returns, also through wrappers of that factory.
+    fn follow_property(&mut self, origin: &ExportKey, path: &str, awaited: bool) {
+        let Some(module) = self.indexes.module_by_id.get(&origin.file_id) else {
+            return;
+        };
+        let mut has_shape = false;
+        for shape in module
+            .exported_factory_return_object_shapes
+            .iter()
+            .filter(|shape| shape.export_name == origin.export_name.as_str())
+        {
+            has_shape = true;
+            if shape.is_async && !awaited {
+                continue;
+            }
+            for property in &shape.properties {
+                if property.property_path == path {
+                    self.follow_value(origin.file_id, &property.value, PLAIN_CALL);
+                }
+            }
+        }
+        if has_shape {
+            return;
+        }
+        for factory in module.exported_factory_returns.iter().filter(|factory| {
+            factory.export_name == origin.export_name.as_str()
+                && !factory.returns_array
+                && (awaited || !factory.is_async)
+        }) {
+            let FactoryValue::Call(callee) = &factory.value else {
+                continue;
+            };
+            let seeds = callee_seed_keys(
+                self.graph,
+                module,
+                self.indexes,
+                &callee.name,
+                &mut FxHashMap::default(),
+            );
+            self.enter(origin, |walk| {
+                for seed in seeds.iter() {
+                    if let Some(next) =
+                        walk_re_export_origins(walk.graph, seed.file_id, &seed.export_name)
+                    {
+                        walk.follow_property(&next, path, awaited || callee.awaited);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Follow `value`, whose names are local to the module `file`.
+    fn follow_value(&mut self, file: FileId, value: &FactoryValue, result_use: FactoryResultUse) {
+        match value {
+            FactoryValue::Class(name) => {
+                self.classes.extend(factory_return_class_origins(
+                    self.graph,
+                    self.indexes,
+                    file,
+                    name,
+                ));
+            }
+            FactoryValue::Call(callee) => {
+                let Some(module) = self.indexes.module_by_id.get(&file) else {
+                    return;
+                };
+                let result_use = FactoryResultUse {
+                    awaited: result_use.awaited || callee.awaited,
+                    ..result_use
+                };
+                let seeds = callee_seed_keys(
+                    self.graph,
+                    module,
+                    self.indexes,
+                    &callee.name,
+                    &mut FxHashMap::default(),
+                );
+                for seed in seeds.iter() {
+                    self.follow_key(seed, result_use);
+                }
+            }
+        }
+    }
+
+    /// Run `follow` inside the factory `origin`, unless the chain has reached
+    /// it before or is too long.
+    fn enter(&mut self, origin: &ExportKey, follow: impl FnOnce(&mut Self)) {
+        if self.chain.len() >= MAX_FACTORY_CALLS || self.chain.contains(origin) {
+            return;
+        }
+        self.chain.push(origin.clone());
+        follow(self);
+        self.chain.pop();
+    }
 }
 
 /// Suppress a class whose factory-returned instance is consumed opaquely
@@ -856,9 +1026,10 @@ pub(super) fn propagate_factory_fn_whole_object_uses(
         if seed_keys.is_empty() {
             continue;
         }
-        let classes = seed_keys.iter().flat_map(|seed_key| {
-            factory_return_classes_for_callee(graph, indexes, seed_key, PLAIN_CALL)
-        });
-        whole_object_used_exports.extend(classes);
+        let mut walk = FactoryWalk::new(graph, indexes, &NO_CONTEXTS);
+        for seed_key in seed_keys.iter() {
+            walk.follow_key(seed_key, PLAIN_CALL);
+        }
+        whole_object_used_exports.extend(walk.finish());
     }
 }

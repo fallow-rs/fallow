@@ -414,16 +414,17 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         }],
         exported_factory_returns: std::sync::Arc::from([FactoryReturnExport {
             export_name: "useApi".to_string(),
-            class_local_name: "RESTApi".to_string(),
+            value: FactoryValue::Class("RESTApi".to_string()),
             is_async: false,
             returns_array: false,
         }]),
         exported_factory_return_object_shapes: std::sync::Arc::from([
             FactoryReturnObjectShapeExport {
                 export_name: "createUi".to_string(),
+                is_async: false,
                 properties: Box::from([FactoryReturnObjectProperty {
                     property_path: "orders".to_string(),
-                    class_local_name: "OrdersPage".to_string(),
+                    value: FactoryValue::Class("OrdersPage".to_string()),
                 }]),
             },
         ]),

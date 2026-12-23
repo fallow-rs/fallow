@@ -1,5 +1,6 @@
 //! Factory return and assignment proof helpers for the visitor implementation.
 
+use fallow_types::extract::FactoryCallee;
 use oxc_ast::ast::*;
 use oxc_span::Span;
 
@@ -234,6 +235,19 @@ pub(super) fn function_body_returns_new_class(body: BodyRef<'_, '_>) -> Option<S
     function_body_returns_new_class_target(body).map(|(name, _)| name)
 }
 
+/// Whether two returns of the body give instances of different classes.
+pub(super) fn function_body_returns_different_classes(body: BodyRef<'_, '_>) -> bool {
+    let BodyRef::Block(block) = body else {
+        return false;
+    };
+    let mut args = Vec::new();
+    collect_return_args_in_statements(&block.statements, &mut args);
+    let mut classes = args.into_iter().filter_map(new_expression_class_name);
+    classes
+        .next()
+        .is_some_and(|first| classes.any(|class| class != first))
+}
+
 pub(super) fn function_body_returns_new_class_target(
     body: BodyRef<'_, '_>,
 ) -> Option<(String, Span)> {
@@ -371,44 +385,17 @@ pub(super) fn function_body_returns_identifier(
     Some(returned)
 }
 
-/// The callee of a pass-through wrapper: a function whose single result is a
-/// bare call `callee(...)`, as in `const setup = () => newService(db)`. The
-/// wrapper result is the callee result, so a read on the wrapper result is a
-/// read on the callee result (issue #5366). `None` for a branchy body, for an
-/// optional or awaited call, and for a callee that a parameter or a local
-/// declaration of the wrapper binds.
-pub(super) fn function_body_returns_call_of(
-    body: BodyRef<'_, '_>,
-    params: &FormalParameters<'_>,
-) -> Option<String> {
-    let returned = match body {
-        BodyRef::Concise(expr) => expr,
-        BodyRef::Block(body) => {
-            if count_returns_in_statements(&body.statements) != 1 {
-                return None;
-            }
-            first_return_arg_in_statements(&body.statements)?
-        }
-    };
-    let Expression::CallExpression(call) = unwrap_static_expr(returned) else {
-        return None;
-    };
-    if call.optional {
-        return None;
+/// The single result of a function: the concise body, or the argument of the
+/// only `return`. `None` for a branchy body.
+pub(super) fn function_body_single_result<'b, 'a>(
+    body: BodyRef<'b, 'a>,
+) -> Option<&'b Expression<'a>> {
+    match body {
+        BodyRef::Concise(expr) => Some(expr),
+        BodyRef::Block(body) => (count_returns_in_statements(&body.statements) == 1)
+            .then(|| first_return_arg_in_statements(&body.statements))
+            .flatten(),
     }
-    let callee = match &call.callee {
-        Expression::Identifier(callee) => callee.name.to_string(),
-        _ => super::visit_di::context_read_callee(call)?,
-    };
-    let root = callee
-        .split_once('.')
-        .map_or(callee.as_str(), |(root, _)| root);
-    if formal_params_bind_identifier(params, root)
-        || statements_declare_identifier(body.statements(), root)
-    {
-        return None;
-    }
-    Some(callee)
 }
 
 /// The properties of an object literal a function returns, flattened to dotted
@@ -416,16 +403,29 @@ pub(super) fn function_body_returns_call_of(
 /// (or expression-body) return is an object literal, or a bare identifier bound
 /// to a same-scope `const x = { ... }` initializer (assigned-then-returned).
 /// Nested object literals recurse with a dotted prefix; spread, computed-key, and
-/// dynamic-value (call / await / …) properties are skipped (a conservative gap,
-/// never an over-credit). A property value that is `new Class()` records the class
-/// directly; an identifier or a static-member expression records a `Path` the
+/// other dynamic-value properties are skipped (a conservative gap, never an
+/// over-credit). A property value that is `new Class()` records the class
+/// directly; a value that `call_of` finds to be a call records the call (issue
+/// #7296); an identifier or a static-member expression records a `Path` the
 /// finalize resolver hops through `binding_target_names`. See issue #1858.
 pub(super) fn function_body_returns_object_shape(
     body: BodyRef<'_, '_>,
+    call_of: &dyn Fn(&Expression<'_>) -> Option<FactoryCallee>,
 ) -> Option<Vec<(String, ObjectPropValueRef)>> {
     let object = object_literal_from_return(body)?;
     let mut out = Vec::new();
-    flatten_object_shape(object, "", &mut out);
+    // A spread, a computed key or a repeated key can replace the value of a
+    // call, and so can a write to a local that holds the object.
+    let is_fixed = function_body_single_result(body)
+        .is_some_and(|result| object_expression_of(result).is_some())
+        && object_has_fixed_keys(object);
+    let no_call = |_: &Expression<'_>| None;
+    flatten_object_shape(
+        object,
+        "",
+        if is_fixed { call_of } else { &no_call },
+        &mut out,
+    );
     (!out.is_empty()).then_some(out)
 }
 
@@ -452,22 +452,22 @@ pub(super) fn object_literal_from_return<'a>(
     let Expression::Identifier(id) = unwrap_static_expr(arg) else {
         return None;
     };
-    object_declarator_init(&body.statements, id.name.as_str())
+    const_declarator_init(&body.statements, id.name.as_str()).and_then(object_expression_of)
 }
 
-/// The object-literal initializer of a top-level `const <name> = { ... }`
-/// declarator in `statements` (assigned-then-returned support). First match wins.
+/// The initializer of a top-level `const <name> = ...` declarator in
+/// `statements` (assigned-then-returned support). First match wins.
 ///
 /// Restricted to `const`: a `let` / `var` binding can be reassigned to a DIFFERENT
 /// object before the `return` (`let ui = { p: new Ghost() }; ui = { p: new Real() };
 /// return ui`), and this classifier only sees the first initializer, so trusting a
 /// mutable binding would record a stale shape and credit a class that never flows to
 /// the consumer (a false positive). A `const` binding cannot be reassigned, so its
-/// initializer definitively describes the returned object. See issue #1858.
-fn object_declarator_init<'a>(
-    statements: &'a [Statement<'a>],
+/// initializer definitively describes the returned value. See issue #1858.
+pub(super) fn const_declarator_init<'b, 'a>(
+    statements: &'b [Statement<'a>],
     name: &str,
-) -> Option<&'a ObjectExpression<'a>> {
+) -> Option<&'b Expression<'a>> {
     for stmt in statements {
         let Statement::VariableDeclaration(decl) = stmt else {
             continue;
@@ -483,7 +483,7 @@ fn object_declarator_init<'a>(
                 continue;
             }
             if let Some(init) = declarator.init.as_ref() {
-                return object_expression_of(init);
+                return Some(unwrap_static_expr(init));
             }
         }
     }
@@ -499,10 +499,29 @@ fn object_expression_of<'a>(expr: &'a Expression<'a>) -> Option<&'a ObjectExpres
     }
 }
 
+/// Whether each property of the literal has a static key that occurs once.
+fn object_has_fixed_keys(object: &ObjectExpression<'_>) -> bool {
+    let mut keys = rustc_hash::FxHashSet::default();
+    object.properties.iter().all(|property| {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            return false;
+        };
+        property
+            .key
+            .static_name()
+            .is_some_and(|key| keys.insert(key.text().into_owned()))
+            && match unwrap_static_expr(&property.value) {
+                Expression::ObjectExpression(nested) => object_has_fixed_keys(nested),
+                _ => true,
+            }
+    })
+}
+
 /// Recursively flatten an object literal into `(dotted_path, value_ref)` entries.
 fn flatten_object_shape(
     object: &ObjectExpression<'_>,
     prefix: &str,
+    call_of: &dyn Fn(&Expression<'_>) -> Option<FactoryCallee>,
     out: &mut Vec<(String, ObjectPropValueRef)>,
 ) {
     for property in &object.properties {
@@ -532,15 +551,26 @@ fn flatten_object_shape(
                 }
             }
             Expression::Identifier(id) => {
-                out.push((path, ObjectPropValueRef::Path(id.name.to_string())));
+                let value = call_of(value).map_or_else(
+                    || ObjectPropValueRef::Path(id.name.to_string()),
+                    ObjectPropValueRef::Call,
+                );
+                out.push((path, value));
+            }
+            Expression::CallExpression(_) | Expression::AwaitExpression(_) => {
+                if let Some(callee) = call_of(value) {
+                    out.push((path, ObjectPropValueRef::Call(callee)));
+                }
             }
             Expression::StaticMemberExpression(_) => {
                 if let Some(flat) = flatten_member_path(value) {
                     out.push((path, ObjectPropValueRef::Path(flat)));
                 }
             }
-            Expression::ObjectExpression(nested) => flatten_object_shape(nested, &path, out),
-            _ => {} // dynamic value (call, await, ternary, …): skip
+            Expression::ObjectExpression(nested) => {
+                flatten_object_shape(nested, &path, call_of, out);
+            }
+            _ => {} // other dynamic value (ternary, …): skip
         }
     }
 }

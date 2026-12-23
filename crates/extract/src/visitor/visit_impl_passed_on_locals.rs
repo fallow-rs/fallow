@@ -11,7 +11,7 @@ use oxc_ast::ast::*;
 use crate::js_text::JsText;
 
 use super::super::{ModuleInfoExtractor, PassedOnRead, ScopedFactoryLocal};
-use super::unwrap_static_expr;
+use super::{is_nullish_value, unwrap_static_expr};
 
 impl ModuleInfoExtractor {
     /// Record a member read on a named receiver.
@@ -30,7 +30,15 @@ impl ModuleInfoExtractor {
     /// hold a passed-on factory result.
     pub(super) fn record_passed_on_read(&mut self, object_name: &str) {
         let root = object_name.split('.').next().unwrap_or(object_name);
-        if let Some(binding) = self.lexical_factory_local(root).cloned() {
+        if let Some(binding) = self.lexical_factory_local(root).cloned()
+            && !matches!(
+                binding,
+                ScopedFactoryLocal::Assigned {
+                    is_passed_on: false,
+                    ..
+                }
+            )
+        {
             self.passed_on_reads.push(PassedOnRead {
                 access_index: self.member_accesses.len(),
                 binding,
@@ -65,6 +73,14 @@ impl ModuleInfoExtractor {
     /// Record the names of `declarator` when its value stays unknown.
     pub(super) fn record_passed_on_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
         let annotation = declarator.type_annotation.as_deref();
+        if let BindingPattern::BindingIdentifier(id) = &declarator.id
+            && declarator.init.as_ref().is_none_or(is_nullish_value)
+        {
+            let is_passed_on = declarator.init.is_none()
+                && annotation.is_none_or(|ty| type_names_no_class(&ty.type_annotation));
+            self.record_assigned_local(id.name.as_str(), is_passed_on);
+            return;
+        }
         let is_unknown = match (&declarator.id, &declarator.init) {
             (_, None) => true,
             (BindingPattern::BindingIdentifier(id), Some(init)) => {
@@ -79,6 +95,24 @@ impl ModuleInfoExtractor {
         if is_unknown {
             self.record_passed_on_pattern(&declarator.id, annotation);
         }
+    }
+
+    /// Record a local that gets its value from assignments. The scope scan and
+    /// the walk both reach the declaration, and the local keeps its first slot.
+    fn record_assigned_local(&mut self, name: &str, is_passed_on: bool) {
+        let scope = self
+            .scoped_factory_return_locals
+            .last()
+            .unwrap_or(&self.module_factory_return_locals);
+        if matches!(scope.get(name), Some(ScopedFactoryLocal::Assigned { .. })) {
+            return;
+        }
+        let slot = self.assigned_factories.len();
+        self.assigned_factories.push(Vec::new());
+        self.record_scoped_factory_local(
+            name.to_string(),
+            ScopedFactoryLocal::Assigned { slot, is_passed_on },
+        );
     }
 
     /// Record the parameters with an unknown value in the frame of the

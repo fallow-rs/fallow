@@ -22,7 +22,6 @@ impl ModuleInfoExtractor {
         // with the during-the-walk `new Class()` binding). See issue #1441.
         // Aliases first: promote `useApi(){ return api }` to a factory-return via
         // the typed local, so the `const x = useApi()` candidate below resolves.
-        self.promote_context_read_functions();
         self.resolve_factory_return_aliases();
         // Before `resolve_factory_return_candidates`: it reads
         // `factory_return_object_shapes` for the same-file object-literal consumer
@@ -31,6 +30,7 @@ impl ModuleInfoExtractor {
         self.resolve_factory_return_object_shapes();
         self.resolve_factory_property_observations();
         self.resolve_factory_property_accesses();
+        self.resolve_factory_holder_reads();
         self.resolve_factory_pass_through_callees();
         self.resolve_factory_return_candidates();
         // Separate from the candidate pass, which early-returns when no member

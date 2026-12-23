@@ -179,3 +179,286 @@ fn awaited_factory_destructure_credits_static_keys_only() {
         "awaited destructures must credit their static keys without crediting promises or generators"
     );
 }
+
+/// The members that a module credits when it reads a factory result.
+///
+/// Each row is the only consumer of the shared modules. `credited` lists every
+/// member that must not be reported. All other members of the shared classes,
+/// `dead` included, must be reported.
+struct FactoryResultCase {
+    name: &'static str,
+    file: &'static str,
+    source: &'static str,
+    credited: &'static [&'static str],
+}
+
+const fn case(
+    name: &'static str,
+    source: &'static str,
+    credited: &'static [&'static str],
+) -> FactoryResultCase {
+    FactoryResultCase {
+        name,
+        file: "src/index.ts",
+        source,
+        credited,
+    }
+}
+
+const STORE: &[&str] = &["Store.a"];
+
+const FACTORY_RESULT_CASES: &[FactoryResultCase] = &[
+    // The call goes through other calls (issue #7318).
+    case(
+        "wrapper of an imported factory",
+        "import { useStore } from './hooks';\nuseStore().a();",
+        STORE,
+    ),
+    case(
+        "awaited wrapper of an async factory",
+        "import { getLoaded } from './hooks';\nconst store = await getLoaded();\nstore.a();",
+        STORE,
+    ),
+    case(
+        "property of an async factory result",
+        "import { setup } from './hooks';\nconst { store } = await setup();\nstore.a();",
+        STORE,
+    ),
+    case(
+        "wrappers that call each other",
+        "import { ping } from './hooks';\nping().a();",
+        &[],
+    ),
+    case(
+        "promise that nothing awaits",
+        "import { getLoaded } from './hooks';\nconst store = getLoaded();\nstore.a();",
+        &[],
+    ),
+    case(
+        "returns that name different classes",
+        "import { pick } from './lib';\npick(true).a();",
+        &[],
+    ),
+    case(
+        "wrapper of returns that name different classes",
+        "import { usePick } from './hooks';\nusePick(true).a();",
+        &[],
+    ),
+    // A class field holds the result (issue #7317).
+    case(
+        "static factory in a field",
+        "import { Manager } from './classes';\nclass View { manager = Manager.getInstance(); run() { this.manager.a(); } }\nnew View().run();",
+        &["Manager.a"],
+    ),
+    case(
+        "factory in a private field from the constructor",
+        "import { make } from './lib';\nclass View { #store; constructor() { this.#store = make(); } run() { this.#store.a(); } }\nnew View().run();",
+        STORE,
+    ),
+    case(
+        "field with the same name in another class",
+        "import { make } from './lib';\nclass One { store = make(); }\nclass Two { store = { a() {} }; run() { this.store.a(); } }\nnew One();\nnew Two().run();",
+        &[],
+    ),
+    // A `let` without a value gets the result later (issue #7296).
+    case(
+        "let that a nested function assigns",
+        "import { make } from './lib';\nlet store;\nbeforeEach(() => { store = make(); });\nit('reads', () => { store.a(); });",
+        STORE,
+    ),
+    case(
+        "let that holds one of two classes",
+        "import { make, other } from './lib';\nlet store;\nbeforeEach(() => { store = flag ? null : make(); });\nbeforeEach(() => { store = make(); });\nbeforeEach(() => { store = other(); });\nit('reads', () => { store.a(); });",
+        &["Store.a", "Other.a"],
+    ),
+    case(
+        "parameter and local that hide the let",
+        "import { make } from './lib';\nlet store;\nbeforeEach(() => { store = make(); });\nit('one', (store) => { store.a(); });\nit('two', () => { const store = { a() {} }; store.a(); });",
+        &[],
+    ),
+    case(
+        "let that holds a factory whose returns name different classes",
+        "import { Other, Store } from './classes';\nfunction pick(flag) { if (flag) { return new Store(); } return new Other(); }\nlet store;\nbeforeEach(() => { store = pick(true); });\nit('reads', () => { store.a(); });",
+        &[],
+    ),
+    case(
+        "parameter that hides the imported factory",
+        "import { make } from './lib';\nmake();\nfunction read(make) { let store; store = make(); store.a(); }\nread(() => ({ a() {} }));",
+        &[],
+    ),
+    case(
+        "nested function that hides the factory of the module",
+        "import { Store } from './classes';\nconst make = () => new Store();\nmake();\ndescribe('nested', () => { const make = () => ({ a() {} }); let store; store = make(); store.a(); });",
+        &[],
+    ),
+    // A module namespace holds the factory or the class (issue #7320).
+    case(
+        "factory of a dynamic import",
+        "const lib = await import('./lib');\nlib.make().a();",
+        STORE,
+    ),
+    case(
+        "class of a dynamic import",
+        "const lib = await import('./lib');\nconst store = new lib.Store();\nstore.a();",
+        STORE,
+    ),
+    case(
+        "object of a dynamic import",
+        "const lib = await import('./lib');\nlib.conf.job.a();",
+        STORE,
+    ),
+    case(
+        "object of a static namespace import",
+        "import * as lib from './lib';\nlib.conf.job.a();",
+        STORE,
+    ),
+    case(
+        "parameter that hides the namespace",
+        "const lib = await import('./lib');\nlib.other();\n[1].map((lib) => lib.make().a());",
+        &[],
+    ),
+    case(
+        "unexported subclass of a class of a dynamic import",
+        "const { Store } = await import('./lib');\nclass View extends Store { run() { this.a(); } }\nnew View().run();",
+        STORE,
+    ),
+    case(
+        "unexported subclass that declares the member",
+        "import { Store } from './lib';\nclass View extends Store { a() {} run() { this.a(); } }\nnew View().run();",
+        &[],
+    ),
+    // A typed key names the class (issue #7295).
+    case(
+        "React context",
+        "import { useContext } from 'react';\nimport { StoreContext } from './context';\nexport const View = () => { const store = useContext(StoreContext); store?.a(); };\nView();",
+        STORE,
+    ),
+    case(
+        "Vue injection key",
+        "import { inject } from 'vue';\nimport { StoreKey } from './context';\nconst store = inject(StoreKey)!;\nstore.a();",
+        STORE,
+    ),
+    case(
+        "React context of an interface",
+        "import { useContext } from 'react';\nimport { ShapeContext } from './context';\nexport const View = () => { const store = useContext(ShapeContext); store?.a(); };\nView();",
+        &[],
+    ),
+    case(
+        "local function with the name of the React hook",
+        "import { StoreContext } from './context';\nconst useContext = (value: unknown) => ({ a() { return value; } });\nconst store = useContext(StoreContext);\nstore.a();",
+        &[],
+    ),
+    case(
+        "parameter that hides the React hook",
+        "import { useContext } from 'react';\nimport { StoreContext } from './context';\nexport const read = (useContext) => { const store = useContext(StoreContext); store.a(); };\nread(useContext);",
+        &[],
+    ),
+    FactoryResultCase {
+        name: "Svelte rune",
+        file: "src/App.svelte",
+        source: "<script lang=\"ts\">\nimport { make } from './lib';\nconst store = $derived(make());\nstore.a();\n</script>",
+        credited: STORE,
+    },
+];
+
+const FACTORY_RESULT_MODULES: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"app","main":"src/index.ts","dependencies":{"react":"19","vue":"3","svelte":"5"}}"#,
+    ),
+    (
+        "src/index.ts",
+        "import App from './App.svelte';\nnew App({});",
+    ),
+    (
+        "src/classes.ts",
+        "export class Store { a() {} dead() {} }
+export class Other { a() {} dead() {} }
+export class Manager {
+  static shared: Manager;
+  static getInstance() { return (this.shared ??= new Manager()); }
+  a() {}
+  dead() {}
+}",
+    ),
+    (
+        "src/lib.ts",
+        "import { Store, Other } from './classes';
+export { Store };
+export const make = () => new Store();
+export async function load() { return new Store(); }
+export const other = () => new Other();
+export const conf = { job: new Store() };
+export function pick(flag) { if (flag) { return new Store(); } return new Other(); }",
+    ),
+    (
+        "src/hooks.ts",
+        "import { load, make, pick } from './lib';
+import { pong } from './cycle';
+export const useStore = () => make();
+export const usePick = (flag) => pick(flag);
+export async function getLoaded() { return await load(); }
+export async function setup() { const store = await load(); return { store }; }
+export const ping = () => pong();",
+    ),
+    (
+        "src/cycle.ts",
+        "import { ping } from './hooks';\nexport const pong = () => ping();",
+    ),
+    (
+        "src/context.ts",
+        "import { createContext } from 'react';
+import type { InjectionKey } from 'vue';
+import { Store } from './classes';
+interface Shape { a(): void }
+export const StoreContext = createContext<Store | null>(null);
+export const ShapeContext = createContext<Shape | null>(null);
+export const StoreKey: InjectionKey<Store> = Symbol('store');",
+    ),
+    (
+        "src/setup.ts",
+        "import { Manager, Other, Store } from './classes';\nnew Store();\nnew Other();\nManager.getInstance();",
+    ),
+];
+
+/// A factory result credits its class wherever a module holds it, and only when
+/// the class is known.
+#[test]
+fn a_held_factory_result_credits_only_a_known_class() {
+    let classes = ["Store", "Other", "Manager"];
+    let mut failures = Vec::new();
+    for case in FACTORY_RESULT_CASES {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut files = FACTORY_RESULT_MODULES.to_vec();
+        files.push((case.file, case.source));
+        for (path, source) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(path, source).expect("write file");
+        }
+        let mut config = create_config(dir.path().to_path_buf());
+        config.entry_patterns.push("src/setup.ts".to_string());
+        let results = crate::run(&config).expect("analysis should succeed");
+        let mut unused: Vec<String> = results
+            .unused_class_members
+            .iter()
+            .map(|member| {
+                format!(
+                    "{}.{}",
+                    member.member.parent_name, member.member.member_name
+                )
+            })
+            .collect();
+        unused.sort();
+        let mut expected: Vec<String> = classes
+            .iter()
+            .flat_map(|class| [format!("{class}.a"), format!("{class}.dead")])
+            .filter(|member| !case.credited.contains(&member.as_str()))
+            .collect();
+        expected.sort();
+        if unused != expected {
+            failures.push(format!("{}: reported {unused:?}", case.name));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

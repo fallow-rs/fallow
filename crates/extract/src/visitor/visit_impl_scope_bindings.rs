@@ -387,13 +387,11 @@ impl ModuleInfoExtractor {
         {
             return self.nested_scope_shadows(name) || self.is_catch_param_name(name);
         }
-        self.namespace_binding_names
-            .iter()
-            .any(|local| local == name)
+        self.namespace_binding_names.contains(name)
     }
 
     pub(in crate::visitor) fn record_namespace_binding_name(&mut self, name: String) {
-        self.namespace_binding_names.push(name.clone());
+        self.namespace_binding_names.insert(name.clone());
         if let Some(scope) = self.scoped_namespace_binding_names.last_mut() {
             scope.insert(name);
         } else {
@@ -405,7 +403,7 @@ impl ModuleInfoExtractor {
     /// declares the binding rather than the scope of the assignment. A reader
     /// in a sibling function then sees the same binding, not a shadow.
     pub(in crate::visitor) fn record_assigned_namespace_binding_name(&mut self, name: String) {
-        self.namespace_binding_names.push(name.clone());
+        self.namespace_binding_names.insert(name.clone());
         let declaring_scope = self
             .nested_declaration_stack
             .iter()
@@ -1253,22 +1251,31 @@ impl ModuleInfoExtractor {
             Some((root, path)) => (root, Some(path)),
             None => (object_name, None),
         };
-        let Some(ScopedFactoryLocal::Call {
-            callee_name,
-            awaited,
-            ..
-        }) = self.lexical_factory_local(root)
-        else {
-            return;
-        };
-        let callee_name = callee_name.clone();
-        let awaited = *awaited;
-        if let Some(path) = property_path {
-            self.factory_scoped_object_property_accesses.push((
+        let (callee_name, awaited) = match self.lexical_factory_local(root) {
+            Some(ScopedFactoryLocal::Call {
                 callee_name,
-                path.to_string(),
-                member.to_string(),
-            ));
+                awaited,
+                ..
+            }) => (callee_name.clone(), *awaited),
+            Some(&ScopedFactoryLocal::Assigned { slot, .. }) => {
+                self.assigned_factory_reads.push((
+                    slot,
+                    property_path.map(str::to_string),
+                    member.to_string(),
+                ));
+                return;
+            }
+            Some(ScopedFactoryLocal::PassedOn) | None => return,
+        };
+        if let Some(path) = property_path {
+            self.factory_scoped_object_property_accesses.push(
+                crate::FactoryReturnObjectPropertyAccessFact {
+                    callee_name,
+                    awaited,
+                    property_path: path.into(),
+                    member: member.to_string(),
+                },
+            );
         } else {
             self.factory_unnamed_result_accesses
                 .push((callee_name, member.to_string(), awaited));

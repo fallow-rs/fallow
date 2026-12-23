@@ -62,6 +62,15 @@ impl ModuleInfoExtractor {
             .as_ref()
             .map_or_else(|| "default".to_string(), |id| id.name.to_string());
 
+        if class.heritage.is_some() {
+            self.subclass_this_reads.extend(
+                self.member_accesses[member_access_start..]
+                    .iter()
+                    .filter(|access| access.object == "this")
+                    .map(|access| (class_local_name.clone(), access.member.clone())),
+            );
+        }
+
         let member_facts = self.member_accesses[member_access_start..]
             .iter()
             .filter_map(|access| {

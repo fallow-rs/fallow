@@ -178,7 +178,8 @@ impl ModuleInfoExtractor {
 
     /// Record a `this` read of an unexported class also on the base class
     /// that declares the member: `this.find()?.setVip()` in
-    /// `class Viewer extends Floor` gives `Floor.find().setVip`. The analysis
+    /// `class Viewer extends Floor` gives `Floor.find().setVip`, and
+    /// `this.close()` gives `Floor.close`. The analysis
     /// resolves an exported class through its heritage, but an unexported
     /// class has no heritage, so the read reaches no return type without this
     /// access (issue #4312). The analysis then credits `setVip` on the
@@ -220,6 +221,17 @@ impl ModuleInfoExtractor {
                 accesses.push(MemberAccess {
                     object: format!("{base}.{path}"),
                     member: access.member.clone(),
+                });
+            }
+        }
+        for (class_name, member) in &self.subclass_this_reads {
+            if exported_locals.contains(class_name.as_str()) {
+                continue;
+            }
+            if let Some(base) = self.member_declaring_base(class_name, member, &exported_locals) {
+                accesses.push(MemberAccess {
+                    object: base,
+                    member: member.clone(),
                 });
             }
         }

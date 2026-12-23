@@ -639,7 +639,7 @@ fn has_factory_fn_fact(info: &crate::ModuleInfo, callee: &str, member: &str) -> 
 fn has_exported_factory_return(info: &crate::ModuleInfo, export: &str, class_local: &str) -> bool {
     info.exported_factory_returns
         .iter()
-        .any(|fr| fr.export_name == export && fr.class_local_name == class_local)
+        .any(|fr| fr.export_name == export && fr.value.class_name() == Some(class_local))
 }
 
 #[test]
@@ -840,7 +840,7 @@ fn exported_factory_return_entries(info: &crate::ModuleInfo) -> Vec<(&str, &str,
         .map(|fr| {
             (
                 fr.export_name.as_str(),
-                fr.class_local_name.as_str(),
+                fr.value.class_name().unwrap_or_default(),
                 fr.is_async,
             )
         })
@@ -955,7 +955,7 @@ fn has_exported_object_shape(
             shape.export_name == export
                 && shape.properties.iter().any(|property| {
                     property.property_path == property_path
-                        && property.class_local_name == class_local
+                        && property.value.class_name() == Some(class_local)
                 })
         })
 }

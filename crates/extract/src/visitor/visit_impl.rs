@@ -56,6 +56,8 @@ mod visit_constructor_alternatives;
 pub(super) mod visit_di;
 #[path = "visit_impl_dynamic_imports.rs"]
 pub(super) mod visit_dynamic_imports;
+#[path = "visit_impl_factory_calls.rs"]
+mod visit_factory_calls;
 #[path = "visit_impl_factory_properties.rs"]
 mod visit_factory_properties;
 #[path = "visit_impl_factory_returns.rs"]
@@ -148,9 +150,10 @@ use visit_chain_names::{
 pub(super) use visit_dynamic_imports::{ComponentLoaderImport, NewUrlContext};
 use visit_factory_returns::{
     FactoryReturnFunctionInput, classify_factory_assigned_value, collect_self_scope_assignments,
-    function_body_is_terminal, function_body_returns_call_of, function_body_returns_identifier,
-    function_body_returns_new_class, function_body_returns_new_class_unanimous,
-    function_body_returns_object_shape,
+    function_body_is_terminal, function_body_returns_different_classes,
+    function_body_returns_identifier, function_body_returns_new_class,
+    function_body_returns_new_class_unanimous, function_body_returns_object_shape,
+    function_body_single_result,
 };
 pub(super) use visit_factory_returns::{
     collect_return_args_in_statements, count_returns_in_statements,
@@ -384,6 +387,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
             if let Some(value) = prop.value.as_ref() {
                 self.record_value_alias(this_key.clone(), value);
+                if !prop.r#static {
+                    self.record_factory_field(name, value);
+                }
             }
 
             if let Some(value) = prop.value.as_ref()
@@ -1518,9 +1524,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         }
-        if let Some(callee_name) = self.factory_call_callee_name(&expr.object)
-            && Self::inline_store_factory_receiver(&expr.object).is_none()
-        {
+        if let Some(callee_name) = self.factory_call_callee_name(&expr.object) {
             // `useApi().member`, with no local ever naming the result. Only this
             // first-level member belongs to the factory's class: in `f().a.b`, `b` is
             // read off whatever type `a` has, and the outer member expression's

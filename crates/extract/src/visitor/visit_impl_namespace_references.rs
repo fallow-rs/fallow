@@ -127,10 +127,7 @@ impl ModuleInfoExtractor {
     /// (`const api = { ns }`).
     pub(super) fn carries_namespace_object(&self, name: &str) -> bool {
         self.namespace_import_locals.contains(name)
-            || self
-                .namespace_binding_names
-                .iter()
-                .any(|local| local == name)
+            || self.namespace_binding_names.contains(name)
             || self
                 .object_literal_namespace_placements
                 .iter()
@@ -226,10 +223,7 @@ impl ModuleInfoExtractor {
                 ));
         }
         if self.namespace_import_locals.contains(name)
-            || self
-                .namespace_binding_names
-                .iter()
-                .any(|local| local == name)
+            || self.namespace_binding_names.contains(name)
         {
             self.record_namespace_whole_object_use(ident.span, name);
             return;

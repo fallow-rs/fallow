@@ -357,8 +357,8 @@ error by suppressing a downstream detector.
   the property no default value. A parameter, an import or another
   declaration of the name stops the credit. A pass-through wrapper resolves as
   the call that it returns (issue #5366): a module-scope function that is
-  not `async` and not a generator, with one `return` or a concise body, whose
-  result is a bare call `callee(...)`. So `const { ctx } = setup()` with
+  not a generator, with one `return` or a concise body, whose result is a call
+  or a `const` that holds a call. So `const { ctx } = setup()` with
   `const setup = () => newService(db)` reads the result of `newService`.
   The wrapper gives no credit when a parameter or a local declaration of the
   wrapper binds the callee name, when the call is optional, or when the
@@ -375,10 +375,49 @@ error by suppressing a downstream detector.
   `Ctx.get` is the callee name in the facts, and it resolves through
   re-exports of `Ctx`. A function that only returns such a read is a factory
   too, when it is in the module that declares the context. A subclass of
-  `Context`, `import * as runed` and `$derived(Ctx.get())` are not followed.
+  `Context` and `import * as runed` are not followed.
   A static method that returns `Ctx.set(new Self(...))` gives an instance of
   its class when `Ctx` is an import or a runed context of the module. The `set`
   of another local object can return a different value.
+- An exported factory records what it returns as a `FactoryValue`: a class of
+  its module, or a call that another module resolves (issue #7318). The member
+  pass follows the calls through at most 8 factories and stops at a cycle. The
+  callee of such a call is an imported function (`make`), a function of a
+  module namespace (`ns.make`), a static method (`Store.create`) or the read of
+  a typed context (`Ctx.get`). A property of the object literal
+  that an `async` factory returns (`return { store }`) records the same value,
+  when each key of the literal is static and occurs once. The result of an
+  `async` factory gives a class only when the module awaits it. `make().then(...)` gives no
+  credit.
+- An exported factory whose returns name different classes credits none of them.
+  In the module that declares the factory, a direct read (`pick().run()`) or a
+  `const` credits the class of the last top-level `return`. A class field or a
+  `let` that holds such a result credits none.
+- These places hold a factory result, and a read on them is a read on the
+  result (`crates/extract/src/visitor/visit_impl_factory_calls.rs`):
+  - a `const`, also through `$derived`, `$derived.by`, `$state` and
+    `$state.raw`;
+  - a class field or `#private` field, from its initializer or from
+    `this.field = make()` (issue #7317), for reads through `this`;
+  - a `let` without a value that the module or a nested function assigns later
+    (issue #7296). The binding resolves in lexical scope.
+
+  When a field or a `let` gets the results of two factories, a read credits
+  both classes. A result that has no known class credits nothing. Known limits:
+  a read through an instance of another class (`view.store.run()`) and a
+  destructured assignment (`({ store } = await setup())`).
+- A local that holds a module namespace (`const lib = await import("./lib")` or
+  `require("./lib")`) resolves as `import * as lib` does: `lib.make()`,
+  `new lib.Job()` and `lib.conf.job` give the class of the export (issue
+  #7320).
+- `useContext(Ctx)` and `use(Ctx)` of `react` give the type argument of
+  `createContext<T>()`, and `inject(Key)` of `vue` gives the type argument of
+  `InjectionKey<T>` (issue #7295). `null` and `undefined` in a union have no
+  effect. The type must name a class. The reader must be an import of the
+  library, and a local declaration of its name stops the credit.
+- A `this.member` read in a class that is not exported also counts for the base
+  class that declares the member. A class on the way that declares the member
+  itself stops the credit.
 - Markup of a component reads a factory result in two forms: a top-level local
   of the script (`const c = make()` or `const c = Store.create()`, then
   `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,

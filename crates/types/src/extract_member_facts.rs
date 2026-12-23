@@ -61,9 +61,12 @@ pub struct FactoryFnWholeObjectFact {
 pub struct FactoryReturnObjectPropertyAccessFact {
     /// Local imported function used as the factory callee.
     pub callee_name: String,
+    /// The read is on the awaited call result.
+    #[serde(default)]
+    pub awaited: bool,
     /// Dotted property path between the factory-result local and the final member
     /// (e.g. `"orders"` for `ui.orders.member`, `"invoke.orders"` for `ui.invoke.orders.member`).
-    pub property_path: String,
+    pub property_path: Box<str>,
     /// Member accessed on the terminal property's instance.
     pub member: String,
 }

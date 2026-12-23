@@ -55,6 +55,9 @@ impl ModuleInfoExtractor {
                 self.strict_async_factory_return_functions
                     .insert(name.to_string(), unanimous_class);
             }
+            if function_body_returns_different_classes(body) {
+                self.mixed_class_factories.insert(name.to_string());
+            }
             self.factory_return_functions
                 .insert(name.to_string(), class_name);
         } else if let Some(returned_id) = function_body_returns_identifier(body, input.params) {
@@ -124,26 +127,7 @@ impl ModuleInfoExtractor {
             self.prepare_factory_property_observations(input.binding_span, input.params, body);
             self.prepare_factory_result_observation(name, input.binding_span, body);
         }
-        let properties = function_body_returns_object_shape(body);
-        if let Some(properties) = &properties {
-            let is_strict_eligible = strict_eligible && function_body_is_terminal(body);
-            self.factory_return_object_candidates.push(
-                crate::visitor::FactoryReturnObjectCandidate {
-                    fn_name: name.to_string(),
-                    is_strict_eligible,
-                    properties: properties.clone(),
-                },
-            );
-        }
-        if strict_eligible
-            && properties.is_none()
-            && function_body_is_terminal(body)
-            && let Some(callee) = function_body_returns_call_of(body, input.params)
-            && callee != name
-        {
-            self.factory_pass_through_functions
-                .insert(name.to_string(), callee);
-        }
+        let properties = self.record_returned_object_or_call(name, &input, body, returns_promise);
         self.record_factory_binding_producer(name, input, body, properties, returns_promise);
         if strict_eligible
             && (self.strict_factory_return_functions.contains_key(name)
@@ -153,6 +137,45 @@ impl ModuleInfoExtractor {
         {
             self.retain_callback_result(name, input.binding_span, callback);
         }
+    }
+
+    /// Record the object literal or the call that a function returns. Gives the
+    /// properties of the literal.
+    fn record_returned_object_or_call(
+        &mut self,
+        name: &str,
+        input: &FactoryReturnFunctionInput<'_, '_>,
+        body: BodyRef<'_, '_>,
+        returns_promise: bool,
+    ) -> Option<Vec<(String, crate::visitor::ObjectPropValueRef)>> {
+        // `visit_impl_factory_properties.rs` follows the calls in the result of a
+        // function that is not `async`, with the writes to the object.
+        let properties = function_body_returns_object_shape(body, &|value| {
+            returns_promise
+                .then(|| self.returned_factory_call(value, body, input.params))
+                .flatten()
+        });
+        if let Some(properties) = &properties {
+            let is_strict_eligible = !input.is_generator && function_body_is_terminal(body);
+            self.factory_return_object_candidates.push(
+                crate::visitor::FactoryReturnObjectCandidate {
+                    fn_name: name.to_string(),
+                    is_strict_eligible,
+                    properties: properties.clone(),
+                },
+            );
+        }
+        if !input.is_generator
+            && properties.is_none()
+            && function_body_is_terminal(body)
+            && let Some(returned) = function_body_single_result(body)
+            && let Some(callee) = self.returned_factory_call(returned, body, input.params)
+            && callee.name != name
+        {
+            self.factory_pass_through_functions
+                .insert(name.to_string(), callee);
+        }
+        properties
     }
 
     fn record_factory_binding_producer(
@@ -254,6 +277,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
+        let init = super::visit_factory_calls::rune_value(init);
         let (call, awaited) = match init {
             Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
             _ => (init, false),
@@ -338,9 +362,7 @@ impl ModuleInfoExtractor {
                 } else {
                     None
                 };
-                if !awaited {
-                    self.record_destructured_property_candidates(pattern, &callee_name);
-                }
+                self.record_destructured_property_candidates(pattern, &callee_name, awaited);
                 for key in keys {
                     if let Some(id) = captured {
                         self.pending_subclass_member_accesses.push(
@@ -368,6 +390,7 @@ impl ModuleInfoExtractor {
         &mut self,
         pattern: &ObjectPattern<'_>,
         callee_name: &str,
+        awaited: bool,
     ) {
         let is_context_read = self.is_context_read_name(callee_name);
         for property in &pattern.properties {
@@ -388,7 +411,7 @@ impl ModuleInfoExtractor {
                 .push(crate::visitor::FactoryReturnCandidate {
                     local_name: local.name.to_string(),
                     callee_name: callee_name.to_string(),
-                    awaited: false,
+                    awaited,
                     property_path: Some(key.text().into_owned()),
                     is_passed_on: false,
                 });
@@ -398,13 +421,17 @@ impl ModuleInfoExtractor {
 
     /// The callee of a bare `identifier(...)` call or an unshadowed
     /// `namespace.exportName(...)` call where `namespace` is a proven
-    /// namespace import (`import * as ns from '...'`). The read of a runed
-    /// context (`Ctx.get()`) also matches. Other object method calls and
+    /// module namespace (`import * as ns from '...'` or `ns = await import()`).
+    /// The read of a typed context also matches: `Ctx.get()` of runed,
+    /// `useContext(Ctx)` of React and `inject(Key)` of Vue. Other object method calls and
     /// call-of-a-call (`f()()`) are never matched.
     pub(super) fn factory_call_callee_name(&self, expression: &Expression<'_>) -> Option<String> {
         let Expression::CallExpression(call) = expression.get_inner_expression() else {
             return None;
         };
+        if let Some(read) = self.context_key_read(call) {
+            return Some(read);
+        }
         match call.callee.get_inner_expression() {
             Expression::Identifier(callee) => {
                 let name = callee.name.as_str();
@@ -415,9 +442,7 @@ impl ModuleInfoExtractor {
                     return None;
                 };
                 let object_name = object.name.as_str();
-                if !self.namespace_import_locals.contains(object_name)
-                    || self.namespace_like_binding_is_shadowed(object_name)
-                {
+                if !self.is_module_namespace(object_name) {
                     return super::visit_di::context_read_callee(call).filter(|_| {
                         self.can_hold_runed_context(object_name)
                             && !self.nested_binding_shadows(object_name)
@@ -470,8 +495,7 @@ impl ModuleInfoExtractor {
     /// a function of a namespace import.
     fn is_context_read_name(&self, callee_name: &str) -> bool {
         callee_name.split_once('.').is_some_and(|(object, method)| {
-            super::visit_di::is_context_read(method)
-                && !self.namespace_import_locals.contains(object)
+            super::visit_di::is_context_read(method) && !self.holds_module_namespace(object)
         })
     }
 
