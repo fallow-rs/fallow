@@ -1,3 +1,0 @@
-### Breaking
-
-- **A job that passed can now exit 2: the file of `--sarif-file` could not be written.** Before, `fallow`, `fallow dead-code` and `fallow architecture` printed a warning and kept exit code 0 or 1. Code scanning then got no alerts from a green job. The run now exits 2, with or without findings and also with `--report-only`. The report on stdout is complete and has `exit_code: 2`. `fallow security` already exited 2, and it now prints its report too. A pipe that the reader closes early does not change the exit code, also for `--output-file`. The GitHub Action now shows the messages of Fallow for each exit code 2. Correct the path, or make the directory writable.
