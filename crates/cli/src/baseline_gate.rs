@@ -47,23 +47,6 @@ pub struct LoadedBaselineStaleness {
     /// The categories of a dead-code file that a rule filter of this run
     /// does not report. Empty when no filter stops the comparison.
     pub uncovered_categories: Vec<String>,
-    /// True when the file carried no key this command's baseline format
-    /// writes, so it is another command's baseline rather than an empty one of
-    /// this command's.
-    pub unrecognised_format: bool,
-    /// The known command named in the file's `kind`, when it names one other
-    /// than the command that read it. `None` for a baseline saved before that
-    /// member existed, where nothing in the file says who wrote it, and for a
-    /// `kind` token this version does not know.
-    ///
-    /// The load site sets this, and no print site reads the file again. The
-    /// note, the gate line and `baseline_staleness.saved_by` all use this one
-    /// value. Two reads of the same path can give two answers.
-    pub saved_by: Option<BaselineKind>,
-    /// True when the baseline uses a legacy key form: a dead-code baseline
-    /// without `identity`, or a `duplication` baseline with keys from the shared
-    /// empty-sequence bucket of issue #3290. Always false for `health`.
-    pub legacy_keys: bool,
     /// The `baseline-install-state-mismatch` diagnostic, when the dead-code
     /// baseline was saved in another install state than this run. Always
     /// `None` for `duplication` and `health`.
@@ -76,16 +59,8 @@ impl LoadedBaselineStaleness {
     /// This run's view of the baseline, for the JSON envelope.
     #[must_use]
     pub fn to_envelope(&self, moved_entries: usize) -> fallow_output::BaselineStaleness {
-        self.staleness.to_loaded_envelope(
-            moved_entries,
-            fallow_engine::baseline::LoadedBaselineFacts {
-                scope_reasons: self.scope_reasons,
-                unrecognised_format: self.unrecognised_format,
-                saved_by: self.saved_by,
-                legacy_keys: self.legacy_keys,
-                source: self.source,
-            },
-        )
+        self.staleness
+            .to_envelope(moved_entries, self.scope_reasons, self.source)
     }
 }
 
@@ -140,7 +115,7 @@ pub fn gate_failed(
     let Some(loaded) = loaded else {
         return false;
     };
-    if loaded.staleness.less_complete && !loaded.unrecognised_format {
+    if loaded.staleness.less_complete {
         eprintln!(
             "Note: --fail-on-stale-baseline did not run: the type-aware result of this run is \
              less complete than the result that saved {}, so this run can miss findings that \
@@ -154,8 +129,6 @@ pub fn gate_failed(
         matched: loaded.staleness.matched,
         tightenable: 0,
         change_scoped: loaded.staleness.change_scoped,
-        unrecognised_format: loaded.unrecognised_format,
-        saved_by: loaded.saved_by.map(BaselineKind::as_str),
         path: &loaded.path,
         root,
         expected,
@@ -183,8 +156,6 @@ pub fn health_gate_failed(
         matched: staleness.matched_entries,
         tightenable: staleness.tightenable_entries.unwrap_or(0),
         change_scoped: staleness.change_scoped,
-        unrecognised_format: staleness.unrecognised_format,
-        saved_by: staleness.saved_by,
         path,
         root: &result.config.root,
         expected: BaselineKind::Health,
@@ -228,15 +199,13 @@ pub fn note_stood_down(path: Option<&Path>, enabled: bool, reason: &str) {
     );
 }
 
-/// One loaded baseline as the gate reads it: the counts it compares, the
-/// recognition verdict that overrides them, and what the file turned out to be.
+/// One loaded baseline as the gate reads it: the counts it compares and what
+/// the file records.
 struct GateReport<'a> {
     entries: usize,
     matched: usize,
     tightenable: usize,
     change_scoped: bool,
-    unrecognised_format: bool,
-    saved_by: Option<&'a str>,
     path: &'a Path,
     root: &'a Path,
     expected: BaselineKind,
@@ -317,40 +286,12 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         matched,
         tightenable,
         change_scoped,
-        unrecognised_format,
-        saved_by,
         path,
         expected,
         saved_mode,
         ..
     } = *report;
     let noun = expected.entry_noun();
-    // A file this command cannot read as its own suppresses nothing, which the
-    // counts cannot say: they are all zero, exactly as they are for a baseline
-    // saved from a project that had nothing to record. A repository that armed
-    // the gate asked to hear about a baseline that protects nothing, so this
-    // fires ahead of the count rule and is not suppressed by a narrowed scope,
-    // which changes nothing about which command wrote the file.
-    //
-    // Reads the classification from the load site, so this line and the note
-    // above it name the same writer.
-    if unrecognised_format {
-        match saved_by {
-            Some(found) => eprintln!(
-                "Baseline gate failed: `fallow {found}` saved the baseline {}. This run reads it \
-                 as a `fallow {}` baseline, so it suppresses nothing. Point --baseline at this \
-                 command's own baseline.",
-                path.display(),
-                expected.as_str(),
-            ),
-            None => eprintln!(
-                "Baseline gate failed: the baseline {} has no entries this command recognises. It \
-                 suppresses nothing. Point --baseline at this command's own baseline.",
-                path.display(),
-            ),
-        }
-        return true;
-    }
     if !health_stale_baseline_gate_trips(entries, matched, tightenable, change_scoped) {
         // A run whose scope differs from the file is the one case where the flag
         // was asked for and still cannot answer. Saying so is the difference

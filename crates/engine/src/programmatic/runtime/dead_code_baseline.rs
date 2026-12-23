@@ -2,8 +2,7 @@
 //! --baseline` does.
 
 use crate::baseline::{
-    BaselineKind, DeadCodeBaselineError, LoadedBaselineFacts, apply_dead_code_baseline,
-    compare_with_saved_baseline,
+    BaselineKind, DeadCodeBaselineError, apply_dead_code_baseline, compare_with_saved_baseline,
 };
 use crate::session::AnalysisSession;
 use fallow_output::BaselineScopeReasons;
@@ -115,16 +114,7 @@ pub(super) fn apply_run_dead_code_baseline(
         path: baseline.path.display().to_string(),
         saved_mode: comparison.saved_mode,
         less_complete: staleness.less_complete,
-        staleness: staleness.to_loaded_envelope(
-            0,
-            LoadedBaselineFacts {
-                scope_reasons: comparison.reasons,
-                unrecognised_format: false,
-                saved_by: None,
-                legacy_keys: false,
-                source: Some(baseline.source),
-            },
-        ),
+        staleness: staleness.to_envelope(0, comparison.reasons, Some(baseline.source)),
         install_state,
     }))
 }

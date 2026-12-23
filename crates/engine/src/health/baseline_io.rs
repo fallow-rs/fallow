@@ -155,7 +155,6 @@ pub(super) fn load_health_baseline(
         moved_entries: overlap.moved,
         tightenable_entries: overlap.tightenable,
         current_findings: before,
-        unrecognised_format: false,
         scope_reasons,
     };
     // One finding is one function above a threshold, the unit of
@@ -260,10 +259,6 @@ struct StalenessCounts {
     /// found nothing to compare, either because the project is clean or the
     /// scope was empty, so staleness cannot be judged and `stale` stays false.
     current_findings: usize,
-    /// True when the file is another command's baseline rather than an empty
-    /// health one: it names another command, or it names none and carries no key
-    /// the health format writes.
-    unrecognised_format: bool,
     /// Which channels narrowed this run. `change_scoped` is derived from it, so
     /// the boolean and the published array cannot disagree.
     scope_reasons: fallow_output::BaselineScopeReasons,
@@ -272,18 +267,15 @@ struct StalenessCounts {
 /// Staleness data for a loaded baseline that matched `matched_entries` of its
 /// `baseline_entries` saved entries on this run.
 fn staleness_from_counts(counts: &StalenessCounts) -> fallow_output::BaselineStaleness {
-    let mut envelope = staleness_decision(counts).to_envelope(
-        counts.moved_entries,
-        counts.scope_reasons,
-        counts.unrecognised_format,
-    );
+    let mut envelope =
+        staleness_decision(counts).to_envelope(counts.moved_entries, counts.scope_reasons, None);
     envelope.tightenable_entries = Some(counts.tightenable_entries);
     envelope.gate_trips = crate::baseline::health_stale_baseline_gate_trips(
         counts.baseline_entries,
         counts.matched_entries,
         counts.tightenable_entries,
         !counts.scope_reasons.is_empty(),
-    ) || counts.unrecognised_format;
+    );
     envelope
 }
 
@@ -298,7 +290,6 @@ mod tests {
             moved_entries: 0,
             tightenable_entries: 0,
             current_findings: baseline_entries.max(1),
-            unrecognised_format: false,
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
         }
     }

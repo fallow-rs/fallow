@@ -466,8 +466,7 @@ pub(super) fn run_health_with_session_artifacts(
 }
 
 /// Write the source of the loaded health baseline into
-/// `baseline_staleness.source`, and the command that saved a file of another
-/// format into `baseline_staleness.saved_by`, as `fallow health` does.
+/// `baseline_staleness.source`, as `fallow health` does.
 fn annotate_health_baseline(
     resolved: &ProgrammaticAnalysisContext,
     report: &mut fallow_output::HealthReport,

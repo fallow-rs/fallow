@@ -292,11 +292,7 @@ pub fn regression_outcome(
 /// two can never drift. `enforced` is the opt-in flag: the verdict is published
 /// either way, and only the flag decides whether it fails the run.
 ///
-/// A run whose scope differs from the file cannot judge it and stands down, with
-/// one exception: telling a file this command never wrote from one of its own needs
-/// no whole-project run, so an unrecognised baseline is judged at any scope. That
-/// keeps this status equal to `gate_trips`, which is the identity the object
-/// exists for.
+/// A run whose scope differs from the file cannot judge it and stands down.
 pub const fn stale_baseline_outcome(
     staleness: Option<&fallow_output::BaselineStaleness>,
     fail_on_stale_baseline: bool,
@@ -304,7 +300,7 @@ pub const fn stale_baseline_outcome(
     let Some(staleness) = staleness else {
         return None;
     };
-    if staleness.change_scoped && !staleness.unrecognised_format {
+    if staleness.change_scoped {
         return Some(GateOutcome::new(GateStatus::Skipped, false));
     }
     Some(GateOutcome::new(
@@ -914,14 +910,13 @@ pub const SCOPED_REGRESSION: &str = "--changed-since or --workspace is active; r
 
 /// Whether the run cannot judge the loaded baseline. An armed stale-baseline
 /// gate then fails the run with exit code 2, because the required comparison
-/// did not happen. A file of another command is judged at any scope.
+/// did not happen.
 #[must_use]
 pub const fn baseline_unjudged(
     baseline: &fallow_output::BaselineStaleness,
     less_complete: bool,
 ) -> bool {
-    !baseline.unrecognised_format
-        && (less_complete || (baseline.change_scoped && baseline.baseline_entries > 0))
+    less_complete || (baseline.change_scoped && baseline.baseline_entries > 0)
 }
 
 pub(super) fn status_with_baseline(

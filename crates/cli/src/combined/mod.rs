@@ -210,11 +210,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
     if let Some(result) = health_result.as_mut() {
-        crate::health::annotate_loaded_health_baseline(
-            result,
-            opts.health_baseline,
-            "baselines.health",
-        );
+        crate::health::annotate_loaded_health_baseline(result, opts.health_baseline);
     }
 
     let total_elapsed = start.elapsed();

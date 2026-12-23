@@ -430,7 +430,7 @@ fn apply_run_duplication_baseline(
     focused_on_changed_files: bool,
     config: &fallow_config::DuplicationConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
-    use crate::baseline::{BaselineKind, LoadedBaselineFacts};
+    use crate::baseline::BaselineKind;
 
     let Some(baseline) = resolved.baseline(BaselineKind::Duplication) else {
         return Ok(None);
@@ -475,15 +475,10 @@ fn apply_run_duplication_baseline(
         .with_code("FALLOW_BASELINE_INVALID")
         .with_context("baseline")
     })?;
-    Ok(Some(applied.staleness.to_loaded_envelope(
+    Ok(Some(applied.staleness.to_envelope(
         0,
-        LoadedBaselineFacts {
-            scope_reasons: applied.scope_reasons,
-            unrecognised_format: false,
-            saved_by: None,
-            legacy_keys: false,
-            source: Some(baseline.source),
-        },
+        applied.scope_reasons,
+        Some(baseline.source),
     )))
 }
 

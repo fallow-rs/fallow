@@ -136,7 +136,7 @@ pub mod saved_file;
 mod saved_scope;
 mod stale_advice;
 mod staleness;
-pub use staleness::{BaselineStaleness, LoadedBaselineFacts};
+pub use staleness::BaselineStaleness;
 
 pub(crate) use config_keys::configured_baseline_key;
 pub use config_keys::{

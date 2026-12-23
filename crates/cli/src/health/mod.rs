@@ -942,16 +942,6 @@ fn unlisted_findings_list_hint(
         .then_some("Run `fallow health --complexity` to list the findings.")
 }
 
-/// Say what this run made of the loaded baseline, and record it for the
-/// `recheck-baseline` next step.
-///
-/// Both happen here rather than at the engine's load site, which cannot reach
-/// CLI runtime state or print a CLI note, and only for the standalone command:
-/// `audit` and the combined run build their next steps from their own builders
-/// and would otherwise offer a `health` path on an envelope that is not
-/// health's.
-/// The note also records the writer in `baseline_staleness.saved_by`, which
-/// the gate line reads, so the note, the gate line and the envelope agree.
 /// The stderr notes of a standalone run: the `--performance` panel and the
 /// `health.ignore` globs that match no file.
 fn print_run_notes(
@@ -996,11 +986,18 @@ fn warn_measured_crap_coverage_without_map(result: &HealthResult, opts: &HealthO
     );
 }
 
+/// Record the source of the loaded baseline, and record the baseline for the
+/// `recheck-baseline` next step.
+///
+/// Both happen here rather than at the engine's load site, which cannot reach
+/// CLI runtime state, and only for the standalone command: `audit` and the
+/// combined run build their next steps from their own builders and would
+/// otherwise offer a `health` path on an envelope that is not health's.
 fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std::path::Path>) {
     let Some(path) = baseline_path else {
         return;
     };
-    annotate_loaded_health_baseline(result, baseline_path, "--baseline");
+    annotate_loaded_health_baseline(result, baseline_path);
     let Some(staleness) = result.report.summary.baseline_staleness.as_ref() else {
         return;
     };
@@ -1014,27 +1011,14 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 }
 
 /// Write the source of the loaded health baseline into
-/// `baseline_staleness.source`, and say when the file is not a health
-/// baseline.
+/// `baseline_staleness.source`.
 ///
-/// Split from [`report_loaded_baseline`] because `fallow audit` needs the note
-/// and must not get the `recheck-baseline` record beside it: the audit envelope
-/// is not health's, so a `fallow health` next step on it would point at the
-/// wrong report. `duplication` and `dead-code` reach their notes through their own
-/// load sites, which audit shares.
-///
-/// `flag` is the argument that carried the path: `--health-baseline` on an audit
-/// and `--baseline` on the standalone command.
-///
-/// The engine classifies the file as a health baseline only, and the bytes are
-/// gone when the CLI prints. So this function reads the file one time, finds
-/// the known command that saved it, and writes that command into
-/// `baseline_staleness.saved_by`. The note, the gate line and the envelope all
-/// read that one value.
+/// Split from [`report_loaded_baseline`] because `fallow audit` and the combined
+/// run need the source and must not get the `recheck-baseline` record beside it:
+/// a `fallow health` next step on their envelope would point at the wrong report.
 pub fn annotate_loaded_health_baseline(
     result: &mut HealthResult,
     baseline_path: Option<&std::path::Path>,
-    _flag: &str,
 ) {
     if baseline_path.is_none() {
         return;
@@ -1056,10 +1040,8 @@ fn note_stale_baseline_gate_stood_down(result: &HealthResult, options: HealthPri
         return;
     };
     // A baseline with no entries gives the gate nothing to judge, so no gate
-    // stands down. A file this command cannot read as its own carries the same
-    // zero, and there the gate rule holds. `--report-only` then suppresses a real
-    // verdict, and it must say so.
-    if staleness.baseline_entries == 0 && !staleness.unrecognised_format {
+    // stands down.
+    if staleness.baseline_entries == 0 {
         return;
     }
     if staleness.change_scoped
