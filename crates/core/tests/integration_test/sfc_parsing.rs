@@ -728,3 +728,19 @@ fn a_static_directory_no_framework_serves_is_not_a_document_root() {
          {unresolved_specs:?}"
     );
 }
+
+/// The Vite plugin of Svelte loads `svelte.config.js` by name, also without
+/// SvelteKit (issue #7376). A file with another name stays unused.
+#[test]
+fn svelte_config_is_used_without_sveltekit() {
+    let root = fixture_path("svelte-vite-config");
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
+
+    let unused_files: Vec<_> = results
+        .unused_files
+        .iter()
+        .map(|finding| finding.file.path.strip_prefix(&root).unwrap())
+        .collect();
+    assert_eq!(unused_files, [std::path::Path::new("svelte.options.js")]);
+    assert!(results.unused_exports.is_empty());
+}
