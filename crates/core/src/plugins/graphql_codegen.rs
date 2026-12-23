@@ -2,27 +2,37 @@
 //!
 //! Detects GraphQL Codegen projects and marks config files as always used.
 //! Parses codegen config to extract referenced dependencies, the `documents`
-//! globs, and the local GraphQL `schema` files. The plugin reads each key at
-//! the top level and in each output of `generates`. The codegen run reads
-//! these files, so no import reaches them.
+//! globs, the local GraphQL `schema` files, and the modules in `plugins` and
+//! `preset`. The plugin reads the globs and the schema at the top level and in
+//! each output of `generates`, and the modules in each output only. The codegen
+//! run reads these files, so no import reaches them.
 
 use std::path::Path;
 
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
+use super::config_modules::{package_dir, reachable_dependencies, read_data_config};
 use super::graphql_config::names_graphql_files;
+use super::module_request::{has_source_extension, is_local_module_specifier, push_local_module};
 use super::{PathRule, Plugin, PluginResult, config_parser};
 
 const ENABLERS: &[&str] = &["@graphql-codegen/cli"];
 
 const CODEGEN_CONFIG_PATTERN: &str = "codegen*.{ts,js,cjs,mjs}";
 
-const CONFIG_PATTERNS: &[&str] = &[CODEGEN_CONFIG_PATTERN, "graphql.config.{ts,js,cjs,mjs}"];
+/// The data formats have no exports.
+const CODEGEN_DATA_PATTERN: &str = "codegen.{yml,yaml,json}";
+
+const CONFIG_PATTERNS: &[&str] = &[
+    CODEGEN_CONFIG_PATTERN,
+    CODEGEN_DATA_PATTERN,
+    "graphql.config.{ts,js,cjs,mjs}",
+];
 
 /// Config discovery matches `codegen*` in every directory, so it also matches
 /// source files such as `src/codegenUtils.ts`. These patterns get no
 /// unanchored `default` export credit. `graphql.config.*` keeps the credit.
-const UNCREDITED_CONFIG_PATTERNS: &[&str] = &[CODEGEN_CONFIG_PATTERN];
+const UNCREDITED_CONFIG_PATTERNS: &[&str] = &[CODEGEN_CONFIG_PATTERN, CODEGEN_DATA_PATTERN];
 
 const ALWAYS_USED: &[&str] = &[
     "codegen*.{ts,js,cjs,mjs,yml,yaml}",
@@ -52,20 +62,69 @@ define_plugin! {
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
         crate::plugins::add_import_referenced_dependencies(&mut result, ast);
-        for scope in read_scopes(ast) {
+        let declared = reachable_dependencies(ast, root);
+        let package_dir = package_dir(ast, root);
+        for scope in read_data_config(ast, read_scopes) {
             push_rules(&mut result, &scope.documents, root, |_| true);
             push_rules(&mut result, &scope.schema, root, names_graphql_files);
+            for plugin in &scope.plugins {
+                credit_loaded_module(&mut result, package_dir, &declared, plugin, PLUGIN_NAMES);
+            }
+            for preset in &scope.presets {
+                credit_loaded_module(&mut result, package_dir, &declared, preset, PRESET_NAMES);
+            }
         }
         result
     },
 }
 
-/// The `documents` and `schema` pointers of one config scope: the top level
-/// or one output of `generates`.
+/// The prefix and suffix pairs that codegen tries around a plugin name, in
+/// order. Codegen tries the name as written last.
+const PLUGIN_NAMES: &[(&str, &str)] = &[
+    ("@graphql-codegen/", ""),
+    ("@graphql-codegen/", "-template"),
+    ("@graphql-codegen/", "-plugin"),
+    ("graphql-codegen-", ""),
+    ("graphql-codegen-", "-template"),
+    ("graphql-codegen-", "-plugin"),
+    ("codegen-", ""),
+    ("codegen-", "-template"),
+];
+
+/// The prefix and suffix pairs that codegen tries around a preset name.
+const PRESET_NAMES: &[(&str, &str)] =
+    &[("@graphql-codegen/", ""), ("@graphql-codegen/", "-preset")];
+
+/// Credit the module that codegen loads for a plugin or preset name: a local
+/// file from the working directory, the first declared package of the names
+/// that codegen tries, or else the name as written.
+fn credit_loaded_module(
+    result: &mut PluginResult,
+    dir: &Path,
+    declared: &[String],
+    name: &str,
+    affixes: &[(&str, &str)],
+) {
+    if is_local_module_specifier(name) || (has_source_extension(name) && !name.starts_with('@')) {
+        push_local_module(result, dir, name);
+        return;
+    }
+    let package = affixes
+        .iter()
+        .map(|(prefix, suffix)| format!("{prefix}{name}{suffix}"))
+        .find(|candidate| declared.contains(candidate))
+        .unwrap_or_else(|| crate::resolve::extract_package_name(name));
+    result.referenced_dependencies.push(package);
+}
+
+/// The `documents` and `schema` pointers and the loaded modules of one config
+/// scope: the top level or one output of `generates`.
 #[derive(Default)]
 struct Scope {
     documents: Vec<String>,
     schema: Vec<String>,
+    plugins: Vec<String>,
+    presets: Vec<String>,
 }
 
 /// Read the top-level scope and the scope of each output of each config.
@@ -76,7 +135,12 @@ fn read_scopes(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<Scope> {
     ast.read(|program| {
         let mut scopes = Vec::new();
         for config in config_parser::find_config_objects(program) {
-            let top = read_scope(config);
+            // Codegen reads plugins and presets only from the outputs.
+            let top = Scope {
+                plugins: Vec::new(),
+                presets: Vec::new(),
+                ..read_scope(config)
+            };
             let top_excludes = |pointers: &[String]| -> Vec<String> {
                 pointers
                     .iter()
@@ -120,7 +184,34 @@ fn read_scope(object: &ObjectExpression<'_>) -> Scope {
     Scope {
         documents: pointers("documents"),
         schema: pointers("schema"),
+        plugins: config_parser::property_expr(object, "plugins")
+            .map(plugin_names)
+            .unwrap_or_default(),
+        presets: config_parser::property_string(object, "preset")
+            .into_iter()
+            .collect(),
     }
+}
+
+/// The names in a codegen `plugins` value: a string, a map from a name to its
+/// options, or an array of these. Codegen reads only the first key of a map in
+/// an array.
+fn plugin_names(value: &Expression<'_>) -> Vec<String> {
+    let mut names = Vec::new();
+    let Some(array) = config_parser::array_expression(value) else {
+        pointer_strings(value, &mut names);
+        return names;
+    };
+    for element in array
+        .elements
+        .iter()
+        .filter_map(|item| item.as_expression())
+    {
+        let mut keys = Vec::new();
+        pointer_strings(element, &mut keys);
+        names.extend(keys.into_iter().next());
+    }
+    names
 }
 
 /// The pointers of a codegen `documents` or `schema` value: a string, an

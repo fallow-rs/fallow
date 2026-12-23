@@ -4,7 +4,9 @@ use std::path::Path;
 
 use super::PluginResult;
 use super::config_parser::ParsedConfigAst;
+use super::installed_packages::declared_dependencies;
 use super::module_request::{is_local_module_specifier, push_local_module};
+use crate::discover::project_read::config_project_root;
 
 /// Read the config of `ast`. A YAML config is converted to JSON first, so one
 /// reader serves every data format. A config without an extension, such as
@@ -68,12 +70,46 @@ fn yaml_node_as_json(node: fallow_config::yaml::YamlNode<'_>) -> serde_json::Val
     })
 }
 
+/// The modules that the top-level `keys` name. A value is a string, a list, or
+/// a list with `[name, options]` tuples. The strings of an object are options,
+/// so an object names no module.
+pub(super) fn named_modules(ast: &ParsedConfigAst<'_, '_>, keys: &[&str]) -> Vec<String> {
+    read_data_config(ast, |ast| {
+        keys.iter()
+            .filter(|key| ast.object_keys(&[key]).is_empty())
+            .flat_map(|key| ast.shallow_strings(key))
+            .collect()
+    })
+}
+
 /// The directory of the config file, or `root` for a relative config path.
 pub(super) fn config_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> &'a Path {
     ast.path
         .parent()
         .filter(|dir| dir.is_absolute())
         .unwrap_or(root)
+}
+
+/// The package that the config file belongs to: the nearest directory at or
+/// above it with a `package.json`, up to `root`. The root run also reads the
+/// configs of nested packages, and a tool resolves names from its own package.
+pub(super) fn package_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> &'a Path {
+    config_dir(ast, root)
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .find(|dir| dir.join("package.json").is_file())
+        .unwrap_or(root)
+}
+
+/// The packages that the package of the config file declares, and those of each
+/// manifest above it up to the project root.
+pub(super) fn reachable_dependencies(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Vec<String> {
+    let project_root = config_project_root(root);
+    package_dir(ast, root)
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&project_root))
+        .flat_map(|dir| declared_dependencies(dir, &project_root))
+        .collect()
 }
 
 /// Credit a module that a tool loads from `dir`: the local file that a path

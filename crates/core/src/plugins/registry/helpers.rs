@@ -338,12 +338,19 @@ pub fn process_package_json_metadata(
                     .map(|dep| (pkg_path.clone(), dep)),
             );
         }
-        let plugin_result = crate::discover::project_read::with_project_root(project_root, || {
-            plugin.resolve_package_json(pkg, root)
-        });
+        let mut plugin_result =
+            crate::discover::project_read::with_project_root(project_root, || {
+                plugin.resolve_package_json(pkg, root)
+            });
         if plugin_result.is_empty() {
             continue;
         }
+        super::config_scope::scope_config_dependencies(
+            *plugin,
+            &mut plugin_result,
+            &root.join("package.json"),
+            project_root,
+        );
         tracing::debug!(
             plugin = plugin.name(),
             deps = plugin_result.referenced_dependencies.len(),

@@ -202,12 +202,16 @@ fn manifest_location<'p>(
 }
 
 /// The `package.json` keys that hold the inline config of a built-in plugin
-/// ([`PackageJson::inline_tool_config`]).
+/// ([`PackageJson::inline_tool_config`]). The npm `config` object holds the
+/// `commitizen` settings.
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "auto",
     "babel",
     "browserslist",
+    "c8",
     "commit-and-tag-version",
+    "commitlint",
+    "config",
     "eslintConfig",
     "graphql",
     "jest",

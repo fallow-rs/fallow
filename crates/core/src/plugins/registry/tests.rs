@@ -3190,3 +3190,349 @@ fn production_mode_keeps_root_and_workspace_docusaurus_replacement_rules() {
         "positive control: unreferenced src/unused.ts must stay unused, got {unused_rel:?}"
     );
 }
+
+/// The adapter of one workspace stays unused in another workspace.
+#[test]
+fn adapter_in_a_workspace_manifest_counts_for_that_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let workspace = root.join("packages/a");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    let source = r#"{"devDependencies":{"commitizen":"*","cz-git":"*"},"config":{"commitizen":{"path":"cz-git"}}}"#;
+    std::fs::write(workspace.join("package.json"), source).unwrap();
+    let pkg: PackageJson = serde_json::from_str(source).unwrap();
+
+    let run = || {
+        let registry = PluginRegistry::default();
+        let matchers = registry.precompile_config_matchers();
+        registry.run_workspace_fast(&WorkspacePluginRunInput {
+            pkg: &pkg,
+            root: &workspace,
+            project_root: root,
+            root_dependencies: &[],
+            precompiled_config_matchers: &matchers,
+            relative_files: &[],
+            skip_config_plugins: &FxHashSet::default(),
+            production_mode: false,
+            candidate_index: None,
+        })
+    };
+    let result = run();
+    assert!(
+        !result
+            .referenced_dependencies
+            .iter()
+            .any(|dep| dep == "cz-git")
+    );
+    assert!(
+        result
+            .package_referenced_dependencies
+            .contains(&(workspace.join("package.json"), "cz-git".to_owned()))
+    );
+
+    std::fs::write(workspace.join(".czrc"), r#"{"path":"cz-customizable"}"#).unwrap();
+    assert!(
+        !run()
+            .package_referenced_dependencies
+            .iter()
+            .any(|(_, dep)| dep == "cz-git"),
+        "Commitizen reads the config file instead of the manifest"
+    );
+}
+
+/// The root run reads the config of a nested package. Its names resolve from
+/// that package and from the manifests above it.
+#[test]
+fn config_of_a_nested_package_resolves_names_from_that_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let web = root.join("packages/web");
+    std::fs::create_dir_all(web.join("tools")).unwrap();
+    let tools = [
+        "@graphql-codegen/cli",
+        "karma",
+        "karma-hoisted",
+        "typescript",
+    ];
+    std::fs::write(
+        root.join("package.json"),
+        serde_json::json!({ "devDependencies": deps_json(&tools) }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        web.join("package.json"),
+        r#"{"devDependencies":{"@graphql-codegen/typescript":"*","karma-local":"*"}}"#,
+    )
+    .unwrap();
+    let configs = [
+        (
+            "codegen.yml",
+            "generates:\n  a.ts:\n    plugins: [typescript, ./tools/local.js]\n",
+        ),
+        ("karma.conf.js", "module.exports = (c) => { c.set({}) }"),
+    ]
+    .map(|(name, source)| {
+        let path = web.join(name);
+        std::fs::write(&path, source).unwrap();
+        path
+    });
+
+    let result = PluginRegistry::default()
+        .try_run_with_search_roots(
+            &make_pkg(&tools),
+            root,
+            &configs,
+            &[root, &web],
+            false,
+            None,
+        )
+        .expect("plugin run should succeed");
+    let shared = &result.referenced_dependencies;
+    assert!(shared.contains(&"@graphql-codegen/typescript".to_owned()));
+    assert!(!shared.contains(&"typescript".to_owned()));
+    assert!(
+        result
+            .setup_files
+            .iter()
+            .any(|(path, _)| *path == web.join("tools/local.js"))
+    );
+    for (manifest, name) in [
+        (web.join("package.json"), "karma-local"),
+        (root.join("package.json"), "karma-hoisted"),
+    ] {
+        assert!(
+            result
+                .package_referenced_dependencies
+                .contains(&(manifest, name.to_owned())),
+            "karma loads {name}"
+        );
+    }
+}
+
+/// A tool project, the packages that its config uses and the one it does not.
+struct NamedModulesCase {
+    tool: &'static str,
+    config: (&'static str, &'static str),
+    packages: &'static [&'static str],
+    unused_package: &'static str,
+    local_file: Option<&'static str>,
+}
+
+const NAMED_MODULES_CASES: &[NamedModulesCase] = &[
+    NamedModulesCase {
+        tool: "@types/bun",
+        config: (
+            "bunfig.toml",
+            "[serve.static]\nplugins = [\"bun-plugin-tailwind\", \"./tools/local.js\"]\n",
+        ),
+        packages: &["bun-plugin-tailwind"],
+        unused_package: "bun-plugin-other",
+        local_file: Some("tools/local.js"),
+    },
+    NamedModulesCase {
+        tool: "c8",
+        config: (
+            ".c8rc.json",
+            r#"{"extends":"@istanbuljs/nyc-config-typescript","reporter":["text","acme-reporter"]}"#,
+        ),
+        packages: &["@istanbuljs/nyc-config-typescript", "acme-reporter"],
+        unused_package: "text",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@capacitor/cli",
+        config: (
+            "capacitor.config.ts",
+            "export default { ios: { includePlugins: ['@acme/native'] }, plugins: { SplashScreen: {} } }",
+        ),
+        packages: &["@acme/native", "@capacitor/splash-screen"],
+        unused_package: "@capacitor/filesystem",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "commit-and-tag-version",
+        config: (".versionrc.json", r#"{"preset":"angular"}"#),
+        packages: &["conventional-changelog-angular"],
+        unused_package: "angular",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "commit-and-tag-version",
+        config: (
+            ".versionrc.json",
+            r#"{"preset":{"name":"@acme/release","issueUrlFormat":"@acme/other"}}"#,
+        ),
+        packages: &["@acme/release"],
+        unused_package: "@acme/other",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "c8",
+        config: (".c8rc", "reporter: acme-reporter\n"),
+        packages: &[],
+        unused_package: "acme-reporter",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "c8",
+        config: (".c8rc", r#"{"reporter":["./tools/local.js"]}"#),
+        packages: &[],
+        unused_package: "acme-reporter",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@commitlint/cli",
+        config: (".commitlintrc.json", r#"{"extends":["foo"]}"#),
+        packages: &[],
+        unused_package: "foo",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "commitizen",
+        config: (".czrc", r#"{"path":"./node_modules/cz-git"}"#),
+        packages: &["cz-git"],
+        unused_package: "cz-customizable",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@commitlint/cli",
+        config: (
+            ".commitlintrc.yml",
+            "extends:\n  - '@acme'\n  - ./tools/local.js\nparserPreset: conventional-changelog-atom\n",
+        ),
+        packages: &["@acme/commitlint-config", "conventional-changelog-atom"],
+        unused_package: "@acme/other",
+        local_file: Some("tools/local.js"),
+    },
+    NamedModulesCase {
+        tool: "cspell",
+        config: (
+            "cspell.json",
+            r#"{"import":["@cspell/dict-nl-nl/cspell-ext.json"],"reporters":["default","./tools/local.js"]}"#,
+        ),
+        packages: &["@cspell/dict-nl-nl"],
+        unused_package: "default",
+        local_file: Some("tools/local.js"),
+    },
+    NamedModulesCase {
+        tool: "dependency-cruiser",
+        config: (
+            ".dependency-cruiser.cjs",
+            "module.exports = { extends: ['@acme/cruise/base.cjs'], options: { webpackConfig: { fileName: './tools/local.js' } } }",
+        ),
+        packages: &["@acme/cruise"],
+        unused_package: "@acme/other",
+        local_file: Some("tools/local.js"),
+    },
+    NamedModulesCase {
+        tool: "@graphql-codegen/cli",
+        config: (
+            "codegen.yml",
+            "generates:\n  a.ts:\n    preset: near-operation-file\n    plugins:\n      - typescript-mock-data:\n          prefix: x\n      - ./tools/local.js\n",
+        ),
+        packages: &[
+            "@graphql-codegen/near-operation-file-preset",
+            "graphql-codegen-typescript-mock-data",
+        ],
+        unused_package: "typescript-mock-data",
+        local_file: Some("tools/local.js"),
+    },
+    NamedModulesCase {
+        tool: "karma",
+        config: (
+            "karma.conf.js",
+            "module.exports = (config) => { config.set({ frameworks: ['jasmine'] }) }",
+        ),
+        packages: &["karma-jasmine"],
+        unused_package: "jasmine-core",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "karma",
+        config: (
+            "karma.conf.js",
+            "module.exports = function (config) { config.set({ plugins: ['karma-mocha', '@acme/karma-*'] }) }",
+        ),
+        packages: &["karma-mocha", "@acme/karma-runner"],
+        unused_package: "karma-jasmine",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "karma",
+        config: (
+            "karma.conf.js",
+            r"module.exports = (c) => { c.set({ plugins: ['karma-*-launcher'] }) }",
+        ),
+        packages: &["karma-chrome-launcher"],
+        unused_package: "karma-jasmine",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@capacitor/cli",
+        config: (
+            "capacitor.config.json",
+            r#"{"includePlugins":["@acme/old"],"ios":{"includePlugins":["@acme/a"]},"android":{"includePlugins":["@acme/b"]},"plugins":{"Camera":{}}}"#,
+        ),
+        packages: &["@acme/a", "@acme/b"],
+        unused_package: "@acme/old",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@capacitor/cli",
+        config: ("capacitor.config.json", r#"{"plugins":{"Camera":{}}}"#),
+        packages: &["@capacitor/camera"],
+        unused_package: "camera",
+        local_file: None,
+    },
+    NamedModulesCase {
+        tool: "@graphql-codegen/cli",
+        config: (
+            "codegen.json",
+            r#"{"plugins":["old"],"generates":{"a.ts":{"plugins":[{"add":{},"old":{}}]}}}"#,
+        ),
+        packages: &["@graphql-codegen/add"],
+        unused_package: "@graphql-codegen/old",
+        local_file: None,
+    },
+];
+
+#[test]
+fn registry_credits_the_modules_that_each_tool_config_names() {
+    for case in NAMED_MODULES_CASES {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut dependencies = vec![case.tool, case.unused_package];
+        dependencies.extend(case.packages);
+        let pkg = make_pkg(&dependencies);
+        let (config_name, config_source) = case.config;
+        let config = root.join(config_name);
+        let local = root.join("tools/local.js");
+        std::fs::create_dir(root.join("tools")).unwrap();
+        std::fs::write(&local, "").unwrap();
+        std::fs::write(&config, config_source).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            serde_json::json!({ "dependencies": deps_json(&dependencies) }).to_string(),
+        )
+        .unwrap();
+
+        let result = PluginRegistry::default().run(&pkg, root, &[config, local.clone()]);
+        let credits = |name: &str| result.referenced_dependencies.iter().any(|dep| dep == name);
+        for package in case.packages {
+            assert!(credits(package), "{} uses {package}", case.tool);
+        }
+        assert!(
+            !credits(case.unused_package),
+            "{} does not use {}",
+            case.tool,
+            case.unused_package
+        );
+        assert_eq!(
+            result.setup_files.iter().any(|(path, _)| *path == local),
+            case.local_file.is_some(),
+            "{} loads the local file only when the config names it",
+            case.tool
+        );
+    }
+}

@@ -7,7 +7,8 @@
 //! runs the `[test]` preload files before the tests, the same role as a Vitest
 //! setup file, and a `bun` child process of a test runs the top-level preload
 //! files. The mutation result cache keys on the content of both. A bare
-//! preload specifier names a package, so it credits that dependency.
+//! preload specifier names a package, so it credits that dependency. The
+//! bundler plugins in `[serve.static] plugins` follow the same rule.
 
 use std::path::{Path, PathBuf};
 
@@ -45,10 +46,13 @@ define_plugin! {
             return result;
         };
 
-        for preload in extract_preloads(&value, config_path, root) {
-            match preload {
-                Preload::File(path) => result.setup_files.push(path),
-                Preload::Package(name) => result.referenced_dependencies.push(name),
+        let modules = extract_preloads(&value, config_path, root)
+            .into_iter()
+            .chain(extract_static_plugins(&value, config_path, root));
+        for module in modules {
+            match module {
+                ConfigModule::File(path) => result.setup_files.push(path),
+                ConfigModule::Package(name) => result.referenced_dependencies.push(name),
             }
         }
         if let Some(test_root) = extract_test_root(&value, config_path, root) {
@@ -74,8 +78,8 @@ pub(super) fn preload_files(root: &Path) -> Vec<PathBuf> {
     extract_preloads(&value, &config_path, root)
         .into_iter()
         .filter_map(|preload| match preload {
-            Preload::File(path) => Some(path),
-            Preload::Package(_) => None,
+            ConfigModule::File(path) => Some(path),
+            ConfigModule::Package(_) => None,
         })
         .collect()
 }
@@ -96,37 +100,55 @@ pub(super) fn default_test_patterns(root: &Path) -> Vec<String> {
     crate::scripts::node_test::bun_default_test_patterns(&globset::escape(dir))
 }
 
-/// One `preload` value of `bunfig.toml`.
+/// One module that `bunfig.toml` names.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Preload {
+enum ConfigModule {
     /// A project file, as an absolute path.
     File(PathBuf),
     /// The name of the package that a bare specifier loads.
     Package(String),
 }
 
-fn extract_preloads(value: &toml::Table, config_path: &Path, root: &Path) -> Vec<Preload> {
+fn extract_preloads(value: &toml::Table, config_path: &Path, root: &Path) -> Vec<ConfigModule> {
     let test_preload = value
         .get("test")
         .and_then(toml::Value::as_table)
         .and_then(|test| test.get("preload"));
-    let mut preloads: Vec<Preload> = [value.get("preload"), test_preload]
+    let mut preloads: Vec<ConfigModule> = [value.get("preload"), test_preload]
         .into_iter()
         .flatten()
         .flat_map(preload_values)
-        .filter_map(|raw| {
-            if let Some(request) = super::module_request(raw) {
-                return Some(Preload::Package(crate::resolve::extract_package_name(
-                    request,
-                )));
-            }
-            config_parser::normalize_config_path(raw, config_path, root)
-                .map(|path| Preload::File(resolve_preload_file(root, &root.join(path))))
-        })
+        .filter_map(|raw| config_module(raw, config_path, root))
         .collect();
     preloads.sort();
     preloads.dedup();
     preloads
+}
+
+/// The bundler plugins that `Bun.serve` loads for static routes.
+fn extract_static_plugins(
+    value: &toml::Table,
+    config_path: &Path,
+    root: &Path,
+) -> Vec<ConfigModule> {
+    value
+        .get("serve")
+        .and_then(|serve| serve.get("static")?.get("plugins"))
+        .map(preload_values)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|raw| config_module(raw, config_path, root))
+        .collect()
+}
+
+fn config_module(raw: &str, config_path: &Path, root: &Path) -> Option<ConfigModule> {
+    if let Some(request) = super::module_request(raw) {
+        return Some(ConfigModule::Package(crate::resolve::extract_package_name(
+            request,
+        )));
+    }
+    config_parser::normalize_config_path(raw, config_path, root)
+        .map(|path| ConfigModule::File(resolve_preload_file(root, &root.join(path))))
 }
 
 /// The file that Bun loads for a preload path: the path itself, the path with
@@ -153,7 +175,7 @@ fn resolve_preload_file(root: &Path, path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// The paths of one `preload` value. Bun accepts one string or a list of
+/// The modules of one `preload` or `plugins` value. Bun accepts one string or a list of
 /// strings.
 fn preload_values(value: &toml::Value) -> Vec<&str> {
     match value {
