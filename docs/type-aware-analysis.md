@@ -34,18 +34,32 @@ npx fallow dead-code --only-rules unused-class-member --type-aware --format json
 ```
 
 The `fallow` launcher looks for the companion next to the `fallow` package
-first (npm and Yarn hoist it there), then from the project root (pnpm links
-it only there). It accepts a companion from the project root only when it is in
-the same `node_modules` tree as the running `fallow` package, so a global
-`fallow` never runs a companion that a cloned project ships. It accepts only an
-exact version match and passes the trusted executable path to the native
-binary.
+first (npm and Yarn hoist it there). This step uses the module resolution of
+Node.js, which includes the directories in `NODE_PATH`. The launcher then looks
+from the project root (pnpm links the companion only there). It accepts a
+companion from the second step only when it is in the same `node_modules` tree
+as the running `fallow` package. It accepts only an exact version match and
+passes the executable path to the native binary.
+
+`pnpm exec` in a project can run code of that project before `fallow` starts.
+It puts `node_modules/.bin` of the project first in `PATH`, so a package of the
+project can supply the `node` command. With the global virtual store, pnpm 11
+and 12 also put the `node_modules` of the project in `NODE_PATH`, so a global
+`fallow` can find the companion of the project. Use `pnpm exec` only in a
+project that you trust.
+
+Bun with `linker = "isolated"` and `globalStore = true` puts `fallow` and the
+companion in separate directories of one shared store. The launcher then takes
+the companion from the `node_modules` tree of the path that started `fallow`,
+not from the working directory. It accepts the companion only when it is in the
+same store as the running `fallow`. Bun resolves links before the launcher
+starts for `bun node_modules/fallow/bin/fallow`, so that form does not find the
+companion. Use `bun run fallow` or `bunx fallow`.
 
 A global `fallow` needs the companion in the same global install
-(`npm install --global fallow-type-aware@<fallow version>`). npx and other
-package runners install `fallow` in their own cache, so they never use the
-project companion. Start both packages together
-(`npx -p fallow@<version> -p fallow-type-aware@<version> fallow`), or set
+(`npm install --global fallow-type-aware@<fallow version>`). When npx or
+another package runner installs `fallow` in its own cache, start both packages
+together (`npx -p fallow@<version> -p fallow-type-aware@<version> fallow`), or set
 `FALLOW_TYPE_AWARE_BIN` to the companion executable. The GitHub Action and the
 GitLab template install the companion themselves, unless type-aware analysis is
 turned off. With `FALLOW_SKIP_INSTALL=true`, the GitLab job must install the

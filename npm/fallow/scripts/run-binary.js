@@ -255,8 +255,11 @@ function readResolvedVersion(manifestPath) {
 // uses it. npm and Yarn hoist it next to `fallow`. pnpm links it only into the
 // project node_modules, so a second lookup starts at the project root. That
 // lookup accepts a companion only when it is in the same node_modules tree as
-// the running `fallow` package, so a global `fallow` never runs a companion
-// that a cloned project ships. Only an exact version match is accepted.
+// the running `fallow` package. The first lookup also reads the directories in
+// `NODE_PATH`, and `pnpm exec` can put those of the project there. Bun with
+// `globalStore` puts each package in its own store directory, so
+// `bunStoreCompanion` does the last lookup. Only an exact version match is
+// accepted.
 function resolveCompanionManifest(
   packageName,
   fallowVersion,
@@ -265,6 +268,7 @@ function resolveCompanionManifest(
     readFile = fs.readFileSync,
     projectRoot = process.cwd(),
     launcherDir = __dirname,
+    startedPath = process.argv[1],
   } = {},
 ) {
   const local = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, undefined);
@@ -272,9 +276,61 @@ function resolveCompanionManifest(
   const project = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, {
     paths: [projectRoot],
   });
-  if (project === undefined) return undefined;
   const tree = installTree(launcherDir);
-  return tree !== null && tree === installTree(project) ? project : undefined;
+  if (project !== undefined && tree !== null && tree === installTree(project)) return project;
+  return bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath });
+}
+
+// With `linker = "isolated"` and `globalStore = true`, Bun links `fallow` and
+// its companion from the project node_modules to separate directories of one
+// shared store, so their real paths have no common node_modules (issue #7410).
+// The store also serves other projects. Thus this lookup uses the node_modules
+// tree of the path that started this process, before Bun links are resolved, and
+// not the working directory. The companion must also be in the same store as the
+// running `fallow`.
+function bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath }) {
+  const tree = typeof startedPath === "string" ? startedNodeModules(startedPath) : null;
+  if (tree === null) return undefined;
+  const inTree = (request) => path.join(tree, request);
+  const linked = matchingManifest(packageName, fallowVersion, inTree, readFile, undefined);
+  if (linked === undefined) return undefined;
+  const store = bunStore(path.dirname(launcherDir), "fallow");
+  return store !== null && store === bunStore(path.dirname(linked), packageName)
+    ? fs.realpathSync.native(linked)
+    : undefined;
+}
+
+// The outermost node_modules directory of the started path. The command of a
+// global install is a link outside node_modules, so its links are followed one
+// at a time until a path has a node_modules directory.
+function startedNodeModules(startedPath) {
+  let file = path.resolve(startedPath);
+  for (let links = 0; links < 16; links += 1) {
+    const tree = outerNodeModules(file);
+    if (tree !== null) return tree;
+    try {
+      const target = fs.readlinkSync(file);
+      file = path.resolve(fs.realpathSync.native(path.dirname(file)), target);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+// The store of a package at `<store>/<name>@<version>-<hash>/node_modules/<name>`,
+// or null for a package in another layout.
+function bunStore(packageDir, name) {
+  let real;
+  try {
+    real = fs.realpathSync.native(packageDir);
+  } catch {
+    return null;
+  }
+  const entry = path.dirname(path.dirname(real));
+  const isEntry =
+    real === path.join(entry, "node_modules", name) && path.basename(entry).startsWith(`${name}@`);
+  return isEntry ? path.dirname(entry) : null;
 }
 
 function matchingManifest(packageName, fallowVersion, resolvePackage, readFile, options) {
@@ -295,7 +351,11 @@ function installTree(file) {
   } catch {
     return null;
   }
-  const parts = real.split(path.sep);
+  return outerNodeModules(real);
+}
+
+function outerNodeModules(file) {
+  const parts = file.split(path.sep);
   const index = parts.indexOf("node_modules");
   return index === -1 ? null : parts.slice(0, index + 1).join(path.sep);
 }
@@ -306,12 +366,14 @@ function resolveTypeAwareCompanion(
   readFile = fs.readFileSync,
   projectRoot = process.cwd(),
   launcherDir = __dirname,
+  startedPath = process.argv[1],
 ) {
   const manifestPath = resolveCompanionManifest("fallow-type-aware", fallowVersion, {
     resolvePackage,
     readFile,
     projectRoot,
     launcherDir,
+    startedPath,
   });
   if (manifestPath === undefined) return undefined;
   const companion = path.join(path.dirname(manifestPath), "fallow-type-aware.mjs");
