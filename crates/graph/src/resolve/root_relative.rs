@@ -6,9 +6,8 @@
 use std::path::Path;
 
 use super::project_root::is_inside_project_root;
-use super::specifier::{
-    is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
-};
+use super::specifier::{resolve_filesystem_path, resolve_with_extension_policy};
+use super::static_dirs::is_safe_static_dir_relative_path;
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
 use crate::read_trace::TracedPath;

@@ -41,6 +41,7 @@ mod require_imports;
 mod root_relative;
 mod semver_range;
 mod specifier;
+mod static_dirs;
 mod static_imports;
 mod style_context;
 #[cfg(test)]
