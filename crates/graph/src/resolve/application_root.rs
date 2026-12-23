@@ -30,30 +30,6 @@ const PACKAGE_FIELDS: &[&str] = &[
     "optionalDependencies",
 ];
 
-/// The entries of a Nuxt source directory that also show the source directory in
-/// the root of a project.
-const NUXT_ENTRIES: &[&str] = &[
-    "app.vue",
-    "App.vue",
-    "assets",
-    "layouts",
-    "middleware",
-    "pages",
-    "plugins",
-];
-
-/// More entries of the `app` directory of a Nuxt project. A project with its
-/// sources in the root can have an `app` directory with only
-/// `router.options.ts` or `spa-loading-template.html`.
-const NUXT_APP_ENTRIES: &[&str] = &[
-    "app.config.ts",
-    "app.config.js",
-    "components",
-    "composables",
-    "error.vue",
-    "utils",
-];
-
 /// What a directory is to a bundler that runs in it or above it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirectoryRole {
@@ -68,8 +44,8 @@ enum DirectoryRole {
 /// A framework that changes the directories that a bundler reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Framework {
-    /// Nuxt with its application in the `app` directory.
-    NuxtAppDir,
+    /// Nuxt, which reads from the source directory of the project.
+    Nuxt,
     /// The Laravel plugin of Vite, which turns the `public` directory off.
     Laravel,
     Other,
@@ -117,11 +93,8 @@ impl DirectoryMarks {
         } else {
             DirectoryRole::Plain
         };
-        let nuxt_version = fields.iter().find_map(|field| field.get("nuxt"));
-        let framework = if (has_nuxt_config || nuxt_version.is_some())
-            && nuxt_reads_app_dir(dir, nuxt_version.and_then(Value::as_str))
-        {
-            Framework::NuxtAppDir
+        let framework = if has_nuxt_config || depends_on("nuxt") {
+            Framework::Nuxt
         } else if depends_on("laravel-vite-plugin") {
             Framework::Laravel
         } else {
@@ -135,30 +108,38 @@ impl DirectoryMarks {
     }
 }
 
-/// Whether the source directory of the Nuxt project in `dir` is its `app`
-/// directory.
+/// The alias that Nuxt gives to the source directory of a project.
+const NUXT_SOURCE_ALIAS: &str = "~/";
+
+/// The directories that Nuxt can read `/...` from for the project in `dir`.
 ///
-/// Nuxt 4 uses an `app` directory with sources in it, also when the project root
-/// has an entry of the application. Nuxt 3 uses the root, unless the project
-/// opts in to the layout of Nuxt 4. The entries of the root show that choice.
-fn nuxt_reads_app_dir(dir: &Path, version: Option<&str>) -> bool {
-    let app_dir = dir.join("app");
-    if !app_dir.traced_is_dir() {
-        return false;
-    }
-    let major = version.and_then(|range| {
-        let digits = range.trim_start_matches(|c: char| !c.is_ascii_digit());
-        digits
-            .split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<u32>()
-            .ok()
+/// The `~/` alias of the Nuxt plugin names the source directory. Without an
+/// alias for `dir`, `dir` is a layer, which the project around it builds, or a
+/// project with only a `nuxt.config` file.
+fn nuxt_source_dirs<'p>(ctx: &'p ResolveContext<'_>, dir: &'p Path) -> Vec<Cow<'p, Path>> {
+    let project_wide = ctx
+        .path_aliases
+        .iter()
+        .map(|(prefix, target)| (Cow::Borrowed(ctx.root), prefix, target));
+    let scoped = ctx.scoped_path_aliases.iter().map(|alias| {
+        (
+            Cow::Owned(ctx.root.join(&alias.scope)),
+            &alias.prefix,
+            &alias.replacement,
+        )
     });
-    let has_entry =
-        |dir: &Path, names: &[&str]| names.iter().any(|name| dir.join(name).traced_exists());
-    !has_entry(dir, NUXT_ENTRIES)
-        || (major.is_some_and(|major| major >= 4)
-            && (has_entry(&app_dir, NUXT_ENTRIES) || has_entry(&app_dir, NUXT_APP_ENTRIES)))
+    let nearest = project_wide
+        .chain(scoped)
+        .filter(|(scope, prefix, _)| *prefix == NUXT_SOURCE_ALIAS && dir.starts_with(scope))
+        .max_by_key(|(scope, ..)| scope.components().count());
+    match nearest {
+        Some((scope, _, target)) if scope == dir => vec![Cow::Owned(ctx.root.join(target))],
+        nearest => nearest
+            .map(|(_, _, target)| Cow::Owned(ctx.root.join(target)))
+            .into_iter()
+            .chain([Cow::Owned(dir.join("app")), Cow::Borrowed(dir)])
+            .collect(),
+    }
 }
 
 /// The marks of each directory that an import looked at, so that the imports of
@@ -188,9 +169,10 @@ pub(super) struct ApplicationRoots<'p> {
 /// The application roots of an importer in `source_dir`.
 ///
 /// The first one is the nearest directory with a bundler configuration file, or
-/// with a `package.json` that is more than a marker. Nuxt can read from its `app`
-/// directory instead, for each importer of the project. Next come the directories below that have an
-/// `index.html`, because the `root` option of a bundler can name one.
+/// with a `package.json` that is more than a marker. Nuxt reads from its source
+/// directory instead, for each importer of the project. Next come the directories
+/// below that have an `index.html`, because the `root` option of a bundler can
+/// name one.
 ///
 /// The search stays inside the workspace package of the importer when the
 /// project declares workspaces. It never falls back to the repository root,
@@ -228,14 +210,15 @@ pub(super) fn application_roots<'p>(
     };
     let (root, marks) = candidates[position];
     let below = &candidates[..position];
-    let first = if marks.framework == Framework::NuxtAppDir {
-        Cow::Owned(root.join("app"))
+    let first = if marks.framework == Framework::Nuxt {
+        nuxt_source_dirs(ctx, root)
     } else {
-        Cow::Borrowed(root)
+        vec![Cow::Borrowed(root)]
     };
     let pages = below.iter().filter(|(_, marks)| marks.has_page);
     ApplicationRoots {
-        dirs: std::iter::once(first)
+        dirs: first
+            .into_iter()
             .chain(pages.map(|(dir, _)| Cow::Borrowed(*dir)))
             .collect(),
         serves_public: marks.framework != Framework::Laravel,

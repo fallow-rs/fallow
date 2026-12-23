@@ -2129,12 +2129,13 @@ resolution does not know the working directory or the `root` option of the
 bundler. It is the nearest directory with a bundler configuration file, or with
 a `package.json` that has scripts or dependencies. A `package.json` that only
 names a directory counts when the directory has an `index.html`. Nuxt reads
-from its `app` directory only, for each importer of the project, unless the
-project root has the application files. Nuxt 4 uses an `app` directory with
-sources also in that case (`nuxt_reads_app_dir`). An Nx application counts when it has a `project.json` and an
-`index.html`. The Laravel plugin of Vite turns the `public` lookup off. A
-directory with an `index.html` below the root is the last candidate, because
-the `root` option can name it. When the project declares workspaces, the search
+from its source directory only, for each importer of the project. The Nuxt
+plugin owns that directory (`default_nuxt_src_dir` and the `srcDir` option), and
+the resolver takes it from the `~/` alias. Nuxt 3 uses the project directory by
+default, and Nuxt 4 uses `app/`. An Nx application counts when it has a
+`project.json` and an `index.html`. The Laravel plugin of Vite turns the
+`public` lookup off. A directory with an `index.html` below the root is the last
+candidate, because the `root` option can name it. When the project declares workspaces, the search
 stays inside the workspace package. There is no fallback to the repository
 root, because the build has none. CSS, Sass and Less imports leave out
 different extensions (`BundledSyntax`). A workspace package subpath that names
