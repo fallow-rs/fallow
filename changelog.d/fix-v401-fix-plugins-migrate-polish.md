@@ -1,6 +1,0 @@
-### Fixed
-
-- **`fallow fix` keeps an `npm:` alias that is not installed when a script names its binary.** For `"runner": "npm:@acme/build@1"`, the check now also looks for `build` in the package scripts. (Closes [#7188](https://github.com/fallow-rs/fallow/issues/7188))
-- **A Sass import of a partial in a workspace package resolves without an install.** `@use "@acme/styles/theme"` now finds `_theme.scss` or `theme/_index.scss` in the workspace package when `node_modules` has no link to it. This also applies to a package name without a scope. A plain `<style>` block of a component and an `@plugin` no longer resolve to a Sass partial. (Closes [#7186](https://github.com/fallow-rs/fallow/issues/7186))
-- **`skipped_low_confidence_dependencies` counts a dependency that `fallow fix` keeps for a script binary.** The human summary and the GitHub summary now name both reasons to keep a package. (Closes [#7185](https://github.com/fallow-rs/fallow/issues/7185))
-- **`fallow migrate v4` keeps the comments and the line layout of a `duplication.ignore` array.** The migration now appends the new patterns to the array in JSONC and TOML. (Closes [#7072](https://github.com/fallow-rs/fallow/issues/7072))
