@@ -423,6 +423,71 @@ OUTPUTS=$(cat "$SC_TMP/scope-config-no-baseline.output")
 assert_contains "$ARGS" "--changed-since base1234" "scope: config without baseline keeps changed-since"
 assert_contains "$OUTPUTS" "changed_since=base1234" "scope: config without baseline keeps changed_since output"
 
+# The scope step still gets the PR diff, for the mutation run and the inline
+# review. The PR comment must not filter on it (issue #7329).
+SC_W="$SC_TMP/config-baseline-pr"
+mkdir -p "$SC_W/packages/app"
+SC_PR_ENV=(PATH="$SC_TMP/gh-diff-bin:$SC_TMP/fakegit:$SC_BIN:$PATH" INPUT_ROOT="packages/app" INPUT_COMMAND="dead-code"
+  INPUT_BASELINE="baseline.json" INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="base1234"
+  PR_NUMBER="7" GH_REPO="owner/repo" GH_TOKEN="test")
+# Arguments: <changed file> <render format>
+sc_render_diff() {
+  sc_run_scope "$SC_W" "${SC_PR_ENV[@]}" FAKE_CHANGED_FILES="$1" > /dev/null
+  echo '{}' > "$SC_W/results.json"
+  (
+    cd "$SC_W" || exit 1
+    while IFS= read -r line; do export "${line?}"; done < "$SC_W.env"
+    # shellcheck disable=SC2329 # render_with_fallow calls this stub.
+    fallow() { printf 'diff=%s\n' "${FALLOW_DIFF_FILE:-}"; }
+    . "$SC_SCRIPTS/render-common.sh"
+    FALLOW_RESULTS_FILE=results.json
+    render_with_fallow "$2" out.txt err.txt test > /dev/null
+    cat out.txt
+  )
+}
+SC_PR_DIFF="$SC_W.runner/fallow-scope/pr.diff"
+assert_eq_sc "$(sc_render_diff .fallowrc.json pr-comment-github)" "diff=" \
+  "scope: the PR comment of a config baseline run has no diff filter"
+assert_eq_sc "$(sc_env_value "$SC_W.env" FALLOW_DIFF_FILE)" "$SC_PR_DIFF" \
+  "scope: a config baseline run keeps the PR diff for the mutation run"
+assert_eq_sc "$(sc_render_diff .fallowrc.json review-github)" "diff=$SC_PR_DIFF" \
+  "scope: the review of a config baseline run keeps the diff filter"
+assert_eq_sc "$(sc_render_diff src/a.ts pr-comment-github)" "diff=$SC_PR_DIFF" \
+  "scope: the PR comment of a scoped run keeps the diff filter"
+
+# The CLI also reads the config of a parent directory of `root`, and an explicit
+# config outside `root`.
+SC_W="$SC_TMP/config-above-root"
+mkdir -p "$SC_W/packages/app/src" "$SC_W/ci"
+sc_git() { git -C "$SC_W" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false "$@"; }
+sc_git init -q
+sc_git commit -q --allow-empty -m base
+SC_BASE=$(sc_git rev-parse HEAD)
+# Each line: <whole|scoped> <changed file> <explicit config>
+while read -r expected changed config; do
+  sc_git checkout -q --detach "$SC_BASE"
+  mkdir -p "$SC_W/packages/app/src" "$SC_W/packages/other" "$SC_W/ci"
+  echo changed > "$SC_W/$changed"
+  sc_git add -A
+  sc_git commit -qm change
+  OUT=$(sc_run_scope "$SC_W" PATH="$SC_BIN:$PATH" INPUT_ROOT="./packages/app/" INPUT_COMMAND="dead-code" \
+    INPUT_BASELINE="baseline.json" INPUT_CONFIG="${config/WORKSPACE/$SC_W}" GITHUB_WORKSPACE="$SC_W" INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="$SC_BASE")
+  since=$SC_BASE
+  [ "$expected" = whole ] && since=""
+  assert_eq_sc "$(sc_env_value "$SC_W.env" FALLOW_SCOPE_CHANGED_SINCE)" "$since" \
+    "scope: $changed with root packages/app and config '$config' is $expected"
+done <<'SC_CONFIGS'
+whole .fallowrc.json
+whole packages/fallow.toml
+whole packages/app/.fallowrc.jsonc
+whole ci/own.json ci/own.json
+whole ci/own.json ./ci/own.json
+whole ci/own.json WORKSPACE/ci/own.json
+scoped ci/own.json
+scoped packages/other/.fallowrc.json
+scoped packages/app/src/a.ts
+SC_CONFIGS
+
 # A combined run reads the dead-code baseline only for `dead-code` and
 # `architecture`. Other analyses keep the automatic scope (issue #7327).
 # Arguments: <case name> <only-analyses> <skip-analyses> <args> <on|off>

@@ -15,6 +15,8 @@
 #   FALLOW_CHANGED_FILES_FILE   scope changed-files list (when made)
 #   FALLOW_ARTIFACTS_DIR        validated artifacts-dir
 #   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE  true when the GitHub API failed
+#   FALLOW_SCOPE_WHOLE_PROJECT  true when a config change removed the automatic
+#                               scope, so the PR comment does not use the diff
 #
 # analyze.sh sources this file for the shared helpers. When the scope step did
 # not run (FALLOW_SCOPE_CHANGED_SINCE is unset), analyze.sh calls
@@ -274,6 +276,33 @@ find_changed_fallow_config() {
   return 1
 }
 
+# Print a changed Fallow config outside `root` that the run loads: the CLI also
+# reads the config of a parent directory, and an explicit config from the
+# working directory. $1 is the JSON list of changed files, relative to the
+# repository.
+find_changed_fallow_config_above_root() {
+  local dir name
+  local -a paths=()
+  dir=$(repo_relative_root) || return 1
+  while [ "$dir" != "." ]; do
+    case "$dir" in */*) dir=${dir%/*} ;; *) dir=. ;; esac
+    for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
+      paths+=("$dir/$name")
+    done
+  done
+  [ -z "${INPUT_CONFIG:-}" ] || paths+=("${INPUT_CONFIG#"${GITHUB_WORKSPACE:-}"/}")
+  [ "${#paths[@]}" -gt 0 ] || return 1
+  printf '%s' "$1" | jq -er 'first(.[] | select(IN($ARGS.positional[] | ltrimstr("./"))))' --args "${paths[@]}"
+}
+
+# Print the JSON list of the files changed since $1, relative to the
+# repository. Prints nothing when Git cannot compare the two commits.
+repository_changed_files() {
+  local base
+  base=$(git merge-base "$1" HEAD 2>/dev/null) || base=$1
+  git diff --name-only -z "$base" HEAD 2>/dev/null | jq -Rs 'split("\u0000") | map(select(length > 0))'
+}
+
 # Rewrite a repository-relative unified diff (the `gh pr diff` output) to paths
 # relative to the root <prefix>, and drop each file section outside the root.
 # The `git diff --relative` diffs already have this form, so every consumer
@@ -522,6 +551,7 @@ fallow_scope_main() {
   # list is computed here once, with git first and then the GitHub API.
 
   _CHANGED_JSON=""
+  _API_CHANGED_JSON=""
 
   if [ -n "${INPUT_CHANGED_SINCE:-}" ]; then
     _ROOT="${INPUT_ROOT:-.}"
@@ -561,6 +591,7 @@ fallow_scope_main() {
       if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename | @json' \
            > "$_API_TMP" 2> "$_API_ERR"; then
         _CHANGED_JSON=$(jq -s '.' "$_API_TMP")
+        _API_CHANGED_JSON=$_CHANGED_JSON
         if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
           _API_ROOT=$(repo_relative_root || true)
           if [ -z "$_API_ROOT" ]; then
@@ -593,12 +624,18 @@ fallow_scope_main() {
   if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
     CONFIG_SCOPE_TRIGGER=$(find_changed_fallow_config "$_CHANGED_JSON" || true)
   fi
+  if [ -z "$CONFIG_SCOPE_TRIGGER" ] && [ -n "${INPUT_CHANGED_SINCE:-}" ]; then
+    CONFIG_SCOPE_TRIGGER=$(find_changed_fallow_config_above_root \
+      "${_API_CHANGED_JSON:-$(repository_changed_files "$INPUT_CHANGED_SINCE")}" || true)
+  fi
+  FALLOW_SCOPE_WHOLE_PROJECT=false
   if [ -n "$CONFIG_SCOPE_TRIGGER" ] && is_dead_code_baseline_command; then
     if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
       if [ "$USER_DIFF_FILE" = "true" ]; then
         echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed, so auto changed-since scoping is disabled for dead-code baseline comparison. The explicit diff file remains active and may still hide baseline drift until an unscoped run." >&2
       else
-        echo "::warning::fallow: dead-code baseline comparison is running unscoped because '${CONFIG_SCOPE_TRIGGER}' changed. Fallow config can change baseline membership; downstream PR filtering is disabled for this run." >&2
+        echo "::warning::fallow: dead-code baseline comparison is running unscoped because '${CONFIG_SCOPE_TRIGGER}' changed. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
+        FALLOW_SCOPE_WHOLE_PROJECT=true
       fi
       INPUT_CHANGED_SINCE=""
       rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
@@ -683,7 +720,7 @@ fallow_scope_main() {
   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE="$CHANGED_FILES_UNAVAILABLE"
   FALLOW_ARTIFACTS_DIR="$ARTIFACTS_DIR"
   export FALLOW_SCOPE_CHANGED_SINCE FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE \
-    FALLOW_ARTIFACTS_DIR
+    FALLOW_SCOPE_WHOLE_PROJECT FALLOW_ARTIFACTS_DIR
   if [ -n "$FALLOW_DIFF_FILE" ]; then
     export FALLOW_DIFF_FILE
   else
@@ -703,6 +740,7 @@ fallow_scope_main() {
       printf '%s\n' \
         "FALLOW_SCOPE_CHANGED_SINCE=${FALLOW_SCOPE_CHANGED_SINCE}" \
         "FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE=${FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE}" \
+        "FALLOW_SCOPE_WHOLE_PROJECT=${FALLOW_SCOPE_WHOLE_PROJECT}" \
         "FALLOW_ARTIFACTS_DIR=${FALLOW_ARTIFACTS_DIR}"
       if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
         printf '%s\n' "FALLOW_DIFF_FILE=${FALLOW_DIFF_FILE}"
