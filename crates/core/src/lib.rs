@@ -78,7 +78,7 @@ use std::time::Instant;
 
 use errors::FallowError;
 use fallow_config::{EntryPointRole, PackageJson, ResolvedConfig};
-use fallow_types::cache_rejection::CacheRejection;
+use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::EntryPointSpans;
 use package_credits::{
     credit_package_path_references, credit_runtime_binary_uses, credit_workspace_package_usage,
@@ -283,6 +283,8 @@ pub struct DeadCodeGraphRun {
     /// Why the persisted graph was not reused, when the run restored the
     /// resolver payload from the graph cache and built the graph again.
     pub graph_rejection: Option<CacheRejection>,
+    /// Why this run stored no graph cache, when it did not.
+    pub graph_skip: Option<GraphCacheSkip>,
 }
 
 /// Detector result for an engine-owned dead-code pipeline.
@@ -328,6 +330,7 @@ pub fn try_load_dead_code_graph_cache(
                 graph: hit.graph,
                 elapsed_ms: hit.elapsed_ms,
                 graph_rejection: hit.graph_rejection,
+                graph_skip: hit.graph_skip,
             },
         )
     })
@@ -361,6 +364,7 @@ pub fn build_dead_code_graph(
         graph: graph.graph,
         elapsed_ms: graph.elapsed_ms,
         graph_rejection: None,
+        graph_skip: graph.graph_skip,
     }
 }
 
@@ -433,6 +437,7 @@ struct TimedResolvedModules {
 struct TimedGraph {
     graph: graph::ModuleGraph,
     elapsed_ms: f64,
+    graph_skip: Option<GraphCacheSkip>,
 }
 
 struct GraphCacheHit {
@@ -443,6 +448,8 @@ struct GraphCacheHit {
     /// the resolver payload and built the graph again. `None` for a hit that
     /// reused the graph.
     graph_rejection: Option<CacheRejection>,
+    /// Why a hit that built the graph again stored no graph cache.
+    graph_skip: Option<GraphCacheSkip>,
 }
 
 #[derive(Clone, Copy)]
@@ -510,7 +517,7 @@ fn build_analysis_graph_timed(
         input.files,
         &project.modules,
     );
-    let mut graph = build_analysis_graph(&mut BuildAnalysisGraphInput {
+    let (mut graph, graph_skip) = build_analysis_graph(&mut BuildAnalysisGraphInput {
         config: input.config,
         plugin_result: input.plugin_result,
         project,
@@ -528,6 +535,7 @@ fn build_analysis_graph_timed(
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
+        graph_skip,
     }
 }
 
@@ -643,7 +651,11 @@ struct BuildAnalysisGraphInput<'a> {
 /// both credit steps, and persists the graph plus resolver outputs for next
 /// time. The cache is gated on `config.no_cache` and is a strict performance
 /// optimization: a cache hit produces identical analysis results.
-fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
+///
+/// The second value names why a run with caching stored no graph cache.
+fn build_analysis_graph(
+    input: &mut BuildAnalysisGraphInput<'_>,
+) -> (graph::ModuleGraph, Option<GraphCacheSkip>) {
     let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
@@ -657,7 +669,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             declaration_seeding: input.declaration_seeding,
         })
     });
-    let resolved_payload = current_manifest.as_ref().and_then(|(_, input_files)| {
+    let resolved_payload = current_manifest.as_ref().map(|(_, input_files)| {
         graph_cache_manifest::payload(input.config, input.files, input_files, input.project)
     });
     production_scope::neutralize(&mut input.project.modules, input.excluded);
@@ -682,9 +694,10 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
     credit_package_path_references(&mut graph, input.modules, input.excluded);
     credit_workspace_package_usage(&mut graph, &input.project.modules, input.workspaces);
 
-    if let Some((manifest, _)) = current_manifest {
-        let Some(resolved_project) = resolved_payload else {
-            return graph;
+    if let (Some((manifest, _)), Some(payload)) = (current_manifest, resolved_payload) {
+        let resolved_project = match payload {
+            Ok(resolved_project) => resolved_project,
+            Err(skip) => return (graph, Some(skip)),
         };
         let store = graph_cache::GraphCacheStore {
             version: graph_cache::GRAPH_CACHE_VERSION,
@@ -696,10 +709,10 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
         // `save` borrows the store, so the built graph moves back out. The
         // warm path loads an identical graph from the same blob (the
         // cold-vs-warm correctness gate proves this).
-        return store.graph;
+        return (store.graph, None);
     }
 
-    graph
+    (graph, None)
 }
 
 fn load_workspace_packages(

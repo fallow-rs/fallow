@@ -464,6 +464,18 @@ fn portable_key(root: &Path, path: &Path) -> String {
     host_path_text(path)
 }
 
+/// Spell `path` relative to `root` for a message. The resolver can report the
+/// canonical path of an input.
+pub fn display_path(root: &Path, path: &Path) -> String {
+    if !path.starts_with(root)
+        && let Ok(canonical) = dunce::canonicalize(root)
+        && path.starts_with(&canonical)
+    {
+        return portable_key(&canonical, path);
+    }
+    portable_key(root, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -129,6 +129,36 @@ impl CacheRejection {
     }
 }
 
+/// Why a run did not store the module-graph cache.
+///
+/// The next run then finds no graph cache and resolves every import again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+pub enum GraphCacheSkip {
+    /// Import resolution read a tsconfig input that the cache key does not
+    /// cover, so a stored graph would outlive an edit to it.
+    UncoveredTsconfig {
+        /// The input, relative to the project root when it is below the root.
+        path: String,
+    },
+    /// A resolved path has no cache key that is safe to restore.
+    UnkeyedPath,
+}
+
+impl GraphCacheSkip {
+    /// Short human sentence fragment for the performance table.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::UncoveredTsconfig { path } => {
+                format!("the cache key does not cover the tsconfig input {path}")
+            }
+            Self::UnkeyedPath => "a resolved path has no safe cache key".to_string(),
+        }
+    }
+}
+
 /// Render a byte count as a megabyte figure with one decimal place.
 fn format_mb(bytes: u64) -> String {
     #[expect(

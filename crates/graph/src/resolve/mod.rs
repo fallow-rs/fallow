@@ -428,7 +428,7 @@ fn resolve_all_imports_inner(
     let tsconfig_errors = tsconfig_errors
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    missing_tsconfigs::note(&tsconfig_errors, &session.tsconfig_reads);
+    missing_tsconfigs::note(input.root, &tsconfig_errors, &session.tsconfig_reads);
 
     (
         ResolvedProject {

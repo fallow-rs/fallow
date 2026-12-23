@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
-use crate::cache_rejection::CacheRejection;
+use crate::cache_rejection::{CacheRejection, GraphCacheSkip};
 use crate::duplication::{CloneInstance, RefactoringSuggestion};
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
@@ -1102,6 +1102,10 @@ pub struct PipelineTimings {
     /// Why the persisted module-graph cache was not reused, when it was not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph_cache_rejection: Option<CacheRejection>,
+    /// Why this run stored no module-graph cache, when it did not. Each later
+    /// run then resolves every import again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_cache_skip: Option<GraphCacheSkip>,
     /// Time spent updating the parse cache.
     pub cache_update_ms: f64,
     /// Time spent categorizing entry points.

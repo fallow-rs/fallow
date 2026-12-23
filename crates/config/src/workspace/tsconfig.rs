@@ -458,15 +458,7 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
         if depth >= MAX_EXTENDS_DEPTH {
             continue;
         }
-        let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
-            &path,
-            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-        ) else {
-            continue;
-        };
-        let Ok(value) = crate::jsonc::parse_to_value::<serde_json::Value>(
-            content.trim_start_matches('\u{FEFF}'),
-        ) else {
+        let Some(value) = read_tsconfig_value(&path) else {
             continue;
         };
         let targets = extends_parents(&path, &value)
@@ -510,22 +502,56 @@ fn reference_targets(config_path: &Path, value: &serde_json::Value) -> Vec<PathB
 /// The resolved parent configs of one tsconfig: `extends` is one string or,
 /// since TypeScript 5.0, an array of strings.
 fn extends_parents(config_path: &Path, value: &serde_json::Value) -> Vec<PathBuf> {
-    let targets: Vec<&str> = match value.get("extends") {
-        Some(serde_json::Value::String(target)) => vec![target.as_str()],
-        Some(serde_json::Value::Array(items)) => {
-            items.iter().filter_map(serde_json::Value::as_str).collect()
-        }
-        _ => Vec::new(),
-    };
-    targets
+    extends_specifiers(value)
         .into_iter()
         .filter_map(|target| resolve_extends_path(config_path, target))
         .collect()
 }
 
+fn extends_specifiers(value: &serde_json::Value) -> Vec<&str> {
+    match value.get("extends") {
+        Some(serde_json::Value::String(target)) => vec![target.as_str()],
+        Some(serde_json::Value::Array(items)) => {
+            items.iter().filter_map(serde_json::Value::as_str).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The `extends` specifiers that the tsconfig file `config_path` names itself,
+/// or `None` when the file cannot be read or parsed.
+#[must_use]
+pub fn tsconfig_extends_specifiers(config_path: &Path) -> Option<Vec<String>> {
+    let value = read_tsconfig_value(config_path)?;
+    Some(
+        extends_specifiers(&value)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+fn read_tsconfig_value(config_path: &Path) -> Option<serde_json::Value> {
+    let content = fallow_io::read_guard::read_to_string_bounded(
+        config_path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    crate::jsonc::parse_to_value(content.trim_start_matches('\u{FEFF}')).ok()
+}
+
 /// True when an `extends` specifier names a file path and not a package.
 fn is_local_extends(extends: &str) -> bool {
-    Path::new(extends).is_absolute() || extends.starts_with("./") || extends.starts_with("../")
+    Path::new(extends).is_absolute()
+        || extends.starts_with("./")
+        || extends.starts_with("../")
+        || is_directory_extends(extends)
+}
+
+/// True for the two `extends` specifiers that TypeScript resolves only as a
+/// directory: `"."` and `".."`.
+fn is_directory_extends(extends: &str) -> bool {
+    matches!(extends, "." | "..")
 }
 
 fn resolve_extends_path(config_path: &Path, extends: &str) -> Option<PathBuf> {
@@ -598,6 +624,9 @@ fn find_extends_path(config_path: &Path, extends: &str) -> Option<PathBuf> {
         return resolve_package_extends(config_dir, extends);
     }
     let path = normalize_path(&config_dir.join(path))?;
+    if is_directory_extends(extends) {
+        return directory_tsconfig(&crate::project_scope_base(config_dir), &path);
+    }
     if path.is_file() {
         return Some(path);
     }
@@ -743,6 +772,22 @@ fn package_root_tsconfig(scope: &Path, package_root: &Path) -> Option<PathBuf> {
     }
     let conventional = package_root.join("tsconfig.json");
     conventional.is_file().then_some(conventional)
+}
+
+/// The config of a directory that an `extends` of `"."` or `".."` names: the
+/// `tsconfig` field of its `package.json`, then its `tsconfig.json`.
+fn directory_tsconfig(scope: &Path, directory: &Path) -> Option<PathBuf> {
+    let from_field = || {
+        let source =
+            crate::PackageJson::read_source_in_scope(scope, &directory.join("package.json"))
+                .ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&source).ok()?;
+        resolve_package_tsconfig_field(directory, manifest.get("tsconfig")?.as_str()?)
+    };
+    from_field().or_else(|| {
+        let conventional = directory.join("tsconfig.json");
+        conventional.is_file().then_some(conventional)
+    })
 }
 
 fn resolve_package_tsconfig_field(package_root: &Path, target: &str) -> Option<PathBuf> {

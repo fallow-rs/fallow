@@ -457,3 +457,132 @@ fn parent_probe_reuses_the_graph_until_the_missing_target_appears() {
     assert_eq!(edited, project.observe_cold().analysis);
     assert_eq!(run(&project), ((0, None), edited));
 }
+
+const MONOREPO: &str = r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#;
+const PRESET_CHILD: &str = r#"{"extends":"preset/base.json"}"#;
+
+/// One run of the dead-code analysis: the calls into the resolver, the reason
+/// why the run stored no graph cache, and the results.
+fn run_with_timings(
+    project: &Project,
+) -> (
+    u64,
+    Option<fallow_types::cache_rejection::GraphCacheSkip>,
+    serde_json::Value,
+) {
+    let output =
+        fallow_engine::session::AnalysisSession::from_resolved_config(project.config(false))
+            .unwrap()
+            .analyze_dead_code_with_artifacts(false, true)
+            .unwrap();
+    let timings = output.timings.unwrap();
+    (
+        timings.counters.resolve_specifier_calls,
+        timings.graph_cache_skip,
+        serde_json::to_value(output.results).unwrap(),
+    )
+}
+
+/// Two workspaces extend one preset package, and only `docs` has it installed.
+fn preset_monorepo() -> Project {
+    Project::new(&[
+        ("package.json", MONOREPO),
+        (
+            "packages/docs/package.json",
+            r#"{"name":"docs","main":"src/index.ts"}"#,
+        ),
+        ("packages/docs/tsconfig.json", PRESET_CHILD),
+        ("packages/docs/src/index.ts", "import './used';\n"),
+        ("packages/docs/src/used.ts", "export {};\n"),
+        (
+            "packages/docs/node_modules/preset/package.json",
+            r#"{"name":"preset"}"#,
+        ),
+        ("packages/docs/node_modules/preset/base.json", "{}"),
+        (
+            "packages/lib/package.json",
+            r#"{"name":"lib","main":"src/index.ts"}"#,
+        ),
+        ("packages/lib/tsconfig.json", PRESET_CHILD),
+        (
+            "packages/lib/src/index.ts",
+            "import '#dep';\nimport './used';\n",
+        ),
+        ("packages/lib/src/used.ts", "export {};\n"),
+        ("packages/lib/src/dep.ts", "export {};\n"),
+    ])
+}
+
+#[test]
+fn a_directory_extends_keeps_the_graph_cache_and_keys_the_parent() {
+    let mut project = Project::new(&[
+        ("package.json", r#"{"main":"src/index.ts"}"#),
+        (
+            "tsconfig.json",
+            r#"{"extends":"./config/ts/tsconfig.json"}"#,
+        ),
+        ("config/ts/tsconfig.json", r#"{"extends":".."}"#),
+        (
+            "config/tsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["../src/a/*"]}}}"#,
+        ),
+        ("src/index.ts", "import '@/x';\n"),
+        ("src/a/x.ts", "export {};\n"),
+        ("src/b/x.ts", "export {};\n"),
+    ]);
+    let (calls, skip, original) = run_with_timings(&project);
+    assert!(calls > 0);
+    assert_eq!(skip, None);
+    assert_eq!(run_with_timings(&project), (0, None, original.clone()));
+
+    project.write(
+        "config/tsconfig.json",
+        r#"{"compilerOptions":{"paths":{"@/*":["../src/b/*"]}}}"#,
+    );
+    let (calls, _, edited) = run_with_timings(&project);
+    assert!(calls > 0, "an edit of the parent must miss the cache");
+    assert_ne!(edited, original, "the edit must change the findings");
+    assert_eq!(edited, project.observe_cold().analysis);
+}
+
+#[test]
+fn a_preset_that_one_workspace_lacks_keeps_the_graph_cache_until_its_install() {
+    let mut project = preset_monorepo();
+    let (calls, skip, original) = run_with_timings(&project);
+    assert!(calls > 0);
+    assert_eq!(skip, None);
+    assert_eq!(run_with_timings(&project), (0, None, original.clone()));
+
+    // A copy of the package without an install marker, so only the missed
+    // lookup can refuse the cache.
+    project.write(
+        "packages/lib/node_modules/preset/base.json",
+        r##"{"compilerOptions":{"paths":{"#dep":["../../src/dep.ts"]}}}"##,
+    );
+    let (calls, _, installed) = run_with_timings(&project);
+    assert!(calls > 0, "the new package must miss the cache");
+    assert_ne!(installed, original, "the preset must change the findings");
+    assert_eq!(installed, project.observe_cold().analysis);
+}
+
+#[test]
+fn an_uncovered_tsconfig_input_names_the_reason_for_no_graph_cache() {
+    let mut project = preset_monorepo();
+    // The package is installed for `lib`, but the config that it names is not
+    // there. No install marker changes when a build creates it.
+    project.write(
+        "packages/lib/node_modules/preset/package.json",
+        r#"{"name":"preset"}"#,
+    );
+    let expected = Some(
+        fallow_types::cache_rejection::GraphCacheSkip::UncoveredTsconfig {
+            path: "packages/lib/node_modules/preset".to_string(),
+        },
+    );
+    for run in ["cold", "second"] {
+        let (calls, skip, _) = run_with_timings(&project);
+        assert!(calls > 0, "{run}");
+        assert_eq!(skip, expected, "{run}");
+    }
+    assert!(project.graph_cache_bytes().is_none());
+}

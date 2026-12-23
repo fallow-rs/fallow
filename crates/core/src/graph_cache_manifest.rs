@@ -58,8 +58,8 @@ pub fn build_graph_cache_manifest(
     (manifest, input_files)
 }
 
-/// The resolver payload of `project` for the graph cache, or `None` when the
-/// cache cannot hold it.
+/// The resolver payload of `project` for the graph cache, or the reason
+/// why the cache cannot hold it.
 ///
 /// `input_files` are the resolver input files that the manifest covers. When
 /// the resolver read another tsconfig file, a stored graph would outlive an
@@ -69,16 +69,19 @@ pub fn payload(
     files: &[discover::DiscoveredFile],
     input_files: &FxHashSet<std::path::PathBuf>,
     project: &resolve::ResolvedProject,
-) -> Option<graph_cache::CachedResolvedProject> {
+) -> Result<graph_cache::CachedResolvedProject, GraphCacheSkip> {
     if let Some(path) = resolution_inputs::first_uncovered(input_files, &project.tsconfig_reads) {
         tracing::debug!(
             "Skipped graph cache write because the cache key does not cover {}",
             path.display()
         );
         graph_cache::GraphCacheStore::remove(config.cache_target());
-        return None;
+        return Err(GraphCacheSkip::UncoveredTsconfig {
+            path: resolution_inputs::display_path(&config.root, path),
+        });
     }
     graph_cache::cache_resolved_project(&config.root, files, project)
+        .ok_or(GraphCacheSkip::UnkeyedPath)
 }
 
 /// The manifest hashes of each file, indexed by `FileId`.

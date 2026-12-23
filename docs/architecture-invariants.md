@@ -167,6 +167,11 @@ package parity.
   of each of these manifests (`crate::installed_versions`), and a warm run
   refuses the cache when one of the versions changed. A new kind of resolver
   input needs a step in the templates of these tests.
+- A run stores no graph cache when import resolution read a tsconfig input
+  that the cache key does not cover. `PipelineTimings::graph_cache_skip` then
+  names the reason and the path, and `--performance` prints them. A new
+  `extends` form must be in the walk of `fallow_config::tsconfig_linked_files`,
+  or each project that uses the form loses its graph cache.
 - The graph cache has two levels of reuse. A run reuses the persisted graph
   only when each file has the same content hash. When a content hash differs
   and each file kept its resolve hash, the run reuses the resolver payload

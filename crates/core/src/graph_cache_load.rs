@@ -71,6 +71,7 @@ pub fn try_load_analysis_graph_cache(
             project,
             elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
             graph_rejection: None,
+            graph_skip: None,
         });
     }
 
@@ -106,6 +107,7 @@ pub fn try_load_analysis_graph_cache(
         project,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
         graph_rejection,
+        graph_skip: graph.graph_skip,
     })
 }
 
