@@ -876,6 +876,13 @@ fn bare_sarif_file_includes_health_findings_when_dead_code_is_clean() {
     );
     // The project has no clones. The empty duplication run closes old alerts.
     assert_distinct_categories(&file_sarif, &BARE_CATEGORIES);
+    let duplication_run = file_sarif["runs"]
+        .as_array()
+        .expect("runs array")
+        .iter()
+        .find(|run| run["automationDetails"]["id"] == "fallow/duplication/")
+        .expect("duplication SARIF run");
+    assert_eq!(duplication_run["results"], serde_json::json!([]));
     let saved_dir = TempDir::new().expect("saved dir");
     let saved = saved_dir.path().join("health-only.json");
     fs::write(&saved, &json_out.stdout).expect("write saved json");
