@@ -712,7 +712,7 @@ fn declared_vitest_major(dir: &Path) -> Option<u64> {
 
 /// The highest major that a version range admits, or `None` when the range
 /// has no upper major, such as `>=4`, `*`, `latest` or `catalog:`.
-fn range_max_major(range: &str) -> Option<u64> {
+pub(super) fn range_max_major(range: &str) -> Option<u64> {
     let range = range.strip_prefix("npm:vitest@").unwrap_or(range);
     let mut max = None;
     for alternative in range.split("||") {

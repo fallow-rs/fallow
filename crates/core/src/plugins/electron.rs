@@ -12,7 +12,7 @@
 //! In a Forge config, the plugin reads the `entry` and `config` paths that the
 //! Forge `VitePlugin` builds. See [`forge`].
 
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{Expression, ObjectExpression};
 
 use super::config_parser;
 use super::{Plugin, PluginResult};
@@ -117,7 +117,7 @@ fn classify_renderer_section(
 
 fn classify_section_object(config: &ObjectExpression<'_>, section: &str) -> SectionEntries {
     let Some(section_expr) = config_parser::property_expr(config, section) else {
-        return if has_spread(config) {
+        return if config_parser::has_spread(config) {
             SectionEntries::Unknown
         } else {
             SectionEntries::Absent
@@ -170,17 +170,11 @@ fn classify_entry_path(section: &ObjectExpression<'_>, path: &[&str]) -> Section
 /// A property that the object literal does not name. A spread element can
 /// still supply it.
 fn missing_property(obj: &ObjectExpression<'_>) -> SectionEntries {
-    if has_spread(obj) {
+    if config_parser::has_spread(obj) {
         SectionEntries::Unknown
     } else {
         SectionEntries::Default
     }
-}
-
-fn has_spread(obj: &ObjectExpression<'_>) -> bool {
-    obj.properties
-        .iter()
-        .any(|prop| matches!(prop, ObjectPropertyKind::SpreadProperty(_)))
 }
 
 fn is_undefined(expr: &Expression<'_>) -> bool {

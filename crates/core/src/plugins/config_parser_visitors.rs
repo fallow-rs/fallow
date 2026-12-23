@@ -1,4 +1,4 @@
-use oxc_ast::ast::{Expression, ObjectExpression, Program};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, Program};
 
 pub use super::merge_config::find_merged_config_objects;
 use super::merge_config::merge_call_objects;
@@ -65,6 +65,14 @@ pub fn array_element_objects<'a>(
         }
         _ => None,
     }
+}
+
+/// Whether the object has a spread, which can add or replace any property.
+pub fn has_spread(object: &ObjectExpression<'_>) -> bool {
+    object
+        .properties
+        .iter()
+        .any(|property| matches!(property, ObjectPropertyKind::SpreadProperty(_)))
 }
 
 /// Extract a nested string literal from an object expression.

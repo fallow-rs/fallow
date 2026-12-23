@@ -649,7 +649,7 @@ impl super::ParsedConfigAst<'_, '_> {
         if !self.source.contains(package) {
             return None;
         }
-        read_calls(self, package, export, |_, options| {
+        read_calls(self, "plugins", package, export, |_, options| {
             expression_to_path_string(get_nested_expression(options?, option_path)?)
         })?
         .pop()
@@ -733,15 +733,28 @@ impl super::ParsedConfigAst<'_, '_> {
         export: &'static str,
         read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
     ) -> Option<Vec<T>> {
+        self.read_each_plugin_call("plugins", package, export, read)
+    }
+
+    /// [`Self::read_each_vite_plugin_call`] for the list at the config key
+    /// `list`, such as the Nitro `modules`.
+    pub(crate) fn read_each_plugin_call<T>(
+        &self,
+        list: &str,
+        package: &str,
+        export: &'static str,
+        read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
+    ) -> Option<Vec<T>> {
         if !self.source.contains(package) {
             return None;
         }
-        read_calls(self, package, export, read)
+        read_calls(self, list, package, export, read)
     }
 }
 
 fn read_calls<T>(
     ast: &super::ParsedConfigAst<'_, '_>,
+    list: &str,
     package: &str,
     export: &'static str,
     read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
@@ -750,7 +763,7 @@ fn read_calls<T>(
         let top_imports = collect_plugin_import_bindings(program, package, export);
         let lazy_bindings = collect_lazy_plugins_bindings(program);
         super::read_last_match(program, |obj| {
-            let plugins = get_nested_expression(obj, &["plugins"])?;
+            let plugins = get_nested_expression(obj, &[list])?;
             let sites = collect_vite_plugin_calls_with_bindings(&lazy_bindings, plugins);
             let mut cached_scope: Option<(usize, PluginImportBindings)> = None;
             let values: Vec<T> = sites
