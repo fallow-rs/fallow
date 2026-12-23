@@ -2,6 +2,7 @@
 
 use fallow_engine::programmatic::gates::health::validate_min_score;
 use fallow_engine::resolved_run::{validate_max_crap, validate_tolerance};
+use fallow_types::unused_option;
 use napi::Status;
 use serde_json::Value;
 
@@ -31,6 +32,23 @@ pub fn take_summary(args: &mut Value) -> napi::Result<bool> {
         .map(super::decode::<bool>)
         .transpose()
         .map(Option::unwrap_or_default)
+}
+
+/// Refuse each option of `options` that `args` sets, because `command` does not
+/// read it. A default value (`null`, `false` or an empty list) passes.
+pub fn refuse_unread(command: &str, args: &Value, options: &[&str]) -> napi::Result<()> {
+    let set = |value: &Value| match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Array(items) => !items.is_empty(),
+        _ => true,
+    };
+    match options
+        .iter()
+        .find(|option| args.get(**option).is_some_and(set))
+    {
+        Some(option) => Err(invalid(unused_option::not_read(command, option))),
+        None => Ok(()),
+    }
 }
 
 fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {

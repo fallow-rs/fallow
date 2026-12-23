@@ -110,13 +110,9 @@ export interface SimilarCodeOptions extends Omit<AnalysisOptions, "production" |
   files?: string[];
 }
 
-export interface FeatureFlagsOptions extends AnalysisOptions {
+export interface FeatureFlagsOptions extends Omit<AnalysisOptions, "diffFile"> {
   /** Return counts without individual findings, as with CLI --summary. */
   summary?: boolean;
-  /** Enforce default findings gates. Defaults to true. */
-  findingsGate?: boolean;
-  /** Promote warnings and fail on clone groups. Defaults to false. */
-  failOnFindings?: boolean;
   reportOnly?: boolean;
   top?: number;
 }
@@ -139,6 +135,7 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
   trend?: boolean;
   shallowDirectories?: boolean;
   typeCoupling?: boolean;
+  /** Keep only these groups of a groupBy run. Requires groupBy. */
   group?: string;
   runtimeCoverage?: string;
   minInvocationsHot?: number;
@@ -202,7 +199,9 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   runtimeCoverage?: string;
   minInvocationsHot?: number;
   base?: string;
+  /** Run only these analyses. A brief reviews each analysis and rejects a selection. */
   onlyAnalyses?: AnalysisName[];
+  /** Omit these analyses. A brief reviews each analysis and rejects a selection. */
   skipAnalyses?: AnalysisName[];
   gate?: "new-only" | "all";
   worsened?: "warn" | "error" | "off";
@@ -213,7 +212,6 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   coverage?: string;
   coverageRoot?: string;
   noBaseline?: boolean;
-  noPackageBaselines?: boolean;
 }
 
 export interface FallowError extends Error {
@@ -253,7 +251,7 @@ export function audit<S extends boolean = false>(options: AuditOptions & { kind:
 export function audit<S extends boolean = false>(options?: AuditOptions & { kind?: "report"; summary?: S }): Promise<AuditReport<S>>;
 export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
 
-export interface GuardOptions extends AnalysisOptions {
+export interface GuardOptions extends ReportInput {
   files: string[];
 }
 
@@ -292,7 +290,7 @@ export interface GuardReport {
   }>;
 }
 
-export interface InspectOptions extends TypeAwareAnalysisOptions {
+export interface InspectOptions extends ReportInput, Pick<TypeAwareAnalysisOptions, "production" | "workspace" | "typeAware"> {
   target: { type: "file"; file: string } | { type: "symbol"; file: string; exportName: string };
   symbolChain?: boolean;
   includeChurn?: boolean;

@@ -20,6 +20,7 @@ import { checkAuditBudget } from "./tests/audit-budget.mjs";
 import {
   analyze,
   audit,
+  guard,
   impactClosure,
   inspect,
   project,
@@ -762,6 +763,39 @@ for (const kind of ["combined", "dead-code", "architecture", "duplication", "hea
   );
 }
 await assert.rejects(audit({ findingsGate: false, failOnFindings: true }), /findingsGate/);
+for (const [run, options, message] of [
+  [analyze, { kind: "flags", failOnFindings: true }, /^failOnFindings is not valid with/u],
+  [analyze, { kind: "flags", findingsGate: false }, /^Use `findingsGate: false` with dead-code/u],
+  [analyze, { kind: "flags", diffFile: "x.diff" }, /^`fallow flags` does not read `diffFile`/u],
+  [audit, { noPackageBaselines: true }, /^`fallow audit` does not read `noPackageBaselines`/u],
+  [
+    audit,
+    { kind: "brief", onlyAnalyses: ["health"] },
+    /^`fallow audit --brief` does not read `onlyAnalyses`/u,
+  ],
+  [
+    guard,
+    { files: ["src/index.ts"], changedSince: "no-such-ref" },
+    /^`fallow guard` does not read `changedSince`/u,
+  ],
+  [
+    inspect,
+    { target: { type: "file", file: "src/index.ts" }, explain: true },
+    /^`fallow inspect` does not read `explain`/u,
+  ],
+  [analyze, { kind: "health", group: "src" }, /^Parameter 'group' requires 'groupBy'\.$/u],
+]) {
+  await assert.rejects(run({ root, ...options }), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message,
+  });
+}
+assert.equal(
+  (await analyze({ root, kind: "flags", findingsGate: true, failOnFindings: false })).kind,
+  "feature-flags",
+);
 const severityFloor = await analyze({
   root,
   kind: "health",

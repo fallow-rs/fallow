@@ -347,6 +347,62 @@ fn parameter_name_type_and_required_hints_cover_common_misuse() {
 }
 
 #[test]
+fn an_option_without_effect_is_refused_and_its_default_is_accepted() {
+    assert_validation_cases(&[
+        (
+            "analyze",
+            json!({"kind":"flags","fail_on_findings":true}),
+            &["fail_on_findings is not valid with `fallow flags`."],
+            "fail_on_findings",
+        ),
+        (
+            "analyze",
+            json!({"kind":"flags","findings_gate":false}),
+            &["Use `findings_gate: false` with dead-code"],
+            "findings_gate",
+        ),
+        (
+            "audit",
+            json!({"kind":"decision-surface","findings_gate":false}),
+            &["Use `findings_gate: false` with dead-code"],
+            "findings_gate",
+        ),
+        (
+            "analyze",
+            json!({"kind":"health","group":"packages/app"}),
+            &["Parameter 'group' requires 'group_by'."],
+            "group",
+        ),
+        (
+            "audit",
+            json!({"kind":"brief","skip_analyses":["health"]}),
+            &["`fallow audit --brief` does not read `skip_analyses`"],
+            "skip_analyses",
+        ),
+    ]);
+    for (tool, args) in [
+        (
+            "analyze",
+            json!({"kind":"flags","findings_gate":true,"fail_on_findings":false,"report_only":true}),
+        ),
+        (
+            "audit",
+            json!({"kind":"decision-surface","findings_gate":true,"fail_on_findings":true}),
+        ),
+        ("audit", json!({"kind":"brief","findings_gate":false})),
+        (
+            "analyze",
+            json!({"kind":"health","group":"src","group_by":"directory"}),
+        ),
+        ("analyze", json!({"kind":"health","group":""})),
+    ] {
+        let args = args.as_object().expect("arguments");
+        let group = group(tool).expect("tool");
+        assert!(group.validate(args).is_ok(), "{tool} {args:?}");
+    }
+}
+
+#[test]
 fn invalid_for_tool_includes_explain_help_and_field_context() {
     let result = crate::server::invalid_for_tool(
         "analyze",

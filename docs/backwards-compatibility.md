@@ -455,6 +455,8 @@ variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.
+MCP and Node reject an option that the selected report does not use, as the
+CLI does. An option with its default value passes.
 
 Set `report-only: true` to publish findings without enforcing analysis gates.
 Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
