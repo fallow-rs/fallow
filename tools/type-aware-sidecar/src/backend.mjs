@@ -191,12 +191,12 @@ export const withReadScope = (scope, fs = {}) => {
 
 /**
  * Drop the path cache of `scope` before each snapshot update of `api`, and
- * give the refused packages of `scope` as `api.refusedPackages()`.
+ * give `refusedFiles` and `startRevision` of `scope` on the API.
  */
 const scopedApi = (api, scope) =>
   new Proxy(api, {
     get(target, property) {
-      if (property === "refusedPackages") return scope.refusedPackages;
+      if (property === "refusedFiles" || property === "startRevision") return scope[property];
       const value = Reflect.get(target, property, target);
       if (property === "updateSnapshot") {
         return (...args) => {

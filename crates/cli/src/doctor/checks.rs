@@ -874,7 +874,7 @@ fn project_package_manager(root: &Path) -> fallow_config::PackageManager {
 /// Fallow, not an install.
 fn type_aware_companion_remediation(root: &Path) -> DoctorRemediation {
     let version = env!("CARGO_PKG_VERSION");
-    if companion_install::is_installed_in_pnpm_project(root, "fallow-type-aware", version) {
+    if companion_install::pnpm_exec_finds(root, "fallow-type-aware", version) {
         return remediation(
             &format!("{} doctor", companion_install::PNPM_EXEC_FALLOW),
             false,

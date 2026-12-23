@@ -153,11 +153,7 @@ pub(super) fn missing_sidecar_install_hint(
         return standalone_install_hint(cfg!(windows));
     }
     if project_root.is_some_and(|root| {
-        companion_install::is_installed_in_pnpm_project(
-            root,
-            SIDECAR_BINARY,
-            env!("CARGO_PKG_VERSION"),
-        )
+        companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
     }) {
         return format!(
             "This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With a global package store of pnpm, a direct call of `node_modules/.bin/fallow` does not find it. Run `{}` instead, or set FALLOW_TYPE_AWARE_BIN to a trusted executable path.",

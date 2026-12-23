@@ -106,11 +106,7 @@ fn discover_provider_from(
         return Err(standalone_missing_provider(install_dir));
     }
     if project_root.is_some_and(|root| {
-        companion_install::is_installed_in_pnpm_project(
-            root,
-            SIDECAR_BINARY,
-            env!("CARGO_PKG_VERSION"),
-        )
+        companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
     }) {
         return Err(format!(
             "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With a global package store of pnpm, a direct call of `node_modules/.bin/fallow` does not find it. Run `{} similar-code status` instead.",

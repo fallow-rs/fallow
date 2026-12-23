@@ -25,7 +25,7 @@ import {
 } from "./project-outcomes.mjs";
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
-import { refusedPackageWarnings } from "./refused-packages.mjs";
+import { refusedPackageNames, refusedPackageWarnings } from "./refused-packages.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -1791,6 +1791,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     ? [...sessionState.openFiles].filter((file) => !openFileSet.has(file))
     : [];
   const allowDefaultFallback = !projectsNamed(projects);
+  api.startRevision?.();
   const { snapshot, openProjects, openProjectSet, warnings } = openSemanticSnapshot({
     root,
     projects,
@@ -1812,7 +1813,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     openFiles,
     allowDefaultFallback,
     warnings,
-    refusedPackages: () => api.refusedPackages?.() ?? [],
+    refusedFiles: () => api.refusedFiles?.() ?? [],
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
@@ -1828,6 +1829,9 @@ const graphProjectStates = (states, explicitProjects) => {
   return states.filter((state) => explicitProjectSet.has(state.project));
 };
 
+const refusedWarnings = (root, { selectedProjects, refusedFiles }) =>
+  refusedPackageWarnings(refusedPackageNames(root, selectedProjects, refusedFiles()));
+
 const executeSemanticAnalysis = ({
   root,
   projects,
@@ -1838,7 +1842,8 @@ const executeSemanticAnalysis = ({
   setup,
 }) => {
   if (setup.selectedProjects.length === 0) {
-    return emptySemanticAnalysis(root, queries, projects, setup.warnings);
+    const empty = emptySemanticAnalysis(root, queries, projects, setup.warnings);
+    return { ...empty, warnings: [...empty.warnings, ...refusedWarnings(root, setup)] };
   }
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
@@ -1888,7 +1893,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: [...setup.warnings, ...refusedPackageWarnings(setup.refusedPackages())],
+    warnings: [...setup.warnings, ...refusedWarnings(root, setup)],
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };

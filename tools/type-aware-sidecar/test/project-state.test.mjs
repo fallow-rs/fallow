@@ -521,11 +521,11 @@ test("caps blocking_diagnostics at 5 in deterministic local-first and kind-first
     return {
       id: path.join(root, "tsconfig.json"),
       configFileName: path.join(root, "tsconfig.json"),
+      checker: { resolveName: () => ({}) },
       program: {
         getCompilerOptions: () => ({}),
         getConfigFileParsingDiagnostics: () => entries.config,
         getProgramDiagnostics: () => entries.program,
-        getGlobalDiagnostics: () => [],
         getSyntacticDiagnostics: () => entries.syntactic,
         getBindDiagnostics: () => entries.bind,
         getSourceFile: (fileName) => files.get(fileName),
@@ -684,11 +684,11 @@ test("prioritizes local bind diagnostics over external earlier-stage diagnostics
     return {
       id: path.join(root, "tsconfig.json"),
       configFileName: path.join(root, "tsconfig.json"),
+      checker: { resolveName: () => ({}) },
       program: {
         getCompilerOptions: () => ({}),
         getConfigFileParsingDiagnostics: () => [],
         getProgramDiagnostics: () => [],
-        getGlobalDiagnostics: () => [],
         getSyntacticDiagnostics: () => syntacticDiagnostics,
         getBindDiagnostics: () => bindDiagnostics,
         getSourceFile: (fileName) => files.get(fileName),
@@ -757,7 +757,6 @@ test("normalizes sibling, spaced, relative, Windows, UNC, deep paths and truncat
         { pos: 0, code: 2300, text: `${astralMessage} (${deepPath})` },
       ],
       getProgramDiagnostics: () => [],
-      getGlobalDiagnostics: () => [],
       getSyntacticDiagnostics: () => [],
       getBindDiagnostics: () => [],
       getSourceFile: () => undefined,
@@ -801,16 +800,20 @@ const libraryState = (compilerOptions) => {
 };
 
 test("a program without the library files is not complete", () => {
-  const state = libraryState({ noLib: true });
-  assert.equal(state.status, "unavailable");
-  assert.equal(state.reason_code, "blocking-diagnostics");
-  assert.deepEqual(state.blocking_diagnostics[0], {
-    kind: "program",
-    code: 2318,
-    message: "Cannot find global type 'Array'.",
-  });
+  for (const options of [{ noLib: true }, { noLib: true, noCheck: true }]) {
+    const state = libraryState(options);
+    assert.equal(state.status, "unavailable");
+    assert.equal(state.reason_code, "blocking-diagnostics");
+    assert.deepEqual(state.blocking_diagnostics[0], {
+      kind: "program",
+      code: 2318,
+      message: "Cannot find global type 'Array'.",
+    });
+  }
 });
 
 test("a library without a type that only one syntax form needs stays complete", () => {
-  assert.equal(libraryState({ lib: ["es5"], target: "es2015" }).status, "complete");
+  for (const noCheck of [false, true]) {
+    assert.equal(libraryState({ lib: ["es5"], target: "es2015", noCheck }).status, "complete");
+  }
 });

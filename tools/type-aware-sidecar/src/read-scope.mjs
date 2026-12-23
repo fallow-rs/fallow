@@ -198,11 +198,39 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   return realpath;
 };
 
-/** The package that holds `file`: the name after its last `node_modules`. */
-const packageNameOf = (file) =>
-  /^.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/su
-    .exec(file)?.[1]
-    .replaceAll("\\", "/") ?? null;
+/**
+ * The package that holds `file`, from its last `node_modules` directory:
+ * `name`, and `holder`, the directory that has that `node_modules`.
+ */
+const packageOf = (file) => {
+  const match = /^(.*)[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/su.exec(file);
+  return match
+    ? { name: match[2].replaceAll("\\", "/"), holder: match[1] }
+    : { name: null, holder: null };
+};
+
+/**
+ * Give each file its package. The checker asks for the files of a linked
+ * package through the link and also through the resolved path. So a file below
+ * the target of a package link belongs to the package of that link.
+ */
+const withPackages = (files) => {
+  const links = new Map();
+  for (const { file } of files) {
+    const { name, holder } = packageOf(file);
+    if (name === null) continue;
+    const dir = path.join(holder, "node_modules", name);
+    const target = realOrResolved(dir);
+    if (target !== path.resolve(dir)) links.set(dir, { name, holder, target });
+  }
+  return files.map(({ file, real, carried }) => {
+    const own = packageOf(file);
+    const isLink = own.name !== null && links.has(path.join(own.holder, "node_modules", own.name));
+    const link = isLink ? null : [...links.values()].find(({ target }) => isWithin(target, real));
+    const { name, holder } = link ?? own;
+    return { file, name, holder, carried };
+  });
+};
 
 /**
  * A test of whether the checker may touch a path for the project at `root`.
@@ -224,17 +252,23 @@ const packageNameOf = (file) =>
  * the `realpath` of the checker (see {@link createSnapshotRealpath}), and
  * `null` otherwise.
  *
- * `refusedPackages` gives the sorted names of the packages with an existing
- * file that the checker asked for and that is outside the scope. The scope
- * keeps each such file across `reset`, because a checker session does not ask
- * again for a file that it knows. A file that is in scope now does not count.
- * For a base snapshot the list is empty: the head pass reports the packages.
+ * `refusedFiles` gives each existing file that the checker asked for and that
+ * is outside the scope, with its package. The scope keeps each such file
+ * across `reset`, because a checker session does not ask again for a file that
+ * it knows. `startRevision` marks the files so far as carried. The list leaves
+ * out these files:
+ *
+ * - a file that is in scope now;
+ * - a `package.json` outside a package, because the compiler looks for one in
+ *   each directory above a file;
+ * - a source file of the checkout that has no version in a base snapshot. A
+ *   file of an installed package is not such a file.
  *
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedPackages: () => string[], reset: () => void }}
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], startRevision: () => void, reset: () => void }}
  */
 export const createReadScope = (
   root,
@@ -251,27 +285,38 @@ export const createReadScope = (
   // `readFile`). A result for an existing path is kept until the next reset.
   // A missing path is checked again, because it can appear later as a link.
   const results = new Map();
-  const refusedFiles = new Set();
+  // Each refused file, and whether it is from an earlier revision.
+  const refused = new Map();
   const check = (fileName) => {
-    if (!path.isAbsolute(fileName)) return { inScope: true, stats: undefined };
+    if (!path.isAbsolute(fileName)) return { inScope: true, real: fileName, stats: undefined };
     const cached = results.get(fileName);
     if (cached) return cached;
     const { real, stats } = resolve(fileName);
-    const result = { inScope: allowed.some((dir) => isWithin(dir, real)), stats };
+    const result = { inScope: allowed.some((dir) => isWithin(dir, real)), real, stats };
     if (stats) results.set(fileName, result);
     return result;
   };
   const isRefusedFile = (fileName) => {
-    const { inScope, stats } = check(fileName);
-    return !inScope && stats?.isFile() === true;
+    const { inScope, real, stats } = check(fileName);
+    if (inScope || stats?.isFile() !== true) return false;
+    const isHeadOnly =
+      baseSnapshot?.tree &&
+      isWithin(baseSnapshot.tree.checkout, real) &&
+      packageOf(real).name === null;
+    const isLoneManifest =
+      path.basename(fileName) === "package.json" && packageOf(fileName).name === null;
+    return !isHeadOnly && !isLoneManifest;
   };
   return {
-    refusedPackages: () =>
-      baseSnapshot
-        ? []
-        : [...new Set([...refusedFiles].filter(isRefusedFile).map(packageNameOf))]
-            .filter((name) => name !== null)
-            .toSorted(),
+    refusedFiles: () =>
+      withPackages(
+        [...refused]
+          .filter(([file]) => isRefusedFile(file))
+          .map(([file, carried]) => ({ file, real: check(file).real, carried })),
+      ),
+    startRevision: () => {
+      for (const file of refused.keys()) refused.set(file, true);
+    },
     reset: () => {
       results.clear();
       resolve.reset();
@@ -282,7 +327,7 @@ export const createReadScope = (
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
       if (!inScope) {
-        refusedFiles.add(fileName);
+        refused.set(fileName, false);
         return false;
       }
       // A missing file has no content to give, and the compiler reports it.
