@@ -744,14 +744,17 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         }
     }
 
+    /// Hold the member name back while the cursor is in a decorator. In
+    /// `@Query(() => [Recipe]) recipes() {}` the name belongs to the method,
+    /// not to the callback that comes first in the source.
+    fn visit_decorator(&mut self, decorator: &Decorator<'ast>) {
+        let member_identity = self.pending_identity.take();
+        walk::walk_decorator(self, decorator);
+        self.pending_identity = member_identity;
+    }
+
     fn visit_method_definition(&mut self, method: &MethodDefinition<'ast>) {
-        // `static_name` has no answer for a private key, so `#work` would fall
-        // through to `<anonymous>` and read as an unnamed unit in every report.
-        if let Some(name) = method.key.static_name() {
-            self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
-        } else if let PropertyKey::PrivateIdentifier(private) = &method.key {
-            self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
-        }
+        self.pending_identity = member_identity(&method.key);
         self.split.own_name_method(&method.value);
         walk::walk_method_definition(self, method);
         self.pending_identity = None;
@@ -767,14 +770,23 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     }
 
     fn visit_property_definition(&mut self, prop: &PropertyDefinition<'ast>) {
-        if let Some(name) = prop.key.static_name() {
-            self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
-        } else if let PropertyKey::PrivateIdentifier(private) = &prop.key {
-            self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
-        }
+        self.pending_identity = member_identity(&prop.key);
         self.split.own_member_name(prop.value.as_ref());
         walk::walk_property_definition(self, prop);
         self.pending_identity = None;
+    }
+
+    fn visit_accessor_property(&mut self, prop: &AccessorProperty<'ast>) {
+        self.pending_identity = member_identity(&prop.key);
+        self.split.own_member_name(prop.value.as_ref());
+        walk::walk_accessor_property(self, prop);
+        self.pending_identity = None;
+    }
+
+    /// The name of the binding belongs to the class, not to a function in it.
+    fn visit_class_body(&mut self, body: &ClassBody<'ast>) {
+        self.pending_identity = None;
+        walk::walk_class_body(self, body);
     }
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'ast>) {
@@ -1069,6 +1081,16 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         }
         walk::walk_call_expression(self, call);
     }
+}
+
+/// The name that a class member gives to its function. `static_name` has no
+/// answer for a private key, so `#work` needs its own case.
+fn member_identity(key: &PropertyKey<'_>) -> Option<FunctionIdentity> {
+    if let PropertyKey::PrivateIdentifier(private) = key {
+        return Some(FunctionIdentity::private(format!("#{}", private.name)));
+    }
+    key.static_name()
+        .map(|name| FunctionIdentity::public(name.text().into_owned()))
 }
 
 /// Whether a callee identifier names a React hook: a built-in

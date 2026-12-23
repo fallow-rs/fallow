@@ -378,6 +378,58 @@ fn class_property_arrow_named() {
 }
 
 #[test]
+fn a_decorated_member_keeps_its_own_name() {
+    for (member, expected) in [
+        ("@Q(() => [R]) async m(a) { BODY }", "m"),
+        ("@Q(function () { return R; }) m(a) { BODY }", "m"),
+        ("@Q(() => R) @Z((r) => r.x) m(a) { BODY }", "m"),
+        ("@Q(() => R, (r) => r.x) m = (a) => { BODY };", "m"),
+        ("@Q(() => R) m = function (a) { BODY };", "m"),
+        ("@Q(() => R) #m(a) { BODY }", "#m"),
+        ("m(@I(() => R) a) { BODY }", "m"),
+        ("@Q({ load: (r) => r.x }) m(a) { BODY }", "m"),
+        ("@Q({ nullable: true }) m(a) { BODY }", "m"),
+        ("@Q(() => R) accessor m = (a) => { BODY };", "m"),
+        ("@Q(() => R) [key](a) { BODY }", "<anonymous>"),
+    ] {
+        let member = member.replace("BODY", "if (a) { return 1; } return 2;");
+        let results = analyze(&format!("const C = class {{ {member} }};"));
+        let branching: Vec<&str> = results
+            .iter()
+            .filter(|f| f.cyclomatic == 2)
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(branching, [expected], "{member}");
+    }
+}
+
+#[test]
+fn a_decorator_callback_does_not_take_the_member_name() {
+    let results = analyze(
+        "class C {\n\
+           @Q((t) => (t ? A : B)) first(a) { return a; }\n\
+           @Q((t) => (t ? A : B)) second(a) { return a; }\n\
+           @Q(() => String) field: string;\n\
+         }",
+    );
+    let mut all: Vec<_> = results
+        .iter()
+        .map(|f| (f.line, f.name.as_str(), f.cyclomatic))
+        .collect();
+    all.sort_unstable();
+    assert_eq!(
+        all,
+        [
+            (2, "<arrow>", 2),
+            (2, "first", 1),
+            (3, "<arrow>", 2),
+            (3, "second", 1),
+            (4, "<arrow>", 1),
+        ]
+    );
+}
+
+#[test]
 fn nested_arrow_functions_independent_complexity() {
     let results = analyze(
         r"const outer = (x) => {
