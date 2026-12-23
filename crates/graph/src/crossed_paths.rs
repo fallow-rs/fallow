@@ -172,7 +172,8 @@ impl CrossedRecorder {
                 continue;
             }
             last = parent;
-            let Some(dir) = parent.and_then(|dir| dir.strip_prefix(root).ok()) else {
+            let Some(dir) = parent.and_then(|dir| fallow_types::strip_path_prefix(dir, root))
+            else {
                 continue;
             };
             for dir in dir.ancestors() {
@@ -254,7 +255,7 @@ impl CrossedRecorder {
     fn cross(&self, scopes: &[PathBuf], path: &Path, found: Found) -> Kind {
         scopes
             .iter()
-            .find_map(|scope| path.strip_prefix(scope).ok())
+            .find_map(|scope| fallow_types::strip_path_prefix(path, scope))
             .map_or(Kind::Dir, |relative| {
                 self.cross_relative(scopes, relative, found)
             })
@@ -273,7 +274,7 @@ impl CrossedRecorder {
         }
         if let Some(relative) = scopes
             .iter()
-            .find_map(|scope| plain.strip_prefix(scope).ok())
+            .find_map(|scope| fallow_types::strip_path_prefix(&plain, scope))
         {
             self.blockers.insert(relative.to_path_buf());
         }

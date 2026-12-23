@@ -421,7 +421,9 @@ fn source_dirs_and_ancestors(root: &Path, files: &[DiscoveredFile]) -> FxHashSet
     for file in files {
         let mut dir = file.path.parent();
         while let Some(current) = dir {
-            if !current.starts_with(root) || !dirs.insert(current.to_path_buf()) {
+            if fallow_types::strip_path_prefix(current, root).is_none()
+                || !dirs.insert(current.to_path_buf())
+            {
                 break;
             }
             dir = current.parent();

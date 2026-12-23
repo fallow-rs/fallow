@@ -333,8 +333,8 @@ pub(super) fn resolve_dynamic_patterns(
                 return (pattern.clone(), Vec::new());
             };
             let matches = |path: &Path| {
-                path.strip_prefix(based.base)
-                    .is_ok_and(|relative| matcher.is_match(relative))
+                fallow_types::strip_path_prefix(path, based.base)
+                    .is_some_and(|relative| matcher.is_match(relative))
             };
             let matched: Vec<FileId> = if canonical_paths.is_empty() {
                 files

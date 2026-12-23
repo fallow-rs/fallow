@@ -648,8 +648,7 @@ pub(super) fn relative_paths_for(files: &[DiscoveredFile], root: &Path) -> Vec<S
     files
         .iter()
         .map(|f| {
-            f.path
-                .strip_prefix(root)
+            fallow_types::strip_path_prefix(&f.path, root)
                 .unwrap_or(&f.path)
                 .to_string_lossy()
                 .into_owned()

@@ -45,7 +45,7 @@ fn cmp_plain(a: &[u8], b: &[u8]) -> Option<Ordering> {
 /// The bytes before the first separator. `None` for a component that
 /// [`Path::components`] skips or does not order by its bytes.
 #[cfg(unix)]
-fn plain_component(rest: &[u8]) -> Option<&[u8]> {
+pub fn plain_component(rest: &[u8]) -> Option<&[u8]> {
     let end = rest
         .iter()
         .position(|&byte| byte == b'/')
@@ -56,7 +56,7 @@ fn plain_component(rest: &[u8]) -> Option<&[u8]> {
 
 /// The index of the first different byte within the shorter length.
 #[cfg(unix)]
-fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
+pub fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
     let len = a.len().min(b.len());
     let (a_words, a_tail) = a[..len].as_chunks::<8>();
     let (b_words, b_tail) = b[..len].as_chunks::<8>();

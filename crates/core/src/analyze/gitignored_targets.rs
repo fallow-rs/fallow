@@ -110,14 +110,14 @@ impl<'a> GitignoredTargets<'a> {
     /// Return `true` when an ignore rule of the repository ignores `target`
     /// or one of its parent directories.
     fn matches_ignore_rule(&mut self, target: &Path, repo_root: &Path) -> bool {
-        if target == repo_root || !target.starts_with(repo_root) {
+        if target == repo_root || fallow_types::strip_path_prefix(target, repo_root).is_none() {
             return false;
         }
 
         // The deepest directory decides first, because a nested ignore file
         // overrides the rules of its parent directories.
         for dir in target.ancestors().skip(1) {
-            if !dir.starts_with(repo_root) {
+            if fallow_types::strip_path_prefix(dir, repo_root).is_none() {
                 break;
             }
             let Some(matcher) = self.dir_matcher(dir, repo_root) else {

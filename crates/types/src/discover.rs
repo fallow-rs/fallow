@@ -120,7 +120,7 @@ impl StableFileKey {
     /// Build a stable key from an absolute path and the analysis root.
     #[must_use]
     pub fn from_root_relative(root: &Path, path: &Path) -> Self {
-        let relative = path.strip_prefix(root).unwrap_or(path);
+        let relative = crate::strip_path_prefix(path, root).unwrap_or(path);
         Self(normalize_path(relative))
     }
 
@@ -132,7 +132,9 @@ impl StableFileKey {
     /// host must keep the two files apart, and uses this key.
     #[must_use]
     pub fn host_exact(root: &Path, path: &Path) -> Self {
-        Self(host_path_text(path.strip_prefix(root).unwrap_or(path)))
+        Self(host_path_text(
+            crate::strip_path_prefix(path, root).unwrap_or(path),
+        ))
     }
 
     /// Build a stable key from an already-root-relative path.
