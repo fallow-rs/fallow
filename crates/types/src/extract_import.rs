@@ -38,9 +38,11 @@ pub enum StyleImport {
     /// An `@import`, `@use`, `@forward` or `src` of an SFC Sass `<style>`
     /// block.
     Sass,
-    /// A Tailwind CSS `@plugin` or `@config` of any stylesheet. Its target is a
-    /// script.
+    /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
     Plugin,
+    /// A Tailwind CSS `@config` of any stylesheet. Its target is a script. A
+    /// bare path can name a file next to the stylesheet.
+    Config,
 }
 
 impl StyleImport {

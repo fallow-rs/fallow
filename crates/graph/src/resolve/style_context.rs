@@ -14,8 +14,11 @@ use super::fallbacks::{
     try_scss_partial_fallback,
 };
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
+use super::path_info::is_bare_specifier;
 use super::react_native::build_condition_names;
+use super::specifier::{resolve_specifier};
 use super::types::{ResolveContext, ResolveResult};
+use super::url_suffix::installed_package_dir;
 use super::workspace_alias::try_unscoped_sass_workspace_fallback;
 use crate::read_trace::Resolver;
 
@@ -147,7 +150,7 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
     match style {
         StyleImport::Sass => StyleLookup::Sass,
         StyleImport::Css => StyleLookup::Css,
-        StyleImport::Plugin => StyleLookup::Script,
+        StyleImport::Plugin | StyleImport::Config => StyleLookup::Script,
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
             Some("scss" | "sass") => StyleLookup::Sass,
             Some("css") => StyleLookup::Css,
@@ -242,4 +245,59 @@ pub(super) fn try_scss_fallbacks(
         .or_else(|| try_scss_include_path_fallback(ctx, from_file, specifier))
         .or_else(|| try_unscoped_sass_workspace_fallback(ctx, from_file, specifier, style))
         .or_else(|| try_scss_node_modules_fallback(ctx, from_file, specifier))
+}
+
+/// Resolve the path of a Tailwind CSS `@config`.
+///
+/// Tailwind 3 reads each path from the directory of the stylesheet. Tailwind 4
+/// reads a bare path from a package. A file next to the stylesheet goes first,
+/// because a build with Tailwind 4 fails when only that file exists.
+pub(super) fn resolve_tailwind_config(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+) -> ResolveResult {
+    let resolve =
+        |specifier: &str| resolve_specifier(ctx, from_file, specifier, StyleImport::Plugin);
+    if !is_bare_specifier(specifier) {
+        return resolve(specifier);
+    }
+    let local = resolve(&format!("./{specifier}"));
+    if local.internal_file_id().is_some() {
+        return local;
+    }
+    match resolve(specifier) {
+        // The name of a missing file is not the name of a missing package.
+        ResolveResult::NpmPackage(package)
+            if !ctx
+                .package_manifests
+                .declares_dependency(from_file, &package)
+                && installed_package_dir(from_file, &package).is_none()
+                && Path::new(specifier)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(is_script_extension) =>
+        {
+            ResolveResult::Unresolvable(specifier.to_string())
+        }
+        result => result,
+    }
+}
+
+/// The package that a plain CSS import such as `animate.css` names.
+///
+/// The extractor writes the name as `./animate.css`, because a file next to the
+/// stylesheet goes first. Only a declared dependency counts, so that a missing
+/// file is still reported.
+pub(super) fn try_css_named_package(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    let name = specifier.strip_prefix("./")?;
+    (is_style_context(style, from_file)
+        && is_style_file(Path::new(name))
+        && ctx.package_manifests.declares_dependency(from_file, name))
+    .then(|| ResolveResult::NpmPackage(name.to_owned()))
 }

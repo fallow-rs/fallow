@@ -763,3 +763,58 @@ fn stylesheet_imports_through_an_alias_use_the_names_of_their_syntax() {
         );
     }
 }
+
+/// A bare name in a stylesheet is a file next to it, and then a package. A name
+/// that is neither stays a missing file.
+#[test]
+fn bare_names_in_a_stylesheet_are_files_and_then_packages() {
+    let project = tempfile::tempdir().expect("project");
+    let write = |path: &str, contents: &str| {
+        let path = project.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, contents).expect("file");
+    };
+    write(
+        "package.json",
+        r##"{"name":"root","private":true,"main":"src/index.ts","imports":{"#map.css":"./src/map.css"},
+            "dependencies":{"brand.css":"1","both.css":"1","brand.js":"1","kit":"1"}}"##,
+    );
+    write("src/index.ts", "import './a.css';\n");
+    write(
+        "src/a.css",
+        r##"@import "brand.css"; @import "both.css"; @import "gone.css"; @reference "#map.css";
+            @config "config/admin.js"; @config "local.config.js"; @config "gone.config.js";
+            @config "brand.js"; @config "kit/tailwind.js";"##,
+    );
+    for file in [
+        "both.css",
+        "map.css",
+        "config/admin.js",
+        "local.config.js",
+        "stray.config.js",
+    ] {
+        write(&format!("src/{file}"), "\n");
+    }
+
+    let results = crate::run(&create_config(project.path().to_path_buf())).expect("analysis");
+
+    let unused: Vec<_> = results
+        .unused_files
+        .iter()
+        .filter_map(|issue| issue.file.path.file_name()?.to_str())
+        .collect();
+    assert_eq!(unused, ["stray.config.js"]);
+    let mut unresolved: Vec<_> = results
+        .unresolved_imports
+        .iter()
+        .map(|issue| issue.import.specifier.as_str())
+        .collect();
+    unresolved.sort_unstable();
+    assert_eq!(unresolved, ["./gone.css", "gone.config.js"]);
+    let dependencies: Vec<_> = results
+        .unused_dependencies
+        .iter()
+        .map(|issue| issue.dep.package_name.as_str())
+        .collect();
+    assert_eq!(dependencies, ["both.css"]);
+}

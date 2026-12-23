@@ -21,8 +21,7 @@ use super::ResolveResult;
 
 struct FileMemo {
     from_file: PathBuf,
-    /// Results for each [`StyleImport`] value.
-    results: [FxHashMap<Box<str>, ResolveResult>; 4],
+    results: FxHashMap<StyleImport, FxHashMap<Box<str>, ResolveResult>>,
 }
 
 impl FileMemo {
@@ -51,7 +50,7 @@ impl Drop for ScopeGuard {
 pub(super) fn in_file_scope<T>(from_file: &Path, resolve: impl FnOnce() -> T) -> T {
     let fresh = FileMemo {
         from_file: from_file.to_path_buf(),
-        results: std::array::from_fn(|_| FxHashMap::default()),
+        results: FxHashMap::default(),
     };
     let _guard = ScopeGuard {
         previous: MEMO.with(|memo| memo.replace(Some(fresh))),
@@ -67,11 +66,10 @@ pub(super) fn resolve_once(
     style: StyleImport,
     resolve: impl FnOnce() -> ResolveResult,
 ) -> ResolveResult {
-    let slot = style as usize;
     let cached = MEMO.with(|memo| {
         let memo = memo.borrow();
         let memo = memo.as_ref().filter(|memo| memo.serves(from_file))?;
-        memo.results[slot].get(specifier).cloned()
+        memo.results.get(&style)?.get(specifier).cloned()
     });
     if let Some(result) = cached {
         return result;
@@ -84,7 +82,10 @@ pub(super) fn resolve_once(
             .as_mut()
             .filter(|memo| memo.serves(from_file))
         {
-            memo.results[slot].insert(specifier.into(), result.clone());
+            memo.results
+                .entry(style)
+                .or_default()
+                .insert(specifier.into(), result.clone());
         }
     });
     result

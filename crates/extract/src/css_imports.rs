@@ -1,6 +1,6 @@
 //! The imports of a stylesheet: the directives that name a file or a package.
 
-use std::path::Path;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 use fallow_types::extract::{
@@ -29,6 +29,10 @@ static SCSS_USE_RE: LazyLock<regex::Regex> =
 static CSS_TAILWIND_LOAD_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"@(plugin|config|reference)\s+["']([^"']+)["']"#));
 
+/// A CSS string on one line, with its escapes.
+static CSS_STRING_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#""(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'"#));
+
 /// The directive that names a CSS import source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CssDirective {
@@ -48,7 +52,8 @@ impl CssDirective {
     const fn style(self, syntax: StyleImport) -> StyleImport {
         match self {
             Self::Import => syntax,
-            Self::Plugin | Self::Config => StyleImport::Plugin,
+            Self::Plugin => StyleImport::Plugin,
+            Self::Config => StyleImport::Config,
             Self::Reference => StyleImport::Css,
         }
     }
@@ -76,14 +81,14 @@ pub struct CssImportSource {
 impl CssImportSource {
     /// The import of this source in a stylesheet of `syntax` that starts at
     /// `offset`, and the fact that marks a build-time import.
-    pub fn into_import(
+    pub(crate) fn into_import(
         self,
         syntax: StyleImport,
         offset: u32,
     ) -> (ImportInfo, Option<SemanticFact>) {
         let span = Span::new(offset + self.span.start, offset + self.span.end);
         let style = self.directive.style(syntax);
-        let imported = if style == StyleImport::Plugin {
+        let imported = if matches!(style, StyleImport::Plugin | StyleImport::Config) {
             ImportedName::Default
         } else {
             ImportedName::SideEffect
@@ -118,6 +123,9 @@ pub fn is_css_url_import(source: &str) -> bool {
 /// modules (`sass:*`) are treated as relative imports (SCSS partial convention).
 /// This handles `@use 'variables'` resolving to `./_variables.scss`.
 ///
+/// A name that starts with `#` is a key of the `imports` map of a package, so it
+/// stays bare. In Sass, `#{` starts an interpolation.
+///
 /// Scoped npm packages (`@scope/pkg`) are always kept bare, even when they have
 /// CSS extensions (e.g., `@fontsource/monaspace-neon/400.css`). Bundlers like
 /// Vite resolve these from node_modules, not as relative paths.
@@ -130,6 +138,9 @@ pub fn normalize_css_import_path(path: String, is_scss: bool) -> String {
         return package_path.to_owned();
     }
     if path.starts_with('.') || path.starts_with('/') || path.contains("://") {
+        return path;
+    }
+    if path.starts_with('#') && !path.starts_with("#{") {
         return path;
     }
     if path.starts_with('@') && path.contains('/') {
@@ -183,25 +194,15 @@ fn is_style_extension(ext: &str) -> bool {
 ///
 /// - `@plugin`: an extensionless target such as `daisyui` is a package, not a
 ///   local partial, so a bare specifier stays bare.
-/// - `@config`: Tailwind 3 reads each path from the directory of the stylesheet.
-///   A bare script file name such as `admin.config.js` is therefore relative.
-///   Other bare paths stay bare, because Tailwind 4 reads them from a package.
+/// - `@config`: a bare path stays bare, because Tailwind 3 reads it from the
+///   directory of the stylesheet and Tailwind 4 reads it from a package. The
+///   resolver tries both.
 /// - `@reference`: the same as an `@import` of plain CSS.
 fn normalize_tailwind_path(directive: CssDirective, path: String) -> String {
     match directive {
         CssDirective::Reference => normalize_css_import_path(path, false),
-        CssDirective::Config if !path.contains('/') && is_script_file_name(&path) => {
-            format!("./{path}")
-        }
         _ => path,
     }
-}
-
-fn is_script_file_name(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext, "js" | "cjs" | "mjs" | "ts" | "cts" | "mts"))
 }
 
 /// Extract the source paths of `@import`, `@use`, `@forward`, `@plugin`,
@@ -223,8 +224,22 @@ pub fn extract_css_import_sources(source: &str, is_scss: bool) -> Vec<CssImportS
 /// masked by [`mask_css_comments`].
 pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImportSource> {
     let mut out = Vec::new();
+    // The text of a string can look like a directive.
+    let strings = LazyCell::new(|| {
+        CSS_STRING_RE
+            .find_iter(stripped)
+            .map(|string| string.range())
+            .collect::<Vec<_>>()
+    });
+    let is_directive = |cap: &regex::Captures<'_>| {
+        let start = cap.get_match().start();
+        let next = strings.partition_point(|string| string.end <= start);
+        !strings
+            .get(next)
+            .is_some_and(|string| string.contains(&start))
+    };
 
-    for cap in CSS_IMPORT_RE.captures_iter(stripped) {
+    for cap in CSS_IMPORT_RE.captures_iter(stripped).filter(is_directive) {
         let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3));
         if let Some(m) = raw {
             let (src, span) = trimmed_match_with_span(m);
@@ -240,7 +255,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
     }
 
     if is_scss {
-        for cap in SCSS_USE_RE.captures_iter(stripped) {
+        for cap in SCSS_USE_RE.captures_iter(stripped).filter(is_directive) {
             if let Some(m) = cap.get(1).filter(|m| !m.as_str().trim().is_empty()) {
                 let (raw, span) = trimmed_match_with_span(m);
                 out.push(CssImportSource {
@@ -253,7 +268,10 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
         }
     }
 
-    for cap in CSS_TAILWIND_LOAD_RE.captures_iter(stripped) {
+    for cap in CSS_TAILWIND_LOAD_RE
+        .captures_iter(stripped)
+        .filter(is_directive)
+    {
         if let Some(m) = cap.get(2) {
             let directive = match &cap[1] {
                 "plugin" => CssDirective::Plugin,

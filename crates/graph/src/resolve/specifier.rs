@@ -44,8 +44,8 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, style_lookup, stylesheet_candidates,
-    try_scss_fallbacks, uses_sass_lookup,
+    StyleLookup, is_style_context, is_style_file, resolve_tailwind_config, style_lookup,
+    stylesheet_candidates, try_css_named_package, try_scss_fallbacks, uses_sass_lookup,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -993,6 +993,9 @@ fn resolve_plain_specifier(
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
+    if style == StyleImport::Config {
+        return resolve_tailwind_config(ctx, from_file, specifier);
+    }
     // Deno import maps rewrite matching specifiers within the nearest package
     // scope. Mapped targets may be external schemes or config-relative paths.
     let mapped = if ctx.has_deno_import_maps {
@@ -1327,6 +1330,9 @@ fn resolve_failed_regular_specifier(
     matches_tsconfig_path_alias: bool,
 ) -> ResolveResult {
     if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
+        return result;
+    }
+    if let Some(result) = try_css_named_package(ctx, from_file, specifier, style) {
         return result;
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {

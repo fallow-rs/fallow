@@ -265,18 +265,21 @@ fn css_plugin_directive_creates_plugin_dependency() {
 
 #[test]
 fn tailwind_directives_import_a_script_or_a_stylesheet() {
-    use fallow_types::extract::StyleImport::{Css, Plugin};
+    use fallow_types::extract::StyleImport::{Config, Css, Plugin};
     for (file, directive, source, style) in [
         ("a.css", "@plugin './plugin.js'", "./plugin.js", Plugin),
         ("a.scss", "@plugin 'daisyui'", "daisyui", Plugin),
-        ("a.css", "@config '../tw.js'", "../tw.js", Plugin),
+        ("a.css", "@config '../tw.js'", "../tw.js", Config),
+        ("a.css", "@config 'tw.js'", "tw.js", Config),
+        ("a.css", "@config 'pkg/tw.js'", "pkg/tw.js", Config),
+        ("a.css", "@reference '#app.css'", "#app.css", Css),
+        // The escaped quote does not end the string.
         (
             "a.css",
-            "@config 'admin.config.js'",
-            "./admin.config.js",
+            r#"a { content: "\" @plugin 'b'" } @plugin 'c'"#,
+            "c",
             Plugin,
         ),
-        ("a.css", "@config 'pkg/tw.js'", "pkg/tw.js", Plugin),
         ("a.css", "@reference './app.css'", "./app.css", Css),
         ("a.css", "@reference 'app.css'", "./app.css", Css),
         // Tailwind reads this one, not Sass.
@@ -286,18 +289,23 @@ fn tailwind_directives_import_a_script_or_a_stylesheet() {
         let [import] = info.imports.as_slice() else {
             panic!("{directive}: {:?}", info.imports);
         };
-        let imported = if style == Plugin {
-            ImportedName::Default
-        } else {
+        let imported = if style == Css {
             ImportedName::SideEffect
+        } else {
+            ImportedName::Default
         };
         assert_eq!(import.source, source, "{directive}");
         assert_eq!(import.style, style, "{directive}");
         assert_eq!(import.imported_name(), imported, "{directive}");
         assert_eq!(info.semantic_facts.len(), 1, "{directive} is build-time");
     }
-    let info = parse_css("/* @config './a.js'; */ @configure 'b.js';", "a.css");
-    assert!(info.imports.is_empty(), "{:?}", info.imports);
+    for source in [
+        "/* @config './a.js'; */ @configure 'b.js';",
+        r#"a { content: "@config './a.js'; @import './b.css';"; }"#,
+    ] {
+        let info = parse_css(source, "a.css");
+        assert!(info.imports.is_empty(), "{source}: {:?}", info.imports);
+    }
 }
 
 #[test]
