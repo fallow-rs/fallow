@@ -49,7 +49,7 @@ fn search_roots(
     );
 
     let mut roots_vec: Vec<_> = roots.into_iter().collect();
-    roots_vec.sort();
+    roots_vec.sort_by(|a, b| fallow_types::cmp_paths(a, b));
     roots_vec
 }
 
