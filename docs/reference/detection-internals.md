@@ -2182,11 +2182,15 @@ bundler alias or a dependency alias. Only a Sass import uses the Sass file
 names. An `@plugin` or `@config` loads a script, and a `@reference` loads plain
 CSS, also in a Sass file. Only the CSS compiler reads the targets of these
 three directives, so `CssDirective` marks their edges as `BuildTime`. The text
-of a CSS string is not a directive. A bare `@config` path is a file next to the
-stylesheet (Tailwind 3), and then a package path (Tailwind 4)
-(`resolve_tailwind_config`). A bare name such as `animate.css` in plain CSS is
-a file next to the stylesheet, and then a declared package with that name
-(`try_css_named_package`). A stylesheet import never resolves to a script or a
+of a CSS string is not a directive. A bare `@config` or `@reference` path is a
+package path (Tailwind 4), and then a file next to the stylesheet (Tailwind 3)
+(`resolve_tailwind_path`). A bare name such as `animate.css` is a file next to
+the stylesheet, and then a package with that name (`try_css_named_package`).
+The extractor writes both `animate.css` and `./animate.css` as
+`./animate.css`, and `StyleImport::can_name_package` keeps the difference: an explicit
+path never names a package in CSS and Less. Sass has no difference, because Vite
+also reads `@use "./kit"` as the package `kit`. An installed package counts only when the import
+finds a stylesheet in it. A stylesheet import never resolves to a script or a
 component file (`StyleLookup::accepts`), also when a package names one. The
 `sass` and `style` fields of a package without an `exports` map go before
 `main`. The extractor writes the bare Sass specifier `styles/theme` as

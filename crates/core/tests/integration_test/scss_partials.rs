@@ -777,20 +777,37 @@ fn bare_names_in_a_stylesheet_are_files_and_then_packages() {
     write(
         "package.json",
         r##"{"name":"root","private":true,"main":"src/index.ts","imports":{"#map.css":"./src/map.css"},
-            "dependencies":{"brand.css":"1","both.css":"1","brand.js":"1","kit":"1"}}"##,
+            "dependencies":{"brand.css":"1","both.css":"1","brand.js":"1","kit":"1","path.css":"1",
+            "broken.css":"1","installed":"1"}}"##,
     );
+    write(
+        "node_modules/broken.css/package.json",
+        r#"{"name":"broken.css","style":"gone.css"}"#,
+    );
+    write(
+        "node_modules/installed/package.json",
+        r#"{"name":"installed"}"#,
+    );
+    write(
+        "node_modules/installed/tailwind.js",
+        "module.exports = {};\n",
+    );
+    write("node_modules/installed/theme.css", "\n");
     write("src/index.ts", "import './a.css';\n");
     write(
         "src/a.css",
         r##"@import "brand.css"; @import "both.css"; @import "gone.css"; @reference "#map.css";
             @config "config/admin.js"; @config "local.config.js"; @config "gone.config.js";
-            @config "brand.js"; @config "kit/tailwind.js";"##,
+            @config "brand.js"; @config "kit/tailwind.js"; @config "installed/tailwind.js";
+            @reference "installed/theme.css"; @import "./path.css"; @import "broken.css";"##,
     );
     for file in [
         "both.css",
         "map.css",
         "config/admin.js",
         "local.config.js",
+        "installed/tailwind.js",
+        "installed/theme.css",
         "stray.config.js",
     ] {
         write(&format!("src/{file}"), "\n");
@@ -798,23 +815,29 @@ fn bare_names_in_a_stylesheet_are_files_and_then_packages() {
 
     let results = crate::run(&create_config(project.path().to_path_buf())).expect("analysis");
 
-    let unused: Vec<_> = results
+    let mut unused: Vec<_> = results
         .unused_files
         .iter()
         .filter_map(|issue| issue.file.path.file_name()?.to_str())
         .collect();
-    assert_eq!(unused, ["stray.config.js"]);
+    unused.sort_unstable();
+    // Tailwind 4 reads the two files of the installed package instead.
+    assert_eq!(unused, ["stray.config.js", "tailwind.js", "theme.css"]);
     let mut unresolved: Vec<_> = results
         .unresolved_imports
         .iter()
         .map(|issue| issue.import.specifier.as_str())
         .collect();
     unresolved.sort_unstable();
-    assert_eq!(unresolved, ["./gone.css", "gone.config.js"]);
-    let dependencies: Vec<_> = results
+    assert_eq!(
+        unresolved,
+        ["./broken.css", "./gone.css", "./path.css", "gone.config.js"]
+    );
+    let mut dependencies: Vec<_> = results
         .unused_dependencies
         .iter()
         .map(|issue| issue.dep.package_name.as_str())
         .collect();
-    assert_eq!(dependencies, ["both.css"]);
+    dependencies.sort_unstable();
+    assert_eq!(dependencies, ["both.css", "broken.css", "path.css"]);
 }

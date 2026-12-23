@@ -28,29 +28,55 @@ enum ImportKind {
 )]
 #[repr(u8)]
 pub enum StyleImport {
-    /// A script import, or an `@import`, `@use` or `@forward` of a stylesheet
-    /// file. The extension of that file gives the syntax.
+    /// A script import, or a `composes` of a CSS module. The extension of the
+    /// importer gives the syntax.
     #[default]
     None,
-    /// An `@import` or a `src` of an SFC `<style>` block that is not Sass, or a
-    /// Tailwind CSS `@reference` of any stylesheet.
+    /// An `@import` of plain CSS, or the `src` of an SFC `<style>` block that is
+    /// not Sass.
     Css,
-    /// An `@import`, `@use`, `@forward` or `src` of an SFC Sass `<style>`
-    /// block.
+    /// [`Self::Css`] of a bare name such as `animate.css`. The source has a `./`
+    /// prefix, because a file next to the stylesheet goes first.
+    CssName,
+    /// An `@import`, `@use`, `@forward` or `src` of Sass.
     Sass,
+    /// An `@import` of Less.
+    Less,
+    /// [`Self::Less`] of a bare name, see [`Self::CssName`].
+    LessName,
     /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
     Plugin,
     /// A Tailwind CSS `@config` of any stylesheet. Its target is a script. A
-    /// bare path can name a file next to the stylesheet.
+    /// bare path can name a package or a file next to the stylesheet.
     Config,
+    /// A Tailwind CSS `@reference` of any stylesheet. Its target is a stylesheet,
+    /// with the same lookup of a bare path as [`Self::Config`].
+    Reference,
 }
 
 impl StyleImport {
-    /// Whether the import of an SFC `<style>` block, or a `@reference`, loads a
-    /// stylesheet.
+    /// The import of the same syntax with a bare name.
+    #[must_use]
+    pub const fn of_name(self) -> Self {
+        match self {
+            Self::Css => Self::CssName,
+            Self::Less => Self::LessName,
+            other => other,
+        }
+    }
+
+    /// Whether a source with a `./` prefix can name a package or an alias: the
+    /// stylesheet has a bare name, or it is Sass, where a bundler also reads
+    /// `./kit` as the package `kit`.
+    #[must_use]
+    pub const fn can_name_package(self) -> bool {
+        matches!(self, Self::CssName | Self::Sass | Self::LessName)
+    }
+
+    /// Whether a rule of a stylesheet or a style block loads a stylesheet.
     #[must_use]
     pub const fn loads_stylesheet(self) -> bool {
-        matches!(self, Self::Css | Self::Sass)
+        !matches!(self, Self::None | Self::Plugin | Self::Config)
     }
 }
 

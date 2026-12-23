@@ -13,6 +13,7 @@ use super::fallbacks::{
     try_css_extension_fallback, try_scss_include_path_fallback, try_scss_node_modules_fallback,
     try_scss_partial_fallback,
 };
+use super::file_attempt::{ResolveFileAttempt, resolve_file_with_tsconfig_fallback};
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
 use super::path_info::is_bare_specifier;
 use super::react_native::build_condition_names;
@@ -149,8 +150,10 @@ impl StylesheetIds {
 pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup {
     match style {
         StyleImport::Sass => StyleLookup::Sass,
-        StyleImport::Css => StyleLookup::Css,
-        StyleImport::Plugin | StyleImport::Config => StyleLookup::Script,
+        StyleImport::Css | StyleImport::CssName | StyleImport::Reference => StyleLookup::Css,
+        StyleImport::Less | StyleImport::LessName | StyleImport::Plugin | StyleImport::Config => {
+            StyleLookup::Script
+        }
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
             Some("scss" | "sass") => StyleLookup::Sass,
             Some("css") => StyleLookup::Css,
@@ -247,26 +250,44 @@ pub(super) fn try_scss_fallbacks(
         .or_else(|| try_scss_node_modules_fallback(ctx, from_file, specifier))
 }
 
-/// Resolve the path of a Tailwind CSS `@config`.
-///
-/// Tailwind 3 reads each path from the directory of the stylesheet. Tailwind 4
-/// reads a bare path from a package. A file next to the stylesheet goes first,
-/// because a build with Tailwind 4 fails when only that file exists.
-pub(super) fn resolve_tailwind_config(
+/// [`try_scss_fallbacks`] for an import in a style block. The extensions of the
+/// main resolver include `.vue`, so its result can be the component itself.
+pub(super) fn try_style_block_fallbacks(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-) -> ResolveResult {
-    let resolve =
-        |specifier: &str| resolve_specifier(ctx, from_file, specifier, StyleImport::Plugin);
-    if !is_bare_specifier(specifier) {
-        return resolve(specifier);
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    (style.loads_stylesheet() && !is_style_file(from_file))
+        .then(|| try_scss_fallbacks(ctx, from_file, specifier, style))?
+}
+
+/// Resolve the path of a Tailwind CSS `@config` or `@reference`. Returns `None`
+/// for another import.
+///
+/// Tailwind 4 reads a bare path from a package. Tailwind 3 has only `@config`,
+/// and reads each path from the directory of the stylesheet. A build with
+/// Tailwind 4 fails when only that file exists, so the file goes last.
+pub(super) fn resolve_tailwind_path(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    let target = match style {
+        StyleImport::Config => StyleImport::Plugin,
+        StyleImport::Reference => StyleImport::Css,
+        _ => return None,
+    };
+    let resolve = |specifier: &str| resolve_specifier(ctx, from_file, specifier, target);
+    if !is_bare_specifier(specifier) || names_a_file(ctx, from_file, specifier, target) {
+        return Some(resolve(specifier));
     }
     let local = resolve(&format!("./{specifier}"));
     if local.internal_file_id().is_some() {
-        return local;
+        return Some(local);
     }
-    match resolve(specifier) {
+    Some(match resolve(specifier) {
         // The name of a missing file is not the name of a missing package.
         ResolveResult::NpmPackage(package)
             if !ctx
@@ -276,28 +297,60 @@ pub(super) fn resolve_tailwind_config(
                 && Path::new(specifier)
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .is_some_and(is_script_extension) =>
+                    .is_some_and(|ext| {
+                        is_script_extension(ext) || is_style_file(Path::new(specifier))
+                    }) =>
         {
             ResolveResult::Unresolvable(specifier.to_string())
         }
         result => result,
-    }
+    })
 }
 
-/// The package that a plain CSS import such as `animate.css` names.
+/// Whether the resolver finds a file for `specifier`. A result can name a
+/// package without a file, because the package can be missing on disk.
+fn names_a_file(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> bool {
+    let lookup = style_lookup(style, from_file);
+    matches!(
+        resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, lookup),
+        ResolveFileAttempt::Resolved { .. }
+    )
+}
+
+/// The package that a stylesheet import such as `@import "animate.css"` names.
 ///
 /// The extractor writes the name as `./animate.css`, because a file next to the
-/// stylesheet goes first. Only a declared dependency counts, so that a missing
-/// file is still reported.
+/// stylesheet goes first. A package that is not on disk counts only when the
+/// project declares it, and an installed package only with a stylesheet, so that
+/// a missing file is still reported.
 pub(super) fn try_css_named_package(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    let name = specifier.strip_prefix("./")?;
-    (is_style_context(style, from_file)
-        && is_style_file(Path::new(name))
-        && ctx.package_manifests.declares_dependency(from_file, name))
-    .then(|| ResolveResult::NpmPackage(name.to_owned()))
+    let name = specifier
+        .strip_prefix("./")
+        .filter(|_| style.can_name_package())?;
+    if name.contains('/') || !is_style_file(Path::new(name)) {
+        return None;
+    }
+    match resolve_specifier(ctx, from_file, name, StyleImport::Css) {
+        ResolveResult::NpmPackage(_) | ResolveResult::Unresolvable(_) => {
+            (installed_package_dir(from_file, name).is_none()
+                && ctx.package_manifests.declares_dependency(from_file, name))
+            .then(|| ResolveResult::NpmPackage(name.to_owned()))
+        }
+        // The source has a `./` prefix, so only the result can name the package.
+        ResolveResult::InternalModule(file_id) => Some(ResolveResult::InternalPackageModule {
+            file_id,
+            package_name: name.to_owned(),
+        }),
+        result => Some(result),
+    }
 }

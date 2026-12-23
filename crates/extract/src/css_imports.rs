@@ -15,23 +15,25 @@ use crate::{ImportInfo, ImportedName};
 /// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
 static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(
-        r#"@import\s+(?:url\(\s*(?:["']([^"']+)["']|([^)]+))\s*\)|["']([^"']+)["'])"#,
+        r#"@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)]+))\s*\)|"([^"]+)"|'([^']+)')"#,
     )
 });
 
 /// Regex to extract SCSS @use and @forward sources.
 /// Matches: @use "path"; @use 'path'; @forward "path"; @forward 'path';
 static SCSS_USE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+["']([^"']+)["']"#));
+    LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+(?:"([^"]+)"|'([^']+)')"#));
 
 /// Regex to extract the sources of the Tailwind CSS directives that load a file.
 /// Matches: @plugin "package"; @config "./tailwind.config.js"; @reference "./app.css";
-static CSS_TAILWIND_LOAD_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@(plugin|config|reference)\s+["']([^"']+)["']"#));
+static CSS_TAILWIND_LOAD_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r#"@(plugin|config|reference)\s+(?:"([^"]+)"|'([^']+)')"#)
+});
 
 /// A CSS string on one line, with its escapes.
-static CSS_STRING_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#""(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'"#));
+static CSS_STRING_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r#""(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*'"#)
+});
 
 /// The directive that names a CSS import source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +49,13 @@ pub enum CssDirective {
 }
 
 impl CssDirective {
-    /// The syntax of an import in a stylesheet of `syntax`. Tailwind reads a
-    /// `@reference` as plain CSS, also in a Sass file.
+    /// The kind of an import in a stylesheet of `syntax`.
     const fn style(self, syntax: StyleImport) -> StyleImport {
         match self {
             Self::Import => syntax,
             Self::Plugin => StyleImport::Plugin,
             Self::Config => StyleImport::Config,
-            Self::Reference => StyleImport::Css,
+            Self::Reference => StyleImport::Reference,
         }
     }
 
@@ -87,7 +88,9 @@ impl CssImportSource {
         offset: u32,
     ) -> (ImportInfo, Option<SemanticFact>) {
         let span = Span::new(offset + self.span.start, offset + self.span.end);
+        let is_name = self.normalized.starts_with("./") && !self.raw.starts_with('.');
         let style = self.directive.style(syntax);
+        let style = if is_name { style.of_name() } else { style };
         let imported = if matches!(style, StyleImport::Plugin | StyleImport::Config) {
             ImportedName::Default
         } else {
@@ -190,21 +193,6 @@ fn is_style_extension(ext: &str) -> bool {
         || ext.eq_ignore_ascii_case("less")
 }
 
-/// Normalize the target of a Tailwind CSS directive that loads a file.
-///
-/// - `@plugin`: an extensionless target such as `daisyui` is a package, not a
-///   local partial, so a bare specifier stays bare.
-/// - `@config`: a bare path stays bare, because Tailwind 3 reads it from the
-///   directory of the stylesheet and Tailwind 4 reads it from a package. The
-///   resolver tries both.
-/// - `@reference`: the same as an `@import` of plain CSS.
-fn normalize_tailwind_path(directive: CssDirective, path: String) -> String {
-    match directive {
-        CssDirective::Reference => normalize_css_import_path(path, false),
-        _ => path,
-    }
-}
-
 /// Extract the source paths of `@import`, `@use`, `@forward`, `@plugin`,
 /// `@config` and `@reference` from a CSS/SCSS string.
 ///
@@ -240,8 +228,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
     };
 
     for cap in CSS_IMPORT_RE.captures_iter(stripped).filter(is_directive) {
-        let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3));
-        if let Some(m) = raw {
+        if let Some(m) = first_group(&cap, 1) {
             let (src, span) = trimmed_match_with_span(m);
             if !src.is_empty() && !is_css_url_import(&src) {
                 out.push(CssImportSource {
@@ -256,7 +243,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
 
     if is_scss {
         for cap in SCSS_USE_RE.captures_iter(stripped).filter(is_directive) {
-            if let Some(m) = cap.get(1).filter(|m| !m.as_str().trim().is_empty()) {
+            if let Some(m) = first_group(&cap, 1).filter(|m| !m.as_str().trim().is_empty()) {
                 let (raw, span) = trimmed_match_with_span(m);
                 out.push(CssImportSource {
                     normalized: normalize_css_import_path(raw.clone(), true),
@@ -272,7 +259,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
         .captures_iter(stripped)
         .filter(is_directive)
     {
-        if let Some(m) = cap.get(2) {
+        if let Some(m) = first_group(&cap, 2) {
             let directive = match &cap[1] {
                 "plugin" => CssDirective::Plugin,
                 "config" => CssDirective::Config,
@@ -281,7 +268,8 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
             let (raw, span) = trimmed_match_with_span(m);
             if !raw.is_empty() && !is_css_url_import(&raw) {
                 out.push(CssImportSource {
-                    normalized: normalize_tailwind_path(directive, raw.clone()),
+                    // Tailwind has its own lookup of a bare path.
+                    normalized: raw.clone(),
                     raw,
                     directive,
                     span,
@@ -291,6 +279,12 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
     }
 
     out
+}
+
+/// The path of a directive: the first group at or after `first` that matched.
+/// Each group has its own form of quotes.
+fn first_group<'s>(cap: &regex::Captures<'s>, first: usize) -> Option<regex::Match<'s>> {
+    (first..cap.len()).find_map(|group| cap.get(group))
 }
 
 pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {

@@ -265,14 +265,14 @@ fn css_plugin_directive_creates_plugin_dependency() {
 
 #[test]
 fn tailwind_directives_import_a_script_or_a_stylesheet() {
-    use fallow_types::extract::StyleImport::{Config, Css, Plugin};
+    use fallow_types::extract::StyleImport::{Config, Plugin, Reference};
     for (file, directive, source, style) in [
         ("a.css", "@plugin './plugin.js'", "./plugin.js", Plugin),
         ("a.scss", "@plugin 'daisyui'", "daisyui", Plugin),
         ("a.css", "@config '../tw.js'", "../tw.js", Config),
         ("a.css", "@config 'tw.js'", "tw.js", Config),
         ("a.css", "@config 'pkg/tw.js'", "pkg/tw.js", Config),
-        ("a.css", "@reference '#app.css'", "#app.css", Css),
+        ("a.css", "@reference '#app.css'", "#app.css", Reference),
         // The escaped quote does not end the string.
         (
             "a.css",
@@ -280,16 +280,34 @@ fn tailwind_directives_import_a_script_or_a_stylesheet() {
             "c",
             Plugin,
         ),
-        ("a.css", "@reference './app.css'", "./app.css", Css),
-        ("a.css", "@reference 'app.css'", "./app.css", Css),
+        // A string continues after an escaped line end.
+        (
+            "a.css",
+            "a { content: \"\\\r\n @plugin 'b'\" } @plugin 'c'",
+            "c",
+            Plugin,
+        ),
+        ("a.css", "@reference './app.css'", "./app.css", Reference),
+        ("a.css", "@reference 'app.css'", "app.css", Reference),
+        (
+            "a.css",
+            r#"@reference "./o'ne.css""#,
+            "./o'ne.css",
+            Reference,
+        ),
         // Tailwind reads this one, not Sass.
-        ("a.scss", "@reference 'tailwindcss'", "tailwindcss", Css),
+        (
+            "a.scss",
+            "@reference 'tailwindcss'",
+            "tailwindcss",
+            Reference,
+        ),
     ] {
         let info = parse_css(&format!("{directive};"), file);
         let [import] = info.imports.as_slice() else {
             panic!("{directive}: {:?}", info.imports);
         };
-        let imported = if style == Css {
+        let imported = if style == Reference {
             ImportedName::SideEffect
         } else {
             ImportedName::Default
