@@ -144,7 +144,7 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis then covers the whole project when the MR changes a Fallow config and the run compares a dead-code baseline
   FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
@@ -629,9 +629,11 @@ variables:
       check_input_rules gitlab "$FALLOW_COMMAND"
 
       # ── Auto changed-since in MR context ───────────────────────────
+      AUTO_CHANGED_SINCE=false
       if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$FALLOW_CHANGED_SINCE" ] && [ "$FALLOW_COMMAND" != "fix" ]; then
         if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
           FALLOW_CHANGED_SINCE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+          AUTO_CHANGED_SINCE=true
           echo "Auto-scoping to changed files (--changed-since ${FALLOW_CHANGED_SINCE:0:12})"
         fi
       fi
@@ -747,7 +749,6 @@ variables:
       ARGS+=(--root "$FALLOW_ROOT" --quiet --format json)
       [ -n "${FALLOW_CONFIG:-}" ] && ARGS+=(--config "$FALLOW_CONFIG")
       [ "${FALLOW_PRODUCTION:-}" = true ] && ARGS+=(--production)
-      [ -n "${FALLOW_CHANGED_SINCE:-}" ] && ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
       [ -n "${FALLOW_WORKSPACE:-}" ] && ARGS+=(--workspace "$FALLOW_WORKSPACE")
       [ -n "${FALLOW_CHANGED_WORKSPACES:-}" ] && ARGS+=(--changed-workspaces "$FALLOW_CHANGED_WORKSPACES")
       [ "${FALLOW_NO_CACHE:-}" = true ] && ARGS+=(--no-cache)
@@ -866,8 +867,102 @@ variables:
       EXTRA_ARGS=()
       if [ "${#FILTERED_EXTRA_ARGS[@]}" -gt 0 ]; then
         EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
-        RUN_ARGS+=("${EXTRA_ARGS[@]}")
       fi
+
+      # ── Config change with a dead-code baseline ────────────────────
+      # A Fallow config can add findings in files that the merge request does
+      # not change. The change scope hides them, so a comparison with the
+      # dead-code baseline then covers the whole project. The mutation run is
+      # complete at this point and used the changed lines.
+
+      # Prints the first Fallow config that the merge request changes. The
+      # CLI reads the config of FALLOW_ROOT or of the nearest parent
+      # directory, and FALLOW_CONFIG relative to the working directory.
+      changed_fallow_config() {
+        local base top dir name path changed
+        local -a paths=()
+        base=$(git merge-base "$SCOPE_BASE" HEAD 2> /dev/null) || base=$SCOPE_BASE
+        top=$(git rev-parse --show-toplevel 2> /dev/null) || return 0
+        # Git cannot find the prefix of a FALLOW_ROOT that does not exist. The
+        # analysis reports that error.
+        dir=$(cd "$FALLOW_ROOT" 2> /dev/null && git rev-parse --show-prefix 2> /dev/null) || return 0
+        while :; do
+          for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
+            paths+=("$top/$dir$name")
+          done
+          [ -n "$dir" ] || break
+          dir=${dir%/}
+          case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
+        done
+        [ -z "${FALLOW_CONFIG:-}" ] || paths+=("$FALLOW_CONFIG")
+        for path in "${paths[@]}"; do
+          # Git refuses a path outside the checkout. The merge request cannot
+          # change such a file.
+          changed=$(git --literal-pathspecs diff --name-only "$base" HEAD -- "$path" 2> /dev/null) || continue
+          if [ -n "$changed" ]; then
+            printf '%s\n' "$changed"
+            return 0
+          fi
+        done
+      }
+
+      # True when the run compares a dead-code baseline. The arguments are
+      # those of the analysis. A combined run reads this baseline only for
+      # dead-code and architecture.
+      compares_dead_code_baseline() {
+        local arg previous="" only="," skip="," baseline="$CI_BASELINE" reads_config=true
+        for arg in "$@"; do
+          case "$previous" in
+            --baseline) baseline=$arg ;;
+            --only-analyses) only="$only$arg," ;;
+            --skip-analyses) skip="$skip$arg," ;;
+          esac
+          previous=$arg
+          case "$arg" in
+            --) break ;;
+            --baseline=*) baseline=${arg#*=} ;;
+            --only-analyses=*) only="$only${arg#*=}," ;;
+            --skip-analyses=*) skip="$skip${arg#*=}," ;;
+            --no-baseline|--save-baseline|--save-baseline=*) reads_config=false ;;
+          esac
+        done
+        case "$FALLOW_COMMAND" in
+          dead-code|architecture) ;;
+          "")
+            if [[ "$only" = *[!,]* ]]; then
+              [[ "$only" = *,dead-code,* || "$only" = *,architecture,* ]] || return 1
+            elif [[ "$skip" = *,dead-code,* && "$skip" = *,architecture,* ]]; then
+              return 1
+            fi
+            ;;
+          *) return 1 ;;
+        esac
+        [ -z "$baseline" ] || return 0
+        [ "$reads_config" = true ] || return 1
+        local -a show=(fallow config show --root "$FALLOW_ROOT")
+        [ -z "${FALLOW_CONFIG:-}" ] || show+=(--config "$FALLOW_CONFIG")
+        # The analysis reports an invalid config, so its message is discarded.
+        "${show[@]}" 2> /dev/null | jq -e '.baselines.dead_code | strings | length > 0' > /dev/null 2>&1
+      }
+
+      if [ -n "$FALLOW_CHANGED_SINCE" ]; then
+        CHANGED_CONFIG=$(changed_fallow_config)
+        if [ -n "$CHANGED_CONFIG" ] && compares_dead_code_baseline "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}; then
+          if [ "$AUTO_CHANGED_SINCE" != true ]; then
+            echo "WARNING: '$CHANGED_CONFIG' changed, but FALLOW_CHANGED_SINCE limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
+          else
+            FALLOW_CHANGED_SINCE=""
+            if [ -z "$SCOPE_DIFF" ] && [ -n "$FALLOW_DIFF_FILE" ]; then
+              echo "WARNING: '$CHANGED_CONFIG' changed, but FALLOW_DIFF_FILE limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
+            else
+              export FALLOW_DIFF_FILE=""
+              echo "WARNING: The analysis covers the whole project because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
+            fi
+          fi
+        fi
+      fi
+      [ -z "$FALLOW_CHANGED_SINCE" ] || RUN_ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
+      RUN_ARGS+=(${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
       # Either the score or the severity gate can fail. A section selector
       # hides complexity findings. Keep all default sections when none is set.
       if [ "$FALLOW_COMMAND" = health ]; then
@@ -1085,7 +1180,9 @@ variables:
           echo "Posting inline MR review..."
           export MAX_COMMENTS="$FALLOW_MAX_COMMENTS"
           export CHANGED_SINCE="$FALLOW_CHANGED_SINCE"
-          bash /tmp/fallow-scripts/review.sh || echo "WARNING: MR review failed"
+          # A review discussion needs a line of the merge request diff, also
+          # when the analysis covers the whole project.
+          FALLOW_DIFF_FILE="${FALLOW_DIFF_FILE:-$SCOPE_DIFF}" bash /tmp/fallow-scripts/review.sh || echo "WARNING: MR review failed"
         else
           echo "WARNING: review.sh not available, skipping MR review"
         fi

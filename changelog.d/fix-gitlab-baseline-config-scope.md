@@ -1,0 +1,3 @@
+### Changed
+
+- **The GitLab template reports the dead-code baseline drift of a config change in the merge request.** The template limited each merge request job to the changed files. A merge request that changed the Fallow config passed, although the config change added findings in other files. The analysis now covers the whole project when the merge request changes a Fallow config and the run compares a dead-code baseline. The job log has a warning, and the MR comment lists the findings. A merge request that passed before can fail. The mutation run and the inline review keep the changed lines. To keep the old scope, set `FALLOW_CHANGED_SINCE: "$CI_MERGE_REQUEST_DIFF_BASE_SHA"`. (Closes [#7328](https://github.com/fallow-rs/fallow/issues/7328))
