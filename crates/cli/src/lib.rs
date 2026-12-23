@@ -373,12 +373,16 @@ fn redirect_report_to_file(
 
 /// Commit the report file after rendering and print the stderr confirmation
 /// (suppressed by `--quiet`). Returns the error exit code on a write failure.
+/// A reader that closes its pipe early keeps the exit code, as on stdout.
 fn finalize_report_file(
     path: &std::path::Path,
     quiet: bool,
     output: fallow_config::OutputFormat,
 ) -> Result<(), ExitCode> {
     if let Err(e) = report::sink::flush() {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
         return Err(emit_input_error(
             &format!("failed to write {}: {e}", path.display()),
             output,
@@ -981,7 +985,7 @@ fn dispatch_and_finalize(
         Some(cmd) => dispatch_subcommand(cmd, dispatch),
     };
 
-    let exit_code = if requests::comparison_failed() {
+    let exit_code = if requests::run_incomplete() {
         exit_codes::exit_invalid_input()
     } else if (exit_code == ExitCode::SUCCESS || exit_code == exit_codes::exit_gate_failed())
         && let Some(verdict) = exit_codes::ci_exit()

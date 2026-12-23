@@ -16,7 +16,7 @@ By default, `fallow duplication` excludes two independent groups of files before
 | `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker. |
 | `--mode` | `exact\|structural\|loose` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose) |
 | `--near` | `bool` | `false` | Enable function-scoped near-miss clone detection |
-| `--min-tokens` | `string` | - | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |
+| `--min-tokens` | `string` | - | Minimum token count for a clone group, 1 or more. Defaults to the config file value, or `50` if unset |
 | `--min-lines` | `string` | - | Minimum line count for a clone group. Defaults to the config file value, or `5` if unset |
 | `--min-occurrences` | `string` | - | Minimum number of instances before reporting a clone group. Raise this to skip pair-only clones and focus on wider duplication. Defaults to the config file value, or `2` if unset |
 | `--skip-local` | `bool` | `false` | Report only the clone groups with instances in two or more directories |

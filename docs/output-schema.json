@@ -32189,7 +32189,7 @@
         {
           "type": "string",
           "const": "sarif-file",
-          "description": "`--sarif-file <path>`: also write the findings as a SARIF document at\n`path`. Not applied means the file was never written, so a consumer\nuploading it to code scanning has nothing to upload. The primary report\non stdout is unaffected, which is why the run neither fails nor says\nanything else about it."
+          "description": "`--sarif-file <path>`: also write the findings as a SARIF document at\n`path`. Not applied means the file was never written, so a consumer\nuploading it to code scanning has nothing to upload. The primary report\non stdout is complete, and the exit code is 2, unless the reader of a\npipe closed it early."
         },
         {
           "type": "string",
@@ -32209,7 +32209,7 @@
         {
           "type": "string",
           "const": "artifact",
-          "description": "The request produces a secondary file beside the report. Not applied\nmeans that file was not written, so anything consuming it has nothing to\nread. The report on stdout and the exit code are unaffected, and nothing\nabout the run's scope changed."
+          "description": "The request produces a secondary file beside the report. Not applied\nmeans that file was not written, so anything consuming it has nothing to\nread. The report on stdout is complete and nothing about the run's scope\nchanged. The exit code is 2, unless the reader of a pipe closed it early."
         }
       ],
       "description": "What a request governs, and therefore what its failure means.\n\nPublished on every entry so a consumer selects on the class rather than on\na name list. Without it the one sentence a consumer can write for the whole\nobject (\"the report is wider than requested\") is false for any request that\ndoes not narrow, which is how a failed `--sarif-file` write came to be\nreported as an unscoped run. A request name added later carries its own\nclass, so a consumer written today keeps saying the right thing about it.\n\nThe value set is open, like the names and the statuses: read a class this\nbuild does not recognise as \"some request\", not as an error, and do not read\nit as `scope`."

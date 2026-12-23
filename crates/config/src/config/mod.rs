@@ -68,7 +68,7 @@ pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplication_config::{
     DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
     ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
-    removed_v3_mode_replacement,
+    removed_v3_mode_replacement, validate_min_tokens,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;

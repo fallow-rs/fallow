@@ -216,7 +216,7 @@ fn a_failed_write_keeps_the_file_at_the_path() {
     std::fs::write(root.join("report.out"), "the report of an earlier run").expect("write report");
 
     for format in ["sarif", "codeclimate", "json"] {
-        for (option, code) in [("--output-file", 2), ("--sarif-file", 1)] {
+        for option in ["--output-file", "--sarif-file"] {
             for name in ["report.out", "lib.ts", "missing.out"] {
                 let out = root.join(name);
                 let before = std::fs::read(&out).ok();
@@ -233,7 +233,7 @@ fn a_failed_write_keeps_the_file_at_the_path() {
                 let messages =
                     String::from_utf8_lossy(&[result.stdout, result.stderr].concat()).into_owned();
                 let case = format!("{option} {name} {format}: {messages}");
-                assert_eq!(result.status.code(), Some(code), "{case}");
+                assert_eq!(result.status.code(), Some(2), "{case}");
                 assert!(messages.contains(name), "the error names the file: {case}");
                 assert!(std::fs::read(&out).ok() == before, "{case}");
             }

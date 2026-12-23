@@ -220,6 +220,15 @@ fn min_occurrences_from_param(value: Option<u32>) -> Result<Option<usize>, Strin
     }
 }
 
+fn min_tokens_from_param(value: Option<u32>) -> Result<Option<usize>, String> {
+    let value = value.map(|value| value as usize);
+    if let Some(tokens) = value {
+        fallow_config::validate_min_tokens(tokens)
+            .map_err(|reason| validation_error_body(format!("min_tokens {reason}")))?;
+    }
+    Ok(value)
+}
+
 fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
     fallow_engine::programmatic::validate_duplication_threshold(value)
         .map_err(|err| validation_error_body(err.message))
@@ -230,6 +239,14 @@ fn max_crap_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
         .map(fallow_engine::resolved_run::validate_max_crap)
         .transpose()
         .map_err(|reason| validation_error_body(format!("Invalid max_crap: {reason}")))
+}
+
+fn since_from_param(value: Option<&str>) -> Result<Option<String>, String> {
+    let value = api_runtime::non_empty_string(value);
+    if let Some(since) = &value {
+        fallow_engine::churn::parse_since(since).map_err(validation_error_body)?;
+    }
+    Ok(value)
 }
 
 /// Reject an empty or whitespace-only required string. The error is the plain

@@ -5269,7 +5269,7 @@
           "name": "--min-tokens",
           "type": "string",
           "required": false,
-          "description": "Minimum token count for a clone group. Defaults to the config file value, or `50` if unset"
+          "description": "Minimum token count for a clone group, 1 or more. Defaults to the config file value, or `50` if unset"
         },
         {
           "name": "--min-lines",

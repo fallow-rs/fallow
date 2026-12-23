@@ -537,7 +537,7 @@ impl ToApiOptions for DuplicationOptions {
             )?,
             mode: parse_duplication_mode(value.mode)?,
             near: value.near,
-            min_tokens: value.min_tokens.map(|n| n as usize),
+            min_tokens: analysis_input::min_tokens(value.min_tokens)?,
             min_lines: value.min_lines.map(|n| n as usize),
             min_occurrences: match value.min_occurrences {
                 Some(n) if n < 2 => {
@@ -717,7 +717,7 @@ impl ToApiOptions for ComplexityOptions {
             }),
             ownership_emails: parse_ownership_email_mode(value.ownership_emails)?,
             effort: parse_target_effort(value.effort)?,
-            since: value.since,
+            since: analysis_input::since(value.since)?,
             min_commits: value.min_commits,
             coverage: value.coverage.map(std::path::PathBuf::from),
             coverage_root: value.coverage_root.map(std::path::PathBuf::from),

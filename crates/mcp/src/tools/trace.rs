@@ -24,7 +24,8 @@ use super::{
         call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
         typed_api_value, typed_tool_result,
     },
-    duplication_mode_from_param, min_occurrences_from_param, require_non_empty,
+    duplication_mode_from_param, min_occurrences_from_param, min_tokens_from_param,
+    require_non_empty,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     typed_validation_error_body, validation_error_body,
 };
@@ -379,7 +380,7 @@ pub(super) fn trace_clone_options_from_params(
             .analysis,
             mode: duplication_mode_from_param(params.mode.as_deref())?,
             near: params.near,
-            min_tokens: params.min_tokens.map(|value| value as usize),
+            min_tokens: min_tokens_from_param(params.min_tokens)?,
             min_lines: params.min_lines.map(|value| value as usize),
             min_occurrences: min_occurrences_from_param(params.min_occurrences)?,
             threshold: super::duplication_threshold_from_param(params.threshold)?,

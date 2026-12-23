@@ -16,7 +16,7 @@ use crate::runtime_support::{AnalysisKind, GroupBy};
 mod min_occurrences;
 use crate::{doctor, flags, mutation_cli, security, similar_code_cli, viz};
 use fallow_engine::programmatic::decision_surface as audit_decision_surface;
-use min_occurrences::parse_min_occurrences;
+use min_occurrences::{parse_min_occurrences, parse_min_tokens};
 
 #[path = "cli_args_root.rs"]
 mod root_args;

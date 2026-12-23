@@ -137,7 +137,7 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
 /// health view omitted the findings section).
 pub fn print_exit_reason_with_hint(reason: &ExitReason<'_>, extra_hint: Option<&str>) {
     if let Some(line) =
-        format_exit_reason_line(reason, extra_hint, crate::requests::comparison_failed())
+        format_exit_reason_line(reason, extra_hint, crate::requests::run_incomplete())
     {
         eprintln!(
             "{}",
@@ -149,11 +149,11 @@ pub fn print_exit_reason_with_hint(reason: &ExitReason<'_>, extra_hint: Option<&
 fn format_exit_reason_line(
     reason: &ExitReason<'_>,
     extra_hint: Option<&str>,
-    comparison_failed: bool,
+    run_incomplete: bool,
 ) -> Option<String> {
-    // An incomplete comparison elevates the process exit code to 2 in `lib.rs`,
+    // An incomplete comparison or an unwritten report file elevates the process exit code to 2 in `lib.rs`,
     // so an `Exit code 1` gate line on stderr would contradict the actual exit.
-    if comparison_failed {
+    if run_incomplete {
         return None;
     }
     if !reason.quiet && matches!(reason.output, fallow_config::OutputFormat::Human) {
@@ -679,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn exit_reason_line_is_suppressed_when_comparison_failed() {
+    fn exit_reason_line_is_suppressed_when_the_run_is_incomplete() {
         let mut gates = GateOutcomes::new();
         gates.insert(
             GateName::ErrorSeverityFindings,

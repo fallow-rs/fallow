@@ -17,9 +17,25 @@ pub fn max_crap(value: Option<f64>) -> napi::Result<Option<f64>> {
         .map_err(|reason| invalid(format!("Invalid maxCrap: {reason}")))
 }
 
+pub fn min_tokens(value: Option<u32>) -> napi::Result<Option<usize>> {
+    let value = value.map(|tokens| tokens as usize);
+    if let Some(tokens) = value {
+        fallow_config::validate_min_tokens(tokens)
+            .map_err(|reason| invalid(format!("minTokens {reason}")))?;
+    }
+    Ok(value)
+}
+
 pub fn min_score(value: Option<f64>) -> napi::Result<Option<f64>> {
     validate_min_score(value)
         .map_err(|error| invalid(error.message.replace("min_score", "minScore")))
+}
+
+pub fn since(value: Option<String>) -> napi::Result<Option<String>> {
+    if let Some(since) = &value {
+        fallow_engine::churn::parse_since(since).map_err(invalid)?;
+    }
+    Ok(value)
 }
 
 pub fn check_tolerance(value: Option<&str>) -> napi::Result<()> {

@@ -37,7 +37,7 @@ use rustc_hash::FxHashSet;
 /// original value, which is the same value they would have computed.
 static CHANGED_SINCE_OUTCOME: OnceLock<RequestOutcome> = OnceLock::new();
 
-pub use fallow_output::exit_code::{comparison_failed, incomplete_comparison};
+pub use fallow_output::exit_code::{incomplete_comparison, run_incomplete, unwritten_report_file};
 
 /// The changed files of an applied `--changed-since` request, normalized the
 /// way the result filter normalizes them, so the scope count and the filter
@@ -216,9 +216,9 @@ pub fn record_sarif_file_applied(path: &Path) {
 /// Record a `--sarif-file` document that was not written, with the reason token
 /// and the sentence the CLI also printed.
 ///
-/// The exit code does not move: the primary report is complete and the run
-/// still exits on its findings, so this is the only channel that says the
-/// secondary artefact is missing (issue #2690).
+/// The entry does not set the exit code. The writer calls
+/// [`unwritten_report_file`] for each failure except a reader that closed its
+/// pipe.
 pub fn record_sarif_file_failure(path: &Path, reason: &str, message: String) {
     let _ = SARIF_FILE_OUTCOME.set(RequestOutcome::not_applied(
         RequestName::SarifFile,

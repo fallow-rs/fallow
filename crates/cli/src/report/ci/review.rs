@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::diff_filter::DiffIndex;
 use super::pr_comment::review_conclusion;
-use crate::exit_codes::{EXIT_INVALID_INPUT, comparison_failed, exit_invalid_input};
+use crate::exit_codes::{EXIT_INVALID_INPUT, exit_invalid_input, run_incomplete};
 use crate::report::emit_json;
 use fallow_output::PrDecisionConclusion;
 use fallow_output::{
@@ -359,7 +359,7 @@ fn print_review_envelope_from_ci_findings(
             return exit_invalid_input();
         }
     };
-    value["exit_code"] = if comparison_failed() {
+    value["exit_code"] = if run_incomplete() {
         EXIT_INVALID_INPUT
     } else {
         notes.exit_code

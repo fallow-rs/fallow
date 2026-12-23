@@ -1112,7 +1112,11 @@ fn write_sarif_file_creates_parent_dir_and_writes_valid_sarif() {
     let output = output_with(vec![finding], 0);
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("nested/out.sarif");
-    write_sarif_file(&output, root, &path).expect("write succeeds and creates parent dir");
+    crate::report::sarif::write_sarif_document_to_file(
+        &path,
+        true,
+        &sarif::sarif_document(&output, root),
+    );
     let written = std::fs::read_to_string(&path).expect("file exists");
     let sarif: serde_json::Value = serde_json::from_str(&written).expect("valid SARIF JSON");
     assert_eq!(sarif["version"], "2.1.0");
