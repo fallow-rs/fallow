@@ -546,7 +546,7 @@ pub use mutation::{
     MutationTypecheckSkipReason, MutationUnmatchedPath, MutationUnplannedEdge, MutationVerdict,
     MutationVerdictInput, MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion,
     MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
-    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, UNRELIABLE_BASELINE_CODE,
+    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, UNPROVEN_KILL_CODE, UNRELIABLE_BASELINE_CODE,
     serialize_mutation_inspect_json_output, serialize_mutation_json_output,
     serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
 };

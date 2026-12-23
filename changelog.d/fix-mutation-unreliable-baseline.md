@@ -10,6 +10,5 @@
   such a run exits `2` with `FALLOW_MUTATION_UNRELIABLE_BASELINE`, so the gate
   does not pass. The report is `partial`, so `--compare` does not accept it.
   Fallow sees the problem only when control runs fail, so a run
-  without this error can also have wrong `killed` results
-  ([#7324](https://github.com/fallow-rs/fallow/issues/7324)).
+  without this error is not proof of a reliable run.
   (Closes [#7302](https://github.com/fallow-rs/fallow/issues/7302))

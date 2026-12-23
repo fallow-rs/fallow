@@ -1414,6 +1414,7 @@ exception (see [Timeouts](#timeouts)).
 | `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
 | `killed` (non-assertion error under load) | `killed` by the same test, or by an assertion failure | `killed` |
 | `killed` (non-assertion error under load) | `killed` by an error of another test | one more run with the two killing tests: `killed` when one of them fails again, else `flaky` |
+| `killed` by an error of a test that then fails without the mutant | any | the retry result, `flaky` for a `timeout` with no proof |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1569,6 +1570,43 @@ exception (see [Timeouts](#timeouts)).
   stays: a test that passes alone but fails after only some of its earlier
   tests, and a file whose tests run concurrently, where the report order is
   not the run order.
+- A test can throw because of the mutant, or because the host has no free
+  network port. Both give a kill by an `error` (issue #7324). Such a kill is
+  thus open until its killing test passes in a later control run. This run
+  has no active mutant, and it has the earlier tests of the file, as in the
+  dry run. One control run proves each open kill of its test file.
+  - A worker does these control runs when it has no more jobs. It also does
+    one between two mutant runs when a file has an open kill that is 10
+    seconds old and gets one more. Such a control run starts only when its
+    estimate keeps these runs below 5% of the worker time.
+  - When an error comes from no test, the test file of the error must run
+    without it. When the runner does not name the file, each file of the
+    mutant run must do so.
+  - When the killing test fails in the control run, the kill is no evidence,
+    and the test is a baseline failure. The mutant runs again without the
+    test, and that run decides the status. After the retries there is no
+    more run: the mutant is then `runtime_error`, with an `errors[]` entry of
+    the code `unproven-kill`. A mutant that another test also killed stays
+    `killed`.
+  - The mutant of an `unproven-kill` entry is not in the score. For
+    `--min-score`, it counts as a survivor, because no test detects it. Thus a
+    gate does not pass because a flaky test took a mutant out of the score.
+  - A mutant that `--mutant-time-cap` ran in stages can lose the kill that
+    ended its stages. When the tests of these stages do not detect it again,
+    it is `pending` with the reason `mutant-time-cap`.
+  - The result cache does not store a kill without proof. When the
+    `--time-budget` deadline or a signal comes before the control run, the
+    mutant stays `killed`, and a later run does it again. The first pass keeps
+    time free for the control runs.
+  - For an edit of `--mutants`, the control run is a dry run of the test file
+    with no edit. A test ID that more than one test has gives no proof there.
+  - A kill by an assertion failure, and a kill for which the runner gives no
+    failure kind, get no such control run. A loss that starts and ends between
+    two control runs is not seen.
+
+  A short run gets one more run of each test file with an `error` kill, for
+  each phase of the run. A longer run also gets the control runs between the
+  mutant runs, inside the 5% limit.
 - A retry starts only before the `--time-budget` deadline. A mutant that
   gets no retry keeps its first status, and the completion is `partial`
   (`time-budget`).
@@ -2025,6 +2063,11 @@ mutant. Their results decide no mutant status.
     the dry run. A mutant past a limit stays `pending`. A mutant stays
     `survived` when each covering test passed in one of its runs, also when a
     later retry lost a test.
+  - In such a run, a mutant is also `runtime_error` when it has only `error`
+    kills that no control run proves (see [Retries](#retries)). A control run can
+    pass by chance while the host has almost no free port. A kill up to 60
+    seconds before or after a control run that contradicts the dry run is
+    thus not proven.
   - `baseline_failures[]` names each test that contradicts the dry run. The
     completion is thus `partial`, and `--compare` does not accept the report.
   - A run with a minimum score or a minimum coverage then exits `2` with
@@ -2035,8 +2078,9 @@ mutant. Their results decide no mutant status.
     entry alone. When no mutant has a test result, the run exits `2` with
     `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
   - **A run without this entry is not proof of a reliable run.** Fallow sees
-    the problem only when control runs fail. A `killed` mutant can also come
-    from this cause, with or without the entry (issue #7324).
+    the problem only when control runs fail. A kill by an assertion failure
+    has no control run, so it can also come from this cause, with or without
+    the entry.
   - Run again with a lower `--concurrency`. The tests then use fewer ports at
     the same time. This makes the problem less probable, but it does not
     exclude it. A single test file can also use all ports.
@@ -3064,7 +3108,9 @@ invalidate a stored result. Each cache entry records this limit in
 `not_keyed`, and the report repeats it in `cache.not_keyed`.
 
 - A `flaky`, `runtime_error`, or `pending` result is never stored. A control
-  run (see Run-path self-check) is never stored. A confirmed `timeout` result
+  run (see Run-path self-check) is never stored. A kill by an `error` whose
+  test did not pass in a later control run is not stored. A confirmed
+  `timeout` result
   is stored with its `timeout_cause` (from a settled loop budget, a fast
   control run, or a doubled-timeout retry). A survivor or timeout that the
   time budget left without a retry is not stored. A survivor or timeout of a
@@ -4106,6 +4152,11 @@ outcome journal keeps them.
   survivor after the first run of the mutant, and the line of another
   survivor after its retry. The run writes one line with one write call and
   flushes it to disk.
+- A kill by an `error` waits for its control run (see [Retries](#retries)), and
+  for 60 seconds after the kill. After this time, no later control run can show
+  that the kill is wrong. The other such kills get their line at the end of the
+  run. A run that a crash ends thus loses the `error` kills that have no line
+  yet, and a resumed run does them again.
 - A `timeout`, `flaky`, `runtime_error`, `no_coverage` or `pending` result
   is never in the journal. A survivor that the deadline kept from its retry
   is not in it. These mutants run again in a resumed run.

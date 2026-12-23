@@ -206,6 +206,7 @@ enum State {
     WatchdogProof,
     CheckError,
     RepeatError,
+    ProveRepeat,
     RepeatPass,
     ConfirmPass,
     Alone,
@@ -273,6 +274,11 @@ impl State {
                 (Mutant(Kill), Done(Killed)),
                 (Mutant(Pass), Done(Flaky)),
                 (Mutant(TimedOut), Done(Flaky)),
+                (Mutant(Error), ProveRepeat),
+            ],
+            ProveRepeat => vec![
+                (Control(Pass), Done(Killed)),
+                (Control(Kill), Done(RuntimeError)),
             ],
             RepeatPass | ConfirmPass => vec![
                 (Mutant(Pass), Done(Survived)),

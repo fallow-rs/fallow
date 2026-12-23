@@ -1,6 +1,9 @@
 //! The cap of test time of one mutant and the cheapest-first order (issue
 //! #5501).
 
+use std::sync::atomic::AtomicBool;
+
+use super::load_resilience_tests::error_kill;
 use super::*;
 use crate::mutation::scheduler::MutantOutcomeFlags;
 
@@ -491,4 +494,74 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     assert_eq!(journal.ids(), vec!["m2".to_owned()]);
     assert!(!outcome.cache_keys.contains_key("m1"));
     assert_eq!(cache.record(&outcome).stored, 1);
+}
+
+/// The kill of the first stage is no evidence, because `t1` then fails with no
+/// active mutant. The test of the other stage did not run, so the mutant is
+/// no survivor.
+#[test]
+fn a_mutant_is_pending_when_the_kill_that_ended_its_stages_is_void() {
+    let controls = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        |_, run| {
+            Ok(if run.test_ids.contains(&tid("t1")) {
+                error_kill(run, &tid("t1"), 5.0)
+            } else {
+                passing_control(run)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        let is_first = controls.fetch_add(1, Ordering::SeqCst) == 0;
+        Ok(if !is_first && run.test_ids.contains(&tid("t1")) {
+            error_kill(run, &tid("t1"), 5.0)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert_eq!(outcome.capped["m1"].tests_run, 2);
+    assert!(!outcome.cache_keys.contains_key("m1"));
+}
+
+/// The companion does not name the test file that did not load. Each file of
+/// the run can be the cause, so each of them needs a control run.
+#[test]
+fn a_load_error_with_no_test_file_needs_a_control_run_of_each_file() {
+    let is_lost = Arc::new(AtomicBool::new(false));
+    let lost_in_control = Arc::clone(&is_lost);
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..config(1)
+    };
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = wide_dry();
+            for ids in dry.hits.values_mut() {
+                *ids = vec!["m1".into(), "m2".into()];
+            }
+            dry
+        },
+        move |_, run| {
+            is_lost.fetch_or(run.mutant_id.as_deref() == Some("m2"), Ordering::SeqCst);
+            Ok(load_failure(run))
+        },
+    ))
+    .with_control(move |_, run| {
+        let is_lost = lost_in_control.load(Ordering::SeqCst);
+        Ok(if is_lost && run.test_ids.contains(&t3()) {
+            load_failure(run)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
+    assert!(!outcome.cache_keys.contains_key("m2"));
+    assert_eq!(journal.ids(), Vec::<String>::new());
 }

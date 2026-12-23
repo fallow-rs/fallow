@@ -7,6 +7,7 @@ use crate::mutation::scheduler::ScheduleConfigFlags;
 use fallow_output::{MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::Ready;
+use super::control::ControlMemo;
 use super::verdict::Verdict;
 use super::{
     Attempt, DryRunFacts, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
@@ -253,14 +254,21 @@ pub(super) fn record_stored(
 }
 
 /// Adds a final result of `job` to the journal of `config`. A job without a
-/// key has no journal.
-fn journal_result(config: &ScheduleConfig, job: &Job, result: &CachedResult) {
+/// key has no journal. A kill by an error waits for its proof, see
+/// [`super::error_proof`].
+fn journal_result(
+    (config, memo): (&ScheduleConfig, &ControlMemo),
+    job: &Job,
+    result: &CachedResult,
+) {
     if (config.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || !config.targets.is_empty())
         && !result.kill_matrix_complete
     {
         return;
     }
-    if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
+    if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key)
+        && !memo.error_kills.hold(&job.id, key, result)
+    {
         journal.append(&job.id, key, result);
     }
 }
@@ -268,7 +276,11 @@ fn journal_result(config: &ScheduleConfig, job: &Job, result: &CachedResult) {
 /// Journals the first run of a job when its status is final: a kill, a
 /// mutant that no target kills, or a survivor with no retry. Each job that
 /// gets a retry, and each other status, runs again in a later run.
-pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &Attempt) {
+pub(super) fn journal_first_run(
+    (config, memo): (&ScheduleConfig, &ControlMemo),
+    job: &Job,
+    attempt: &Attempt,
+) {
     let final_status = matches!(
         attempt.status,
         MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
@@ -281,7 +293,7 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
         return;
     }
     journal_result(
-        config,
+        (config, memo),
         job,
         &CachedResult {
             status: attempt.status,
@@ -298,7 +310,7 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
 /// Only final kills and survivors with all covering tests can be resumed.
 /// Timeout confirmation uses the same decision as the report.
 pub(super) fn journal_verdict(
-    config: &ScheduleConfig,
+    context: (&ScheduleConfig, &ControlMemo),
     job: &Job,
     attempt: &Attempt,
     verdict: Verdict,
@@ -310,7 +322,7 @@ pub(super) fn journal_verdict(
         return;
     }
     journal_result(
-        config,
+        context,
         job,
         &CachedResult {
             status: verdict.status,

@@ -2749,8 +2749,12 @@ fn a_mutant_that_throws_at_module_load_stays_killed_when_its_tests_pass_without_
         .collect();
     assert_eq!(
         controls,
-        vec![vec![tid("t1")], vec![tid("t1"), tid("t2")]],
-        "the self-check, then one control run for the shared test set of m2 and m3"
+        vec![
+            vec![tid("t1")],
+            vec![tid("t1"), tid("t2")],
+            vec![tid("t1"), tid("t2")],
+        ],
+        "the self-check, one control run for the shared test set of m2 and m3, and the proof of both kills at the end"
     );
     assert!(
         outcome
@@ -2876,8 +2880,8 @@ fn a_zero_test_kill_whose_tests_fail_without_the_mutant_is_a_runtime_error() {
         .collect();
     assert_eq!(
         controls,
-        vec![vec![tid("t1")], vec![tid("t1"), tid("t2")]],
-        "the memo answers the control of m3 (t1) from the self-check"
+        vec![vec![tid("t1")], vec![tid("t1"), tid("t2")], vec![tid("t1")],],
+        "the memo answers the control of m3 (t1) from the self-check, and the last run proves the kill of m3"
     );
 }
 
@@ -2916,8 +2920,8 @@ fn a_signal_runtime_error_in_a_control_run_does_not_memoize_or_settle() {
     assert_eq!(status(&outcome, "m3"), MutantStatus::Killed);
     assert_eq!(
         control_calls.load(Ordering::SeqCst),
-        2,
-        "transient signal runtime_error in control_run retries instead of memoizing Failed"
+        3,
+        "transient signal runtime_error in control_run retries instead of memoizing Failed, and the last run proves the kills"
     );
 }
 
@@ -3856,6 +3860,8 @@ mod adopt_tests;
 mod concurrency_tests;
 #[path = "dry_store_tests.rs"]
 mod dry_store_tests;
+#[path = "error_proof_tests.rs"]
+mod error_proof_tests;
 #[path = "evidence_tests.rs"]
 mod evidence_tests;
 #[path = "ignore_static_tests.rs"]

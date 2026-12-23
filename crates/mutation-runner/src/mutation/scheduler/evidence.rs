@@ -11,6 +11,7 @@ pub(super) struct Dispatch {
     pub(super) load_kill: bool,
     pub(super) has_error_killer: bool,
     pub(super) loop_rest: Vec<String>,
+    pub(super) errors: error_proof::RunErrors,
 }
 
 struct Observation {
@@ -181,12 +182,14 @@ impl Worker<'_> {
         attempt.host_retry = host_retry;
         let mut rest = Vec::new();
         let mut has_error_killer = false;
+        let mut errors = error_proof::RunErrors::default();
         if let Some(result) = run.result {
             if bail && attempt.status == MutantStatus::Timeout {
                 rest = loop_rest::unrun_after_loop(tests, &result);
             }
             attempt = Attempt::of_run(job, tests, &result, attempt, bail);
             has_error_killer = error_kill::has_error_killer(&result, &attempt, bail);
+            errors = error_proof::RunErrors::of(&result);
             self.note_slow_run(job, &attempt);
         }
         Ok(Dispatch {
@@ -194,6 +197,7 @@ impl Worker<'_> {
             load_kill,
             has_error_killer,
             loop_rest: rest,
+            errors,
         })
     }
 }

@@ -13,7 +13,7 @@ use fallow_output::{
     MutationIncompleteReason, MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile,
     MutationPlanMutant, MutationReport, MutationRunFinding, MutationSkippedFile,
     MutationStatusCounts, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
-    UNRELIABLE_BASELINE_CODE,
+    UNPROVEN_KILL_CODE, UNRELIABLE_BASELINE_CODE,
 };
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashSet;
@@ -625,12 +625,34 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
 /// for a run with an `unreliable-baseline` error. Such a run has `runtime_error`
 /// mutants that are in neither value, so a value over the minimum proves
 /// nothing.
+///
+/// A mutant with an `unproven-kill` error is not in the score of the report. No
+/// test detects it, so it counts as a survivor here. Without this rule, a gate
+/// could pass because a test of the project is flaky.
 #[must_use]
 pub fn gate_measurements(report: &MutationReport) -> (Option<f64>, Option<f64>) {
     if has_unreliable_baseline(report) {
         return (None, None);
     }
-    (report.summary.score, report.summary.coverage)
+    let unproven: FxHashSet<&str> = report
+        .errors
+        .iter()
+        .filter(|error| error.code == UNPROVEN_KILL_CODE)
+        .filter_map(|error| error.mutant_id.as_deref())
+        .collect();
+    let unproven = report
+        .mutants
+        .iter()
+        .filter(|mutant| {
+            unproven.contains(mutant.location.mutant_id.as_str())
+                && !fallow_output::is_reverted_change(mutant)
+        })
+        .count();
+    let score = match unproven {
+        0 => report.summary.score,
+        more => report.summary.counts.score_with_survivors(more),
+    };
+    (score, report.summary.coverage)
 }
 
 /// The error of a run with an enforced gate and an `unreliable-baseline`

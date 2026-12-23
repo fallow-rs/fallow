@@ -8,14 +8,14 @@ use super::*;
 use crate::mutation::protocol::Adopted;
 use crate::mutation::scheduler::dry_store::StoredTest;
 
-const TESTS: usize = 8;
+pub(super) const TESTS: usize = 8;
 
 /// The duration of a run that is slow for each job of these tests, so its
 /// `error` kill gets a control run.
 const SLOW_MS: f64 = 60_000.0;
 
 /// Eight tests in one file. Mutant `pN` is covered by test `tN` only.
-fn one_test_for_each_mutant() -> DryRunResult {
+pub(super) fn one_test_for_each_mutant() -> DryRunResult {
     let ids = 1..=TESTS;
     DryRunResult {
         tests: ids
@@ -30,7 +30,7 @@ fn one_test_for_each_mutant() -> DryRunResult {
 }
 
 /// The same tests, and each of them covers `mutants`.
-fn each_test_covers(mutants: &[&str]) -> DryRunResult {
+pub(super) fn each_test_covers(mutants: &[&str]) -> DryRunResult {
     let mut dry = one_test_for_each_mutant();
     for ids in dry.hits.values_mut() {
         *ids = mutants.iter().map(|&id| id.to_owned()).collect();
@@ -38,7 +38,7 @@ fn each_test_covers(mutants: &[&str]) -> DryRunResult {
     dry
 }
 
-fn plan_of_all() -> SchedulePlan {
+pub(super) fn plan_of_all() -> SchedulePlan {
     let ids: Vec<String> = (1..=TESTS).map(|n| format!("p{n}")).collect();
     plan(&ids.iter().map(String::as_str).collect::<Vec<_>>())
 }
@@ -48,7 +48,7 @@ fn all_tests() -> Vec<String> {
 }
 
 /// Fails each test of `run` with the error of a server that got no port.
-fn all_fail(run: &RunRequest) -> Response {
+pub(super) fn all_fail(run: &RunRequest) -> Response {
     let Response::Run(mut result) = error_kill(run, &run.test_ids[0], SLOW_MS) else {
         unreachable!("error_kill gives a run result")
     };
@@ -82,7 +82,7 @@ fn only_the_first_test_passes(mut dry: DryRunResult) -> DryRunResult {
 }
 
 /// The self-check passes, and each later control run fails each test.
-fn control_fails_after_the_self_check()
+pub(super) fn control_fails_after_the_self_check()
 -> impl Fn(usize, &RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static {
     let calls = AtomicUsize::new(0);
     move |_, run| {
@@ -94,7 +94,7 @@ fn control_fails_after_the_self_check()
     }
 }
 
-fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
+pub(super) fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
     let mut messages = outcome
         .findings
         .iter()

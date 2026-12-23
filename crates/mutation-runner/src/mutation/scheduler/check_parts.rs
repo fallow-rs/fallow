@@ -155,7 +155,11 @@ fn merge(
         match outcome {
             ControlOutcome::Passed => {}
             ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => match &mut failed {
-                Some(known) => known.failed_tests.extend(fault.failed_tests),
+                Some(known) => {
+                    known.failed_tests.extend(fault.failed_tests);
+                    known.passed_tests.extend(fault.passed_tests);
+                    known.error_files.extend(fault.error_files);
+                }
                 None => failed = Some(fault),
             },
             other => return Ok(other),
@@ -178,6 +182,8 @@ mod tests {
                     error: None,
                 })
                 .collect(),
+            passed_tests: Vec::new(),
+            error_files: Vec::new(),
             detail: "failed".to_owned(),
         })
     }

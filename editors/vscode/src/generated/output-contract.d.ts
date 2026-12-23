@@ -28144,7 +28144,8 @@ export interface MutationRunFinding {
  * `duplicate-test-ids`, `journal-write-failed`,
  * `reach-selection-violation`, `runtime-error`, `skipped-tests`,
  * `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
- * `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
+ * `unproven-kill`, `unreliable-baseline`, `worktree-changed` or
+ * `worktree-check-failed`.
  */
 code: string
 /**
