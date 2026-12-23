@@ -2346,7 +2346,12 @@ packages that a script runs, that a plugin config names, or that a plugin
 credits as tooling with evidence of use. Plugin tooling without evidence and
 catalogue tooling do not start a closure. The dependency trace reads the same
 seeds through `TraceProvenance::peer_seeds`, so `peer_of` names the same
-hosts. A duplicate-export group drops a star re-export overlay: a module that
+hosts. `less`, `stylus` and `sugarss` need a stylesheet as evidence:
+`style_preprocessor_credits.rs` credits a declared one of them to each
+reachable module that is a stylesheet in its language, imports one, or has a
+`<style lang>` block in it. The use counts as a build-time use. The Angular
+`inlineStyleLanguage` option gives no credit.
+A duplicate-export group drops a star re-export overlay: a module that
 imports `X` under another local name from a group member, declares
 `export * from` that same module, and declares its own `X`. The overlay
 re-exports the full surface of the member and replaces one binding, as a

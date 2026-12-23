@@ -302,6 +302,8 @@ mod solid_start;
 mod ssr_load_module;
 #[path = "integration_test/strapi_plugin.rs"]
 mod strapi_plugin;
+#[path = "integration_test/style_preprocessor_packages.rs"]
+mod style_preprocessor_packages;
 #[path = "integration_test/stylelint_config_strings.rs"]
 mod stylelint_config_strings;
 #[path = "integration_test/svelte_dead_event.rs"]

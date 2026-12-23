@@ -56,6 +56,7 @@ pub use scripts::BinScanGuard;
 #[doc(hidden)]
 pub use scripts::parse_script;
 mod command_credits;
+mod style_preprocessor_credits;
 pub mod suppress;
 #[cfg(test)]
 mod test_config;
@@ -86,6 +87,7 @@ use package_credits::{
 use rayon::prelude::*;
 use results::AnalysisResults;
 use rustc_hash::FxHashSet;
+use style_preprocessor_credits::credit_style_preprocessors;
 
 type LoadedWorkspacePackage = (fallow_config::WorkspaceInfo, PackageJson);
 
@@ -524,6 +526,7 @@ fn build_analysis_graph_timed(
     });
     let bins = &input.plugin_result.dependency_binaries;
     credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
+    credit_style_preprocessors(&mut graph, modules, bins.declared_packages(), &excluded);
     graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
     TimedGraph {
         graph,
