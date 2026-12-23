@@ -13,6 +13,7 @@ mod normalize;
 use std::path::{Path, PathBuf};
 
 use fallow_graph::graph::ModuleGraph;
+use fallow_io::read_guard::{ReadRefusal, ReadRoot};
 use fallow_output::{
     AddedContract, ChangedContract, ContractDeltas, ContractIncompleteReason, DiffIndex,
     IncompleteContract, RemovedContract,
@@ -26,8 +27,9 @@ use crate::audit::audit_run::{BaseFileReader, BaseRead};
 use crate::module_graph::{RetainedModuleGraph, relative_key_path};
 
 use consumers::{
-    ChangedScope, ConsumerSplit, all_file_consumers, collect_changed_scope, deleted_file_consumers,
-    export_consumers, inline_import_targets_changed, removed_export_consumers,
+    ChangedScope, ConsumerSplit, UnchangedContracts, all_file_consumers, collect_changed_scope,
+    deleted_file_consumers, export_consumers, inline_import_targets_changed,
+    removed_export_consumers,
 };
 use extract::{ExportContract, FileContracts, extract_file_contracts, is_contract_source};
 
@@ -93,9 +95,16 @@ pub fn compute_contract_deltas(input: ContractDeltaInput<'_>) -> ContractDeltas 
         .map(|(_, rel, _)| rel.clone())
         .collect();
 
-    let parsed_files = parse_compared_files(&canonical_root, base_ref, &scoped_changed, diff_index);
+    let read_root = ReadRoot::new(&fallow_config::project_scope_base(&canonical_root));
+    let parsed_files = parse_compared_files(
+        &canonical_root,
+        &read_root,
+        base_ref,
+        &scoped_changed,
+        diff_index,
+    );
     let changed_exported = collect_changed_exported_keys(&parsed_files);
-    let mut unchanged_cache: FxHashMap<FileId, Option<FileContracts>> = FxHashMap::default();
+    let mut unchanged_cache = UnchangedContracts::new(read_root);
 
     let ctx = ClassifyContext {
         graph,
@@ -122,11 +131,33 @@ enum BaseSource {
     Error,
 }
 
+/// A source that exists but gives no contracts to compare.
+#[derive(Clone, Copy)]
+struct UncomparedSource {
+    reason: ContractIncompleteReason,
+    detail: &'static str,
+}
+
+impl UncomparedSource {
+    const REFUSED_HEAD: Self = Self {
+        reason: ContractIncompleteReason::ParseError,
+        detail: "head file is not a readable UTF-8 file inside the project",
+    };
+
+    const fn unparsed(reason: ContractIncompleteReason) -> Self {
+        Self {
+            reason,
+            detail: "source could not be parsed cleanly",
+        }
+    }
+}
+
 struct ComparedFile {
     rel_path: String,
     file_id: Option<FileId>,
-    head: Option<Result<FileContracts, ContractIncompleteReason>>,
-    base: Option<Result<FileContracts, ContractIncompleteReason>>,
+    /// `None` when the change deleted the file.
+    head: Option<Result<FileContracts, UncomparedSource>>,
+    base: Option<Result<FileContracts, UncomparedSource>>,
 }
 
 struct ClassifyContext<'a> {
@@ -141,6 +172,7 @@ struct ClassifyContext<'a> {
 
 fn parse_compared_files(
     canonical_root: &Path,
+    read_root: &ReadRoot,
     base_ref: &str,
     scoped_changed: &[(PathBuf, String, Option<FileId>)],
     diff_index: Option<&DiffIndex>,
@@ -155,7 +187,6 @@ fn parse_compared_files(
 
     let mut parsed_files = Vec::with_capacity(scoped_changed.len());
     for (abs_path, rel_path, file_id) in scoped_changed {
-        let head_source = std::fs::read_to_string(abs_path).ok();
         let base_rel = diff_index
             .and_then(|idx| idx.old_path_for_root_relative(rel_path))
             .map_or_else(|| rel_path.clone(), std::borrow::Cow::into_owned);
@@ -167,13 +198,19 @@ fn parse_compared_files(
             &base_rel,
         );
 
-        let head = head_source
-            .as_deref()
-            .map(|src| extract_file_contracts(abs_path, src));
-        let base = match &base_source {
-            BaseSource::Content(src) => {
-                Some(extract_file_contracts(&canonical_root.join(&base_rel), src))
+        // Git also names a changed link, so the target must be in the project.
+        let head = match read_root.read_to_string(abs_path, u64::MAX) {
+            Ok(src) => {
+                Some(extract_file_contracts(abs_path, &src).map_err(UncomparedSource::unparsed))
             }
+            Err(refusal) if is_deleted(&canonical_root.join(rel_path), &refusal) => None,
+            Err(_) => Some(Err(UncomparedSource::REFUSED_HEAD)),
+        };
+        let base = match &base_source {
+            BaseSource::Content(src) => Some(
+                extract_file_contracts(&canonical_root.join(&base_rel), src)
+                    .map_err(UncomparedSource::unparsed),
+            ),
             BaseSource::Missing => Some(Ok(FileContracts::default())),
             BaseSource::Error => None,
         };
@@ -186,6 +223,22 @@ fn parse_compared_files(
         });
     }
     parsed_files
+}
+
+/// Whether the change deleted the file at `path`, whose read gave `refusal`.
+/// A directory in its place, or a file in the place of one of its
+/// directories, also means a deleted file. A link is never a deleted file, so
+/// `path` must be the path of the change and not the target of a link.
+fn is_deleted(path: &Path, refusal: &ReadRefusal) -> bool {
+    match refusal {
+        ReadRefusal::NotRegularFile { .. } => {
+            path.symlink_metadata().is_ok_and(|entry| entry.is_dir())
+        }
+        ReadRefusal::Io { source, .. } => {
+            refusal.is_not_found() || source.kind() == std::io::ErrorKind::NotADirectory
+        }
+        ReadRefusal::OutsideRoot { .. } | ReadRefusal::TooLarge { .. } => false,
+    }
 }
 
 fn collect_changed_exported_keys(parsed_files: &[ComparedFile]) -> FxHashSet<(FileId, String)> {
@@ -219,7 +272,7 @@ fn collect_changed_exported_keys(parsed_files: &[ComparedFile]) -> FxHashSet<(Fi
 fn classify_file_deltas(
     file: &ComparedFile,
     ctx: &ClassifyContext<'_>,
-    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    unchanged_cache: &mut UnchangedContracts,
     deltas: &mut ContractDeltas,
 ) {
     let (head, base) = match (&file.head, &file.base) {
@@ -228,14 +281,8 @@ fn classify_file_deltas(
             classify_deleted_file(file, b, ctx, deltas);
             return;
         }
-        (Some(Err(reason)), _) | (_, Some(Err(reason))) => {
-            push_file_incomplete(
-                file,
-                ctx,
-                *reason,
-                "source could not be parsed cleanly",
-                deltas,
-            );
+        (Some(Err(source)), _) | (_, Some(Err(source))) => {
+            push_file_incomplete(file, ctx, source.reason, source.detail, deltas);
             return;
         }
         (None, None) => return,
