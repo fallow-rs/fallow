@@ -714,6 +714,9 @@ fallow_types::flag_set! {
         /// script and an Astro frontmatter into a setup or render function, so a
         /// top-level `await import()` there runs per instance, on demand.
         TOP_LEVEL_IS_COMPONENT_BODY,
+        /// True for a Svelte instance script. A value that it exports is a prop
+        /// or an accessor of the instance, and not an export of the module.
+        SVELTE_INSTANCE_SCRIPT,
         /// True for a Vue or Svelte script block. An SFC script is never Angular, so
         /// a `@Component` decorator there (Vue class components) is not analyzed.
         SFC_SCRIPT,

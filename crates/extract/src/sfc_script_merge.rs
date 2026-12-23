@@ -38,16 +38,17 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     let allocator = Allocator::default();
     let script = input.script;
     let parser_return = parse_script(&allocator, script, input);
+    let is_template_visible = is_template_visible_script(input.kind, input.script);
+    let is_svelte_instance = input.kind == SfcKind::Svelte && is_template_visible;
     let mut extractor = ModuleInfoExtractor::new();
     extractor.flags = extractor
         .flags
+        .with_value(VisitorFlags::SVELTE_INSTANCE_SCRIPT, is_svelte_instance)
         .with(VisitorFlags::SFC_SCRIPT)
         .with_value(VisitorFlags::SFC_SHARES_IMPORTS, input.shares_imports)
         .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
-    extractor.set_top_level_is_component_body(is_template_visible_script(input.kind, input.script));
-    extractor.set_template_reads_root(
-        input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),
-    );
+    extractor.set_top_level_is_component_body(is_template_visible);
+    extractor.set_template_reads_root(input.kind == SfcKind::Svelte || is_template_visible);
     extractor.visit_program(&parser_return.program);
     let empty_template_used = FxHashSet::default();
     let mut semantic_usage = crate::parse::compute_semantic_usage_for_extractor_with_mode(
@@ -56,7 +57,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         &empty_template_used,
         input.gates,
     );
-    if input.kind == SfcKind::Vue || is_template_visible_script(input.kind, input.script) {
+    if input.kind == SfcKind::Vue || is_template_visible {
         crate::component_contracts::merge(
             &mut input.combined.component_contracts,
             std::mem::take(&mut semantic_usage.component_contracts),
@@ -103,7 +104,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // is an instance-only rune, so harvest ONLY the template-visible instance
     // script, never the module script (`<script context="module">` /
     // `<script module>`).
-    if input.kind == SfcKind::Svelte && is_template_visible_script(input.kind, input.script) {
+    if is_svelte_instance {
         extractor.extend_template_factories(input.script_binding_context);
         merge_svelte_props_into(
             input.combined,
@@ -134,23 +135,34 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     input
         .html_template_assets
         .append(&mut extractor.take_html_template_assets());
-    // Svelte compiles a value that the instance script exports to a prop or an
-    // accessor of the instance. A value of the module script stays an export.
-    let export_base = input.combined.exports.len();
-    extractor.merge_into(input.combined);
-    if input.kind == SfcKind::Svelte && is_template_visible_script(input.kind, input.script) {
-        for export in &mut std::sync::Arc::make_mut(&mut input.combined.exports)[export_base..] {
-            if !export.is_type_only() {
-                export.mark_component_instance();
-            }
-        }
-    }
+    merge_script_exports(extractor, input.combined, is_svelte_instance);
     crate::visitor::mark_template_callers(input.combined);
     input.combined.update_sfc_facts(|facts| {
         for event in &mut facts.svelte_dispatched_events[dispatch_base..] {
             event.span_start += input.script.byte_offset as u32;
         }
     });
+}
+
+/// Merge the extracted script into the module of the component.
+///
+/// Svelte compiles a value that the instance script exports to a prop or an
+/// accessor of the instance. A value of the module script stays an export.
+fn merge_script_exports(
+    extractor: ModuleInfoExtractor,
+    combined: &mut ModuleInfo,
+    is_svelte_instance: bool,
+) {
+    let export_base = combined.exports.len();
+    extractor.merge_into(combined);
+    if !is_svelte_instance {
+        return;
+    }
+    for export in &mut std::sync::Arc::make_mut(&mut combined.exports)[export_base..] {
+        if !export.is_type_only() {
+            export.mark_component_instance();
+        }
+    }
 }
 
 /// Parse the script block, record its parse degradation on the merged

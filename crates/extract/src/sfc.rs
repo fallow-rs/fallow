@@ -47,9 +47,11 @@ static SRC_ATTR_RE: LazyLock<regex::Regex> =
 static SETUP_ATTR_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?:^|\s)setup(?:\s|$)"));
 
-/// Regex to detect Svelte's `context="module"` attribute (Svelte 4).
-static CONTEXT_MODULE_ATTR_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"context\s*=\s*["']module["']"#));
+/// Regex to detect Svelte's `context="module"` attribute (Svelte 4). The quotes
+/// are optional, as in HTML.
+static CONTEXT_MODULE_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r#"(?:^|\s)context\s*=\s*(?:"module"|'module'|module(?:\s|$))"#)
+});
 
 /// Regex to detect Svelte 5's bare `module` script attribute (`<script module>`,
 /// `<script module lang="ts">`). Anchored like [`SETUP_ATTR_RE`] so `module` must
@@ -1269,10 +1271,15 @@ mod tests {
 
     #[test]
     fn svelte4_context_module_is_module_context() {
-        let scripts =
-            extract_sfc_scripts(r#"<script context="module">export const x = 1;</script>"#);
-        assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE));
+        for attribute in ["context=\"module\"", "context='module'", "context=module"] {
+            let source = format!("<script {attribute}>export const x = 1;</script>");
+            let scripts = extract_sfc_scripts(&source);
+            assert_eq!(scripts.len(), 1);
+            assert!(
+                scripts[0].flags.contains(SfcScriptFlags::IS_CONTEXT_MODULE),
+                "{attribute}"
+            );
+        }
     }
 
     #[test]
