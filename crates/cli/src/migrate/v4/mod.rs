@@ -27,7 +27,6 @@ mod suppressions;
 pub mod unread;
 mod yaml_commands;
 
-use bridge_baseline::BaselineScope;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -350,11 +349,8 @@ fn settled_config(
     } = shared;
     let owners = local_extends.chain.baseline_owners(dir)?;
     bridge_baseline::pin_test_files(
-        BaselineScope {
-            root: dir,
-            package: Some(package),
-            named: None,
-        },
+        dir,
+        Some(package),
         &mut after,
         &mut merged,
         &mut pinned,
@@ -502,27 +498,26 @@ fn upgrade_config(
         coverage_parent,
         has_v3_package,
     } = effective;
-    let unsettled_files = config::unsettled_files(&before, &effective)?;
+    let unsettled_files = config::unsettled_files(&before, &effective, config_format(path))?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
-    // The migration must not add v3 settings to a config chain for v4. When the
-    // chain does not state its file set, a baseline can still have the v3 one.
-    let keep_section = !preserve
-        && local_extends.overrides.is_empty()
-        && !has_v3_package
-        && !support::config_needs_v4_upgrade(&before)
-        && (effective.pointer("/baselines/duplication").is_none()
-            || effective.pointer("/duplication/tests/ignore").is_some());
+    let restore = Restore::for_chain(
+        &effective,
+        preserve,
+        local_extends.overrides.is_empty()
+            && !has_v3_package
+            && !support::config_needs_v4_upgrade(&before),
+    );
     let section = after.get("duplication").cloned();
-    let upgraded = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
-    let pinned = if keep_section {
-        restore_duplication(&mut after, section);
-        config::PinnedTestFiles::default()
-    } else {
-        upgraded
-    };
+    let mut pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    restore.apply(&mut after, section);
+    match restore {
+        Restore::Nothing => {}
+        Restore::Ignore => pinned.added.clear(),
+        Restore::Section => pinned = config::PinnedTestFiles::default(),
+    }
     keep_normalization(
         &plan.root,
         &mut after,
@@ -542,9 +537,7 @@ fn upgrade_config(
         config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
         config::apply_upgraded_duplication(&after, &mut merged);
         config::drop_disabled_gate(&before, &after, &mut merged);
-        if keep_section {
-            restore_duplication(&mut merged, original.get("duplication").cloned());
-        }
+        restore.apply(&mut merged, original.get("duplication").cloned());
     }
     // The resolver has already applied the parent configs.
     merged
@@ -563,14 +556,47 @@ fn upgrade_config(
     })
 }
 
-fn restore_duplication(config: &mut Value, section: Option<Value>) {
-    let Some(fields) = config.as_object_mut() else {
-        return;
-    };
-    match section {
-        Some(section) => fields.insert("duplication".into(), section),
-        None => fields.remove("duplication"),
-    };
+/// The part of the duplication section that the migration does not change. V3
+/// settings can break a config that a user wrote for v4.
+#[derive(Clone, Copy)]
+enum Restore {
+    Nothing,
+    /// The list of ignored files.
+    Ignore,
+    Section,
+}
+
+impl Restore {
+    /// `is_v4` is true when no config of the chain needs an upgrade. In such a
+    /// chain, `tests.ignore` is a choice of the user, because v3 refuses this key.
+    fn for_chain(effective: &Value, preserve: bool, is_v4: bool) -> Self {
+        let states_files = effective.pointer("/duplication/tests/ignore").is_some();
+        // A baseline can still have the v3 file set.
+        let has_baseline = effective.pointer("/baselines/duplication").is_some();
+        match (is_v4, preserve) {
+            (true, true) if states_files => Self::Ignore,
+            (true, false) if states_files || !has_baseline => Self::Section,
+            _ => Self::Nothing,
+        }
+    }
+
+    fn apply(self, config: &mut Value, section: Option<Value>) {
+        let (parent, key, value) = match self {
+            Self::Nothing => return,
+            Self::Ignore => {
+                let list = section.and_then(|section| section.get("ignore").cloned());
+                (config.get_mut("duplication"), "ignore", list)
+            }
+            Self::Section => (Some(config), "duplication", section),
+        };
+        let Some(fields) = parent.and_then(Value::as_object_mut) else {
+            return;
+        };
+        match value {
+            Some(value) => fields.insert(key.into(), value),
+            None => fields.remove(key),
+        };
+    }
 }
 
 fn plan(
@@ -607,9 +633,9 @@ fn plan(
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
     plan.baseline_owners = local_extends.chain.baseline_owners(&root)?;
-    let named_baseline = named.baseline.map(|path| below_root(&root, path));
     bridge_baseline::pin_test_files(
-        BaselineScope::of_project(&root, named_baseline.as_deref()),
+        &root,
+        None,
         &mut after,
         &mut merged,
         &mut pinned,
