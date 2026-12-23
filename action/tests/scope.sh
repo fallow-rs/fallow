@@ -423,6 +423,40 @@ OUTPUTS=$(cat "$SC_TMP/scope-config-no-baseline.output")
 assert_contains "$ARGS" "--changed-since base1234" "scope: config without baseline keeps changed-since"
 assert_contains "$OUTPUTS" "changed_since=base1234" "scope: config without baseline keeps changed_since output"
 
+# A combined run reads the dead-code baseline only for `dead-code` and
+# `architecture`. Other analyses keep the automatic scope (issue #7327).
+# Arguments: <case name> <only-analyses> <skip-analyses> <args> <on|off>
+check_combined_scope() {
+  local work="$SC_TMP/scope-$1" out expected=""
+  [ "$5" = on ] && expected=base1234
+  mkdir -p "$work"
+  out=$(sc_run_scope "$work" PATH="$SC_TMP/fakegit:$SC_BIN:$PATH" \
+    FAKE_CHANGED_FILES=".fallowrc.json" INPUT_COMMAND="" INPUT_BASELINE="baseline.json" \
+    INPUT_ONLY_ANALYSES="$2" INPUT_SKIP_ANALYSES="$3" INPUT_ARGS="$4" \
+    INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="base1234")
+  if grep -qx "FALLOW_SCOPE_CHANGED_SINCE=$expected" "$work.env"; then
+    pass "scope: $1 leaves the automatic scope $5"
+  else
+    fail "scope: $1 leaves the automatic scope $5" "$out"
+  fi
+}
+check_combined_scope "combined-all" "" "" "" off
+check_combined_scope "combined-only-health" "health" "" "" on
+check_combined_scope "combined-only-list" "duplication,health" "" "" on
+check_combined_scope "combined-only-architecture" "health,architecture" "" "" off
+check_combined_scope "combined-only-args" "" "" "--only-analyses health --quiet" on
+check_combined_scope "combined-only-input-and-args" "health" "" "--only-analyses=dead-code" off
+check_combined_scope "combined-skip-both" "" "dead-code,architecture" "" on
+check_combined_scope "combined-skip-args" "" "" "--skip-analyses dead-code --skip-analyses=architecture" on
+check_combined_scope "combined-skip-dead-code" "" "dead-code" "" off
+check_combined_scope "combined-skip-health" "" "health" "" off
+
+# The scope step sees an input only when `action.yml` maps it.
+SC_SCOPE_STEP=$(awk '/^      id: scope$/ { on = 1 } on && /^      run:/ { exit } on' "$DIR/../../action.yml")
+for name in $(grep -oE '\$\{INPUT_[A-Z_]+' "$SC_SCRIPTS/scope.sh" | tr -d '${' | sort -u); do
+  assert_contains "$SC_SCOPE_STEP" " $name: " "scope: action.yml maps $name to the scope step"
+done
+
 OUT=$(run_scope_case "explicit-config-root-prefix" "packages/app/config/fallow.jsonc" "baseline.json" "" "" "packages/app" "config/fallow.jsonc")
 ARGS=$(cat "$SC_TMP/scope-explicit-config-root-prefix/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: explicit config path with root prefix removes auto changed-since"
