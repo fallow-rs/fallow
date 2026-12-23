@@ -1,22 +1,25 @@
 //! Syntax checks that tell a path word of a command from other text.
 
 /// Whether each `}` in `token` closes an earlier `{` and no `{` stays open. A
-/// brace in a character class (`[}]`) is a literal character.
+/// brace in a character class (`[}]`) is a literal character. A `]` that is the
+/// first character of a class (`[!]}]`) does not close it.
 ///
 /// The word splitter cuts JSON text such as `{file: "a/b"},` into words, and
 /// a word with an unbalanced brace is a part of that text, not a path or a
 /// brace pattern.
 fn has_balanced_braces(token: &str) -> bool {
     let mut open = 0usize;
-    let mut in_class = false;
-    for byte in token.bytes() {
-        match byte {
-            b'[' => in_class = true,
-            b']' => in_class = false,
-            _ if in_class => {}
-            b'{' => open += 1,
-            b'}' if open == 0 => return false,
-            b'}' => open -= 1,
+    let mut chars = token.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '[' => {
+                chars.next_if(|next| matches!(next, '!' | '^'));
+                chars.next_if_eq(&']');
+                chars.by_ref().find(|next| *next == ']');
+            }
+            '{' => open += 1,
+            '}' if open == 0 => return false,
+            '}' => open -= 1,
             _ => {}
         }
     }
@@ -66,5 +69,6 @@ mod tests {
         assert!(could_be_file_path("src/{a,b}.ts"));
         assert!(could_be_file_path("src/{a,{b,c}}.ts"));
         assert!(could_be_file_path("src/[!}]a.ts"));
+        assert!(could_be_file_path("src/[!]}]a.ts"));
     }
 }

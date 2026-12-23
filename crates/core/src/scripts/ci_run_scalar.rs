@@ -43,7 +43,7 @@ fn closes_scalar(rest: &str) -> bool {
 
 /// How the lines after a command key or a list marker form commands.
 #[derive(Clone, Copy)]
-pub(super) enum ScalarStyle {
+enum ScalarStyle {
     /// A literal block (`|`): each line is a command.
     Literal,
     /// A folded block (`>`): consecutive lines at the indentation of the first
@@ -59,11 +59,14 @@ pub(super) enum ScalarStyle {
 }
 
 impl ScalarStyle {
-    /// The style of a block scalar with the header `marker`.
-    pub(super) fn of_block(marker: &str) -> Self {
+    /// The style of a block scalar with the header `marker`, below the key or
+    /// the list marker at `column`. A digit in the header gives the
+    /// indentation of the block, else its first line does.
+    fn of_block(marker: &str, column: usize) -> Self {
         if marker.starts_with('>') {
+            let indicator = marker.chars().find_map(|ch| ch.to_digit(10));
             Self::Folded {
-                base_indent: None,
+                base_indent: indicator.map(|digit| column + digit as usize),
                 joins_next: false,
             }
         } else {
@@ -101,7 +104,7 @@ pub(super) struct MultilineRunState {
 impl MultilineRunState {
     /// Anchor at the column of the key, or of the `-` of a list item. A
     /// sibling key (`env:`, `with:`) at that column ends the scalar.
-    pub(super) fn start(&mut self, column: usize, style: ScalarStyle) {
+    fn start(&mut self, column: usize, style: ScalarStyle) {
         self.open = Some((column, style));
     }
 
@@ -113,12 +116,12 @@ impl MultilineRunState {
         trimmed: &'a str,
     ) -> Option<(usize, &'a str)> {
         let column = self.key_without_value.take()?;
-        (indent > column && !trimmed.starts_with("- ") && !is_yaml_mapping(trimmed))
+        (indent > column && list_item(trimmed).is_none() && !is_yaml_mapping(trimmed))
             .then_some((column, trimmed))
     }
 
-    /// Read `value`, the first line of the value of the command key at
-    /// `column`. A flow sequence, a flow mapping and an alias give no command.
+    /// Read `value`, the first line of the value of the command key or the list
+    /// marker at `column`. A flow sequence, a flow mapping and an alias give no command.
     pub(super) fn start_value(
         &mut self,
         column: usize,
@@ -128,8 +131,8 @@ impl MultilineRunState {
         working_directory: Option<String>,
     ) {
         if is_multiline_run_marker(value) {
-            self.start(column, ScalarStyle::of_block(value));
-        } else if value.is_empty() {
+            self.start(column, ScalarStyle::of_block(value, column));
+        } else if starts_on_later_line(value) {
             self.key_without_value = Some(column);
         } else if !value.starts_with(['[', '{', '*']) {
             if value.starts_with(['\'', '"']) {
@@ -155,12 +158,43 @@ impl MultilineRunState {
         }
     }
 
-    /// A blank line ends the current command of a folded block.
-    pub(super) fn observe_blank_line(&mut self) {
-        if let Some((_, ScalarStyle::Folded { joins_next, .. })) = &mut self.open {
+    /// A blank line ends the current command of a folded block. A shell comment
+    /// with another indentation than the block keeps its line breaks, so it
+    /// ends the command too.
+    pub(super) fn observe_skipped_line(&mut self, indent: usize, trimmed: &str) {
+        if let Some((
+            _,
+            ScalarStyle::Folded {
+                base_indent,
+                joins_next,
+            },
+        )) = &mut self.open
+            && (trimmed.is_empty() || base_indent.is_some_and(|base| base != indent))
+        {
             *joins_next = false;
         }
     }
+}
+
+/// The text of a YAML list item, after its `-` marker.
+fn list_item(trimmed: &str) -> Option<&str> {
+    trimmed
+        .strip_prefix('-')
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Whether `value`, the rest of the line after a key or a list marker, holds
+/// no value. A comment can stand in its place.
+fn starts_on_later_line(value: &str) -> bool {
+    value.is_empty() || value.starts_with('#')
+}
+
+/// A list item whose scalar starts on a later line: a block scalar header, or
+/// no value. Without its YAML anchor and tag.
+pub(super) fn item_with_later_value(trimmed: &str) -> Option<&str> {
+    list_item(trimmed)
+        .map(strip_node_properties)
+        .filter(|item| is_multiline_run_marker(item) || starts_on_later_line(item))
 }
 
 /// Column of the `run` key itself, past any leading `- ` list indicator.
@@ -205,11 +239,23 @@ pub(super) fn push_multiline_run_command(
 }
 
 /// The value of a line whose key is one of `keys`, without its YAML anchor
-/// and tag. The value is empty when it starts on a later line.
+/// and tag.
 fn yaml_command_value<'a>(entry: &'a str, keys: &[&str]) -> Option<&'a str> {
-    let value = keys.iter().find_map(|key| strip_yaml_key(entry, key))?;
-    let value = strip_node_properties(value);
-    Some(if value.starts_with('#') { "" } else { value })
+    keys.iter()
+        .find_map(|key| strip_yaml_key(entry, key))
+        .map(strip_node_properties)
+}
+
+/// The content below a top-level key of a GitLab CI file.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum GitLabSection {
+    #[default]
+    Job,
+    /// A job with a leading `.`, which never runs. Another job can reuse any
+    /// of its lists as a script.
+    HiddenJob,
+    /// The global `variables`.
+    Variables,
 }
 
 /// Finds the keys of a CI file whose scalar value is a shell command.
@@ -217,8 +263,9 @@ pub(super) struct CommandKeys {
     format: CiFormat,
     /// The column of the job keys below the current top-level GitLab key.
     job_column: Option<usize>,
-    /// Whether the current top-level GitLab key is `variables`.
-    in_variables: bool,
+    section: GitLabSection,
+    /// Whether the nearest GitLab key above holds a list of commands.
+    in_command_list: bool,
 }
 
 impl CommandKeys {
@@ -226,8 +273,36 @@ impl CommandKeys {
         Self {
             format,
             job_column: None,
-            in_variables: false,
+            section: GitLabSection::default(),
+            in_command_list: false,
         }
+    }
+
+    /// Whether a list item with its value on a later line is a command. In a
+    /// workflow, such an item is data.
+    pub(super) const fn items_are_commands(&self) -> bool {
+        self.in_command_list
+    }
+
+    /// Read the section and the kind of list that a GitLab key opens.
+    fn observe_gitlab_key(&mut self, column: usize, trimmed: &str) {
+        if list_item(trimmed).is_some() {
+            return;
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            return;
+        };
+        let key = key.trim_matches(['\'', '"']);
+        if column == 0 {
+            self.section = match key {
+                "variables" => GitLabSection::Variables,
+                _ if key.starts_with('.') => GitLabSection::HiddenJob,
+                _ => GitLabSection::Job,
+            };
+        }
+        self.in_command_list = self.section == GitLabSection::HiddenJob
+            || key.ends_with("script")
+            || value.trim_start().starts_with('&');
     }
 
     /// The column and the value of the command key on `line`. The caller
@@ -243,10 +318,12 @@ impl CommandKeys {
                 yaml_command_value(entry, &["run"])
             }
             CiFormat::GitLab => {
+                self.observe_gitlab_key(column, trimmed);
                 if column == 0 {
-                    self.in_variables = trimmed.starts_with("variables:");
                     self.job_column = None;
-                } else if *self.job_column.get_or_insert(column) != column || self.in_variables {
+                } else if *self.job_column.get_or_insert(column) != column
+                    || self.section == GitLabSection::Variables
+                {
                     return None;
                 }
                 yaml_command_value(trimmed, &["script", "before_script", "after_script"])
@@ -258,7 +335,7 @@ impl CommandKeys {
 
 /// `value` without its leading YAML anchor (`&name`) and tag (`!name`). A
 /// plain scalar cannot start with either character.
-pub(super) fn strip_node_properties(value: &str) -> &str {
+fn strip_node_properties(value: &str) -> &str {
     let mut value = value.trim();
     while value.starts_with(['&', '!']) {
         value = value
@@ -380,7 +457,18 @@ anchored:
     - node scripts/anchored.js
     - &block |
       node scripts/anchored-block.js
+    -
+      node scripts/below-marker.js
+  tags:
+    - >-
+      node scripts/tag.js
   after_script: !reference [.shared, script]
+.hidden:
+  steps:
+    - |
+      node scripts/hidden-block.js
+"variables":
+  script: node scripts/global-variable.js
 "#;
         let commands: Vec<String> = extract_ci_steps(content, CiFormat::GitLab)
             .into_iter()
@@ -399,6 +487,8 @@ anchored:
                 "node scripts/commented.js",
                 "node scripts/anchored.js",
                 "node scripts/anchored-block.js",
+                "node scripts/below-marker.js",
+                "node scripts/hidden-block.js",
             ]
         );
     }
@@ -427,6 +517,13 @@ jobs:
           scripts/c.js
         env:
           A: b
+      - run: >-
+          echo ok
+            # an indented line keeps its line breaks
+          node scripts/d.js
+      - run: >2-
+            echo ok
+            node scripts/e.js
       - run: *shared
 ";
         assert_eq!(
@@ -434,7 +531,11 @@ jobs:
             [
                 "node scripts/a.js --flag",
                 "node scripts/b.js",
-                "node scripts/c.js"
+                "node scripts/c.js",
+                "echo ok",
+                "node scripts/d.js",
+                "echo ok",
+                "node scripts/e.js"
             ]
         );
     }

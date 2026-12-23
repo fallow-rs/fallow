@@ -24,8 +24,8 @@ use super::{
 };
 use references::{expand_matrix_runs, github_script_files};
 use run_scalar::{
-    CommandKeys, MultilineRunState, ScalarStyle, is_multiline_run_marker,
-    push_multiline_run_command, quoted_scalar_value, run_key_column, strip_node_properties,
+    CommandKeys, MultilineRunState, is_multiline_run_marker, item_with_later_value,
+    push_multiline_run_command, quoted_scalar_value, run_key_column,
 };
 
 /// Result of scanning CI config files: package names used by CI tooling AND
@@ -648,10 +648,9 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
     for (line_index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
 
-        if trimmed.is_empty() {
-            multiline_run.observe_blank_line();
-        }
+        let indent = line.len() - line.trim_start().len();
         if should_skip_ci_line(trimmed) {
+            multiline_run.observe_skipped_line(indent, trimmed);
             continue;
         }
 
@@ -666,7 +665,6 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
             continue;
         }
 
-        let indent = line.len() - line.trim_start().len();
         let value = multiline_run
             .take_value_below_key(indent, trimmed)
             .or_else(|| {
@@ -680,12 +678,9 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
             continue;
         }
 
-        if let Some(marker) = trimmed.strip_prefix("- ").map(strip_node_properties)
-            && is_multiline_run_marker(marker)
-        {
-            // In a workflow, a block scalar item is data, not a command.
-            if format == CiFormat::GitLab {
-                multiline_run.start(indent, ScalarStyle::of_block(marker));
+        if let Some(item) = item_with_later_value(trimmed) {
+            if command_keys.items_are_commands() {
+                multiline_run.start_value(indent, item, line_index, &mut commands, default_dir);
             }
             continue;
         }
@@ -940,9 +935,12 @@ fn push_yaml_list_command(
 }
 
 /// Strip a YAML key prefix from a line, returning the value part.
-/// Handles `key: value` and `key:` (empty value).
+/// Handles `key: value`, `"key": value` and `key:` (empty value).
 fn strip_yaml_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(key)?;
+    let rest = match line.strip_prefix(['\'', '"']) {
+        Some(quoted) => quoted.strip_prefix(key)?.strip_prefix(['\'', '"'])?,
+        None => line.strip_prefix(key)?,
+    };
     let rest = rest.strip_prefix(':')?;
     Some(rest)
 }
