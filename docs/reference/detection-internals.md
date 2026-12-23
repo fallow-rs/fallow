@@ -211,7 +211,8 @@ error by suppressing a downstream detector.
   `strictFunctionTypes`, each defaulting to `strict`
   (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). An unset
   `strict` is on for TypeScript 6 and later. The installed `typescript`
-  package or the nearest `package.json` range gives the version; with no
+  package or the nearest `package.json` range gives the version. A package
+  that resolves outside the project read scope counts as missing. With no
   version, the check counts `strict` as on. The check reads the nearest
   `tsconfig.json` of each TypeScript file in the rule scope, up to the
   project root, and stops at a Deno config. A solution-style config

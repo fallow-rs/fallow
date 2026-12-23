@@ -2,9 +2,14 @@
 
 use std::path::Path;
 
+use super::project_read::read_project_file;
+
 /// The major version of `package` for the files in `dir`. The installed package
 /// of the nearest folder decides, then the version range of the nearest
 /// `package.json`. The search stops at `root`.
+///
+/// An installed package that resolves outside the read scope of `root`, such as
+/// a link to a global store, counts as missing. Then the version range decides.
 pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
     let mut dir = Some(dir);
     while let Some(current) = dir.filter(|current| current.starts_with(root)) {
@@ -12,12 +17,12 @@ pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
             .join("node_modules")
             .join(package)
             .join("package.json");
-        if let Some(version) =
-            read_json(&installed).and_then(|json| json.get("version")?.as_str().map(str::to_owned))
+        if let Some(version) = read_json(root, &installed)
+            .and_then(|json| json.get("version")?.as_str().map(str::to_owned))
         {
             return leading_major(&version);
         }
-        if let Some(range) = read_json(&current.join("package.json")).and_then(|json| {
+        if let Some(range) = read_json(root, &current.join("package.json")).and_then(|json| {
             ["devDependencies", "dependencies", "peerDependencies"]
                 .iter()
                 .find_map(|section| json.get(section)?.get(package)?.as_str().map(str::to_owned))
@@ -29,13 +34,8 @@ pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
     None
 }
 
-fn read_json(path: &Path) -> Option<serde_json::Value> {
-    let source = fallow_io::read_guard::read_to_string_bounded(
-        path,
-        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()?;
-    serde_json::from_str(&source).ok()
+fn read_json(root: &Path, path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&read_project_file(root, path)?).ok()
 }
 
 /// The first number in a version or a simple range (`5.4.2`, `^5.4`,
@@ -60,5 +60,32 @@ mod tests {
         assert_eq!(leading_major("^7.0.2"), Some(7));
         assert_eq!(leading_major(">=5.0 <6"), Some(5));
         assert_eq!(leading_major("workspace:*"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_package_outside_the_project_does_not_decide() {
+        use super::package_major;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app");
+        let write = |path: &str, text: &str| {
+            let path = temp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "app/package.json",
+            r#"{"dependencies":{"inside":"^3.0.0","outside":"^3.0.0"}}"#,
+        );
+        for package in ["app/node_modules/.store/inside", "store/outside"] {
+            write(&format!("{package}/package.json"), r#"{"version":"4.0.0"}"#);
+            let target = temp.path().join(package);
+            let link = root.join("node_modules").join(target.file_name().unwrap());
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }
+
+        assert_eq!(package_major("inside", &root, &root), Some(4));
+        assert_eq!(package_major("outside", &root, &root), Some(3));
     }
 }
