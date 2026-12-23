@@ -94,7 +94,27 @@ fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
     Ok(())
 }
 
+/// The addon has no coverage provider, so it cannot read a runtime coverage
+/// capture. The CLI and the MCP server can.
+fn refuse_runtime_coverage(kind: &Value, args: &Value) -> napi::Result<()> {
+    let command = if kind == "audit" { "audit" } else { "health" };
+    for option in [
+        "runtimeCoverage",
+        "minInvocationsHot",
+        "minObservationVolume",
+        "lowTrafficThreshold",
+    ] {
+        if args.get(option).is_some_and(|value| !value.is_null()) {
+            return Err(invalid(format!(
+                "The Node API does not support {option}. Run `fallow {command} --runtime-coverage <path> --format json --quiet` instead."
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    refuse_runtime_coverage(kind, args)?;
     validate_selection_input(kind, args)?;
     if kind == "architecture" {
         for (old, rule) in [

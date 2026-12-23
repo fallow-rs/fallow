@@ -818,6 +818,24 @@ const gated = await analyze({
 });
 assert.equal(gated.exit_code, 1);
 assert.equal(gated.gate_outcomes["duplication-threshold"].status, "fail");
+for (const option of [
+  { runtimeCoverage: "v8" },
+  { minInvocationsHot: 5 },
+  { minObservationVolume: 5 },
+  { lowTrafficThreshold: 0.1 },
+]) {
+  for (const [run, options, command] of [
+    [analyze, { kind: "health" }, "health"],
+    [audit, {}, "audit"],
+  ]) {
+    await assert.rejects(run({ root, ...options, ...option }), {
+      name: "FallowError",
+      code: "FALLOW_INVALID_INPUT",
+      exitCode: 2,
+      message: `The Node API does not support ${Object.keys(option)[0]}. Run \`fallow ${command} --runtime-coverage <path> --format json --quiet\` instead.`,
+    });
+  }
+}
 
 const serviceDiff = join(root, "service.diff");
 writeFileSync(

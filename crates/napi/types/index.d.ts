@@ -137,10 +137,6 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
   typeCoupling?: boolean;
   /** Keep only these groups of a groupBy run. Requires groupBy. */
   group?: string;
-  runtimeCoverage?: string;
-  minInvocationsHot?: number;
-  minObservationVolume?: number;
-  lowTrafficThreshold?: number;
   maxCyclomatic?: number;
   maxCognitive?: number;
   maxCrap?: number;
@@ -196,8 +192,6 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   /** Fail on counted warnings. Defaults to audit.failOnFindings from the config. */
   failOnFindings?: boolean;
   reportOnly?: boolean;
-  runtimeCoverage?: string;
-  minInvocationsHot?: number;
   base?: string;
   /** Run only these analyses. A brief reviews each analysis and rejects a selection. */
   onlyAnalyses?: AnalysisName[];
