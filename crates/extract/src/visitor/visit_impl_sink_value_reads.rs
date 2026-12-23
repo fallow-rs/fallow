@@ -10,7 +10,7 @@ use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectPropertyKind};
 
 use fallow_types::extract::LOG_SINK_METHODS;
 
-use super::flatten_member_path;
+use super::{flatten_member_path, read_member};
 
 /// Whether the last segment of a callee path is a log method name.
 pub(super) fn is_log_method_call(callee_path: &str) -> bool {
@@ -42,7 +42,7 @@ fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
             *reads += 1;
             is_identifier_path(&ident.name)
         }
-        Expression::StaticMemberExpression(_) => {
+        _ if read_member(expr).is_some() => {
             *reads += 1;
             flatten_member_path(expr).is_some_and(|path| is_identifier_path(&path))
         }

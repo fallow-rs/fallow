@@ -2,55 +2,47 @@
 
 use oxc_ast::ast::*;
 
-use super::{flatten_member_path, push_ident};
+use super::{ReadShape, UniqueNames, flatten_member_path, read_shape};
 
-/// Collect the bare identifier names referenced anywhere inside a sink argument
-/// expression, deduped in source order. Used by the analyze layer to back-trace
-/// the argument to a source-tainted local binding. This is a bounded, shallow
-/// structural walk over the common taint-carrying shapes (member roots, binary /
-/// template / call / paren / conditional / sequence / await / unary), NOT a full
-/// expression evaluator: an identifier that never surfaces in these shapes is
-/// simply not collected (a conservative miss, never a false source link).
-pub(super) fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    collect_idents_into(expr, &mut out);
-    out
+/// The distinct names that a sink argument reads, in source order.
+pub fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
+    let mut out = UniqueNames::default();
+    push_arg_idents(expr, &mut out);
+    out.into_vec()
+}
+
+pub(super) fn push_arg_idents(expr: &Expression<'_>, out: &mut UniqueNames) {
+    collect_idents_into(expr, &mut |ident| out.push(&ident.name));
 }
 
 pub(super) fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut out = UniqueNames::default();
     collect_source_paths_into(expr, &mut out);
-    out
+    out.into_vec()
 }
 
-fn push_source_path(path: String, out: &mut Vec<String>) {
-    if !out.iter().any(|existing| existing == &path) {
-        out.push(path);
-    }
-}
-
-fn push_member_source_paths(path: &str, out: &mut Vec<String>) {
+fn push_member_source_paths(path: &str, out: &mut UniqueNames) {
     // A public env var is build-inlined, not a secret source; record neither the
     // full path nor the `process.env` / `import.meta.env` object prefix (#890).
     if fallow_types::extract::is_public_env_path(path) {
         return;
     }
-    push_source_path(path.to_string(), out);
+    out.push(path);
     if let Some((object, _)) = path.rsplit_once('.') {
-        push_source_path(object.to_string(), out);
+        out.push(object);
     }
 }
 
-/// Collect secret source paths from a `StaticMemberExpression`: flatten the
+/// Collect secret source paths from a member access: flatten the
 /// member path and push it (and its source prefixes), then recurse into the
 /// object. #890: a public env read (`process.env.NEXT_PUBLIC_*`) contributes no
 /// secret source, and returns before recursing so the bare `process.env` /
 /// `import.meta.env` object is not re-pushed as a source and defeat the
 /// exclusion.
-fn collect_static_member_source_path(
+fn collect_member_source_paths(
     expr: &Expression<'_>,
-    member: &StaticMemberExpression<'_>,
-    out: &mut Vec<String>,
+    member: &MemberExpression<'_>,
+    out: &mut UniqueNames,
 ) {
     if let Some(path) = flatten_member_path(expr) {
         if fallow_types::extract::is_public_env_path(&path) {
@@ -58,30 +50,19 @@ fn collect_static_member_source_path(
         }
         push_member_source_paths(&path, out);
     }
-    collect_source_paths_into(&member.object, out);
+    collect_source_paths_into(member.object(), out);
+    if let MemberExpression::ComputedMemberExpression(member) = member {
+        collect_source_paths_into(&member.expression, out);
+    }
 }
 
-pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
-        Expression::ParenthesizedExpression(paren) => {
-            collect_source_paths_into(&paren.expression, out);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            collect_source_paths_into(&ts_as.expression, out);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            collect_source_paths_into(&ts_sat.expression, out);
-        }
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_source_paths_into(&ts_non_null.expression, out);
-        }
-        Expression::StaticMemberExpression(member) => {
-            collect_static_member_source_path(expr, member, out);
-        }
-        Expression::ComputedMemberExpression(member) => {
-            collect_source_paths_into(&member.object, out);
-            collect_source_paths_into(&member.expression, out);
-        }
+pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut UniqueNames) {
+    let value = match read_shape(expr) {
+        ReadShape::Member(member) => return collect_member_source_paths(expr, member, out),
+        ReadShape::Call(call) => return collect_call_source_paths(call, out),
+        ReadShape::Other(value) => value,
+    };
+    match value {
         Expression::BinaryExpression(bin) => collect_binary_source_paths(bin, out),
         Expression::LogicalExpression(logical) => collect_logical_source_paths(logical, out),
         Expression::ConditionalExpression(cond) => collect_conditional_source_paths(cond, out),
@@ -91,42 +72,41 @@ pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<Str
             collect_source_paths_into(&await_expr.argument, out);
         }
         Expression::UnaryExpression(unary) => collect_source_paths_into(&unary.argument, out),
-        Expression::CallExpression(call) => collect_call_source_paths(call, out),
         Expression::ObjectExpression(obj) => collect_object_source_paths(obj, out),
         Expression::ArrayExpression(array) => collect_array_source_paths(array, out),
         _ => {}
     }
 }
 
-fn collect_binary_source_paths(bin: &BinaryExpression<'_>, out: &mut Vec<String>) {
+fn collect_binary_source_paths(bin: &BinaryExpression<'_>, out: &mut UniqueNames) {
     collect_source_paths_into(&bin.left, out);
     collect_source_paths_into(&bin.right, out);
 }
 
-fn collect_logical_source_paths(logical: &LogicalExpression<'_>, out: &mut Vec<String>) {
+fn collect_logical_source_paths(logical: &LogicalExpression<'_>, out: &mut UniqueNames) {
     collect_source_paths_into(&logical.left, out);
     collect_source_paths_into(&logical.right, out);
 }
 
-fn collect_conditional_source_paths(cond: &ConditionalExpression<'_>, out: &mut Vec<String>) {
+fn collect_conditional_source_paths(cond: &ConditionalExpression<'_>, out: &mut UniqueNames) {
     collect_source_paths_into(&cond.test, out);
     collect_source_paths_into(&cond.consequent, out);
     collect_source_paths_into(&cond.alternate, out);
 }
 
-fn collect_sequence_source_paths(seq: &SequenceExpression<'_>, out: &mut Vec<String>) {
+fn collect_sequence_source_paths(seq: &SequenceExpression<'_>, out: &mut UniqueNames) {
     for expr in &seq.expressions {
         collect_source_paths_into(expr, out);
     }
 }
 
-fn collect_template_source_paths(tpl: &TemplateLiteral<'_>, out: &mut Vec<String>) {
+fn collect_template_source_paths(tpl: &TemplateLiteral<'_>, out: &mut UniqueNames) {
     for expr in &tpl.expressions {
         collect_source_paths_into(expr, out);
     }
 }
 
-fn collect_call_source_paths(call: &CallExpression<'_>, out: &mut Vec<String>) {
+fn collect_call_source_paths(call: &CallExpression<'_>, out: &mut UniqueNames) {
     collect_source_paths_into(&call.callee, out);
     for arg in &call.arguments {
         if let Some(arg_expr) = arg.as_expression() {
@@ -135,7 +115,7 @@ fn collect_call_source_paths(call: &CallExpression<'_>, out: &mut Vec<String>) {
     }
 }
 
-fn collect_object_source_paths(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
+fn collect_object_source_paths(obj: &ObjectExpression<'_>, out: &mut UniqueNames) {
     for prop in &obj.properties {
         if let ObjectPropertyKind::ObjectProperty(prop) = prop {
             collect_source_paths_into(&prop.value, out);
@@ -143,7 +123,7 @@ fn collect_object_source_paths(obj: &ObjectExpression<'_>, out: &mut Vec<String>
     }
 }
 
-fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut Vec<String>) {
+fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut UniqueNames) {
     for element in &array.elements {
         if let Some(element_expr) = element.as_expression() {
             collect_source_paths_into(element_expr, out);
@@ -151,24 +131,29 @@ fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut Vec<String>
     }
 }
 
-pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
-        Expression::Identifier(ident) => push_ident(&ident.name, out),
-        Expression::ParenthesizedExpression(paren) => collect_idents_into(&paren.expression, out),
-        Expression::TSAsExpression(ts_as) => collect_idents_into(&ts_as.expression, out),
-        Expression::TSSatisfiesExpression(ts_sat) => collect_idents_into(&ts_sat.expression, out),
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_idents_into(&ts_non_null.expression, out);
-        }
-        Expression::StaticMemberExpression(member) => {
+/// Collect the bare identifier names referenced anywhere inside a sink argument
+/// expression, deduped in source order. Used by the analyze layer to back-trace
+/// the argument to a source-tainted local binding. This is a bounded, shallow
+/// structural walk over the common taint-carrying shapes (member roots, binary /
+/// template / call / paren / conditional / sequence / await / unary), NOT a full
+/// expression evaluator: an identifier that never surfaces in these shapes is
+/// simply not collected (a conservative miss, never a false source link).
+fn collect_idents_into(expr: &Expression<'_>, out: &mut dyn FnMut(&IdentifierReference<'_>)) {
+    let value = match read_shape(expr) {
+        ReadShape::Member(member) => {
             // The leading object root carries the taint (`id` in `id.value`,
-            // `req` in `req.query.id`); the property name is a static key.
-            collect_idents_into(&member.object, out);
+            // `req` in `req.query.id`); a static property name is a key.
+            collect_idents_into(member.object(), out);
+            if let MemberExpression::ComputedMemberExpression(member) = member {
+                collect_idents_into(&member.expression, out);
+            }
+            return;
         }
-        Expression::ComputedMemberExpression(member) => {
-            collect_idents_into(&member.object, out);
-            collect_idents_into(&member.expression, out);
-        }
+        ReadShape::Call(call) => return collect_call_idents(call, out),
+        ReadShape::Other(value) => value,
+    };
+    match value {
+        Expression::Identifier(ident) => out(ident),
         Expression::BinaryExpression(bin) => collect_binary_idents(bin, out),
         Expression::LogicalExpression(logical) => collect_logical_idents(logical, out),
         Expression::ConditionalExpression(cond) => collect_conditional_idents(cond, out),
@@ -176,42 +161,56 @@ pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) 
         Expression::TemplateLiteral(tpl) => collect_template_idents(tpl, out),
         Expression::AwaitExpression(await_expr) => collect_idents_into(&await_expr.argument, out),
         Expression::UnaryExpression(unary) => collect_idents_into(&unary.argument, out),
-        Expression::CallExpression(call) => collect_call_idents(call, out),
         Expression::ObjectExpression(obj) => collect_object_idents(obj, out),
         Expression::ArrayExpression(array) => collect_array_idents(array, out),
         _ => {}
     }
 }
 
-fn collect_binary_idents(bin: &BinaryExpression<'_>, out: &mut Vec<String>) {
+fn collect_binary_idents(
+    bin: &BinaryExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&bin.left, out);
     collect_idents_into(&bin.right, out);
 }
 
-fn collect_logical_idents(logical: &LogicalExpression<'_>, out: &mut Vec<String>) {
+fn collect_logical_idents(
+    logical: &LogicalExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&logical.left, out);
     collect_idents_into(&logical.right, out);
 }
 
-fn collect_conditional_idents(cond: &ConditionalExpression<'_>, out: &mut Vec<String>) {
+fn collect_conditional_idents(
+    cond: &ConditionalExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     collect_idents_into(&cond.test, out);
     collect_idents_into(&cond.consequent, out);
     collect_idents_into(&cond.alternate, out);
 }
 
-fn collect_sequence_idents(seq: &SequenceExpression<'_>, out: &mut Vec<String>) {
+fn collect_sequence_idents(
+    seq: &SequenceExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for expr in &seq.expressions {
         collect_idents_into(expr, out);
     }
 }
 
-fn collect_template_idents(tpl: &TemplateLiteral<'_>, out: &mut Vec<String>) {
+fn collect_template_idents(
+    tpl: &TemplateLiteral<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for expr in &tpl.expressions {
         collect_idents_into(expr, out);
     }
 }
 
-fn collect_call_idents(call: &CallExpression<'_>, out: &mut Vec<String>) {
+fn collect_call_idents(call: &CallExpression<'_>, out: &mut dyn FnMut(&IdentifierReference<'_>)) {
     collect_idents_into(&call.callee, out);
     for arg in &call.arguments {
         if let Some(arg_expr) = arg.as_expression() {
@@ -220,7 +219,10 @@ fn collect_call_idents(call: &CallExpression<'_>, out: &mut Vec<String>) {
     }
 }
 
-fn collect_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
+fn collect_object_idents(
+    obj: &ObjectExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for prop in &obj.properties {
         match prop {
             ObjectPropertyKind::ObjectProperty(prop) => {
@@ -240,7 +242,10 @@ fn collect_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
     }
 }
 
-fn collect_array_idents(array: &ArrayExpression<'_>, out: &mut Vec<String>) {
+fn collect_array_idents(
+    array: &ArrayExpression<'_>,
+    out: &mut dyn FnMut(&IdentifierReference<'_>),
+) {
     for element in &array.elements {
         if let Some(element_expr) = element.as_expression() {
             collect_idents_into(element_expr, out);

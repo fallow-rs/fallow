@@ -43,8 +43,10 @@ use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::super::{ModuleInfoExtractor, SameOriginFrame};
-use super::super::flatten_member_path;
-use super::{static_string_literal_value, unwrap_parens};
+use super::super::{
+    ReadShape, flatten_member_path, read_call, read_name, read_property, read_shape, unwrap_parens,
+};
+use super::static_string_literal_value;
 
 /// Member paths that hold the origin of the current page.
 const TRUSTED_LOCATION_ORIGINS: &[&str] = &[
@@ -58,30 +60,21 @@ const TRUSTED_LOCATION_ORIGINS: &[&str] = &[
 /// Receivers of a server request whose `url` is an absolute `http(s)` URL.
 const REQUEST_RECEIVERS: &[&str] = &["request", "req"];
 
-/// `N.prop` with an identifier object, as `(N, prop)`.
-fn identifier_member<'b>(expr: &'b Expression<'_>) -> Option<(&'b str, &'b str)> {
-    let Expression::StaticMemberExpression(member) = unwrap_parens(expr) else {
+/// The name `N` of `N.prop`, for one of `props`.
+fn property_owner<'b>(expr: &'b Expression<'_>, props: &[&str]) -> Option<&'b str> {
+    let (object, prop) = read_property(expr)?;
+    if !props.contains(&prop.as_ref()) {
         return None;
-    };
-    let Expression::Identifier(object) = &member.object else {
-        return None;
-    };
-    Some((object.name.as_str(), member.property.name.as_str()))
+    }
+    Some(read_name(object)?.name.as_str())
 }
 
 /// The URL binding of a target that starts with `N.pathname` and adds only
 /// `N.search` and `N.hash`.
 fn same_origin_path_target<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
-    if !matches!(
-        unwrap_parens(expr),
-        Expression::TemplateLiteral(_)
-            | Expression::BinaryExpression(_)
-            | Expression::StaticMemberExpression(_)
-    ) {
-        return None;
-    }
-    let parts: Vec<&Expression<'_>> = match unwrap_parens(expr) {
-        Expression::TemplateLiteral(template) => {
+    let parts: Vec<&Expression<'_>> = match read_shape(expr) {
+        ReadShape::Member(_) => vec![expr],
+        ReadShape::Other(Expression::TemplateLiteral(template)) => {
             if template
                 .quasis
                 .iter()
@@ -91,22 +84,17 @@ fn same_origin_path_target<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
             }
             template.expressions.iter().collect()
         }
-        Expression::BinaryExpression(_) => {
+        ReadShape::Other(Expression::BinaryExpression(_)) => {
             let mut parts = Vec::new();
             collect_addition_operands(expr, &mut parts)?;
             parts
         }
-        other => vec![other],
+        ReadShape::Call(_) | ReadShape::Other(_) => return None,
     };
     let (first, rest) = parts.split_first()?;
-    let (url, "pathname") = identifier_member(first)? else {
-        return None;
-    };
+    let url = property_owner(first, &["pathname"])?;
     rest.iter()
-        .all(|part| {
-            identifier_member(part)
-                .is_some_and(|(object, prop)| object == url && matches!(prop, "search" | "hash"))
-        })
+        .all(|part| property_owner(part, &["search", "hash"]) == Some(url))
         .then_some(url)
 }
 
@@ -114,7 +102,7 @@ fn collect_addition_operands<'b, 'a>(
     expr: &'b Expression<'a>,
     out: &mut Vec<&'b Expression<'a>>,
 ) -> Option<()> {
-    match unwrap_parens(expr) {
+    match expr.get_inner_expression() {
         Expression::BinaryExpression(binary) => {
             if binary.operator != BinaryOperator::Addition {
                 return None;
@@ -132,11 +120,10 @@ fn collect_addition_operands<'b, 'a>(
 /// `new URL(request.url).origin`, `request.nextUrl.origin` or
 /// `location.origin`.
 fn is_trusted_origin_expr(expr: &Expression<'_>) -> bool {
-    let expr = unwrap_parens(expr);
-    let Expression::StaticMemberExpression(member) = expr else {
+    let Some((object, property)) = read_property(expr) else {
         return false;
     };
-    if member.property.name != "origin" {
+    if property != "origin" {
         return false;
     }
     if let Some(path) = flatten_member_path(expr) {
@@ -147,15 +134,16 @@ fn is_trusted_origin_expr(expr: &Expression<'_>) -> bool {
             return REQUEST_RECEIVERS.contains(&receiver);
         }
     }
-    let Some([Argument::StaticMemberExpression(url)]) = new_url_arguments(&member.object) else {
+    let Some([url]) = new_url_arguments(object) else {
         return false;
     };
-    matches!(&url.object, Expression::Identifier(receiver) if REQUEST_RECEIVERS.contains(&receiver.name.as_str()))
-        && url.property.name == "url"
+    url.as_expression()
+        .and_then(|url| property_owner(url, &["url"]))
+        .is_some_and(|receiver| REQUEST_RECEIVERS.contains(&receiver))
 }
 
 fn new_url_arguments<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b [Argument<'a>]> {
-    let Expression::NewExpression(new_expr) = unwrap_parens(expr) else {
+    let Expression::NewExpression(new_expr) = expr.get_inner_expression() else {
         return None;
     };
     let Expression::Identifier(callee) = &new_expr.callee else {
@@ -192,8 +180,7 @@ struct GuardScan {
 
 impl GuardScan {
     fn origin_ref(&self, expr: &Expression<'_>, params: &[&str]) -> Option<OriginRef> {
-        let expr = unwrap_parens(expr);
-        if let Expression::Identifier(ident) = expr {
+        if let Some(ident) = read_name(expr) {
             let name = ident.name.as_str();
             if self.trusted_origins.contains(name) {
                 return Some(OriginRef::Trusted(name.to_string()));
@@ -265,7 +252,7 @@ impl GuardScan {
     /// `N.origin !== origin` (either order, `!=` too), where `origin` is the
     /// base of `N`.
     fn origin_mismatch_url<'b>(&self, expr: &'b Expression<'_>) -> Option<&'b str> {
-        let Expression::BinaryExpression(binary) = unwrap_parens(expr) else {
+        let Expression::BinaryExpression(binary) = expr.get_inner_expression() else {
             return None;
         };
         if !matches!(
@@ -277,21 +264,15 @@ impl GuardScan {
         [(&binary.left, &binary.right), (&binary.right, &binary.left)]
             .into_iter()
             .find_map(|(url_side, origin_side)| {
-                let (url, "origin") = identifier_member(url_side)? else {
-                    return None;
-                };
+                let url = property_owner(url_side, &["origin"])?;
                 let origin = self.url_origins.get(url)?;
-                let other = match unwrap_parens(origin_side) {
-                    Expression::Identifier(ident) => ident.name.to_string(),
-                    other => flatten_member_path(other)?,
-                };
-                (other == origin.key()).then_some(url)
+                (flatten_member_path(origin_side)? == origin.key()).then_some(url)
             })
     }
 }
 
 fn collect_or_operands<'b, 'a>(expr: &'b Expression<'a>, out: &mut Vec<&'b Expression<'a>>) {
-    match unwrap_parens(expr) {
+    match expr.get_inner_expression() {
         Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::Or => {
             collect_or_operands(&logical.left, out);
             collect_or_operands(&logical.right, out);
@@ -302,13 +283,9 @@ fn collect_or_operands<'b, 'a>(expr: &'b Expression<'a>, out: &mut Vec<&'b Expre
 
 /// `N.pathname.startsWith("//")`.
 fn protocol_relative_check_url<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
-    let Expression::CallExpression(call) = unwrap_parens(expr) else {
-        return None;
-    };
-    let Expression::StaticMemberExpression(method) = &call.callee else {
-        return None;
-    };
-    if method.property.name != "startsWith" || call.arguments.len() != 1 {
+    let call = read_call(expr)?;
+    let (object, method) = read_property(&call.callee)?;
+    if method != "startsWith" || call.arguments.len() != 1 {
         return None;
     }
     let prefix = call.arguments[0]
@@ -317,10 +294,7 @@ fn protocol_relative_check_url<'b>(expr: &'b Expression<'_>) -> Option<&'b str> 
     if prefix != "//" {
         return None;
     }
-    let (url, "pathname") = identifier_member(&method.object)? else {
-        return None;
-    };
-    Some(url)
+    property_owner(object, &["pathname"])
 }
 
 fn statement_exits(stmt: &Statement<'_>) -> bool {
@@ -393,13 +367,26 @@ impl<'a> Visit<'a> for UrlUseCheck<'_> {
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-        if matches!(&it.object, Expression::Identifier(object) if object.name == self.url) {
+        if read_name(&it.object).is_some_and(|object| object.name == self.url) {
             if self.function_declaration_depth > 0 {
                 self.intact = false;
             }
             return;
         }
         walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        // A dynamic key can name a method that changes the URL.
+        if static_string_literal_value(&it.expression).is_some()
+            && read_name(&it.object).is_some_and(|object| object.name == self.url)
+        {
+            if self.function_declaration_depth > 0 {
+                self.intact = false;
+            }
+            return;
+        }
+        walk::walk_computed_member_expression(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -415,7 +402,13 @@ impl<'a> Visit<'a> for UrlUseCheck<'_> {
             {
                 self.intact = false;
             }
-            SimpleAssignmentTarget::StaticMemberExpression(member) if matches!(&member.object, Expression::Identifier(object) if object.name == self.url) =>
+            SimpleAssignmentTarget::StaticMemberExpression(member)
+                if read_name(&member.object).is_some_and(|object| object.name == self.url) =>
+            {
+                self.intact = false;
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(member)
+                if read_name(&member.object).is_some_and(|object| object.name == self.url) =>
             {
                 self.intact = false;
             }
@@ -565,11 +558,13 @@ impl FixedPaths<'_, '_> {
         if static_string_literal_value(expr).is_some() {
             return true;
         }
-        match unwrap_parens(expr) {
-            Expression::Identifier(ident) => self.consts.contains(ident.name.as_str()),
-            Expression::CallExpression(call) => {
-                matches!(&call.callee, Expression::Identifier(callee)
-                    if self.callees.contains(&callee.name.as_str()))
+        match read_shape(expr) {
+            ReadShape::Other(Expression::Identifier(ident)) => {
+                self.consts.contains(ident.name.as_str())
+            }
+            ReadShape::Call(call) => {
+                read_name(&call.callee)
+                    .is_some_and(|callee| self.callees.contains(&callee.name.as_str()))
                     && matches!(call.arguments.as_slice(), [arg]
                         if arg.as_expression().and_then(static_string_literal_value).is_some())
             }
@@ -706,7 +701,7 @@ impl ModuleInfoExtractor {
         if is_trusted_origin_expr(expr) {
             return true;
         }
-        let Expression::Identifier(ident) = unwrap_parens(expr) else {
+        let Some(ident) = read_name(expr) else {
             return false;
         };
         self.same_origin_frame_for(&ident.name)

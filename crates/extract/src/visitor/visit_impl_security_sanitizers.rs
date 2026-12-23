@@ -7,9 +7,9 @@ use fallow_types::extract::{
 
 use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
 use super::{
-    extract_arrow_return_expr, extract_function_body_final_return_expr, flatten_callee_path,
-    has_literal_same_origin_path_prefix, is_dompurify_source, static_string_literal_value,
-    unwrap_parens, unwrap_static_expr,
+    ReadShape, extract_arrow_return_expr, extract_function_body_final_return_expr,
+    has_literal_same_origin_path_prefix, is_dompurify_source, read_call, read_name, read_property,
+    read_shape, static_string_literal_value, unwrap_static_expr,
 };
 use crate::js_text::JsText;
 
@@ -32,26 +32,20 @@ fn statement_exits_current_flow(stmt: &Statement<'_>) -> bool {
     }
 }
 
+/// The name in `name.startsWith("..")`. A start position other than 0 skips
+/// characters, so that form does not check the prefix.
 fn path_relative_starts_with_parent<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
-    let Expression::CallExpression(call) = unwrap_parens(expr) else {
-        return None;
+    let call = read_call(expr)?;
+    let (object, method) = read_property(&call.callee)?;
+    let prefix = match call.arguments.as_slice() {
+        [prefix] => prefix,
+        [prefix, Argument::NumericLiteral(position)] if position.value == 0.0 => prefix,
+        _ => return None,
     };
-    let Expression::StaticMemberExpression(member) = &call.callee else {
-        return None;
-    };
-    if member.property.name != "startsWith" {
+    if method != "startsWith" || argument_static_string(prefix)? != ".." {
         return None;
     }
-    let Expression::Identifier(relative) = &member.object else {
-        return None;
-    };
-    let Some(Argument::StringLiteral(prefix)) = call.arguments.first() else {
-        return None;
-    };
-    if prefix.value != ".." {
-        return None;
-    }
-    Some(relative.name.as_str())
+    Some(read_name(object)?.name.as_str())
 }
 
 #[derive(Debug, Clone)]
@@ -129,34 +123,50 @@ fn local_sql_identifier_quote_helper_expr(
 
 fn replace_chain_for_param(expr: &Expression<'_>, param: &str) -> Option<Vec<ReplaceStep>> {
     let mut steps = Vec::new();
-    let mut current = unwrap_static_expr(expr);
+    let mut current = expr;
     loop {
-        match current {
-            Expression::CallExpression(call) => {
-                let step = replace_step_from_call(call)?;
-                let Expression::StaticMemberExpression(member) = unwrap_parens(&call.callee) else {
-                    return None;
-                };
+        match read_shape(current) {
+            ReadShape::Call(call) => {
+                let (object, step) = replace_step_from_call(call)?;
                 steps.push(step);
-                current = unwrap_static_expr(&member.object);
+                current = object;
             }
-            Expression::Identifier(ident) if ident.name == param => return Some(steps),
+            ReadShape::Other(Expression::Identifier(ident)) if ident.name == param => {
+                return Some(steps);
+            }
             _ => return None,
         }
     }
 }
 
-fn replace_step_from_call(call: &CallExpression<'_>) -> Option<ReplaceStep> {
-    let Expression::StaticMemberExpression(member) = unwrap_parens(&call.callee) else {
-        return None;
+/// The object and the step of `<object>.replaceAll(pattern, replacement)` or
+/// `<object>.replace(/pattern/g, replacement)`. A call that replaces only the
+/// first match is not a step, because the rest of the text stays unsafe.
+fn replace_step_from_call<'b, 'a>(
+    call: &'b CallExpression<'a>,
+) -> Option<(&'b Expression<'a>, ReplaceStep)> {
+    let (object, method) = read_property(&call.callee)?;
+    let pattern = call.arguments.first()?;
+    let replaces_each_match = match method.as_ref() {
+        "replaceAll" => true,
+        "replace" => is_global_regex(pattern),
+        _ => false,
     };
-    if !matches!(member.property.name.as_str(), "replace" | "replaceAll") {
+    if !replaces_each_match {
         return None;
     }
-    Some(ReplaceStep {
-        pattern: replace_pattern(call.arguments.first()?)?,
+    let step = ReplaceStep {
+        pattern: replace_pattern(pattern)?,
         replacement: argument_static_string(call.arguments.get(1)?)?,
-    })
+    };
+    Some((object, step))
+}
+
+/// Whether `arg` is a regex literal that matches at each position. A sticky
+/// regex stops at the first character that does not match.
+fn is_global_regex(arg: &Argument<'_>) -> bool {
+    matches!(arg, Argument::RegExpLiteral(lit)
+        if lit.regex.flags.contains(RegExpFlags::G) && !lit.regex.flags.contains(RegExpFlags::Y))
 }
 
 fn replace_pattern(arg: &Argument<'_>) -> Option<String> {
@@ -171,6 +181,12 @@ fn argument_static_string(arg: &Argument<'_>) -> Option<String> {
         Argument::StringLiteral(lit) => Some(lit.value.text().into_owned()),
         _ => arg.as_expression().and_then(static_string_literal_value),
     }
+}
+
+/// The name that the argument at `index` reads.
+fn argument_name<'b>(call: &'b CallExpression<'_>, index: usize) -> Option<&'b str> {
+    let argument = call.arguments.get(index)?.as_expression()?;
+    Some(read_name(argument)?.name.as_str())
 }
 
 fn has_replace_step(steps: &[ReplaceStep], pattern: &str, replacements: &[&str]) -> bool {
@@ -405,15 +421,19 @@ impl ModuleInfoExtractor {
         if self.is_same_origin_path_expr(expr) {
             return Some(SanitizerScope::Url);
         }
-        match unwrap_parens(expr) {
+        let value = match read_shape(expr) {
+            ReadShape::Call(call) if self.is_dompurify_sanitize_call(call) => {
+                return Some(SanitizerScope::Html);
+            }
+            ReadShape::Call(call) => return self.sanitizer_helper_scope_for_call(call),
+            ReadShape::Member(_) => return None,
+            ReadShape::Other(value) => value,
+        };
+        match value {
             Expression::Identifier(ident) => self.sanitizer_scope_for_identifier(&ident.name),
             Expression::AwaitExpression(await_expr) => {
                 self.sanitizer_scope_for_expr(&await_expr.argument)
             }
-            Expression::CallExpression(call) if self.is_dompurify_sanitize_call(call) => {
-                Some(SanitizerScope::Html)
-            }
-            Expression::CallExpression(call) => self.sanitizer_helper_scope_for_call(call),
             Expression::ObjectExpression(obj) => self.sanitizer_scope_for_object(obj),
             Expression::TemplateLiteral(template) if self.html_template_is_sanitized(template) => {
                 Some(SanitizerScope::Html)
@@ -440,21 +460,18 @@ impl ModuleInfoExtractor {
     }
 
     fn is_dompurify_sanitize_call(&self, call: &CallExpression<'_>) -> bool {
-        let Some(callee_path) = flatten_callee_path(&call.callee) else {
-            return false;
-        };
-        let Some((object, method)) = callee_path.rsplit_once('.') else {
+        let Some((object, method)) = read_property(&call.callee) else {
             return false;
         };
         method == "sanitize"
-            && self.dompurify_bindings.contains(object)
-            && !self.nested_scope_shadows(object)
+            && read_name(object).is_some_and(|object| {
+                self.dompurify_bindings.contains(object.name.as_str())
+                    && !self.nested_scope_shadows(&object.name)
+            })
     }
 
     fn sanitizer_helper_scope_for_call(&self, call: &CallExpression<'_>) -> Option<SanitizerScope> {
-        let Expression::Identifier(callee) = unwrap_parens(&call.callee) else {
-            return None;
-        };
+        let callee = read_name(&call.callee)?;
         if self.nested_scope_shadows(&callee.name) || call.arguments.is_empty() {
             return None;
         }
@@ -574,88 +591,67 @@ impl ModuleInfoExtractor {
     }
 
     fn url_allowlist_guard_target(&self, expr: &Expression<'_>) -> Option<String> {
-        let Expression::UnaryExpression(unary) = unwrap_parens(expr) else {
+        let Expression::UnaryExpression(unary) = expr.get_inner_expression() else {
             return None;
         };
         if unary.operator != UnaryOperator::LogicalNot {
             return None;
         }
-        let Expression::CallExpression(call) = unwrap_parens(&unary.argument) else {
-            return None;
-        };
-        let Expression::StaticMemberExpression(member) = &call.callee else {
-            return None;
-        };
-        if !matches!(member.property.name.as_str(), "has" | "includes") {
+        let call = read_call(&unary.argument)?;
+        let (allowlist, method) = read_property(&call.callee)?;
+        if !matches!(method.as_ref(), "has" | "includes")
+            || !self.literal_allowlist_binding(&read_name(allowlist)?.name)
+        {
             return None;
         }
-        let Expression::Identifier(allowlist) = &member.object else {
-            return None;
-        };
-        if !self.literal_allowlist_binding(&allowlist.name) {
-            return None;
-        }
-        let Some(Argument::Identifier(target)) = call.arguments.first() else {
-            return None;
-        };
-        Some(target.name.to_string())
+        argument_name(call, 0).map(str::to_string)
     }
 
     fn path_containment_guard_target(&self, expr: &Expression<'_>) -> Option<String> {
-        let Expression::LogicalExpression(logical) = unwrap_parens(expr) else {
+        let Expression::LogicalExpression(logical) = expr.get_inner_expression() else {
             return None;
         };
         if logical.operator != LogicalOperator::Or {
             return None;
         }
-        let left = path_relative_starts_with_parent(&logical.left)
-            .or_else(|| self.path_is_absolute_relative_arg(&logical.left));
-        let right = path_relative_starts_with_parent(&logical.right)
-            .or_else(|| self.path_is_absolute_relative_arg(&logical.right));
-        let (Some(left), Some(right)) = (left, right) else {
-            return None;
-        };
-        if left != right {
-            return None;
-        }
-        self.path_relative_binding(left).map(str::to_string)
+        // Each check leaves a path that only the other one rejects.
+        let relative = [
+            (&logical.left, &logical.right),
+            (&logical.right, &logical.left),
+        ]
+        .into_iter()
+        .find_map(|(parent, absolute)| {
+            let name = path_relative_starts_with_parent(parent)?;
+            (self.path_is_absolute_relative_arg(absolute)? == name).then_some(name)
+        })?;
+        self.path_relative_binding(relative).map(str::to_string)
     }
 
     fn path_is_absolute_relative_arg<'b>(&self, expr: &'b Expression<'_>) -> Option<&'b str> {
-        let Expression::CallExpression(call) = unwrap_parens(expr) else {
-            return None;
-        };
+        let call = read_call(expr)?;
         if !self.is_node_path_method_call(call, "isAbsolute") {
             return None;
         }
-        let Some(Argument::Identifier(rel)) = call.arguments.first() else {
-            return None;
-        };
-        Some(rel.name.as_str())
+        argument_name(call, 0)
     }
 
     fn is_node_path_method_call(&self, call: &CallExpression<'_>, method: &str) -> bool {
-        let Expression::StaticMemberExpression(member) = &call.callee else {
+        let Some((object, name)) = read_property(&call.callee) else {
             return false;
         };
-        if member.property.name != method {
-            return false;
-        }
-        let Expression::Identifier(object) = &member.object else {
-            return false;
-        };
-        self.node_path_namespace_bindings
-            .contains(object.name.as_str())
-            && !self.nested_scope_shadows(object.name.as_str())
+        name == method
+            && read_name(object).is_some_and(|object| {
+                self.node_path_namespace_bindings
+                    .contains(object.name.as_str())
+                    && !self.nested_scope_shadows(object.name.as_str())
+            })
     }
 
     pub(super) fn path_sink_binding_for_expr(
         &self,
         expr: &Expression<'_>,
     ) -> Option<SecurityPathSinkBinding> {
-        let Expression::CallExpression(call) = unwrap_parens(expr) else {
-            return None;
-        };
+        let call = read_call(expr)?;
         if !["join", "normalize", "resolve"]
             .iter()
             .any(|method| self.is_node_path_method_call(call, method))
@@ -669,15 +665,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn path_relative_target_for_expr(&self, expr: &Expression<'_>) -> Option<String> {
-        let Expression::CallExpression(call) = unwrap_parens(expr) else {
-            return None;
-        };
+        let call = read_call(expr)?;
         if !self.is_node_path_method_call(call, "relative") {
             return None;
         }
-        let Some(Argument::Identifier(target)) = call.arguments.get(1) else {
-            return None;
-        };
-        Some(target.name.to_string())
+        argument_name(call, 1).map(str::to_string)
     }
 }

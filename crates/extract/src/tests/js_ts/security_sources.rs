@@ -1,6 +1,11 @@
 //! Issue #859: extract-layer capture of sink argument identifiers and
 //! tainted-source bindings that feed the analyze-layer source-to-sink trace.
 
+use std::path::Path;
+
+use fallow_types::discover::FileId;
+
+use crate::parse_source_to_module;
 use crate::tests::{parse_ts, parse_tsx};
 
 #[test]
@@ -709,5 +714,230 @@ fn sink_flags_identifier_only_arguments() {
         "db.query",
     ] {
         assert!(!flag(callee), "{callee} reads a non-identifier value");
+    }
+}
+
+/// The security facts of `source`, without spans.
+fn source_facts(source: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let info = parse_ts(source);
+    let sinks = info.security_sinks().iter().map(|sink| {
+        format!(
+            "{} {:?} {:?} {:?} {}",
+            sink.callee_path,
+            sink.arg_kind,
+            sink.arg_idents,
+            sink.arg_source_paths,
+            sink.arg_reads_only_identifiers,
+        )
+    });
+    let bindings = info
+        .tainted_bindings()
+        .iter()
+        .map(|binding| format!("{} {}", binding.local, binding.source_path));
+    let sanitized = info
+        .sanitized_sink_args()
+        .iter()
+        .map(|arg| format!("{} {:?}", arg.arg_index, arg.scope));
+    (sinks.collect(), bindings.collect(), sanitized.collect())
+}
+
+/// A comparison of two forms proves nothing when both give no evidence.
+fn assert_reads_a_value(source: &str, facts: &(Vec<String>, Vec<String>, Vec<String>)) {
+    assert!(!facts.0.is_empty(), "no sink in {source}");
+    let evidence = format!("{facts:?}");
+    assert!(
+        ["req.", "procedure-input", "process", "Math"]
+            .iter()
+            .any(|read| evidence.contains(read)),
+        "no source in {source}: {evidence}"
+    );
+}
+
+#[test]
+fn an_optional_chain_reads_the_same_source_as_a_plain_chain() {
+    for optional in [
+        "exec(req.query?.cmd);",
+        "exec(req?.query.cmd);",
+        "exec(req?.query?.cmd);",
+        "exec((req?.query).cmd);",
+        "exec(req.query?.cmd!);",
+        "exec(req?.query!.cmd);",
+        "exec(req.query?.['cmd']);",
+        "exec(req?.['query'].cmd);",
+        "exec(req.query?.[key]);",
+        "exec(req.query?.cmd.trim());",
+        "exec(req.query.cmd?.trim());",
+        "exec(req.query.pick?.(key));",
+        "exec(`ls ${req.query?.dir} ${process.env?.HOME}`);",
+        "const cmd = req.query?.cmd; exec(cmd);",
+        "const cmd = 'ls ' + req?.query?.cmd; exec(cmd);",
+        "const cmd = req.query?.['cmd']; exec(cmd);",
+        "const cmd = req.query?.[key]; exec(cmd);",
+        "const { cmd } = req?.query; exec(cmd);",
+        "const query = req?.query; exec(query?.cmd);",
+        "const pick = (r) => r?.query?.cmd; const cmd = pick?.(req); exec(cmd);",
+        "t.procedure.mutation(({ input }) => exec(input?.cmd));",
+        "(t?.procedure)?.mutation(({ input }) => exec(input.cmd));",
+        "(os?.handler)?.(({ input }) => exec(input.cmd));",
+        "(routers[key].procedure?.query)(({ input }) => exec(input.cmd));",
+        "(routers[key]?.handler)(({ input }) => exec(input.cmd));",
+        "const { cmd } = req?.query?.[key]; exec(cmd);",
+        "logger.info(req.body?.id);",
+        "logger.info(req.body?.email);",
+        "fetch(process.env?.NEXT_PUBLIC_URL);",
+        "import DOMPurify from 'dompurify'; el.innerHTML = DOMPurify?.sanitize(req.body?.html);",
+        "const esc = (s) => s?.replace(/&/g, '&amp;')?.replace(/</g, '&lt;').replace(/>/g, '&gt;'); el.innerHTML = esc(req.body?.html);",
+        "import DOMPurify from 'dompurify'; el.innerHTML = (DOMPurify?.sanitize)?.(req.body?.html);",
+        "const allowed = ['/a']; \
+         function go(req) { const url = req?.query.url; if (!allowed?.includes(url)) return; fetch(url); }",
+        "import path from 'node:path'; \
+         function read(req) { \
+           const file = path.join('x', req?.query.file); const rel = path?.relative('x', file); \
+           if (rel?.startsWith('..') || path?.isAbsolute(rel)) return; \
+           open(file); }",
+        "function local(value) { \
+           const url = new URL(value, location?.origin); \
+           if (url?.origin !== location?.origin || url?.pathname?.startsWith('//')) return '/'; \
+           return url?.pathname; } \
+         res.redirect(local(req?.query.next));",
+        "value.repeat(Math?.min(req.query?.count, 10));",
+        "const token = Math?.random()?.toString(36);",
+        "/^(a+)+$/?.test(req.query?.value);",
+    ] {
+        let plain = optional
+            .replace("?.[", "[")
+            .replace("?.(", "(")
+            .replace("?.", ".");
+        let facts = source_facts(&plain);
+        assert_reads_a_value(&plain, &facts);
+        assert_eq!(source_facts(optional), facts, "{optional}");
+    }
+}
+
+#[test]
+fn a_key_and_a_type_assertion_keep_the_facts_of_a_plain_read() {
+    for (written, plain) in [
+        ("exec(req?.['query' as const].cmd);", "exec(req.query.cmd);"),
+        ("cp!.exec(req!.query!.cmd);", "cp.exec(req.query.cmd);"),
+        ("exec(req?.[<string>'query']?.cmd);", "exec(req.query.cmd);"),
+        (
+            "routers[key]!['handler'](({ input }) => exec(input.cmd));",
+            "routers[key].handler(({ input }) => exec(input.cmd));",
+        ),
+        (
+            "const allowed = ['/a']; \
+             function go(req) { const url = req.query.url; if ((!allowed.includes(url)) as boolean) return; fetch(url); }",
+            "const allowed = ['/a']; \
+             function go(req) { const url = req.query.url; if (!allowed.includes(url)) return; fetch(url); }",
+        ),
+        (
+            "function local(value) { \
+               const url = new URL(value, location.origin); \
+               if (url['origin'] !== location.origin || url.pathname.startsWith('//')) return '/'; \
+               return url?.['pathname']; } \
+             res.redirect(local(req.query.next));",
+            "function local(value) { \
+               const url = new URL(value, location.origin); \
+               if (url.origin !== location.origin || url.pathname.startsWith('//')) return '/'; \
+               return url.pathname; } \
+             res.redirect(local(req.query.next));",
+        ),
+        (
+            "logger.info(req['body']['id']);",
+            "logger.info(req.body.id);",
+        ),
+        (
+            "fetch(process.env?.['NEXT_PUBLIC_URL' as const]);",
+            "fetch(process.env.NEXT_PUBLIC_URL);",
+        ),
+        (
+            "const pick = (r) => r.query.cmd; const cmd = (pick as Pick)!?.(req); exec(cmd);",
+            "const pick = (r) => r.query.cmd; const cmd = pick(req); exec(cmd);",
+        ),
+        (
+            "import DOMPurify from 'dompurify'; el.innerHTML = DOMPurify!['sanitize'](req.body.html);",
+            "import DOMPurify from 'dompurify'; el.innerHTML = DOMPurify.sanitize(req.body.html);",
+        ),
+    ] {
+        let facts = source_facts(plain);
+        assert_reads_a_value(plain, &facts);
+        assert_eq!(source_facts(written), facts, "{written}");
+    }
+}
+
+/// A check that leaves an unsafe value must not hide the candidate.
+#[test]
+fn only_a_complete_check_sanitizes_a_value() {
+    let path_guard = |test: &str| {
+        format!(
+            "import path from 'node:path'; \
+             function read(req) {{ \
+               const file = path.join('x', req.query.file); const rel = path.relative('x', file); \
+               if ({test}) return; \
+               open(file); }}"
+        )
+    };
+    let escape = |amp: &str| {
+        format!(
+            "const esc = (s) => s{amp}.replace(/</g, '&lt;').replaceAll('>', '&gt;'); \
+             el.innerHTML = esc(req.body.html);"
+        )
+    };
+    for complete in [
+        path_guard("rel.startsWith('..') || path.isAbsolute(rel)"),
+        path_guard("path.isAbsolute(rel) || rel.startsWith('..', 0)"),
+        escape(".replace(/&/g, '&amp;')"),
+        escape(".replaceAll('&', '&amp;')"),
+        escape(".replaceAll(/&/g, '&amp;')"),
+    ] {
+        assert!(!source_facts(&complete).2.is_empty(), "{complete}");
+    }
+    for partial in [
+        path_guard("rel.startsWith('..', 1) || path.isAbsolute(rel)"),
+        path_guard("path.isAbsolute(rel) || path.isAbsolute(rel)"),
+        path_guard("rel.startsWith('..') || rel.startsWith('..')"),
+        escape(".replace('&', '&amp;')"),
+        escape(".replace(/&/, '&amp;')"),
+        escape(""),
+    ] {
+        assert_eq!(source_facts(&partial).2, Vec::<String>::new(), "{partial}");
+    }
+}
+
+#[test]
+fn component_markup_reads_a_local_through_an_optional_chain() {
+    let source = "<script setup>const row = load();</script>\n\
+                  <template><p v-html=\"row?.cells?.[0].html\" /></template>\n";
+    let info = parse_source_to_module(FileId(0), Path::new("a.vue"), source, 0, false);
+    let sink = info.security_sinks().first().expect("v-html is a sink");
+    assert_eq!(sink.arg_idents, ["row"]);
+}
+
+#[test]
+fn a_local_reads_its_source_through_a_key_or_a_type_assertion() {
+    for (init, expected) in [
+        ("req.query['cmd']", &["req.query.cmd", "req.query"][..]),
+        ("req.headers[`x-id`]", &["req.headers.x-id", "req.headers"]),
+        ("req['query'].cmd", &["req.query.cmd", "req.query"]),
+        ("req.query[key]", &["req.query"]),
+        ("(req.query as Query).cmd", &["req.query.cmd", "req.query"]),
+        ("req.query!.cmd", &["req.query.cmd", "req.query"]),
+        ("(<Query>req.query).cmd", &["req.query.cmd", "req.query"]),
+        // A key with a dot is one property, not a path.
+        ("table['req.query.cmd']", &["table"]),
+        // The bundler puts a public variable in the build.
+        (
+            "process.env['NEXT_PUBLIC_URL']",
+            &["process.env.NEXT_PUBLIC_URL"],
+        ),
+        ("read(req.query)[0]", &[]),
+    ] {
+        let info = parse_ts(&format!("const local = {init};"));
+        let paths: Vec<_> = info
+            .tainted_bindings()
+            .iter()
+            .map(|binding| binding.source_path.as_str())
+            .collect();
+        assert_eq!(paths, expected, "{init}");
     }
 }

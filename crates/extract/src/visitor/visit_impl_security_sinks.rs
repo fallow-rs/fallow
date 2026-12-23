@@ -11,13 +11,14 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
 use super::visit_sink_argument_walk::{
-    collect_arg_idents, collect_arg_source_paths, collect_idents_into, collect_source_paths_into,
+    collect_arg_idents, collect_arg_source_paths, collect_source_paths_into, push_arg_idents,
 };
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
 use super::visit_source_paths::join_member_path;
 use super::{
-    classify_arg_kind, classify_url_shape, is_non_literal_arg, is_static_write_head_headers,
-    is_token_like_security_name, object_key_metadata, object_literal_properties,
+    ReadShape, UniqueNames, classify_arg_kind, classify_url_shape, flatten_member_path,
+    is_non_literal_arg, is_static_write_head_headers, is_token_like_security_name,
+    object_key_metadata, object_literal_properties, read_call, read_property, read_shape,
     should_capture_hardcoded_secret_literal, sink_literal_value, static_string_literal_value,
     unwrap_parens, unwrap_static_expr,
 };
@@ -192,13 +193,10 @@ fn set_sink_binding(
 
 /// Whether `expr` is `<object>.createElement("script")`.
 fn is_create_script_element_call(expr: &Expression<'_>) -> bool {
-    let Expression::CallExpression(call) = unwrap_static_expr(expr) else {
+    let Some(call) = read_call(expr) else {
         return false;
     };
-    let Expression::StaticMemberExpression(member) = unwrap_parens(&call.callee) else {
-        return false;
-    };
-    member.property.name == "createElement"
+    read_property(&call.callee).is_some_and(|(_, method)| method == "createElement")
         && call
             .arguments
             .first()
@@ -309,10 +307,10 @@ fn should_capture_literal_sink_value(
 }
 
 fn is_direct_numeric_clamp_expr(expr: &Expression<'_>) -> bool {
-    let Expression::CallExpression(call) = unwrap_static_expr(expr) else {
+    let Some(call) = read_call(expr) else {
         return false;
     };
-    let Some(callee_path) = flatten_callee_path(&call.callee) else {
+    let Some(callee_path) = flatten_member_path(&call.callee) else {
         return false;
     };
     if callee_path == "Math.min" {
@@ -1454,11 +1452,11 @@ impl ModuleInfoExtractor {
         if let Some(module) = self.node_binding_module_of_require(value) {
             return Some(SinkBinding::NodeModule(module));
         }
-        let target = match unwrap_parens(value) {
-            Expression::Identifier(_)
-            | Expression::StaticMemberExpression(_)
-            | Expression::ComputedMemberExpression(_)
-            | Expression::SequenceExpression(_) => self.security_callee_path(value)?,
+        let target = match read_shape(value) {
+            ReadShape::Member(_)
+            | ReadShape::Other(Expression::Identifier(_) | Expression::SequenceExpression(_)) => {
+                self.security_callee_path(value)?
+            }
             _ => return None,
         };
         if target == name {
@@ -1507,10 +1505,10 @@ impl ModuleInfoExtractor {
         let sink_path = if name.eq_ignore_ascii_case("srcdoc") {
             format!("{object_path}.srcdoc")
         } else if name.eq_ignore_ascii_case("src") {
-            let Expression::StaticMemberExpression(member) = unwrap_parens(&expr.callee) else {
+            let Some((object, _)) = read_property(&expr.callee) else {
                 return;
             };
-            let Some(path) = self.script_element_assign_path(&member.object, "src") else {
+            let Some(path) = self.script_element_assign_path(object, "src") else {
                 return;
             };
             path
@@ -1592,10 +1590,10 @@ impl ModuleInfoExtractor {
         let Some(callee_path) = self.receiver_path(&expr.tag).map(|receiver| receiver.path) else {
             return;
         };
-        let mut arg_idents: Vec<String> = Vec::new();
-        let mut arg_source_paths: Vec<String> = Vec::new();
+        let mut arg_idents = UniqueNames::default();
+        let mut arg_source_paths = UniqueNames::default();
         for substitution in &expr.quasi.expressions {
-            collect_idents_into(substitution, &mut arg_idents);
+            push_arg_idents(substitution, &mut arg_idents);
             collect_source_paths_into(substitution, &mut arg_source_paths);
         }
         self.security_sinks.push(SinkSite {
@@ -1610,8 +1608,8 @@ impl ModuleInfoExtractor {
             object_properties: Vec::new(),
             object_property_keys: Vec::new(),
             object_property_keys_complete: false,
-            arg_idents,
-            arg_source_paths,
+            arg_idents: arg_idents.into_vec(),
+            arg_source_paths: arg_source_paths.into_vec(),
             arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: expr.span.start,
