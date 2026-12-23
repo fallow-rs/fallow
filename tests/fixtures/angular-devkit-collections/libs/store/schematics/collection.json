@@ -1,0 +1,6 @@
+{
+  "schematics": {
+    "ng-add": { "factory": "./ng-add", "schema": "./ng-add/schema.json" },
+    "comp": { "factory": "./comp/index#create" }
+  }
+}

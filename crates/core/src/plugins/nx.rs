@@ -173,7 +173,7 @@ const COLLECTION_MODULE_FIELDS: &[&str] =
 
 /// Make the files of each entry in an `executors.json` or `generators.json`
 /// collection entry points. The paths are relative to the collection file.
-fn resolve_collection(
+pub(super) fn resolve_collection(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     result: &mut PluginResult,

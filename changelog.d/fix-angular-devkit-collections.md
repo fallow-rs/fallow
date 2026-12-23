@@ -1,0 +1,3 @@
+### Fixed
+
+- **The schematics, migrations and builders of an Angular library are no longer unused files.** The Angular CLI loads the files that a collection names, for example `"factory": "./ng-add"` in `schematics/collection.json`. No source file imports them, so Fallow reported each one and each helper that only they import. A new built-in `angular-devkit` plugin reads `collection.json`, `migration.json`, `migrations.json`, `migration-collection.json` and `builders.json`, and makes the named files entry points. A file that no collection names is still reported. (Closes [#7377](https://github.com/fallow-rs/fallow/issues/7377))

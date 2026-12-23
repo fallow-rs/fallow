@@ -1,0 +1,7 @@
+{
+  "name": "angular-devkit-collections",
+  "private": true,
+  "devDependencies": {
+    "@angular-devkit/schematics": "21.0.0"
+  }
+}
