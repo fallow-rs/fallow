@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::FxHashMap;
 
 use super::config_parser;
-use super::{Plugin, PluginResult};
+use super::{Plugin, PluginResult, UsedExportRule};
 
 define_plugin!(
     struct NxPlugin => "nx",
@@ -165,7 +165,7 @@ fn resolve_nx_json(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) ->
 
 /// The keys of an executor or generator collection. Nx reads `builders` and
 /// `schematics` as the Angular names of `executors` and `generators`.
-const COLLECTION_KEYS: &[&str] = &["executors", "builders", "generators", "schematics"];
+pub(super) const COLLECTION_KEYS: &[&str] = &["executors", "builders", "generators", "schematics"];
 
 /// The fields of a collection entry that name a module that Nx loads.
 const COLLECTION_MODULE_FIELDS: &[&str] =
@@ -184,10 +184,10 @@ pub(super) fn resolve_collection(
             let modules = ast.object_nested_strings(&[key], &[field]);
             for module in &modules {
                 // `./src/executor#buildExecutor` names an export of the module.
-                let module = module.split('#').next().unwrap_or_default();
+                let (module, export) = module.split_once('#').unwrap_or((module, "default"));
                 if let Some(path) = config_parser::normalize_config_path(module, config_path, root)
                 {
-                    push_module_path(path, result);
+                    push_collection_module(path, export, result);
                 }
             }
         }
@@ -339,6 +339,26 @@ fn push_module_path(path: String, result: &mut PluginResult) {
     if !super::module_request::has_glob_syntax(&path) {
         result.push_entry_path(path);
     }
+}
+
+/// Register the module of a collection entry, and credit the export that the
+/// tool calls. A collection can name the compiled `./add.js` of `add.ts`.
+fn push_collection_module(path: String, export: &str, result: &mut PluginResult) {
+    let first = result.entry_patterns.len();
+    let source = [(".js", ".ts"), (".mjs", ".mts"), (".cjs", ".cts")]
+        .iter()
+        .find_map(|(output, source)| Some(format!("{}{source}", path.strip_suffix(output)?)));
+    push_module_path(path, result);
+    if let Some(source) = source {
+        push_module_path(source, result);
+    }
+    let credits = result.entry_patterns[first..]
+        .iter()
+        .map(|rule| UsedExportRule {
+            path: rule.clone(),
+            exports: vec![export.to_owned()],
+        });
+    result.entry_export_credits.extend(credits);
 }
 
 /// Nx resolves a local plugin or executor path from the workspace root.

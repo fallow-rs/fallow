@@ -1,0 +1,5 @@
+{
+  "name": "angular-devkit-workspace",
+  "private": true,
+  "workspaces": ["packages/*"]
+}
