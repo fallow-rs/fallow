@@ -376,6 +376,76 @@ pub(super) fn is_v3_baseline(source: &str) -> bool {
         .is_ok_and(|value: Value| BaselineFile::legacy_kind(&value).is_some())
 }
 
+/// A v3 baseline that only a command names.
+pub(super) enum CommandBaseline {
+    /// `fallow migrate v4 --baseline` converts the file.
+    Convertible,
+    /// No command converts the file. The text tells how to save it again.
+    SaveAgain(String),
+}
+
+/// Classify `source`. `None` for a file that is not a v3 baseline.
+pub(super) fn command_baseline(source: &str, display_path: &str) -> Option<CommandBaseline> {
+    let source: Value = serde_json::from_str(source).ok()?;
+    BaselineFile::legacy_kind(&source)?;
+    let config = FallowConfig::default();
+    let step = super::baseline::convert_for_migration(source, &config, Some(display_path))
+        .err()
+        .and_then(|error| unconvertible(&error))
+        .map(|(kind, what)| command_save_step(kind, display_path, &what));
+    Some(step.map_or(CommandBaseline::Convertible, CommandBaseline::SaveAgain))
+}
+
+/// The analysis and the description of a v3 baseline that no command
+/// converts.
+fn unconvertible(error: &super::baseline::ConvertError) -> Option<(BaselineKind, String)> {
+    use super::baseline::ConvertError;
+    match error {
+        ConvertError::HealthMissingIdentities => Some((
+            BaselineKind::Health,
+            "without function identities".to_owned(),
+        )),
+        ConvertError::HealthAmbiguousCategories => Some((
+            BaselineKind::Health,
+            "with ambiguous health categories".to_owned(),
+        )),
+        ConvertError::DeadCodeMissingSource(categories) => {
+            let counts: Vec<String> = categories
+                .iter()
+                .map(|(category, count)| format!("{count} in {category}"))
+                .collect();
+            Some((
+                BaselineKind::DeadCode,
+                format!(
+                    "with entries that do not contain all data of a v4 key, for example the source file ({})",
+                    counts.join(", ")
+                ),
+            ))
+        }
+        ConvertError::Message(_) => None,
+    }
+}
+
+/// The step for a baseline that a command names. The entries and the settings
+/// of a baseline depend on the directory and the options of its command, so
+/// the step refers to that command and prints no complete command.
+fn command_save_step(kind: BaselineKind, display_path: &str, what: &str) -> String {
+    let command = match kind {
+        BaselineKind::DeadCode => "fallow dead-code",
+        BaselineKind::Health => "fallow health",
+        BaselineKind::Duplication => "fallow duplication",
+    };
+    let remove = if matches!(kind, BaselineKind::DeadCode) {
+        " Move the file out of the project first."
+    } else {
+        ""
+    };
+    format!(
+        "{display_path} is a v3 {} baseline {what}. The migration cannot convert it. Save it again after upgrading.{remove} Run `{command}` in the same directory as the command on that line, with `--save-baseline` and the same baseline path. Also use the same options for the config, the production mode and the files. The new baseline accepts all current findings, so review them first.",
+        kind.as_str()
+    )
+}
+
 fn add_baseline(
     plan: &mut Plan,
     config: &FallowConfig,
@@ -555,35 +625,20 @@ fn upgrade_legacy_baseline(
             }
             Ok(Some(converted))
         }
-        Err(super::baseline::ConvertError::HealthMissingIdentities)
-            if matches!(kind, BaselineKind::Health) =>
-        {
+        Err(error) => {
+            let step = match unconvertible(&error) {
+                Some((BaselineKind::Health, what)) if matches!(kind, BaselineKind::Health) => {
+                    unupgradable_health_note(&display_path, &what)
+                }
+                Some((BaselineKind::DeadCode, what)) if matches!(kind, BaselineKind::DeadCode) => {
+                    unupgradable_dead_code_note(&display_path, &what)
+                }
+                _ => return Err(error.into_message(Some(&display_path))),
+            };
             plan.note_baseline(relative_path.to_path_buf());
-            plan.required.push(unupgradable_health_note(
-                &display_path,
-                "without function identities",
-            ));
+            plan.required.push(step);
             Ok(None)
         }
-        Err(super::baseline::ConvertError::HealthAmbiguousCategories)
-            if matches!(kind, BaselineKind::Health) =>
-        {
-            plan.note_baseline(relative_path.to_path_buf());
-            plan.required.push(unupgradable_health_note(
-                &display_path,
-                "with ambiguous health categories",
-            ));
-            Ok(None)
-        }
-        Err(super::baseline::ConvertError::DeadCodeMissingSource(categories))
-            if matches!(kind, BaselineKind::DeadCode) =>
-        {
-            plan.note_baseline(relative_path.to_path_buf());
-            plan.required
-                .push(unupgradable_dead_code_note(&display_path, &categories));
-            Ok(None)
-        }
-        Err(error) => Err(error.into_message(Some(&display_path))),
     }
 }
 
@@ -640,18 +695,13 @@ fn unupgradable_health_note(display_path: &str, reason: &str) -> String {
     }
 }
 
-fn unupgradable_dead_code_note(display_path: &str, categories: &[(String, usize)]) -> String {
-    let counts: Vec<String> = categories
-        .iter()
-        .map(|(category, count)| format!("{count} in {category}"))
-        .collect();
-    let counts = counts.join(", ");
+fn unupgradable_dead_code_note(display_path: &str, what: &str) -> String {
     let save = match super::baseline::shell_baseline_arg(display_path) {
         Some(arg) => format!("run `fallow dead-code --save-baseline {arg}`"),
         None => "save a new dead-code baseline".to_owned(),
     };
     format!(
-        "{display_path} is a v3 dead-code baseline with entries that do not contain all data of a v4 key, for example the source file ({counts}). The migration left the complete file unchanged. Move the file out of the project. Then, from the project root, {save} after upgrading. The new baseline accepts all current findings, so review them first."
+        "{display_path} is a v3 dead-code baseline {what}. The migration left the complete file unchanged. Move the file out of the project. Then, from the project root, {save} after upgrading. The new baseline accepts all current findings, so review them first."
     )
 }
 

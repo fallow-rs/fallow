@@ -85,7 +85,7 @@ pub(super) fn check(
 
 /// The next step for the file that holds the key. The project config can be
 /// correct while a file that it extends still has the old key.
-fn advice(
+pub(super) fn advice(
     path: &Path,
     local_values: &[LocalValue],
     holds: impl Fn(&serde_json::Value) -> bool,
@@ -177,6 +177,38 @@ mod tests {
                 "duplicates was removed in v4. Use duplication. {}",
                 fallow_types::MIGRATE_V4_HINT
             )
+        );
+    }
+
+    #[test]
+    fn a_v3_rule_name_gets_the_migration_and_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let root = base.join("app");
+        std::fs::create_dir(&root).unwrap();
+        let old = r#"{"rules":{"unused-exports":"warn"}}"#;
+        std::fs::write(base.join("shared.json"), old).unwrap();
+        std::fs::write(root.join(".fallowrc.json"), old).unwrap();
+        let message = load_error(&root);
+        assert!(
+            message.starts_with("unknown rule 'unused-exports' in rules of ")
+                && message.contains("Use 'unused-export'.")
+                && message.ends_with(fallow_types::MIGRATE_V4_HINT),
+            "{message}"
+        );
+
+        // The text of a file outside the project stays hidden.
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"../shared.json"}"#,
+        )
+        .unwrap();
+        let message = load_error(&root);
+        assert!(
+            !message.contains("unused-exports")
+                && message.contains("shared.json")
+                && message.contains("with a directory that contains both files"),
+            "{message}"
         );
     }
 

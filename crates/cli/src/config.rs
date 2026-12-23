@@ -68,7 +68,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
         input.options,
     )
     .map(|file| file.path.map(|path| (file.config, path)))
-    .map_err(|err| crate::runtime_support::config_load_error_message(&err));
+    .map_err(|err| err.command_line_message(input.root, None));
 
     match result {
         Ok(Some((config, path))) => {
@@ -182,7 +182,7 @@ pub fn run_resolved_view(
         Err(err) => {
             let given = dispatch.cli.config.as_deref();
             return emit_input_error(
-                &crate::cli_production::resolve_error_message(&err, given),
+                &crate::cli_production::resolve_error_message(&err, dispatch.root, given),
                 output,
             );
         }
