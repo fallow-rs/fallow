@@ -1648,9 +1648,8 @@ cases:
 - It is late: an earlier run of the mutant passed, or the killing test does not
   cover the mutant.
 - Its killing test failed with no active mutant during the mutant runs.
-- Its killing test gave another kill that did not repeat.
-- It names no killing test, and the run has a test of one of the two cases
-  above.
+- A test of the same file gave another kill that did not repeat.
+- It names no killing test, and one of the two cases above occurred.
 
 | Kill | Repeat | Final status |
 |---|---|---|
@@ -1675,9 +1674,10 @@ cases:
   of a companion for each round. A run with no doubtful kill has no added time.
   The time reserve of `--time-budget` does not include the repeats.
 - The repeat does not find each wrong kill. When a covering test gives a wrong
-  kill in the first run, and no kill of that test is late and the test never
-  fails without a mutant, the kill stays. Use `--concurrency 1` when the tests
-  share files and you need an exact score.
+  kill in the first run, the kill stays when no other signal exists. The signals
+  are a failure of that test with no active mutant, and a kill of the same test
+  file that did not repeat. Use `--concurrency 1` when the tests share files and
+  you need an exact score.
 
 ### Retry scope
 

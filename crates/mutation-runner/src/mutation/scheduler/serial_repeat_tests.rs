@@ -13,26 +13,36 @@ struct Case {
     journaled: Vec<String>,
 }
 
-/// Runs `mutants` with `workers` workers. t1 covers each mutant, and t2 covers
-/// only m2, so a kill of another mutant by t2 comes from the wide retry.
+const T1: &str = "test/a.test.ts::t1";
+const T2: &str = "test/a.test.ts::t2";
+/// The test of the second file, which covers only m3.
+const OTHER_FILE: &str = "test/b.test.ts::t3";
+
+/// Runs `mutants` with `workers` workers. In the first file, t1 covers m1 and m2,
+/// and t2 covers only m2, so a kill of m1 by t2 comes from the wide retry.
 fn run_case(workers: usize, mutants: &'static [Runs]) -> Case {
-    run_configured(config(workers), mutants, |_, _| {})
+    run_configured(config(workers), mutants, |_| {})
 }
 
-/// [`run_case`] with a config. `on_run` gets the mutant and the number of its
-/// run before each mutant run.
+/// [`run_case`] with a config. Each control run calls `on_control` with the count
+/// of runs of each mutant.
 fn run_configured(
     cfg: ScheduleConfig,
     mutants: &'static [Runs],
-    on_run: impl Fn(&str, usize) + Send + Sync + 'static,
+    on_control: impl Fn(&BTreeMap<String, usize>) + Send + Sync + 'static,
 ) -> Case {
     let counts: Arc<Mutex<BTreeMap<String, usize>>> = Arc::default();
-    let seen = Arc::clone(&counts);
+    let (seen, before_control) = (Arc::clone(&counts), Arc::clone(&counts));
     let spawner = FakeSpawner::new(script(
         |_| {
             let mut dry = standard_dry();
+            dry.tests.push(DryTest {
+                test_id: OTHER_FILE.to_owned(),
+                file: "test/b.test.ts".to_owned(),
+                ..test("t3", 1.0, TestStatus::Pass)
+            });
             dry.hits
-                .insert(tid("t1"), ["m1", "m2", "m3"].map(str::to_owned).to_vec());
+                .insert(OTHER_FILE.to_owned(), vec!["m3".to_owned()]);
             dry
         },
         move |_, run| {
@@ -43,14 +53,17 @@ fn run_configured(
                 *count += 1;
                 *count - 1
             };
-            on_run(&id, index + 1);
             let (_, history) = mutants.iter().find(|(name, _)| *name == id).unwrap();
             Ok(match history[index.min(history.len() - 1)] {
-                Some(killer) => run_result(run, RunStatus::Killed, Some(&tid(killer))),
+                Some(killer) => run_result(run, RunStatus::Killed, Some(killer)),
                 None => run_result(run, RunStatus::Survived, None),
             })
         },
-    ));
+    ))
+    .with_control(move |_, run| {
+        on_control(&before_control.lock().unwrap());
+        Ok(default_control(run))
+    });
     let journal = Arc::new(FakeJournal::default());
     let cfg = ScheduleConfig {
         journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
@@ -86,16 +99,16 @@ impl Case {
     }
 }
 
-/// m1 survives its first run, and t2 kills it in the retry. m2 has a kill by t2
-/// in its first run, m3 a kill by t1.
+/// m1 survives its first run, and t2 kills it in the retry. In the first run, m2
+/// has a kill by t1 of the same file, and m3 a kill by a test of another file.
 const LATE_KILL_IS_WRONG: &[Runs] = &[
-    ("m1", &[None, Some("t2"), None]),
-    ("m2", &[Some("t2"), None]),
-    ("m3", &[Some("t1"), None]),
+    ("m1", &[None, Some(T2), None]),
+    ("m2", &[Some(T1), None]),
+    ("m3", &[Some(OTHER_FILE), None]),
 ];
 
 #[test]
-fn a_late_kill_that_does_not_repeat_makes_the_other_kills_of_its_test_doubtful() {
+fn a_late_kill_that_does_not_repeat_makes_the_other_kills_of_its_file_doubtful() {
     let case = run_case(2, LATE_KILL_IS_WRONG);
     case.check("m1", Survived, 3);
     case.check("m2", Flaky, 2);
@@ -113,9 +126,9 @@ fn a_late_kill_that_repeats_stays_and_needs_no_other_repeat() {
     let case = run_case(
         2,
         &[
-            ("m1", &[None, Some("t2")]),
-            ("m2", &[Some("t2"), None]),
-            ("m3", &[Some("t1"), None]),
+            ("m1", &[None, Some(T2)]),
+            ("m2", &[Some(T1), None]),
+            ("m3", &[Some(OTHER_FILE), None]),
         ],
     );
     case.check("m1", Killed, 3);
@@ -138,8 +151,9 @@ fn a_late_kill_with_no_time_for_its_repeat_is_flaky_and_the_run_is_not_complete(
         concurrency: 2,
         ..budgeted_config(&clock, budget)
     };
-    let case = run_configured(cfg, LATE_KILL_IS_WRONG, move |id, run| {
-        if (id, run) == ("m1", 2) {
+    let case = run_configured(cfg, LATE_KILL_IS_WRONG, move |runs| {
+        // The control run of the late kill of m1.
+        if runs.get("m1") == Some(&2) {
             clock.advance(budget);
         }
     });

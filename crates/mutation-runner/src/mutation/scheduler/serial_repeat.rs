@@ -13,9 +13,9 @@
 //! - It is late: an earlier run of the mutant passed, or a test that does not
 //!   cover the mutant gives the kill.
 //! - Its killing test failed with no active mutant in this run.
-//! - Its killing test gave another kill that did not repeat.
-//! - It names no killing test, and this run has a test of one of the two cases
-//!   above.
+//! - A test of the same file gave another kill that did not repeat. The tests of
+//!   one file often share the files or the database that caused that kill.
+//! - It names no killing test, and one of the two cases above occurred.
 //!
 //! The repeat can remove a kill. It never adds one.
 
@@ -40,6 +40,55 @@ struct Doubt {
     late: bool,
 }
 
+/// The tests whose kills are doubtful.
+#[derive(Default)]
+struct Suspects {
+    /// The tests that failed with no active mutant.
+    tests: FxHashSet<String>,
+    /// The test files of the kills that did not repeat.
+    files: FxHashSet<String>,
+}
+
+impl Suspects {
+    /// True when a suspect test gives the kill of `result`. A kill with no
+    /// named test can come from each test of the run.
+    fn gave_kill(&self, facts: &DryRunFacts, result: &MutantOutcome) -> bool {
+        let mut killers = result
+            .killed_by
+            .iter()
+            .chain(&result.killing_tests)
+            .peekable();
+        if killers.peek().is_none() {
+            return !self.tests.is_empty() || !self.files.is_empty();
+        }
+        killers.any(|killer| {
+            self.tests.contains(killer)
+                || facts
+                    .passing
+                    .get(killer)
+                    .is_some_and(|(file, _)| self.files.contains(file))
+        })
+    }
+
+    /// Adds the evidence of the repeat `attempt` of the kill of `result`: the
+    /// files of its killing tests when the kill does not repeat, and each test
+    /// that failed with no active mutant in the repeat.
+    fn note(&mut self, facts: &DryRunFacts, result: &MutantOutcome, attempt: &Attempt) {
+        self.tests.extend(attempt.dropped_tests.iter().cloned());
+        if attempt.status == MutantStatus::Killed {
+            return;
+        }
+        self.files.extend(
+            result
+                .killed_by
+                .iter()
+                .chain(&result.killing_tests)
+                .filter_map(|killer| facts.passing.get(killer))
+                .map(|(file, _)| file.clone()),
+        );
+    }
+}
+
 impl MutantOutcome {
     /// True for a kill that contradicts an earlier pass of the mutant, or that
     /// comes from a test that the dry run does not attribute to the mutant. A
@@ -54,16 +103,6 @@ impl MutantOutcome {
                     .killed_by
                     .as_ref()
                     .is_some_and(|killer| !self.covering_tests.contains(killer)))
-    }
-
-    /// True when a test of `suspects` gives the kill. A kill with no named
-    /// test can come from each test of the run.
-    fn is_killed_by_one_of(&self, suspects: &FxHashSet<String>) -> bool {
-        let mut killers = self.killed_by.iter().chain(&self.killing_tests).peekable();
-        if killers.peek().is_none() {
-            return !suspects.is_empty();
-        }
-        killers.any(|killer| suspects.contains(killer))
     }
 
     /// The record of the only run of a mutant with no retry.
@@ -103,7 +142,8 @@ impl PhaseRunner<'_> {
 /// The doubtful kills that are not in `seen`, the late kills first.
 fn doubts(
     outcome: &ScheduleOutcome,
-    suspects: &FxHashSet<String>,
+    facts: &DryRunFacts,
+    suspects: &Suspects,
     seen: &mut FxHashSet<String>,
 ) -> Vec<Doubt> {
     let mut found: Vec<Doubt> = outcome
@@ -117,7 +157,7 @@ fn doubts(
         })
         .filter_map(|(id, result)| {
             let late = result.is_late_kill();
-            (late || result.is_killed_by_one_of(suspects)).then(|| Doubt {
+            (late || suspects.gave_kill(facts, result)).then(|| Doubt {
                 id: id.clone(),
                 late,
             })
@@ -175,8 +215,8 @@ fn repeat_job(
     }
 }
 
-/// Runs each doubtful kill again on one worker, see the module text. A test
-/// whose kill does not repeat makes its other kills doubtful, so the repeat
+/// Runs each doubtful kill again on one worker, see the module text. A kill that
+/// does not repeat makes the other kills of its test file doubtful, so the repeat
 /// continues until no kill is left. Each round starts a new companion.
 pub(super) fn repeat_doubtful_kills(
     runner: PhaseRunner<'_>,
@@ -186,12 +226,15 @@ pub(super) fn repeat_doubtful_kills(
     if !runner.repeats_kills() {
         return Ok(());
     }
-    let mut suspects: FxHashSet<String> = outcome
-        .baseline_failures
-        .iter()
-        .filter_map(|failure| failure.test_id.clone())
-        .filter(|test| facts.passing.contains_key(test))
-        .collect();
+    let mut suspects = Suspects {
+        tests: outcome
+            .baseline_failures
+            .iter()
+            .filter_map(|failure| failure.test_id.clone())
+            .filter(|test| facts.passing.contains_key(test))
+            .collect(),
+        ..Suspects::default()
+    };
     let mut seen = FxHashSet::default();
     // The first runs left out each test that failed in a control run. Another
     // companion can be the cause of that failure too, so the repeat has its own
@@ -199,7 +242,7 @@ pub(super) fn repeat_doubtful_kills(
     let memo = ControlMemo::default();
     let mut result = Ok(());
     loop {
-        let round = doubts(outcome, &suspects, &mut seen);
+        let round = doubts(outcome, facts, &suspects, &mut seen);
         if round.is_empty() {
             break;
         }
@@ -218,7 +261,7 @@ fn repeat_round(
     facts: &DryRunFacts,
     memo: &ControlMemo,
     round: Vec<Doubt>,
-    (suspects, outcome): (&mut FxHashSet<String>, &mut ScheduleOutcome),
+    (suspects, outcome): (&mut Suspects, &mut ScheduleOutcome),
 ) -> Result<(), ScheduleError> {
     let jobs: VecDeque<Job> = round
         .iter()
@@ -250,8 +293,7 @@ fn repeat_round(
         };
         match attempt {
             Some(attempt) => {
-                let killers = refuted_killers(&outcome.results[&doubt.id], &attempt);
-                suspects.extend(killers);
+                suspects.note(facts, &outcome.results[&doubt.id], &attempt);
                 note_dropped_tests(facts, memo, outcome, &attempt, &doubt.id);
                 record_repeat(runner, outcome, doubt, &job, attempt);
             }
@@ -264,20 +306,6 @@ fn repeat_round(
     }
     worker.reset();
     Ok(())
-}
-
-/// The killing tests of `result` when `attempt` does not repeat the kill, and
-/// each test that failed with no active mutant in the repeat.
-fn refuted_killers(result: &MutantOutcome, attempt: &Attempt) -> Vec<String> {
-    let refuted = attempt.status != MutantStatus::Killed;
-    result
-        .killed_by
-        .iter()
-        .chain(&result.killing_tests)
-        .filter(|_| refuted)
-        .chain(&attempt.dropped_tests)
-        .cloned()
-        .collect()
 }
 
 /// Lists each test that the repeat of `id` left out as a baseline failure.
@@ -314,6 +342,10 @@ fn record_repeat(
     let Some(result) = outcome.results.get_mut(&doubt.id) else {
         return;
     };
+    if result.attempts.is_empty() {
+        let first = result.first_attempt();
+        result.attempts.push(first);
+    }
     let kept = attempt.status == MutantStatus::Killed;
     let before = if doubt.late {
         MutantStatus::Survived
@@ -325,10 +357,6 @@ fn record_repeat(
     } else {
         retried_status(before, attempt.status)
     };
-    if result.attempts.is_empty() {
-        let first = result.first_attempt();
-        result.attempts.push(first);
-    }
     result.attempts.extend(attempt.records());
     result.duration_ms = if kept {
         attempt.duration_ms
