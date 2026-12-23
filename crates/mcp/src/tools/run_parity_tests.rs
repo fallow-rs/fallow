@@ -255,7 +255,9 @@ fn production_of(
     run: &fallow_engine::programmatic::run::ResolvedRun,
     analysis: &str,
 ) -> (bool, String) {
-    let view = serde_json::to_value(run.view()).expect("view");
+    let view =
+        serde_json::to_value(run.view(fallow_engine::programmatic::ArchitectureSelection::All))
+            .expect("view");
     let decision = &view["analyses"][analysis]["production"];
     let source = &decision["source"];
     let name = ["name", "key", "rule", "from"]

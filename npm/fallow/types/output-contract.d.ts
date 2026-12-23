@@ -31165,8 +31165,7 @@ settings: RunSettingsView
 /**
  * The severity of each rule, by rule code, and of
  * `introduced-clone-group`. The inventory rules `feature-flag` and
- * `shared-state` have no severity in a run. A rule reports findings only
- * when its analysis runs. A matching entry of `overrides` can change the
+ * `shared-state` have no severity in a run. A matching entry of `overrides` can change the
  * severity for a file. Absent when no analysis runs, and in the output
  * of an older version.
  */
@@ -31345,9 +31344,9 @@ configured_severity: Severity
  * analysis turns the rule on), `production` (the rule does not run in
  * production mode), `requires-production` (the rule runs only in
  * production mode), `not-configured` (the config has no setting that
- * lets the rule report a finding), `audit-only` (only an audit uses this
- * severity) or `introduced-clone-group` (an audit uses the severity of
- * that rule instead). A later version can add values. Absent when both
+ * lets the rule report a finding), `not-in-run` (the command and its
+ * selected analyses do not report the rule) or `introduced-clone-group`
+ * (an audit uses the severity of that rule instead). A later version can add values. Absent when both
  * severities are equal.
  */
 reason?: string

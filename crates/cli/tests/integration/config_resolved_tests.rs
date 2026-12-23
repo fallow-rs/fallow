@@ -109,234 +109,180 @@ fn resolved_view_names_the_source_of_each_production_mode() {
     );
 }
 
-/// A run can use another severity than the config. The view gives both, and
-/// the plain output keeps the config and prints a note about the config alone.
+const TYPE_AWARE: &str = r#"{"typeAware":{"enabled":true}}"#;
+
+/// The entry of a rule whose run uses the configured severity.
+fn same(severity: &str) -> Value {
+    serde_json::json!({ "severity": severity, "configured_severity": severity })
+}
+
+/// The entry of a rule that reports nothing in the run.
+fn off(configured: &str, reason: &str) -> Value {
+    serde_json::json!({ "severity": "off", "configured_severity": configured, "reason": reason })
+}
+
+/// The entry of a rule with the configured severity and these exceptions.
+fn except(severity: &str, exceptions: &[(&str, &str)]) -> Value {
+    let exceptions: Vec<Value> = exceptions
+        .iter()
+        .map(|(when, severity)| serde_json::json!({ "when": when, "severity": severity }))
+        .collect();
+    let mut entry = same(severity);
+    entry["exceptions"] = Value::from(exceptions);
+    entry
+}
+
+/// Compare the entry of `rule` in the view of `command` with `expected`. The
+/// plain output keeps the configured severity. `noted` tells whether its note
+/// names the rule.
+fn assert_severity(
+    file: &str,
+    (command, env): (&str, &[(&str, &str)]),
+    rule: &str,
+    expected: &Value,
+    noted: bool,
+) {
+    let pack = r#"{"version":1,"name":"team","rules":[{"id":"no-eval","kind":"banned-call","callees":["eval"],"severity":"error"},{"id":"no-log","kind":"banned-call","callees":["console.log"]}]}"#;
+    let tmp = project(&[(".fallowrc.json", file), ("pack.json", pack)]);
+    let output = config(&tmp, &["--resolved", "--for", command], env);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    assert_eq!(
+        &parse_json(&output)["rules"][rule],
+        expected,
+        "{file} --for {command} {env:?}"
+    );
+
+    let plain = config(&tmp, &[], env);
+    assert_eq!(
+        parse_json(&plain)["rules"][rule],
+        expected["configured_severity"]
+    );
+    let names_rule = plain
+        .stderr
+        .lines()
+        .any(|line| line.starts_with("note: a run with only this config") && line.contains(rule));
+    assert_eq!(names_rule, noted, "{file}: {}", plain.stderr);
+}
+
+/// The note reads no environment variable, so it also names a rule when
+/// `FALLOW_TYPE_AWARE` turns type-aware analysis off.
 #[test]
-fn resolved_view_gives_the_severity_that_the_run_uses() {
-    use serde_json::json;
-
-    const TYPE_AWARE: &str = r#"{"typeAware":{"enabled":true}}"#;
+fn resolved_view_gives_the_severities_of_a_type_aware_run() {
     const SET: &str = r#"{"typeAware":{"enabled":true},"rules":{"private-type-leak":"off","unused-class-member":"warn"}}"#;
-    const AUDIT: &str = r#"{"rules":{"introduced-clone-group":"error","high-crap-score":"error","high-cognitive-complexity":"error","code-duplication":"error"}}"#;
-    const AUDIT_ALL: &str =
+    let leak = serde_json::json!({
+        "severity": "warn", "configured_severity": "off", "reason": "type-aware",
+    });
+    let member = except("warn", &[("type-aware-confirmed", "error")]);
+    let export = except("error", &[("no-type-aware-companion", "warn")]);
+    let run = ("dead-code", &[][..]);
+    let disabled = ("dead-code", &[("FALLOW_TYPE_AWARE", "0")][..]);
+    assert_severity(TYPE_AWARE, run, "private-type-leak", &leak, true);
+    assert_severity(TYPE_AWARE, run, "unused-class-member", &member, true);
+    assert_severity(TYPE_AWARE, run, "unused-export", &export, false);
+    assert_severity(
+        TYPE_AWARE,
+        disabled,
+        "private-type-leak",
+        &same("off"),
+        true,
+    );
+    assert_severity(
+        TYPE_AWARE,
+        disabled,
+        "unused-class-member",
+        &same("warn"),
+        true,
+    );
+    assert_severity("{}", run, "unused-class-member", &same("warn"), false);
+    assert_severity(SET, run, "private-type-leak", &same("off"), false);
+    assert_severity(SET, run, "unused-class-member", &same("warn"), false);
+}
+
+#[test]
+fn resolved_view_gives_the_severities_that_other_settings_change() {
+    const DEAD_CODE: &str = r#"{"production":{"deadCode":true}}"#;
+    const HEALTH: &str = r#"{"production":{"health":true}}"#;
+    const TYPE_ONLY: &str = r#"{"rules":{"type-only-dependency":"error"}}"#;
+    const TYPE_ONLY_OFF: &str = r#"{"rules":{"type-only-dependency":"off"}}"#;
+    const LONG_FILE: &str = r#"{"rules":{"long-file":"error"}}"#;
+    const LONG_FILE_LIMIT: &str = r#"{"rules":{"long-file":"error"},"health":{"maxFileLines":9}}"#;
+    const POLICY: &str = r#"{"rulePacks":["pack.json"],"bannedDependencies":{"left-pad":"no","moment":{"severity":"warn"}}}"#;
+    let run = ("combined", &[][..]);
+    let excluded = off("warn", "production");
+    assert_severity(DEAD_CODE, run, "unused-dev-dependency", &excluded, true);
+    assert_severity(HEALTH, run, "unused-dev-dependency", &same("warn"), false);
+    let needs_production = |configured| off(configured, "requires-production");
+    let rule = "type-only-dependency";
+    assert_severity("{}", run, rule, &needs_production("warn"), false);
+    assert_severity(TYPE_ONLY, run, rule, &needs_production("error"), true);
+    assert_severity(TYPE_ONLY_OFF, run, rule, &same("off"), false);
+    let no_limit = off("error", "not-configured");
+    assert_severity(LONG_FILE, run, "long-file", &no_limit, true);
+    assert_severity(LONG_FILE_LIMIT, run, "long-file", &same("error"), false);
+    let policy = except(
+        "warn",
+        &[
+            ("banned-dependency", "error"),
+            ("rule-pack-severity", "error"),
+        ],
+    );
+    assert_severity(POLICY, run, "policy-violation", &policy, true);
+    let dead_code = ("dead-code", &[][..]);
+    let not_in_run = off("warn", "not-in-run");
+    assert_severity(POLICY, dead_code, "policy-violation", &not_in_run, true);
+}
+
+#[test]
+fn resolved_view_gives_the_severities_of_an_audit() {
+    const RULES: &str = r#"{"rules":{"introduced-clone-group":"error","high-crap-score":"error","high-cognitive-complexity":"error","code-duplication":"error","open-redirect":"error","weakened-test":"off"}}"#;
+    const GATE_ALL: &str =
         r#"{"rules":{"high-crap-score":"error"},"audit":{"gate":"all","gateTestFiles":true}}"#;
-    const PACK: &str = r#"{"rulePacks":["pack.json"],"bannedDependencies":{"left-pad":"no","moment":{"severity":"warn"}},"rules":{"policy-violation":"warn"}}"#;
-    let same = |severity: &str| json!({ "severity": severity, "configured_severity": severity });
-    let off = |configured: &str, reason: &str| json!({ "severity": "off", "configured_severity": configured, "reason": reason });
-    let with = |severity: &str, exceptions: Value| json!({ "severity": severity, "configured_severity": severity, "exceptions": exceptions });
-    let confirmed = json!([{ "when": "type-aware-confirmed", "severity": "error" }]);
-    let no_companion = json!([{ "when": "no-type-aware-companion", "severity": "warn" }]);
-    let leak = json!({ "severity": "warn", "configured_severity": "off", "reason": "type-aware" });
-    let policy = json!([
-        { "when": "banned-dependency", "severity": "error" },
-        { "when": "rule-pack-severity", "severity": "error" },
-    ]);
-    let crap = json!([
-        { "when": "test-file", "severity": "warn" },
-        { "when": "estimated-coverage", "severity": "warn" },
-    ]);
-    let test_file = json!([{ "when": "test-file", "severity": "warn" }]);
-    let base = json!([{ "when": "stricter-base-config" }]);
-    let companion_off = Some(("FALLOW_TYPE_AWARE", "0"));
-
-    for (file, command, env, rule, expected, noted) in [
-        (
-            TYPE_AWARE,
-            "dead-code",
-            None,
-            "private-type-leak",
-            leak,
-            true,
-        ),
-        (
-            TYPE_AWARE,
-            "dead-code",
-            None,
-            "unused-class-member",
-            with("warn", confirmed),
-            true,
-        ),
-        (
-            TYPE_AWARE,
-            "dead-code",
-            None,
-            "unused-export",
-            with("error", no_companion),
-            false,
-        ),
-        (
-            TYPE_AWARE,
-            "dead-code",
-            companion_off,
-            "private-type-leak",
-            same("off"),
-            true,
-        ),
-        (
-            SET,
-            "dead-code",
-            None,
-            "private-type-leak",
-            same("off"),
-            false,
-        ),
-        (
-            SET,
-            "dead-code",
-            None,
-            "unused-class-member",
-            same("warn"),
-            false,
-        ),
-        (
-            r#"{"production":{"deadCode":true}}"#,
-            "combined",
-            None,
-            "unused-dev-dependency",
-            off("warn", "production"),
-            true,
-        ),
-        (
-            r#"{"production":{"health":true}}"#,
-            "combined",
-            None,
-            "unused-dev-dependency",
-            same("warn"),
-            false,
-        ),
-        (
-            "{}",
-            "dead-code",
-            None,
-            "type-only-dependency",
-            off("warn", "requires-production"),
-            false,
-        ),
-        (
-            r#"{"rules":{"type-only-dependency":"error"}}"#,
-            "dead-code",
-            None,
-            "type-only-dependency",
-            off("error", "requires-production"),
-            true,
-        ),
-        (
-            r#"{"rules":{"type-only-dependency":"off"}}"#,
-            "dead-code",
-            None,
-            "type-only-dependency",
-            same("off"),
-            false,
-        ),
-        (
-            r#"{"rules":{"long-file":"error"}}"#,
-            "health",
-            None,
-            "long-file",
-            off("error", "not-configured"),
-            true,
-        ),
-        (
-            r#"{"rules":{"long-file":"error"},"health":{"maxFileLines":9}}"#,
-            "health",
-            None,
-            "long-file",
-            same("error"),
-            false,
-        ),
-        (
-            PACK,
-            "dead-code",
-            None,
-            "policy-violation",
-            with("warn", policy),
-            true,
-        ),
-        (
-            AUDIT,
-            "audit",
-            None,
-            "introduced-clone-group",
-            same("error"),
-            false,
-        ),
-        (
-            AUDIT,
-            "combined",
-            None,
-            "introduced-clone-group",
-            off("error", "audit-only"),
-            false,
-        ),
-        (
-            AUDIT,
-            "audit",
-            None,
-            "code-duplication",
-            off("error", "introduced-clone-group"),
-            false,
-        ),
-        (
-            AUDIT,
-            "audit",
-            None,
-            "high-crap-score",
-            with("error", crap),
-            false,
-        ),
-        (
-            AUDIT,
-            "audit",
-            None,
-            "high-cognitive-complexity",
-            with("error", test_file),
-            false,
-        ),
-        (
-            AUDIT,
-            "health",
-            None,
-            "high-crap-score",
-            same("error"),
-            false,
-        ),
-        (
-            AUDIT_ALL,
-            "audit",
-            None,
-            "high-crap-score",
-            same("error"),
-            false,
-        ),
-        (
-            r#"{"rules":{"weakened-test":"off"}}"#,
-            "audit",
-            None,
-            "weakened-test",
-            with("off", base),
-            false,
-        ),
+    let audit = ("audit", &[][..]);
+    let combined = ("combined", &[][..]);
+    let replaced = off("error", "introduced-clone-group");
+    let not_in_run = off("error", "not-in-run");
+    let crap = except(
+        "error",
+        &[("test-file", "warn"), ("estimated-coverage", "warn")],
+    );
+    let cognitive = except("error", &[("test-file", "warn")]);
+    let mut weakened = same("off");
+    weakened["exceptions"] = serde_json::json!([{ "when": "stricter-base-config" }]);
+    for (file, run, rule, expected) in [
+        (RULES, audit, "introduced-clone-group", &same("error")),
+        (RULES, combined, "introduced-clone-group", &not_in_run),
+        (RULES, audit, "code-duplication", &replaced),
+        (RULES, audit, "open-redirect", &not_in_run),
+        (RULES, audit, "high-crap-score", &crap),
+        (RULES, audit, "high-cognitive-complexity", &cognitive),
+        (RULES, combined, "high-crap-score", &same("error")),
+        (GATE_ALL, audit, "high-crap-score", &same("error")),
+        (RULES, audit, "weakened-test", &weakened),
     ] {
-        let pack = r#"{"version":1,"name":"team","rules":[{"id":"no-eval","kind":"banned-call","callees":["eval"],"severity":"error"},{"id":"no-log","kind":"banned-call","callees":["console.log"]}]}"#;
-        let tmp = project(&[(".fallowrc.json", file), ("pack.json", pack)]);
-        let env: Vec<_> = env.into_iter().collect();
-        let output = config(&tmp, &["--resolved", "--for", command], &env);
-        assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
-        assert_eq!(
-            parse_json(&output)["rules"][rule],
-            expected,
-            "{file} --for {command} {env:?}"
-        );
+        assert_severity(file, run, rule, expected, false);
+    }
+}
 
-        let plain = config(&tmp, &[], &env);
-        assert_eq!(
-            parse_json(&plain)["rules"][rule],
-            expected["configured_severity"]
-        );
-        let names_rule = plain.stderr.lines().any(|line| {
-            line.starts_with("note: a run with only this config") && line.contains(rule)
-        });
-        assert_eq!(names_rule, noted, "{file}: {}", plain.stderr);
+/// Architecture and dead code share one analysis, so the selection of the
+/// analyses does not tell which of their rules the run reports.
+#[test]
+fn resolved_view_turns_off_the_rules_of_an_analysis_that_is_not_selected() {
+    let tmp = project(&[]);
+    for (args, unused_file, circular, duplication) in [
+        (&[][..], "error", "error", "warn"),
+        (&["--only-analyses", "architecture"], "off", "error", "off"),
+        (&["--skip-analyses", "architecture"], "error", "off", "warn"),
+        (&["--for", "duplication"], "off", "off", "warn"),
+    ] {
+        let output = config(&tmp, &[&["--resolved"], args].concat(), &[]);
+        let view = parse_json(&output);
+        for (rule, severity) in [
+            ("unused-file", unused_file),
+            ("circular-dependency", circular),
+            ("code-duplication", duplication),
+        ] {
+            assert_eq!(view["rules"][rule]["severity"], severity, "{rule} {args:?}");
+        }
     }
 }
 

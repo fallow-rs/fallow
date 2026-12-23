@@ -42360,7 +42360,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/RuleDecision"
           },
-          "description": "The severity of each rule, by rule code, and of\n`introduced-clone-group`. The inventory rules `feature-flag` and\n`shared-state` have no severity in a run. A rule reports findings only\nwhen its analysis runs. A matching entry of `overrides` can change the\nseverity for a file. Absent when no analysis runs, and in the output\nof an older version."
+          "description": "The severity of each rule, by rule code, and of\n`introduced-clone-group`. The inventory rules `feature-flag` and\n`shared-state` have no severity in a run. A matching entry of `overrides` can change the\nseverity for a file. Absent when no analysis runs, and in the output\nof an older version."
         },
         "env": {
           "description": "The environment variables of the run, by name. The view never holds a\nvalue.",
@@ -54664,7 +54664,7 @@
       "type": "object",
       "properties": {
         "severity": {
-          "description": "The severity of a finding of this rule, unless an entry of\n`exceptions` applies to the finding. `off` when the rule reports\nnothing in this run.",
+          "description": "The severity of a finding of this rule, unless an entry of\n`exceptions` applies to the finding. `off` when the rule reports\nnothing in this run. For `introduced-clone-group`, `off` means that\nclone groups do not affect the verdict: the audit still lists them.",
           "$ref": "#/definitions/Severity"
         },
         "configured_severity": {
@@ -54673,7 +54673,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why `severity` is not `configured_severity`: `type-aware` (type-aware\nanalysis turns the rule on), `production` (the rule does not run in\nproduction mode), `requires-production` (the rule runs only in\nproduction mode), `not-configured` (the config has no setting that\nlets the rule report a finding), `audit-only` (only an audit uses this\nseverity) or `introduced-clone-group` (an audit uses the severity of\nthat rule instead). A later version can add values. Absent when both\nseverities are equal."
+          "description": "Why `severity` is not `configured_severity`: `type-aware` (type-aware\nanalysis turns the rule on), `production` (the rule does not run in\nproduction mode), `requires-production` (the rule runs only in\nproduction mode), `not-configured` (the config has no setting that\nlets the rule report a finding), `not-in-run` (the command and its\nselected analyses do not report the rule) or `introduced-clone-group`\n(an audit uses the severity of that rule instead). A later version can add values. Absent when both\nseverities are equal."
         },
         "exceptions": {
           "type": "array",

@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::ResolvedRun;
+use crate::programmatic::ArchitectureSelection;
 
 /// The expected value of a case key that names the row of the test.
 const ROW_PLACEHOLDER: &str = "<row>";
@@ -229,7 +230,7 @@ fn compare(row: &str, case: &Case, run: &ResolvedRun) -> Vec<(String, String)> {
         Ok(expected) => expected,
         Err(message) => return vec![("deviations".to_owned(), message)],
     };
-    let view = match serde_json::to_value(run.view()) {
+    let view = match serde_json::to_value(run.view(ArchitectureSelection::All)) {
         Ok(view) => view,
         Err(err) => return vec![("view".to_owned(), err.to_string())],
     };

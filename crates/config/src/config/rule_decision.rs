@@ -5,7 +5,7 @@
 //! it names, so the decision that `fallow config show --resolved` prints and
 //! the severity of a finding have one source.
 
-use fallow_types::rules::{RULES, Rule};
+use fallow_types::rules::{RULES, Rule, RuleSet};
 use serde::Serialize;
 
 use super::{AuditConfig, AuditGate, ResolvedConfig, RulesConfig, Severity};
@@ -28,8 +28,8 @@ pub enum RuleSeverityReason {
     RequiresProduction,
     /// The config has no setting that lets the rule report a finding.
     NotConfigured,
-    /// Only an audit uses the severity of this rule.
-    AuditOnly,
+    /// The command and its selected analyses do not report this rule.
+    NotInRun,
     /// An audit uses the severity of `introduced-clone-group` instead.
     IntroducedCloneGroup,
 }
@@ -84,7 +84,8 @@ pub struct RuleSeverityException {
 pub struct RuleDecision {
     /// The severity of a finding of this rule, unless an entry of
     /// `exceptions` applies to the finding. `off` when the rule reports
-    /// nothing in this run.
+    /// nothing in this run. For `introduced-clone-group`, `off` means that
+    /// clone groups do not affect the verdict: the audit still lists them.
     pub severity: Severity,
     /// The severity of the config file, or the default of the rule. `off` for
     /// a security rule that the config does not set: `fallow security` has
@@ -94,9 +95,9 @@ pub struct RuleDecision {
     /// analysis turns the rule on), `production` (the rule does not run in
     /// production mode), `requires-production` (the rule runs only in
     /// production mode), `not-configured` (the config has no setting that
-    /// lets the rule report a finding), `audit-only` (only an audit uses this
-    /// severity) or `introduced-clone-group` (an audit uses the severity of
-    /// that rule instead). A later version can add values. Absent when both
+    /// lets the rule report a finding), `not-in-run` (the command and its
+    /// selected analyses do not report the rule) or `introduced-clone-group`
+    /// (an audit uses the severity of that rule instead). A later version can add values. Absent when both
     /// severities are equal.
     #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +112,8 @@ pub struct RuleDecision {
 pub struct RuleRunContext<'a> {
     /// The command of the run.
     pub command: CommandKind,
+    /// The rules that the command and its selected analyses report.
+    pub reported: RuleSet,
     /// Whether the dead-code analysis runs in production mode.
     pub production: bool,
     /// Whether the run uses type-aware analysis.
@@ -199,16 +202,21 @@ impl RuleRunContext<'_> {
     /// Why the run reports nothing for `rule`, although its severity is not
     /// `off`.
     fn exclusion(&self, rule: Rule) -> Option<RuleSeverityReason> {
-        let audit = self.command == CommandKind::Audit;
-        if rule.descriptor().docs_category == "audit" && !audit {
-            return Some(RuleSeverityReason::AuditOnly);
+        if !self.reported.contains(rule) {
+            return Some(RuleSeverityReason::NotInRun);
         }
-        if rule == Rule::CodeDuplication && audit {
+        if rule == Rule::CodeDuplication && self.command == CommandKind::Audit {
             return Some(RuleSeverityReason::IntroducedCloneGroup);
         }
         production_exclusion(rule, self.production).or_else(|| {
             (!self.config.has_settings_for(rule)).then_some(RuleSeverityReason::NotConfigured)
         })
+    }
+
+    /// Whether the run gives clone groups the severity of
+    /// `introduced-clone-group`.
+    fn judges_introduced_clones(&self) -> bool {
+        self.command == CommandKind::Audit && self.reported.contains(Rule::CodeDuplication)
     }
 
     /// The findings of `rule` that do not get its severity in `run`.
@@ -218,54 +226,69 @@ impl RuleRunContext<'_> {
             return self.config.policy_exceptions(severity);
         }
         let mut exceptions = Vec::new();
-        let mut push = |when, other| {
-            if other != severity {
-                exceptions.push(RuleSeverityException {
-                    when,
-                    severity: Some(other),
-                });
-            }
-        };
         if self.type_aware {
-            if rule == Rule::UnusedClassMember {
-                push(
-                    RuleSeverityCondition::TypeAwareConfirmed,
-                    run.confirmed_class_member_severity(),
-                );
-            }
-            let mut capped = run.clone();
-            capped.cap_semantic_refinable_at_warn();
-            push(
-                RuleSeverityCondition::NoTypeAwareCompanion,
-                capped.severity_for_kind(rule),
-            );
+            exceptions.extend(type_aware_exceptions(rule, run));
         }
-        if self.command != CommandKind::Audit {
-            return exceptions;
+        if self.command == CommandKind::Audit {
+            exceptions.extend(audit_exceptions(rule, severity, &self.config.audit));
         }
-        let complexity = matches!(
-            rule,
-            Rule::HighCyclomaticComplexity
-                | Rule::HighCognitiveComplexity
-                | Rule::HighCrapScore
-                | Rule::LongFile
-        );
-        if severity == Severity::Error {
-            if complexity && !self.config.audit.gates_test_files() {
-                push(RuleSeverityCondition::TestFile, Severity::Warn);
-            }
-            if rule == Rule::HighCrapScore && self.config.audit.gate.lowers_estimated_crap() {
-                push(RuleSeverityCondition::EstimatedCoverage, Severity::Warn);
-            }
-        }
-        if rule == Rule::WeakenedTest && severity != Severity::Error {
+        exceptions.retain(|exception| exception.severity != Some(severity));
+        exceptions
+    }
+}
+
+/// The severities that type-aware analysis can give to findings of `rule`.
+fn type_aware_exceptions(
+    rule: Rule,
+    run: &RulesConfig,
+) -> impl Iterator<Item = RuleSeverityException> {
+    let confirmed = (rule == Rule::UnusedClassMember).then(|| RuleSeverityException {
+        when: RuleSeverityCondition::TypeAwareConfirmed,
+        severity: Some(run.confirmed_class_member_severity()),
+    });
+    let mut capped = run.clone();
+    capped.cap_semantic_refinable_at_warn();
+    let no_companion = RuleSeverityException {
+        when: RuleSeverityCondition::NoTypeAwareCompanion,
+        severity: Some(capped.severity_for_kind(rule)),
+    };
+    confirmed.into_iter().chain([no_companion])
+}
+
+/// The severities that an audit can give to findings of `rule`.
+fn audit_exceptions(
+    rule: Rule,
+    severity: Severity,
+    audit: &AuditConfig,
+) -> Vec<RuleSeverityException> {
+    let warn = |when| RuleSeverityException {
+        when,
+        severity: Some(Severity::Warn),
+    };
+    let mut exceptions = Vec::new();
+    match rule {
+        Rule::WeakenedTest if severity != Severity::Error => {
             exceptions.push(RuleSeverityException {
                 when: RuleSeverityCondition::StricterBaseConfig,
                 severity: None,
             });
         }
-        exceptions
+        Rule::HighCyclomaticComplexity
+        | Rule::HighCognitiveComplexity
+        | Rule::HighCrapScore
+        | Rule::LongFile
+            if severity == Severity::Error =>
+        {
+            if !audit.gates_test_files() {
+                exceptions.push(warn(RuleSeverityCondition::TestFile));
+            }
+            if rule == Rule::HighCrapScore && audit.gate.lowers_estimated_crap() {
+                exceptions.push(warn(RuleSeverityCondition::EstimatedCoverage));
+            }
+        }
+        _ => {}
     }
+    exceptions
 }
 
 impl RulesConfig {
@@ -303,7 +326,7 @@ impl RulesConfig {
         let clone_group = decision(
             self.introduced_clone_group,
             self.introduced_clone_group,
-            (run.command != CommandKind::Audit).then_some(RuleSeverityReason::AuditOnly),
+            (!run.judges_introduced_clones()).then_some(RuleSeverityReason::NotInRun),
             Vec::new,
         );
         RULES

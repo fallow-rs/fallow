@@ -10,6 +10,7 @@ use fallow_config::{
     CommandKind, FallowConfig, OutputFormat, ProductionAnalysis, RuleRunContext,
     RuleSeverityReason, RulesConfig, Severity,
 };
+use fallow_types::rules::{RULES, RuleSet};
 
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
@@ -153,6 +154,9 @@ fn run_severity_note(config: &FallowConfig, root: &Path) -> Option<String> {
             .resolve(root.to_path_buf(), OutputFormat::Json, 1, true, true, None);
     let run = RuleRunContext {
         command: CommandKind::Combined,
+        reported: RULES
+            .iter()
+            .fold(RuleSet::empty(), |rules, row| rules.with(row.rule)),
         production: config.production.for_analysis(ProductionAnalysis::DeadCode),
         type_aware: config.type_aware.enabled,
         config: &resolved,
@@ -168,7 +172,7 @@ fn run_severity_note(config: &FallowConfig, root: &Path) -> Option<String> {
                 Some(
                     RuleSeverityReason::RequiresProduction | RuleSeverityReason::NotConfigured,
                 ) => decision.configured_severity != default.configured_severity,
-                Some(RuleSeverityReason::AuditOnly | RuleSeverityReason::IntroducedCloneGroup)
+                Some(RuleSeverityReason::NotInRun | RuleSeverityReason::IntroducedCloneGroup)
                 | None => false,
             };
             changed
@@ -244,7 +248,9 @@ pub fn run_resolved_view(
         return emit_input_error(&message, output);
     }
     crate::runtime_support::warn_ignored_plugins(run.notices());
-    let mut view = match serde_json::to_value(run.view()) {
+    let architecture =
+        crate::combined::analysis_selection(run.command(), &args.only, &args.skip).architecture;
+    let mut view = match serde_json::to_value(run.view(architecture)) {
         Ok(view) => view,
         Err(e) => return emit_input_error(&format!("failed to serialize the run: {e}"), output),
     };

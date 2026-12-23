@@ -12,7 +12,7 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 
 `rules` in the `--resolved` output has an entry for each rule code that has a severity in a run, and for `introduced-clone-group`. The severity of a run can differ from the config:
 
-- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. It is `off` when the rule cannot report in this run. A matching `overrides` entry can change it for a file.
+- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. It is `off` when the rule reports nothing in this run. For `introduced-clone-group`, `off` means that clone groups do not affect the audit verdict: the audit still lists them. A matching `overrides` entry can change it for a file.
 - `configured_severity` is the severity of the config file, or the default of the rule. A security rule that the config does not set shows `off`, because only `fallow security` has a default for it.
 - `reason` is present when the two severities differ.
 - `exceptions` lists the findings that can get another severity. Each entry has `when` and `severity`.
@@ -23,7 +23,7 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 | `production` | The rule does not run in production mode |
 | `requires-production` | The rule runs only in production mode |
 | `not-configured` | The config has no setting that lets the rule report, for example `long-file` without `health.maxFileLines` |
-| `audit-only` | Only `fallow audit` uses this severity |
+| `not-in-run` | The command and its selected analyses do not report the rule. For example, `fallow dead-code` reports no architecture rule, and only `fallow security` reports a security rule |
 | `introduced-clone-group` | `fallow audit` uses the severity of `introduced-clone-group` instead of `code-duplication` |
 
 | `when` | Findings that get the severity of the entry |
@@ -36,7 +36,7 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 | `test-file` | A complexity finding in a test file, unless `audit.gateTestFiles` is on |
 | `estimated-coverage` | A `high-crap-score` finding with estimated coverage and no other exceeded limit, with the `new-only` gate |
 
-A later version can add values to `reason` and `when`. Flags of the analysis command that `config show` does not accept, such as `--fail-on-findings` or `--gate`, can also change a severity.
+A later version can add values to `reason` and `when`. Flags of the analysis command that `config show` does not accept, such as `--fail-on-findings`, `--gate` or `--css`, can also change a severity or turn on a rule.
 
 `fallow config show` without `--resolved` prints a one-line note on stderr when a run with only this config can use another severity for a rule. The note reads no environment variables. `--quiet` hides the note.
 

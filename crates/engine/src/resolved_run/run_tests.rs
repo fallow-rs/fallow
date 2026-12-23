@@ -5,10 +5,12 @@ use fallow_config::{
     AnalysisSelection, CommandKind, ConfigFallback, ConfigKey, EnvSnapshot, PlannedAnalysis,
     RunInputs, SelectionInput, SkipReason, Surface,
 };
+use fallow_types::rules::{Rule, RuleSurface};
 use fallow_types::sourced::{Given, Origin, Source};
 
 use super::resolve::{InputField, InputProblem, ResolveError, resolve_run};
 use super::{AnalysisSlot, ResolvedRun, SessionAdjustments};
+use crate::programmatic::ArchitectureSelection;
 use crate::project_config::ProductionModes;
 
 const ORIGIN: Origin = Origin::Flag("--test");
@@ -175,7 +177,8 @@ fn the_view_names_each_decision_and_no_env_value() {
     );
     with_env.threads = Some(given(2));
     with_env.include_entry_exports = Some(given(true));
-    let view = serde_json::to_value(resolve(&with_env).view()).expect("view serializes");
+    let view = serde_json::to_value(resolve(&with_env).view(ArchitectureSelection::All))
+        .expect("view serializes");
     assert_eq!(view["schema_version"], 1);
     assert_eq!(view["surface"], "cli");
     assert_eq!(view["command"], "combined");
@@ -721,96 +724,129 @@ fn a_production_session_with_replaced_rule_packs_rewalks_with_isolated_exclusion
     );
 }
 
+/// One run whose view must agree with the analysis config.
+struct SeverityCase {
+    command: CommandKind,
+    /// The `production` value of the config, and the dead-code mode it gives.
+    production: (&'static str, bool),
+    type_aware: bool,
+    /// Whether the config has the settings of the boundary, policy and
+    /// file-length rules.
+    configured: bool,
+}
+
+/// The rules that report nothing in the run of `case`.
+fn idle_rules(case: &SeverityCase) -> Vec<&'static str> {
+    let mut idle = if case.command == CommandKind::Audit {
+        vec!["code-duplication", "untested-file", "untested-export"]
+    } else {
+        vec![
+            "weakened-test",
+            "added-suppression",
+            "test-only-branch",
+            "diverged-clone-sibling",
+            "added-dependency",
+            "introduced-clone-group",
+            "css-token-drift",
+            "css-duplicate-block",
+            "css-selector-complexity",
+            "css-dead-surface",
+            "css-broken-reference",
+        ]
+    };
+    if case.production.1 {
+        idle.extend([
+            "test-only-dependency",
+            "unused-dev-dependency",
+            "unused-optional-dependency",
+        ]);
+    } else {
+        idle.push("type-only-dependency");
+    }
+    if !case.configured {
+        idle.extend([
+            "boundary-violation",
+            "boundary-call-violation",
+            "boundary-coverage",
+            "policy-violation",
+            "long-file",
+        ]);
+    }
+    idle
+}
+
+fn assert_view_has_the_severities_of_the_analysis_config(case: &SeverityCase) {
+    let SeverityCase {
+        command,
+        production: (production, dead_code_production),
+        type_aware,
+        configured,
+    } = *case;
+    let settings = if configured {
+        r#""boundaries":{"zones":[{"name":"a","patterns":["src/**"]}],"coverage":{"requireAllFiles":true},"calls":{"forbidden":[{"from":"a","callee":"eval"}]}},"bannedDependencies":["left-pad"],"health":{"maxFileLines":9},"#
+    } else {
+        ""
+    };
+    let (_dir, root) = project(Some(&format!(
+        r#"{{{settings}"production":{production},"typeAware":{{"enabled":{type_aware}}}}}"#
+    )));
+    let mut inputs = combined(&root);
+    inputs.command = command;
+    let run = resolve(&inputs);
+    let mut config = run
+        .entry(dead_code_production)
+        .expect("the dead-code analysis has a config")
+        .config
+        .clone();
+    config.apply_type_aware_rule_defaults(false);
+    let levels = serde_json::to_value(&config.rules).expect("the rules serialize");
+    let mut expected = levels.as_object().expect("the rules are an object").clone();
+    expected.remove("feature-flag");
+    for rule in idle_rules(case) {
+        expected.insert(rule.to_owned(), serde_json::json!("off"));
+    }
+
+    // The config omits each security rule that it does not set.
+    let shown: serde_json::Map<String, serde_json::Value> = run
+        .view(ArchitectureSelection::All)
+        .rules
+        .into_iter()
+        .filter(|(code, _)| {
+            Rule::from_code(code)
+                .is_none_or(|rule| rule.descriptor().surface() != Some(RuleSurface::Security))
+        })
+        .map(|(code, decision)| (code.to_owned(), serde_json::json!(decision.severity)))
+        .collect();
+    assert_eq!(
+        shown, expected,
+        "{command:?} production={production} type_aware={type_aware} configured={configured}"
+    );
+}
+
 /// The view compared with the config that the dead-code analysis reads, for
 /// each rule. A rule that a run changes in another place fails here, and so
 /// does a key of `rules` without an entry in the view.
 #[test]
 fn the_view_gives_each_rule_the_severity_of_the_analysis_config() {
-    use fallow_config::Severity;
-
-    const BOUNDARIES: &str = r#""boundaries":{"zones":[{"name":"a","patterns":["src/**"]}],"coverage":{"requireAllFiles":true},"calls":{"forbidden":[{"from":"a","callee":"eval"}]}}"#;
-    const SETTINGS: &str = r#""bannedDependencies":["left-pad"],"health":{"maxFileLines":9}"#;
-    let without_settings = [
-        "boundary-violation",
-        "boundary-call-violation",
-        "boundary-coverage",
-        "policy-violation",
-        "long-file",
-    ];
-    let audit_only = [
-        "weakened-test",
-        "added-suppression",
-        "test-only-branch",
-        "diverged-clone-sibling",
-        "added-dependency",
-        "introduced-clone-group",
-    ];
-    let in_production = [
-        "test-only-dependency",
-        "unused-dev-dependency",
-        "unused-optional-dependency",
-    ];
-    for (production, dead_code_production) in [
+    for production in [
         ("false", false),
         ("true", true),
         (r#"{"deadCode":true,"health":false}"#, true),
         (r#"{"deadCode":false,"health":true}"#, false),
     ] {
-        for (command, configured) in [
-            (CommandKind::Combined, false),
-            (CommandKind::Combined, true),
-            (CommandKind::Audit, true),
+        for (command, type_aware, configured) in [
+            (CommandKind::Combined, false, false),
+            (CommandKind::Combined, true, false),
+            (CommandKind::Combined, true, true),
+            (CommandKind::Audit, false, true),
+            (CommandKind::Audit, true, true),
         ] {
-            for type_aware in [false, true] {
-                let settings = if configured {
-                    format!("{BOUNDARIES},{SETTINGS},")
-                } else {
-                    String::new()
-                };
-                let (_dir, root) = project(Some(&format!(
-                    r#"{{{settings}"production":{production},"typeAware":{{"enabled":{type_aware}}}}}"#
-                )));
-                let mut inputs = combined(&root);
-                inputs.command = command;
-                let run = resolve(&inputs);
-                let view = run.view();
-                let mut config = run
-                    .entry(dead_code_production)
-                    .expect("the dead-code analysis has a config")
-                    .config
-                    .clone();
-                config.apply_type_aware_rule_defaults(false);
-                let audit = command == CommandKind::Audit;
-                let idle = |code: &str| {
-                    (!configured && without_settings.contains(&code))
-                        || (!audit && audit_only.contains(&code))
-                        || (audit && code == "code-duplication")
-                        || (dead_code_production && in_production.contains(&code))
-                        || (!dead_code_production && code == "type-only-dependency")
-                };
-                let levels = serde_json::to_value(&config.rules).expect("the rules serialize");
-                let levels = levels.as_object().expect("the rules are an object");
-                for (code, level) in levels {
-                    if code == "feature-flag" {
-                        assert!(!view.rules.contains_key(code.as_str()));
-                        continue;
-                    }
-                    let severity = view.rules[code.as_str()].severity;
-                    let expected = if idle(code) {
-                        serde_json::json!("off")
-                    } else {
-                        level.clone()
-                    };
-                    assert_eq!(
-                        serde_json::to_value(severity).expect("a severity serializes"),
-                        expected,
-                        "{code} {command:?} production={production} type_aware={type_aware} configured={configured}"
-                    );
-                }
-                assert!(view.rules.iter().all(|(code, decision)| {
-                    levels.contains_key(*code) || decision.configured_severity == Severity::Off
-                }));
-            }
+            assert_view_has_the_severities_of_the_analysis_config(&SeverityCase {
+                command,
+                production,
+                type_aware,
+                configured,
+            });
         }
     }
 }
