@@ -128,9 +128,10 @@ Fail a PR only when it introduces new security candidates (or makes existing one
   with:
     command: security
     security-gate: new   # or newly-reachable (needs a base ref via changed-since or PR auto-scoping)
+    args: --candidates   # without it, the gate exits 2 when the defaults hide all matching candidates
 ```
 
-GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new"`.
+GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new"` and `FALLOW_ARGS: "--candidates"`.
 
 ### GitHub Actions: With Health Score
 
@@ -169,7 +170,7 @@ The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` f
   run: exit 1
 ```
 
-Three additional outputs surface silent failures in the action's PR comment / review steps. `outputs.changed-files-unavailable` (`true`/`false`, default `false`) signals that the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions), so analysis ran against the full codebase. `outputs.post-skipped-reason` (`none`/`pagination_failure`) signals the Post review comments step aborted to avoid duplicate threads. `outputs.dedup-lookup-failed` (`true`/`false`) signals that fallow could not read the existing comments on the Post PR comment or Post review comments step, so that step posted nothing. All three are always emitted regardless of which failure path was taken, so downstream `if:` gates can match positively without absent-vs-false ambiguity. Gate on these to detect degraded posting state and re-run the action.
+Three additional outputs surface silent failures in the action's PR comment / review steps. `outputs.changed-files-unavailable` (`true`/`false`, default `false`) signals that the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions), so analysis ran against the full codebase. `outputs.post-skipped-reason` (`none`/`pagination_failure`) signals the Post review comments step aborted to avoid duplicate threads. `outputs.dedup-lookup-failed` (`true`/`false`) signals that fallow could not read the existing comments on the Post PR comment or Post review comments step, so that step posted nothing. `post-skipped-reason` is empty when the review step does not run. Gate on these to detect degraded posting state and re-run the action.
 
 ### GitHub Actions: Inline PR Annotations (No Advanced Security)
 
@@ -224,7 +225,7 @@ fallow:
     FALLOW_FINDINGS_GATE: "true"
 ```
 
-Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
+Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the merge base (`$CI_MERGE_REQUEST_DIFF_BASE_SHA`); no manual configuration needed.
 
 If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` files, and use GitLab's local include syntax:
 
@@ -247,7 +248,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
 ```
 
-Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
+Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_DIFF_BASE_SHA`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
 
 ### GitLab CI: With Inline Code Review Comments
 
@@ -304,7 +305,7 @@ Computes the health score and compares against saved snapshots. The MR comment i
 
 ```yaml
 fallow:
-  image: node:20-slim
+  image: node:22-slim
   script:
     - npx fallow dead-code --fail-on-findings --quiet --format json > fallow-results.json
   artifacts:
@@ -647,7 +648,7 @@ Focus on findings that are BOTH dead code and duplicated:
 
 ## Custom Plugin Setup
 
-For frameworks not covered by the current built-in registry from `fallow schema.plugins`.
+For frameworks not covered by the current built-in registry in the `plugins` field of `fallow schema`.
 
 ### Option 1: Inline framework config
 
@@ -671,12 +672,10 @@ Create `.fallow/plugins/my-framework.jsonc`:
 ```jsonc
 {
   "name": "my-framework",
-  "detection": { "dependency": "my-framework" },
+  "detection": { "type": "dependency", "package": "my-framework" },
   "entryPoints": ["src/routes/**/*.ts"],
-  "alwaysUsedFiles": ["src/bootstrap.ts"],
-  "usedExports": {
-    "src/config.ts": ["default"]
-  },
+  "alwaysUsed": ["src/bootstrap.ts"],
+  "usedExports": [{ "pattern": "src/config.ts", "exports": ["default"] }],
   "toolingDependencies": ["my-framework-cli"]
 }
 ```

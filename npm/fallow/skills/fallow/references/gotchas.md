@@ -20,7 +20,7 @@ A stale plan exits with code 2. Get a new preview and approval. Both `--yes` and
 
 ## Don't Create Config Unless Needed
 
-Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
+Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read the `plugins` field of `fallow schema` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
 
 ```bash
 # WRONG: creating config for a standard Next.js project
@@ -611,8 +611,8 @@ import { z } from 'zod';  // NOT flagged
 # Detect type-only dependencies (reported automatically with --production)
 fallow dead-code --format json --quiet --production
 
-# Suppress for a specific dependency
-# fallow-ignore-next-line type-only-dependency
+# Allow one dependency: add the package to `ignoreDependencies` in the config.
+# A comment cannot suppress this finding.
 ```
 
 The `type-only-dependency` rule defaults to `warn`. Suppress with `"type-only-dependency": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
@@ -637,8 +637,8 @@ import { setupServer } from 'msw/node';  // Flagged as test-only dependency
 # Detect test-only dependencies (reported automatically)
 fallow dead-code --format json --quiet
 
-# Suppress for a specific dependency
-# fallow-ignore-next-line test-only-dependency
+# Allow one dependency: add the package to `ignoreDependencies` in the config.
+# A comment cannot suppress this finding.
 ```
 
 The `test-only-dependency` rule defaults to `warn`. Suppress with `"test-only-dependency": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
@@ -703,7 +703,7 @@ Unknown codes fall back to the backend `message` field when present, otherwise t
 
 ## GitLab CI: Auto `--changed-since` in MR Pipelines
 
-The official GitLab CI template automatically sets `--changed-since origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` in merge request pipelines. You do not need to set `FALLOW_CHANGED_SINCE` manually unless you want a different ref.
+The official GitLab CI template automatically sets `--changed-since $CI_MERGE_REQUEST_DIFF_BASE_SHA` in merge request pipelines. You do not need to set `FALLOW_CHANGED_SINCE` manually unless you want a different ref.
 
 ```yaml
 # UNNECESSARY: changed-since is auto-detected in MR pipelines
@@ -711,10 +711,10 @@ variables:
   FALLOW_CHANGED_SINCE: "origin/main"
 
 # CORRECT: let the template auto-detect
-# (no FALLOW_CHANGED_SINCE needed, it reads the MR target branch)
+# (no FALLOW_CHANGED_SINCE needed, it reads the merge base of the MR)
 ```
 
-Override `FALLOW_CHANGED_SINCE` only when you need a specific ref (e.g., a release branch) or want to disable auto-detection by setting it to an empty string.
+Override `FALLOW_CHANGED_SINCE` only when you need a specific ref (e.g., a release branch). An empty value does not disable the auto-detection.
 
 ---
 

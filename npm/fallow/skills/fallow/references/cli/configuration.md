@@ -2,7 +2,7 @@
 
 Config files are searched in priority order: `.fallowrc.json` > `.fallowrc.jsonc` > `fallow.toml` > `.fallow.toml`. Both `.fallowrc.json` and `.fallowrc.jsonc` are parsed as JSON-with-comments; the `.jsonc` extension lets editors auto-detect JSONC syntax highlighting.
 
-Use the report code from `findings[].rule` in `rules` and `overrides[].rules`. An old key or a selection group stops the run with exit code 2. Set each boundary rule separately. Use `boundary-violation` for imports, `boundary-coverage` for files outside all zones and `boundary-call-violation` for calls. Run `fallow migrate v4` to copy a shared v3 severity to all three codes.
+Use the report code from `findings[].rule` in `rules` and `overrides[].rules`. An old key stops the run with exit code 2. A selection group sets each of its rules. Set each boundary rule separately. Use `boundary-violation` for imports, `boundary-coverage` for files outside all zones and `boundary-call-violation` for calls. Run `fallow migrate v4` to copy a shared v3 severity to all three codes.
 
 ## JSON Format (`.fallowrc.json` / `.fallowrc.jsonc`)
 
@@ -65,7 +65,7 @@ Use the report code from `findings[].rule` in `rules` and `overrides[].rules`. A
 
   // Extraction cache settings. FALLOW_CACHE_DIR overrides cache.dir.
   "cache": {
-    "dir": "/tmp/fallow-cache",
+    "dir": ".cache/fallow",
     "maxSizeMb": 256
   },
 
@@ -176,7 +176,7 @@ preset = "bulletproof"
 - `ignoreWorkspaces`: workspace package names, project-root-relative directory paths, or globs to exclude from workspace discovery, file discovery, and the module graph (for example `["services/*", "infra/cdk"]`). Prefix an entry with `!` to re-include a workspace matched by an earlier wildcard. Unlike `--workspace`, which filters only the report, `ignoreWorkspaces` leaves matching workspaces out of analysis completely. A single `*` stays within one path segment; use `**` to match across directories
 - Path globs in other fields (`ignorePatterns`, `ignoreFindings`, `overrides[].files`, `ignoreExports[].file`, `duplication.ignore`, `health.ignore`, `mutation.include`, `mutation.ignore`, boundary zones, rule-pack and `framework[]` globs) use the same rule: a single `*` stays within one path segment. Write `**/*.test.ts` to match test files at any depth
 - `mutation.include` and `mutation.ignore`: project-root-relative globs that narrow `fallow mutation` scope without affecting `dead-code`, `health`, or `duplication`. `mutation.include` filters `--all` and changed-code runs when non-empty; explicit positional CLI paths override `mutation.include`. `mutation.ignore` excludes matching files from `--all`, changed-code, and explicit path runs, and reports `mutation-ignored` in `unmatched_path_reasons` when it excludes an explicit CLI path. Top-level `ignorePatterns` still apply first.
-- `cache.dir`: override the persistent extraction cache directory. `FALLOW_CACHE_DIR` wins over this config field, and `--no-cache` disables caching entirely
+- `cache.dir`: override the persistent extraction cache directory. The directory must be inside the project. Use `FALLOW_CACHE_DIR` for a directory outside it. `FALLOW_CACHE_DIR` wins over this config field, and `--no-cache` disables caching entirely
 - `cache.maxSizeMb`: cap the serialized extraction cache size in megabytes. `FALLOW_CACHE_MAX_SIZE` wins over this config field
 - `workspaces.changedSince`: map exact workspace roots (as `fallow project workspaces` prints them) to Git refs. `dead-code` and `duplication` then report the findings of a mapped package only for files changed since its ref; unlisted packages and root files stay in full scope. A global `--changed-since` replaces the map for one run; `--no-package-baselines` or `FALLOW_PACKAGE_BASELINES=false` turns it off. A key that names no workspace, or a ref Git cannot resolve, leaves every package in full scope with a warning and `request_outcomes["package-baselines"]` as `not-applied`. Save a whole-project baseline with `--no-package-baselines`.
 - `usedClassMembers`: class method/property names that extend the built-in Angular/React lifecycle allowlist with framework-invoked names. Each entry is a plain string (global suppression) or a scoped object `{ extends?, implements?, members }` matching only classes with the given heritage. A scoped rule applies to the subclasses of the `extends` class, not to that class itself, and no key selects one class by its name: to keep all members of one class, put `// fallow-ignore-file unused-class-member` in its file. Strings can be exact names (`"agInit"`) or glob patterns (`"*"` matches every member, `"enter*"` prefix, `"*Handler"` suffix, `"on*Event"` combined). Use scoped rules for common names like `refresh` or `execute` to avoid false negatives on unrelated classes; global strings for unique names like `agInit`. Example: `["agInit", { "implements": "ICellRendererAngularComp", "members": ["refresh"] }, { "extends": "BaseCommand", "members": ["execute"] }, { "extends": "GrammarBaseListener", "members": ["enter*", "exit*"] }]`. Glob patterns that match zero members emit a `WARN` so dead allowlist entries surface. An unconstrained scoped rule (no `extends` or `implements`) is rejected at load time. Use plugin-level `usedClassMembers` in a `.fallow/plugins/*.jsonc` file for library-specific allowlists

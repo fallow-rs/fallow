@@ -86,11 +86,11 @@ fallow security --format json --quiet
 fallow security --ci --sarif-file fallow-security.sarif
 git diff --unified=0 origin/main...HEAD | fallow security --diff-file -
 # Regression gate: fail (exit 8) only on candidates introduced in the changed lines
-fallow security --gate new --changed-since origin/main
-git diff --cached --unified=0 | fallow security --gate new --diff-stdin
+fallow security --gate new --changed-since origin/main --candidates
+git diff --cached --unified=0 | fallow security --gate new --diff-stdin --candidates
 
 # Reachability gate: fail when existing sinks become entry-point reachable
-fallow security --gate newly-reachable --changed-since origin/main
+fallow security --gate newly-reachable --changed-since origin/main --candidates
 ```
 
 ## JSON Output Structure

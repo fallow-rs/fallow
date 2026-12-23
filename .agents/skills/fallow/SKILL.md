@@ -246,7 +246,7 @@ fallow project info --entry-points --format json --quiet
 fallow project info --plugins --format json --quiet
 ```
 
-Shows detected entry points and active framework plugins. Read `fallow schema.plugins.count` when the exact current registry size matters.
+Shows detected entry points and active framework plugins. Read `plugins.count` in the output of `fallow schema` when the exact current registry size matters.
 
 ### Production-only analysis
 ```bash
@@ -299,10 +299,10 @@ The report lists flag gates with their locations and confidence; `--retirement` 
 fallow security --format json --quiet
 fallow security --format json --quiet --surface
 # Pre-commit gate: review-required (exit 8) only on NEW candidates in changed lines
-git diff --cached --unified=0 | fallow security --gate new --diff-stdin --format json --quiet
+git diff --cached --unified=0 | fallow security --gate new --diff-stdin --candidates --format json --quiet
 ```
 
-These are unverified candidates, not confirmed vulnerabilities; an agent must verify trace, reachability, and evidence before editing. `--surface` adds a top-level `attack_surface[]` inventory for a verifier. The gate modes are `new` (candidates introduced on changed lines) and `newly-reachable` (candidates that became reachable from entry points, which needs `--changed-since <ref>`); there is no `all` mode by design. The gate fails with exit 8, distinct from the standard exit ladder.
+These are unverified candidates, not confirmed vulnerabilities; an agent must verify trace, reachability, and evidence before editing. `--surface` adds a top-level `attack_surface[]` inventory for a verifier. The gate modes are `new` (candidates introduced on changed lines) and `newly-reachable` (candidates that became reachable from entry points, which needs `--changed-since <ref>`); there is no `all` mode by design. The gate fails with exit 8, distinct from the standard exit ladder. Without `--candidates` or `security.candidates`, the gate exits 2 when the v4 defaults hide all findings that fail it.
 
 ### Find untested runtime-reachable code (coverage gaps)
 ```bash
@@ -448,7 +448,7 @@ When `--format json` is active and exit code is 2, errors are emitted as JSON on
 
 ## Configuration
 
-Fallow reads config from project root: `.fallowrc.json` > `.fallowrc.jsonc` > `fallow.toml` > `.fallow.toml`. Both `.fallowrc.json` and `.fallowrc.jsonc` accept JSON-with-comments syntax (same parser); the `.jsonc` extension lets editors auto-detect JSONC syntax highlighting. Most projects work with zero configuration thanks to auto-detecting framework plugins; read `fallow schema.plugins` for the current registry.
+Fallow reads config from project root: `.fallowrc.json` > `.fallowrc.jsonc` > `fallow.toml` > `.fallow.toml`. Both `.fallowrc.json` and `.fallowrc.jsonc` accept JSON-with-comments syntax (same parser); the `.jsonc` extension lets editors auto-detect JSONC syntax highlighting. Most projects work with zero configuration thanks to auto-detecting framework plugins; read the `plugins` field of `fallow schema` for the current registry.
 
 ```jsonc
 {
@@ -488,7 +488,7 @@ export const deprecatedHelper = () => {};
 
 ## Key Gotchas
 
-- **Zero config by default.** Built-in framework plugins auto-detect, including Wuchale config, Contentlayer content roots, Kibana `kibana.jsonc` plugin entries, tap and tsd test entry points. Read `fallow schema.plugins` for the current registry and don't create config unless customization is needed
+- **Zero config by default.** Built-in framework plugins auto-detect, including Wuchale config, Contentlayer content roots, Kibana `kibana.jsonc` plugin entries, tap and tsd test entry points. Read the `plugins` field of `fallow schema` for the current registry and don't create config unless customization is needed
 - **Default analysis is syntactic.** Fully dynamic `import(variable)` is not resolved. Optional `--type-aware` analysis adds TypeScript checker evidence
 - **Function overloads are deduplicated.** TypeScript function overload signatures are merged into a single export (not reported as separate unused exports)
 - **Re-export chains are resolved.** Fallow tracks exports through barrel files. Trace reported exports before removal when consumers may be outside static analysis

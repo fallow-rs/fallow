@@ -105,7 +105,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 ## In your terminal
 
 ```bash
-npx fallow                  # health, duplication, and unused code in one run
+npx fallow                  # health, duplication, architecture and unused code in one run
 npx fallow audit            # only the findings that your change introduces
 npx fallow fix --dry-run    # preview the auto-fixes, then run `npx fallow fix`
 npx fallow health --score   # health score with the largest deductions
@@ -124,7 +124,7 @@ To run fallow in a container on Linux, build the image from this repository. The
 
 ```bash
 docker build -t fallow https://github.com/fallow-rs/fallow.git
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" fallow
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" fallow audit
 ```
 
 Without `--user`, the container runs as root. Git then refuses a checkout that another user owns, and a command that needs Git, such as `fallow audit`, exits with code 2. Do not turn off this ownership check with `safe.directory '*'`. `HOME=/tmp` gives that user a writable directory for the Corepack cache.
@@ -141,7 +141,7 @@ You do not have to fix every finding before you add fallow to CI.
 
 1. Run `npx fallow setup recommend`. It detects the stack and proposes a config. It changes no files.
 2. Use `fallow audit` in pull requests. It compares each pull request with its base branch and blocks only the findings that the pull request adds. It needs no baseline file.
-3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
+3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save one baseline for each analysis: `npx fallow dead-code --save-baseline fallow-baselines/dead-code.json`, and the same for `health` and `duplication`. Set the files in `baselines.deadCode`, `baselines.health` and `baselines.duplication` in the config. Then only new findings fail.
 4. Reduce the backlog when your team has time. `fallow fix --dry-run` shows the fixes and changes no files. `fallow fix` applies them.
 
 If findings are caused by missing entry points or generated files, add the missing entry points and exclude the generated files in the config:

@@ -110,7 +110,7 @@ fallow health --format json --quiet --save-baseline fallow-baselines/health.json
 fallow health --format json --quiet --baseline fallow-baselines/health.json
 
 # CI: fail if any function is too complex
-fallow health --max-cyclomatic 25 --max-cognitive 20 --quiet
+fallow health --max-cyclomatic 25 --max-cognitive 20 --fail-on-findings --quiet
 
 # Hotspot analysis (complex + frequently changing files)
 fallow health --format json --quiet --hotspots
@@ -288,7 +288,7 @@ With `--hotspots`, the JSON output includes a `hotspots` array and `hotspot_summ
 ```json
 {
   "hotspot_summary": {
-    "since": "6m",
+    "since": "6 months",
     "min_commits": 3,
     "files_analyzed": 482,
     "files_excluded": 312,
@@ -309,7 +309,7 @@ With `--hotspots`, the JSON output includes a `hotspots` array and `hotspot_summ
       "lines_deleted": 180,
       "complexity_density": 0.22,
       "fan_in": 8,
-      "trend": "Accelerating",
+      "trend": "accelerating",
       "median_files_per_commit": 3,
       "median_lines_per_commit": 42
     }
@@ -352,7 +352,7 @@ When the hotspots section runs on git history, the JSON output also includes a `
 
 `degree` is `shared_revisions` divided by the mean of `revisions_a` and `revisions_b`, rounded to two decimals. A pair is `strong` when the rounded `degree` reaches `strong_degree` (0.5). `pairs` is cut to `--top`, and `total_pairs` keeps the full count. The `health.changeCoupling` config object changes the thresholds: `minRevisions` (default 5), `minSharedRevisions` (default 5), `minDegree` (from 0 to 1, default 0.3) and `maxFilesPerCommit` (default 30). Without `--since`, the section reads 12 months of history. The section is advisory: it has no weight in the health score and never gates. A shallow clone, or a window with fewer analyzed commits than `minRevisions`, gives an empty `pairs` list and a `workspace_diagnostics[]` entry with kind `change-coupling-skipped` and `cause` `shallow-clone` or `too-few-commits`.
 
-Hotspot score formula: `normalized_churn × normalized_complexity × 100`, scaled 0–100. Higher means more urgent to refactor. The `trend` field indicates recent change velocity: `Accelerating` (increasing churn), `Stable` (constant), or `Cooling` (decreasing). Files below `--min-commits` are excluded. The `shallow_clone` field warns when git history is truncated (shallow clone), which may undercount commits. The `clock` object reports the single instant `weighted_commits` and ownership `stale_days` were measured against: `source` is `head_commit` (the default, identical for every run over one commit), `environment` (pinned with `FALLOW_CLOCK_EPOCH`), or `wall_clock` (no commit timestamp was readable, so the numbers drift between runs and `reproducible` is false). Pass `epoch_secs` back as `FALLOW_CLOCK_EPOCH` to reproduce a run's churn-derived numbers.
+Hotspot score formula: `normalized_churn × normalized_complexity × 100`, scaled 0–100. Higher means more urgent to refactor. The `trend` field indicates recent change velocity: `accelerating` (increasing churn), `stable` (constant), or `cooling` (decreasing). Files below `--min-commits` are excluded. The `shallow_clone` field warns when git history is truncated (shallow clone), which may undercount commits. The `clock` object reports the single instant `weighted_commits` and ownership `stale_days` were measured against: `source` is `head_commit` (the default, identical for every run over one commit), `environment` (pinned with `FALLOW_CLOCK_EPOCH`), or `wall_clock` (no commit timestamp was readable, so the numbers drift between runs and `reproducible` is false). Pass `epoch_secs` back as `FALLOW_CLOCK_EPOCH` to reproduce a run's churn-derived numbers.
 
 With `--targets`, the JSON output includes a `targets` array with ranked refactoring recommendations:
 
@@ -400,7 +400,7 @@ The `resolve_hidden_coupling` category fires for a file that has a strong hidden
 
 ## Vital Signs
 
-All `health` JSON output includes a `vital_signs` object with project-wide metrics:
+The full `health` JSON output includes a `vital_signs` object with project-wide metrics. A run that selects only `--score` omits it:
 
 ```json
 {
