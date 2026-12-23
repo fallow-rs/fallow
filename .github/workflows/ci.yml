@@ -421,6 +421,8 @@ jobs:
             # runtime floors. The floors live in the protocol file.
             mutation-runner:
               - 'tools/mutation-runner/**'
+              - 'npm/fallow/bin/**'
+              - 'npm/fallow/scripts/**'
               - 'crates/mutation-runner/mutation-runner-protocol.json'
               - 'scripts/check-temp-leaks.mjs'
               - '.github/workflows/ci.yml'
@@ -1241,7 +1243,8 @@ jobs:
   # The JS Lint job runs the companion tests on the current Node.js 26 and
   # without Bun. This job runs them on the lowest Node.js and Bun versions
   # that crates/mutation-runner/mutation-runner-protocol.json declares, so that a range
-  # floor that no longer works fails here.
+  # floor that no longer works fails here. The npm launcher tests also need the
+  # old Bun.
   mutation-runner-floor:
     name: Mutation runner floor versions
     needs: changes
@@ -1283,6 +1286,12 @@ jobs:
         env:
           FALLOW_REQUIRE_BUN: '1'
         run: node scripts/check-temp-leaks.mjs -- node --test tools/mutation-runner/test/*.test.mjs
+      # The launcher must not make the output pipe non-blocking (issue #3276).
+      # Only an old Bun shows that fault, so the tests run here.
+      - name: npm launcher tests
+        env:
+          FALLOW_REQUIRE_BUN: '1'
+        run: node scripts/check-temp-leaks.mjs -- node --test npm/fallow/scripts/run-binary.test.js
 
   npm-package:
     name: npm Package

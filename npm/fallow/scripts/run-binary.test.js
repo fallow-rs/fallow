@@ -113,9 +113,12 @@ const LARGE_OUTPUT_BINARY =
   "  while (written < total) written += fs.writeSync(1, chunk, 0, Math.min(chunk.length, total - written));\n" +
   "} catch {}\n";
 
-function bunAvailable() {
-  const probe = spawnSync("bun", ["--version"], { encoding: "utf8" });
-  return probe.status === 0;
+// The Bun tests are skipped without Bun, unless `FALLOW_REQUIRE_BUN=1` is set.
+// The CI job with the lowest supported Bun sets it: since 1.4.3, Bun makes the
+// pipes blocking before it starts a child, so a newer Bun cannot show the fault.
+const hasBun = spawnSync("bun", ["--version"], { encoding: "utf8" }).status === 0;
+if (!hasBun && process.env.FALLOW_REQUIRE_BUN === "1") {
+  throw new Error("FALLOW_REQUIRE_BUN=1 is set, but bun is not on PATH");
 }
 
 function runLargeOutput(t, runtime, { mergeStderr = false } = {}) {
@@ -143,7 +146,7 @@ for (const runtime of ["node", "bun"]) {
     const name = mergeStderr ? "stdout and stderr on one pipe" : "stdout on its own pipe";
     test(
       `launcher under ${runtime} passes the complete binary output (${name})`,
-      { skip: process.platform === "win32" || (runtime === "bun" && !bunAvailable()) },
+      { skip: process.platform === "win32" || (runtime === "bun" && !hasBun) },
       (t) => {
         const result = runLargeOutput(t, runtime === "node" ? process.execPath : "bun", {
           mergeStderr,

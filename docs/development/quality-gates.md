@@ -155,7 +155,9 @@ The bun-test suite needs `bun` on PATH. Without it, the suite prints a skip
 message. Set `FALLOW_REQUIRE_BUN=1` to make the suite fail instead. The CI job
 `mutation-runner-floor` sets it. That job reads the lowest Node.js and Bun
 versions from `crates/mutation-runner/mutation-runner-protocol.json`, installs those exact
-versions, and runs the companion tests.
+versions, and runs the companion tests. It also runs
+`npm/fallow/scripts/run-binary.test.js`, because only an old Bun can show the
+output loss that these tests look for (issue #3276).
 
 The coverage producer corpus pins four JavaScript coverage producers in a
 package of its own, so the root `pnpm install` every contributor and every CI job

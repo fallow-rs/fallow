@@ -2602,6 +2602,21 @@ test("CI runs the mutation runner tests at the declared runtime floors", () => {
     job,
     /FALLOW_REQUIRE_BUN: '1'\n\s+run: node scripts\/check-temp-leaks\.mjs -- node --test tools\/mutation-runner\/test\/\*\.test\.mjs/u,
   );
+  // A Bun before 1.4.3 shows the output loss of issue #3276. A higher floor
+  // makes the launcher tests pass with the fault.
+  const bunFloor = protocol.runners.find((runner) => runner.name === "bun-test").min_version;
+  assert.ok(
+    bunFloor.localeCompare("1.4.3", "en", { numeric: true }) < 0,
+    `Bun ${bunFloor} cannot show issue #3276: run the npm launcher tests on Bun 1.4.2 in their own step`,
+  );
+  const triggers = listedPaths(indentedBlock(workflow, "mutation-runner", 12));
+  for (const path of ["npm/fallow/bin/fallow", "npm/fallow/scripts/run-binary.js"]) {
+    assert.ok(matchesListedPath(triggers, path), `${path} must start the job`);
+  }
+  assert.match(
+    job,
+    /FALLOW_REQUIRE_BUN: '1'\n\s+run: node scripts\/check-temp-leaks\.mjs -- node --test npm\/fallow\/scripts\/run-binary\.test\.js/u,
+  );
   assert.match(job, /persist-credentials: false/u);
   assert.match(indentedBlock(workflow, "ci-ok", 2), /mutation-runner-floor/u);
 });
