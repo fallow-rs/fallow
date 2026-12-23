@@ -25,6 +25,9 @@ use super::super::protocol::{
     RunResult, RunStatus, SharedPass, TestStatus,
 };
 use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
+use super::control::{CONTROL_RUN_FAILURE, ControlMemo};
+use super::dry_facts::passing_order;
+use super::error_proof::{AttemptKills, FileCheck, Killer, Proof, journal_settled};
 use super::stored::{CachedResult, overlay_entry_id};
 use super::{
     DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
@@ -131,8 +134,21 @@ struct OverlayJob<'a> {
     watchdog_ms: u64,
 }
 
+/// The errors of a kill that need a proof, see [`super::error_proof`].
+enum KillErrors {
+    /// A test failed in another way, so the kill needs no proof.
+    None,
+    /// Each failed test threw an error that is no assertion failure.
+    Tests(Vec<String>),
+    /// An error outside the tests, with its test file when it is known.
+    File(Option<String>),
+}
+
 enum AttemptOutcome {
-    Killed { killed_by: Option<String> },
+    Killed {
+        killed_by: Option<String>,
+        by_error: KillErrors,
+    },
     Survived,
     Timeout,
     Interrupted,
@@ -148,8 +164,7 @@ enum StoredSource {
 /// Additional baseline facts collected inside the overlay pass for test files
 /// that did not run during the switch dry run.
 struct ExtraBaseline {
-    passing: BTreeMap<String, (String, f64)>,
-    file_setup: BTreeMap<String, f64>,
+    facts: DryRunFacts,
     ran_files: FxHashSet<String>,
     /// Index entries from the extra baseline dry run when the runner supports
     /// `adopt`.
@@ -163,8 +178,7 @@ struct ExtraBaseline {
 impl ExtraBaseline {
     fn empty() -> Self {
         Self {
-            passing: BTreeMap::new(),
-            file_setup: BTreeMap::new(),
+            facts: DryRunFacts::empty(),
             ran_files: FxHashSet::default(),
             index: FxHashMap::default(),
             pending_files: FxHashSet::default(),
@@ -203,6 +217,10 @@ pub(super) fn run_overlay_pass(
     }
     let workers = config.concurrency.clamp(1, jobs.len().max(1));
     let phase = OverlayPhase {
+        workers,
+        memo: runner.memo,
+        facts,
+        extra: &extra,
         jobs: Mutex::new(VecDeque::from(jobs)),
         results: Mutex::new(Vec::new()),
         fatal: Mutex::new(None),
@@ -216,6 +234,9 @@ pub(super) fn run_overlay_pass(
             scope.spawn(move || phase.work());
         }
     });
+    if !phase.stop.load(Ordering::SeqCst) {
+        phase.check_open_kills()?;
+    }
     if let Some(error) = phase.fatal.into_inner().ok().flatten() {
         return Err(error);
     }
@@ -259,7 +280,7 @@ fn record_extra_baseline_dry(
     }
     for test in &dry.tests {
         if test.status == TestStatus::Pass && !excluded.contains(test.file.as_str()) {
-            extra.passing.insert(
+            extra.facts.passing.insert(
                 test.test_id.clone(),
                 (test.file.clone(), test.duration_ms.unwrap_or(0.0)),
             );
@@ -274,7 +295,9 @@ fn record_extra_baseline_dry(
             }
         }
     }
-    extra.file_setup = dry.file_setup_ms;
+    extra.facts.file_order = passing_order(&dry.tests);
+    extra.facts.duplicates = dry.duplicate_test_ids.into_iter().collect();
+    extra.facts.file_setup = dry.file_setup_ms;
     extra.ran_files = missing.into_iter().collect();
 }
 
@@ -304,17 +327,37 @@ fn collect_extra_baseline(
         return Ok(ExtraBaseline::empty());
     }
     let mut extra = ExtraBaseline::empty();
+    match unedited_dry_run(spawner, config, &missing)? {
+        UneditedDryRun::Done(dry) => {
+            record_extra_baseline_dry(&mut extra, missing, *dry, can_adopt);
+        }
+        UneditedDryRun::Stopped => extra.pending_files = missing.into_iter().collect(),
+        UneditedDryRun::Failed => extra.failed_files = missing.into_iter().collect(),
+    }
+    Ok(extra)
+}
+
+/// The dry run of some test files with no edit.
+enum UneditedDryRun {
+    Done(Box<DryRunResult>),
+    /// A signal or the time budget ended it.
+    Stopped,
+    Failed,
+}
+
+/// Dry-runs `files` with no edit in a new companion.
+fn unedited_dry_run(
+    spawner: &dyn CompanionSpawner,
+    config: &ScheduleConfig,
+    files: &[String],
+) -> Result<UneditedDryRun, ScheduleError> {
     if fallow_process::stop_requested() || budget_expired(config) {
-        extra.pending_files = missing.into_iter().collect();
-        return Ok(extra);
+        return Ok(UneditedDryRun::Stopped);
     }
     let mut link = match spawner.spawn() {
         Ok(link) => link,
         Err(SpawnFailure::Integrity(message)) => return Err(ScheduleError::Integrity(message)),
-        Err(SpawnFailure::Fault(_)) => {
-            extra.failed_files = missing.into_iter().collect();
-            return Ok(extra);
-        }
+        Err(SpawnFailure::Fault(_)) => return Ok(UneditedDryRun::Failed),
     };
     let init_deadline = Instant::now().checked_add(remaining_cap(config, config.runner_timeout));
     let init_resp = link.request_until(
@@ -326,13 +369,11 @@ fn collect_extra_baseline(
         Ok(Response::Ready(ready)) => ready,
         Err(fault) if interrupted_or_expired(config, &fault) => {
             link.shutdown();
-            extra.pending_files = missing.into_iter().collect();
-            return Ok(extra);
+            return Ok(UneditedDryRun::Stopped);
         }
         _ => {
             link.shutdown();
-            extra.failed_files = missing.into_iter().collect();
-            return Ok(extra);
+            return Ok(UneditedDryRun::Failed);
         }
     };
     if !config.runner.contains(&ready.runner_version) {
@@ -342,22 +383,17 @@ fn collect_extra_baseline(
     let dry_deadline = Instant::now().checked_add(remaining_cap(config, config.runner_timeout));
     let dry_resp = link.request_until(
         &Request::DryRun {
-            test_files: missing.clone(),
+            test_files: files.to_vec(),
         },
         config.runner_timeout,
         dry_deadline,
     );
     link.shutdown();
-    match dry_resp {
-        Ok(Response::DryRun(dry)) => record_extra_baseline_dry(&mut extra, missing, dry, can_adopt),
-        Err(fault) if interrupted_or_expired(config, &fault) => {
-            extra.pending_files = missing.into_iter().collect();
-        }
-        _ => {
-            extra.failed_files = missing.into_iter().collect();
-        }
-    }
-    Ok(extra)
+    Ok(match dry_resp {
+        Ok(Response::DryRun(dry)) => UneditedDryRun::Done(Box::new(dry)),
+        Err(fault) if interrupted_or_expired(config, &fault) => UneditedDryRun::Stopped,
+        _ => UneditedDryRun::Failed,
+    })
 }
 
 /// Handles an overlay whose extra baseline stopped on a signal/budget or
@@ -446,7 +482,7 @@ fn build_adopted_plan(
         let (file, ms) = facts
             .passing
             .get(test_id)
-            .or_else(|| extra.passing.get(test_id))
+            .or_else(|| extra.facts.passing.get(test_id))
             .map_or(("", f64::INFINITY), |(file, duration)| {
                 let finite = if duration.is_finite() {
                     *duration
@@ -468,7 +504,7 @@ fn build_adopted_plan(
             let setup = facts
                 .file_setup
                 .get(file)
-                .or_else(|| extra.file_setup.get(file))
+                .or_else(|| extra.facts.file_setup.get(file))
                 .copied()
                 .unwrap_or(0.0);
             let test_sum: f64 = tests.iter().map(|(ms, _)| *ms).sum();
@@ -613,7 +649,7 @@ fn overlay_covering(
             test_files.insert(test_file.clone());
         }
     }
-    for (test_id, (test_file, _)) in &extra.passing {
+    for (test_id, (test_file, _)) in &extra.facts.passing {
         if extra_files.contains(test_file.as_str()) {
             covering_tests.insert(test_id.clone());
             test_files.insert(test_file.clone());
@@ -633,7 +669,10 @@ fn overlay_durations(
     let mut tests_ms = 0.0_f64;
     let mut files = BTreeSet::new();
     for test in covering_tests {
-        if let Some((file, duration)) = facts.passing.get(test).or_else(|| extra.passing.get(test))
+        if let Some((file, duration)) = facts
+            .passing
+            .get(test)
+            .or_else(|| extra.facts.passing.get(test))
         {
             tests_ms += *duration;
             files.insert(file.as_str());
@@ -645,7 +684,7 @@ fn overlay_durations(
             facts
                 .file_setup
                 .get(file)
-                .or_else(|| extra.file_setup.get(file))
+                .or_else(|| extra.facts.file_setup.get(file))
         })
         .sum();
     (tests_ms, setup_ms)
@@ -693,10 +732,9 @@ fn stored_overlay(
         })?;
     let valid_status =
         hit.status == MutantStatus::Killed || (hit.status == MutantStatus::Survived && hit.retried);
-    let valid_killer = hit
-        .killed_by
-        .as_deref()
-        .is_none_or(|test| facts.passing.contains_key(test) || extra.passing.contains_key(test));
+    let valid_killer = hit.killed_by.as_deref().is_none_or(|test| {
+        facts.passing.contains_key(test) || extra.facts.passing.contains_key(test)
+    });
     if !valid_status || !valid_killer {
         return None;
     }
@@ -745,6 +783,10 @@ fn interrupted_or_expired(config: &ScheduleConfig, fault: &LinkFault) -> bool {
 }
 
 struct OverlayPhase<'a> {
+    workers: usize,
+    memo: &'a ControlMemo,
+    facts: &'a DryRunFacts,
+    extra: &'a ExtraBaseline,
     jobs: Mutex<VecDeque<OverlayJob<'a>>>,
     results: Mutex<Vec<(String, OverlayOutcome, Option<ScheduleFinding>)>>,
     fatal: Mutex<Option<ScheduleError>>,
@@ -800,8 +842,9 @@ impl<'a> OverlayPhase<'a> {
     ) -> Result<(String, OverlayOutcome, Option<ScheduleFinding>), ScheduleError> {
         let watchdog = Duration::from_millis(job.watchdog_ms);
         let first = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
+        self.note_error_kill(&job, &first)?;
         match first {
-            AttemptOutcome::Killed { killed_by } => {
+            AttemptOutcome::Killed { killed_by, .. } => {
                 self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), false);
                 Ok((
                     job.overlay.key.clone(),
@@ -843,6 +886,108 @@ impl<'a> OverlayPhase<'a> {
                 Some(finding),
             )),
         }
+    }
+
+    /// The baseline test file of `test`.
+    fn file_of(&self, test: &str) -> Option<&String> {
+        self.facts
+            .passing
+            .get(test)
+            .or_else(|| self.extra.facts.passing.get(test))
+            .map(|(file, _)| file)
+    }
+
+    /// Notes the kill of `attempt` when its test threw an error, and dry-runs
+    /// the test file with no edit when a check is due. See
+    /// [`super::error_proof`].
+    fn note_error_kill(
+        &self,
+        job: &OverlayJob<'_>,
+        attempt: &AttemptOutcome,
+    ) -> Result<(), ScheduleError> {
+        let AttemptOutcome::Killed { by_error, .. } = attempt else {
+            return Ok(());
+        };
+        let errors: Vec<(Killer, String)> = match by_error {
+            KillErrors::None => return Ok(()),
+            KillErrors::Tests(tests) => tests
+                .iter()
+                .filter_map(|test| Some((Killer::Test(test.clone()), self.file_of(test)?.clone())))
+                .collect(),
+            KillErrors::File(file) => file
+                .as_ref()
+                .filter(|file| job.test_files.contains(file))
+                .map_or_else(|| job.test_files.iter().collect(), |file| vec![file])
+                .into_iter()
+                .map(|file| (Killer::File(file.clone()), file.clone()))
+                .collect(),
+        };
+        let files: BTreeSet<String> = errors.iter().map(|(_, file)| file.clone()).collect();
+        let kills = &self.memo.overlay_kills;
+        let now = self.config.clock.now();
+        kills.note(
+            &overlay_entry_id(&job.overlay.patch_sha256),
+            AttemptKills {
+                errors,
+                others: Vec::new(),
+            },
+            (now, false),
+            // The control run is a dry run of the whole file.
+            |killer, file| {
+                let facts = [self.facts, &self.extra.facts];
+                facts
+                    .map(|facts| facts.check_ms(killer, file, false))
+                    .into_iter()
+                    .sum()
+            },
+        );
+        for file in files {
+            if let Some(check) = kills.due(&file, now, self.workers) {
+                self.check_kills(&[check])?;
+            }
+        }
+        journal_settled(self.config, self.memo, kills);
+        Ok(())
+    }
+
+    /// Checks each kill by an error that is still open after the last edit.
+    fn check_open_kills(&self) -> Result<(), ScheduleError> {
+        let now = self.config.clock.now();
+        let checks: Vec<FileCheck> =
+            std::iter::from_fn(|| self.memo.overlay_kills.next_open(now, |_| true)).collect();
+        if checks.is_empty() {
+            return Ok(());
+        }
+        self.check_kills(&checks)
+    }
+
+    /// Dry-runs the test files of `checks` with no edit. A killer that passes
+    /// there proves its kills.
+    fn check_kills(&self, checks: &[FileCheck]) -> Result<(), ScheduleError> {
+        let files: Vec<String> = checks.iter().map(|check| check.file.clone()).collect();
+        let dry = match unedited_dry_run(self.spawner, self.config, &files)? {
+            UneditedDryRun::Done(dry) if !has_runner_fault(&dry.unhandled_errors) => Some(dry),
+            _ => None,
+        };
+        let now = self.config.clock.now();
+        if let Some(dry) = &dry {
+            for facts in [self.facts, &self.extra.facts] {
+                self.memo.note_contradictions(
+                    (facts, now),
+                    CONTROL_RUN_FAILURE,
+                    dry.tests
+                        .iter()
+                        .map(|test| (test.test_id.as_str(), test.status, test.message.as_deref())),
+                );
+            }
+        }
+        for check in checks {
+            self.memo.overlay_kills.end(check, now, |killer| {
+                dry.as_ref()
+                    .map_or(Proof::Open, |dry| unedited_proof(dry, &check.file, killer))
+            });
+        }
+        Ok(())
     }
 
     fn retry_survivor(
@@ -903,9 +1048,10 @@ impl<'a> OverlayPhase<'a> {
             ));
         }
         let second = run_attempt(self.spawner, self.config, &job, doubled, doubled_timeout_ms)?;
+        self.note_error_kill(&job, &second)?;
         let (status, killed_by, retried, finding, cache_key) = match second {
             AttemptOutcome::Timeout => (MutantStatus::Timeout, None, true, None, None),
-            AttemptOutcome::Killed { killed_by } => {
+            AttemptOutcome::Killed { killed_by, .. } => {
                 self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), true);
                 (MutantStatus::Killed, killed_by, true, None, job.cache_key)
             }
@@ -941,20 +1087,19 @@ impl<'a> OverlayPhase<'a> {
         retried: bool,
     ) {
         if let (Some(journal), Some(key)) = (&self.config.journal, &job.cache_key) {
+            let result = CachedResult {
+                status,
+                killed_by: killed_by.map(str::to_owned),
+                killing_tests: Vec::new(),
+                kill_matrix_complete: false,
+                duration_ms: None,
+                retried,
+                timeout_cause: None,
+            };
             let entry_id = overlay_entry_id(&job.overlay.patch_sha256);
-            journal.append(
-                &entry_id,
-                key,
-                &CachedResult {
-                    status,
-                    killed_by: killed_by.map(str::to_owned),
-                    killing_tests: Vec::new(),
-                    kill_matrix_complete: false,
-                    duration_ms: None,
-                    retried,
-                    timeout_cause: None,
-                },
-            );
+            if !self.memo.overlay_kills.hold(&entry_id, key, &result) {
+                journal.append(&entry_id, key, &result);
+            }
         }
     }
 }
@@ -1191,6 +1336,32 @@ fn run_attempt(
     Ok(outcome)
 }
 
+/// What `dry`, a dry run of `file` with no edit, shows about a kill by
+/// `killer`. A test id that more than one test has is no proof, because it
+/// does not name the same test in each run.
+fn unedited_proof(dry: &DryRunResult, file: &str, killer: &Killer) -> Proof {
+    let fails_to_load = dry
+        .unhandled_errors
+        .iter()
+        .any(|error| error.file.as_deref() == Some(file));
+    if fails_to_load {
+        return Proof::Failed;
+    }
+    let mut tests = dry.tests.iter().filter(|test| test.file == file);
+    let status = match killer {
+        Killer::Test(killer) if dry.duplicate_test_ids.contains(killer) => None,
+        Killer::Test(killer) => tests
+            .find(|test| test.test_id == *killer)
+            .map(|test| test.status),
+        Killer::File(_) => tests.next().map(|_| TestStatus::Pass),
+    };
+    match status {
+        Some(TestStatus::Pass) => Proof::Proven,
+        Some(TestStatus::Fail) => Proof::Failed,
+        _ => Proof::Open,
+    }
+}
+
 /// True when any `unhandled_errors` entry indicates a runner/worker fault
 /// rather than a file-attributed module-load failure.
 fn has_runner_fault(errors: &[super::super::protocol::UnhandledError]) -> bool {
@@ -1203,6 +1374,66 @@ fn has_runner_fault(errors: &[super::super::protocol::UnhandledError]) -> bool {
 
 fn run_has_host_failure(run: &RunResult) -> bool {
     run.status == RunStatus::HostFailure || has_runner_fault(&run.unhandled_errors)
+}
+
+/// The results of the covering tests in one run of an edit.
+struct Tests<'t> {
+    passed: FxHashSet<&'t str>,
+    /// The failed test with the smallest id. A timeout is no failure.
+    killer: Option<&'t str>,
+    /// The failed tests with an error that is no assertion failure.
+    errors: Vec<&'t str>,
+    /// True when a test failed in another way.
+    has_other: bool,
+    timed_out: bool,
+}
+
+impl<'t> Tests<'t> {
+    /// Reads the id, the status and the failure kind of each test of `tests`
+    /// that `expected` holds.
+    fn of(
+        expected: &FxHashSet<&str>,
+        tests: impl Iterator<Item = (&'t str, TestStatus, Option<&'t str>)>,
+    ) -> Self {
+        let mut read = Self {
+            passed: FxHashSet::default(),
+            killer: None,
+            errors: Vec::new(),
+            has_other: false,
+            timed_out: false,
+        };
+        for (test, status, kind) in tests.filter(|(test, ..)| expected.contains(test)) {
+            match (status, kind) {
+                (TestStatus::Fail, Some("timeout")) => read.timed_out = true,
+                (TestStatus::Fail, kind) => {
+                    read.killer = Some(read.killer.map_or(test, |killer| killer.min(test)));
+                    if kind == Some("error") {
+                        read.errors.push(test);
+                    } else {
+                        read.has_other = true;
+                    }
+                }
+                (TestStatus::Pass, _) => {
+                    read.passed.insert(test);
+                }
+                (TestStatus::Skip | TestStatus::Todo, _) => {}
+            }
+        }
+        read
+    }
+
+    /// The kill of these results, when a test failed.
+    fn kill(&self) -> Option<AttemptOutcome> {
+        let killer = self.killer?;
+        Some(AttemptOutcome::Killed {
+            killed_by: Some(killer.to_owned()),
+            by_error: if self.has_other {
+                KillErrors::None
+            } else {
+                KillErrors::Tests(self.errors.iter().map(|&test| test.to_owned()).collect())
+            },
+        })
+    }
 }
 
 /// Classifies an adopted `run` result (with `mutant_id: None`, `bail: true`)
@@ -1222,45 +1453,33 @@ fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome
         ));
     }
     let expected: FxHashSet<&str> = job.covering_tests.iter().map(String::as_str).collect();
-    let mut smallest_killer: Option<&str> = None;
-    let mut saw_timeout = false;
-    let mut passed: FxHashSet<&str> = FxHashSet::default();
-    for test in &run.tests {
-        if !expected.contains(test.test_id.as_str()) {
-            continue;
-        }
-        match test.status {
-            TestStatus::Fail => {
-                if test.failure_kind.as_deref() == Some("timeout") {
-                    saw_timeout = true;
-                } else {
-                    smallest_killer = Some(match smallest_killer {
-                        Some(current) if current <= test.test_id.as_str() => current,
-                        _ => test.test_id.as_str(),
-                    });
-                }
-            }
-            TestStatus::Pass => {
-                passed.insert(test.test_id.as_str());
-            }
-            TestStatus::Skip | TestStatus::Todo => {}
-        }
+    let tests = Tests::of(
+        &expected,
+        run.tests.iter().map(|test| {
+            (
+                test.test_id.as_str(),
+                test.status,
+                test.failure_kind.as_deref(),
+            )
+        }),
+    );
+    if let Some(kill) = tests.kill() {
+        return kill;
     }
-    if let Some(killer) = smallest_killer {
+    if let Some(error) = run.unhandled_errors.first() {
         return AttemptOutcome::Killed {
-            killed_by: Some(killer.to_owned()),
+            killed_by: None,
+            by_error: KillErrors::File(error.file.clone()),
         };
     }
-    if !run.unhandled_errors.is_empty() {
-        return AttemptOutcome::Killed { killed_by: None };
-    }
-    if saw_timeout || run.status == RunStatus::Timeout {
+    if tests.timed_out || run.status == RunStatus::Timeout {
         return AttemptOutcome::Timeout;
     }
     if run.status == RunStatus::Killed {
         return match run.killed_by.as_deref() {
             Some(killer) if expected.contains(killer) => AttemptOutcome::Killed {
                 killed_by: Some(killer.to_owned()),
+                by_error: KillErrors::None,
             },
             _ => AttemptOutcome::RuntimeError(overlay_finding(
                 &job.overlay.mutant_id,
@@ -1272,7 +1491,7 @@ fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome
         && job
             .covering_tests
             .iter()
-            .all(|test| passed.contains(test.as_str()))
+            .all(|test| tests.passed.contains(test.as_str()))
     {
         AttemptOutcome::Survived
     } else {
@@ -1298,45 +1517,32 @@ fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome 
         ));
     }
     let expected: FxHashSet<&str> = job.covering_tests.iter().map(String::as_str).collect();
-    let mut smallest_killer: Option<&str> = None;
-    let mut saw_timeout = false;
-    let mut passed: FxHashSet<&str> = FxHashSet::default();
-    for test in &dry.tests {
-        if !expected.contains(test.test_id.as_str()) {
-            continue;
-        }
-        match test.status {
-            TestStatus::Fail => {
-                if test.failure_kind.as_deref() == Some("timeout") {
-                    saw_timeout = true;
-                } else {
-                    smallest_killer = Some(match smallest_killer {
-                        Some(current) if current <= test.test_id.as_str() => current,
-                        _ => test.test_id.as_str(),
-                    });
-                }
-            }
-            TestStatus::Pass => {
-                passed.insert(test.test_id.as_str());
-            }
-            TestStatus::Skip | TestStatus::Todo => {}
-        }
+    let tests = Tests::of(
+        &expected,
+        dry.tests.iter().map(|test| {
+            (
+                test.test_id.as_str(),
+                test.status,
+                test.failure_kind.as_deref(),
+            )
+        }),
+    );
+    if let Some(kill) = tests.kill() {
+        return kill;
     }
-    if let Some(killer) = smallest_killer {
+    if let Some(error) = dry.unhandled_errors.first() {
         return AttemptOutcome::Killed {
-            killed_by: Some(killer.to_owned()),
+            killed_by: None,
+            by_error: KillErrors::File(error.file.clone()),
         };
     }
-    if !dry.unhandled_errors.is_empty() {
-        return AttemptOutcome::Killed { killed_by: None };
-    }
-    if saw_timeout {
+    if tests.timed_out {
         return AttemptOutcome::Timeout;
     }
     if job
         .covering_tests
         .iter()
-        .all(|test| passed.contains(test.as_str()))
+        .all(|test| tests.passed.contains(test.as_str()))
     {
         AttemptOutcome::Survived
     } else {

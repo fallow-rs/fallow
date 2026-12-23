@@ -46,6 +46,9 @@ pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
 /// The code of the run finding for a run whose tests failed with no active
 /// mutant after they passed in the dry run.
 pub const UNRELIABLE_BASELINE_CODE: &str = "unreliable-baseline";
+/// The code of the run finding for a mutant whose killing test also fails with
+/// no active mutant, so the kill is no evidence.
+pub const UNPROVEN_KILL_CODE: &str = "unproven-kill";
 
 crate::wire::report_version!(MutationSchemaVersion);
 
@@ -210,6 +213,13 @@ impl MutationStatusCounts {
         let detected = self.killed.saturating_add(self.timeout);
         let executed = detected.saturating_add(self.survived);
         (executed > 0).then(|| detected as f64 / executed as f64)
+    }
+
+    /// [`Self::score`] with `more` survivors.
+    #[must_use]
+    pub fn score_with_survivors(mut self, more: usize) -> Option<f64> {
+        self.survived = self.survived.saturating_add(more);
+        self.score()
     }
 }
 
@@ -973,7 +983,8 @@ pub struct MutationRunFinding {
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
     /// `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
-    /// `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
+    /// `unproven-kill`, `unreliable-baseline`, `worktree-changed` or
+    /// `worktree-check-failed`.
     pub code: String,
     /// A description.
     pub message: String,

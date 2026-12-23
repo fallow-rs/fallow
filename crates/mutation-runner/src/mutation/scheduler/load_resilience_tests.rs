@@ -1147,6 +1147,6 @@ fn the_control_run_of_an_error_kill_has_no_later_test_of_its_file() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
     assert_eq!(spawner.runs()[0].1.test_ids, ["t3", "t2", "t1"].map(tid));
     let controls = spawner.controls();
-    let (_, control) = controls.last().expect("a control run");
+    let (_, control) = controls.get(1).expect("a control run after the self-check");
     assert_eq!(control.test_ids, ["t2", "t1"].map(tid));
 }

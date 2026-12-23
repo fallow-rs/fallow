@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -27,6 +27,11 @@ pub(super) struct ControlFault {
     /// The requested tests that ran and failed. A failed test is a baseline
     /// failure of the run, not a fault of the run path.
     pub(super) failed_tests: Vec<FailedTest>,
+    /// The tests that passed in the run.
+    pub(super) passed_tests: Vec<String>,
+    /// The test file of each error outside a test. `None` when the companion
+    /// names no file.
+    pub(super) error_files: Vec<Option<String>>,
     pub(super) detail: String,
 }
 
@@ -57,7 +62,30 @@ impl ControlFault {
         Self {
             no_tests: false,
             failed_tests: Vec::new(),
+            passed_tests: Vec::new(),
+            error_files: Vec::new(),
             detail,
+        }
+    }
+
+    /// Adds what `result` shows about each test and each test file.
+    fn with_evidence(self, result: &RunResult) -> Self {
+        if result.mutant_id.is_some() {
+            return self;
+        }
+        Self {
+            passed_tests: result
+                .tests
+                .iter()
+                .filter(|test| test.status == TestStatus::Pass)
+                .map(|test| test.test_id.clone())
+                .collect(),
+            error_files: result
+                .unhandled_errors
+                .iter()
+                .map(|error| error.file.clone())
+                .collect(),
+            ..self
         }
     }
 }
@@ -72,12 +100,11 @@ pub(super) fn control_fault(tests: &[String], result: &RunResult) -> Option<Cont
     if result.tests_executed == 0 {
         return Some(ControlFault {
             no_tests: true,
-            failed_tests: Vec::new(),
-            detail: format!(
+            ..ControlFault::untrusted(format!(
                 "0 of {} requested tests ran{}",
                 tests.len(),
                 first_error.unwrap_or_default()
-            ),
+            ))
         });
     }
     if let Some(id) = &result.mutant_id {
@@ -96,10 +123,10 @@ pub(super) fn control_fault(tests: &[String], result: &RunResult) -> Option<Cont
         })
         .collect();
     if let Some(first) = failed_tests.first() {
+        let detail = format!("the test `{}` failed", first.test_id);
         return Some(ControlFault {
-            no_tests: false,
-            detail: format!("the test `{}` failed", first.test_id),
             failed_tests,
+            ..ControlFault::untrusted(detail)
         });
     }
     if let Some(first_error) = first_error {
@@ -147,7 +174,9 @@ pub(super) fn control_outcome(
     {
         return ControlOutcome::Fault(super::classification::runtime_error_reason(result));
     }
-    control_fault(tests, result).map_or(ControlOutcome::Passed, ControlOutcome::Failed)
+    control_fault(tests, result).map_or(ControlOutcome::Passed, |fault| {
+        ControlOutcome::Failed(fault.with_evidence(result))
+    })
 }
 
 /// The message of a test that fails in a control run. The dry run runs the
@@ -277,6 +306,12 @@ pub(super) struct ControlMemo {
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
+    /// The time of each control run that contradicts the dry run.
+    pub(super) contradicted_at: Mutex<Vec<Instant>>,
+    /// The `error` kills of the mutants, and their proof.
+    pub(super) error_kills: super::error_proof::ErrorKills,
+    /// The `error` kills of the overlay edits, and their proof.
+    pub(super) overlay_kills: super::error_proof::ErrorKills,
 }
 
 /// The control result of one killer alone: `Some(true)` when the killer
@@ -328,6 +363,14 @@ impl ControlMemo {
         if let Ok(mut known) = self.partial_cell(test).lock() {
             *known = Some(true);
         }
+    }
+
+    /// The time of each control run that contradicts the dry run.
+    pub(super) fn contradiction_times(&self) -> Vec<Instant> {
+        self.contradicted_at
+            .lock()
+            .map(|times| times.clone())
+            .unwrap_or_default()
     }
 
     /// Marks `tests` as failed for `reason`. The first message of a test

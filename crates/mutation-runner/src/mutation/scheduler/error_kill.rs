@@ -29,7 +29,7 @@ use super::{Attempt, Capabilities, DryRunFacts, Job, ScheduleError, Worker, rese
 
 /// How long an unsettled timeout or slow run keeps load pressure active for
 /// error-kill confirmation.
-const RECENT_LOAD_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const RECENT_LOAD_WINDOW: Duration = Duration::from_secs(60);
 
 /// Tracks recent host load or timeout pressure across workers of a run.
 #[derive(Default)]
@@ -256,7 +256,10 @@ impl Worker<'_> {
         // `prove_taken` already ran a fresh passing control run when every
         // test in `control_tests` was an unproven taken test of this attempt.
         if control_tests.iter().all(|test| taken.contains_key(test)) {
-            attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
+            attempt.flags = attempt
+                .flags
+                .with(AttemptFlags::ERROR_KILL_UNCONFIRMED)
+                .with(AttemptFlags::ERROR_KILL_PROVEN);
             return Ok(ErrorKillCheck::Kept(attempt));
         }
         if reserve::expired(self.config) {
@@ -282,7 +285,10 @@ impl Worker<'_> {
         let (outcome, _) = self.control_run(&control_tests, job, caps)?;
         Ok(match outcome {
             ControlOutcome::Passed => {
-                attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
+                attempt.flags = attempt
+                    .flags
+                    .with(AttemptFlags::ERROR_KILL_UNCONFIRMED)
+                    .with(AttemptFlags::ERROR_KILL_PROVEN);
                 ErrorKillCheck::Kept(attempt)
             }
             ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {

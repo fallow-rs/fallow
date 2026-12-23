@@ -33,6 +33,7 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod error_kill;
+mod error_proof;
 mod evidence;
 mod findings;
 mod isolated_kill;
@@ -492,6 +493,10 @@ fallow_types::flag_set! {
         /// Each `error` kill of the job needs a passing control run, also on a
         /// quiet host (issue #7301).
         CONTROLS_ERROR_KILL,
+        /// The job is the retry of a kill by a test that then failed with no
+        /// active mutant. The first run is no evidence, so this retry alone
+        /// decides the status (issue #7324).
+        REPLACES_VOID_KILL,
         /// True when `--mutant-time-cap` stopped this job before all covering
         /// tests ran, so its `tests` are a strict subset of its covering tests.
         PARTIAL_STAGES,
@@ -656,6 +661,9 @@ fallow_types::flag_set! {
         /// True when a load-era non-assertion error kill passed its control check
         /// and must repeat under the mutant before being accepted (issue #6127).
         ERROR_KILL_UNCONFIRMED,
+        /// True when the killing test passed in a new control run after the
+        /// kill (issue #7324).
+        ERROR_KILL_PROVEN,
         /// True when `confirm_new_killer` converted a new-killer failure whose
         /// control check failed or timed out into a fallback `survived` attempt.
         SYNTHETIC_SURVIVOR,
@@ -831,6 +839,7 @@ impl<'a> Worker<'a> {
                 load_kill,
                 mut has_error_killer,
                 loop_rest,
+                errors,
             } = self.dispatch_run(job, &tests, bail, run_mode, caps)?;
             attempt.record_dropped_tests(dropped_tests);
             let attempt = self.complete_isolated_pass(job, attempt);
@@ -851,13 +860,19 @@ impl<'a> Worker<'a> {
                 Proven::Rerun => continue,
                 Proven::Fault(fault) => return Ok(fault),
             };
-            match self.confirm_kill(
+            let check = match self.confirm_kill(
                 (job, caps),
                 &tests,
                 attempt,
                 (bail, load_kill, has_error_killer),
                 &taken,
             )? {
+                error_kill::ErrorKillCheck::Kept(attempt) => {
+                    self.prove_error_kill((job, caps), &tests, attempt, &errors)?
+                }
+                error_kill::ErrorKillCheck::Rerun => error_kill::ErrorKillCheck::Rerun,
+            };
+            match check {
                 error_kill::ErrorKillCheck::Kept(attempt) => return Ok(attempt),
                 error_kill::ErrorKillCheck::Rerun => {
                     if reserve::expired(self.config) {
@@ -1260,6 +1275,16 @@ impl Phase<'_> {
         jobs.remove(index)
     }
 
+    /// True when the companion of another busy worker holds `file`.
+    fn is_held(&self, slot: usize, file: &str) -> bool {
+        let file = [file.to_owned()];
+        self.held.lock().is_ok_and(|held| {
+            held.iter().enumerate().any(|(other, loaded)| {
+                other != slot && loaded.is_some() && holds(loaded.as_deref(), &file)
+            })
+        })
+    }
+
     /// Ends the claim of the worker in `slot` on the jobs of its share.
     fn release(&self, slot: usize) {
         if let Ok(mut held) = self.held.lock() {
@@ -1270,7 +1295,10 @@ impl Phase<'_> {
     /// True when a new job must stay `pending`: the time budget ended, or a
     /// signal stopped the run.
     fn halted(&self) -> bool {
-        self.deadline.as_ref().is_some_and(PhaseDeadline::passed)
+        let workers = u32::try_from(self.workers.max(1)).unwrap_or(u32::MAX);
+        self.deadline
+            .as_ref()
+            .is_some_and(|deadline| deadline.passed(self.memo.error_kills.open_time() / workers))
             || fallow_process::stop_requested()
     }
 
@@ -1327,6 +1355,11 @@ impl Phase<'_> {
                     break;
                 }
             }
+        }
+        if !self.stop.load(Ordering::SeqCst)
+            && let Err(error) = self.check_open_kills(slot, &mut worker)
+        {
+            self.fail(error);
         }
         self.release(slot);
         worker.reset();
@@ -1612,6 +1645,11 @@ fn record_first_runs(
     let mut first_runs = FxHashMap::default();
     for (job, mut attempt) in attempts {
         outcome.lost_coverage.note_run(&job, &attempt);
+        let first_kill = attempt.settle_first_kill(&job, memo);
+        if !matches!(first_kill, error_proof::FirstKill::Kept) {
+            attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
+        }
+        let is_void = matches!(first_kill, error_proof::FirstKill::Void);
         let mut suspect = match retry_of(
             config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             &job,
@@ -1632,16 +1670,23 @@ fn record_first_runs(
                 }
             }),
             Retry::Same => Some(Job {
-                flags: job.flags.with_value(
-                    JobFlags::ERROR_KILL_RETRY,
-                    attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
-                ),
+                flags: job
+                    .flags
+                    .with_value(
+                        JobFlags::ERROR_KILL_RETRY,
+                        !is_void && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
+                    )
+                    .with_value(JobFlags::REPLACES_VOID_KILL, is_void),
                 ..job.clone()
             }),
             Retry::None => None,
         };
         if let Some(suspect) = &mut suspect {
             suspect.flags = suspect.flags.without(JobFlags::SHARE_PROCESS);
+            if is_void && job.flags.contains(JobFlags::PARTIAL_STAGES) {
+                // The key covers the tests of the stages that did not run.
+                suspect.cache_key = None;
+            }
         }
         if let Some(suspect) = &mut suspect
             && matches!(
@@ -1713,7 +1758,7 @@ fn run_first_pass(
 ) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
     let config = runner.config;
     let finished = |job: &Job, attempt: &Attempt| {
-        journal_first_run(config, job, attempt);
+        journal_first_run((config, runner.memo), job, attempt);
     };
     let start = CompanionStart::new(
         outcome.timings.setup,
@@ -1780,6 +1825,7 @@ fn finish_no_dry_run(
         fallow_process::report_on_signal();
         let empty_facts = DryRunFacts::empty();
         overlay::run_overlay_pass(runner, plan, ready, &[], &empty_facts, outcome)?;
+        unreliable::mark_unreliable_run((plan, runner.config), &empty_facts, outcome, memo);
         finish_outcome(outcome, memo);
         outcome.interrupted = fallow_process::stop_requested();
     }
@@ -1892,7 +1938,7 @@ pub fn run_schedule_with_progress(
     }
     start.restore_covering(&mut outcome);
     overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
-    unreliable::mark_unreliable_run(plan, &facts, &mut outcome, &memo);
+    unreliable::mark_unreliable_run((plan, config), &facts, &mut outcome, &memo);
     finish_outcome(&mut outcome, &memo);
     outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)

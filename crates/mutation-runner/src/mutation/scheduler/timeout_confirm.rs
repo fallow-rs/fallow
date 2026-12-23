@@ -167,7 +167,7 @@ pub(super) fn retry_suspects(
             && let Some(first) = firsts.get(&job.id)
             && let RetryDecision::Final(verdict) = first.retry(job, attempt)
         {
-            journal_verdict(runner.config, job, attempt, verdict);
+            journal_verdict((runner.config, runner.memo), job, attempt, verdict);
         }
     };
     let (retries, workers) = run_phase(
@@ -301,7 +301,7 @@ fn confirm_retries(
             && let Some(entry) = pending.get(&job.id)
             && let RetryDecision::Final(verdict) = entry.confirm(job, attempt)
         {
-            journal_verdict(runner.config, job, attempt, verdict);
+            journal_verdict((runner.config, runner.memo), job, attempt, verdict);
         }
     };
     let (confirmed, workers) = run_phase(

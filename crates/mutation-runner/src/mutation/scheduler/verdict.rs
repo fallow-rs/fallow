@@ -60,6 +60,9 @@ pub(super) struct Verdict {
 
 impl FirstRun {
     pub(super) fn retry(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
+        if job.flags.contains(JobFlags::REPLACES_VOID_KILL) {
+            return replaced_kill(attempt);
+        }
         if self.status == MutantStatus::Timeout
             && attempt.status == MutantStatus::Survived
             && !job.flags.contains(JobFlags::PARTIAL_STAGES)
@@ -78,6 +81,21 @@ impl FirstRun {
         }
         RetryDecision::Final(Verdict::new(status, self.duration_ms, attempt))
     }
+}
+
+/// The decision of the retry of a kill that is no evidence. A timeout needs a
+/// repeat, and this one has none.
+fn replaced_kill(attempt: &Attempt) -> RetryDecision {
+    if let Some(kind) = unconfirmed_kill(attempt.status, attempt) {
+        return RetryDecision::Confirm(kind);
+    }
+    let status = match attempt.status {
+        MutantStatus::Timeout if !attempt.flags.contains(AttemptFlags::SETTLED) => {
+            MutantStatus::Flaky
+        }
+        status => status,
+    };
+    RetryDecision::Final(Verdict::new(status, attempt.duration_ms, attempt))
 }
 
 /// The confirmation that `attempt` needs when `status` counts its load-era

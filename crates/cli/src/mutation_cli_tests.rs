@@ -798,6 +798,30 @@ fn a_gate_does_not_pass_on_a_run_with_an_unreliable_baseline() {
     assert!(unreliable_gate_error(&gated_run(None, None)).is_none());
 }
 
+/// The killing test of `m2` also fails with no active mutant. No other test
+/// detects `m2`, so the gate counts it as a survivor.
+#[test]
+fn a_gate_does_not_pass_because_an_unproven_kill_left_the_score() {
+    let mut run = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            mutant("m2", "src/a.ts", 2, MutantStatus::RuntimeError),
+        ],
+        vec![MutationIncompleteReason::RuntimeError],
+    );
+    run.errors = vec![fallow_output::MutationRunFinding {
+        code: fallow_output::UNPROVEN_KILL_CODE.to_owned(),
+        message: "the same error occurs with no active mutant".to_owned(),
+        mutant_id: Some(run.mutants[1].location.mutant_id.clone()),
+        stderr_tail: None,
+    }];
+    assert_eq!(run.summary.score, Some(1.0));
+    let (score, coverage) = gate_measurements(&run);
+    assert_eq!((score, coverage), (Some(0.5), Some(1.0)));
+    run.gate_outcomes = crate::gates::mutation_gate_outcomes(score, Some(90.0), coverage, None);
+    assert_eq!(run_exit_code(&run), 1);
+}
+
 #[test]
 fn a_run_with_only_runtime_errors_and_baseline_failures_exits_2() {
     let mut errored = report(

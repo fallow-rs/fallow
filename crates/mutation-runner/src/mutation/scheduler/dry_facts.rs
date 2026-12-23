@@ -177,7 +177,7 @@ pub(super) fn read_dry_run(
 }
 
 /// The passing tests of each test file, in the order of the dry-run report.
-fn passing_order(tests: &[DryTest]) -> FxHashMap<String, Vec<String>> {
+pub(super) fn passing_order(tests: &[DryTest]) -> FxHashMap<String, Vec<String>> {
     let mut order: FxHashMap<String, Vec<String>> = FxHashMap::default();
     for test in tests.iter().filter(|test| test.status == TestStatus::Pass) {
         order

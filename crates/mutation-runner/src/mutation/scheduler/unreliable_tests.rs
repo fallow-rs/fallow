@@ -8,14 +8,14 @@ use super::*;
 use crate::mutation::protocol::Adopted;
 use crate::mutation::scheduler::dry_store::StoredTest;
 
-const TESTS: usize = 8;
+pub(super) const TESTS: usize = 8;
 
 /// The duration of a run that is slow for each job of these tests, so its
 /// `error` kill gets a control run.
 const SLOW_MS: f64 = 60_000.0;
 
 /// Eight tests in one file. Mutant `pN` is covered by test `tN` only.
-fn one_test_for_each_mutant() -> DryRunResult {
+pub(super) fn one_test_for_each_mutant() -> DryRunResult {
     let ids = 1..=TESTS;
     DryRunResult {
         tests: ids
@@ -30,7 +30,7 @@ fn one_test_for_each_mutant() -> DryRunResult {
 }
 
 /// The same tests, and each of them covers `mutants`.
-fn each_test_covers(mutants: &[&str]) -> DryRunResult {
+pub(super) fn each_test_covers(mutants: &[&str]) -> DryRunResult {
     let mut dry = one_test_for_each_mutant();
     for ids in dry.hits.values_mut() {
         *ids = mutants.iter().map(|&id| id.to_owned()).collect();
@@ -38,14 +38,14 @@ fn each_test_covers(mutants: &[&str]) -> DryRunResult {
     dry
 }
 
-fn plan_of_all() -> SchedulePlan {
+pub(super) fn plan_of_all() -> SchedulePlan {
     let ids: Vec<String> = (1..=TESTS).map(|n| format!("p{n}")).collect();
     plan(&ids.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// [`one_test_for_each_mutant`], and each test also covers `p1`. With
 /// [`plan_with_p1_first`], the self-check then runs each test.
-fn each_test_also_covers_p1() -> DryRunResult {
+pub(super) fn each_test_also_covers_p1() -> DryRunResult {
     let mut dry = one_test_for_each_mutant();
     for ids in dry.hits.values_mut() {
         ids.push("p1".into());
@@ -54,7 +54,7 @@ fn each_test_also_covers_p1() -> DryRunResult {
     dry
 }
 
-fn plan_with_p1_first() -> SchedulePlan {
+pub(super) fn plan_with_p1_first() -> SchedulePlan {
     let mut plan = plan_of_all();
     plan.mutants[0].in_diff = true;
     plan
@@ -65,7 +65,7 @@ fn all_tests() -> Vec<String> {
 }
 
 /// Fails each test of `run` with the error of a server that got no port.
-fn all_fail(run: &RunRequest) -> Response {
+pub(super) fn all_fail(run: &RunRequest) -> Response {
     let Response::Run(mut result) = error_kill(run, &run.test_ids[0], SLOW_MS) else {
         unreachable!("error_kill gives a run result")
     };
@@ -101,7 +101,7 @@ fn only_the_first_test_passes(mut dry: DryRunResult) -> DryRunResult {
 /// The first control run is the self-check. It passes each test, so each of
 /// these tests can pass a second time. Each later control run fails `t1` to
 /// `t<count>`.
-fn control_fails_after_the_self_check(
+pub(super) fn control_fails_after_the_self_check(
     count: usize,
 ) -> impl Fn(usize, &RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static {
     let calls = AtomicUsize::new(0);
@@ -120,7 +120,7 @@ fn last_test_throws(run: &RunRequest) -> Response {
     error_kill(run, run.test_ids.last().expect("a test"), SLOW_MS)
 }
 
-fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
+pub(super) fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
     let mut messages = outcome
         .findings
         .iter()
