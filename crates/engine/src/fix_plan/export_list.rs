@@ -6,12 +6,13 @@
 //! specifier, not on the `export` line. The rewrite works on the full
 //! statement text, so both layouts get the same result.
 
+use super::directives::Comments;
+use crate::import_bindings::{ModuleRequest, module_requests};
+use rustc_hash::{FxHashMap, FxHashSet};
+
 /// Upper bound on the number of lines of one export list statement. The scan
 /// stops at this bound, so an unclosed brace cannot make it read a full file.
 const MAX_STATEMENT_LINES: usize = 2000;
-
-use crate::import_bindings::{ModuleRequest, module_requests};
-use rustc_hash::FxHashMap;
 
 /// The line range of one export list statement (both ends inclusive).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,9 +55,10 @@ pub(super) struct ListRewriteOutcome {
 
 /// The export list statements of one file. Each statement is joined and
 /// parsed once, however many of its names the analysis reports.
-#[derive(Default)]
 pub(super) struct ExportListIndex {
     by_start_line: FxHashMap<usize, Option<ParsedStatement>>,
+    /// The lines below a `@ts-expect-error` comment.
+    expects_error: FxHashSet<usize>,
 }
 
 struct ParsedStatement {
@@ -67,6 +69,19 @@ struct ParsedStatement {
 }
 
 impl ExportListIndex {
+    /// An index for the file at `path` with the text `content`.
+    pub(super) fn new(path: &std::path::Path, content: &str) -> Self {
+        let expects_error = if content.contains("@ts-expect-error") {
+            Comments::parse(path, content).lines_that_expect_an_error(content)
+        } else {
+            FxHashSet::default()
+        };
+        Self {
+            by_start_line: FxHashMap::default(),
+            expects_error,
+        }
+    }
+
     /// Find the export list statement that holds the specifier on `line_idx`.
     ///
     /// The nearest line at or above `line_idx` that starts with `export` must
@@ -94,8 +109,10 @@ impl ExportListIndex {
     /// Remove the specifiers that export one of `names` from `statement`.
     ///
     /// Returns `None` when the statement does not export any of `names`, or
-    /// when no safe text edit exists (for example, other code follows the
-    /// statement on its last line and every specifier must go).
+    /// when no safe text edit exists. Examples: other code follows the
+    /// statement on its last line and every specifier must go, or a
+    /// `@ts-expect-error` comment applies to a statement that stays in a new
+    /// form. The new form can have no error, and the comment is then an error.
     pub(super) fn rewrite(
         &self,
         statement: ExportListStatement,
@@ -106,7 +123,10 @@ impl ExportListIndex {
             .get(&statement.start_line)?
             .as_ref()
             .filter(|parsed| parsed.statement == statement)?;
-        rewrite_parsed(parsed, names)
+        rewrite_parsed(parsed, names).filter(|outcome| {
+            !self.expects_error.contains(&statement.start_line)
+                || outcome.rewrite == ListRewrite::DeleteStatement
+        })
     }
 
     /// Delete each bare import of a rewrite when the module still loads at
@@ -339,7 +359,12 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         });
     }
 
-    let ranges = removal_ranges(text, specifiers, &matched);
+    let ranges = removal_ranges(
+        text,
+        &list_comments(&text[..parsed.list.end]),
+        specifiers,
+        &matched,
+    )?;
     let mut new_text = String::with_capacity(text.len());
     let mut cursor = 0;
     for (start, end) in ranges {
@@ -413,7 +438,15 @@ fn module_load(parsed: &ParsedStatement) -> Option<String> {
 /// keeps its layout. Otherwise each removed specifier goes away with its
 /// comma. The last specifier has no comma of its own, so its range starts at
 /// the end of the nearest kept specifier before it and takes that comma.
-fn removal_ranges(text: &str, specifiers: &[Specifier], matched: &[bool]) -> Vec<(usize, usize)> {
+///
+/// Returns `None` when a `@ts-expect-error` comment applies to a line that
+/// keeps some of its specifiers. The kept ones can have no error.
+fn removal_ranges(
+    text: &str,
+    comments: &Comments,
+    specifiers: &[Specifier],
+    matched: &[bool],
+) -> Option<Vec<(usize, usize)>> {
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut idx = 0;
     while idx < specifiers.len() {
@@ -429,7 +462,14 @@ fn removal_ranges(text: &str, specifiers: &[Specifier], matched: &[bool]) -> Vec
             && matched[group.clone()].iter().all(|m| *m)
         {
             ranges.push(range);
-        } else {
+        } else if group.clone().any(|i| matched[i]) {
+            if comments
+                .directives_above(text, line_start)
+                .iter()
+                .any(|directive| directive.expects_error)
+            {
+                return None;
+            }
             for spec_idx in group.filter(|i| matched[*i]) {
                 ranges.push(specifier_range(text, specifiers, matched, spec_idx));
             }
@@ -437,11 +477,20 @@ fn removal_ranges(text: &str, specifiers: &[Specifier], matched: &[bool]) -> Vec
         idx = group_end + 1;
     }
     let merged = merge_ranges(ranges);
-    let extended = merged
-        .into_iter()
-        .map(|range| extend_over_orphan_comments(text, range))
-        .collect();
-    merge_ranges(extended)
+    let mut extended = Vec::with_capacity(merged.len());
+    for range in merged {
+        let (start, end) = extend_over_orphan_comments(text, range);
+        if start == line_start_of(text, start) && text[..end].ends_with('\n') {
+            extended.extend(
+                comments
+                    .directives_above(text, start)
+                    .into_iter()
+                    .map(|directive| (directive.range.start, directive.range.end)),
+            );
+        }
+        extended.push((start, end));
+    }
+    Some(merge_ranges(extended))
 }
 
 fn merge_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
@@ -546,6 +595,29 @@ fn starts_with_export_keyword(trimmed: &str) -> bool {
         .strip_prefix("export")
         .and_then(|rest| rest.chars().next())
         .is_some_and(|next| next.is_whitespace() || next == '{')
+}
+
+/// The comments of the list statement `text`. A list statement holds only
+/// names, strings and punctuation besides them.
+fn list_comments(text: &str) -> Comments {
+    let mut comments = Vec::new();
+    let mut c = Cursor { text, pos: 0 };
+    while let Some(ch) = c.peek() {
+        let start = c.pos;
+        let rest = &text[start..];
+        if rest.starts_with("//") {
+            c.pos += rest.find('\n').unwrap_or(rest.len());
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            c.pos += body.find("*/").map_or(rest.len(), |close| close + 4);
+        } else {
+            if !matches!(ch, '"' | '\'') || c.read_string().is_none() {
+                c.pos += ch.len_utf8();
+            }
+            continue;
+        }
+        comments.push(start..start + text[start..c.pos].trim_end().len());
+    }
+    Comments::from_sorted(comments)
 }
 
 fn is_trivia_only(text: &str) -> bool {
@@ -867,14 +939,15 @@ mod tests {
     }
 
     fn find(lines: &[&str], line_idx: usize) -> Option<ExportListStatement> {
-        ExportListIndex::default().statement_for_line(lines, line_idx)
+        ExportListIndex::new(std::path::Path::new("a.ts"), &lines.join("\n"))
+            .statement_for_line(lines, line_idx)
     }
 
     /// Apply the rewrite for `names` to the statement that holds `line_idx`
     /// and return the new source.
     fn rewrite(source: &str, line_idx: usize, names: &[&str]) -> Option<String> {
         let lines = lines(source);
-        let mut index = ExportListIndex::default();
+        let mut index = ExportListIndex::new(std::path::Path::new("a.ts"), source);
         let statement = index.statement_for_line(&lines, line_idx)?;
         let outcome = index.rewrite(statement, names)?;
         let mut out: Vec<String> = lines[..statement.start_line]
@@ -945,6 +1018,34 @@ mod tests {
     }
 
     #[test]
+    fn a_directive_does_not_move_to_another_name_or_statement() {
+        assert_eq!(
+            rewrite(
+                "export {\n  // the group\n  // @ts-ignore\n  a,\n  b,\n}",
+                3,
+                &["a"]
+            )
+            .as_deref(),
+            Some("export {\n  // the group\n  b,\n}")
+        );
+        // The new statement can have no error, so the edit is refused.
+        let source = "// @ts-expect-error no types\nexport { a } from \"./a.svgx\";";
+        assert_eq!(rewrite(source, 1, &["a"]), None);
+        assert_eq!(
+            rewrite(&source.replace("expect-error", "ignore"), 1, &["a"]).as_deref(),
+            Some("// @ts-ignore no types\nimport \"./a.svgx\";")
+        );
+        let source = "// @ts-expect-error\nexport { missing, b };";
+        assert_eq!(rewrite(source, 1, &["b"]), None);
+        let source = "export {\n  // @ts-expect-error\n  missing, b,\n  c,\n}";
+        assert_eq!(rewrite(source, 2, &["missing"]), None);
+        assert_eq!(
+            rewrite(source, 2, &["missing", "b"]).as_deref(),
+            Some("export {\n  c,\n}")
+        );
+    }
+
+    #[test]
     fn keeps_the_import_attributes_and_layout_of_the_module_load() {
         assert_eq!(
             rewrite(
@@ -961,7 +1062,7 @@ mod tests {
     /// with the drop of redundant module loads.
     fn rewrite_file_at(path: &str, source: &str, names: &[&str]) -> String {
         let lines = lines(source);
-        let mut index = ExportListIndex::default();
+        let mut index = ExportListIndex::new(std::path::Path::new("a.ts"), source);
         let mut rewrites: FxHashMap<usize, ListRewriteOutcome> = FxHashMap::default();
         let mut ends: FxHashMap<usize, usize> = FxHashMap::default();
         for idx in 0..lines.len() {
@@ -1214,7 +1315,7 @@ mod tests {
 
     fn removed_locals(source: &str, names: &[&str]) -> Vec<String> {
         let lines = lines(source);
-        let mut index = ExportListIndex::default();
+        let mut index = ExportListIndex::new(std::path::Path::new("a.ts"), source);
         let statement = index.statement_for_line(&lines, 0).unwrap();
         index.rewrite(statement, names).unwrap().removed_locals
     }

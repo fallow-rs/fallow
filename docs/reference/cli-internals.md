@@ -759,6 +759,11 @@ incomparable scopes. A valid empty diff passes.
   When a deletion would join two kept top-level statements in code without
   semicolons, the plan writes a `;` in front of the second one
   (`snapshots/statement_boundary.rs`).
+  A directive comment above removed code, such as `@ts-ignore` or
+  `eslint-disable-next-line`, goes with that code (`directives.rs`).
+  The parser gives the comments, so text in a string is not a directive.
+  A rewrite of an export list below `@ts-expect-error` is refused, because the
+  new statement can have no error.
   Human output prints one `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the

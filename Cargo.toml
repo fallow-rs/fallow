@@ -452,6 +452,7 @@ allow = [
     { path = "crates/engine/src/duplication.rs", max = 1, require = ["parse_bounded_for_file("] },
     { path = "crates/engine/src/duplication_detector/tokenize/mod.rs", max = 4, require = ["parse_bounded_for_file("] },
     { path = "crates/engine/src/health/css_analytics/tailwind_config.rs", max = 1, require = ["parse_bounded("] },
+    { path = "crates/engine/src/fix_plan/directives.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/fix_plan/snapshots/statement_boundary.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/import_bindings.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/search_visibility.rs", max = 2, require = ["parse_bounded("] },

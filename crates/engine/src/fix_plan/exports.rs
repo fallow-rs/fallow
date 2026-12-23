@@ -724,7 +724,7 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExpo
             continue;
         }
         let lines: Vec<&str> = content.split(meta.line_ending).collect();
-        let mut lists = ExportListIndex::default();
+        let mut lists = ExportListIndex::new(path, &content);
         let index = SourceEditIndex::parse(path, &content);
         let mut fixes = collect_export_line_fixes(&lines, file_exports, &mut lists, index.as_ref());
         let type_only_fixes: FxHashSet<(usize, String)> = file_exports
