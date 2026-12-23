@@ -1329,8 +1329,13 @@ pub(super) fn find_duplicate_exports_with_plugins(
     resolved_modules: &[crate::resolve::ResolvedModule],
 ) -> Vec<DuplicateExport> {
     let dynamic_re_export_sources = build_dynamic_re_export_source_map(graph, resolved_modules);
-    let export_locations =
-        collect_duplicate_export_locations(graph, config, suppressions, plugin_result);
+    let export_locations = collect_duplicate_export_locations(
+        graph,
+        config,
+        suppressions,
+        plugin_result,
+        &component_instance_exports(resolved_modules),
+    );
     let condition_families = ConditionTargetFamilies::build(resolved_modules);
     let collapse = AlternativeFiles {
         platform_families: is_react_native_active(plugin_result),
@@ -1367,6 +1372,24 @@ fn build_dynamic_re_export_source_map(
     re_export_sources
 }
 
+/// The file and span start of each export that is a prop or an accessor of a
+/// Svelte component instance. Two components with one prop name do not export
+/// the same thing twice, because no module can import a prop (issue #7375).
+fn component_instance_exports(
+    resolved_modules: &[crate::resolve::ResolvedModule],
+) -> FxHashSet<(FileId, u32)> {
+    resolved_modules
+        .iter()
+        .flat_map(|module| {
+            module
+                .exports
+                .iter()
+                .filter(|export| export.is_component_instance())
+                .map(|export| (module.file_id, export.span.start))
+        })
+        .collect()
+}
+
 /// Collect every non-default, non-ignored named export across reachable,
 /// non-entry-point modules, keyed by export name. The resulting groups feed
 /// duplicate detection.
@@ -1375,6 +1398,7 @@ fn collect_duplicate_export_locations(
     config: &ResolvedConfig,
     suppressions: &SuppressionContext<'_>,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
+    component_instance_exports: &FxHashSet<(FileId, u32)>,
 ) -> FxHashMap<String, Vec<ExportEntry>> {
     let ignore_matchers = config.compiled_ignore_exports.as_slice();
     let duplicate_contract_matchers = compile_duplicate_export_contract_matchers(plugin_result);
@@ -1391,6 +1415,7 @@ fn collect_duplicate_export_locations(
                 suppressions,
                 ignore_matchers,
                 duplicate_contract_matchers: &duplicate_contract_matchers,
+                component_instance_exports,
                 has_tanstack_router,
                 module_idx: idx,
                 module,
@@ -1408,6 +1433,7 @@ struct DuplicateExportModuleInput<'a> {
     suppressions: &'a SuppressionContext<'a>,
     ignore_matchers: &'a [CompiledIgnoreExportRule],
     duplicate_contract_matchers: &'a PluginMatchers<'a>,
+    component_instance_exports: &'a FxHashSet<(FileId, u32)>,
     has_tanstack_router: bool,
     module_idx: usize,
     module: &'a ModuleNode,
@@ -1464,6 +1490,12 @@ fn duplicate_export_entry(
         return None;
     }
     if export.span.start == 0 && export.span.end == 0 {
+        return None;
+    }
+    if input
+        .component_instance_exports
+        .contains(&(input.module.file_id, export.span.start))
+    {
         return None;
     }
     let name = export.name.to_string();
