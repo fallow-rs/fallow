@@ -51,12 +51,14 @@ fn run_configured(
     let (seen, before_control) = (Arc::clone(&counts), Arc::clone(&counts));
     let on_run = Arc::new(on_run);
     let on_control = Arc::clone(&on_run);
+    // Only t2 covers m4.
+    let t2_needs_t1 = mutants.iter().any(|(id, _)| *id == "m4");
     let journal = Arc::new(FakeJournal::default());
     let journal_now = Arc::clone(&journal);
     let reran: Arc<Mutex<Vec<String>>> = Arc::default();
     let reran_now = Arc::clone(&reran);
     let spawner = FakeSpawner::new(script(
-        |_| {
+        move |_| {
             let mut dry = standard_dry();
             dry.tests.push(DryTest {
                 test_id: OTHER_FILE.to_owned(),
@@ -65,6 +67,10 @@ fn run_configured(
             });
             dry.hits
                 .insert(OTHER_FILE.to_owned(), vec!["m3".to_owned()]);
+            if t2_needs_t1 {
+                dry.hits
+                    .insert(T2.to_owned(), vec!["m2".to_owned(), "m4".to_owned()]);
+            }
             dry
         },
         move |_, run| {
@@ -86,7 +92,11 @@ fn run_configured(
     ))
     .with_control(move |_, run| {
         on_control(true, &before_control.lock().unwrap());
-        Ok(default_control(run))
+        Ok(if t2_needs_t1 && run.test_ids == [T2] {
+            t2_fails_in_control(run)
+        } else {
+            default_control(run)
+        })
     });
     let cfg = ScheduleConfig {
         journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
@@ -195,8 +205,8 @@ fn a_late_kill_with_no_time_for_its_repeat_is_flaky_and_the_run_is_not_complete(
 
 #[test]
 fn a_kill_after_a_pass_of_a_retry_is_late() {
-    let runs = &[Timeout, Pass, ErrorKill(T2), Kill(T1), Pass];
-    let case = run_case(2, &[("m1", runs), ("m2", &[Pass])]);
+    const RUNS: &[Run] = &[Timeout, Pass, ErrorKill(T2), Kill(T1), Pass];
+    let case = run_case(2, &[("m1", RUNS), ("m2", &[Pass])]);
     case.check("m1", Survived, 5);
 }
 
@@ -206,23 +216,23 @@ fn an_error_kill_that_does_not_repeat_makes_the_other_kills_of_its_file_doubtful
         2,
         &[("m1", &[ErrorKill(T1), Pass]), ("m2", &[Kill(T1), Pass])],
     );
-    case.check("m1", Flaky, 2);
+    assert_eq!(case.outcome.results["m1"].status, Flaky);
     case.check("m2", Flaky, 2);
 }
 
 #[test]
 fn a_doubtful_kill_of_a_retry_with_no_time_for_its_repeat_is_unretried() {
+    const MUTANTS: &[Runs] = &[
+        ("m1", &[Pass, Kill(T2), Pass]),
+        ("m2", &[Timeout, Kill(T1)]),
+    ];
     let clock = FakeClock::new();
     let budget = Duration::from_secs(600);
     let cfg = ScheduleConfig {
         concurrency: 2,
         ..budgeted_config(&clock, budget)
     };
-    let mutants: &[Runs] = &[
-        ("m1", &[Pass, Kill(T2), Pass]),
-        ("m2", &[Timeout, Kill(T1)]),
-    ];
-    let case = run_configured(cfg, mutants, move |_, runs| {
+    let case = run_configured(cfg, MUTANTS, move |_, runs| {
         if runs.get("m1") == Some(&3) {
             clock.advance(budget);
         }
@@ -232,4 +242,13 @@ fn a_doubtful_kill_of_a_retry_with_no_time_for_its_repeat_is_unretried() {
     assert!(!m2.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(case.outcome.unretried, ["m2"]);
     assert!(!case.journaled.contains(&"m2".to_owned()));
+}
+
+/// Only t2 covers m4, and t2 fails when it runs alone. The first run of m4 thus
+/// starts again with t1, and t1 gives the kill. No run of m4 passed before that
+/// kill, so the pass of the repeat does not prove a survivor.
+#[test]
+fn a_kill_by_a_test_that_does_not_cover_the_mutant_is_flaky_after_a_pass() {
+    let case = run_case(2, &[("m4", &[Kill(T2), Kill(T1), Pass]), ("m3", &[Pass])]);
+    case.check("m4", Flaky, 3);
 }

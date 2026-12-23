@@ -10,12 +10,12 @@
 //! companion works. A kill stays only when a test detects the mutant again. A
 //! kill is doubtful in these cases:
 //!
-//! - It is late: an earlier run of the mutant passed, or a test that does not
-//!   cover the mutant gives the kill.
+//! - An earlier run of the mutant passed.
+//! - A test that does not cover the mutant gives the kill.
 //! - Its killing test failed with no active mutant in this run.
 //! - A test of the same file gave another kill that did not repeat. The tests of
 //!   one file often share the files or the database that caused that kill.
-//! - It names no killing test, and one of the two cases above occurred.
+//! - It names no killing test, and the run has one of the two cases above.
 //!
 //! The repeat can remove a kill. It never adds one.
 
@@ -38,7 +38,18 @@ use super::{
 /// One kill that needs a serial repeat.
 struct Doubt {
     id: String,
-    late: bool,
+    reason: Reason,
+}
+
+/// Why a kill is doubtful, in the order of the repeats.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reason {
+    /// An earlier run of the mutant passed.
+    AfterPass,
+    /// The killing test does not cover the mutant.
+    NewKiller,
+    /// A suspect test gives the kill, see [`Suspects`].
+    SuspectTest,
 }
 
 /// The tests whose kills are doubtful.
@@ -126,19 +137,23 @@ impl Suspects {
 }
 
 impl MutantOutcome {
-    /// True for a kill that contradicts an earlier pass of the mutant, or that
-    /// comes from a test that the dry run does not attribute to the mutant. A
-    /// kill of the journal already had its repeat.
-    fn is_late_kill(&self) -> bool {
-        !self.flags.contains(MutantOutcomeFlags::RESUMED)
-            && (self
-                .attempts
-                .iter()
-                .any(|attempt| attempt.status == MutantStatus::Survived)
-                || self
-                    .killed_by
-                    .as_ref()
-                    .is_some_and(|killer| !self.covering_tests.contains(killer)))
+    /// The reason to doubt a kill from the runs of this mutant only. A kill of
+    /// the journal already had its repeat.
+    fn own_doubt(&self) -> Option<Reason> {
+        if self.flags.contains(MutantOutcomeFlags::RESUMED) {
+            return None;
+        }
+        if self
+            .attempts
+            .iter()
+            .any(|attempt| attempt.status == MutantStatus::Survived)
+        {
+            return Some(Reason::AfterPass);
+        }
+        self.killed_by
+            .as_ref()
+            .is_some_and(|killer| !self.covering_tests.contains(killer))
+            .then_some(Reason::NewKiller)
     }
 
     /// The record of the only run of a mutant with no retry.
@@ -175,7 +190,7 @@ impl PhaseRunner<'_> {
     }
 }
 
-/// The doubtful kills that are not in `seen`, the late kills first. The journal
+/// The doubtful kills that are not in `seen`, sorted by their reason. The journal
 /// loses each of them, so a run that ends before the repeat keeps none.
 fn doubts(
     runner: PhaseRunner<'_>,
@@ -194,14 +209,18 @@ fn doubts(
                 && !seen.contains(*id)
         })
         .filter_map(|(id, result)| {
-            let late = result.is_late_kill();
-            (late || suspects.gave_kill(facts, result)).then(|| Doubt {
+            let reason = result.own_doubt().or_else(|| {
+                suspects
+                    .gave_kill(facts, result)
+                    .then_some(Reason::SuspectTest)
+            })?;
+            Some(Doubt {
                 id: id.clone(),
-                late,
+                reason,
             })
         })
         .collect();
-    found.sort_by(|left, right| (right.late, &left.id).cmp(&(left.late, &right.id)));
+    found.sort_by(|left, right| (left.reason, &left.id).cmp(&(right.reason, &right.id)));
     for doubt in &found {
         seen.insert(doubt.id.clone());
         retract_journaled(runner.config, &doubt.id, outcome.cache_keys.get(&doubt.id));
@@ -209,8 +228,9 @@ fn doubts(
     found
 }
 
-/// The job of a repeat: the covering tests of the mutant. The repeat of a late
-/// kill runs each test of their files, as the retry of a survivor does.
+/// The job of a repeat: the covering tests of the mutant. The repeat of a
+/// kill after a pass or by a new killer runs each test of their files, as the
+/// retry of a survivor does.
 fn repeat_job(
     facts: &DryRunFacts,
     caps: Capabilities,
@@ -219,7 +239,7 @@ fn repeat_job(
     cache_key: Option<String>,
 ) -> Job {
     let covering: BTreeSet<String> = result.covering_tests.iter().cloned().collect();
-    let wide = if doubt.late && caps.test_filter {
+    let wide = if doubt.reason != Reason::SuspectTest && caps.test_filter {
         whole_files(facts, &covering)
     } else {
         covering.clone()
@@ -357,8 +377,8 @@ fn note_dropped_tests(
     }
 }
 
-/// Records the result of a repeat. A late kill that does not repeat has a pass
-/// before it and no kill after it, so the mutant is `survived`. Each other kill
+/// Records the result of a repeat. A kill after a pass that does not repeat has a
+/// pass before it and no kill after it, so the mutant is `survived`. Each other kill
 /// that does not repeat is `flaky`.
 fn record_repeat(
     runner: PhaseRunner<'_>,
@@ -387,7 +407,7 @@ fn record_repeat(
         attempt.flags = attempt.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
     }
     let kept = attempt.status == MutantStatus::Killed;
-    let before = if doubt.late {
+    let before = if doubt.reason == Reason::AfterPass {
         MutantStatus::Survived
     } else {
         MutantStatus::Killed
@@ -422,8 +442,8 @@ fn record_repeat(
 }
 
 /// Records a doubtful kill that got no repeat, because the time budget or a
-/// signal ended the run. The two runs of a late kill disagree, so the mutant is
-/// `flaky`. Each other kill keeps its status and has `unretried` in place of
+/// signal ended the run. A kill after a pass has two runs that disagree, so the
+/// mutant is `flaky`. Each other kill keeps its status and has `unretried` in place of
 /// `retried`. The run is `partial`, and the result cache keeps neither.
 fn record_no_repeat(outcome: &mut ScheduleOutcome, doubt: &Doubt) {
     outcome.unretried.push(doubt.id.clone());
@@ -431,7 +451,7 @@ fn record_no_repeat(outcome: &mut ScheduleOutcome, doubt: &Doubt) {
     let Some(result) = outcome.results.get_mut(&doubt.id) else {
         return;
     };
-    if doubt.late {
+    if doubt.reason == Reason::AfterPass {
         result.status = MutantStatus::Flaky;
         result.failure_kind = None;
     } else {

@@ -1645,25 +1645,26 @@ collision is over when it starts. Thus one worker runs the doubtful kills again
 after the retries, while no other companion works. A kill is doubtful in these
 cases:
 
-- It is late: an earlier run of the mutant passed, or the killing test does not
-  cover the mutant.
+- An earlier run of the mutant passed.
+- The killing test does not cover the mutant.
 - Its killing test failed with no active mutant during the mutant runs.
 - A test of the same file gave another kill that did not repeat, in the retries
   or in the serial repeat.
-- It names no killing test, and one of the two cases above occurred.
+- It names no killing test, and the run has one of the two cases above.
 
 | Kill | Repeat | Final status |
 |---|---|---|
 | each doubtful kill | `killed` by any test | `killed`, with the killing test of the repeat |
-| late | `survived` or `timeout` | `survived` |
+| after a pass | `survived` or `timeout` | `survived` |
 | other | `survived` or `timeout` | `flaky` |
 | each doubtful kill | `runtime_error` or `no_coverage` | the status of the repeat |
-| late | none, the time budget or a signal ended the run | `flaky` |
+| after a pass | none, the time budget or a signal ended the run | `flaky` |
 | other | none, the time budget or a signal ended the run | `killed`, with `unretried: true` |
 
 - The repeat can remove a kill. It never adds one.
-- The repeat of a late kill runs each test of the files of its covering tests.
-  Each other repeat runs the covering tests. Both have twice the time limit.
+- The repeat of a kill after a pass, or by a test that does not cover the
+  mutant, runs each test of the files of the covering tests. Each other repeat
+  runs the covering tests. All repeats have twice the time limit.
 - `attempts` has the repeat as its last entry.
 - A run without the repeat of each doubtful kill is `partial` (`time-budget`).
 - The score does not count a `flaky` mutant. The score can thus stay above the
