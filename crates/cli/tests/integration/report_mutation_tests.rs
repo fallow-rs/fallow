@@ -1005,11 +1005,7 @@ fn sarif_adds_a_run_with_every_survivor_without_the_cap_and_the_diff_filter() {
     let ids = result_ids(&run);
     assert_eq!(ids.len(), 25, "{ids:?}");
     assert!(ids.contains(&"aaaa0000"), "a survivor outside the diff");
-    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
-    assert_eq!(
-        run["properties"],
-        json!({ "staleFiles": 0, "completion": { "status": "complete", "reasons": [] } })
-    );
+    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/changed/");
     assert_eq!(run["tool"]["driver"]["rules"][0]["id"], SURVIVED_RULE);
     let result = &run["results"][0];
     assert_eq!(result["ruleId"], SURVIVED_RULE);
@@ -1055,13 +1051,17 @@ fn each_run_of_a_combined_sarif_document_has_its_own_category() {
     categories.sort_unstable();
     assert_eq!(
         categories,
-        ["fallow/dead-code/", "fallow/health/", "fallow/mutation/"],
+        [
+            "fallow/dead-code/",
+            "fallow/health/",
+            "fallow/mutation/changed/"
+        ],
         "the fixture has no clone group, so it has no duplication run"
     );
 }
 
 #[test]
-fn sarif_leaves_out_reverted_changes_and_stale_files() {
+fn sarif_leaves_out_reverted_changes_and_adds_no_run_for_a_changed_file() {
     let fixture = Fixture::new();
     let mut reverted = mutant("cccc0002", ADDED_LINE, "survived");
     reverted["operator"] = json!("reverted-change");
@@ -1072,21 +1072,86 @@ fn sarif_leaves_out_reverted_changes_and_stale_files() {
         &[mutant("cccc0001", ADDED_LINE, "survived"), reverted, stale],
         None,
     );
-    let report = fixture.write_report("stale.json", &report);
-    let args = ["--mutation-report", &report.display().to_string()];
+    let path = fixture.write_report("stale.json", &report);
+    let args = ["--mutation-report", &path.display().to_string()];
 
     let (_, fresh) = sarif(&fixture, &args, &[]);
     assert_eq!(result_ids(&fresh), ["cccc0001", "cccc0003"]);
-    assert_eq!(fresh["properties"]["staleFiles"], 0);
 
     fs::write(
         fixture.root().join("src/unused.ts"),
         format!("// changed\n{UNUSED}"),
     )
     .expect("change the file");
-    let (_, run) = sarif(&fixture, &args, &[]);
-    assert_eq!(result_ids(&run), ["cccc0001"]);
-    assert_eq!(run["properties"]["staleFiles"], 1);
+    assert_no_mutation_run(
+        &fixture,
+        "changed.json",
+        &report,
+        "1 file with survivors changed after the mutation run",
+    );
+}
+
+/// The category of a changed scope must differ from the category of the whole
+/// project, or a run over a pull request closes the alerts of the other files.
+#[test]
+fn each_scope_kind_has_its_own_sarif_category() {
+    let fixture = Fixture::new();
+    for (kind, category) in [
+        ("all", "fallow/mutation/"),
+        ("changed", "fallow/mutation/changed/"),
+        ("paths", "fallow/mutation/paths/"),
+    ] {
+        let mut report = mutation_report(
+            fixture.root(),
+            &[mutant("abcd0001", ADDED_LINE, "survived")],
+            None,
+        );
+        report["scope"] = json!({ "kind": kind });
+        let path = fixture.write_report("scope.json", &report);
+        let args = ["--mutation-report", &path.display().to_string()];
+        let (_, run) = sarif(&fixture, &args, &[]);
+        assert_eq!(run["automationDetails"]["id"], category);
+    }
+}
+
+/// Code scanning closes each alert that a run does not list, so a report that
+/// can miss a survivor gives no run.
+#[test]
+fn a_report_that_can_miss_a_survivor_adds_no_sarif_run() {
+    let fixture = Fixture::new();
+    let base = || {
+        mutation_report(
+            fixture.root(),
+            &[mutant("abcd0002", ADDED_LINE, "survived")],
+            None,
+        )
+    };
+    let mut partial = base();
+    partial["completion"] = json!({ "status": "partial", "reasons": ["time-budget"] });
+    let mut unknown = base();
+    unknown
+        .as_object_mut()
+        .expect("a report")
+        .remove("completion");
+    let mut no_scope = base();
+    no_scope.as_object_mut().expect("a report").remove("scope");
+    let mut target = base();
+    target["summary"]["counts"]["not_killed_by_target"] = json!(1);
+    let mut recheck = base();
+    recheck["recheck"] = json!({ "stale_files": ["src/other.ts"] });
+    for (name, report, warning) in [
+        ("partial.json", partial, "is partial (time-budget)"),
+        (
+            "unknown.json",
+            unknown,
+            "does not say that the run is complete",
+        ),
+        ("no-scope.json", no_scope, "does not name the scope"),
+        ("target.json", target, "--kill-matrix-for"),
+        ("recheck.json", recheck, "recheck.stale_files"),
+    ] {
+        assert_no_mutation_run(&fixture, name, &report, warning);
+    }
 }
 
 /// A comment above the mutant moves its line. The fingerprint must not move,
@@ -1135,16 +1200,14 @@ fn sarif_has_an_empty_mutation_run_only_for_a_readable_report() {
         &[mutant("eeee0001", ADDED_LINE, "killed")],
         None,
     );
-    clean["completion"] = json!({ "status": "partial", "reasons": ["time-budget"] });
     let clean_path = fixture.write_report("clean.json", &clean);
     let (_, run) = sarif(
         &fixture,
         &["--mutation-report", &clean_path.display().to_string()],
         &[],
     );
-    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
+    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/changed/");
     assert_eq!(run["results"], json!([]));
-    assert_eq!(run["properties"]["completion"], clean["completion"]);
 
     clean["mutants"][0]["line"] = json!("six");
     let unreadable = fixture.write_report("unreadable.json", &clean);
@@ -1253,8 +1316,8 @@ fn a_run_with_another_error_adds_its_sarif_run() {
     assert_eq!(result_ids(&run), ["ffff0008"]);
 }
 
-/// A baseline failure does not fail a run in which a mutant has a test
-/// result. A verdict can replace the status of that mutant.
+/// A baseline failure in a complete report does not fail a run in which a
+/// mutant has a test result. A verdict can replace the status of that mutant.
 #[test]
 fn a_run_with_a_test_result_and_a_baseline_failure_adds_its_sarif_run() {
     let fixture = Fixture::new();
@@ -1267,7 +1330,6 @@ fn a_run_with_a_test_result_and_a_baseline_failure_adds_its_sarif_run() {
         let path = fixture.write_report("tested.json", &report);
         let args = ["--mutation-report", &path.display().to_string()];
         let (_, run) = sarif(&fixture, &args, &[]);
-        assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
         assert_eq!(run["results"], json!([]));
     }
 }

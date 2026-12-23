@@ -150,10 +150,9 @@ impl SurvivorFinding {
 pub struct MutationEvidence {
     view: MutationCiView,
     survivors: Vec<SurvivorFinding>,
-    /// The files with at least one survivor that `view.stale_hidden` counts.
-    stale_files: usize,
-    /// Why the run of the report failed. The view still has the report.
-    failed_run: Option<String>,
+    /// Why the survivors are not the full list of the scope. The view still
+    /// has the report.
+    missing_survivors: Option<String>,
 }
 
 impl MutationEvidence {
@@ -304,8 +303,9 @@ impl MutationEvidence {
                 ..MutationCiView::new(MutationCiState::Ran)
             },
             survivors,
-            stale_files: digests.stale_files(),
-            failed_run: report.failed_run_reason(),
+            missing_survivors: report
+                .missing_survivors_reason()
+                .or_else(|| changed_files_reason(digests.stale_files())),
         })
     }
 
@@ -331,8 +331,7 @@ impl MutationEvidence {
         Self {
             view: MutationCiView::new(state),
             survivors: Vec::new(),
-            stale_files: 0,
-            failed_run: None,
+            missing_survivors: None,
         }
     }
 
@@ -357,31 +356,33 @@ impl MutationEvidence {
         &self.view
     }
 
-    /// Why the run that wrote the report failed, `None` for a usable run and
-    /// for each state without a report.
+    /// Why the report can miss a survivor of its scope, `None` for a full list
+    /// and for each state without a report.
     #[must_use]
-    pub fn failed_run(&self) -> Option<&str> {
-        self.failed_run.as_deref()
+    pub fn missing_survivors(&self) -> Option<&str> {
+        self.missing_survivors.as_deref()
     }
 
-    /// The input of the SARIF run: every fresh survivor, before the inline cap
-    /// and the diff filter, in (file, line, column, mutant id) order. Code
-    /// scanning closes an alert that a new run does not list, so a shorter
-    /// list would close the alerts of live survivors.
+    /// The input of the SARIF run: every survivor of the scope, before the
+    /// inline cap and the diff filter, in (file, line, column, mutant id)
+    /// order. Code scanning closes an alert that a new run does not list, so a
+    /// shorter list would close the alerts of live survivors.
     ///
-    /// `None` when the state has no report. A run without results would then
-    /// close each alert without evidence.
+    /// `None` when the state has no report or no scope, and when the list is
+    /// not full (see [`Self::missing_survivors`]).
     #[must_use]
     pub fn sarif_input<'a>(&'a self, root: &'a Path) -> Option<MutationSarifInput<'a>> {
-        matches!(self.view.state, MutationCiState::Ran).then(|| MutationSarifInput {
+        if !matches!(self.view.state, MutationCiState::Ran) || self.missing_survivors.is_some() {
+            return None;
+        }
+        self.view.scope.map(|scope| MutationSarifInput {
             root,
             survivors: self
                 .survivors
                 .iter()
                 .map(SurvivorFinding::sarif_survivor)
                 .collect(),
-            completion: self.view.completion.as_ref(),
-            stale_files: self.stale_files,
+            scope,
         })
     }
 
@@ -576,8 +577,18 @@ fn named_gate(
     }))
 }
 
+/// Why `files` changed files make the list of survivors incomplete.
+fn changed_files_reason(files: usize) -> Option<String> {
+    (files > 0).then(|| {
+        format!(
+            "{files} {} with survivors changed after the mutation run",
+            if files == 1 { "file" } else { "files" }
+        )
+    })
+}
+
 /// The scope kind of its wire name. A name that this build does not know
-/// gives no scope line.
+/// gives no scope line and no SARIF run.
 fn scope_kind(name: &str) -> Option<MutationScopeKind> {
     match name {
         "changed" => Some(MutationScopeKind::Changed),

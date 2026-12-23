@@ -19,9 +19,9 @@ fn document<'a>(evidence: &'a MutationEvidence, root: &'a Path) -> Option<SarifD
 }
 
 /// Add the mutation run to the end of `sarif`. The analysis runs do not
-/// change. Evidence without a readable report adds no run. The report of a
-/// failed run adds no run either, because its list of survivors is not
-/// reliable and code scanning closes each alert that a run does not list.
+/// change. Evidence without a readable report adds no run. A report that can
+/// miss a survivor adds no run either, because code scanning closes each alert
+/// that a run does not list.
 pub(super) fn append_mutation_run(
     sarif: &mut Value,
     evidence: Option<&MutationEvidence>,
@@ -30,7 +30,7 @@ pub(super) fn append_mutation_run(
     let Some(evidence) = evidence else {
         return;
     };
-    if let Some(reason) = evidence.failed_run() {
+    if let Some(reason) = evidence.missing_survivors() {
         eprintln!("warning: {reason}; the SARIF document has no mutation run");
         return;
     }
@@ -56,9 +56,9 @@ pub(super) fn append_mutation_run(
 /// # Errors
 ///
 /// Returns an exit-2 error when the run failed, when its list of survivors is
-/// not reliable, or when the document is not a readable report of a run. A run
-/// that exits 0 or 1 can have an unreliable list, and a caller that uploads the
-/// SARIF file must not see a success without one.
+/// not full, or when the document is not a readable report of a run. A run
+/// that exits 0 or 1 can miss a survivor, and a caller that uploads the SARIF
+/// file must not see a success without one.
 pub fn mutation_run_evidence(
     report: &Value,
     root: &Path,
@@ -66,9 +66,9 @@ pub fn mutation_run_evidence(
 ) -> Result<MutationEvidence, ProgrammaticError> {
     let evidence = MutationEvidence::from_document(report, root)?;
     let failed_exit = exit_code >= INVALID_INPUT.get();
-    if failed_exit || evidence.failed_run().is_some() {
+    if failed_exit || evidence.missing_survivors().is_some() {
         let reason = evidence
-            .failed_run()
+            .missing_survivors()
             .unwrap_or("the mutation run failed")
             .to_owned();
         let exit_code = exit_code.max(INVALID_INPUT.get());
@@ -114,7 +114,7 @@ mod tests {
         let run = |code: &str| {
             let report = json!({
                 "kind": "mutation", "schema_version": "2",
-                "completion": { "status": "partial", "reasons": ["baseline-failure"] },
+                "completion": { "status": "complete", "reasons": [] },
                 "scope": { "kind": "all" },
                 "summary": { "counts": {
                     "total": 0, "killed": 0, "timeout": 0, "survived": 0, "no_coverage": 0,

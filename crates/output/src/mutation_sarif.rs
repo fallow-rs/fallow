@@ -1,21 +1,21 @@
 //! The SARIF run of `fallow mutation`: one result for each survived mutant.
 //!
-//! The run has its own category, so its alerts are separate from the alerts
-//! of the analysis runs. GitHub code scanning closes each alert of a category
-//! that a new run does not list. The caller therefore passes every survivor,
-//! without an inline cap and without a diff filter, and a run without
-//! survivors is still a run.
+//! GitHub code scanning closes each alert of a category that a new run does
+//! not list. The caller therefore passes every survivor of the scope, without
+//! an inline cap and without a diff filter, and a run without survivors is
+//! still a run. Each scope kind has its own category, so a run over the
+//! changed code does not close the alerts of a run over the whole project.
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::json_paths::encode_sarif_uri;
-use crate::mutation::{MutantChange, MutationCompletion};
+use crate::mutation::{MutantChange, MutationScopeKind};
 use crate::mutation_ci::{MUTATION_SURVIVED_RULE, mutation_survivor_fingerprint};
 use crate::sarif::{
-    SARIF_CATEGORY_MUTATION, SarifDocumentInput, SarifFindingInput, SarifSourceSnippetCache,
-    build_sarif_document,
+    SARIF_CATEGORY_MUTATION, SARIF_CATEGORY_MUTATION_CHANGED, SARIF_CATEGORY_MUTATION_PATHS,
+    SarifDocumentInput, SarifFindingInput, SarifSourceSnippetCache, build_sarif_document,
 };
 use crate::sarif_document::{SarifDocument, SarifResultSink};
 use crate::survived_description;
@@ -90,17 +90,22 @@ pub struct MutationSarifInput<'a> {
     /// The project root of the mutation run. The document reads the source
     /// line of each survivor below it.
     pub root: &'a Path,
-    /// Every survivor in result order.
+    /// Every survivor of the scope in result order.
     pub survivors: Vec<MutationSarifSurvivor<'a>>,
-    /// The completion of the run, when the report has one.
-    pub completion: Option<&'a MutationCompletion>,
-    /// The number of files whose survivors are left out, because the file
-    /// changed after the run.
-    pub stale_files: usize,
+    /// The scope of the run, which selects the category.
+    pub scope: MutationScopeKind,
+}
+
+const fn category(scope: MutationScopeKind) -> &'static str {
+    match scope {
+        MutationScopeKind::All => SARIF_CATEGORY_MUTATION,
+        MutationScopeKind::Changed => SARIF_CATEGORY_MUTATION_CHANGED,
+        MutationScopeKind::Paths => SARIF_CATEGORY_MUTATION_PATHS,
+    }
 }
 
 /// Build the SARIF document of one mutation report. It has one run with the
-/// category [`SARIF_CATEGORY_MUTATION`].
+/// category of the scope.
 ///
 /// `rule_builder` makes the rule object from the rule id, a fallback
 /// description and the default level.
@@ -112,8 +117,7 @@ pub fn mutation_sarif_document<'a>(
     let MutationSarifInput {
         root,
         survivors,
-        completion,
-        stale_files,
+        scope,
     } = input;
     let rule = rule_builder(
         MUTATION_SURVIVED_RULE,
@@ -132,12 +136,7 @@ pub fn mutation_sarif_document<'a>(
             }
         },
     );
-    let run = &mut document.envelope_mut()["runs"][0];
-    run["automationDetails"] = json!({ "id": SARIF_CATEGORY_MUTATION });
-    run["properties"] = json!({ "staleFiles": stale_files });
-    if let Some(completion) = completion {
-        run["properties"]["completion"] = json!(completion);
-    }
+    document.envelope_mut()["runs"][0]["automationDetails"] = json!({ "id": category(scope) });
     document
 }
 
@@ -163,8 +162,7 @@ mod tests {
             MutationSarifInput {
                 root,
                 survivors,
-                completion: None,
-                stale_files: 0,
+                scope: MutationScopeKind::All,
             },
             &|id, _, level| json!({ "id": id, "defaultConfiguration": { "level": level } }),
         )
@@ -224,5 +222,23 @@ mod tests {
             results[1]["properties"],
             json!({ "mutant_id": "m2", "operator": "relational-operator", "covering_tests": 3 })
         );
+    }
+
+    /// Two mutants at one position are two alerts.
+    #[test]
+    fn the_fingerprints_of_two_mutants_at_one_position_differ() {
+        let document = render(
+            Path::new("/fallow-no-such-root"),
+            vec![survivor("m1", None), survivor("m2", None)],
+        );
+        let print = |index: usize| {
+            document["runs"][0]["results"][index]["partialFingerprints"]["primaryLocationLineHash/v1"]
+                .clone()
+        };
+        assert_eq!(
+            print(0),
+            mutation_survivor_fingerprint("src/age.ts", "relational-operator", "m1")
+        );
+        assert_ne!(print(0), print(1));
     }
 }

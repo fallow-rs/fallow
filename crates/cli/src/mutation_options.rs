@@ -752,12 +752,22 @@ pub(super) fn absolute_output_path(path: &Path) -> PathBuf {
 }
 
 /// Refuses an output format that the command cannot write. Only a run has the
-/// survivors that SARIF reports.
-pub(super) const fn check_output_format(input: &MutationCliInput<'_>) -> Result<(), &'static str> {
+/// survivors that SARIF reports. A recheck writes its merged JSON report to the
+/// `--report` file, so SARIF needs another file.
+pub(super) fn check_output_format(input: &MutationCliInput<'_>) -> Result<(), &'static str> {
     match input.output {
         OutputFormat::Sarif if input.args.plan || input.subcommand.is_some() => Err(
             "`--format sarif` reports the survivors of a `fallow mutation` run; --plan and the subcommands support only human and json output",
         ),
+        OutputFormat::Sarif
+            if recheck_report_file(input)
+                .zip(input.output_file)
+                .is_some_and(|(report, output)| same_file(report, output)) =>
+        {
+            Err(
+                "`--output-file` names the `--report` file of the recheck; write the SARIF document to another file",
+            )
+        }
         OutputFormat::Human | OutputFormat::Json | OutputFormat::Sarif => Ok(()),
         _ => Err("`fallow mutation` supports only human, json and sarif output"),
     }
@@ -944,6 +954,13 @@ pub(super) fn retry_scope(
             RetryScope::Covering
         }
         _ => RetryScope::File,
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
     }
 }
 

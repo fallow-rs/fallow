@@ -49,6 +49,9 @@ pub struct SavedReport {
     /// Selection of files for the run.
     #[serde(default)]
     pub scope: Option<SavedScope>,
+    /// Present when the run was a recheck of an earlier report.
+    #[serde(default)]
+    pub recheck: Option<SavedRecheck>,
     /// The gate verdicts, keyed by gate name. Absent when no minimum applies.
     #[serde(default)]
     pub gate_outcomes: Option<serde_json::Map<String, serde_json::Value>>,
@@ -111,6 +114,14 @@ pub struct SavedScope {
     /// The base ref of a `changed` scope.
     #[serde(default)]
     pub base_ref: Option<String>,
+}
+
+/// Recheck facts of a saved run.
+#[derive(Debug, Deserialize)]
+pub struct SavedRecheck {
+    /// The files of the earlier report whose results the merge left out.
+    #[serde(default)]
+    pub stale_files: Vec<String>,
 }
 
 /// Cache use of a saved run.
@@ -396,6 +407,49 @@ impl SavedReport {
         self.is_baseline_blocked().then(|| {
             "no mutant has a test result, because the test suite fails with no active mutant"
                 .to_owned()
+        })
+    }
+
+    /// Why the report can miss a survivor of its scope, `None` for a report
+    /// that lists each one. A failed run comes first, see
+    /// [`Self::failed_run_reason`]. A consumer that closes the entries that a
+    /// report does not list, such as code scanning, needs a full list.
+    #[must_use]
+    pub fn missing_survivors_reason(&self) -> Option<String> {
+        if let Some(reason) = self.failed_run_reason() {
+            return Some(reason);
+        }
+        let Some(completion) = &self.completion else {
+            return Some("the report does not say that the run is complete".to_owned());
+        };
+        if completion.status != fallow_output::MutationCompletionStatus::Complete {
+            let reasons = if completion.reasons.is_empty() {
+                "no reason".to_owned()
+            } else {
+                completion.reasons.join(", ")
+            };
+            return Some(format!(
+                "the mutation run is partial ({reasons}), so the report can miss survivors"
+            ));
+        }
+        if self.scope.is_none() {
+            return Some("the report does not name the scope of the run".to_owned());
+        }
+        let counts = self.summary.as_ref().map(|summary| summary.counts);
+        if counts.is_some_and(|counts| counts.not_killed_by_target > 0) {
+            return Some(
+                "the `--kill-matrix-for` run did not run each covering test, so the report can miss survivors"
+                    .to_owned(),
+            );
+        }
+        let stale = self
+            .recheck
+            .as_ref()
+            .map_or(0, |recheck| recheck.stale_files.len());
+        (stale > 0).then(|| {
+            format!(
+                "the recheck left out the mutants of {stale} changed files (recheck.stale_files)"
+            )
         })
     }
 

@@ -1290,9 +1290,9 @@ and the cap. `crates/cli/src/report/sarif_mutation.rs` adds it to the saved
 analysis document as one run, and `fallow mutation --format sarif` prints the
 same run from the JSON report of the run. Both mutation hosts call it, so the
 extension needs no SARIF code. A state without a report gives no run, because
-an empty run closes the alerts of live survivors. The report of a failed run
-gives no run for the same reason. `fallow mutation` reads the exit code before
-it opens the output file. `fallow report` reads `SavedReport::failed_run_reason`.
+an empty run closes the alerts of live survivors. A report that can miss a
+survivor gives no run for the same reason. `fallow mutation` reads the exit code before
+it opens the output file. `fallow report` reads `SavedReport::missing_survivors_reason`.
 
 `crates/cli/src/report/mutation_evidence.rs` and the mutation runner use
 `SavedReport` from `fallow_engine::programmatic::mutation_report`.

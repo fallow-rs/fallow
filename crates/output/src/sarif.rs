@@ -683,6 +683,10 @@ pub const SARIF_CATEGORY_DUPLICATION: &str = "fallow/duplication/";
 pub const SARIF_CATEGORY_HEALTH: &str = "fallow/health/";
 /// SARIF category of the run of survived mutants.
 pub const SARIF_CATEGORY_MUTATION: &str = "fallow/mutation/";
+/// Category of a mutation run over the changed code.
+pub const SARIF_CATEGORY_MUTATION_CHANGED: &str = "fallow/mutation/changed/";
+/// Category of a mutation run over given paths.
+pub const SARIF_CATEGORY_MUTATION_PATHS: &str = "fallow/mutation/paths/";
 /// SARIF category of the dead-code run in the `fallow audit` document.
 pub const SARIF_CATEGORY_AUDIT_DEAD_CODE: &str = "fallow/audit/dead-code/";
 /// SARIF category of the duplication run in the `fallow audit` document.
@@ -790,6 +794,8 @@ mod tests {
             SARIF_CATEGORY_DUPLICATION,
             SARIF_CATEGORY_HEALTH,
             SARIF_CATEGORY_MUTATION,
+            SARIF_CATEGORY_MUTATION_CHANGED,
+            SARIF_CATEGORY_MUTATION_PATHS,
             SARIF_CATEGORY_AUDIT_DEAD_CODE,
             SARIF_CATEGORY_AUDIT_DUPLICATION,
             SARIF_CATEGORY_AUDIT_HEALTH,

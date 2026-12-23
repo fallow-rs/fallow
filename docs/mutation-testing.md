@@ -5995,8 +5995,8 @@ Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.
 Two commands write the survivors as SARIF 2.1.0:
 
 - `fallow mutation --format sarif` runs the tests and writes a document with
-  one run. The exit codes are the same as with `--format json`, except for a
-  run with the error code `unreliable-baseline` (see below). The run also
+  one run. The exit codes are the same as with `--format json`, except that a
+  run whose report can miss a survivor exits 2 (see below). The run also
   saves its JSON report, so `fallow mutation inspect` works after it.
 - `fallow report --from <results> --mutation-report <file> --format sarif`
   adds the same run after the analysis runs. The analysis runs do not change.
@@ -6004,19 +6004,34 @@ Two commands write the survivors as SARIF 2.1.0:
 The linked runner and the signed extension give the same document, because
 the CLI renders both from the JSON report.
 
-- The run has the category `fallow/mutation/` (`automationDetails.id`), so
-  its alerts are separate from the analysis alerts.
+- The category of the run (`automationDetails.id`) names the scope, and its
+  alerts are separate from the analysis alerts. A run over the changed code
+  can therefore not close the alerts of a run over the whole project.
+
+  | Scope | Category |
+  |---|---|
+  | `--all` | `fallow/mutation/` |
+  | the changed code (default, `--changed-since`) | `fallow/mutation/changed/` |
+  | paths | `fallow/mutation/paths/` |
+
 - The run has one result for each survivor, without the inline cap and
   without the diff filter. GitHub code scanning closes each alert that a new
   run does not list, so a shorter list would close the alerts of live
   survivors.
-- `reverted-change` mutants are not in the run. A survivor in a file that
-  changed after the mutation run is not in it either. The run property
-  `staleFiles` counts these files.
-- The run property `completion` has the `status` and the `reasons` of the
-  report. A partial run can lack a survivor that an earlier run found, and
-  code scanning then closes its alert. Read `completion` before you upload
-  the document of a partial run.
+- `reverted-change` mutants are not in the run.
+- A report that can miss a survivor gives no SARIF run, so the old alerts stay
+  open. `fallow mutation --format sarif` then exits 2 and names the reason, and
+  `report` prints a warning. `fallow mutation` still saves its JSON
+  report. A report can miss a survivor in one of these cases:
+  - its `completion.status` is `partial`, for example after `--max-mutants` or
+    `--time-budget`
+  - a file with a survivor changed after the run, or `recheck.stale_files` has
+    a file
+  - a `--kill-matrix-for` run left a mutant at `not_killed_by_target`
+  - the report has no `completion` or no `scope`
+- `--operators`, `--ignore-static` and other flags that remove mutants do not
+  change the category. Use the same flags for each upload of one category. Two
+  runs over different paths share a category, so upload only one of them.
 - A report without survivors gives a run with `results: []`, which closes the
   old alerts. A failed run, a report that Fallow cannot read and
   `--mutation-not-run` give no run, so the old alerts stay open. A
@@ -6031,6 +6046,12 @@ the CLI renders both from the JSON report.
 - A run with the code `unreliable-baseline` can miss survivors, and without a
   minimum score or coverage it exits 0. With `--format sarif`, such a run
   exits 2 and writes no SARIF.
+- `--recheck --report <file> --format sarif` refuses an `--output-file` with
+  the path of that report, because the recheck saves its merged JSON there.
+- The paths are relative to the `--root` of the run. GitHub reads them from the
+  root of the repository, so run the command there for an upload.
+- GitHub shows at most 5,000 results of one run and refuses a file with more
+  than 25,000. See the [limits of code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support).
 - Each result has the rule `fallow/mutation-survived` and the level `note`.
   `startColumn` counts UTF-16 code units.
 - The fingerprints `tools.fallow.fingerprint/v1` and
@@ -6042,8 +6063,7 @@ the CLI renders both from the JSON report.
   `original` and `replacement` are absent when the report has no `change`.
 
 The default scope of a run is the changed code. For the alerts of a default
-branch, use `--all`, because a changed scope closes the alerts of the other
-files:
+branch, use `--all`:
 
 ```bash
 fallow mutation --all --format sarif -o mutation.sarif
