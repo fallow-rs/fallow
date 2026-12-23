@@ -28,3 +28,16 @@
     only entry is `index.js`.
 
   (Closes [#7278](https://github.com/fallow-rs/fallow/issues/7278))
+
+- **A stylesheet of an undeclared package is an `unlisted-dependency`.** When
+  `kit` was installed and no `package.json` declared it, two forms gave no
+  finding: `@import "kit/kit.css"` in a stylesheet, and
+  `import "kit/kit.css"` in a script. Such a package is present only because
+  another package needs it, so an update can remove it.
+
+  You can see new `unlisted-dependency` findings, and a gate can fail on them.
+  Add the package to `package.json`, or add its name to `ignoreDependencies`.
+  Fallow reports only a package that the import names. It does not report a
+  package that a stylesheet in `node_modules` imports.
+
+  (Refs [#7278](https://github.com/fallow-rs/fallow/issues/7278))
