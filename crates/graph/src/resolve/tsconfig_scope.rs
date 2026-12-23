@@ -96,9 +96,9 @@ pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> Config
         let mut probe = from_file.to_path_buf();
         let mut owner = ConfigOwner::NoConfig;
         while let Some(config) = nearest_tsconfig_path(ctx, &probe) {
-            if tsconfig_or_reference_applies(ctx, &config, from_file) {
+            if let Some(owning) = owning_config(ctx, &config, from_file) {
                 return if config.ends_with(JSCONFIG) {
-                    ConfigOwner::Jsconfig
+                    ConfigOwner::Jsconfig(owning.into())
                 } else {
                     ConfigOwner::Tsconfig
                 };
@@ -118,15 +118,14 @@ pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> Config
     })
 }
 
-fn tsconfig_or_reference_applies(
-    ctx: &ResolveContext<'_>,
-    tsconfig: &Path,
-    from_file: &Path,
-) -> bool {
-    tsconfig_applies_to_file(ctx, tsconfig, from_file)
-        || tsconfig_references(ctx, tsconfig)
-            .iter()
-            .any(|reference| tsconfig_applies_to_file(ctx, reference, from_file))
+/// The direct reference of `config` that contains the file, else `config` when
+/// it contains the file. `oxc_resolver` uses the same order.
+fn owning_config(ctx: &ResolveContext<'_>, config: &Path, from_file: &Path) -> Option<PathBuf> {
+    tsconfig_references(ctx, config)
+        .iter()
+        .find(|reference| tsconfig_applies_to_file(ctx, reference, from_file))
+        .cloned()
+        .or_else(|| tsconfig_applies_to_file(ctx, config, from_file).then(|| config.to_path_buf()))
 }
 
 /// The tsconfig files whose `paths`, `baseUrl` and `rootDirs` count for
