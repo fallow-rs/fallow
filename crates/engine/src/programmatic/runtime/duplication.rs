@@ -461,8 +461,14 @@ fn apply_run_duplication_baseline(
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(
             format!(
-                "failed to apply duplication baseline {}: {position}",
-                path.display()
+                "failed to apply duplication baseline {}: {}",
+                path.display(),
+                crate::baseline::BaselineFile::with_migration_path(
+                    &position,
+                    path,
+                    session.root(),
+                    resolved.config_path().as_deref(),
+                )
             ),
             2,
         )

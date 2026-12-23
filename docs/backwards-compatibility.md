@@ -69,11 +69,22 @@ A config key applies to every command that reads that baseline, so
 `fallow migrate v4` does not move a path from a bare command to the config.
 It keeps the command unchanged and lists it for a manual edit.
 
-`fallow migrate v4` converts the baseline files that the config names. It does
-not convert a file that only a command option names, and version 4 rejects the
-version 3 format with exit code 2. The migration lists each such file. Set its
-path in `baselines` before the migration, or save the baseline again with
-version 4.
+`fallow migrate v4` converts the baseline files that the config names. Version 4
+rejects a version 3 file with exit code 2. For a file that only a command option
+names, pass its path. Repeat the command for each file:
+
+```sh
+fallow migrate v4 --baseline ci/dead-code.json
+fallow migrate v4 --baseline ci/dead-code.json --write
+```
+
+The migration lists each such file with its command. The load error of
+version 4 prints the same command.
+
+A version 3 health baseline without function identities has no conversion. Each
+command that reads it exits with code 2. Migrate the config first. Then run
+`fallow health --save-baseline <path>` from the project root. The new baseline
+accepts all current findings, so review them first.
 
 ## Missing TypeScript projects in v4 (2026-12-17)
 
@@ -892,6 +903,10 @@ These interfaces are covered by semver. Breaking changes require a major version
 
 Use the [output schema](output-schema.json) for v4 field names and report shapes.
 In v4, read `findings[].rule` in a full dead-code report.
+A v4 report has no arrays such as `unused_exports[]`. A script that reads
+them can find nothing and pass without a check.
+A v4 baseline file has `version: 4`. The categories of a v3 baseline are in
+the section of their analysis, not at the top level.
 The compatibility notes below also record v3 changes.
 References to `check`, arrays such as `unused_exports[]` and earlier schema
 versions describe those releases.

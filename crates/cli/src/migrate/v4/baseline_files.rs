@@ -1,11 +1,12 @@
 //! Baseline files that only a command option or a CI input names. The config
-//! owns the automatic conversion, so these files need a manual step.
+//! owns the automatic conversion, so these files need `--baseline`.
 
 use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::outside_link;
 
 use super::files::{Edit, Plan};
+use super::support;
 
 /// Text files that can run Fallow, next to the files that the migration edits.
 const SCRIPT_EXTENSIONS: &[&str] = &["sh", "bash", "ps1", "cmd", "bat", "mk", "yml", "yaml"];
@@ -28,21 +29,6 @@ fn named_files(source: &str) -> impl Iterator<Item = (usize, &str)> {
             .filter(|word| Path::new(word).extension().is_some_and(|ext| ext == "json"))
             .map(move |word| (index + 1, word))
         })
-}
-
-/// The config key and the command that saves a baseline in the version 3
-/// format. A version 4 file has a `version` and no `kind`.
-fn version_three(source: &str) -> Option<(&'static str, &'static str)> {
-    let value: serde_json::Value = serde_json::from_str(source).ok()?;
-    if value.get("version").is_some() {
-        return None;
-    }
-    match value.get("kind")?.as_str()? {
-        "dead-code" => Some(("dead_code", "dead-code")),
-        "health" => Some(("health", "health")),
-        "dupes" => Some(("duplication", "duplication")),
-        _ => None,
-    }
 }
 
 /// Add a note for each version 3 baseline that the plan does not convert.
@@ -85,13 +71,26 @@ pub(super) fn note_unconverted<'a>(
             {
                 continue;
             }
-            let Some((key, command)) = version_three(file.before()) else {
+            if !support::is_v3_baseline(file.before()) {
                 continue;
-            };
+            }
             let display = |path: &Path| path.to_string_lossy().replace('\\', "/");
             let baseline = display(&file.path);
+            let convert = support::shell_path_arg(&baseline).map_or_else(
+                || "`fallow migrate v4 --write` with `--baseline` and this path".to_owned(),
+                |arg| format!("`fallow migrate v4 --write --baseline {arg}`"),
+            );
+            let config = if text
+                .lines()
+                .nth(line - 1)
+                .is_some_and(|line| line.contains("--config"))
+            {
+                " Pass the config of this line with `--config` to record its settings."
+            } else {
+                ""
+            };
             plan.notes.push(format!(
-                "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. The migration converts only the baselines that the config names. Save it again on version 4 with `fallow {command} --save-baseline {baseline}`. To convert it instead, set `baselines.{key}` to this path and repeat the migration. A config key applies to each command that reads this baseline.",
+                "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.{config}",
                 display(script.strip_prefix(&root).unwrap_or(script)),
             ));
         }
@@ -124,7 +123,7 @@ mod tests {
         let package = root.join("packages/app");
         std::fs::create_dir_all(&package).unwrap();
         for (path, text) in [
-            ("old.json", r#"{"kind":"dupes","clone_groups":[]}"#),
+            ("old.json", r#"{"clone_groups":[]}"#),
             ("new.json", r#"{"version":4,"duplication":{}}"#),
             ("planned.json", r#"{"kind":"health"}"#),
             ("data.json", r#"{"kind":"other"}"#),
@@ -149,10 +148,10 @@ mod tests {
         note_unconverted(&mut plan, edited.iter(), &[root.join("ci.sh")]);
         assert_eq!(plan.notes.len(), 2, "{:?}", plan.notes);
         assert!(plan.notes[0].starts_with("ci.sh:1: old.json is a version 3 baseline"));
-        assert!(plan.notes[0].contains("`baselines.duplication`"));
+        assert!(plan.notes[0].contains("`fallow migrate v4 --write --baseline old.json`"));
         assert!(plan.notes[1].starts_with(
             "packages/app/package.json:1: packages/app/local.json is a version 3 baseline"
         ));
-        assert!(plan.notes[1].contains("`fallow dead-code --save-baseline"));
+        assert!(plan.notes[1].contains("--baseline packages/app/local.json`"));
     }
 }

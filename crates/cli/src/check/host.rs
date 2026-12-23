@@ -204,6 +204,7 @@ impl fallow_engine::programmatic::DeadCodeHost for CheckHost<'_> {
             &BaselineIo {
                 save_path: opts.save_baseline,
                 load_path: opts.baseline,
+                config_path: opts.config_path.as_deref(),
                 command: opts.surface.command(),
                 config: self.config(),
                 quiet: opts.flags.contains(CheckFlags::QUIET),

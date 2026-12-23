@@ -886,6 +886,12 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
                 emit_input_error(&format!("failed to read baseline: {error}"), opts.output)
             })?;
         let file = BaselineFile::parse(&content).map_err(|error| {
+            let error = BaselineFile::with_migration_path(
+                &error,
+                path,
+                opts.root,
+                opts.config_path.as_deref(),
+            );
             emit_input_error(
                 &format!("failed to parse baseline {shown}: {error}"),
                 opts.output,

@@ -1548,6 +1548,8 @@ fn check_print_flags(opts: &CheckOptions<'_>, result: &CheckResult) -> PrintChec
 struct BaselineIo<'a> {
     save_path: Option<&'a std::path::Path>,
     load_path: Option<&'a std::path::Path>,
+    /// The config that the command names, for the migration advice.
+    config_path: Option<&'a std::path::Path>,
     /// The subcommand that runs, for the `recheck-baseline` next step and the
     /// regenerate hint. The baseline file format stays `dead-code`.
     command: &'static str,

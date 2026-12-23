@@ -24,7 +24,14 @@ fn shared_v4_migration_cli_reports() {
             "{name}: {} {}",
             result.stdout, result.stderr
         );
-        let actual: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+        let mut actual: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+        // The bridge has no such note, so the shared cases leave it out.
+        if result.code == 0 {
+            let notes = actual["notes"].as_array_mut().unwrap();
+            let all = notes.len();
+            notes.retain(|note| !note.as_str().unwrap().contains("must use the v4 fields"));
+            assert_eq!(all - notes.len(), 1, "{name}: {notes:?}");
+        }
         let mut report = expected["output"].clone();
         if !super::EMITS_V4_ENVELOPE {
             let fields = report.as_object_mut().unwrap();

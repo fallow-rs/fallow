@@ -79,6 +79,14 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
     }
 }
 
+/// The baseline file of a run.
+pub(super) struct HealthBaselineFile<'a> {
+    pub(super) path: &'a std::path::Path,
+    pub(super) root: &'a std::path::Path,
+    /// The config that the command names, for the migration advice.
+    pub(super) config_path: Option<&'a std::path::Path>,
+}
+
 pub(super) struct LoadedHealthBaseline {
     pub(super) data: HealthBaselineData,
     pub(super) staleness: fallow_output::BaselineStaleness,
@@ -92,13 +100,17 @@ pub(super) struct LoadedHealthBaseline {
 /// advice is printed: a baseline re-saved from a scoped run would carry only
 /// the scoped findings and silently gut the gate.
 pub(super) fn load_health_baseline(
-    baseline_path: &std::path::Path,
+    file: &HealthBaselineFile<'_>,
     findings: &mut Vec<fallow_output::ComplexityViolation>,
-    root: &std::path::Path,
     flags: super::HealthExecutionFlags,
     settings: &BaselineSettings,
     scope_reasons: fallow_output::BaselineScopeReasons,
 ) -> Result<LoadedHealthBaseline, HealthError> {
+    let HealthBaselineFile {
+        path: baseline_path,
+        root,
+        config_path,
+    } = *file;
     let quiet = flags.contains(super::HealthExecutionFlags::QUIET);
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
@@ -111,8 +123,10 @@ pub(super) fn load_health_baseline(
     };
     let baseline = BaselineFile::parse(&json)
         .map_err(|error| {
-            let detail =
-                unupgradable_legacy_health_error(&json, baseline_path, root).unwrap_or(error);
+            let detail = unupgradable_legacy_health_error(&json, baseline_path, root)
+                .unwrap_or_else(|| {
+                    BaselineFile::with_migration_path(&error, baseline_path, root, config_path)
+                });
             HealthError::message(
                 format!("failed to parse health baseline {shown}: {detail}"),
                 2,
@@ -209,30 +223,14 @@ fn unupgradable_legacy_health_error(
     } else {
         return None;
     };
-    let canonical_baseline = dunce::canonicalize(baseline_path).ok();
-    let stripped = baseline_path.strip_prefix(root).ok().or_else(|| {
-        canonical_baseline
-            .as_deref()
-            .and_then(|path| path.strip_prefix(root).ok())
-    });
-    let from_root = stripped.is_some();
-    let raw_rel = stripped.unwrap_or(baseline_path).to_string_lossy();
-    let rel = if std::path::MAIN_SEPARATOR == '\\' {
-        raw_rel.replace('\\', "/")
-    } else {
-        raw_rel.into_owned()
-    };
-    let guarded = if rel.starts_with('-') {
-        format!("./{rel}")
-    } else {
-        rel
-    };
+    let from_root = baseline_path.strip_prefix(root).is_ok()
+        || dunce::canonicalize(baseline_path).is_ok_and(|path| path.starts_with(root));
     let prefix = if from_root {
         "From the project root, save"
     } else {
         "Save"
     };
-    match fallow_types::display_text::shell_word(&guarded) {
+    match crate::baseline::root_relative_arg(baseline_path, root) {
         Some(arg) => Some(format!(
             "{reason}. {prefix} a v4 identity baseline with `fallow health --save-baseline {arg}`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
         )),
@@ -432,9 +430,12 @@ mod tests {
         // Lower moved finding to moderate and load in identity mode.
         let mut moved_moderate = vec![make(new_path, fallow_output::FindingSeverity::Moderate)];
         let loaded = super::load_health_baseline(
-            &baseline_path,
+            &super::HealthBaselineFile {
+                path: &baseline_path,
+                root,
+                config_path: None,
+            },
             &mut moved_moderate,
-            root,
             crate::health::HealthExecutionFlags::QUIET,
             &settings,
             fallow_output::BaselineScopeReasons::empty(),

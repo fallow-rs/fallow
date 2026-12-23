@@ -310,6 +310,30 @@ fn health_applies_the_health_key() {
     assert_eq!(finding_names(&report), names, "{report:#}");
 }
 
+/// The advice names the file and the root, because a caller of the typed runner
+/// can have another working directory.
+#[test]
+fn a_v3_duplication_baseline_error_names_the_file_to_convert() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path(), r#"{"duplication": "duplication.json"}"#);
+    write(&root, "duplication.json", r#"{"clone_groups":[]}"#);
+    let error = run_duplication(&DuplicationOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            ..AnalysisOptions::default()
+        },
+        ..DuplicationOptions::default()
+    })
+    .expect_err("a v3 baseline fails the run");
+    assert_eq!(error.code.as_deref(), Some("FALLOW_BASELINE_INVALID"));
+    for part in [
+        "fallow migrate v4 --root ",
+        " --baseline duplication.json --write`",
+    ] {
+        assert!(error.message.contains(part), "{}", error.message);
+    }
+}
+
 #[test]
 fn duplication_applies_the_duplication_key() {
     let dir = tempfile::tempdir().expect("tempdir");

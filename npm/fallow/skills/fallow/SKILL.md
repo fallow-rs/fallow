@@ -415,7 +415,8 @@ Run `fallow migrate v4 --format json --quiet` to preview the edits. Review
 baselines, suppression comments, workspace scripts and CI files. Check each
 manual replacement at the reported path and line. For a count baseline at a
 custom path, pass `--regression-baseline ci/counts.json` to both commands.
-Keep the saved counts when you upgrade.
+Keep the saved counts when you upgrade. For a saved baseline that only a command
+option names, repeat both commands with `--baseline <path>`.
 
 A removed selection flag exits with code 2. Use the replacement in the error.
 For several rules on the same command, combine the codes in one list, for

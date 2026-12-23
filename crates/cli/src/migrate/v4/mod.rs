@@ -41,7 +41,9 @@ pub enum Upgrade {
     /// Preview the v4 upgrade of project files and baselines.
     ///
     /// Check the diff before you use --write. Use --regression-baseline
-    /// to select a count baseline outside the default location.
+    /// to select a count baseline outside the default location. Use
+    /// --baseline to also convert a saved baseline that the config does
+    /// not name. Repeat the command for each such file.
     /// Use --config to select a config in the project.
     V4 {
         /// Apply the changes in the preview.
@@ -67,7 +69,10 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     let result = plan(
         dispatch.root,
         dispatch.cli.config.as_deref(),
-        dispatch.cli.regression_baseline.as_deref(),
+        &NamedFiles {
+            regression: dispatch.cli.regression_baseline.as_deref(),
+            baseline: dispatch.cli.baseline.as_deref(),
+        },
         preserve_v3_defaults,
     )
     .and_then(|plan| {
@@ -82,9 +87,42 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     }
 }
 
+/// The saved results that the command line names.
+#[derive(Clone, Copy, Default)]
+struct NamedFiles<'a> {
+    regression: Option<&'a Path>,
+    baseline: Option<&'a Path>,
+}
+
+impl NamedFiles<'_> {
+    fn add_baseline(
+        &self,
+        plan: &mut Plan,
+        settings: &FallowConfig,
+        clones: &mut support::CloneKeys<'_>,
+    ) -> Result<(), String> {
+        let Some(path) = self.baseline else {
+            return Ok(());
+        };
+        let path = below_root(&plan.root, path);
+        support::add_named_baseline(plan, settings, clones, &path)
+    }
+}
+
+/// A script that reads an array of a v3 report finds nothing in a v4 report,
+/// so a check in this script can pass. The migration cannot find such scripts.
+const REPORT_READERS_NOTE: &str = "Scripts that read the JSON report or a baseline file must use the v4 fields. A script that reads the v3 fields can find nothing and pass without a check. See https://github.com/fallow-rs/fallow/blob/main/docs/backwards-compatibility.md#json-output-schema";
+
 /// The JSON report has one list of notes. The required steps come last.
 fn json_plan(plan: &Plan, write: bool) -> Result<Value, serde_json::Error> {
-    let notes = plan.notes.iter().chain(&plan.required).cloned().collect();
+    let notes = plan
+        .notes
+        .iter()
+        .map(String::as_str)
+        .chain([REPORT_READERS_NOTE])
+        .chain(plan.required.iter().map(String::as_str))
+        .map(str::to_owned)
+        .collect();
     support::report_json(!write, plan.changes(), notes)
 }
 
@@ -112,6 +150,7 @@ fn human_report(plan: &Plan, write: bool) -> String {
             "Preview only. Review the changes, then repeat the command with --write.\n"
         }
     });
+    out.extend(["Note: ", REPORT_READERS_NOTE, "\n"]);
     if !plan.required.is_empty() {
         out.push_str("\nRequired steps after the migration:\n");
         for step in &plan.required {
@@ -203,7 +242,7 @@ fn effective_config(
 
 fn plan_without_config(
     mut plan: Plan,
-    regression: Option<&Path>,
+    named: &NamedFiles<'_>,
     preserve: bool,
 ) -> Result<Plan, String> {
     let mut defaults = json!({});
@@ -221,7 +260,13 @@ fn plan_without_config(
     } else {
         rule_codes::note_lower_defaults(&Value::Null, &mut plan.notes)?;
     }
-    add_regressions(&mut plan, regression)?;
+    add_regressions(&mut plan, named.regression)?;
+    let root = plan.root.clone();
+    named.add_baseline(
+        &mut plan,
+        &support::load_upgraded_settings(&defaults)?,
+        &mut support::CloneKeys::new(&root),
+    )?;
     invocation_files::add(
         &mut plan,
         &[],
@@ -245,6 +290,7 @@ fn add_package_baselines(
     plan: &mut Plan,
     path: &Path,
     shared: ConfigUpgrade,
+    named: &NamedFiles<'_>,
 ) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing config directory")?;
     let mut merged = settled_config(dir, path, shared)?;
@@ -252,8 +298,9 @@ fn add_package_baselines(
     config_paths::retain_saved(&plan.root, &mut merged);
     let root = plan.root.clone();
     let settings = support::load_package_settings(merged, dir, &root)?;
-    support::add_baselines(plan, &settings, &mut support::CloneKeys::new(&root))?;
-    Ok(())
+    let mut clones = support::CloneKeys::new(&root);
+    support::add_baselines(plan, &settings, &mut clones)?;
+    named.add_baseline(plan, &settings, &mut clones)
 }
 
 /// The merged values of a shared config after the migration in its own `dir`.
@@ -305,7 +352,7 @@ fn plan_below_config(
     mut plan: Plan,
     dir: &Path,
     path: &Path,
-    regression: Option<&Path>,
+    named: &NamedFiles<'_>,
     preserve: bool,
 ) -> Result<Plan, String> {
     // A package run must neither edit its ancestor nor create a local
@@ -320,11 +367,12 @@ fn plan_below_config(
     plan.notes
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path.clone(), settings);
-    add_regressions(&mut plan, regression)?;
+    add_regressions(&mut plan, named.regression)?;
     let gates = health_gates::HealthGateOptions::from_config(preserve, &shared.effective);
-    if config_paths::has_saved_baseline(&plan.root, &shared.effective)? {
+    if named.baseline.is_some() || config_paths::has_saved_baseline(&plan.root, &shared.effective)?
+    {
         let shared = upgrade_config(&mut dropped, &path, shared, preserve)?;
-        add_package_baselines(&mut plan, &path, shared)?;
+        add_package_baselines(&mut plan, &path, shared, named)?;
     }
     invocation_files::add(
         &mut plan,
@@ -431,7 +479,7 @@ fn upgrade_config(
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
-    regression: Option<&Path>,
+    named: &NamedFiles<'_>,
     preserve: bool,
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
@@ -441,10 +489,10 @@ fn plan(
         None => support::try_find_config_file(&root)?,
     };
     let Some(path) = path else {
-        return plan_without_config(plan, regression, preserve);
+        return plan_without_config(plan, named, preserve);
     };
     if let Some(dir) = ancestor_config_dir(&root, &path) {
-        return plan_below_config(plan, &dir, &path, regression, preserve);
+        return plan_below_config(plan, &dir, &path, named, preserve);
     }
     let mut file = Edit::read(&root, &path)?;
     let format = config_format(&path);
@@ -460,7 +508,7 @@ fn plan(
         local_extends,
     } = upgrade_config(&mut plan, &path, config, preserve)?;
     extract_embedded_regression(&mut plan, &path, &before)?;
-    add_regressions(&mut plan, regression)?;
+    add_regressions(&mut plan, named.regression)?;
     if !preserve {
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
@@ -483,6 +531,7 @@ fn plan(
         rustc_hash::FxHashMap::default()
     };
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
+    named.add_baseline(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();

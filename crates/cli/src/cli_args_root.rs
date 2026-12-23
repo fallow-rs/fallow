@@ -218,8 +218,9 @@ pub struct GlobalArgs {
     pub max_file_size: Option<u32>,
 
     /// Compare findings against a saved baseline file. Supported by bare
-    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other
-    /// subcommands reject it. In bare combined mode, this applies to dead-code
+    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For
+    /// `migrate v4`, it names a saved baseline to convert. Other subcommands
+    /// reject it. In bare combined mode, this applies to dead-code
     /// findings only. Set `baselines.health` and `baselines.duplication` for the other analyses.
     #[arg(
         hide_short_help = true,
