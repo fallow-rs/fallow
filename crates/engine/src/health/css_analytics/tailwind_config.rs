@@ -17,18 +17,52 @@ use oxc_ast::ast::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::CssTokenSets;
+use super::tailwind_directives::TailwindDirectives;
+
 /// The theme reads of one configuration file.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum ConfigThemeReads {
+enum ConfigThemeReads {
     /// The file can read any token, or Fallow cannot read the file.
     Unknown,
     /// The file reads only the tokens that these strings name.
     Named(Vec<String>),
 }
 
+impl CssTokenSets {
+    pub(super) fn record_tailwind_directives(&mut self, directives: TailwindDirectives, rel: &str) {
+        self.has_opaque_theme_reader |= directives.has_plugin;
+        self.tailwind_configs.extend(
+            directives
+                .configs
+                .into_iter()
+                .map(|path| (rel.to_owned(), path)),
+        );
+    }
+
+    /// Credit the theme tokens that the Tailwind `@config` files read.
+    pub(super) fn record_tailwind_configs(&mut self, root: &Path) {
+        for (stylesheet, path) in &self.tailwind_configs {
+            let stylesheet = root.join(stylesheet);
+            let base = stylesheet.parent().unwrap_or(root);
+            match config_theme_reads(root, base, path) {
+                ConfigThemeReads::Unknown => self.has_opaque_theme_reader = true,
+                ConfigThemeReads::Named(texts) => {
+                    for text in texts {
+                        self.theme_var_reads
+                            .extend(custom_property_names(&text).map(str::to_owned));
+                        // A theme prefix changes the name to `--tw-color-brand`.
+                        self.apply_tokens.insert(text);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The theme reads of the file that `@config "<specifier>"` in the directory
 /// `base` loads. Only a relative path inside `root` is read.
-pub(super) fn config_theme_reads(root: &Path, base: &Path, specifier: &str) -> ConfigThemeReads {
+fn config_theme_reads(root: &Path, base: &Path, specifier: &str) -> ConfigThemeReads {
     config_file(root, base, specifier)
         .and_then(|path| {
             let source = std::fs::read_to_string(&path).ok()?;
@@ -441,7 +475,7 @@ fn required_tailwind_data(value: &Expression<'_>) -> Option<TailwindData> {
 }
 
 /// The names of the custom properties in `text`, without the leading dashes.
-pub(super) fn custom_property_names(text: &str) -> impl Iterator<Item = &str> {
+fn custom_property_names(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_')))
         .filter_map(|word| word.strip_prefix("--"))
         .filter(|name| !name.is_empty())

@@ -38,8 +38,7 @@ use markup_scan::*;
 use near_duplicates::*;
 use preprocessor::*;
 use reference_surface::*;
-use tailwind_config::*;
-use tailwind_directives::*;
+use tailwind_directives::TailwindDirectives;
 use theme_tokens::*;
 use token_consumers::*;
 
@@ -200,9 +199,8 @@ struct CssTokenSets {
     /// Located class-shaped tokens inside `@apply` bodies: `(token, path, line)`.
     apply_uses_located: Vec<(String, String, u32)>,
     /// `true` when a stylesheet has a Tailwind `@plugin`, or an `@config` file
-    /// that can read any token. A plugin reads theme tokens via `theme()` /
-    /// `addUtilities` invisibly to the markup / CSS / `var()` scan, so the
-    /// unused-theme-token candidate hard-abstains (the DI blind spot).
+    /// that can read any token. The scan does not see these reads, so the
+    /// unused-theme-token candidate hard-abstains.
     has_opaque_theme_reader: bool,
     /// The Tailwind `@config` at-rules: the stylesheet and the path.
     tailwind_configs: rustc_hash::FxHashSet<(String, String)>,
@@ -467,35 +465,6 @@ impl CssTokenSets {
                 .map(|(name, line)| (name, rel.to_owned(), line)),
         );
         self.has_opaque_theme_reader |= tokens.has_plugin_directive;
-    }
-
-    fn record_tailwind_directives(&mut self, directives: TailwindDirectives, rel: &str) {
-        self.has_opaque_theme_reader |= directives.has_plugin;
-        self.tailwind_configs.extend(
-            directives
-                .configs
-                .into_iter()
-                .map(|path| (rel.to_owned(), path)),
-        );
-    }
-
-    /// Credit the theme tokens that the Tailwind `@config` files read.
-    fn record_tailwind_configs(&mut self, root: &std::path::Path) {
-        for (stylesheet, path) in &self.tailwind_configs {
-            let stylesheet = root.join(stylesheet);
-            let base = stylesheet.parent().unwrap_or(root);
-            match config_theme_reads(root, base, path) {
-                ConfigThemeReads::Unknown => self.has_opaque_theme_reader = true,
-                ConfigThemeReads::Named(texts) => {
-                    for text in texts {
-                        self.theme_var_reads
-                            .extend(custom_property_names(&text).map(str::to_owned));
-                        // A theme prefix changes the name to `--tw-color-brand`.
-                        self.apply_tokens.insert(text);
-                    }
-                }
-            }
-        }
     }
 
     /// Group unused CSS at-rule entities: `@property` registrations never read
@@ -1081,6 +1050,7 @@ struct ParsedCssItem {
     from_preprocessor: bool,
 }
 
+#[derive(Default)]
 struct ParsedCssFile {
     rel: String,
     reported: bool,
@@ -1116,13 +1086,8 @@ fn parse_css_file(
 
     let (Some((relative, kind)), Some(source)) = (css_target, source) else {
         return class_inventory.map(|inv| ParsedCssFile {
-            rel: String::new(),
-            reported: false,
-            scoped_unused: None,
-            keyframe_hints: None,
-            tailwind_directives: TailwindDirectives::default(),
-            items: Vec::new(),
             class_inventory: Some(inv),
+            ..ParsedCssFile::default()
         });
     };
 
