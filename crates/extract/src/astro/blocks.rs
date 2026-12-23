@@ -81,87 +81,20 @@ pub(super) struct Markup {
 
 impl Markup {
     pub fn scan(source: &str) -> Self {
-        let mut blocks = Vec::new();
-        let mut comments = Vec::new();
-        let mut hosts: Vec<(Tag, usize)> = Vec::new();
-        let mut in_page = Vec::new();
-        let markers: Vec<_> = MARKER_RE
-            .captures_iter(source)
-            .filter_map(|captures| Some((captures.get(0)?.range(), marker_kind(&captures))))
-            .collect();
-        let mut ends = CommentEnds::default();
-        // After one search without a result, no later search for the same
-        // closing tag can succeed, so the total work stays linear.
-        let mut unclosed = Vec::new();
-        let mut markers_seen = 0;
-        let mut cursor = 0;
+        let mut scanner = Scanner::new(source);
         let mut openings = openings(source).into_iter().peekable();
         loop {
-            while openings.next_if(|tag| tag.start < cursor).is_some() {}
-            markers_seen += markers[markers_seen..].partition_point(|(at, _)| at.start < cursor);
-            let marker = markers.get(markers_seen);
-            let opening_is_next = openings
-                .peek()
-                .is_some_and(|tag| marker.is_none_or(|(at, _)| tag.start < at.start));
-            if opening_is_next && let Some(mut block) = openings.next() {
-                cursor = block.end;
-                if block.self_closing {
-                    if block.tag.has_raw_body() {
-                        blocks.push(block);
-                    }
-                    continue;
-                }
-                if !block.tag.has_raw_body() {
-                    hosts.push((block.tag, block.start));
-                    continue;
-                }
-                if unclosed.contains(&block.tag) {
-                    continue;
-                }
-                let first = markers_seen
-                    + markers[markers_seen..].partition_point(|(at, _)| at.start < block.end);
-                let close = markers[first..]
-                    .iter()
-                    .find(|(_, kind)| *kind == Marker::Close(block.tag));
-                if let Some((close, _)) = close {
-                    block.body.end = close.start;
-                    block.end = close.end;
-                    cursor = close.end;
-                    blocks.push(block);
-                } else {
-                    unclosed.push(block.tag);
-                }
-                continue;
-            }
-            let Some((at, kind)) = marker else {
-                break;
-            };
-            cursor = at.end;
-            match kind {
-                Marker::Close(tag) => {
-                    if let Some(open) = hosts.iter().rposition(|(host, _)| host == tag) {
-                        in_page.push((hosts[open].1, at.end));
-                        hosts.truncate(open);
-                    }
-                }
-                Marker::HtmlComment => {
-                    if let Some(end) = ends.html(source, at.end) {
-                        comments.push((at.start, end));
-                        cursor = end;
-                    }
-                }
-                Marker::ExpressionComment => {
-                    if let Some(end) = ends.expression(source, at.end) {
-                        cursor = end;
-                    }
-                }
+            while openings.next_if(|tag| tag.start < scanner.cursor).is_some() {}
+            let marker = scanner.next_marker();
+            let opening =
+                openings.next_if(|tag| marker.as_ref().is_none_or(|(at, _)| tag.start < at.start));
+            match (opening, marker) {
+                (Some(block), _) => scanner.open(block),
+                (None, Some((at, kind))) => scanner.mark(&at, kind),
+                (None, None) => break,
             }
         }
-        let in_page = merge_ranges(in_page);
-        for block in &mut blocks {
-            block.stays_in_page = pos_in_ranges(&in_page, block.start);
-        }
-        Self { blocks, comments }
+        scanner.finish()
     }
 
     pub fn blocks(&self, tag: Tag) -> impl Iterator<Item = &Block> {
@@ -182,6 +115,118 @@ impl Markup {
                 .chain(self.comments.iter().copied())
                 .collect(),
         )
+    }
+}
+
+/// The state of the forward pass of [`Markup::scan`].
+struct Scanner<'s> {
+    source: &'s str,
+    markers: Vec<(Range<usize>, Marker)>,
+    /// The number of markers before `cursor`.
+    markers_seen: usize,
+    cursor: usize,
+    ends: CommentEnds,
+    /// After one search without a result, no later search for the same closing
+    /// tag can succeed, so the total work stays linear.
+    unclosed: Vec<Tag>,
+    hosts: Vec<(Tag, usize)>,
+    in_page: Vec<(usize, usize)>,
+    blocks: Vec<Block>,
+    comments: Vec<(usize, usize)>,
+}
+
+impl<'s> Scanner<'s> {
+    fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            markers: MARKER_RE
+                .captures_iter(source)
+                .filter_map(|captures| Some((captures.get(0)?.range(), marker_kind(&captures))))
+                .collect(),
+            markers_seen: 0,
+            cursor: 0,
+            ends: CommentEnds::default(),
+            unclosed: Vec::new(),
+            hosts: Vec::new(),
+            in_page: Vec::new(),
+            blocks: Vec::new(),
+            comments: Vec::new(),
+        }
+    }
+
+    /// The index of the first marker at or after `position`.
+    fn marker_index(&self, position: usize) -> usize {
+        self.markers_seen
+            + self.markers[self.markers_seen..].partition_point(|(at, _)| at.start < position)
+    }
+
+    fn next_marker(&mut self) -> Option<(Range<usize>, Marker)> {
+        self.markers_seen = self.marker_index(self.cursor);
+        self.markers.get(self.markers_seen).cloned()
+    }
+
+    fn open(&mut self, block: Block) {
+        self.cursor = block.end;
+        match (block.tag.has_raw_body(), block.self_closing) {
+            (true, true) => self.blocks.push(block),
+            (true, false) => self.open_raw(block),
+            (false, true) => {}
+            (false, false) => self.hosts.push((block.tag, block.start)),
+        }
+    }
+
+    /// Read the raw body of `block` up to its closing tag.
+    fn open_raw(&mut self, mut block: Block) {
+        if self.unclosed.contains(&block.tag) {
+            return;
+        }
+        let close = self.markers[self.marker_index(block.end)..]
+            .iter()
+            .find(|(_, kind)| *kind == Marker::Close(block.tag));
+        let Some((close, _)) = close else {
+            self.unclosed.push(block.tag);
+            return;
+        };
+        block.body.end = close.start;
+        block.end = close.end;
+        self.cursor = close.end;
+        self.blocks.push(block);
+    }
+
+    fn mark(&mut self, at: &Range<usize>, kind: Marker) {
+        self.cursor = at.end;
+        match kind {
+            Marker::Close(tag) => self.close_host(tag, at.end),
+            Marker::HtmlComment => {
+                if let Some(end) = self.ends.html(self.source, at.end) {
+                    self.comments.push((at.start, end));
+                    self.cursor = end;
+                }
+            }
+            Marker::ExpressionComment => {
+                if let Some(end) = self.ends.expression(self.source, at.end) {
+                    self.cursor = end;
+                }
+            }
+        }
+    }
+
+    fn close_host(&mut self, tag: Tag, end: usize) {
+        if let Some(open) = self.hosts.iter().rposition(|(host, _)| *host == tag) {
+            self.in_page.push((self.hosts[open].1, end));
+            self.hosts.truncate(open);
+        }
+    }
+
+    fn finish(mut self) -> Markup {
+        let in_page = merge_ranges(self.in_page);
+        for block in &mut self.blocks {
+            block.stays_in_page = pos_in_ranges(&in_page, block.start);
+        }
+        Markup {
+            blocks: self.blocks,
+            comments: self.comments,
+        }
     }
 }
 
