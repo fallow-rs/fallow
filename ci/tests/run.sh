@@ -1416,7 +1416,7 @@ else
 fi
 assert_contains "$(cat "$CI_API_FAIL_WORK/mock.log")" "fallow ci post-review --provider gitlab" \
   "review.sh: delegates provider review posting to Rust"
-if /usr/bin/grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
   fail "review.sh: does not call curl POST for review posting" "$(cat "$CI_API_FAIL_WORK/mock.log")"
 else
   pass "review.sh: does not call curl POST for review posting"
@@ -1542,7 +1542,7 @@ rm -f "$CI_API_FAIL_WORK/fallow-skip-reason.txt" "$CI_API_FAIL_WORK/fallow-dedup
   FALLOW_API_RETRIES=1 \
   FALLOW_API_RETRY_DELAY=0 \
   bash "$SCRIPTS_DIR/comment.sh" >/dev/null)
-if /usr/bin/grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
   pass "comment.sh: delegates MR summary posting to Rust"
 else
   fail "comment.sh: delegates MR summary posting to Rust" "$(cat "$CI_API_FAIL_WORK/mock.log")"
