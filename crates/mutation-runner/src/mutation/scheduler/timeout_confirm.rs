@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap;
 use super::control::{ControlMemo, note_control_failures};
 use super::reserve::PhaseDeadline;
 use super::retry_set::{WideTime, retry_order};
+use super::split::{estimate_ms_of, files_of};
 use super::stored::journal_verdict;
 use super::verdict::{ConfirmKind, FirstRun, KillEvidence, PendingConfirm, RetryDecision};
 use super::{
@@ -28,8 +29,8 @@ struct TimeoutConfirmQueue {
 }
 
 impl TimeoutConfirmQueue {
-    fn queue(&mut self, job: &Job, entry: PendingConfirm) {
-        let next = match entry.kind {
+    fn queue(&mut self, facts: &DryRunFacts, job: &Job, entry: PendingConfirm) {
+        let next = match &entry.kind {
             ConfirmKind::TimeoutSurvivor => job.clone().for_timeout_confirmation(),
             ConfirmKind::ErrorKill(_) => Job {
                 flags: job
@@ -38,6 +39,7 @@ impl TimeoutConfirmQueue {
                     .without(JobFlags::WATCHDOG_RETRY),
                 ..job.clone()
             },
+            ConfirmKind::EitherKiller(killers) => job.clone().for_killers(facts, killers),
         };
         self.pending.insert(job.id.clone(), entry);
         self.jobs.push(next);
@@ -62,18 +64,23 @@ impl TimeoutConfirmQueue {
 /// Records an attempt that needs a confirmation. The recorded result stays when
 /// the budget ends before the confirmation. A survivor of a timeout is a
 /// result. An unconfirmed `error` kill is not, so the earlier result stays.
+/// Two `error` kills by different tests are `flaky`.
 fn record_provisional(
     kind: &ConfirmKind,
     workers: usize,
     outcome: &mut ScheduleOutcome,
     (facts, memo): (&DryRunFacts, &ControlMemo),
     job: Job,
-    attempt: Attempt,
+    mut attempt: Attempt,
 ) {
     let id = job.id.clone();
     let earlier = match kind {
         ConfirmKind::TimeoutSurvivor => None,
         ConfirmKind::ErrorKill(_) => outcome.results.get(&id).cloned(),
+        ConfirmKind::EitherKiller(_) => {
+            attempt.status = MutantStatus::Flaky;
+            None
+        }
     };
     record(workers, outcome, facts, memo, job, attempt);
     if let Some(earlier) = earlier {
@@ -179,6 +186,7 @@ pub(super) fn retry_suspects(
                 let memo = (facts, runner.memo);
                 record_provisional(&kind, workers, outcome, memo, job.clone(), attempt.clone());
                 confirm.queue(
+                    facts,
                     &job,
                     PendingConfirm {
                         kind,
@@ -210,6 +218,26 @@ pub(super) fn retry_suspects(
 }
 
 impl Job {
+    /// Builds the run of only the two tests that each ended one run in an
+    /// `error` kill. The second killer had no control run yet, so the job is
+    /// no [`JobFlags::ERROR_KILL_RETRY`]: under load, a new `error` kill gets
+    /// a control run. The timeouts stay those of the whole job.
+    fn for_killers(self, facts: &DryRunFacts, killers: &[String; 2]) -> Self {
+        let tests = killers.to_vec();
+        Self {
+            test_files: files_of(facts, &tests),
+            estimate_ms: estimate_ms_of(facts, &tests),
+            tests,
+            confirmation: None,
+            first_tests: Vec::new(),
+            flags: self
+                .flags
+                .without(JobFlags::ERROR_KILL_RETRY)
+                .without(JobFlags::WATCHDOG_RETRY),
+            ..self
+        }
+    }
+
     /// Builds the confirmation job after an unsettled `timeout` whose
     /// doubled-timeout retry returned `survived`. When the job has whole-file
     /// confirmation tests, widens to them and keeps the timeout and loop
@@ -280,11 +308,17 @@ fn confirm_retries(
             RetryDecision::Confirm(kind) => {
                 let memo = (facts, runner.memo);
                 record_provisional(&kind, workers, outcome, memo, job.clone(), attempt);
-                next.queue(&job, PendingConfirm { kind, ..entry });
+                next.queue(facts, &job, PendingConfirm { kind, ..entry });
                 continue;
             }
             RetryDecision::Final(verdict) => verdict,
         };
+        // The run of the two killers is no list of the covering tests.
+        let covering_tests = match entry.kind {
+            ConfirmKind::EitherKiller(_) => outcome.results.remove(&id),
+            ConfirmKind::TimeoutSurvivor | ConfirmKind::ErrorKill(_) => None,
+        }
+        .map(|provisional| provisional.covering_tests);
         record(
             workers,
             outcome,
@@ -296,6 +330,9 @@ fn confirm_retries(
         if let Some(result) = outcome.results.get_mut(&id) {
             result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
             result.attempts = entry.attempts;
+            if let Some(covering_tests) = covering_tests {
+                result.covering_tests = covering_tests;
+            }
         }
     }
     Ok(next)

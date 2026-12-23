@@ -1412,7 +1412,8 @@ exception (see [Timeouts](#timeouts)).
 | `timeout` | `killed` | `killed` (after confirmation when an error kill occurs under load) |
 | `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
 | `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
-| `killed` (non-assertion error under load) | `killed` | `killed` |
+| `killed` (non-assertion error under load) | `killed` by the same test, or by an assertion failure | `killed` |
+| `killed` (non-assertion error under load) | `killed` by an error of another test | run of the two killing tests: `killed` when one of them fails again, else `flaky` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1515,11 +1516,28 @@ exception (see [Timeouts](#timeouts)).
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
   `killed` verdict. The same rule applies to such a kill in the retry of a
-  timeout or a survivor, also after a pass in a shared process. The two kills
-  must have the same first killing test, or in kill-matrix mode the same
-  killing tests. Otherwise the mutant is `flaky`. When the `--time-budget`
-  deadline ends before the repeat of a retry kill, the kill does not count.
-  The mutant keeps the status that it had before that kill.
+  timeout or a survivor, also after a pass in a shared process. When the
+  `--time-budget` deadline ends before the repeat of a retry kill, the kill
+  does not count. The mutant keeps the status that it had before that kill.
+- The test files of a run do not always finish in the same order. Thus two
+  runs of one detected mutant can name different first killing tests (issue
+  #7301). These rules decide the repeat of a non-assertion `error` kill:
+  - A kill by the same first killing test is `killed`.
+  - An assertion failure of another test is also `killed`, because an
+    assertion kill needs no repeat.
+  - For an `error` of another test, the mutant runs one more time with only
+    the two killing tests. It is `killed` when one of them fails again. Two
+    unrelated transient errors do not repeat, so that mutant is `flaky`.
+    Under recent load, a failure in this run also gets a control run. When
+    the `--time-budget` deadline ends before this run, the mutant is `flaky`.
+  - In kill-matrix mode, the two runs must have the same killing tests, or
+    the second run must be a kill by an assertion failure. Otherwise the
+    mutant is `flaky`.
+  - A target run of `--kill-matrix-for` must have the same killing tests.
+  The added time is one run of two tests, and at most one control run, for
+  each mutant with two `error` kills by different tests. The pass also starts
+  its companions and dry-runs the test files of these tests. A run without
+  such a mutant takes no added time.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active
