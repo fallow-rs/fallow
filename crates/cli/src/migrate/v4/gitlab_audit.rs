@@ -51,6 +51,10 @@ impl AuditJobs {
         }
     }
 
+    pub(super) fn jobs(&self) -> &Jobs {
+        &self.jobs
+    }
+
     pub(super) fn resolve_jobs(mut self, notes: &mut Vec<String>) -> FxHashMap<String, SharedArgs> {
         let mut shared = std::mem::take(&mut self.shared);
         let parents = self.jobs.parents();

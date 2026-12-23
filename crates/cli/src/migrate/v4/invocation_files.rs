@@ -18,6 +18,8 @@ mod removed_inputs;
 mod script_files;
 #[path = "threshold_notes.rs"]
 mod threshold_notes;
+#[path = "unused_inputs.rs"]
+mod unused_inputs;
 use rustc_hash::FxHashSet;
 pub(super) use script_files::task_runner_commands;
 use script_files::{command_files, other_files};
@@ -93,6 +95,7 @@ struct Invocation {
     edit: Edit,
     kind: Kind,
     notes: Vec<Note>,
+    notices: Vec<Note>,
     yaml: Option<support::yaml::YamlDocument>,
     includes: Vec<std::path::PathBuf>,
 }
@@ -109,6 +112,7 @@ impl Invocation {
             mut edit,
             kind,
             mut notes,
+            notices,
             yaml,
             ..
         } = self;
@@ -118,7 +122,7 @@ impl Invocation {
             pipeline: pipeline.clone(),
             format_from_env: edit.before().contains("FALLOW_FORMAT"),
             gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
-            notices: Vec::new(),
+            notices,
         };
         let after = match kind {
             Kind::PackageJson => package_json(edit.before(), &mut notes, &mut mode),
@@ -215,6 +219,7 @@ pub(super) fn add(
             edit,
             kind,
             notes,
+            notices: Vec::new(),
             yaml: None,
             includes: Vec::new(),
         };
@@ -249,8 +254,14 @@ pub(super) fn add(
     }
     // A parent job can appear in a later include. Keep the original file order for the plan.
     let mut job_notes = Vec::new();
-    let shared = collect_audit_jobs(&root, &ci_files).resolve_jobs(&mut job_notes);
-    for file in ci_files {
+    let jobs = collect_audit_jobs(&root, &ci_files);
+    let mut unused = unused_inputs::gitlab_notes(jobs.jobs());
+    let shared = jobs.resolve_jobs(&mut job_notes);
+    for mut file in ci_files {
+        if matches!(file.kind, Kind::GitLab) {
+            let path = display_path(std::path::Path::new(""), &file.edit.path);
+            file.notices = unused.remove(&path).unwrap_or_default();
+        }
         changed |= file.rewrite(plan, health_gates, &shared, &pipeline)?;
     }
     plan.notes.extend(job_notes);
@@ -1071,6 +1082,8 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     };
     mode.notices
         .extend(command_notes::workflow_notes(source, document.root()));
+    mode.notices
+        .extend(unused_inputs::action_notes(source, document.root()));
     mode.notices.extend(super::action_outputs::version_notes(
         source,
         document.root(),

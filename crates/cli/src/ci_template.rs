@@ -14,6 +14,18 @@ struct VendoredFile {
 
 const GITLAB_TEMPLATE: &str = include_str!("../templates/ci/gitlab-ci.yml");
 
+/// The rows of the input table that the CI wrappers check before a run. Each
+/// row has the Action input, the GitLab variable, the type of the value and
+/// the commands that use it.
+pub fn input_rules() -> impl Iterator<Item = &'static str> {
+    GITLAB_TEMPLATE
+        .split_once("<<'INPUT_RULES'\n")
+        .map_or("", |(_, rows)| rows)
+        .lines()
+        .map(str::trim)
+        .take_while(|row| *row != "INPUT_RULES")
+}
+
 const GITLAB_FILES: &[VendoredFile] = &[
     VendoredFile {
         path: "ci/gitlab-ci.yml",
