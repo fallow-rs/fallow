@@ -63,8 +63,8 @@ pub use output_entry::{
 };
 pub use package_aliases::{is_package_alias_replacement, package_alias_replacement};
 pub use path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, has_url_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
 pub use types::{

@@ -17,11 +17,11 @@ use super::gitignored_targets::GitignoredTargets;
 use super::package_json_utils::{DEPENDENCIES, dep_line, read_pkg_json_content, section_name};
 use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
-    is_virtual_module,
 };
 use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
+use crate::resolve::has_custom_scheme;
 
 #[path = "unused_deps_bundled.rs"]
 mod bundled;
@@ -2199,7 +2199,7 @@ struct UnlistedDependencyContext<'a> {
 
 fn should_skip_unlisted_package(package_name: &str, ctx: &UnlistedDependencyContext<'_>) -> bool {
     ((package_name != "bun" && is_builtin_module(package_name)) || is_path_alias(package_name))
-        || is_virtual_module(package_name)
+        || has_custom_scheme(package_name)
         || (ctx.plugin_tooling.contains(package_name)
             && !package_has_file_scoped_provider(ctx.provided_dependency_rules, package_name))
         || ctx

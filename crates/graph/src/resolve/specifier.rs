@@ -37,8 +37,8 @@ use super::package_credit::{
     uninstalled_tsconfig_alias_target_package,
 };
 use super::path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 use super::project_root::{is_inside_project_root, try_project_package_outside_root};
 use super::react_native::{build_condition_names, build_extensions};
@@ -1370,6 +1370,11 @@ fn resolve_failed_regular_specifier(
 ) -> ResolveResult {
     if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
         return result;
+    }
+    // A scheme module needs no valid package name, and a stylesheet can import
+    // one too. A tsconfig alias with a colon keeps its missing target.
+    if is_bare && !matches_tsconfig_path_alias && has_custom_scheme(specifier) {
+        return ResolveResult::NpmPackage(extract_package_name(specifier));
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
         return resolve_failed_css_style_subpath(
