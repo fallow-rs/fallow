@@ -11,3 +11,8 @@
   Fallow now also sees the packages that such a stylesheet imports. You can see
   new `dev-dependency-in-production` findings for them. (Closes
   [#7322](https://github.com/fallow-rs/fallow/issues/7322))
+- **The `~/` alias of a Nuxt 3 project with an `app` directory names the
+  project directory.** Fallow used `app` for each version of Nuxt. Nuxt 3 uses
+  `app` only with `future.compatibilityVersion: 4`, so Fallow reported
+  `~/utils/date` as `unresolved-import`. (Refs
+  [#7322](https://github.com/fallow-rs/fallow/issues/7322))
