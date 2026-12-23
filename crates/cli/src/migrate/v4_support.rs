@@ -388,8 +388,8 @@ fn add_baseline(
         .map_err(|error| format!("The file is not valid JSON ({error}). {MIGRATE_V4_HINT}"))?;
     let upgrade = if source.get("version").is_some() {
         let mut source = source;
-        let adopted = matches!(kind, BaselineKind::Duplication)
-            && bridge_baseline::adopt_settings(&mut source, &config.duplication);
+        // Several analyses can use one file, so each of them makes the same edit.
+        let adopted = bridge_baseline::adopt_settings(&mut source, &config.duplication);
         record_v4_duplication_scope(kind, &source, saved);
         let text = adopted
             .then(|| serde_json::to_string_pretty(&source))

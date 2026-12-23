@@ -18,9 +18,8 @@ use super::support::{
 /// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
 /// leaves the test patterns of v3 out of the baseline and of the config. Pin
 /// the file set that v3 analyzed, unless a baseline accepts a clone in those
-/// test files. `path` is the config and `package` is the package of this run.
+/// test files. `package` is the package of this run.
 pub(super) fn pin_test_files(
-    path: &Path,
     root: &Path,
     package: Option<&Path>,
     after: &mut Value,
@@ -39,7 +38,7 @@ pub(super) fn pin_test_files(
         list.retain(|known| pinned.added.iter().all(|pattern| known != pattern));
     }
     let settings = support::load_upgraded_settings(&own)?;
-    let mut roots = package_roots(root, path, &settings);
+    let mut roots = package_roots(root, &settings);
     roots.extend(
         [Some(root), package]
             .into_iter()
@@ -58,11 +57,21 @@ pub(super) fn pin_test_files(
         }
         return Ok(());
     }
-    let includes_tests = |(_, source): &(PathBuf, Value)| {
-        includes_tests_with_defaults(&duplication_section(source)["settings"]["thresholds"])
-    };
-    // Only v4 saves a baseline without the test files, so the config is settled.
-    if saved.is_empty() || !saved.iter().all(includes_tests) {
+    let duplication = &own["duplication"];
+    let mode = duplication["mode"].as_str().unwrap_or("exact").to_owned();
+    // Fallow 3.59 records `false` also when the config has no such key. V4
+    // records its default, `true`.
+    let ignore_symlinks = duplication["ignoreSymlinks"] == true;
+    // One baseline that v4 saved settles the config.
+    if saved.is_empty()
+        || !saved.iter().all(|(_, source)| {
+            has_bridge_shape(
+                &duplication_section(source)["settings"],
+                &mode,
+                ignore_symlinks,
+            )
+        })
+    {
         return Ok(());
     }
     for (dir, source) in &saved {
@@ -108,20 +117,68 @@ pub(in crate::migrate) fn read_v4_duplication(root: &Path, config: &FallowConfig
 }
 
 /// V3 skipped the test files, so only a baseline that v4 saved can accept a
-/// clone that needs them.
+/// clone that needs them. The search uses the saved settings, because a command
+/// line option can replace a value of the config.
 fn accepts_test_files(root: &Path, source: &Value, config: &FallowConfig) -> Result<bool, String> {
     let section = duplication_section(source);
     let keys: Vec<String> =
         Deserialize::deserialize(&section["normalized_clone_fingerprints"]).unwrap_or_default();
-    let production = section["settings"]["production"] == true;
-    clone_keys_need_files(root, &keys, config, production, &V3_TEST_PATTERNS)
+    let settings = &section["settings"];
+    let production = settings["production"] == true;
+    let mut config = config.clone();
+    if let Some(saved) = saved_duplication(settings) {
+        config.duplication = saved;
+    }
+    clone_keys_need_files(root, &keys, &config, production, &V3_TEST_PATTERNS)
 }
 
-fn includes_tests_with_defaults(thresholds: &Value) -> bool {
-    let defaults = thresholds
-        .get("ignore_defaults")
-        .unwrap_or_else(|| &thresholds["ignoreDefaults"]);
-    thresholds.pointer("/tests/ignore") == Some(&false.into()) && defaults == true
+/// The config section that gives the settings of a baseline.
+fn saved_duplication(settings: &Value) -> Option<DuplicationConfig> {
+    let mut section = camel_case_keys(&settings["thresholds"]);
+    let fields = section.as_object_mut()?;
+    fields.insert("mode".into(), settings["mode"].clone());
+    // These values do not change the clones, or a config cannot have them.
+    for name in ["ignoredClones", "threshold"] {
+        fields.remove(name);
+    }
+    if let Some(flags) = fields.get_mut("normalization") {
+        flags.as_object_mut()?.remove("localsOnly");
+    }
+    Deserialize::deserialize(section).ok()
+}
+
+fn camel_case_keys(value: &Value) -> Value {
+    let Some(fields) = value.as_object() else {
+        return value.clone();
+    };
+    let camel = |name: &str| {
+        let mut result = String::new();
+        for (index, word) in name.split('_').enumerate() {
+            let (head, tail) = word.split_at(word.len().min(1));
+            if index == 0 {
+                result.push_str(head);
+            } else {
+                result.push_str(&head.to_ascii_uppercase());
+            }
+            result.push_str(tail);
+        }
+        result
+    };
+    fields
+        .iter()
+        .map(|(name, value)| (camel(name), camel_case_keys(value)))
+        .collect()
+}
+
+/// True for the settings that `migrate v4` of Fallow 3.59 records for a config
+/// with this mode and this symlink setting. V4 can save the same settings.
+fn has_bridge_shape(settings: &Value, mode: &str, ignore_symlinks: bool) -> bool {
+    let thresholds = camel_case_keys(&settings["thresholds"]);
+    settings["mode"] == mode
+        && thresholds["ignoreSymlinks"] == ignore_symlinks
+        && thresholds["ignoreDefaults"] == true
+        && thresholds["tests"]["ignore"] == false
+        && thresholds["ignore"].is_array()
 }
 
 /// Record the settings of the config in a baseline from Fallow 3.59, as the
@@ -136,9 +193,9 @@ pub(in crate::migrate) fn adopt_settings(source: &mut Value, config: &Duplicatio
     let Some(settings) = source.pointer_mut(&format!("/{name}/settings")) else {
         return false;
     };
-    let from_fallow_3 = includes_tests_with_defaults(&settings["thresholds"])
-        && settings["thresholds"]["ignore"].is_array()
-        && !has_test_patterns(&settings["thresholds"]["ignore"]);
+    let from_fallow_3 =
+        has_bridge_shape(settings, &config.mode.to_string(), config.ignore_symlinks)
+            && !has_test_patterns(&settings["thresholds"]["ignore"]);
     if config.tests.ignore
         || !config.ignore_defaults
         || !has_test_patterns(&json!(config.ignore))
@@ -154,20 +211,22 @@ pub(in crate::migrate) fn adopt_settings(source: &mut Value, config: &Duplicatio
     true
 }
 
-/// The workspace packages that use the config at `path`.
-fn package_roots(root: &Path, path: &Path, config: &FallowConfig) -> Vec<PathBuf> {
+/// The workspace packages without a config of their own.
+fn package_roots(root: &Path, config: &FallowConfig) -> Vec<PathBuf> {
     let patterns = config
         .workspaces
         .as_ref()
         .map_or(&[][..], |workspaces| workspaces.patterns.as_slice());
-    let shared = dunce::canonicalize(path).ok();
-    let uses_shared = |dir: &Path| {
-        let found = support::try_find_config_file(dir).ok().flatten();
-        found.and_then(|found| dunce::canonicalize(found).ok()) == shared
+    let shares_config = |dir: &Path| {
+        let own = support::try_find_config_file(dir).ok().flatten();
+        own.is_none_or(|own| {
+            let dir = own.parent().and_then(|dir| dunce::canonicalize(dir).ok());
+            dir.is_none_or(|dir| root.starts_with(&dir))
+        })
     };
     support::discover_workspaces_with_patterns(root, patterns)
         .into_iter()
         .map(|workspace| workspace.root)
-        .filter(|dir| uses_shared(dir))
+        .filter(|dir| shares_config(dir))
         .collect()
 }

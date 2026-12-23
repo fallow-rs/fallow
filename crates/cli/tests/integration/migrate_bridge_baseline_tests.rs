@@ -168,8 +168,8 @@ fn analyzed_files(root: &Path) -> u64 {
         .unwrap()
 }
 
-/// Write two test files with one clone and accept it with `config`.
-fn save_test_clone(root: &Path, config: &str) {
+/// Write two test files with one clone and accept it with `config` and `args`.
+fn save_test_clone(root: &Path, config: &str, args: &[&str]) {
     write_clone_pair(root);
     for name in ["a", "b"] {
         let from = root.join(format!("{name}.js"));
@@ -177,25 +177,100 @@ fn save_test_clone(root: &Path, config: &str) {
     }
     fs::write(root.join(".fallowrc.json"), config).unwrap();
     let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
-    assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+    assert_ne!(run_fallow_raw_in_dir(root, &[&save, args].concat()).code, 2);
 }
 
 /// Without a mode, the migration adds the test patterns before it reads the
-/// baseline. They must not hide the clones that v4 accepted.
+/// baseline. They must not hide the clones that v4 accepted, also when a
+/// command line option replaced a config value for the save.
 #[test]
 fn a_v4_baseline_with_accepted_test_clones_keeps_the_test_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    save_test_clone(root, r#"{"duplication":{"tests":{"ignore":false}}}"#);
-    let saved = fs::read_to_string(root.join("base.json")).unwrap();
-    for duplication in [r#","duplication":{"tests":{"ignore":false}}"#, ""] {
-        let config = format!(r#"{{"baselines":{{"duplication":"base.json"}}{duplication}}}"#);
+    const TESTS: &str = r#""tests":{"ignore":false}"#;
+    const PINNED: &str = r#""mode":"exact","ignoreSymlinks":false"#;
+    let pinned_tests = format!("{PINNED},{TESTS}");
+    for (saved_with, args, config) in [
+        (TESTS, &[][..], TESTS),
+        (TESTS, &[], ""),
+        (TESTS, &["--mode", "loose"], ""),
+        (&pinned_tests, &["--mode", "loose"], PINNED),
+        (&pinned_tests, &[], PINNED),
+        (
+            r#""mode":"exact","ignoreSymlinks":false,"minTokens":5000,"tests":{"ignore":false}"#,
+            &["--min-tokens", "20"],
+            r#""mode":"exact","ignoreSymlinks":false,"minTokens":5000"#,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        save_test_clone(
+            root,
+            &format!(r#"{{"duplication":{{{saved_with}}}}}"#),
+            args,
+        );
+        let saved = fs::read_to_string(root.join("base.json")).unwrap();
+        let config =
+            format!(r#"{{"baselines":{{"duplication":"base.json"}},"duplication":{{{config}}}}}"#);
         fs::write(root.join(".fallowrc.json"), config).unwrap();
         migrate(root);
         assert_eq!(migrate(root), serde_json::json!([]));
         assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), saved);
-        assert_eq!(analyzed_files(root), 2, "{duplication}");
+        let run = ["duplication", "--format", "json", "--quiet"];
+        let report = parse_json(&run_fallow_raw_in_dir(root, &[&run, args].concat()));
+        assert_eq!(report["stats"]["total_files"], 2, "{args:?}: {report}");
+        assert_eq!(report["findings"], serde_json::json!([]));
     }
+}
+
+/// An early Fallow 3.59 baseline can name its section `deadCode`. Each analysis
+/// that uses the file must make the same edit.
+#[test]
+fn a_shared_baseline_file_gets_one_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = root.join(".fallowrc.json");
+    let old = r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    fs::write(&config, old).unwrap();
+    for command in ["dead-code", "duplication"] {
+        let save = [command, "--save-baseline", "base.json", "--quiet"];
+        assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+    }
+    let file = root.join("base.json");
+    let saved = fs::read_to_string(&file).unwrap();
+    fs::write(&file, saved.replace("\"dead_code\"", "\"deadCode\"")).unwrap();
+    let new = r#"{"baselines":{"deadCode":"base.json","duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
+    fs::write(&config, new).unwrap();
+    assert_eq!(migrate(root).as_array().unwrap().len(), 2);
+    assert_eq!(migrate(root), serde_json::json!([]));
+    assert_eq!(analyzed_files(root), 2);
+}
+
+/// A command can name a config that no package finds on its own.
+#[test]
+fn a_config_that_a_command_names_repairs_the_package_baselines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = root.join("pkg");
+    write_clone_pair(&pkg);
+    let config = root.join("other.json");
+    let named = ["--config", config.to_str().unwrap()];
+    let old = r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    fs::write(&config, old).unwrap();
+    let run = |dir: &Path, args: &[&str]| {
+        let output = run_fallow_raw_in_dir(dir, &[args, &named, &["--quiet"]].concat());
+        assert_ne!(output.code, 2, "{args:?}: {}", output.stderr);
+        output
+    };
+    run(&pkg, &["duplication", "--save-baseline", "base.json"]);
+    fs::write(root.join("package.json"), r#"{"workspaces":["pkg"]}"#).unwrap();
+    let new = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
+    fs::write(&config, new).unwrap();
+    for dir in [root, pkg.as_path()] {
+        run(dir, &["migrate", "v4", "--write"]);
+    }
+    let report = parse_json(&run(&pkg, &["duplication", "--format", "json"]));
+    assert_eq!(report["stats"]["total_files"], 2);
+    assert_eq!(report["findings"], serde_json::json!([]));
 }
 
 /// A package with its own config says nothing about the shared config, and a
@@ -205,8 +280,8 @@ fn a_package_does_not_change_the_shared_config_of_its_siblings() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let (pkg, shared) = (root.join("pkg"), root.join("shared"));
-    save_test_clone(&pkg, r#"{"duplication":{"tests":{"ignore":false}}}"#);
-    save_test_clone(&shared, r#"{"duplication":{"mode":"exact"}}"#);
+    save_test_clone(&pkg, r#"{"duplication":{"tests":{"ignore":false}}}"#, &[]);
+    save_test_clone(&shared, r#"{"duplication":{"mode":"exact"}}"#, &[]);
     fs::remove_file(shared.join(".fallowrc.json")).unwrap();
     fs::write(
         root.join("package.json"),
@@ -260,11 +335,12 @@ fn a_clone_that_new_settings_report_stays_a_finding() {
         fs::write(root.join(format!("{name}.js")), source).unwrap();
     }
     let config = root.join(".fallowrc.json");
-    fs::write(&config, r#"{"duplication":{"tests":{"ignore":false}}}"#).unwrap();
+    let old = r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    fs::write(&config, old).unwrap();
     let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
     assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
     let changed = r#"{"baselines":{"duplication":"base.json"},"duplication":{
-        "minTokens":20,"minLines":4,"tests":{"ignore":false},
+        "mode":"exact","ignoreSymlinks":false,"minTokens":20,"minLines":4,"tests":{"ignore":false},
         "ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#;
     fs::write(&config, changed).unwrap();
     migrate(root);
@@ -292,7 +368,7 @@ fn the_shared_config_run_prints_the_note_after_a_package_run() {
     let config = root.join(".fallowrc.json");
     fs::write(
         &config,
-        r#"{"duplication":{"mode":"exact","tests":{"ignore":false}}}"#,
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#,
     )
     .unwrap();
     let save = ["duplication", "--save-baseline", "base.json", "--quiet"];

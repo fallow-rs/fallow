@@ -321,14 +321,7 @@ fn settled_config(
         local_extends,
         ..
     } = shared;
-    bridge_baseline::pin_test_files(
-        path,
-        dir,
-        Some(package),
-        &mut after,
-        &mut merged,
-        &mut pinned,
-    )?;
+    bridge_baseline::pin_test_files(dir, Some(package), &mut after, &mut merged, &mut pinned)?;
     let mut own = merged.clone();
     config_paths::retain_saved(dir, &mut own);
     let mut settings = support::load_upgraded_settings(&own)?;
@@ -533,7 +526,7 @@ fn plan(
     if !preserve {
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
-    bridge_baseline::pin_test_files(&path, &root, None, &mut after, &mut merged, &mut pinned)?;
+    bridge_baseline::pin_test_files(&root, None, &mut after, &mut merged, &mut pinned)?;
     let private_leak_off = promoted::private_leak_off(&merged);
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
