@@ -332,7 +332,7 @@ impl GateSettings {
             }),
             clones.step(|lines, _| {
                 format!(
-                    "These commands fail on duplication, and their result can change in v4: {lines}. {}",
+                    "These commands fail on duplication, and their result can change in v4: {lines}. {} After a change of the file set, save each duplication baseline again.",
                     files.file_set_step(self.place().as_deref().unwrap_or("the config"))
                 )
             }),

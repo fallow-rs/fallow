@@ -345,7 +345,7 @@ fn the_steps_name_the_commands_of_each_project_file() {
 
 #[test]
 fn a_step_names_the_config_that_the_command_reads() {
-    let root_config = json!({"rules": {"complexity": "error", "crap": "error"}});
+    let root_config = json!({"rules": {"complexity": "error", "complexity-crap": "error"}});
     for script in [
         "cd app && fallow health",
         "(cd app && npx fallow health)",
