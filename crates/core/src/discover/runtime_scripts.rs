@@ -18,8 +18,9 @@ pub type RuntimeScriptSeeds = FxHashMap<String, FxHashSet<String>>;
 )]
 pub(super) fn runtime_package_script_names(
     scripts: &std::collections::HashMap<String, String>,
+    catalog: &ScriptCatalog,
 ) -> FxHashSet<String> {
-    runtime_package_script_names_with_seeds(scripts, &FxHashSet::default())
+    runtime_package_script_names_with_seeds(scripts, catalog, &FxHashSet::default())
 }
 
 #[expect(
@@ -28,9 +29,9 @@ pub(super) fn runtime_package_script_names(
 )]
 pub(super) fn runtime_package_script_names_with_seeds(
     scripts: &std::collections::HashMap<String, String>,
+    catalog: &ScriptCatalog,
     seeds: &FxHashSet<String>,
 ) -> FxHashSet<String> {
-    let catalog = ScriptCatalog::from_scripts(scripts);
     let mut runtime = FxHashSet::default();
     let mut pending = Vec::new();
 
@@ -43,7 +44,7 @@ pub(super) fn runtime_package_script_names_with_seeds(
         let Some(body) = scripts.get(&name) else {
             continue;
         };
-        for referenced in crate::scripts::referenced_package_scripts(body, &catalog) {
+        for referenced in crate::scripts::referenced_package_scripts(body, catalog) {
             enqueue_runtime_script(&referenced, scripts, &mut runtime, &mut pending);
         }
     }
@@ -58,13 +59,19 @@ pub(super) fn runtime_package_script_names_with_seeds(
 pub fn workspace_runtime_script_seeds(
     packages: &std::sync::Arc<WorkspacePackages>,
 ) -> RuntimeScriptSeeds {
+    let catalog_of = |scripts, dir: &str| {
+        ScriptCatalog::from_scripts(scripts).with_workspaces(std::sync::Arc::clone(packages), dir)
+    };
     let mut seeds = RuntimeScriptSeeds::default();
     let mut pending: Vec<(String, String)> = packages
         .iter()
         .flat_map(|package| {
-            runtime_package_script_names(package.scripts())
-                .into_iter()
-                .map(|name| (package.dir().to_string(), name))
+            runtime_package_script_names(
+                package.scripts(),
+                &catalog_of(package.scripts(), package.dir()),
+            )
+            .into_iter()
+            .map(|name| (package.dir().to_string(), name))
         })
         .collect();
 
@@ -79,16 +86,18 @@ pub fn workspace_runtime_script_seeds(
         let Some(body) = package.scripts().get(&name) else {
             continue;
         };
-        let catalog = ScriptCatalog::from_scripts(package.scripts())
-            .with_workspaces(std::sync::Arc::clone(packages), &dir);
+        let catalog = catalog_of(package.scripts(), &dir);
         for (target_dir, script) in crate::scripts::referenced_workspace_scripts(body, &catalog) {
             let Some(target) = packages.find_dir(&target_dir) else {
                 continue;
             };
+            let target_catalog = catalog_of(target.scripts(), &target_dir);
             let target_seeds = FxHashSet::from_iter([script]);
-            for runtime_name in
-                runtime_package_script_names_with_seeds(target.scripts(), &target_seeds)
-            {
+            for runtime_name in runtime_package_script_names_with_seeds(
+                target.scripts(),
+                &target_catalog,
+                &target_seeds,
+            ) {
                 if seeds
                     .entry(target_dir.clone())
                     .or_default()

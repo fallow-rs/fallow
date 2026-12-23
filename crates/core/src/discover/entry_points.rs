@@ -1103,6 +1103,7 @@ pub fn discover_dynamically_loaded_entry_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripts::ScriptCatalog;
 
     use fallow_config::{EntryPointRole, FallowConfig, OutputFormat};
     use fallow_types::discover::FileId;
@@ -1973,7 +1974,8 @@ mod tests {
             ("postpoststart".to_string(), "node src/tool.ts".to_string()),
         ]);
 
-        let runtime = runtime_package_script_names(&scripts);
+        let runtime =
+            runtime_package_script_names(&scripts, &ScriptCatalog::from_scripts(&scripts));
 
         assert_eq!(
             runtime,
@@ -2211,34 +2213,42 @@ mod tests {
     fn workspace_script_selection_does_not_promote_same_named_root_script() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
-        let root_pkg: PackageJson = serde_json::from_str(
-            r#"{
-                "scripts": {
-                    "start": "pnpm --filter=@scope/api run serve",
-                    "serve": "node src/unrelated.ts"
-                }
-            }"#,
-        )
-        .expect("root package");
-        let api_pkg: PackageJson = serde_json::from_str(
-            r#"{"name":"@scope/api","scripts":{"serve":"node src/server.ts"}}"#,
-        )
-        .expect("api package");
-        let workspace_pkgs = vec![(workspace(root, "packages/api", "@scope/api"), api_pkg)];
-        let scripts = root_pkg.scripts.as_ref().expect("root scripts");
+        std::fs::create_dir_all(root.join("packages/api")).expect("api directory");
+        for start in [
+            "pnpm --filter=@scope/api run serve",
+            "cd packages/api && npm run serve",
+        ] {
+            let root_pkg: PackageJson = serde_json::from_value(serde_json::json!({
+                "scripts": { "start": start, "serve": "node src/unrelated.ts" }
+            }))
+            .expect("root package");
+            let api_pkg: PackageJson = serde_json::from_str(
+                r#"{"name":"@scope/api","scripts":{"serve":"node src/server.ts"}}"#,
+            )
+            .expect("api package");
+            let workspace_pkgs = vec![(workspace(root, "packages/api", "@scope/api"), api_pkg)];
+            let scripts = root_pkg.scripts.as_ref().expect("root scripts");
 
-        let runtime = runtime_package_script_names(scripts);
-        let packages = collect_workspace_packages(root, Some(&root_pkg), &workspace_pkgs);
-        let workspace_seeds = workspace_runtime_script_seeds(&packages);
+            let packages = collect_workspace_packages(root, Some(&root_pkg), &workspace_pkgs);
+            let catalog = ScriptCatalog::from_scripts(scripts)
+                .with_workspaces(std::sync::Arc::clone(&packages), "");
+            let runtime = runtime_package_script_names(scripts, &catalog);
+            let workspace_seeds = workspace_runtime_script_seeds(&packages);
 
-        assert_eq!(runtime, FxHashSet::from_iter(["start".to_string()]));
-        assert_eq!(
-            workspace_seeds,
-            RuntimeScriptSeeds::from_iter([(
-                "packages/api".to_string(),
-                FxHashSet::from_iter(["serve".to_string()])
-            )])
-        );
+            assert_eq!(
+                runtime,
+                FxHashSet::from_iter(["start".to_string()]),
+                "{start}"
+            );
+            assert_eq!(
+                workspace_seeds,
+                RuntimeScriptSeeds::from_iter([(
+                    "packages/api".to_string(),
+                    FxHashSet::from_iter(["serve".to_string()])
+                )]),
+                "{start}"
+            );
+        }
     }
 
     #[test]
