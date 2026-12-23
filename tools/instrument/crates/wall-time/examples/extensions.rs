@@ -11,8 +11,13 @@ fn main() {
         .with_wall_time(Some(WallTimeOptions::default()))
         .with_function_identity_overlay(true);
     let source = "const multiply = (x, y) => x * y;\nmultiply(3, 4);\n";
-    let result =
-        instrument(source, "example.js", &InstrumentOptions::default(), &extensions).unwrap();
+    let result = instrument(
+        source,
+        "example.js",
+        &InstrumentOptions::default(),
+        &extensions,
+    )
+    .unwrap();
 
     println!("{}", result.coverage_map_json());
     println!("{}", result.code);

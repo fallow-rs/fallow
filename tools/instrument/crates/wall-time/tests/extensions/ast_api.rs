@@ -28,8 +28,14 @@ fn instrument_as_host<'a>(
     extensions: &ExtensionOptions,
 ) -> Result<(Program<'a>, InstrumentProgramResult), ExtensionError> {
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
-    assert!(!parsed.diagnostics.has_errors(), "{filename}: the source parses");
-    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    assert!(
+        !parsed.diagnostics.has_errors(),
+        "{filename}: the source parses"
+    );
+    let scoping = SemanticBuilder::new()
+        .build(&parsed.program)
+        .semantic
+        .into_scoping();
     let result = instrument_program(
         allocator,
         &mut parsed.program,
@@ -43,7 +49,11 @@ fn instrument_as_host<'a>(
 }
 
 fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
-    Codegen::new().with_source_text(source).with_scoping(Some(scoping)).build(program).code
+    Codegen::new()
+        .with_source_text(source)
+        .with_scoping(Some(scoping))
+        .build(program)
+        .code
 }
 
 /// The source gets each kind of wrapper: a synchronous and an async function, a
@@ -68,7 +78,10 @@ later(new Box().value);";
 
     let maintained = semantic_facts(&program, &result.scoping);
     let code = print(&program, result.scoping, source);
-    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+    let rebuilt = SemanticBuilder::new()
+        .build(&program)
+        .semantic
+        .into_scoping();
     assert_eq!(maintained, semantic_facts(&program, &rebuilt));
 
     let run = eval_in_node_worker(&format!(
@@ -102,19 +115,31 @@ fn both_entry_points_give_the_same_program_and_map() {
 fn errors_are_those_of_the_options_or_of_the_instrumenter() {
     let allocator = Allocator::default();
     let bad_rate = ExtensionOptions::default().with_wall_time(Some(WallTimeOptions::new(2.0)));
-    let error =
-        instrument_as_host(&allocator, "", "a.js", &InstrumentOptions::default(), &bad_rate)
-            .expect_err("the rate is out of range");
+    let error = instrument_as_host(
+        &allocator,
+        "",
+        "a.js",
+        &InstrumentOptions::default(),
+        &bad_rate,
+    )
+    .expect_err("the rate is out of range");
     assert_eq!(
         error.to_string(),
         "invalid wall-time sample rate: 2 must be a finite number in (0, 1] with stride at most 2147483647"
     );
 
     let bad_variable = InstrumentOptions::default().with_coverage_variable("not valid".to_string());
-    let error =
-        instrument_as_host(&allocator, "", "a.js", &bad_variable, &ExtensionOptions::default())
-            .expect_err("the coverage variable is not an identifier");
-    let ExtensionError::Instrument(inner) = &error else { panic!("unexpected error: {error}") };
+    let error = instrument_as_host(
+        &allocator,
+        "",
+        "a.js",
+        &bad_variable,
+        &ExtensionOptions::default(),
+    )
+    .expect_err("the coverage variable is not an identifier");
+    let ExtensionError::Instrument(inner) = &error else {
+        panic!("unexpected error: {error}")
+    };
     assert!(matches!(inner, InstrumentError::InvalidCoverageVariable(_)));
     assert_eq!(error.to_string(), inner.to_string());
 }

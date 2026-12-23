@@ -60,7 +60,10 @@ impl<'a> Visit<'a> for FactCollector<'_> {
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        let symbol = it.symbol_id.get().expect("every binding identifier has a symbol id");
+        let symbol = it
+            .symbol_id
+            .get()
+            .expect("every binding identifier has a symbol id");
         let scope = self.scoping.symbol_scope_id(symbol);
         self.facts.bindings.push((
             it.name.to_string(),
@@ -72,7 +75,10 @@ impl<'a> Visit<'a> for FactCollector<'_> {
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        let id = it.reference_id.get().expect("every identifier reference has a reference id");
+        let id = it
+            .reference_id
+            .get()
+            .expect("every identifier reference has a reference id");
         let reference = self.scoping.get_reference(id);
         let resolved = reference.symbol_id().map(|symbol| {
             (

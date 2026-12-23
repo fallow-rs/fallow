@@ -98,8 +98,14 @@ mod tests {
         FnEntry {
             name: name.to_string(),
             line: start_line,
-            decl: Location { start: pos(start_line, 0), end: pos(start_line, 10) },
-            loc: Location { start: pos(start_line, 0), end: pos(start_line, 10) },
+            decl: Location {
+                start: pos(start_line, 0),
+                end: pos(start_line, 10),
+            },
+            loc: Location {
+                start: pos(start_line, 0),
+                end: pos(start_line, 10),
+            },
         }
     }
 
@@ -147,7 +153,8 @@ mod tests {
         assert!(id.starts_with("fallow:fn:"));
         let hex = &id["fallow:fn:".len()..];
         assert!(
-            hex.chars().all(|c| c.is_ascii_hexdigit() && (c.is_ascii_digit() || c.is_lowercase())),
+            hex.chars()
+                .all(|c| c.is_ascii_hexdigit() && (c.is_ascii_digit() || c.is_lowercase())),
             "suffix must be lowercase hex: {hex:?}",
         );
     }

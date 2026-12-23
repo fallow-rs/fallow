@@ -33,10 +33,16 @@ fn overlay_keys_align_with_fn_map() {
     let src = "function add(a, b) { return a + b; }\n\
               function sub(a, b) { return a - b; }\n";
     let result = instrument(src, "app.js", &opts_with_overlay()).expect("instrument");
-    let overlay = result.coverage_map.x_fallow_function_map.expect("overlay present");
+    let overlay = result
+        .coverage_map
+        .x_fallow_function_map
+        .expect("overlay present");
     assert_eq!(overlay.len(), result.coverage_map.fn_map.len());
     for key in result.coverage_map.fn_map.keys() {
-        assert!(overlay.contains_key(key), "overlay missing key {key} present in fn_map");
+        assert!(
+            overlay.contains_key(key),
+            "overlay missing key {key} present in fn_map"
+        );
     }
 }
 
@@ -48,19 +54,25 @@ fn overlay_id_is_deterministic_across_runs() {
     let id1 = &r1.coverage_map.x_fallow_function_map.as_ref().unwrap()["0"].id;
     let id2 = &r2.coverage_map.x_fallow_function_map.as_ref().unwrap()["0"].id;
     assert_eq!(id1, id2, "identical source must produce identical ids");
-    assert!(id1.starts_with("fallow:fn:"), "id format must be fallow:fn:<hex>, got {id1}");
+    assert!(
+        id1.starts_with("fallow:fn:"),
+        "id format must be fallow:fn:<hex>, got {id1}"
+    );
 }
 
 #[test]
 fn overlay_id_changes_on_body_or_position_edit() {
-    let original =
-        instrument("function handler(req) { return req.body; }\n", "app.js", &opts_with_overlay())
-            .expect("instrument original")
-            .coverage_map
-            .x_fallow_function_map
-            .unwrap()["0"]
-            .id
-            .clone();
+    let original = instrument(
+        "function handler(req) { return req.body; }\n",
+        "app.js",
+        &opts_with_overlay(),
+    )
+    .expect("instrument original")
+    .coverage_map
+    .x_fallow_function_map
+    .unwrap()["0"]
+        .id
+        .clone();
 
     // Insert a blank line before the function so positions shift.
     let shifted = instrument(
@@ -89,7 +101,10 @@ fn overlay_same_line_functions_get_distinct_ids() {
     assert_eq!(overlay.len(), 2, "expected two functions on one line");
     let id_a = &overlay["0"].id;
     let id_b = &overlay["1"].id;
-    assert_ne!(id_a, id_b, "two same-line functions must hash to distinct ids");
+    assert_ne!(
+        id_a, id_b,
+        "two same-line functions must hash to distinct ids"
+    );
 }
 
 #[test]
@@ -102,9 +117,18 @@ fn overlay_covers_class_methods_and_arrow_and_object_method() {
     // The fn_map carries one entry per function form; the overlay must mirror it 1:1.
     assert_eq!(overlay.len(), result.coverage_map.fn_map.len());
     let names: Vec<&str> = overlay.values().map(|e| e.name.as_str()).collect();
-    assert!(names.contains(&"foo"), "class method named foo must surface, got {names:?}");
-    assert!(names.contains(&"bar"), "object literal method named bar must surface, got {names:?}");
-    assert!(names.contains(&"baz"), "named arrow baz must surface, got {names:?}");
+    assert!(
+        names.contains(&"foo"),
+        "class method named foo must surface, got {names:?}"
+    );
+    assert!(
+        names.contains(&"bar"),
+        "object literal method named bar must surface, got {names:?}"
+    );
+    assert!(
+        names.contains(&"baz"),
+        "named arrow baz must surface, got {names:?}"
+    );
     for entry in overlay.values() {
         assert!(entry.id.starts_with("fallow:fn:"));
         assert_eq!(entry.path, "app.js");
@@ -118,7 +142,10 @@ fn overlay_anonymous_function_gets_id() {
     let overlay = result.coverage_map.x_fallow_function_map.expect("overlay");
     assert_eq!(overlay.len(), 1);
     let entry = overlay.values().next().unwrap();
-    assert!(entry.id.starts_with("fallow:fn:"), "anonymous function must still get a stable id");
+    assert!(
+        entry.id.starts_with("fallow:fn:"),
+        "anonymous function must still get a stable id"
+    );
 }
 
 #[cfg(feature = "typescript")]
@@ -132,7 +159,10 @@ fn overlay_ts_direct_preserves_original_positions() {
     let overlay = result.coverage_map.x_fallow_function_map.expect("overlay");
     let entry = &overlay["0"];
     assert_eq!(entry.path, "app.ts");
-    assert_eq!(entry.decl.start.line, 1, "decl must anchor on the original TS source line");
+    assert_eq!(
+        entry.decl.start.line, 1,
+        "decl must anchor on the original TS source line"
+    );
     assert!(
         entry.id.starts_with("fallow:fn:"),
         "id must be present even when the strip pass rewrites the AST"
@@ -171,8 +201,16 @@ fn overlay_handles_computed_key_method_with_special_chars_in_name() {
     assert_eq!(overlay.len(), 1);
     let entry = overlay.values().next().unwrap();
     assert_eq!(entry.name, "x|y", "computed-key name must surface verbatim");
-    assert!(entry.id.starts_with("fallow:fn:"), "id must be present for weird names");
-    assert_eq!(entry.id.len(), "fallow:fn:".len() + 8, "wire-pinned 8-hex suffix: {}", entry.id);
+    assert!(
+        entry.id.starts_with("fallow:fn:"),
+        "id must be present for weird names"
+    );
+    assert_eq!(
+        entry.id.len(),
+        "fallow:fn:".len() + 8,
+        "wire-pinned 8-hex suffix: {}",
+        entry.id
+    );
 }
 
 #[test]
@@ -180,7 +218,9 @@ fn overlay_serializes_under_x_fallow_key() {
     let src = "function handler() { return 1; }\n";
     let result = instrument(src, "app.js", &opts_with_overlay()).expect("instrument");
     assert!(
-        result.coverage_map_json().contains("\"x_fallow_functionMap\""),
+        result
+            .coverage_map_json()
+            .contains("\"x_fallow_functionMap\""),
         "serialized JSON must use the x_fallow_functionMap key so Istanbul consumers ignore it"
     );
     assert!(

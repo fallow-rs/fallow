@@ -44,7 +44,11 @@ fn run_node_isolated_process(code: &str, driver: &str) -> Value {
         .arg(script)
         .output()
         .expect("node must be available");
-    assert!(output.status.success(), "node failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     serde_json::from_slice(&output.stdout).expect("driver prints JSON")
 }
 
@@ -56,7 +60,10 @@ fn fn_id(source: &str, filename: &str, options: &ExtensionOptions, name: &str) -
         .fn_map
         .iter()
         .find(|(_, entry)| entry.name == name)
-        .map_or_else(|| panic!("no fnMap entry named {name}"), |(id, _)| id.clone())
+        .map_or_else(
+            || panic!("no fnMap entry named {name}"),
+            |(id, _)| id.clone(),
+        )
 }
 
 const PRINT_STORE: &str = "console.log(JSON.stringify({ wt: globalThis.__fallow_wall_time__?.['wall_time.js'] ?? null, cov: globalThis.__coverage__?.['wall_time.js'] ?? null, keys: globalThis.__fallow_wall_time__ ? Object.keys(globalThis.__fallow_wall_time__) : [] }));";
@@ -69,7 +76,10 @@ function wait(ms, value) { return new Promise((resolve) => setImmediate(() => { 
 function waitReject(ms, err) { return new Promise((_, reject) => setImmediate(() => { __fakeNow += ms; reject(err); })); }";
 
 fn assert_approx(actual: f64, expected: f64, label: &str) {
-    assert!((actual - expected).abs() < 1e-9, "{label}: expected {expected}, got {actual}");
+    assert!(
+        (actual - expected).abs() < 1e-9,
+        "{label}: expected {expected}, got {actual}"
+    );
 }
 
 #[test]
@@ -80,16 +90,40 @@ fn off_by_default_emits_no_wall_time_code() {
         oxc_coverage_instrument::instrument(source, "wall_time.js", &InstrumentOptions::default())
             .unwrap();
     assert_eq!(default_result.code, core_result.code);
-    assert_eq!(default_result.coverage_map_json(), core_result.coverage_map_json());
-    assert!(!default_result.code.contains("finally"), "{}", default_result.code);
-    assert!(!default_result.code.contains(WALL_TIME_VARIABLE), "{}", default_result.code);
+    assert_eq!(
+        default_result.coverage_map_json(),
+        core_result.coverage_map_json()
+    );
+    assert!(
+        !default_result.code.contains("finally"),
+        "{}",
+        default_result.code
+    );
+    assert!(
+        !default_result.code.contains(WALL_TIME_VARIABLE),
+        "{}",
+        default_result.code
+    );
 }
 
 #[test]
 fn rejects_invalid_sample_rates() {
-    for bad in [0.0, -0.01, -1.0, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e-12] {
-        let err = instrument("function f() { return 1; }", "wall_time.js", &wall_time(bad))
-            .expect_err(&format!("rate {bad} must be rejected"));
+    for bad in [
+        0.0,
+        -0.01,
+        -1.0,
+        1.01,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        1e-12,
+    ] {
+        let err = instrument(
+            "function f() { return 1; }",
+            "wall_time.js",
+            &wall_time(bad),
+        )
+        .expect_err(&format!("rate {bad} must be rejected"));
         assert!(
             matches!(err, ExtensionError::InvalidWallTimeSampleRate(_)),
             "unexpected error for {bad}: {err}"
@@ -156,7 +190,10 @@ console.log(JSON.stringify({{ wrong, isArray: Array.isArray(store().histogram), 
         ),
     );
     assert_eq!(data["wrong"], serde_json::json!([]));
-    assert_eq!(data["isArray"], true, "consumers read the histogram as a plain array");
+    assert_eq!(
+        data["isArray"], true,
+        "consumers read the histogram as a plain array"
+    );
     assert_eq!(data["samples"], data["calls"]);
 }
 
@@ -210,9 +247,14 @@ function outer() { busy(10); const v = inner(); busy(10); return v + 1; }";
     let options = wall_time(1.0);
     let inner_id = fn_id(source, "wall_time.js", &options, "inner");
     let outer_id = fn_id(source, "wall_time.js", &options, "outer");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
-    let data =
-        run_node(&code, &format!("if (outer() !== 2) throw new Error('ret'); {PRINT_STORE}"));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
+    let data = run_node(
+        &code,
+        &format!("if (outer() !== 2) throw new Error('ret'); {PRINT_STORE}"),
+    );
     let inner = &data["wt"]["f"][&inner_id];
     let outer = &data["wt"]["f"][&outer_id];
     assert_eq!(inner["samples"], 1);
@@ -240,9 +282,21 @@ fn cross_file_nested_calls_subtract_child_time_across_modules() {
         "if (parentWork() !== 8) throw new Error('ret'); console.log(JSON.stringify({ keys: Object.keys(globalThis.__fallow_wall_time__).sort(), a: globalThis.__fallow_wall_time__['fileA.js'], b: globalThis.__fallow_wall_time__['fileB.js'] }));",
     );
     assert_eq!(data["keys"], serde_json::json!(["fileA.js", "fileB.js"]));
-    assert_approx(data["b"]["f"][&child_id]["totalMs"].as_f64().unwrap(), 25.0, "child total");
-    assert_approx(data["a"]["f"][&parent_id]["totalMs"].as_f64().unwrap(), 35.0, "parent total");
-    assert_approx(data["a"]["f"][&parent_id]["selfMs"].as_f64().unwrap(), 10.0, "parent self");
+    assert_approx(
+        data["b"]["f"][&child_id]["totalMs"].as_f64().unwrap(),
+        25.0,
+        "child total",
+    );
+    assert_approx(
+        data["a"]["f"][&parent_id]["totalMs"].as_f64().unwrap(),
+        35.0,
+        "parent total",
+    );
+    assert_approx(
+        data["a"]["f"][&parent_id]["selfMs"].as_f64().unwrap(),
+        10.0,
+        "parent self",
+    );
 }
 
 #[test]
@@ -255,7 +309,10 @@ function after() { busy(15); return 42; }";
     let boom_id = fn_id(source, "wall_time.js", &options, "boom");
     let caller_id = fn_id(source, "wall_time.js", &options, "caller");
     let after_id = fn_id(source, "wall_time.js", &options, "after");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -285,7 +342,10 @@ async function work() {
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "work");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!("const v = await work(); if (v !== 'done') throw new Error(v); {PRINT_STORE}"),
@@ -314,7 +374,10 @@ function syncCaller() {
     let options = wall_time(1.0);
     let flow_id = fn_id(source, "wall_time.js", &options, "asyncFlow");
     let caller_id = fn_id(source, "wall_time.js", &options, "syncCaller");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!("const v = await syncCaller(); if (v !== 3) throw new Error(v); {PRINT_STORE}"),
@@ -323,7 +386,11 @@ function syncCaller() {
     let caller = &data["wt"]["f"][&caller_id];
     assert_approx(flow["totalMs"].as_f64().unwrap(), 70.0, "flow total");
     assert_approx(flow["selfMs"].as_f64().unwrap(), 0.0, "flow self");
-    assert_approx(caller["totalMs"].as_f64().unwrap(), 80.0, "sync caller total");
+    assert_approx(
+        caller["totalMs"].as_f64().unwrap(),
+        80.0,
+        "sync caller total",
+    );
     assert_approx(caller["selfMs"].as_f64().unwrap(), 10.0, "sync caller self");
 }
 
@@ -336,7 +403,10 @@ async function delay(ms, gate) {
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "delay");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -358,8 +428,16 @@ if (res[0] !== 45 || res[1] !== 15) throw new Error('res');
     );
     let entry = &data["wt"]["f"][&id];
     assert_eq!(entry["samples"], 2);
-    assert_approx(entry["maxTotalMs"].as_f64().unwrap(), 45.0, "concurrent maxTotalMs");
-    assert_approx(entry["totalMs"].as_f64().unwrap(), 60.0, "concurrent totalMs");
+    assert_approx(
+        entry["maxTotalMs"].as_f64().unwrap(),
+        45.0,
+        "concurrent maxTotalMs",
+    );
+    assert_approx(
+        entry["totalMs"].as_f64().unwrap(),
+        60.0,
+        "concurrent totalMs",
+    );
     assert_approx(entry["selfMs"].as_f64().unwrap(), 0.0, "concurrent selfMs");
 }
 
@@ -372,7 +450,10 @@ async function relayReject(err) { return failLater(err); }";
     let options = wall_time(1.0);
     let await_id = fn_id(source, "wall_time.js", &options, "awaitReject");
     let relay_id = fn_id(source, "wall_time.js", &options, "relayReject");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node_isolated_process(
         &code,
         &format!(
@@ -393,13 +474,24 @@ console.log(JSON.stringify({{ seen: seen.sort(), wt: globalThis.__fallow_wall_ti
             seen = "seen"
         ),
     );
-    assert_eq!(data["seen"], serde_json::json!(["unhandled-await", "unhandled-relay"]));
+    assert_eq!(
+        data["seen"],
+        serde_json::json!(["unhandled-await", "unhandled-relay"])
+    );
     let await_entry = &data["wt"]["f"][&await_id];
     let relay_entry = &data["wt"]["f"][&relay_id];
     assert_eq!(await_entry["samples"], 2);
     assert_eq!(relay_entry["samples"], 2);
-    assert_approx(await_entry["totalMs"].as_f64().unwrap(), 40.0, "awaitReject totalMs");
-    assert_approx(relay_entry["totalMs"].as_f64().unwrap(), 40.0, "relayReject totalMs");
+    assert_approx(
+        await_entry["totalMs"].as_f64().unwrap(),
+        40.0,
+        "awaitReject totalMs",
+    );
+    assert_approx(
+        relay_entry["totalMs"].as_f64().unwrap(),
+        40.0,
+        "relayReject totalMs",
+    );
 }
 
 #[test]
@@ -424,7 +516,10 @@ async function uncaughtReturnInTry() {
     let options = wall_time(1.0);
     let caught_id = fn_id(source, "wall_time.js", &options, "caughtAwait");
     let try_ret_id = fn_id(source, "wall_time.js", &options, "uncaughtReturnInTry");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -468,7 +563,10 @@ function shadowsPromise(Promise) {
     let promise_id = fn_id(source, "wall_time.js", &options, "returnsPromise");
     let lazy_id = fn_id(source, "wall_time.js", &options, "returnsLazyThenable");
     let shadow_id = fn_id(source, "wall_time.js", &options, "shadowsPromise");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -484,8 +582,16 @@ if (shadowsPromise(41) !== 42) throw new Error('shadowed Promise');
     );
     let p_entry = &data["wt"]["f"][&promise_id];
     assert_eq!(p_entry["samples"], 1);
-    assert_approx(p_entry["totalMs"].as_f64().unwrap(), 25.0, "returnsPromise total");
-    assert_approx(p_entry["selfMs"].as_f64().unwrap(), 0.0, "returnsPromise self");
+    assert_approx(
+        p_entry["totalMs"].as_f64().unwrap(),
+        25.0,
+        "returnsPromise total",
+    );
+    assert_approx(
+        p_entry["selfMs"].as_f64().unwrap(),
+        0.0,
+        "returnsPromise self",
+    );
     assert_eq!(data["wt"]["f"][&lazy_id]["samples"], 1);
     assert_eq!(data["wt"]["f"][&shadow_id]["samples"], 1);
 }
@@ -511,7 +617,10 @@ function argCount() { return arguments.length; }
 function strictDirective() { 'use strict'; return this; }";
     let options = wall_time(1.0);
     let async_concise_id = fn_id(source, "wall_time.js", &options, "asyncConcise");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -533,13 +642,24 @@ if (strictDirective() !== undefined) throw new Error('function-level use strict 
     );
     let async_entry = &data["wt"]["f"][&async_concise_id];
     assert_eq!(async_entry["samples"], 1);
-    assert_approx(async_entry["totalMs"].as_f64().unwrap(), 20.0, "asyncConcise total");
-    let total_samples: u64 =
-        data["wt"]["f"].as_object().unwrap().values().map(|v| v["samples"].as_u64().unwrap()).sum();
+    assert_approx(
+        async_entry["totalMs"].as_f64().unwrap(),
+        20.0,
+        "asyncConcise total",
+    );
+    let total_samples: u64 = data["wt"]["f"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|v| v["samples"].as_u64().unwrap())
+        .sum();
     // Base ctor(1) + describe(1) + Sub ctor(1) + getter(2) + setter(1) + fact(5) +
     // exprFn(1) + concise(1) + blockArrow(1) + asyncConcise(1) + inner promise executor(1) +
     // setTimeout arrow(1) + argCount(1) + strictDirective(1) = 19
-    assert!(total_samples >= 17, "expected all wrapped functions recorded, got {total_samples}");
+    assert!(
+        total_samples >= 17,
+        "expected all wrapped functions recorded, got {total_samples}"
+    );
 }
 
 #[test]
@@ -550,7 +670,10 @@ async function* agen() { yield 3; }
 /* istanbul ignore next */
 function ignored() { return 4; }";
     let code = instrumented(source, "wall_time.js", &wall_time(1.0));
-    assert!(!code.contains("finally"), "generators and ignored functions must not wrap: {code}");
+    assert!(
+        !code.contains("finally"),
+        "generators and ignored functions must not wrap: {code}"
+    );
 }
 
 #[test]
@@ -575,7 +698,10 @@ function checkAfter() { busy(15); return 1; }";
     let consume_id = fn_id(source, "wall_time.js", &options, "consume");
     let chunk_id = fn_id(source, "wall_time.js", &options, "processChunk");
     let after_id = fn_id(source, "wall_time.js", &options, "checkAfter");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!("if (await consume() !== 6) throw new Error('sum'); checkAfter(); {PRINT_STORE}"),
@@ -659,7 +785,13 @@ async function beta(y) {
             .lines()
             .position(|line| line.contains(needle))
             .unwrap_or_else(|| panic!("missing {needle:?} in:\n{}", result.code));
-        let gen_col = result.code.lines().nth(gen_line).unwrap().find(needle).unwrap();
+        let gen_col = result
+            .code
+            .lines()
+            .nth(gen_line)
+            .unwrap()
+            .find(needle)
+            .unwrap();
         let token = sm
             .lookup_token(
                 &lookup_table,
@@ -679,8 +811,15 @@ async function beta(y) {
 #[test]
 fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
     let baseline = instrument("function f() { return 1; }", "collide.js", &wall_time(1.0)).unwrap();
-    let cov_prefix =
-        baseline.code.split("function ").nth(1).unwrap().split('(').next().unwrap().to_string();
+    let cov_prefix = baseline
+        .code
+        .split("function ")
+        .nth(1)
+        .unwrap()
+        .split('(')
+        .next()
+        .unwrap()
+        .to_string();
     let source = format!(
         "const {cov_prefix}_t = 10; const {cov_prefix}_cd = 20; function f() {{ return {cov_prefix}_t + {cov_prefix}_cd; }}"
     );
@@ -699,8 +838,15 @@ fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
 fn every_wall_time_helper_binding_is_reserved() {
     let source = "async function g() { await 1; } function f() { return g(); }";
     let baseline = instrument(source, "reserve.js", &wall_time(1.0)).unwrap();
-    let cov_fn =
-        |code: &str| code.split("function ").nth(1).unwrap().split('(').next().unwrap().to_string();
+    let cov_fn = |code: &str| {
+        code.split("function ")
+            .nth(1)
+            .unwrap()
+            .split('(')
+            .next()
+            .unwrap()
+            .to_string()
+    };
     let base = cov_fn(&baseline.code);
 
     // Every name that the output builds from the coverage function name.
@@ -708,11 +854,18 @@ fn every_wall_time_helper_binding_is_reserved() {
         .code
         .split(base.as_str())
         .skip(1)
-        .map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
         .filter(|suffix: &String| !suffix.is_empty())
         .collect();
     for helper in ["_clz", "_cd", "_rec", "_t"] {
-        assert!(suffixes.contains(helper), "the scan finds `{helper}` in {suffixes:?}");
+        assert!(
+            suffixes.contains(helper),
+            "the scan finds `{helper}` in {suffixes:?}"
+        );
     }
 
     for suffix in &suffixes {
@@ -733,8 +886,13 @@ fn the_helpers_take_no_comment_of_the_source() {
     let source = "const first = 1;\n".to_owned()
         + &"/* note */ function f() { return /* note */ first; }\n".repeat(20);
     let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
-    let (setup, program) = code.split_once("const first = ").expect("the program is printed");
-    assert!(!setup.contains("/* note */"), "a helper has a comment of the source: {setup}");
+    let (setup, program) = code
+        .split_once("const first = ")
+        .expect("the program is printed");
+    assert!(
+        !setup.contains("/* note */"),
+        "a helper has a comment of the source: {setup}"
+    );
     assert_eq!(program.matches("/* note */").count(), 40);
 }
 
@@ -764,9 +922,14 @@ console.log(JSON.stringify({{ s1, s2, s3 }}));"
 }
 
 fn same_result_with_and_without_wall_time(source: &str, driver: &str) {
-    let plain =
-        run_node(&instrumented(source, "wall_time.js", &ExtensionOptions::default()), driver);
-    let timed = run_node(&instrumented(source, "wall_time.js", &wall_time(1.0)), driver);
+    let plain = run_node(
+        &instrumented(source, "wall_time.js", &ExtensionOptions::default()),
+        driver,
+    );
+    let timed = run_node(
+        &instrumented(source, "wall_time.js", &wall_time(1.0)),
+        driver,
+    );
     assert_eq!(plain, timed, "wall-time changed the result of {source}");
 }
 
@@ -818,7 +981,10 @@ function returnSubclass() {
 }";
     let options = wall_time(1.0);
     let reject_id = fn_id(source, "wall_time.js", &options, "rejectNative");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node_isolated_process(
         &code,
         "\
@@ -835,7 +1001,11 @@ console.log(JSON.stringify({ unhandled, wt: globalThis.__fallow_wall_time__['wal
     assert_eq!(data["unhandled"], serde_json::json!(["sync-unhandled"]));
     let entry = &data["wt"]["f"][&reject_id];
     assert_eq!(entry["samples"], 1);
-    assert_approx(entry["totalMs"].as_f64().unwrap(), 15.0, "rejectNative total");
+    assert_approx(
+        entry["totalMs"].as_f64().unwrap(),
+        15.0,
+        "rejectNative total",
+    );
 }
 
 #[test]
@@ -876,8 +1046,14 @@ let getterErr = null;
 try { await throwingThenGetterInsideTry(); } catch (e) { getterErr = e.message; }
 console.log(JSON.stringify({ out, inside, getterErr }));",
     );
-    assert_eq!(data["out"]["reads"], 1, "outside-try then getter must run once: {data}");
-    assert_eq!(data["out"]["calls"], 1, "outside-try then must run once: {data}");
+    assert_eq!(
+        data["out"]["reads"], 1,
+        "outside-try then getter must run once: {data}"
+    );
+    assert_eq!(
+        data["out"]["calls"], 1,
+        "outside-try then must run once: {data}"
+    );
     assert_eq!(data["inside"], 1, "inside-try then must run once: {data}");
     assert_eq!(
         data["getterErr"], "getter-boom",
@@ -897,7 +1073,10 @@ async function makeClass() {
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "makeClass");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!("if (await makeClass() !== 1) throw new Error('res'); {PRINT_STORE}"),
@@ -937,7 +1116,10 @@ async function asyncFinallyOverride() {
     let sync_id = fn_id(source, "wall_time.js", &options, "syncWithFinally");
     let async_id = fn_id(source, "wall_time.js", &options, "asyncWithFinallyAwait");
     let override_id = fn_id(source, "wall_time.js", &options, "asyncFinallyOverride");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -950,25 +1132,47 @@ await new Promise((r) => setImmediate(r));
         ),
     );
     let sync_entry = &data["wt"]["f"][&sync_id];
-    assert_approx(sync_entry["totalMs"].as_f64().unwrap(), 25.0, "syncWithFinally total");
-    assert_approx(sync_entry["selfMs"].as_f64().unwrap(), 25.0, "syncWithFinally self");
+    assert_approx(
+        sync_entry["totalMs"].as_f64().unwrap(),
+        25.0,
+        "syncWithFinally total",
+    );
+    assert_approx(
+        sync_entry["selfMs"].as_f64().unwrap(),
+        25.0,
+        "syncWithFinally self",
+    );
 
     let async_entry = &data["wt"]["f"][&async_id];
-    assert_approx(async_entry["totalMs"].as_f64().unwrap(), 30.0, "asyncWithFinallyAwait total");
-    assert_approx(async_entry["selfMs"].as_f64().unwrap(), 0.0, "asyncWithFinallyAwait self");
+    assert_approx(
+        async_entry["totalMs"].as_f64().unwrap(),
+        30.0,
+        "asyncWithFinallyAwait total",
+    );
+    assert_approx(
+        async_entry["selfMs"].as_f64().unwrap(),
+        0.0,
+        "asyncWithFinallyAwait self",
+    );
 
     let override_entry = &data["wt"]["f"][&override_id];
     assert_eq!(override_entry["samples"], 1);
-    assert_approx(override_entry["totalMs"].as_f64().unwrap(), 0.0, "asyncFinallyOverride total");
+    assert_approx(
+        override_entry["totalMs"].as_f64().unwrap(),
+        0.0,
+        "asyncFinallyOverride total",
+    );
 }
 
 /// The helpers run before the program body and read the global object. The
 /// clock also reads it after the program body gave `globalThis` its own value.
 #[test]
 fn a_program_can_declare_global_this() {
-    for declaration in
-        ["const globalThis = 42;", "var globalThis = 42;", "function globalThis() {}"]
-    {
+    for declaration in [
+        "const globalThis = 42;",
+        "var globalThis = 42;",
+        "function globalThis() {}",
+    ] {
         for directive in ["", "'use strict';\n"] {
             let source = format!("{directive}function f() {{ return 'ok'; }}\n{declaration}");
             let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
@@ -977,15 +1181,27 @@ fn a_program_can_declare_global_this() {
                 "const value = f(); const file = realGlobal.__fallow_wall_time__['wall_time.js']; \
                  console.log(JSON.stringify([value, Object.values(file.f)[0].samples]));",
             );
-            assert_eq!(result, serde_json::json!(["ok", 1]), "{directive}{declaration}");
+            assert_eq!(
+                result,
+                serde_json::json!(["ok", 1]),
+                "{directive}{declaration}"
+            );
         }
     }
 }
 
 /// Every global of the host that the helpers read, except the names of the
 /// global object, which [`a_program_can_declare_global_this`] covers.
-const HELPER_GLOBALS: [&str; 8] =
-    ["Object", "Promise", "Symbol", "Math", "Date", "Float64Array", "Int32Array", "performance"];
+const HELPER_GLOBALS: [&str; 8] = [
+    "Object",
+    "Promise",
+    "Symbol",
+    "Math",
+    "Date",
+    "Float64Array",
+    "Int32Array",
+    "performance",
+];
 
 /// The helpers run before the program body, so a declaration of the program
 /// is in its temporal dead zone, is `undefined`, or is a function.
@@ -1006,14 +1222,22 @@ fn a_program_can_declare_the_globals_of_the_helpers() {
             // A module or a CommonJS file has a scope of its own. The wrapper
             // gives the same scope, and a `var` in it starts as `undefined`.
             let wrapped = format!("const f = (function () {{ {code}\nreturn f; }})();");
-            assert_eq!(run_node(&wrapped, driver), serde_json::json!(["ok", 1]), "{declaration}");
+            assert_eq!(
+                run_node(&wrapped, driver),
+                serde_json::json!(["ok", 1]),
+                "{declaration}"
+            );
 
             // In a script, a `var` or a function replaces the global.
             let driver = "const value = await f(); let samples = 0; \
                  const { f: counts } = globalThis.__fallow_wall_time__['wall_time.js']; \
                  for (const id in counts) samples += counts[id].samples; \
                  console.log(`[\"${value}\", ${samples}]`);";
-            assert_eq!(run_node(&code, driver), serde_json::json!(["ok", 1]), "{declaration}");
+            assert_eq!(
+                run_node(&code, driver),
+                serde_json::json!(["ok", 1]),
+                "{declaration}"
+            );
         }
     }
 }
@@ -1096,9 +1320,10 @@ fn a_program_can_replace_performance_after_the_setup() {
 /// hint keeps the counters from adding the block.
 #[test]
 fn keeps_a_function_declaration_of_an_if_arm_intact() {
-    for arms in
-        ["if (true) function x() { return 2; }", "if (false); else function x() { return 2; }"]
-    {
+    for arms in [
+        "if (true) function x() { return 2; }",
+        "if (false); else function x() { return 2; }",
+    ] {
         same_result_with_and_without_wall_time(
             &format!(
                 "function f() {{ function x() {{ return 1; }} /* istanbul ignore next */ {arms} return x(); }}"
@@ -1112,7 +1337,12 @@ fn keeps_a_function_declaration_of_an_if_arm_intact() {
 /// type syntax hides the function until a later step removes it.
 #[test]
 fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
-    for value in ["(() => 1) as F", "(function () {}) satisfies F", "(class {})!", "<F>(() => 1)"] {
+    for value in [
+        "(() => 1) as F",
+        "(function () {}) satisfies F",
+        "(class {})!",
+        "<F>(() => 1)",
+    ] {
         for keyword in ["function", "async function"] {
             let source = format!("{keyword} f() {{ return {value}; }}");
             let code = instrumented(&source, "wall_time.ts", &wall_time(1.0));
@@ -1129,10 +1359,19 @@ async function f() {
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "f");
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
-    let data =
-        run_node(&code, &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"));
-    assert_approx(data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(), 25.0, "f total");
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
+    let data = run_node(
+        &code,
+        &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"),
+    );
+    assert_approx(
+        data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(),
+        25.0,
+        "f total",
+    );
 }
 
 /// Leaving a `for...of` loop closes its iterator, and leaving the scope of a
@@ -1172,10 +1411,16 @@ async function* asyncItems() { try { yield 1; } finally { log.push('cleanup'); }
 #[test]
 fn an_async_return_keeps_its_value_when_a_finally_block_overrides_a_return() {
     for (body, expected) in [
-        ("try { return p(1); } finally { a: try { return p(2); } finally { break a; } }", "1"),
+        (
+            "try { return p(1); } finally { a: try { return p(2); } finally { break a; } }",
+            "1",
+        ),
         ("a: try { return p(1); } finally { break a; }", "null"),
         ("try { return p(1); } finally { return p(2); }", "2"),
-        ("try { for (const x of closeThrows) return p(1); } catch { return p(3); }", "3"),
+        (
+            "try { for (const x of closeThrows) return p(1); } catch { return p(3); }",
+            "3",
+        ),
     ] {
         let source = format!(
             "const p = async (value) => value;\n\
@@ -1208,7 +1453,10 @@ function returnBeforeResource() {
   using r = null;
 }";
     let options = wall_time(1.0);
-    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!(
+        "{FAKE_CLOCK_HELPER}\n{}",
+        instrumented(source, "wall_time.js", &options)
+    );
     let data = run_node(
         &code,
         &format!(
@@ -1227,7 +1475,15 @@ function returnBeforeResource() {
         ("returnBeforeResource", 25.0, 0.0),
     ] {
         let entry = &data["wt"]["f"][&fn_id(source, "wall_time.js", &options, name)];
-        assert_approx(entry["totalMs"].as_f64().unwrap(), total, &format!("{name} total"));
-        assert_approx(entry["selfMs"].as_f64().unwrap(), own, &format!("{name} self"));
+        assert_approx(
+            entry["totalMs"].as_f64().unwrap(),
+            total,
+            &format!("{name} total"),
+        );
+        assert_approx(
+            entry["selfMs"].as_f64().unwrap(),
+            own,
+            &format!("{name} self"),
+        );
     }
 }

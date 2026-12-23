@@ -111,7 +111,9 @@ pub fn instrument(
 ) -> Result<InstrumentResult, ExtensionError> {
     let extensions = Extensions::new(extensions)?;
     let allocator = Allocator::default();
-    Ok(instrument_with(&allocator, source, filename, options, extensions)?)
+    Ok(instrument_with(
+        &allocator, source, filename, options, extensions,
+    )?)
 }
 
 /// Instrument a host-owned program as

@@ -11,8 +11,9 @@ use oxc_coverage_instrument::{
 
 /// An input source map that the instrumenter composes into the coverage map.
 fn composed_input(json: impl Into<String>) -> InputSourceMap {
-    InputSourceMap::new(json)
-        .with_coverage(InputMapCoverage::Compose { range_ends: RangeEnds::default() })
+    InputSourceMap::new(json).with_coverage(InputMapCoverage::Compose {
+        range_ends: RangeEnds::default(),
+    })
 }
 
 fn overlay() -> ExtensionOptions {
@@ -24,8 +25,10 @@ fn overlay() -> ExtensionOptions {
 /// token range, so distinct generated spans collapse onto one original
 /// location.
 fn line_anchored_map(lines: usize, source_content: &str) -> String {
-    let mappings =
-        (0..lines).map(|i| if i == 0 { "AAAA" } else { "AACA" }).collect::<Vec<_>>().join(";");
+    let mappings = (0..lines)
+        .map(|i| if i == 0 { "AAAA" } else { "AACA" })
+        .collect::<Vec<_>>()
+        .join(";");
     format!(
         r#"{{"version":3,"sources":["src/app.ts"],"sourcesContent":[{source_content:?}],"mappings":"{mappings}","names":[]}}"#,
     )
@@ -109,7 +112,10 @@ fn compose_input_source_map_preserves_function_identity_overlay() {
     )
     .expect("lazy remap succeeds");
 
-    assert!(eager.coverage_map.x_fallow_function_map.is_some(), "overlay survives eager compose");
+    assert!(
+        eager.coverage_map.x_fallow_function_map.is_some(),
+        "overlay survives eager compose"
+    );
     assert_eq!(
         serde_json::to_value(&eager.coverage_map.x_fallow_function_map).unwrap(),
         serde_json::to_value(&lazy.x_fallow_function_map).unwrap(),
@@ -137,10 +143,22 @@ fn compose_input_source_map_prunes_overlay_for_dropped_functions() {
     )
     .unwrap();
 
-    let fn_names: Vec<&str> = eager.coverage_map.fn_map.values().map(|f| f.name.as_str()).collect();
-    assert_eq!(fn_names, vec!["keep"], "the unmapped function is dropped from fnMap");
+    let fn_names: Vec<&str> = eager
+        .coverage_map
+        .fn_map
+        .values()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(
+        fn_names,
+        vec!["keep"],
+        "the unmapped function is dropped from fnMap"
+    );
 
-    let overlay = eager.coverage_map.x_fallow_function_map.expect("overlay survives eager compose");
+    let overlay = eager
+        .coverage_map
+        .x_fallow_function_map
+        .expect("overlay survives eager compose");
     assert_eq!(
         overlay.keys().collect::<Vec<_>>(),
         eager.coverage_map.fn_map.keys().collect::<Vec<_>>(),

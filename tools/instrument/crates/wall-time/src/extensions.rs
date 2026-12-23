@@ -34,7 +34,9 @@ impl Extensions<'_> {
 
 impl<'a> InstrumentExtension<'a> for Extensions<'a> {
     fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
-        self.wall_time.as_ref().map_or(&[], WallTimePass::reserved_binding_suffixes)
+        self.wall_time
+            .as_ref()
+            .map_or(&[], WallTimePass::reserved_binding_suffixes)
     }
 
     fn begin(&mut self, allocator: &'a Allocator, site: &TransformSite<'_>) {

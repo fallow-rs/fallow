@@ -118,7 +118,9 @@ impl WallTimeOptions {
 
 impl Default for WallTimeOptions {
     fn default() -> Self {
-        Self { sample_rate: Self::DEFAULT_SAMPLE_RATE }
+        Self {
+            sample_rate: Self::DEFAULT_SAMPLE_RATE,
+        }
     }
 }
 
@@ -189,7 +191,11 @@ impl<'a> InstrumentExtension<'a> for WallTimePass<'a> {
                 if let Some(fn_id) = fn_id
                     && can_wrap_body(func.params(), body)
                 {
-                    let timed = TimedBody { fn_id, leading: 1, is_async: *func.r#async() };
+                    let timed = TimedBody {
+                        fn_id,
+                        leading: 1,
+                        is_async: *func.r#async(),
+                    };
                     wrap_body_with_wall_time(body, timed, names, ctx);
                 }
             }
@@ -207,7 +213,11 @@ impl<'a> InstrumentExtension<'a> for WallTimePass<'a> {
             && let Some(body) = arrow.body.as_function_body_mut()
             && can_wrap_body(&arrow.params, body)
         {
-            let timed = TimedBody { fn_id, leading: 1, is_async: arrow.r#async };
+            let timed = TimedBody {
+                fn_id,
+                leading: 1,
+                is_async: arrow.r#async,
+            };
             wrap_body_with_wall_time(body, timed, names, ctx);
         }
     }
@@ -220,7 +230,10 @@ impl<'a> InstrumentExtension<'a> for WallTimePass<'a> {
         program: &mut Program<'a>,
         site: &SetupSite<'_>,
     ) -> bool {
-        let inputs = WallTimeHelperInputs { site: *site, sample_every: self.sample_every };
+        let inputs = WallTimeHelperInputs {
+            site: *site,
+            sample_every: self.sample_every,
+        };
         insert_wall_time_helpers(allocator, program, &inputs);
         true
     }
@@ -312,22 +325,39 @@ fn wrap_body_with_wall_time<'a>(
     names: WallTimeNames<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
-    let TimedBody { fn_id, leading, is_async } = timed;
+    let TimedBody {
+        fn_id,
+        leading,
+        is_async,
+    } = timed;
     let leading = leading.min(body.statements.len());
 
-    let track_self =
-        if is_async { !has_implicit_async_suspension(&body.statements[leading..]) } else { true };
+    let track_self = if is_async {
+        !has_implicit_async_suspension(&body.statements[leading..])
+    } else {
+        true
+    };
 
     let mut has_exit = false;
     if is_async {
-        let mut rewriter =
-            AsyncBodyRewriter { track_self, in_finalizer: false, has_exit: false, names, ctx };
+        let mut rewriter = AsyncBodyRewriter {
+            track_self,
+            in_finalizer: false,
+            has_exit: false,
+            names,
+            ctx,
+        };
         for stmt in body.statements.iter_mut().skip(leading) {
             rewriter.visit_statement(stmt);
         }
         has_exit = rewriter.has_exit;
     } else {
-        let mut rewriter = SyncBodyRewriter { fn_id, finally_depth: 0, names, ctx };
+        let mut rewriter = SyncBodyRewriter {
+            fn_id,
+            finally_depth: 0,
+            names,
+            ctx,
+        };
         rewriter.visit_scope(&mut body.statements[leading..]);
     }
 
@@ -377,7 +407,13 @@ fn wrap_body_with_wall_time<'a>(
     let block = BlockStatement::boxed_with_scope_id(SPAN, inner, try_scope, ctx);
     let finalizer =
         BlockStatement::boxed_with_scope_id(SPAN, vec_of(ctx, [end_stmt]), finally_scope, ctx);
-    outer.push(Statement::new_try_statement(SPAN, block, None, Some(finalizer), ctx));
+    outer.push(Statement::new_try_statement(
+        SPAN,
+        block,
+        None,
+        Some(finalizer),
+        ctx,
+    ));
     body.statements = outer;
 }
 
@@ -445,8 +481,12 @@ struct BodyScopeScanner<'a> {
 
 impl<'a> BodyScopeScanner<'a> {
     fn add_binding(&mut self, pattern: &BindingPattern<'a>) {
-        self.var_and_param_names
-            .extend(pattern.get_binding_identifiers().into_iter().map(|id| id.name));
+        self.var_and_param_names.extend(
+            pattern
+                .get_binding_identifiers()
+                .into_iter()
+                .map(|id| id.name),
+        );
     }
 
     fn scan_top_level(&mut self, statements: &[Statement<'a>]) {
@@ -560,7 +600,10 @@ fn head_declares_resource(left: &ForStatementLeft<'_>) -> bool {
 }
 
 const fn is_resource(kind: VariableDeclarationKind) -> bool {
-    matches!(kind, VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing)
+    matches!(
+        kind,
+        VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing
+    )
 }
 
 /// True when `expr` statically cannot evaluate to a `Promise` (or, when
@@ -623,7 +666,11 @@ fn sync_start_expression<'a>(
         index_literal(ctx, 0),
         ctx,
     );
-    let start = call(names.sync_start, vec_of(ctx, [index_literal(ctx, fn_id)]), ctx);
+    let start = call(
+        names.sync_start,
+        vec_of(ctx, [index_literal(ctx, fn_id)]),
+        ctx,
+    );
     let inner = Expression::new_conditional_expression(SPAN, test, minus_one(ctx), start, ctx);
     Expression::new_conditional_expression(
         SPAN,
@@ -651,7 +698,10 @@ fn sync_end_expression<'a>(
         names.sync_end,
         vec_of(
             ctx,
-            [index_literal(ctx, fn_id), Expression::new_identifier(SPAN, names.local, ctx)],
+            [
+                index_literal(ctx, fn_id),
+                Expression::new_identifier(SPAN, names.local, ctx),
+            ],
         ),
         ctx,
     );
@@ -688,7 +738,13 @@ fn async_start_expression<'a>(
     );
     let start = call(
         names.async_start,
-        vec_of(ctx, [index_literal(ctx, fn_id), index_literal(ctx, usize::from(track_self))]),
+        vec_of(
+            ctx,
+            [
+                index_literal(ctx, fn_id),
+                index_literal(ctx, usize::from(track_self)),
+            ],
+        ),
         ctx,
     );
     let inner = Expression::new_conditional_expression(
@@ -724,7 +780,10 @@ fn async_end_expression<'a>(
         names.async_end,
         vec_of(
             ctx,
-            [index_literal(ctx, fn_id), Expression::new_identifier(SPAN, names.local, ctx)],
+            [
+                index_literal(ctx, fn_id),
+                Expression::new_identifier(SPAN, names.local, ctx),
+            ],
         ),
         ctx,
     );
@@ -807,7 +866,10 @@ impl<'a> VisitMut<'a> for SyncBodyRewriter<'_, 'a> {
     fn visit_statement(&mut self, it: &mut Statement<'a>) {
         if let Statement::ReturnStatement(ret) = it {
             if self.finally_depth > 0
-                || ret.argument.as_ref().is_none_or(|arg| cannot_be_promise(arg, false))
+                || ret
+                    .argument
+                    .as_ref()
+                    .is_none_or(|arg| cannot_be_promise(arg, false))
             {
                 return;
             }
@@ -1004,7 +1066,10 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
                     self.names.async_pause,
                     vec_of(
                         self.ctx,
-                        [Expression::new_identifier(SPAN, self.names.local, self.ctx), arg],
+                        [
+                            Expression::new_identifier(SPAN, self.names.local, self.ctx),
+                            arg,
+                        ],
                     ),
                     self.ctx,
                 );
@@ -1032,7 +1097,10 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
             // the label. A second write to the value local would replace the
             // value of that `return`, so a `finally` block keeps its own.
             let skip_wrap = self.in_finalizer
-                || ret.argument.as_ref().is_none_or(|arg| cannot_be_promise(arg, true));
+                || ret
+                    .argument
+                    .as_ref()
+                    .is_none_or(|arg| cannot_be_promise(arg, true));
             if let Some(arg) = &mut ret.argument {
                 self.visit_expression(arg);
             }
@@ -1106,7 +1174,10 @@ fn build_async_return_block<'a>(
     );
     let is_thenable = call(
         names.is_thenable,
-        vec_of(ctx, [Expression::new_identifier(SPAN, names.ret_local, ctx)]),
+        vec_of(
+            ctx,
+            [Expression::new_identifier(SPAN, names.ret_local, ctx)],
+        ),
         ctx,
     );
     let cond = Expression::new_logical_expression(
@@ -1202,7 +1273,12 @@ fn build_async_exit<'a>(
 }
 
 fn minus_one<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
-    Expression::new_unary_expression(SPAN, UnaryOperator::UnaryNegation, index_literal(ctx, 1), ctx)
+    Expression::new_unary_expression(
+        SPAN,
+        UnaryOperator::UnaryNegation,
+        index_literal(ctx, 1),
+        ctx,
+    )
 }
 
 fn call<'a>(
@@ -1262,12 +1338,21 @@ fn insert_wall_time_helpers<'a>(
     if inputs.site.function_count == 0 {
         return;
     }
-    let global = inputs.site.global_object(&AstBuilder::from_program(allocator, program));
+    let global = inputs
+        .site
+        .global_object(&AstBuilder::from_program(allocator, program));
     let source = allocator.alloc_str(&wall_time_helper_source(inputs));
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
-    debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
+    debug_assert!(
+        !parsed.diagnostics.has_errors(),
+        "the wall-time helper text parses"
+    );
     SpanEraser.visit_program(&mut parsed.program);
-    GlobalObjectWriter { allocator, global: &global }.visit_program(&mut parsed.program);
+    GlobalObjectWriter {
+        allocator,
+        global: &global,
+    }
+    .visit_program(&mut parsed.program);
     let mut ids = NodeIdWriter(program.next_node_id);
     for statement in &parsed.program.body {
         ids.visit_statement(statement);
@@ -1325,7 +1410,14 @@ impl<'a> VisitMut<'a> for GlobalObjectWriter<'a, '_> {
 /// phase-locking callers and callees or always sampling the cold first call.
 fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     let WallTimeHelperInputs {
-        site: SetupSite { path, coverage_hash, coverage_function, function_count, .. },
+        site:
+            SetupSite {
+                path,
+                coverage_hash,
+                coverage_function,
+                function_count,
+                ..
+            },
         sample_every,
     } = *inputs;
     let mut text = String::with_capacity(6144);

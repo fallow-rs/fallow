@@ -151,7 +151,11 @@ impl NodeWorker {
             .expect("node must be available");
         let stdin = child.stdin.take().expect("node stdin");
         let stdout = BufReader::new(child.stdout.take().expect("node stdout"));
-        Self { child, stdin, stdout }
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
     }
 
     fn is_alive(&mut self) -> bool {
@@ -161,7 +165,9 @@ impl NodeWorker {
     fn eval(&mut self, code: &str) -> Result<NodeEvalResult, String> {
         let request = serde_json::json!({ "code": code }).to_string();
         writeln!(self.stdin, "{request}").map_err(|e| format!("write node worker request: {e}"))?;
-        self.stdin.flush().map_err(|e| format!("flush node worker request: {e}"))?;
+        self.stdin
+            .flush()
+            .map_err(|e| format!("flush node worker request: {e}"))?;
         let mut line = String::new();
         let bytes = self
             .stdout
@@ -190,7 +196,9 @@ impl NodeWorker {
 pub fn eval_in_node_worker(code: &str) -> NodeEvalResult {
     static WORKER: OnceLock<Mutex<Option<NodeWorker>>> = OnceLock::new();
     let mutex = WORKER.get_or_init(|| Mutex::new(None));
-    let mut slot = mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !slot.as_mut().is_some_and(NodeWorker::is_alive) {
         *slot = Some(NodeWorker::spawn());
     }
@@ -214,8 +222,11 @@ pub fn assert_reparses(code: &str, filename: &str) {
     let source_type = SourceType::from_path(filename)
         .unwrap_or_else(|_| panic!("{filename}: unable to determine source type from path"));
     let parsed = Parser::new(&allocator, code, source_type).parse();
-    let diagnostics =
-        parsed.diagnostics.errors().map(|error| format!("{error}")).collect::<Vec<_>>();
+    let diagnostics = parsed
+        .diagnostics
+        .errors()
+        .map(|error| format!("{error}"))
+        .collect::<Vec<_>>();
     assert!(
         diagnostics.is_empty(),
         "{filename}: instrumented code has parse diagnostics: {}",
