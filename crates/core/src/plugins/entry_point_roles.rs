@@ -11,6 +11,7 @@ pub(super) const TEST_ENTRY_POINT_PLUGINS: &[&str] = &[
     "jasmine",
     "jest",
     "k6",
+    "karma",
     "mocha",
     "playwright",
     "rstest",

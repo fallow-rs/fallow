@@ -206,6 +206,7 @@ fn manifest_location<'p>(
 /// `commitizen` settings.
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "auto",
+    "ava",
     "babel",
     "browserslist",
     "c8",

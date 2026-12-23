@@ -4,6 +4,7 @@
 //! Mocha config to credit the packages that Mocha loads before the tests:
 //! the `require` entries and the loader entries of `node-option`.
 
+use super::config_modules::node_option_modules;
 use super::config_parser;
 use super::{Plugin, PluginResult};
 
@@ -30,9 +31,6 @@ const REQUIRE_KEYS: &[&str] = &["require"];
 
 /// Config keys whose values are Node.js options without the leading dashes.
 const NODE_OPTION_KEYS: &[&str] = &["node-option", "nodeOption"];
-
-/// Node.js options whose value is a module that Node.js loads.
-const NODE_MODULE_OPTIONS: &[&str] = &["require", "import", "loader", "experimental-loader"];
 
 define_plugin! {
     struct MochaPlugin => "mocha",
@@ -62,23 +60,13 @@ fn loaded_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
         .flat_map(|key| ast.string_or_array(&[key]))
         .collect();
     for key in NODE_OPTION_KEYS {
-        for option in ast.string_or_array(&[key]) {
-            if let Some(module) = node_option_module(&option) {
-                modules.push(module.to_string());
-            }
-        }
+        modules.extend(
+            node_option_modules(&ast.string_or_array(&[key]))
+                .into_iter()
+                .map(str::to_owned),
+        );
     }
     modules
-}
-
-/// The module of a Node.js option such as `import=tsx` or
-/// `loader=ts-node/esm`, or `None` for an option that loads no module.
-fn node_option_module(option: &str) -> Option<&str> {
-    let (name, value) = option.trim_start_matches('-').split_once('=')?;
-    NODE_MODULE_OPTIONS
-        .contains(&name)
-        .then(|| value.trim())
-        .filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]

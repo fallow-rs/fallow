@@ -51,7 +51,7 @@ mod path_normalize;
 pub(crate) use path_normalize::{
     normalize_alias_target, normalize_config_path, normalize_config_path_buf,
     normalize_filesystem_alias_target, normalize_filesystem_config_path,
-    normalize_filesystem_config_path_buf,
+    normalize_filesystem_config_path_buf, pattern_from_root,
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
