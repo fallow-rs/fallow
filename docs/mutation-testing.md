@@ -5995,7 +5995,8 @@ Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.
 Two commands write the survivors as SARIF 2.1.0:
 
 - `fallow mutation --format sarif` runs the tests and writes a document with
-  one run. The exit codes are the same as with `--format json`. The run also
+  one run. The exit codes are the same as with `--format json`, except for a
+  run with the error code `unreliable-baseline` (see below). The run also
   saves its JSON report, so `fallow mutation inspect` works after it.
 - `fallow report --from <results> --mutation-report <file> --format sarif`
   adds the same run after the analysis runs. The analysis runs do not change.
@@ -6026,6 +6027,10 @@ the CLI renders both from the JSON report.
   - its `exit_code` is not `0` or `1`
   - baseline failures left each mutant without a test result
   - `--reach-selection check` found a violation
+  - `errors[]` has the code `unreliable-baseline`
+- A run with the code `unreliable-baseline` can miss survivors, and without a
+  minimum score or coverage it exits 0. With `--format sarif`, such a run
+  exits 2 and writes no SARIF.
 - Each result has the rule `fallow/mutation-survived` and the level `note`.
   `startColumn` counts UTF-16 code units.
 - The fingerprints `tools.fallow.fingerprint/v1` and

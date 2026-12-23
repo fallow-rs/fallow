@@ -11,6 +11,10 @@ use std::path::Path;
 /// The largest saved report that inspect reads.
 const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The `errors[]` code of a run whose tests failed with no active mutant after
+/// they passed in the dry run.
+const UNRELIABLE_BASELINE_CODE: &str = "unreliable-baseline";
+
 /// The fields of a saved `fallow mutation` or `fallow mutation --plan`
 /// document that inspect and the CI render read. Unknown fields are ignored,
 /// so a report of a later minor version still reads.
@@ -28,6 +32,9 @@ pub struct SavedReport {
     /// The tests that failed with no active mutant.
     #[serde(default)]
     pub baseline_failures: Vec<serde::de::IgnoredAny>,
+    /// The findings about the run itself.
+    #[serde(default)]
+    pub errors: Vec<SavedRunError>,
     /// Operator mutants in report order.
     pub mutants: Vec<SavedMutant>,
     /// Source digests and static test reach.
@@ -58,6 +65,14 @@ pub struct SavedReport {
     #[serde(default)]
     #[cfg(feature = "mutation")]
     pub authored: Option<SavedAuthored>,
+}
+
+/// A finding about a saved run.
+#[derive(Debug, Deserialize)]
+pub struct SavedRunError {
+    /// The stable kebab-case code. An unknown code stays a string.
+    #[serde(default)]
+    pub code: String,
 }
 
 /// Completion of a saved mutation run.
@@ -345,12 +360,13 @@ pub fn require_unique_ids<'a>(
 }
 
 impl SavedReport {
-    /// Why the run failed with exit code 2 although it wrote a report, `None`
-    /// for a run that exited 0 or 1.
+    /// Why the list of survivors is not reliable although the run wrote a
+    /// report, `None` for a usable run.
     ///
     /// The `exit_code` of a report covers only its gates, so a report of a
     /// failed run can have `exit_code: 0`. The content of the report decides
-    /// in that case.
+    /// in that case. A run with an `unreliable-baseline` error and no minimum
+    /// exits 0, but a survivor can have the status `runtime_error` in it.
     #[must_use]
     pub fn failed_run_reason(&self) -> Option<String> {
         if let Some(code) = self.exit_code.filter(|code| !matches!(code, 0 | 1)) {
@@ -364,6 +380,16 @@ impl SavedReport {
         if violations > 0 {
             return Some(
                 "`--reach-selection check` found a dropped test file that covers a mutant"
+                    .to_owned(),
+            );
+        }
+        if self
+            .errors
+            .iter()
+            .any(|error| error.code == UNRELIABLE_BASELINE_CODE)
+        {
+            return Some(
+                "tests that passed in the dry run failed later with no active mutant, so the report can miss survivors"
                     .to_owned(),
             );
         }

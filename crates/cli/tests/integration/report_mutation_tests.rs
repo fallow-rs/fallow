@@ -1212,6 +1212,45 @@ fn the_report_of_a_failed_run_adds_no_sarif_run() {
         &violated,
         "--reach-selection check",
     );
+
+    // Without a minimum, this run exits 0. A survivor that lost a covering
+    // test has the status `runtime_error`.
+    let mut unreliable = mutation_report(
+        fixture.root(),
+        &[
+            mutant("ffff0006", ADDED_LINE, "runtime_error"),
+            mutant("ffff0007", UNCHANGED_LINE, "killed"),
+        ],
+        None,
+    );
+    unreliable["exit_code"] = json!(0);
+    unreliable["completion"] = json!({ "status": "partial", "reasons": ["baseline-failure"] });
+    unreliable["baseline_failures"] = json!([{ "file": "test/age.test.ts" }]);
+    unreliable["errors"] = json!([
+        { "code": "unreliable-baseline", "message": "5 tests failed with no active mutant" }
+    ]);
+    assert_no_mutation_run(
+        &fixture,
+        "unreliable.json",
+        &unreliable,
+        "failed later with no active mutant",
+    );
+}
+
+/// Other findings about a run do not make its list of survivors unreliable.
+#[test]
+fn a_run_with_another_error_adds_its_sarif_run() {
+    let fixture = Fixture::new();
+    let mut report = mutation_report(
+        fixture.root(),
+        &[mutant("ffff0008", ADDED_LINE, "survived")],
+        None,
+    );
+    report["errors"] = json!([{ "code": "cache-write-failed", "message": "read-only" }]);
+    let path = fixture.write_report("other-error.json", &report);
+    let args = ["--mutation-report", &path.display().to_string()];
+    let (_, run) = sarif(&fixture, &args, &[]);
+    assert_eq!(result_ids(&run), ["ffff0008"]);
 }
 
 /// A baseline failure does not fail a run in which a mutant has a test
