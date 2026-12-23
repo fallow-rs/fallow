@@ -2040,8 +2040,9 @@ mutant. Their results decide no mutant status.
     `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
   - **A run without this entry is not proof of a reliable run.** Fallow sees
     the problem only when control runs fail. When the tests lose the resource
-    before 5 of them pass a second time, the run has only baseline failures. A `killed` mutant can also come
-    from this cause, with or without the entry (issue #7324).
+    before 5 of them pass a second time, the run has only baseline failures.
+    A `killed` mutant can also come from this cause, with or without the entry
+    (issue #7324).
   - Run again with a lower `--concurrency`. The tests then use fewer ports at
     the same time. This makes the problem less probable, but it does not
     exclude it. A single test file can also use all ports.
