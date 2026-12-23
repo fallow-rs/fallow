@@ -35,13 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clone fingerprints use 16 hex digits.** Update reviewed keys from `fallow duplication --format json`. Regenerate duplication baselines with `--save-baseline`. A comparison with different detection settings now fails with a diagnostic. (Closes [#5956](https://github.com/fallow-rs/fallow/issues/5956))
 
 - **Rule defaults depend on measured precision.** Fallow warns about unused
-  enum and class members, unresolved imports, duplicate exports, boundary
-  violations, missing catalog entries, invalid dependency overrides, Next.js
-  route conflicts and complexity or file length limits. A class member can
-  still cause an error if type-aware analysis confirms it has no static
-  references and reachability evidence is complete. Use of a deprecated
-  export now gives a warning. Set explicit severities in `rules` to keep
-  the v3 behavior.
+  enum and class members, unresolved imports, duplicate exports, missing
+  catalog entries, invalid dependency overrides, Next.js route conflicts and
+  complexity or file length limits. A class member can still cause an error if
+  type-aware analysis confirms it has no static references and reachability
+  evidence is complete. Use of a deprecated export now gives a warning. Set
+  explicit severities in `rules` to keep the v3 behavior.
   ([#6399](https://github.com/fallow-rs/fallow/issues/6399))
 
 - **`fallow security` limits the default report to four categories and findings with source evidence.**
