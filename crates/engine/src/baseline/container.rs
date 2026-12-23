@@ -357,7 +357,7 @@ impl BaselineFile {
                     {
                         Ok(Self::default())
                     } else {
-                        Err(error)
+                        Err(Self::with_migration_path(&error, path, root, None))
                     }
                 })
             }
@@ -479,37 +479,48 @@ impl BaselineFile {
 fn migration_advice(path: &Path, root: &Path, config: Option<&Path>) -> Option<String> {
     let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let real_root = canonical(root);
+    // `audit --staged` analyzes a temporary copy of the project.
+    let staged = fallow_io::audit_snapshot::snapshot_root(root).is_some();
     let mut command = "fallow migrate v4".to_owned();
     let mut option = |name: &str, value: &str| {
         command.push_str(name);
         command.push_str(value);
     };
     let cwd = std::env::current_dir().map_or_else(|_| real_root.clone(), |cwd| canonical(&cwd));
-    if cwd != real_root {
+    if cwd != real_root && !staged {
         option(" --root ", &root_relative_arg(&real_root, &cwd)?);
     }
-    // The migration reads only the files in the project root, and it finds the
-    // default config without an option.
+    // The migration reads a config in the project or in a parent directory of
+    // the project. It finds the default config without an option.
     let default = crate::project_config::find_config_file(root).map(|path| canonical(&path));
-    if let Some(config) = config
-        .map(canonical)
-        .filter(|config| config.starts_with(&real_root) && default.as_ref() != Some(config))
-    {
+    if let Some(config) = config.map(canonical).filter(|config| {
+        let readable = config.starts_with(&real_root)
+            || config
+                .parent()
+                .is_some_and(|dir| real_root.starts_with(dir));
+        readable && default.as_ref() != Some(config)
+    }) {
         option(" --config ", &root_relative_arg(&config, &real_root)?);
     }
-    let inside = canonical(path).starts_with(&real_root);
+    // The migration refuses a path with a `..` step.
+    let file = canonical(path);
+    let inside = file.starts_with(&real_root);
     let named = if inside {
-        path
+        file.as_path()
     } else {
         Path::new(path.file_name()?)
     };
-    option(" --baseline ", &root_relative_arg(named, root)?);
-    Some(if inside {
-        format!("Run `{command}` to preview, then `{command} --write`.")
-    } else {
+    option(" --baseline ", &root_relative_arg(named, &real_root)?);
+    Some(if !inside {
         format!(
             "The migration reads only files in the project root. Move the file to the project root and run `{command} --write`. Then move the file back."
         )
+    } else if staged {
+        format!(
+            "From the project root, run `{command}` to preview, then `{command} --write`. Then stage the file."
+        )
+    } else {
+        format!("Run `{command}` to preview, then `{command} --write`.")
     })
 }
 

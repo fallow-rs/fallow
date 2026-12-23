@@ -4,7 +4,9 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, fallow_bin, parse_json, run_fallow_raw, run_fallow_raw_in_dir};
+use crate::common::{
+    CommandOutput, fallow_bin, git, parse_json, run_fallow_raw, run_fallow_raw_in_dir,
+};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -2446,11 +2448,10 @@ fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
     let full = write_clone_pair(&root);
     let short = format!("dup:{}", &full["dup:".len() + 8..]);
     fs::write(root.join("dead.js"), "export const dead = 1;\n").unwrap();
-    fs::write(
-        root.join("ci.json"),
-        r#"{"health":{"maxCyclomatic":9},"duplication":{"minTokens":18}}"#,
-    )
-    .unwrap();
+    for config in [root.join("ci.json"), cwd.join("shared.json")] {
+        let settings = r#"{"health":{"maxCyclomatic":9},"duplication":{"minTokens":18}}"#;
+        fs::write(config, settings).unwrap();
+    }
     let health = r#"{"file_lines_categories":true,"identity_finding_counts":{}}"#;
     let empty_health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
     let duplication = format!(r#"{{"normalized_clone_fingerprints":["{short}"]}}"#);
@@ -2464,7 +2465,13 @@ fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
         ("", dead_code),
     ] {
         for (dir, prefix) in [(cwd, "pkg/"), (root.as_path(), "")] {
-            for config in [None, Some(format!("{prefix}ci.json"))] {
+            let parent = dir.join("shared.json");
+            let configs = [
+                None,
+                Some(format!("{prefix}ci.json")),
+                (dir == cwd).then(|| parent.to_str().unwrap().to_owned()),
+            ];
+            for config in configs {
                 // The migration must not select a file of this name in the
                 // working directory.
                 fs::write(cwd.join("old base.json"), dead_code).unwrap();
@@ -2490,6 +2497,91 @@ fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
             }
         }
     }
+}
+
+/// A save keeps the other sections of the file, so it must read a v3 dead-code
+/// baseline before it writes. Its error needs the same command.
+#[test]
+fn a_save_over_a_v3_baseline_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    for command in ["dead-code", "health"] {
+        fs::write(
+            root.join("base.json"),
+            r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        )
+        .unwrap();
+        follow_printed_migration(root, &[command, "--save-baseline", "base.json"]);
+        let saved = fs::read_to_string(root.join("base.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert!(saved["dead_code"].is_object(), "{command}: {saved}");
+    }
+}
+
+/// The migration refuses a path with a `..` step, so the advice resolves it.
+/// The second file is in the format that `fallow@3 migrate v4` writes.
+#[test]
+fn a_prune_of_a_v3_baseline_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    fs::create_dir(root.join("ci")).unwrap();
+    let v3 = r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+    let early = r#"{"version":4,"deadCode":{"settings":{"mode":"dead-code","production":false,"typeAware":false,"thresholds":{"includeEntryExports":false}},"identity":"dc1","unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}}"#;
+    let file = root.join("ci/../base.json");
+    let prune = [
+        "config",
+        "baselines",
+        "prune",
+        "--dead-code-baseline",
+        "base.json",
+    ];
+    for content in [v3, early] {
+        fs::write(root.join("base.json"), content).unwrap();
+        let refused = run_fallow_raw_in_dir(root, &prune);
+        assert_eq!(refused.code, 2, "{}", refused.stdout);
+        let text = format!("{}{}", refused.stdout, refused.stderr);
+        let expected = ["migrate", "v4", "--baseline", "base.json", "--write"];
+        assert_eq!(printed_migration(&text), expected, "{text}");
+        follow_printed_migration(root, &["dead-code", "--baseline", file.to_str().unwrap()]);
+        let pruned = run_fallow_raw_in_dir(root, &prune);
+        assert_ne!(pruned.code, 2, "{}{}", pruned.stdout, pruned.stderr);
+    }
+}
+
+/// `audit --staged` reads a temporary copy of the index. The advice must name
+/// the file in the checkout.
+#[test]
+fn a_staged_audit_with_a_v3_baseline_prints_a_command_for_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let health = r#"{"file_lines_categories":true,"identity_finding_counts":{}}"#;
+    fs::write(root.join("base.json"), health).unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "first"]);
+    fs::write(root.join("new.js"), "console.log(2);\n").unwrap();
+    git(root, &["add", "-A"]);
+    let args = ["audit", "--staged", "--health-baseline", "base.json"];
+    let failed = run_fallow_raw_in_dir(root, &args);
+    assert_eq!(failed.code, 2, "{}", failed.stdout);
+    assert!(
+        failed.stderr.contains("Then stage the file."),
+        "{}",
+        failed.stderr
+    );
+    let printed = printed_migration(&failed.stderr);
+    assert_eq!(
+        printed,
+        ["migrate", "v4", "--baseline", "base.json", "--write"]
+    );
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    assert_eq!(run_fallow_raw_in_dir(root, &printed).code, 0);
+    git(root, &["add", "base.json"]);
+    let passed = run_fallow_raw_in_dir(root, &args);
+    assert_ne!(passed.code, 2, "{}", passed.stderr);
 }
 
 /// The migration reads only files in the project root, so the advice for
@@ -3539,6 +3631,24 @@ fn migrate_v4_rejects_mismatched_production_baselines_without_writing() {
             original_config
         );
     }
+}
+
+/// An early v3 health baseline has no `kind` and records no mode.
+#[test]
+fn migrate_v4_rejects_an_early_health_baseline_in_production_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = r#"{"production":true,"baselines":{"health":"health.json"}}"#;
+    let health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
+    fs::write(root.join(".fallowrc.json"), config).unwrap();
+    fs::write(root.join("health.json"), health).unwrap();
+    let out = run_migrate_v4_write(root);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    let message = parse_json(&out)["message"].to_string();
+    assert!(message.contains("non-production"), "{message}");
+    let after = fs::read_to_string(root.join("health.json")).unwrap();
+    assert_eq!(after, health);
 }
 
 #[test]

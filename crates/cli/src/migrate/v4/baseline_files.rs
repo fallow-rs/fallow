@@ -80,8 +80,17 @@ pub(super) fn note_unconverted<'a>(
                 || "`fallow migrate v4 --write` with `--baseline` and this path".to_owned(),
                 |arg| format!("`fallow migrate v4 --write --baseline {arg}`"),
             );
+            let config = if text
+                .lines()
+                .nth(line - 1)
+                .is_some_and(|line| line.contains("--config"))
+            {
+                " Pass the config of this line with `--config` to record its settings."
+            } else {
+                ""
+            };
             plan.notes.push(format!(
-                "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.",
+                "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.{config}",
                 display(script.strip_prefix(&root).unwrap_or(script)),
             ));
         }

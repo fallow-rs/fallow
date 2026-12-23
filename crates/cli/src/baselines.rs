@@ -272,6 +272,14 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
                 opts.flags.contains(BaselinesPruneFlags::CHECK),
                 run_mode(kind, &results, opts),
             );
+            outcome.reason = outcome.reason.map(|reason| {
+                fallow_engine::baseline::BaselineFile::with_migration_path(
+                    &reason,
+                    path,
+                    opts.root,
+                    opts.config_path.as_deref(),
+                )
+            });
             outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
             if let Some(content) = &outcome.content {
                 staged.insert(key, content.clone());

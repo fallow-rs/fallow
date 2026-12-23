@@ -325,6 +325,7 @@ fn baseline_kind(source: &Value) -> Option<BaselineKind> {
         source.get("version")?;
         [
             ("dead_code", BaselineKind::DeadCode),
+            ("deadCode", BaselineKind::DeadCode),
             ("health", BaselineKind::Health),
             ("duplication", BaselineKind::Duplication),
             ("dupes", BaselineKind::Duplication),

@@ -90,6 +90,7 @@ pub(super) fn is_legacy_baseline_payload(data: &Value) -> bool {
             data["kind"].as_str(),
             Some("health" | "dupes" | "duplication" | "dead-code")
         )
+        || BaselineFile::legacy_kind(data).is_some()
 }
 
 pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
