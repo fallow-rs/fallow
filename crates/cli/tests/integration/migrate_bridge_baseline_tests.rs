@@ -245,3 +245,69 @@ fn a_baseline_of_a_parent_config_gets_the_settings_of_the_child() {
     assert_eq!(analyzed_files(root), 2);
     assert_eq!(migrate(root), serde_json::json!([]));
 }
+
+/// The migration records changed settings in the baseline. It must not accept
+/// a clone that only the new settings report.
+#[test]
+fn a_clone_that_new_settings_report_stays_a_finding() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let accepted = write_clone_pair(root);
+    for name in ["three", "four"] {
+        let source = format!(
+            "export function {name}(q) {{\n  const left = q.map((z) => z.w * 3);\n  const right = left.join('-');\n  console.log(right, left);\n  return right;\n}}\n"
+        );
+        fs::write(root.join(format!("{name}.js")), source).unwrap();
+    }
+    let config = root.join(".fallowrc.json");
+    fs::write(&config, r#"{"duplication":{"tests":{"ignore":false}}}"#).unwrap();
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+    let changed = r#"{"baselines":{"duplication":"base.json"},"duplication":{
+        "minTokens":20,"minLines":4,"tests":{"ignore":false},
+        "ignore":["**/*.test.*","**/*.spec.*","**/__tests__/**","**/__mocks__/**"]}}"#;
+    fs::write(&config, changed).unwrap();
+    migrate(root);
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("base.json")).unwrap()).unwrap();
+    let saved = &saved["duplication"];
+    assert_eq!(saved["settings"]["thresholds"]["min_tokens"], 20);
+    assert_eq!(
+        saved["normalized_clone_fingerprints"],
+        serde_json::json!([accepted])
+    );
+    let report = run_fallow_raw_in_dir(root, &["duplication", "--format", "json", "--quiet"]);
+    let findings = parse_json(&report)["findings"].clone();
+    assert_eq!(findings.as_array().unwrap().len(), 1, "{findings}");
+}
+
+/// A package run repairs only its baseline. The run that changes the shared
+/// config must still name the patterns.
+#[test]
+fn the_shared_config_run_prints_the_note_after_a_package_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = root.join("pkg");
+    write_clone_pair(&pkg);
+    let config = root.join(".fallowrc.json");
+    fs::write(
+        &config,
+        r#"{"duplication":{"mode":"exact","tests":{"ignore":false}}}"#,
+    )
+    .unwrap();
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    assert_ne!(run_fallow_raw_in_dir(&pkg, &save).code, 2);
+    fs::write(root.join("package.json"), r#"{"workspaces":["pkg"]}"#).unwrap();
+    let shared = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
+    fs::write(&config, shared).unwrap();
+    assert_eq!(migrate(&pkg)[0]["path"], "base.json");
+    assert_eq!(fs::read_to_string(&config).unwrap(), shared);
+    let args = ["migrate", "v4", "--write", "--format", "json", "--quiet"];
+    let output = run_fallow_raw_in_dir(root, &args);
+    let notes = parse_json(&output)["notes"].to_string();
+    assert!(
+        notes.contains("remove the patterns from duplication.ignore"),
+        "{notes}"
+    );
+    assert_eq!(analyzed_files(&pkg), 2);
+}
