@@ -273,7 +273,10 @@ fn settled_config(dir: &Path, path: &Path, shared: ConfigUpgrade) -> Result<Valu
     let mut settings = support::load_upgraded_settings(&own)?;
     if let Some(keys) = ignored {
         let mut clones = support::CloneKeys::new(dir);
-        let kept = support::recover_ignored(&mut clones, &mut settings, &keys)?.kept;
+        let kept = local_extends
+            .chain
+            .recover_ignored(&mut clones, &mut settings, dir, &keys)?
+            .kept;
         after["duplication"]["ignoredClones"] = json!(kept);
     }
     let saved = support::recorded_duplication_scope(dir, &settings);
@@ -468,7 +471,10 @@ fn plan(
     let mut settings = support::load_upgraded_settings(&merged)?;
     let mut clones = support::CloneKeys::new(&root);
     let clone_names = if let Some(keys) = ignored {
-        let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        let recovered =
+            local_extends
+                .chain
+                .recover_ignored(&mut clones, &mut settings, &root, &keys)?;
         plan.notes
             .extend(recovered.notes(&shown_path(&root, &path)));
         after["duplication"]["ignoredClones"] = json!(recovered.kept);

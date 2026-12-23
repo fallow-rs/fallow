@@ -2314,6 +2314,38 @@ fn migrate_v4_finds_the_clone_of_an_inherited_key_with_the_settings_of_a_child()
     }
 }
 
+/// V3 analyzes test files also with the mode name `exact`.
+#[test]
+fn migrate_v4_keeps_the_clone_key_of_test_files_for_each_mode_name() {
+    for (base, config) in [
+        ("{}", r#"{"extends":"./base.json","duplicates":{KEYS}}"#),
+        (r#"{"duplicates":{KEYS}}"#, r#"{"extends":"./base.json"}"#),
+        ("{}", r#"{"duplication":{KEYS}}"#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.to_str().unwrap();
+        let full = write_clone_pair(root);
+        let keys = format!(
+            r#""mode":"exact","ignoredClones":["dup:{}"]"#,
+            &full["dup:".len() + 8..]
+        );
+        fs::create_dir(root.join("tests")).unwrap();
+        for file in ["a.js", "b.js"] {
+            fs::rename(root.join(file), root.join("tests").join(file)).unwrap();
+        }
+        fs::write(root.join("base.json"), base.replace("KEYS", &keys)).unwrap();
+        let entry = root.join(".fallowrc.json");
+        fs::write(&entry, config.replace("KEYS", &keys)).unwrap();
+
+        let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains(": omits "), "{config}: {}", run.stdout);
+        let written = [entry, root.join("base.json")].map(|file| fs::read_to_string(file).unwrap());
+        assert!(written.concat().contains(&full), "{written:?}");
+    }
+}
+
 #[test]
 fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
     let dir = tempfile::tempdir().unwrap();
