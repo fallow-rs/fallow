@@ -128,6 +128,8 @@ mod visit_sink_value_reads;
 mod visit_source_paths;
 #[path = "visit_impl_spy_calls.rs"]
 mod visit_spy_calls;
+#[path = "visit_impl_static_factory_reads.rs"]
+pub(super) mod visit_static_factory_reads;
 #[path = "visit_impl_structural.rs"]
 mod visit_structural;
 #[path = "visit_impl_svelte_events.rs"]
@@ -1491,8 +1493,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_pinia_state_access(expr);
         self.capture_factory_property_access(&expr.object, expr.property.name.as_str());
         self.record_projected_member_access(&expr.object, expr.property.name.as_str());
-        self.record_subclass_member_access(&expr.object, expr.property.name.as_str());
-        self.record_awaited_dynamic_import_member(&expr.object, expr.property.name.as_str());
+        self.record_member_read_on_expression(&expr.object, expr.property.name.as_str());
         if is_import_meta_env_object(&expr.object) {
             self.member_accesses.push(MemberAccess {
                 object: "import.meta.env".to_string(),
@@ -1582,8 +1583,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_computed_env_read(expr);
         if let Some(member) = expr.static_property_name() {
             self.record_pinia_state_key_read(&expr.object, &member.text());
-            self.record_subclass_member_access(&expr.object, &member.text());
-            self.record_awaited_dynamic_import_member(&expr.object, &member.text());
+            self.record_member_read_on_expression(&expr.object, &member.text());
         }
         if let Expression::StaticMemberExpression(key) = &expr.expression
             && let Expression::Identifier(key_object) = &key.object
@@ -1810,6 +1810,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_lit_custom_element(class);
         self.record_worker_env_bodies(class);
         self.record_decorator_metadata(class);
+        self.record_async_static_methods(class);
 
         if let Some(meta) = extract_angular_component_metadata(class)
             .filter(|_| !self.flags.contains(VisitorFlags::SFC_SCRIPT))

@@ -163,6 +163,16 @@ pub enum SemanticFact {
     /// re-export it.
     /// Appended because bitcode encodes enum variants by ordinal.
     ForwardOnlyImportBinding(ForwardOnlyImportBindingFact),
+    /// The reads directly on `Store.create()`, without an `await`. An `async`
+    /// method then gives a promise, so its class gets no credit.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    StaticFactoryRead(StaticFactoryReadFact),
+    /// The reads directly on `await Store.create()`.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    AwaitedStaticFactoryRead(StaticFactoryReadFact),
+    /// An `async` static method that resolves to an instance of its class.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    AsyncStaticFactory(AsyncStaticFactoryFact),
 }
 
 /// A string URL of a worker script.
@@ -201,6 +211,30 @@ pub struct DecoratorMetadataReferenceFact {
     /// TypeScript emits the name only without `strictNullChecks`: the
     /// annotation is a union of the name with `null` or `undefined`.
     pub without_strict_null_checks: bool,
+}
+
+/// The members that a module reads directly on the result of one static method,
+/// as in `Store.create().value` and `const { value } = Store.create()`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StaticFactoryReadFact {
+    /// The class: `Store`, or `ns.Store` for a namespace import.
+    pub callee_object: String,
+    /// Static method that the module calls.
+    pub callee_method: String,
+    /// Members that the module reads, sorted and unique.
+    pub members: Vec<String>,
+}
+
+/// An `async` static method that resolves to an instance of its class, as in
+/// `static async load() { return new Store(); }`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AsyncStaticFactoryFact {
+    /// Local name of the class, or `default` for a default export without a name.
+    pub class_local_name: String,
+    /// Name of the static method.
+    pub method: String,
 }
 
 /// An import binding that the module only forwards: every reference to it is
