@@ -3,7 +3,8 @@
 
 use super::config::DuplicationFiles;
 use super::gates::{Command, GateSettings, duplication_gates};
-use super::invocations::gate_runs::FallowRun;
+use super::health_gates::{HealthGateOptions, SecurityScope};
+use super::invocations::gate_runs::{CONFIG, FallowRun, ROOT};
 use super::support::{self, ConfigFormat};
 use super::{config_format, config_names, config_paths};
 use fallow_io::path_guard::{lexically_normalized, outside_link};
@@ -79,17 +80,56 @@ pub(super) fn by_config<'a>(
     Ok(groups)
 }
 
+/// The options for the edits of the project files. The edit of a line does not
+/// know its config, so it adds no option when another config selects the
+/// matches of `fallow security`. The step for that line knows the config.
+pub(super) fn edit_options(
+    root: &Path,
+    gates: &GateSettings,
+    mut options: HealthGateOptions,
+    files: &[PathBuf],
+) -> HealthGateOptions {
+    if another_selects_security(root, gates.config.as_deref(), files) {
+        options.security = SecurityScope::Selected;
+    }
+    options
+}
+
+/// Whether a config other than `own` selects the matches of `fallow security`.
+fn another_selects_security(root: &Path, own: Option<&str>, files: &[PathBuf]) -> bool {
+    let own = own.map(|own| lexically_normalized(&root.join(own)));
+    files
+        .iter()
+        .filter(|path| {
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            matches!(extension, Some("json" | "jsonc" | "toml")) || path.ends_with(".fallowrc")
+        })
+        .filter(|path| Some(path.as_path()) != own.as_deref())
+        .filter_map(|path| read_to_string_inside(root, path, MAX_CONFIG_BYTES).ok())
+        .any(|text| {
+            let key = |line: &str| {
+                let line = line.trim_start().trim_start_matches("security.");
+                line.strip_prefix("candidates")
+                    .is_some_and(|rest| rest.trim_start().starts_with('='))
+            };
+            text.contains("security") && (text.contains("\"candidates\"") || text.lines().any(key))
+        })
+}
+
+/// A larger file is data and not a config.
+const MAX_CONFIG_BYTES: u64 = 256 * 1024;
+
 fn source_of(root: &Path, own: Option<&Path>, run: &FallowRun) -> Source {
     let is_known = |text: &str| !text.contains(['$', '`']);
     let cwd = root.join(run.dir());
-    let path = if let Some(config) = run.value(&["--config", "-c"]) {
+    let path = if let Some(config) = run.value(CONFIG) {
         if !is_known(config) {
             return Source::Unknown;
         }
         Some(cwd.join(config))
     } else {
         let base = run
-            .value(&["--root", "-r"])
+            .value(ROOT)
             .filter(|base| is_known(base))
             .map_or_else(|| cwd.clone(), |base| cwd.join(base));
         let base = lexically_normalized(&base);

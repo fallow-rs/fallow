@@ -4,7 +4,7 @@
 //! the rewrite left unchanged is thus in the scan with its v3 spelling.
 
 use super::super::gates::{Command, Origin};
-use super::super::invocations::gate_runs::{FallowRun, Source};
+use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
 use std::path::Path;
@@ -211,7 +211,7 @@ impl<'a> Scan<'a> {
     fn code(&mut self, line: usize, text: &str, continued: &str, rest: &[&str]) {
         let before = self.found.len();
         let literals = string_literals(text);
-        for literal in &literals {
+        for literal in literals.iter().filter(|literal| !is_printed(text, literal)) {
             self.text(line, literal);
         }
         if self.found.len() == before {
@@ -234,7 +234,7 @@ impl<'a> Scan<'a> {
         }
         let run = words
             .iter()
-            .position(|word| super::super::invocations::is_fallow(word))
+            .position(|word| is_launcher(word))
             .and_then(|at| FallowRun::from_call(&words[..at], words[at], &words[at + 1..]));
         let runs = run.map(|run| run.start_in(&self.dir));
         self.push(line, runs.into_iter().collect(), Origin::Script);
@@ -247,6 +247,9 @@ impl<'a> Scan<'a> {
         };
         let root = document.root();
         let defaults = root.get("variables");
+        let before = root
+            .get("before_script")
+            .or_else(|| root.get("default")?.get("before_script"));
         let mut pending = vec![(root, String::new())];
         while let Some((node, inherited)) = pending.pop() {
             if let Some(items) = node.as_sequence() {
@@ -260,6 +263,12 @@ impl<'a> Scan<'a> {
             for (key, value) in map.iter() {
                 let key = key.as_str().unwrap_or_default();
                 self.dir.clone_from(&dir);
+                if key == "script"
+                    && let Some(before) = node.get("before_script").or(before)
+                {
+                    // GitLab runs both lists in one shell.
+                    change_dir(before, &mut self.dir);
+                }
                 if keys.contains(&key) {
                     if !self.yaml_list(source, value) {
                         self.yaml_script(source, value, Source::Shell);
@@ -293,7 +302,7 @@ impl<'a> Scan<'a> {
             let Some(word) = item.as_str().filter(|word| !word.contains(' ')) else {
                 return false;
             };
-            if line.is_none() && super::super::invocations::is_fallow(word) {
+            if line.is_none() && is_launcher(word) {
                 line = item.byte_range().map(|range| line_of(source, range.start));
             }
             words.push(word);
@@ -424,6 +433,16 @@ impl<'a> Scan<'a> {
     }
 }
 
+/// The directory after the commands of a script.
+fn change_dir(node: YamlNode<'_>, dir: &mut String) {
+    if let Some(script) = node.as_str() {
+        FallowRun::parse(script, Source::Shell, dir);
+    }
+    for item in node.as_sequence().into_iter().flatten() {
+        change_dir(item, dir);
+    }
+}
+
 /// The directory that a CI step or a job sets for its commands.
 fn working_directory(node: YamlNode<'_>) -> Option<String> {
     let run = node.get("defaults").and_then(|node| node.get("run"));
@@ -447,6 +466,19 @@ fn is_v4(pin: &str) -> bool {
         .next()
         .and_then(|major| major.parse::<u32>().ok())
         .is_some_and(|major| major >= 4)
+}
+
+/// Whether a line of code prints a text, as in `console.log("fallow audit")`.
+fn is_printed(line: &str, text: &str) -> bool {
+    let before = line.split(text).next().unwrap_or_default();
+    let before = before.trim_end_matches(['"', '\'', '`']).trim_end();
+    ["debug", "error", "info", "log", "print", "println!", "warn"]
+        .iter()
+        .any(|name| {
+            before
+                .strip_suffix('(')
+                .is_some_and(|call| call.ends_with(name))
+        })
 }
 
 /// The quoted texts of a line of code.

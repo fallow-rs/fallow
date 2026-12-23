@@ -31,12 +31,13 @@ fn named_files(source: &str) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
-/// Add a note for each version 3 baseline that the plan does not convert.
-pub(super) fn note_unconverted<'a>(
-    plan: &mut Plan,
+/// The steps for the version 3 baselines that the plan does not convert.
+pub(super) fn unconverted<'a>(
+    plan: &Plan,
     edited: impl Iterator<Item = &'a PathBuf>,
     candidates: &'a [PathBuf],
-) {
+) -> Vec<String> {
+    let mut steps = Vec::new();
     let root = plan.root.clone();
     let mut scripts: Vec<&PathBuf> = edited
         .chain(candidates.iter().filter(|path| can_run_commands(path)))
@@ -89,12 +90,13 @@ pub(super) fn note_unconverted<'a>(
             } else {
                 ""
             };
-            plan.notes.push(format!(
+            steps.push(format!(
                 "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.{config}",
                 display(script.strip_prefix(&root).unwrap_or(script)),
             ));
         }
     }
+    steps
 }
 
 /// The versions that can run the migrated commands.
@@ -143,18 +145,17 @@ mod tests {
             std::fs::write(root.join(path), text).unwrap();
         }
         let mut plan = Plan::new(&root);
-        plan.notes.clear();
         let mut planned = Edit::read(&root, &root.join("planned.json")).unwrap();
         planned.after = "{}".to_owned();
         plan.add(planned).unwrap();
         let edited = [package.join("package.json")];
-        note_unconverted(&mut plan, edited.iter(), &[root.join("ci.sh")]);
-        assert_eq!(plan.notes.len(), 2, "{:?}", plan.notes);
-        assert!(plan.notes[0].starts_with("ci.sh:1: old.json is a version 3 baseline"));
-        assert!(plan.notes[0].contains("`fallow migrate v4 --write --baseline old.json`"));
-        assert!(plan.notes[1].starts_with(
+        let steps = unconverted(&plan, edited.iter(), &[root.join("ci.sh")]);
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(steps[0].starts_with("ci.sh:1: old.json is a version 3 baseline"));
+        assert!(steps[0].contains("`fallow migrate v4 --write --baseline old.json`"));
+        assert!(steps[1].starts_with(
             "packages/app/package.json:1: packages/app/local.json is a version 3 baseline"
         ));
-        assert!(plan.notes[1].contains("--baseline packages/app/local.json`"));
+        assert!(steps[1].contains("--baseline packages/app/local.json`"));
     }
 }

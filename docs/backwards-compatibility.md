@@ -864,7 +864,8 @@ command with the options that both commands have. There is no note when the
 same script or CI job also runs `fallow architecture` or a bare `fallow`
 command. The migration does not add the command. For a `dead-code` call that
 another program starts, such as `timeout 300 fallow dead-code`, and for a call
-in program code, the migration prints one required step with each location.
+in program code, the migration prints a required step with each location. The
+step has the `--root` and `--config` options of the call.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
@@ -1834,6 +1835,9 @@ that keep the gate. This covers `fallow audit`, `fallow health`,
 steps of the Action and the GitLab template. The step does not name a command
 that also fails on warnings, or a rule that the config sets.
 
+A config with `boundaries` or with a `maxFileLines` limit gets this step also
+when the migration finds no command, because the user chose that check.
+
 A command can read the config of another directory, for example with `--root`,
 `--config`, `cd` or `working-directory`. The step then names that config, and
 the migration does not change it.
@@ -1849,8 +1853,9 @@ A `fallow security` command is a gate with `--gate`, `--fail-on-findings` or
 `--candidates` to such a command in a package script or a CI file, because v4
 otherwise exits 2 for findings without source evidence. Fallow 3.59 does not
 have this option. The migration does not add it when the config has
-`security.candidates`. If it cannot edit the command safely, it prints a
-required step with the file and line.
+`security.candidates`. If it cannot edit the command safely, or if another
+config of the project has `security.candidates`, it prints a required step with
+the file and line.
 
 The scan cannot find a command that a program makes from variables. For a
 workspace filter such as `pnpm --filter app`, the step names the config of the
@@ -1858,6 +1863,10 @@ current directory. Check such commands by hand.
 
 You can run the migration again on a migrated project. It then finds the same
 gates.
+
+`--fail-on-baseline-growth` exits 2 in the pull request that migrates, because
+the base branch still has the v3 baseline. Remove the option in that pull
+request, check the baseline by hand, and add the option again after the merge.
 
 The migration of Fallow 3.59 does not add the v3 file-set settings. If you
 already ran it, run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add

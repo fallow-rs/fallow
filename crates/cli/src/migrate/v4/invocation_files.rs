@@ -89,6 +89,7 @@ pub(super) fn add(
     let targets = invocation_targets(&root, patterns);
     let mut changed = false;
     let candidates = command_files(&root);
+    let health_gates = super::gate_configs::edit_options(&root, gates, health_gates, &candidates);
     let mut ci_files = Vec::new();
     let mut pipeline = wrapper_args::Pipeline::default();
     let mut pending = std::collections::VecDeque::from(targets);
@@ -157,7 +158,7 @@ pub(super) fn add(
         ci_files.push(file);
     }
     changed |= rewrite_ci_files(plan, &root, ci_files, health_gates, &pipeline)?;
-    super::baseline_files::note_unconverted(plan, handled.iter(), &candidates);
+    let conversions = super::baseline_files::unconverted(plan, handled.iter(), &candidates);
     for (path, line, suggestion) in
         other_files(&root, candidates, &handled, disabled, health_gates, plan)?
     {
@@ -177,6 +178,11 @@ pub(super) fn add(
         {
             plan.require(step);
         }
+    }
+    // The conversion records the settings of the config, so it comes after the
+    // steps that change them.
+    for step in conversions {
+        plan.require(step);
     }
     Ok(())
 }

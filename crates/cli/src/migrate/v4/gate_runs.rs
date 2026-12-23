@@ -2,8 +2,8 @@
 //! reads the commands that the rewrite leaves unchanged.
 
 use super::{
-    Change, Command as RuleCommand, Token, command_position, commands, expands, first_subcommand,
-    first_word, is_fallow, is_v3_pinned_launcher, options_part, quoted_commands,
+    Change, Command as RuleCommand, Token, command_position, commands, expands, first_word,
+    is_command, is_fallow, is_v3_pinned_launcher, options_part, quoted_commands, takes_value,
 };
 
 /// Programs that name Fallow in their arguments and do not start it.
@@ -22,6 +22,10 @@ const PACKAGE_COMMANDS: &[&str] = &[
     "link",
     "ls",
     "outdated",
+    "pack",
+    "patch",
+    "publish",
+    "rebuild",
     "remove",
     "rm",
     "uninstall",
@@ -31,6 +35,35 @@ const PACKAGE_COMMANDS: &[&str] = &[
     "view",
     "why",
 ];
+
+/// Programs that start the command in their arguments.
+const STARTERS: &[&str] = &[
+    "caffeinate",
+    "chronic",
+    "corepack",
+    "cross-env",
+    "doas",
+    "doppler",
+    "dotenv",
+    "dotenvx",
+    "env",
+    "ionice",
+    "mise",
+    "nice",
+    "op",
+    "retry",
+    "stdbuf",
+    "taskset",
+    "time",
+    "timeout",
+    "xargs",
+];
+
+/// Package managers that also run a program of the project.
+const MANAGERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
+
+/// Options that print a text and do not analyze the project.
+const TEXT_OPTIONS: &[&str] = &["--help", "-h", "--version", "-v", "-V"];
 
 /// Words that come directly before a command.
 const RUNNER_WORDS: &[&str] = &[
@@ -57,6 +90,9 @@ pub(in super::super) struct FallowRun {
     unnamed: bool,
     /// The directory where the command starts, relative to the project root.
     dir: String,
+    /// The path before the command, as in `fallow app audit`. It limits the
+    /// findings and does not select a config.
+    scope: Option<String>,
     command: String,
     options: Vec<String>,
 }
@@ -82,24 +118,39 @@ impl FallowRun {
     }
 
     fn from_args(args: &[Token<'_>]) -> Self {
-        let args: Vec<Token<'_>> = options_part(args)
+        let words: Vec<&str> = options_part(args)
             .iter()
-            .map(|token| Token {
-                text: plain(token.text),
-                ..*token
-            })
+            .map(|token| plain(token.text))
             .collect();
-        let at = first_subcommand(&args);
+        Self::from_words(&words)
+    }
+
+    fn from_words(words: &[&str]) -> Self {
+        let (scope, command) = positions(words);
+        let word = |at: Option<usize>| at.map(|at| words[at].to_owned());
         Self {
-            command: at.map_or_else(String::new, |at| args[at].text.to_owned()),
-            options: args
+            scope: word(scope),
+            command: word(command).unwrap_or_default(),
+            options: words
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| Some(*index) != at)
-                .map(|(_, token)| token.text.to_owned())
+                .filter(|(index, _)| ![scope, command].contains(&Some(*index)))
+                .map(|(_, word)| (*word).to_owned())
                 .collect(),
             ..Self::default()
         }
+    }
+
+    /// Whether the words after `fallow` are a command line and not prose.
+    fn is_command_line(&self) -> bool {
+        self.scope
+            .as_ref()
+            .is_none_or(|scope| scope.contains(['/', '\\']) || scope.starts_with('.'))
+    }
+
+    /// Whether the command prints a text and does not analyze the project.
+    fn prints_text(&self) -> bool {
+        self.scope.as_deref() == Some("help") || self.has_any(TEXT_OPTIONS)
     }
 
     /// The command of `spawn("fallow", ["audit"])`, from the words of the call.
@@ -120,19 +171,34 @@ impl FallowRun {
                 ..Self::default()
             });
         }
-        let (first, rest) = words.split_first()?;
-        if first.starts_with('-') {
-            return Some(Self {
-                command: String::new(),
-                options: words.iter().map(|word| (*word).to_owned()).collect(),
-                ..Self::default()
-            });
+        let run = Self::from_words(words);
+        let starts = words[0].starts_with('-') || !run.command.is_empty();
+        (starts && run.is_command_line() && !run.prints_text()).then_some(run)
+    }
+
+    /// The `fallow architecture` command for the same project and scope.
+    pub(in super::super) fn architecture_command(&self) -> String {
+        let mut text = "fallow".to_owned();
+        if let Some(scope) = self.scope.as_deref().filter(|scope| *scope != ".") {
+            text = format!("{text} {scope}");
         }
-        super::is_command(first).then(|| Self {
-            command: (*first).to_owned(),
-            options: rest.iter().map(|word| (*word).to_owned()).collect(),
-            ..Self::default()
-        })
+        text.push_str(" architecture");
+        for names in [ROOT, CONFIG] {
+            if let Some(value) = self.value(names) {
+                text = format!("{text} {} {value}", names[0]);
+            }
+        }
+        text
+    }
+
+    /// Whether both commands read the same project and config, and this
+    /// command has all findings of the scope of the other one.
+    pub(in super::super) fn has_scope_of(&self, other: &Self) -> bool {
+        self.dir == other.dir
+            && (self.scope.is_none() || self.scope == other.scope)
+            && [ROOT, CONFIG]
+                .iter()
+                .all(|names| self.value(names) == other.value(names))
     }
 
     /// Whether the command can have any name, because a variable holds only the
@@ -157,6 +223,10 @@ impl FallowRun {
 
     fn values<'a>(&'a self, names: &'a [&str]) -> impl Iterator<Item = &'a str> {
         self.options.iter().enumerate().filter_map(|(index, word)| {
+            // `-rapp` is the same as `-r app`.
+            if let Some(name) = names.iter().find(|name| is_attached(word, name)) {
+                return Some(plain(word[name.len()..].trim_start_matches('=')));
+            }
             let (name, value) = word
                 .split_once('=')
                 .map_or((word.as_str(), None), |(name, value)| (name, Some(value)));
@@ -215,6 +285,36 @@ impl FallowRun {
         self.value(&["--format", "--output", "-f"])
             .is_none_or(|format| format == "human" || format.contains('$'))
     }
+}
+
+/// The options that select the project and the config.
+pub(in super::super) const ROOT: &[&str] = &["--root", "-r"];
+pub(in super::super) const CONFIG: &[&str] = &["--config", "-c"];
+
+/// Whether a word is a short option with its value.
+fn is_attached(word: &str, name: &str) -> bool {
+    name.len() == 2 && word.len() > 2 && word.starts_with(name)
+}
+
+/// The indexes of the path and of the command after `fallow`.
+fn positions(words: &[&str]) -> (Option<usize>, Option<usize>) {
+    let next = |mut index: usize| {
+        while index < words.len() {
+            if !words[index].starts_with('-') {
+                return Some(index);
+            }
+            index += if takes_value(words[index]) { 2 } else { 1 };
+        }
+        None
+    };
+    let Some(first) = next(0) else {
+        return (None, None);
+    };
+    if is_command(words[first]) {
+        return (None, Some(first));
+    }
+    let command = next(first + 1).filter(|&index| is_command(words[index]));
+    (Some(first), command)
 }
 
 /// A word without its quotes and without the end of a substitution.
@@ -304,8 +404,12 @@ fn collect(text: &str, source: Source, depth: usize, dir: &mut String, found: &m
     }
 }
 
-fn is_launcher(word: &str) -> bool {
+pub(in super::super) fn is_launcher(word: &str) -> bool {
     let word = plain(word).trim_start_matches('(');
+    // The address of the repository also ends with the name.
+    if word.contains("://") || word == "fallow-rs/fallow" || word.ends_with(":fallow-rs/fallow") {
+        return false;
+    }
     // Deno names a package of npm with a prefix.
     is_fallow(word.strip_prefix("npm:").unwrap_or(word))
 }
@@ -330,6 +434,9 @@ fn fallow_run(tokens: &[Token<'_>], source: Source) -> Option<FallowRun> {
     run.unnamed = args.is_empty()
         && (is_assignment(tokens[launcher].text)
             || prefix.iter().any(|token| token.text.ends_with('=')));
+    if run.prints_text() || (source == Source::Text && !run.is_command_line()) {
+        return None;
+    }
     if run.unnamed
         || command_position(prefix)
         || prefix.first().is_some_and(|token| token.text == "deno")
@@ -339,14 +446,19 @@ fn fallow_run(tokens: &[Token<'_>], source: Source) -> Option<FallowRun> {
     if source == Source::Text {
         return None;
     }
-    let word = |token: &Token<'_>| plain(token.text).trim_start_matches('(').to_owned();
-    let program = prefix.iter().map(word).find(|word| !is_assignment(word))?;
-    let program = program.rsplit(['/', '\\']).next().unwrap_or_default();
-    let manages_packages = matches!(program, "npm" | "pnpm" | "yarn" | "bun")
-        && prefix
-            .iter()
-            .any(|token| PACKAGE_COMMANDS.contains(&token.text));
+    let names: Vec<&str> = prefix
+        .iter()
+        .map(|token| plain(token.text).trim_start_matches('('))
+        .filter(|word| !is_assignment(word))
+        .filter_map(|word| word.rsplit(['/', '\\']).next())
+        .collect();
+    let program = *names.first()?;
+    let has = |list: &[&str]| names.iter().any(|name| list.contains(name));
+    let manages_packages = has(MANAGERS) && has(PACKAGE_COMMANDS);
+    let starts = has(MANAGERS)
+        || (STARTERS.contains(&program) && !has(PACKAGE_COMMANDS) && !has(OTHER_PROGRAMS));
     let runs = !run.command.is_empty()
+        || (args.is_empty() && starts)
         || args
             .first()
             .is_some_and(|token| token.text.starts_with('-'))
@@ -371,7 +483,11 @@ pub(super) fn add_candidates(
     changes: &mut Vec<Change>,
 ) {
     let args = options_part(args);
-    let Some(at) = first_subcommand(args).filter(|&at| args[at].text == "security") else {
+    let words: Vec<&str> = args.iter().map(|token| token.text).collect();
+    let Some(at) = positions(&words)
+        .1
+        .filter(|&at| args[at].text == "security")
+    else {
         return;
     };
     let run = FallowRun::from_args(args);
@@ -405,7 +521,7 @@ fn has_variable_option(args: &[Token<'_>]) -> bool {
 fn takes_security_value(word: &str) -> bool {
     use clap::CommandFactory as _;
     static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    super::takes_value(word)
+    takes_value(word)
         || OPTIONS
             .get_or_init(|| {
                 crate::cli_args::Cli::command()

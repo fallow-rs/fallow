@@ -85,7 +85,7 @@ pub(super) enum SecurityScope {
 }
 
 impl SecurityScope {
-    fn from_config(config: &Value) -> Self {
+    pub(super) fn from_config(config: &Value) -> Self {
         if super::gates::selects_security(config) {
             Self::Selected
         } else if super::gates::has_security_error(config) {

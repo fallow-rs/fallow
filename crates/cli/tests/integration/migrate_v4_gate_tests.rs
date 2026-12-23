@@ -55,6 +55,11 @@ fn each_duplication_gate_of_a_config_keeps_the_v3_file_set() {
         json!({"overrides": [{"files": ["tests/**"], "rules": {"introduced-clone-group": "error"}}]}),
         json!({"audit": {"failOnWarnings": true}}),
         json!({"audit": {"failOnFindings": true}}),
+        json!({
+            "audit": {"failOnFindings": true},
+            "rules": {"introduced-clone-group": "off"},
+            "overrides": [{"files": ["tests/**"], "rules": {"introduced-clone-group": "warn"}}],
+        }),
     ];
     for gate in gates {
         let dir = project(Some(&gate), "fallow audit");
@@ -166,6 +171,8 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         ("timeout 9 fallow check --unresolved-imports", false, true),
         ("timeout 300 npx fallow health", true, false),
         ("sh -c 'npx fallow health'", true, false),
+        ("timeout 9 fallow", true, true),
+        ("fallow . health", true, false),
         (
             "if ! out=$(npx fallow health --format json); then exit 1; fi",
             true,
@@ -193,7 +200,9 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         "timeout 9 fallow dead-code --unused-exports",
         "fallow dupes",
         "npm install fallow",
+        "timeout 9 npm install fallow --save-dev",
         "echo fallow health",
+        "fallow --version",
     ] {
         assert_eq!(severity_step(None, script), None, "{script}");
     }
@@ -223,6 +232,11 @@ fn a_security_gate_keeps_the_v3_scope() {
             true,
         ),
         ("fallow security", "fallow security", false),
+        (
+            "fallow . security --ci",
+            "fallow . security --candidates --ci",
+            false,
+        ),
         (
             "fallow security survivors --candidates a.json --verdicts b.json",
             "fallow security survivors --candidates a.json --verdicts b.json",
@@ -267,6 +281,13 @@ fn a_security_gate_keeps_the_v3_scope() {
     );
     migrate(&dir);
     assert_eq!(script(&dir), "fallow security --candidates");
+    // The command reads another config, which selects the matches.
+    let script_before = "fallow security --ci --config alt.json";
+    let dir = project(None, script_before);
+    fs::write(dir.path().join("alt.json"), config.to_string()).unwrap();
+    let output = migrate(&dir);
+    assert_eq!(script(&dir), script_before);
+    assert!(!output.stdout.contains("gate on security candidates"));
 }
 
 #[test]
@@ -290,6 +311,9 @@ fn each_command_with_a_duplication_gate_gets_the_step_for_its_files() {
     for script in ["fallow dupes", "fallow --skip dupes --ci", "fallow audit"] {
         assert!(!has_step(None, script), "{script}");
     }
+    let config = json!({"audit": {"dupes": false, "failOnWarnings": true}});
+    assert!(has_step(Some(&config), "fallow audit --only dupes"));
+    assert!(!has_step(Some(&config), "fallow audit"));
 }
 
 #[test]
@@ -310,7 +334,7 @@ fn the_steps_name_the_commands_of_each_project_file() {
         ),
         (
             "scripts/gate.mjs",
-            "// fallow audit is a gate\nspawnSync('npx', [\n  'fallow',\n  'audit',\n  '--base', base,\n])\nexecSync(\"npx fallow audit\")\n",
+            "// fallow audit is a gate\nspawnSync('npx', [\n  'fallow',\n  'audit',\n  '--base', base,\n])\nexecSync(\"npx fallow audit\")\nspawnSync('fallow', ['--format', 'json', 'audit'])\nconsole.log(\"fallow audit\")\n",
         ),
         ("Makefile", "gate:\n\t@npx fallow audit\n"),
         ("docs/gate.md", "Run `npx fallow audit`.\n"),
@@ -330,11 +354,13 @@ fn the_steps_name_the_commands_of_each_project_file() {
         "Makefile:2",
         "scripts/gate.mjs:3",
         "scripts/gate.mjs:7",
+        "scripts/gate.mjs:8",
         "scripts/gate.sh:3",
     ] {
         assert!(severity.contains(place), "{place}: {severity}");
     }
     assert!(!severity.contains("gate.mjs:1"), "{severity}");
+    assert!(!severity.contains("gate.mjs:9"), "{severity}");
     assert!(!severity.contains("gate.md"), "{severity}");
     let security = step("gate on security candidates");
     assert!(
@@ -351,6 +377,8 @@ fn a_step_names_the_config_that_the_command_reads() {
         "(cd app && npx fallow health)",
         "fallow health --root app",
         "fallow health --config app/.fallowrc.json",
+        "fallow health -rapp",
+        "fallow health -capp/.fallowrc.json",
         "pnpm -C app exec fallow health",
     ] {
         let dir = project(Some(&root_config), script);
@@ -378,6 +406,10 @@ fn a_step_names_the_config_that_the_command_reads() {
             "jobs:\n  a:\n    steps:\n      - working-directory: ./app\n        run: |\n          npm ci\n          npx fallow health\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          root: app\n",
         ),
         ("scripts/gate.sh", "#!/bin/sh\ncd app\nnpx fallow health\n"),
+        (
+            ".gitlab-ci.yml",
+            "gate:\n  before_script: [cd app]\n  script: [npx fallow health]\n",
+        ),
     ] {
         let path = dir.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -397,7 +429,116 @@ fn a_step_names_the_config_that_the_command_reads() {
         "ci.yml:7",
         "ci.yml:8",
         "scripts/gate.sh:3",
+        ".gitlab-ci.yml:3",
     ] {
         assert!(step.contains(text), "{text}: {step}");
+    }
+}
+
+#[test]
+fn each_dead_code_gate_gets_the_architecture_command_of_its_project() {
+    let step = |dir: &TempDir| {
+        notes(&migrate(dir))
+            .into_iter()
+            .find(|note| note.contains("moved cycles"))
+    };
+    for (script, command) in [
+        ("timeout 9 fallow dead-code", "`fallow architecture`"),
+        ("timeout 9 fallow . dead-code", "`fallow architecture`"),
+        (
+            "timeout 9 fallow dead-code --root app",
+            "`fallow architecture --root app`",
+        ),
+        (
+            "timeout 9 fallow dead-code && fallow architecture --report-only",
+            "`fallow architecture`",
+        ),
+    ] {
+        let step = step(&project(None, script)).unwrap_or_else(|| panic!("{script}"));
+        assert!(step.contains(command), "{script}: {step}");
+    }
+    let covered = "timeout 9 fallow dead-code && fallow architecture";
+    assert_eq!(step(&project(None, covered)), None);
+    let dir = project(None, "timeout 9 fallow dead-code");
+    let package = json!({"name": "app", "scripts": {
+        "gate": "timeout 9 fallow dead-code",
+        "other": "fallow architecture",
+    }});
+    let text = serde_json::to_string_pretty(&package).unwrap();
+    fs::write(dir.path().join("package.json"), text).unwrap();
+    assert!(step(&dir).is_some());
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "repository = \"https://github.com/fallow-rs/fallow\"\n",
+    )
+    .unwrap();
+    assert!(!step(&dir).unwrap().contains("Cargo.toml"));
+}
+
+#[test]
+fn a_limit_of_the_config_gets_a_step_without_a_command() {
+    for (config, rule) in [
+        (json!({"boundaries": {"rules": []}}), "boundary-violation"),
+        (json!({"health": {"maxFileLines": 5}}), "long-file"),
+    ] {
+        let step = |config: &Value| {
+            notes(&migrate(&project(Some(config), "echo ok")))
+                .into_iter()
+                .find(|note| note.contains("configures these checks"))
+        };
+        let text = step(&config).unwrap_or_else(|| panic!("{config}"));
+        assert!(text.contains(&format!("\"{rule}\":\"error\"")), "{text}");
+        let mut settled = config;
+        settled["rules"] = json!({
+            "boundary-violation": "error",
+            "boundary-coverage": "warn",
+            "boundary-call-violation": "warn",
+            "long-file": "warn",
+        });
+        assert_eq!(step(&settled), None);
+    }
+}
+
+#[test]
+fn the_file_set_comes_before_the_conversion_of_a_baseline() {
+    let dir = project(None, "fallow dupes --baseline old.json --fail-on-issues");
+    fs::write(dir.path().join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
+    let notes = notes(&migrate(&dir));
+    let position = |text: &str| notes.iter().position(|note| note.contains(text)).unwrap();
+    assert!(position("fail on duplication") < position("--baseline old.json`"));
+}
+
+#[test]
+fn a_duplication_job_with_the_v4_names_still_gets_the_note_about_its_gate() {
+    let step = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@PIN\n        with:\n          command: duplication\n";
+    let job = "a:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: duplication\n";
+    let workflow = ".github/workflows/ci.yml";
+    for (file, text, has_note) in [
+        (workflow, step.replace("PIN", "v3"), true),
+        (workflow, step.replace("PIN", "v4"), false),
+        (
+            workflow,
+            format!(
+                "{}          findings-gate: false\n",
+                step.replace("PIN", "v3")
+            ),
+            false,
+        ),
+        (".gitlab-ci.yml", job.to_owned(), true),
+        (
+            ".gitlab-ci.yml",
+            format!("{job}    FALLOW_FAIL_ON_FINDINGS: \"true\"\n"),
+            false,
+        ),
+    ] {
+        let dir = project(None, "echo ok");
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, &text).unwrap();
+        let notes = notes(&migrate(&dir));
+        let found = notes
+            .iter()
+            .any(|note| note.starts_with(file) && note.contains("failed on any clone group"));
+        assert_eq!(found, has_note, "{text}: {notes:?}");
     }
 }

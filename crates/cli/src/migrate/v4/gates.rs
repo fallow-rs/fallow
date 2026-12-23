@@ -4,7 +4,7 @@
 //! config upgrade and the scan of the commands both read them.
 
 use super::config::DuplicationFiles;
-use super::health_gates::{COMPLEXITY_RULE_KEYS, fails_on_complexity};
+use super::health_gates::{COMPLEXITY_RULE_KEYS, SecurityScope, fails_on_complexity};
 use super::invocations::gate_runs::FallowRun;
 use super::rule_codes::{BOUNDARY_CODES, lowered_errors};
 use super::support::{ConfigFormat, replacement_rule_code};
@@ -45,7 +45,7 @@ const DUPLICATION_GATES: &[ConfigGate] = &[
         is_set: |config| {
             config.pointer("/audit/failOnFindings") == Some(&true.into())
                 && config.pointer("/audit/duplication") != Some(&false.into())
-                && severity(&config["rules"], "introduced-clone-group") != Some("off")
+                && reports_clones(config)
         },
     },
     ConfigGate {
@@ -74,6 +74,14 @@ fn rule_sets(config: &Value) -> impl Iterator<Item = &Value> {
 
 fn has_severity(config: &Value, rule: &str, wanted: &str) -> bool {
     rule_sets(config).any(|rules| severity(rules, rule) == Some(wanted))
+}
+
+/// Whether an audit reports new clone groups, for each file or for the files
+/// of an override.
+fn reports_clones(config: &Value) -> bool {
+    let rule = "introduced-clone-group";
+    severity(&config["rules"], rule) != Some("off")
+        || rule_sets(config).any(|rules| severity(rules, rule).is_some_and(|level| level != "off"))
 }
 
 /// The settings of a config that fail a run on duplication.
@@ -170,11 +178,9 @@ pub(super) struct GateSettings {
     /// The rules that v4 lowers from `error` and that the config does not set.
     lowered: Vec<String>,
     checks_file_length: bool,
+    reports_clones: bool,
     audit: Value,
-    /// The config selects the matches that `fallow security` reports.
-    pub selects_security: bool,
-    /// A security rule has the severity `error`.
-    pub security_error: bool,
+    security: SecurityScope,
 }
 
 impl GateSettings {
@@ -193,26 +199,19 @@ impl GateSettings {
             unpinned: false,
             lowered,
             checks_file_length: checks_file_length(config),
+            reports_clones: reports_clones(config),
             audit: config["audit"].clone(),
-            selects_security: selects_security(config),
-            security_error: has_security_error(config),
+            security: SecurityScope::from_config(config),
         })
     }
 
     /// The rules that failed this command in v3 and that only warn in v4.
     fn lowered_rules(&self, run: &FallowRun, origin: Origin) -> Vec<&str> {
         let command = run.command();
-        if run.has_any(&[
-            "--report-only",
-            "--no-findings-gate",
-            "--brief",
-            "--help",
-            "-h",
-        ]) || run.has_any(PROMOTIONS)
-            || (command == "audit"
-                && (run.has_any(&["--fail-on-warnings"])
-                    || (self.audit["failOnFindings"] == true
-                        && !run.has_any(&["--no-fail-on-findings", "--no-fail-on-warnings"]))))
+        if run.has_any(REPORTS)
+            || run.has_any(&["--brief"])
+            || run.has_any(PROMOTIONS)
+            || (command == "audit" && self.promotes_audit(run))
         {
             return Vec::new();
         }
@@ -256,6 +255,13 @@ impl GateSettings {
             .collect()
     }
 
+    /// Whether an audit counts each warning as a failure.
+    fn promotes_audit(&self, run: &FallowRun) -> bool {
+        run.has_any(&["--fail-on-findings", "--fail-on-warnings"])
+            || (self.audit["failOnFindings"] == true
+                && !run.has_any(&["--no-fail-on-findings", "--no-fail-on-warnings"]))
+    }
+
     /// Whether the run fails on clone groups of each severity.
     fn gates_duplication(&self, run: &FallowRun, origin: Origin) -> bool {
         let counted = origin == Origin::Wrapper { counts: true }
@@ -265,17 +271,22 @@ impl GateSettings {
             .unwrap_or_else(|| run.command() != "audit" || self.audit["duplication"] != false);
         let unpinned = self.unpinned
             && matches!(run.command(), "" | "audit" | "dupes" | "duplication")
-            && !run.has_any(&["--report-only", "--no-findings-gate"]);
-        selected && (counted || unpinned || has_option_gate(run, Judged::Duplication))
+            && !run.has_any(REPORTS);
+        if run.command() == "audit" && !self.reports_clones {
+            return false;
+        }
+        let promoted =
+            run.command() == "audit" && !run.has_any(REPORTS) && self.promotes_audit(run);
+        selected && (counted || unpinned || promoted || has_option_gate(run, Judged::Duplication))
     }
 
     /// Whether the run needs `--candidates` for the findings of v3.
     fn misses_security(&self, run: &FallowRun, origin: Origin) -> bool {
         run.command() == "security"
-            && !self.selects_security
-            && !run.has_any(&["--candidates", "--help", "-h"])
+            && self.security.needs_option()
+            && !run.has_any(&["--candidates"])
             && (is_security_gate(run)
-                || self.security_error
+                || self.security == SecurityScope::ErrorRules
                 || origin == Origin::Wrapper { counts: true })
     }
 
@@ -291,26 +302,11 @@ impl GateSettings {
         let mut clones = Affected::default();
         let mut security = Affected::default();
         let mut counted = Affected::default();
-        let mut architecture = Affected::default();
-        let covered = commands
-            .iter()
-            .flat_map(|command| &command.runs)
-            .any(|run| run.command() == "architecture");
         for command in commands {
             for run in &command.runs {
                 severity.add(command, &self.lowered_rules(run, command.origin));
                 if self.gates_duplication(run, command.origin) && !files.settled {
                     clones.add(command, &[""]);
-                }
-                if !covered
-                    && is_plain_dead_code(run)
-                    && !command
-                        .runs
-                        .iter()
-                        .any(|other| covers_architecture(other, run))
-                    && !has_architecture_note(notes, command)
-                {
-                    architecture.add(command, &[""]);
                 }
                 if self.misses_security(run, command.origin) {
                     security.add(command, &[""]);
@@ -323,33 +319,52 @@ impl GateSettings {
                 }
             }
         }
-        [
-            severity.step(|lines, rules| self.severity_step(lines, rules)),
-            architecture.step(|lines, _| {
-                format!(
-                    "V4 moved cycles, boundary violations and policy violations out of `dead-code`: {lines}. To keep these checks, also run `fallow architecture`."
-                )
-            }),
-            clones.step(|lines, _| {
-                format!(
-                    "These commands fail on duplication, and their result can change in v4: {lines}. {} After a change of the file set, save each duplication baseline again.",
-                    files.file_set_step(self.place().as_deref().unwrap_or("the config"))
-                )
-            }),
-            security.step(|lines, _| {
-                format!(
-                    "These commands gate on security candidates: {lines}. By default, v4 reports only matches with source evidence, and it exits 2 when that scope leaves out each finding of the gate. To keep the v3 result, add `--candidates` to each command, or set `security.candidates` to `[\"security-sinks\", \"server-leaks\"]` in the config. In an Action step, add the option to `args`. In a GitLab job, add it to `FALLOW_ARGS`."
-                )
-            }),
-            counted.step(|lines, _| {
-                format!(
-                    "The v3 Action and GitLab template failed on each security candidate: {lines}. In v4 these jobs pass on a warning. To keep the gate, set `fail-on-findings: true` in the Action step, or `FALLOW_FAIL_ON_FINDINGS: \"true\"` in the GitLab job."
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let config = self.config_step(&severity.names);
+        let mut steps: Vec<String> = severity
+            .step(|lines, rules| self.severity_step(lines, rules))
+            .into_iter()
+            .chain(config)
+            .collect();
+        steps.extend(architecture_steps(commands, notes));
+        steps.extend(clones.step(|lines, _| {
+            format!(
+                "These commands fail on duplication, and their result can change in v4: {lines}. {} Do this before you convert a v3 duplication baseline. After a change of the file set, save each v4 duplication baseline again.",
+                files.file_set_step(self.place().as_deref().unwrap_or("the config"))
+            )
+        }));
+        steps.extend(security.step(|lines, _| {
+            format!(
+                "These commands gate on security candidates: {lines}. By default, v4 reports only matches with source evidence, and it exits 2 when that scope leaves out each finding of the gate. To keep the v3 result, add `--candidates` to each command, or set `security.candidates` to `[\"security-sinks\", \"server-leaks\"]` in the config. In an Action step, add the option to `args`. In a GitLab job, add it to `FALLOW_ARGS`."
+            )
+        }));
+        steps.extend(counted.step(|lines, _| {
+            format!(
+                "The v3 Action and GitLab template failed on each security candidate: {lines}. In v4 these jobs pass on a warning. To keep the gate, set `fail-on-findings: true` in the Action step, or `FALLOW_FAIL_ON_FINDINGS: \"true\"` in the GitLab job."
+            )
+        }));
+        steps
+    }
+
+    /// The step for a limit or a boundary that the config sets. The user can
+    /// also run the command by hand, so the step needs no command.
+    fn config_step(&self, named: &[&str]) -> Option<String> {
+        let path = self.config.as_ref()?;
+        let rules: Vec<&str> = self
+            .lowered
+            .iter()
+            .map(String::as_str)
+            .filter(|rule| {
+                BOUNDARY_CODES.contains(rule) || (*rule == "long-file" && self.checks_file_length)
+            })
+            .filter(|rule| !named.contains(rule))
+            .collect();
+        (!rules.is_empty()).then(|| {
+            format!(
+                "V4 lowers the severity of {} from error to warn. `{path}` configures these checks, and a run that failed on such a finding in v3 passes in v4. To keep these gates, {}.",
+                rules.join(", "),
+                self.error_settings(&rules)
+            )
+        })
     }
 
     fn severity_step(&self, lines: &str, rules: &[&str]) -> String {
@@ -392,22 +407,75 @@ impl GateSettings {
     }
 }
 
+/// The steps for the checks that v4 moved out of `dead-code`, one for each
+/// command that the user must add.
+fn architecture_steps(commands: &[Command], notes: &[String]) -> Vec<String> {
+    let mut found: Vec<(String, Affected)> = Vec::new();
+    for command in commands {
+        for run in command.runs.iter().filter(|run| is_plain_dead_code(run)) {
+            let covered = commands
+                .iter()
+                .filter(|other| runs_together(other, command))
+                .flat_map(|other| &other.runs)
+                .any(|other| covers_architecture(other, run));
+            if covered || has_architecture_note(notes, command) {
+                continue;
+            }
+            let text = run.architecture_command();
+            let index = found.iter().position(|(known, _)| *known == text);
+            let index = index.unwrap_or_else(|| {
+                found.push((text, Affected::default()));
+                found.len() - 1
+            });
+            found[index].1.add(command, &[""]);
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(text, affected)| {
+            affected.step(|lines, _| {
+                format!(
+                    "V4 moved cycles, boundary violations and policy violations out of `dead-code`: {lines}. To keep these checks, also run `{text}`."
+                )
+            })
+        })
+        .collect()
+}
+
 /// Whether the run had the architecture findings of v3.
 fn is_plain_dead_code(run: &FallowRun) -> bool {
     run.is_unnamed()
         || matches!(run.command(), "dead-code" | "check")
             && run.rules().is_none()
-            && !run.has_any(&["--report-only", "--no-findings-gate", "--help", "-h"])
+            && !run.has_any(REPORTS)
 }
 
-/// Whether a run without a command in the same script has the architecture
-/// findings for the root of `run`.
+/// The options that switch off the findings gate.
+const REPORTS: &[&str] = &["--report-only", "--no-findings-gate"];
+
+/// Whether a run of both commands is certain when one of them runs. The
+/// scripts of a `package.json` file are separate commands.
+fn runs_together(one: &Command, other: &Command) -> bool {
+    let file = &one.file;
+    let shell = [".sh", ".bash", ".zsh", ".ps1", ".cmd", ".bat"]
+        .iter()
+        .any(|extension| file.ends_with(extension));
+    file == &other.file
+        && (one.line == other.line
+            || shell
+            || file.contains(".husky/")
+            || file.starts_with(".github/")
+            || file.contains("gitlab"))
+}
+
+/// Whether a run fails on the architecture findings of `run`.
 fn covers_architecture(other: &FallowRun, run: &FallowRun) -> bool {
-    let root = &["--root", "-r"];
-    other.command().is_empty()
-        && !other.is_unnamed()
-        && other.selection("architecture") != Some(false)
-        && other.value(root) == run.value(root)
+    let includes = match other.command() {
+        "architecture" => true,
+        "" => !other.is_unnamed() && other.selection("architecture") != Some(false),
+        _ => false,
+    };
+    includes && other.rules().is_none() && !other.has_any(REPORTS) && other.has_scope_of(run)
 }
 
 /// Whether another note already names the command for this line. The migration

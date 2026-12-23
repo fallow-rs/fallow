@@ -238,11 +238,11 @@ impl Plan {
         self.noted_baselines.contains(path)
     }
 
-    /// Whether an edit adds `text` to a file that did not contain it.
+    /// Whether an edit adds `text` to a file.
     pub(super) fn introduces(&self, text: &str) -> bool {
         self.edits
             .iter()
-            .any(|edit| edit.after.contains(text) && !edit.before().contains(text))
+            .any(|edit| edit.after.matches(text).count() > edit.before().matches(text).count())
     }
 
     pub(in crate::migrate) fn read_optional(
