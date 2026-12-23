@@ -27,6 +27,7 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    script_config_binaries: &["drizzle-kit"],
     resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 

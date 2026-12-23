@@ -40,6 +40,7 @@ fn scopes_config_dependencies(plugin: &dyn Plugin) -> bool {
             | "dependency-cruiser"
             | "eslint"
             | "karma"
+            | "kysely"
             | "lunaria"
             | "markdoc"
             | "prettier"

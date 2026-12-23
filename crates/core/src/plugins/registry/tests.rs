@@ -3857,3 +3857,101 @@ fn ava_configs_of_two_packages_both_count() {
             .any(|dep| dep == "tools")
     );
 }
+
+#[test]
+fn registry_enters_the_files_that_each_app_framework_loads() {
+    assert_loaded_files(&[
+        LoadedFilesCase {
+            tool: "@angular/core",
+            config: (
+                "angular.json",
+                r#"{"projects":{
+                    "app":{"architect":{
+                        "build":{
+                            "options":{"browser":"web/boot.ts","server":"web/boot.server.ts","ssr":{"entry":"web/server.ts"}},
+                            "configurations":{"production":{"fileReplacements":[{"replace":"web/flags.ts","with":"web/flags.prod.ts"}]}}},
+                        "test":{"options":{"providersFile":"web/providers.ts","setupFiles":["web/setup.ts"],"runnerConfig":"vitest-base.config.ts"}}}},
+                    "admin":{"targets":{"build":{"options":{"browser":"admin/boot.ts"},"configurations":{"production":{"scripts":["admin/vendor.js"]}}}}}}}"#,
+            ),
+            loaded: &[
+                "web/boot.ts",
+                "web/boot.server.ts",
+                "web/server.ts",
+                "web/flags.prod.ts",
+                "web/providers.ts",
+                "web/setup.ts",
+                "vitest-base.config.ts",
+                "admin/boot.ts",
+                "admin/vendor.js",
+            ],
+            not_loaded: &["web/flags.ts", "web/other.ts"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "@angular/core",
+            config: (
+                "angular.json",
+                r#"{"projects":{"app":{"architect":{
+                    "build":{"options":{"server":"web/[a].ts"}},
+                    "test":{"options":{"runner":"karma","setupFiles":["web/setup.ts"],"providersFile":"web/providers.ts"}}}}}}"#,
+            ),
+            loaded: &["web/[a].ts"],
+            not_loaded: &["web/a.ts", "web/setup.ts", "web/providers.ts"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "kysely-ctl",
+            config: (
+                "kysely.config.ts",
+                "export default defineConfig({ seeds: { provider: { async getSeeds() { return {} } } } })",
+            ),
+            loaded: &["migrations/1_a.ts"],
+            not_loaded: &["seeds/1_a.ts"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "kysely-ctl",
+            config: (
+                "kysely.config.ts",
+                "export default defineConfig({ seeds: { seeder: (db) => new Seeder({ db }) } })",
+            ),
+            loaded: &["migrations/1_a.ts"],
+            not_loaded: &["seeds/1_a.ts"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "kysely-ctl",
+            config: (
+                "kysely.config.ts",
+                "export default defineConfig({ migrations: { migrationFolder: 'db/changes' } })",
+            ),
+            loaded: &["db/changes/1_a.ts", "seeds/1_a.ts"],
+            not_loaded: &[
+                "db/changes/old/1_a.ts",
+                "db/changes/1_a.js",
+                "db/seeds/1_a.ts",
+            ],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "kysely-ctl",
+            config: (
+                ".config/kysely.config.ts",
+                "export default defineConfig({ migrations: { migrationFolder: '../db/changes' } })",
+            ),
+            loaded: &["db/changes/1_a.ts", "seeds/1_a.ts"],
+            not_loaded: &[".config/seeds/1_a.ts"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "kysely-ctl",
+            config: (
+                ".config/kysely.config.ts",
+                "export default defineConfig({ migrations: { migrationFolder: 'db/changes', allowJS: true }, seeds: { seedFolder: '/srv/seeds' } })",
+            ),
+            loaded: &["db/changes/1_a.ts", "db/changes/1_a.js"],
+            not_loaded: &["srv/seeds/1_a.ts", "seeds/1_a.ts"],
+            packages: &[],
+        },
+    ]);
+}
