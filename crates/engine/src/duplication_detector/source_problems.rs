@@ -23,7 +23,9 @@ impl ParseProblem {
     ///
     /// The extraction parses a file with errors again, because its counts
     /// include the retry and the embedded scripts. Thus this run and a
-    /// dead-code run report the same file in the same way.
+    /// dead-code run report the same file in the same way. The tokenizer reads
+    /// markup and styles without a parser, so an error that only the extraction
+    /// finds there hides no token and gives no problem here.
     pub(super) fn of(file: &DiscoveredFile, source: &str, status: ParseStatus) -> Option<Self> {
         match status {
             ParseStatus::Clean => None,
@@ -33,6 +35,12 @@ impl ParseProblem {
                 nesting_limit: Some(fallow_extract::MAX_NESTING_DEPTH),
             }),
             ParseStatus::Errors => {
+                // The extraction removes one byte order mark. `source` is
+                // already without its mark, so a U+FEFF here is source text.
+                let marked = source
+                    .starts_with('\u{feff}')
+                    .then(|| format!("\u{feff}{source}"));
+                let source = marked.as_deref().unwrap_or(source);
                 let module =
                     fallow_extract::parse_source_to_module(file.id, &file.path, source, 0, false);
                 (module.parse_error_count > 0).then(|| Self {
