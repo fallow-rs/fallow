@@ -648,6 +648,17 @@ fn stylesheet_imports_through_an_alias_use_the_names_of_their_syntax() {
         // A Vite alias to a directory.
         ("A.vue", CSS, "@dir/plain", Some("plain.css")),
         ("A.vue", CSS, "@dir/partial", None),
+        // A Vite alias that starts with a slash goes before the project root,
+        // which has a file with the same path.
+        ("a.css", CSS_FILE, "/shared/plain.css", Some("plain.css")),
+        ("a.css", CSS_FILE, "/shared/decoy.css", None),
+        // No alias matches, so the project root applies.
+        (
+            "a.css",
+            CSS_FILE,
+            "/packages/styles/plain.css",
+            Some("plain.css"),
+        ),
         // A Vite alias to a package.
         ("A.vue", SASS, "@old/styles/partial", Some("_partial.scss")),
         ("a.scss", SASS_FILE, "old/partial", Some("_partial.scss")),
@@ -707,10 +718,12 @@ fn stylesheet_imports_through_an_alias_use_the_names_of_their_syntax() {
         );
         write(
             "vite.config.ts",
-            "export default { resolve: { alias: { '@dir': '/packages/styles', '@old/styles': '@acme/styles', old: '@acme/styles', installed: 'some-package' } } };\n",
+            "export default { resolve: { alias: { '@dir': '/packages/styles', '/shared': '/packages/styles', '@old/styles': '@acme/styles', old: '@acme/styles', installed: 'some-package' } } };\n",
         );
         write("src/index.ts", &format!("import './{importer}';\n"));
         write(&format!("src/{importer}"), &rule.replace("{}", specifier));
+        write("shared/plain.css", "\n");
+        write("shared/decoy.css", "\n");
         write("packages/styles/package.json", r#"{"name":"@acme/styles"}"#);
         let files = [
             "_dir/_index.scss",

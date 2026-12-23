@@ -15,6 +15,7 @@
 //! React Native platform extensions, and package.json `exports` subpath resolution with
 //! output-to-source directory fallback.
 
+mod application_root;
 mod auto_imports;
 mod base_url_directory;
 mod canonical_index;
