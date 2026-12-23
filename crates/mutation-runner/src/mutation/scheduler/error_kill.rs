@@ -187,14 +187,18 @@ impl Worker<'_> {
     }
 
     /// True when `attempt` has a non-assertion error kill that must be
-    /// confirmed because the run saw recent load or this run itself was slow.
+    /// confirmed because the job asks for it, the run saw recent load, or this
+    /// run itself was slow.
     fn should_confirm_error_kill(&self, job: &Job, attempt: &Attempt, has_error: bool) -> bool {
         attempt.status == MutantStatus::Killed
             && has_error
             && !job
                 .flags
                 .contains(crate::mutation::scheduler::JobFlags::ERROR_KILL_RETRY)
-            && (self.memo.load.is_recent(self.config.clock.now())
+            && (job
+                .flags
+                .contains(crate::mutation::scheduler::JobFlags::CONTROLS_ERROR_KILL)
+                || self.memo.load.is_recent(self.config.clock.now())
                 || attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)))
     }
 

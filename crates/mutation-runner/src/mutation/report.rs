@@ -290,12 +290,13 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             static_mutant: result.flags.contains(MutantOutcomeFlags::STATIC_MUTANT),
             duration_ms: result.duration_ms,
             retried: result.flags.contains(MutantOutcomeFlags::RETRIED),
-            unretried: outcome.is_some_and(|outcome| {
-                outcome
-                    .unretried
-                    .binary_search_by(|id| id.as_str().cmp(mutant.mutant.id.as_str()))
-                    .is_ok()
-            }),
+            unretried: !result.flags.contains(MutantOutcomeFlags::RETRIED)
+                && outcome.is_some_and(|outcome| {
+                    outcome
+                        .unretried
+                        .binary_search_by(|id| id.as_str().cmp(mutant.mutant.id.as_str()))
+                        .is_ok()
+                }),
             attempts: result.attempts.clone(),
             cached: result.flags.contains(MutantOutcomeFlags::CACHED),
             resumed: result.flags.contains(MutantOutcomeFlags::RESUMED),

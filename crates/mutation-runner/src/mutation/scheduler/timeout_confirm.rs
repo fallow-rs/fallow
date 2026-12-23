@@ -9,13 +9,14 @@ use rustc_hash::FxHashMap;
 
 use super::control::{ControlMemo, note_control_failures};
 use super::reserve::PhaseDeadline;
-use super::retry_set::{WideTime, retry_order};
+use super::retry_set::{WideTime, retry_order, whole_files};
 use super::split::{estimate_ms_of, files_of};
 use super::stored::journal_verdict;
 use super::verdict::{ConfirmKind, FirstRun, KillEvidence, PendingConfirm, RetryDecision};
+use super::window::{TIMEOUT_BASE_MS, loop_budget_ms};
 use super::{
-    Attempt, DryRunFacts, Job, MutationProgress, PhaseRunner, ScheduleError, ScheduleOutcome,
-    record, run_phase,
+    Attempt, Capabilities, DryRunFacts, Job, MutationProgress, PhaseRunner, ScheduleError,
+    ScheduleOutcome, record, run_phase,
 };
 
 type PendingConfirms = FxHashMap<String, PendingConfirm>;
@@ -29,7 +30,7 @@ struct TimeoutConfirmQueue {
 }
 
 impl TimeoutConfirmQueue {
-    fn queue(&mut self, facts: &DryRunFacts, job: &Job, entry: PendingConfirm) {
+    fn queue(&mut self, facts: &DryRunFacts, caps: Capabilities, job: &Job, entry: PendingConfirm) {
         let next = match &entry.kind {
             ConfirmKind::TimeoutSurvivor => job.clone().for_timeout_confirmation(),
             ConfirmKind::ErrorKill(_) => Job {
@@ -39,7 +40,7 @@ impl TimeoutConfirmQueue {
                     .without(JobFlags::WATCHDOG_RETRY),
                 ..job.clone()
             },
-            ConfirmKind::EitherKiller(killers) => job.clone().for_killers(facts, killers),
+            ConfirmKind::EitherKiller(killers) => job.clone().for_killers(facts, caps, killers),
         };
         self.pending.insert(job.id.clone(), entry);
         self.jobs.push(next);
@@ -64,28 +65,39 @@ impl TimeoutConfirmQueue {
 /// Records an attempt that needs a confirmation. The recorded result stays when
 /// the budget ends before the confirmation. A survivor of a timeout is a
 /// result. An unconfirmed `error` kill is not, so the earlier result stays.
-/// Two `error` kills by different tests are `flaky`.
+/// Two `error` kills by different tests are `flaky`, with both runs in the
+/// report.
 fn record_provisional(
-    kind: &ConfirmKind,
+    entry: &PendingConfirm,
     workers: usize,
     outcome: &mut ScheduleOutcome,
     (facts, memo): (&DryRunFacts, &ControlMemo),
     job: Job,
-    mut attempt: Attempt,
+    attempt: Attempt,
 ) {
     let id = job.id.clone();
-    let earlier = match kind {
-        ConfirmKind::TimeoutSurvivor => None,
-        ConfirmKind::ErrorKill(_) => outcome.results.get(&id).cloned(),
-        ConfirmKind::EitherKiller(_) => {
-            attempt.status = MutantStatus::Flaky;
-            None
+    match &entry.kind {
+        ConfirmKind::TimeoutSurvivor => record(workers, outcome, facts, memo, job, attempt),
+        ConfirmKind::ErrorKill(_) => {
+            let earlier = outcome.results.get(&id).cloned();
+            record(workers, outcome, facts, memo, job, attempt);
+            if let Some(earlier) = earlier {
+                outcome.results.insert(id.clone(), earlier);
+                outcome.cache_keys.remove(&id);
+            }
         }
-    };
-    record(workers, outcome, facts, memo, job, attempt);
-    if let Some(earlier) = earlier {
-        outcome.results.insert(id.clone(), earlier);
-        outcome.cache_keys.remove(&id);
+        ConfirmKind::EitherKiller(_) => {
+            let flaky = Attempt {
+                status: MutantStatus::Flaky,
+                duration_ms: entry.first_duration,
+                ..attempt
+            };
+            record(workers, outcome, facts, memo, job, flaky);
+            if let Some(result) = outcome.results.get_mut(&id) {
+                result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
+                result.attempts.clone_from(&entry.attempts);
+            }
+        }
     }
 }
 
@@ -184,17 +196,14 @@ pub(super) fn retry_suspects(
         let verdict = match first.retry(&job, &attempt) {
             RetryDecision::Confirm(kind) => {
                 let memo = (facts, runner.memo);
-                record_provisional(&kind, workers, outcome, memo, job.clone(), attempt.clone());
-                confirm.queue(
-                    facts,
-                    &job,
-                    PendingConfirm {
-                        kind,
-                        first_duration: first.duration_ms,
-                        retry_duration: attempt.duration_ms,
-                        attempts,
-                    },
-                );
+                let entry = PendingConfirm {
+                    kind,
+                    first_duration: first.duration_ms,
+                    retry_duration: attempt.duration_ms,
+                    attempts,
+                };
+                record_provisional(&entry, workers, outcome, memo, job.clone(), attempt);
+                confirm.queue(facts, runner.caps, &job, entry);
                 continue;
             }
             RetryDecision::Final(verdict) => verdict,
@@ -218,20 +227,33 @@ pub(super) fn retry_suspects(
 }
 
 impl Job {
-    /// Builds the run of only the two tests that each ended one run in an
-    /// `error` kill. The second killer had no control run yet, so the job is
-    /// no [`JobFlags::ERROR_KILL_RETRY`]: under load, a new `error` kill gets
-    /// a control run. The timeouts stay those of the whole job.
-    fn for_killers(self, facts: &DryRunFacts, killers: &[String; 2]) -> Self {
-        let tests = killers.to_vec();
+    /// Builds the run that decides between two tests that each ended one run in
+    /// an `error` kill. A test can need an earlier test of its file, so the run
+    /// has each test of these files up to the last killer. A runner without a
+    /// test filter runs the whole files. The second killer had no control run
+    /// yet, so the job is no [`JobFlags::ERROR_KILL_RETRY`], and each new
+    /// `error` kill gets a control run.
+    fn for_killers(self, facts: &DryRunFacts, caps: Capabilities, killers: &[String; 2]) -> Self {
+        let tests = if caps.test_filter {
+            facts.through_killers(killers)
+        } else {
+            whole_files(facts, &killers.iter().cloned().collect())
+                .into_iter()
+                .collect()
+        };
+        let estimate_ms = estimate_ms_of(facts, &tests);
+        let timeout_ms = self.timeout_ms.max(estimate_ms + TIMEOUT_BASE_MS);
         Self {
             test_files: files_of(facts, &tests),
-            estimate_ms: estimate_ms_of(facts, &tests),
             tests,
+            timeout_ms,
+            loop_budget_ms: self.loop_budget_ms.max(loop_budget_ms(timeout_ms)),
+            estimate_ms,
             confirmation: None,
             first_tests: Vec::new(),
             flags: self
                 .flags
+                .with(JobFlags::CONTROLS_ERROR_KILL)
                 .without(JobFlags::ERROR_KILL_RETRY)
                 .without(JobFlags::WATCHDOG_RETRY),
             ..self
@@ -307,8 +329,9 @@ fn confirm_retries(
         let verdict = match decision {
             RetryDecision::Confirm(kind) => {
                 let memo = (facts, runner.memo);
-                record_provisional(&kind, workers, outcome, memo, job.clone(), attempt);
-                next.queue(facts, &job, PendingConfirm { kind, ..entry });
+                let entry = PendingConfirm { kind, ..entry };
+                record_provisional(&entry, workers, outcome, memo, job.clone(), attempt);
+                next.queue(facts, runner.caps, &job, entry);
                 continue;
             }
             RetryDecision::Final(verdict) => verdict,

@@ -714,42 +714,120 @@ fn a_repeated_error_of_one_of_two_killers_confirms_the_kill() {
     }
 }
 
-/// The retry of an `error` kill runs no control, so the run of the two killers
-/// must not accept a test that also fails without the mutant.
+/// The retry of an `error` kill runs no control. Thus the run of the two
+/// killers checks each `error` kill, also when the load is no longer recent.
 #[test]
 fn a_second_killer_that_fails_without_the_mutant_does_not_confirm_the_kill() {
-    let m2_runs = Arc::new(AtomicUsize::new(0));
-    let m2_runs_script = Arc::clone(&m2_runs);
+    let clock = FakeClock::new();
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        clock: Arc::clone(&clock) as Arc<dyn Clock>,
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..config(1)
+    };
     let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        move |index, run| {
-            if run.mutant_id.as_deref() == Some("m1") {
-                return if index == 0 {
-                    Err(LinkFault::Timeout)
-                } else {
-                    Ok(run_result(run, RunStatus::Timeout, None))
-                };
+        move |index| {
+            if index == 2 {
+                clock.advance(Duration::from_secs(61));
             }
-            let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
-            Ok(if n == 0 {
-                error_kill(run, &tid("t1"), 12.0)
+            standard_dry()
+        },
+        |index, run| {
+            Ok(if index == 0 {
+                error_kill(run, &tid("t1"), 3000.0)
             } else if run.test_ids.contains(&tid("t2")) {
-                error_kill(run, &tid("t2"), 12.0)
+                error_kill(run, &tid("t2"), 15.0)
             } else {
                 run_result(run, RunStatus::Survived, None)
             })
         },
     ))
-    .with_control(|_, run| {
-        Ok(if run.test_ids.contains(&tid("t2")) {
-            run_result(run, RunStatus::Killed, Some(&tid("t2")))
+    .with_control(|index, run| {
+        Ok(if index > 0 && run.test_ids.contains(&tid("t2")) {
+            error_kill(run, &tid("t2"), 15.0)
         } else {
-            run_result(run, RunStatus::Survived, None)
+            default_control(run)
         })
     });
-    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(outcome.results["m2"].attempts.len(), 3);
+    let failed: Vec<_> = outcome
+        .baseline_failures
+        .iter()
+        .map(|failure| failure.test_id.clone())
+        .collect();
+    assert_eq!(failed, [Some(tid("t2"))]);
+    assert!(journal.ids().is_empty());
+}
+
+/// A killer can need an earlier test of its file, and a runner without a test
+/// filter runs whole files. The run of the two killers then has more tests.
+#[test]
+fn the_run_of_two_killers_keeps_the_tests_that_they_need() {
+    for (test_filter, expected) in [
+        (true, vec![tid("setup"), tid("t1"), tid("t2")]),
+        (
+            false,
+            vec![tid("after"), tid("setup"), tid("t1"), tid("t2")],
+        ),
+    ] {
+        let spawner = FakeSpawner::new(move |index, request| match request {
+            Request::Init(_) => Ok(ready(
+                Capabilities {
+                    test_filter,
+                    ..VITEST_CAPS
+                },
+                "5.0.4",
+            )),
+            Request::DryRun { .. } => {
+                let mut dry = standard_dry();
+                dry.tests.insert(0, test("setup", 1.0, TestStatus::Pass));
+                dry.tests.push(test("after", 1.0, TestStatus::Pass));
+                Ok(Response::DryRun(dry))
+            }
+            Request::Run(run) => Ok(match index {
+                0 => error_kill(run, &tid("t2"), 3000.0),
+                1 => error_kill(run, &tid("t1"), 15.0),
+                _ => error_kill(run, &tid("t2"), 20.0),
+            }),
+            _ => Err(LinkFault::Protocol("unexpected request".to_owned())),
+        });
+        let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+
+        assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+        let runs = spawner.runs();
+        let mut last = runs.last().expect("a run").1.test_ids.clone();
+        if !test_filter {
+            last.sort();
+        }
+        assert_eq!(last, expected, "test filter: {test_filter}");
+    }
+}
+
+/// The budget can end before the run of the two killers. The mutant is then
+/// `flaky`, the report keeps both runs, and the run is not complete.
+#[test]
+fn two_error_killers_without_a_deciding_run_keep_both_runs() {
+    let clock = FakeClock::new();
+    let cfg = budgeted_config(&clock, Duration::from_millis(3015));
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            let (killer, ms) = if index == 0 { ("t1", 3000) } else { ("t2", 15) };
+            clock.advance(Duration::from_millis(ms));
+            Ok(error_kill(run, &tid(killer), ms as f64))
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
+
+    let result = &outcome.results["m2"];
+    assert_eq!(result.status, MutantStatus::Flaky);
+    assert_eq!(result.duration_ms, Some(3000));
+    assert_eq!(result.attempts.len(), 2);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
+    assert_eq!(outcome.unretried, ["m2"]);
 }
 
 #[test]
