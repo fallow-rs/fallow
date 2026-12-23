@@ -3191,7 +3191,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -3665,7 +3666,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -4652,7 +4654,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -6039,7 +6042,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: CheckSummary
@@ -15940,7 +15944,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: CheckSummary
@@ -20252,7 +20257,8 @@ total_findings: number
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -20395,7 +20401,8 @@ total_findings: number
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -20507,7 +20514,8 @@ total_findings: number
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -20609,7 +20617,8 @@ total_findings: number
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**
@@ -22366,7 +22375,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: CheckSummary
@@ -22543,7 +22553,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: CheckSummary
@@ -22682,7 +22693,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: ArchitectureSummary
@@ -22859,7 +22871,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 summary: ArchitectureSummary
@@ -23078,7 +23091,8 @@ entry_points?: (EntryPoints | null)
 /**
  * `true` when the dead-code analysis ran in production mode. The rules for
  * dev and optional dependencies are then off, so an empty list does not
- * mean that the run checked them. Serialized only when `true`.
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
  */
 production?: boolean
 /**

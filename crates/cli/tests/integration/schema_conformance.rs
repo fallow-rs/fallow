@@ -294,8 +294,6 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(&schema, root, &["doctor"], "doctor");
     for (kind, args) in [
         ("combined", vec![]),
-        ("combined", vec!["--only-analyses", "dead-code"]),
-        ("combined", vec!["--only-analyses", "architecture"]),
         ("dead-code", vec!["dead-code"]),
         (
             "dead-code-grouped",
@@ -320,14 +318,6 @@ fn cli_json_documents_conform_to_output_schema() {
         ("feature-flags", vec!["flags"]),
         ("security", vec!["security"]),
         ("audit", vec!["audit", "--base", "HEAD"]),
-        (
-            "audit",
-            vec!["audit", "--base", "HEAD", "--only-analyses", "architecture"],
-        ),
-        (
-            "audit",
-            vec!["audit", "--base", "HEAD", "--skip-analyses", "architecture"],
-        ),
         ("audit-brief", vec!["audit", "--brief", "--base", "HEAD"]),
     ] {
         run_and_validate(&schema, root, &args, kind);
@@ -337,30 +327,6 @@ fn cli_json_documents_conform_to_output_schema() {
             &[args.as_slice(), &["--summary"]].concat(),
             kind,
         );
-    }
-
-    for args in [
-        &["--only-analyses", "architecture"][..],
-        &["audit", "--base", "HEAD", "--only-analyses", "architecture"],
-    ] {
-        let kind = if args.len() == 2 { "combined" } else { "audit" };
-        for summary in [&[][..], &["--summary"]] {
-            let args = [args, summary].concat();
-            let report = run_and_validate(&schema, root, &args, kind);
-            let mut unnamed = report.clone();
-            unnamed.as_object_mut().unwrap().remove("skipped");
-            let mut named = report;
-            named["skipped"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({"analysis":"architecture","reason":"not-requested"}));
-            for document in [unnamed, named] {
-                assert!(
-                    !conformance_errors(&schema, kind, &document).is_empty(),
-                    "{args:?}: the schema accepts sections that disagree with `skipped`: {document}"
-                );
-            }
-        }
     }
 
     // Git-/pipeline-dependent envelopes assembled from a full audit run.
@@ -407,6 +373,49 @@ fn cli_json_documents_conform_to_output_schema() {
     );
 
     VALIDATED_KINDS.with(|kinds| assert_every_command_kind_was_validated(&kinds.borrow()));
+}
+
+/// The schema accepts a report with one section of the shared analysis only when
+/// `skipped` names the absent section and no present section.
+#[test]
+fn the_schema_ties_the_sections_to_the_skipped_list() {
+    let schema = load_schema_root();
+    let project = git_fixture();
+    let root = project.path();
+    // An audit without a changed file has no section.
+    std::fs::write(root.join("src/added.ts"), "export const added = 1;\n").unwrap();
+    for (kind, command) in [
+        ("combined", &[][..]),
+        ("audit", &["audit", "--base", "HEAD"]),
+    ] {
+        for (selector, present, absent) in [
+            ("--only-analyses", "architecture", "dead_code"),
+            ("--skip-analyses", "dead_code", "architecture"),
+        ] {
+            for summary in [&[][..], &["--summary"]] {
+                let args = [command, &[selector, "architecture"], summary].concat();
+                let report = run_and_validate(&schema, root, &args, kind);
+                assert!(report.get(present).is_some(), "{args:?}: {report}");
+                assert!(report.get(absent).is_none(), "{args:?}: {report}");
+                let mut unnamed = report.clone();
+                unnamed.as_object_mut().unwrap().remove("skipped");
+                let mut named = report;
+                named["skipped"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({
+                        "analysis": present.replace('_', "-"),
+                        "reason": "not-requested"
+                    }));
+                for document in [unnamed, named] {
+                    assert!(
+                        !conformance_errors(&schema, kind, &document).is_empty(),
+                        "{args:?}: the schema accepts sections that disagree with `skipped`: {document}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// The facts a run publishes about itself: `request_outcomes` and the

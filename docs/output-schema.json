@@ -179,7 +179,7 @@
             },
             "production": {
               "type": "boolean",
-              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
             },
             "shared_state": {
               "anyOf": [
@@ -334,7 +334,201 @@
         "exit_code"
       ],
       "title": "fallow --format json (bare, combined)",
-      "description": "Bare `fallow --format json` envelope."
+      "description": "Bare `fallow --format json` envelope.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     },
     "AuditOutput": {
       "type": "object",
@@ -565,7 +759,7 @@
             },
             "production": {
               "type": "boolean",
-              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
             },
             "shared_state": {
               "anyOf": [
@@ -725,7 +919,201 @@
         "exit_code"
       ],
       "title": "fallow audit --format json",
-      "description": "`fallow audit --format json` envelope."
+      "description": "`fallow audit --format json` envelope.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     },
     "AuditIntroduced": {
       "type": "boolean",
@@ -1120,7 +1508,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -1334,7 +1722,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -34289,7 +34677,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -34467,7 +34855,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "$ref": "#/definitions/ArchitectureSummary"
@@ -61719,7 +62107,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -62775,7 +63163,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -63037,7 +63425,7 @@
             },
             "production": {
               "type": "boolean",
-              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
             },
             "cascade_hidden": {
               "type": "integer",
@@ -63157,6 +63545,200 @@
       ],
       "title": "fallow --format json (bare, combined)",
       "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
       "anyOf": [
         {
           "required": [
@@ -63211,7 +63793,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -63372,7 +63954,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "summary": {
           "$ref": "#/definitions/ArchitectureSummary"
@@ -63525,7 +64107,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -63667,7 +64249,7 @@
         },
         "production": {
           "type": "boolean",
-          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
         },
         "groups": {
           "type": "array",
@@ -64372,7 +64954,7 @@
             },
             "production": {
               "type": "boolean",
-              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+              "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`: an absent\nfield means that the analysis did not run in production mode."
             },
             "cascade_hidden": {
               "type": "integer",
@@ -64497,6 +65079,200 @@
       ],
       "title": "fallow audit --format json",
       "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "dead-code"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "architecture"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "duplication"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "duplication"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "health"
+                ]
+              },
+              {
+                "properties": {
+                  "skipped": {
+                    "contains": {
+                      "properties": {
+                        "analysis": {
+                          "const": "health"
+                        }
+                      },
+                      "required": [
+                        "analysis"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "skipped"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "architecture"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "dead_code"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "dead-code"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "required": [
+                  "dead_code"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "architecture"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "skipped": {
+                          "contains": {
+                            "properties": {
+                              "analysis": {
+                                "const": "architecture"
+                              }
+                            },
+                            "required": [
+                              "analysis"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
       "anyOf": [
         {
           "required": [

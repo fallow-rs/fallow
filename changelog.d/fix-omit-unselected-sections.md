@@ -12,4 +12,4 @@
 
 ### Fixed
 
-- **MCP and Node state the production mode of the dead-code analysis.** The dead-code, architecture, combined and audit reports of MCP and Node did not write `production: true` for a production run. The CLI did. All three now write it.
+- **MCP and Node state the production mode of the dead-code analysis.** The dead-code, architecture, combined and audit reports of MCP and Node did not write `production: true` for a production run. The CLI did. All three now write it. ([#7444](https://github.com/fallow-rs/fallow/issues/7444))
