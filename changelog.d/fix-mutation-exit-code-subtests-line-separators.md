@@ -1,13 +1,12 @@
 ### Fixed
 
-- **A mutation report states the exit code of its run.** The JSON report of a
-  `fallow mutation` run that exited 2, or that a signal stopped, had
-  `exit_code` 0 or 1. The CI integrations read this field, so a run in which
-  the tests failed without a mutant had the outcome `ok`. The report now has
-  the exit code of the process, also when the `--output-file` cannot be written.
-  The report of the signed mutation extension follows the same rule, also for
-  `verify-tests`. A signal that arrives while the command writes its finished
-  report no longer changes the exit code.
+- **A mutation report states the exit code of a run that a signal stopped.** The
+  JSON report of such a `fallow mutation` run had `exit_code` 0 or 1. When the
+  command cannot write its `--output-file`, the saved report also had the wrong
+  code. The report now has the exit code of the process. The report of the
+  signed mutation extension follows the same rule, also for `verify-tests`. A
+  signal that arrives while the command writes its finished report no longer
+  changes the exit code.
   (Closes [#7246](https://github.com/fallow-rs/fallow/issues/7246))
 - **`fallow mutation` runs `node:test` subtests whose parent test is not in the
   run.** `node:test` runs a subtest only when its parent test also matches the
