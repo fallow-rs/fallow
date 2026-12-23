@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow duplication` names the files that it cannot read or parse.** The run skipped such a file without a message, so `--fail-on-findings` passed although Fallow did not compare the complete code. `workspace_diagnostics[]` and stderr now carry `source-read-failure`, `source-parse-degraded` and `source-nesting-too-deep`, as on `fallow dead-code`. The same applies to `--only-analyses duplication`. The exit code does not change. The duplication token cache has a new version, because it now stores the parse errors of each file. The first run after the update builds this cache again.

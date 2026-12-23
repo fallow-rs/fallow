@@ -754,6 +754,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
+                parse_status: Default::default(),
             },
         }
     }
@@ -837,6 +838,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
+                parse_status: Default::default(),
             },
         }
     }

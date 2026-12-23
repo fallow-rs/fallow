@@ -54,6 +54,7 @@ fn make_file_tokens_for(count: usize) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source,
         line_count,
+        parse_status: Default::default(),
     }
 }
 
@@ -392,6 +393,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 0,
+                parse_status: Default::default(),
             },
         ),
         (
@@ -409,6 +411,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 0,
+                parse_status: Default::default(),
             },
         ),
         (

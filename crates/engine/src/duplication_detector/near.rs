@@ -932,6 +932,7 @@ mod tests {
             file_suppressed: false,
             detail: super::super::TokenDetail::Full,
             source_digest: None,
+            parse_problem: None,
         }
     }
 

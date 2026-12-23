@@ -732,6 +732,8 @@ fn run_combined_with_project_artifacts(
             ignored_clone_groups: project.ignored_clone_groups,
             default_ignore_skips: project.default_ignore_skips,
             focused_on_changed_files: changed_files.is_some(),
+            // The dead-code section of this run states them.
+            source_problems: crate::results::DuplicationSourceProblems::default(),
         },
         start,
     )?;

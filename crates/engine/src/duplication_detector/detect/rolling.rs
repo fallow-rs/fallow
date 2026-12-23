@@ -830,6 +830,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source,
                 line_count: hashes.len(),
+                parse_status: Default::default(),
             },
         }
     }

@@ -29,6 +29,15 @@ impl ParseDegradation {
         }
     }
 
+    /// Give the errors of a parse that was not clean to `observer`.
+    pub fn report_to(self, observer: Option<&dyn crate::ProgramObserver>, path: &std::path::Path) {
+        if let Some(observer) = observer
+            && self.error_count > 0
+        {
+            observer.observe_parse_errors(path, self.error_count, self.panicked);
+        }
+    }
+
     pub fn from_parser(parser_return: &oxc_parser::ParserReturn<'_>) -> Self {
         Self {
             error_count: u32::try_from(parser_return.diagnostics.len()).unwrap_or(u32::MAX),

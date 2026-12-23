@@ -876,6 +876,11 @@ error by suppressing a downstream detector.
 - Styling and CSS-in-JS extraction must preserve source line mapping.
 - Duplication token or normalization changes require the duplication cache
   version to move with the changed semantics.
+- A duplication run that shares no parse with the dead-code analysis reports the
+  files that it could not read or parse. The token cache stores the parse errors
+  of each file, also when the dead-code parse filled the cache, so a warm run
+  reports them again. The duplication run does not write these entries to the run
+  registry, because the parse stage owns them there.
 - Exact duplication uses the configured `exact`, `structural`, or `loose` token
   normalization (plus any `duplication.normalization` overrides). The opt-in `duplication.near` pass is orthogonal: it compares
   function-like spans with semantic shingles while retaining exact results from

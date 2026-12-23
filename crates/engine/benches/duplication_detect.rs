@@ -54,6 +54,7 @@ fn make_file_tokens_for(count: usize) -> fallow_engine::duplication::tokenize::F
         literal_argument_spans: Vec::new(),
         source,
         line_count,
+        parse_status: Default::default(),
     }
 }
 

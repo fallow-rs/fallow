@@ -53,6 +53,7 @@ fn make_file_tokens(source: &str, count: usize) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source: source.to_string(),
         line_count: source.lines().count().max(1),
+        parse_status: Default::default(),
     }
 }
 
@@ -81,6 +82,7 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
             literal_argument_spans: Vec::new(),
             source: "x".to_string(),
             line_count: 1,
+            parse_status: Default::default(),
         },
     }
 }

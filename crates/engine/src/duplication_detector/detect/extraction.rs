@@ -352,6 +352,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 1,
+                parse_status: Default::default(),
             },
         }
     }

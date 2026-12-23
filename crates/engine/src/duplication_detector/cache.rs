@@ -16,8 +16,9 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use super::normalize::{HashedToken, NormalizationPlan};
 use super::shared_parse::small_file_outcome;
+use super::source_problems::ParseProblem;
 use super::token_stream::{ExactKind, ExactTokens, TokenStream};
-use super::tokenize::{FileTokens, TypeStripping};
+use super::tokenize::{FileTokens, ParseStatus, TypeStripping};
 use super::{SourceDigest, TokenDetail, TokenizeOutcome, TokenizedFile};
 use crate::suppress::{self, Rule, Suppression};
 use fallow_extract::cache::DUPLICATION_CACHE_VERSION;
@@ -30,6 +31,7 @@ pub(super) struct TokenPayload<'a> {
     pub(super) file_tokens: &'a FileTokens,
     pub(super) suppressions: &'a [Suppression],
     pub(super) range_problems: &'a [RangeMarkerProblem],
+    pub(super) parse_problem: Option<ParseProblem>,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -70,6 +72,9 @@ pub(super) struct CachedTokenFile {
     line_count: u64,
     suppressions: Vec<CachedSuppression>,
     range_problems: Vec<CachedRangeMarkerProblem>,
+    /// The parse errors of the file, so a run that takes its tokens from the
+    /// cache reports them again.
+    parse_problem: Option<ParseProblem>,
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
@@ -131,6 +136,7 @@ pub(super) struct TokenCacheEntry {
     pub file_tokens: FileTokens,
     pub suppressions: Vec<Suppression>,
     pub range_problems: Vec<RangeMarkerProblem>,
+    pub parse_problem: Option<ParseProblem>,
 }
 
 #[derive(Debug)]
@@ -438,7 +444,12 @@ impl CachedTokenFile {
                     token: problem.token.clone(),
                 })
                 .collect(),
+            parse_problem: payload.parse_problem,
         }
+    }
+
+    pub(super) const fn parse_problem(&self) -> Option<ParseProblem> {
+        self.parse_problem
     }
 
     /// Whether the run must tokenize the source of this file again.
@@ -497,6 +508,7 @@ impl CachedTokenFile {
                     .ok_or(MalformedEntry)?,
                 source: String::new(),
                 line_count,
+                parse_status: ParseStatus::Clean,
             },
             metadata: None,
             file_suppressed: suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication),
@@ -504,6 +516,7 @@ impl CachedTokenFile {
             range_problems,
             detail,
             source_digest,
+            parse_problem: self.parse_problem,
         }))))
     }
 
@@ -725,9 +738,11 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_owned(),
                 line_count: 1,
+                parse_status: Default::default(),
             },
             suppressions: vec![Suppression::finding(2, 1, Rule::CodeDuplication)],
             range_problems: Vec::new(),
+            parse_problem: None,
         }
     }
 
@@ -744,6 +759,7 @@ mod tests {
             file_tokens: &entry.file_tokens,
             suppressions: &entry.suppressions,
             range_problems: &entry.range_problems,
+            parse_problem: entry.parse_problem,
         }
     }
 

@@ -340,6 +340,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 1,
+                parse_status: Default::default(),
             },
             metadata: None,
             suppressions: Vec::new(),
@@ -347,6 +348,7 @@ mod tests {
             file_suppressed: false,
             detail: super::super::TokenDetail::Full,
             source_digest: None,
+            parse_problem: None,
         }
     }
 

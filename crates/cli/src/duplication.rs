@@ -317,7 +317,6 @@ fn execute_duplication_inner(
     validate_duplication_flag_combination(opts)?;
 
     let mut config = opts.run.config().clone();
-
     let duplication_config = build_duplication_config(opts, &config.duplication);
     config.duplication = duplication_config.clone();
 
@@ -357,7 +356,7 @@ fn execute_duplication_inner(
                 cache_dir: (!opts.flags.contains(DuplicationFlags::NO_CACHE))
                     .then_some(session.config().cache_dir.as_path()),
             });
-            workspace_diagnostics = analysis::session_workspace_diagnostics(&session, opts);
+            workspace_diagnostics = analysis::session_diagnostics(&session, opts, &analysis);
             (analysis, change_scope)
         }
     };
@@ -365,6 +364,7 @@ fn execute_duplication_inner(
         mut report,
         default_ignore_skips,
         ignored_clone_groups,
+        ..
     } = analysis;
 
     if let Some(trace_spec) = opts.trace {

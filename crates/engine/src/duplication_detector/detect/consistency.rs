@@ -516,6 +516,7 @@ mod tests {
             tokens: stream,
             source,
             line_count: tokens.len(),
+            parse_status: Default::default(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
