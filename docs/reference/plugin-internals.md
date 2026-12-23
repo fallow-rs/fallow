@@ -196,10 +196,10 @@ A plugin with more detail also has its own section in this file.
   - The `layout` in the frontmatter of a Markdown or MDX page is a used file. The package hook reads the pages, because Astro needs no config file.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
+  - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
   - A relative directory in `imports.dirs` resolves against the source directory.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
   - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
-  - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
 - **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
   - The nearest manifest gives the version. `nitropack` 2 scans the package root and has no server entry, so it keeps the static entry patterns. Nitro 3 (`nitro`) scans no directory by default.
   - The static patterns stay for Nitro 3 when the plugin cannot read `serverDir`: a dynamic value, a spread, `extends`, an environment block such as `$production`, a `vite.config.*` or `rsbuild.config.*` file, `.nitrorc` or `.config/nitro.*`. The items of `ignorePluginEntries` name these patterns by exact text, so do not change that text.
