@@ -64,6 +64,11 @@ SCOPE_DIFF_FILE="$(fallow_scope_dir)/pr.diff"
 if [ -z "${FALLOW_DIFF_FILE:-}" ] && [ -n "$INPUT_CHANGED_SINCE" ] && [ -s "$SCOPE_DIFF_FILE" ]; then
   FALLOW_DIFF_FILE="$SCOPE_DIFF_FILE"
 fi
+# The analysis covers the whole project, and only the mutation run and the
+# review use the scope diff.
+if [ "${FALLOW_SCOPE_WHOLE_PROJECT:-}" = true ]; then
+  FALLOW_DIFF_FILE=""
+fi
 if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
   export FALLOW_DIFF_FILE
 fi

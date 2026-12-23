@@ -347,7 +347,26 @@ assert_not_contains "$OUT" "outside GITHUB_WORKSPACE" \
 
 # --- Config-change unscope and explicit scope ---
 
+# Make a repository in <work> with a base commit and a commit that adds
+# <changed file>. Prints the base commit. The tag `manual-base` names it too.
+sc_change_repo() {
+  local work=$1 changed=$2
+  rm -rf "$work"
+  mkdir -p "$(dirname -- "$work/$changed")"
+  (
+    cd "$work" || exit 1
+    sc_git init -q
+    sc_git commit -q --allow-empty -m base
+    sc_git tag manual-base
+    sc_git rev-parse HEAD
+    echo changed > "$changed"
+    sc_git add -- "$changed"
+    sc_git commit -qm change
+  )
+}
+
 # Run the scope step and then the analysis with the step env of action.yml.
+# <work>.base holds the base commit.
 run_scope_case() {
   local case_name=$1
   local changed_files=$2
@@ -358,21 +377,23 @@ run_scope_case() {
   local config=${7:-}
   local args=${8:-}
   local work="$SC_TMP/scope-$case_name"
+  local base
+  base=$(sc_change_repo "$work" "$changed_files")
+  printf '%s' "$base" > "$work.base"
   mkdir -p "$work/$root"
   rm -f "$work.env" "$work.output"
   if [ -n "$diff_file" ]; then
     printf '%s\n' 'diff --git a/src/a.ts b/src/a.ts' > "$diff_file"
   fi
   local -a step_env=(
-    PATH="$SC_TMP/fakegit:$SC_BIN:$PATH"
-    FAKE_CHANGED_FILES="$changed_files"
+    PATH="$SC_BIN:$PATH"
     INPUT_ROOT="$root"
     INPUT_CONFIG="$config"
     INPUT_COMMAND="dead-code"
     INPUT_AUTO_CHANGED_SINCE="true"
     INPUT_CHANGED_SINCE="$changed_since"
     EVENT_NAME="pull_request"
-    PR_BASE_SHA="base1234"
+    PR_BASE_SHA="$base"
     INPUT_BASELINE="$baseline"
     INPUT_ARGS="$args"
   )
@@ -390,17 +411,19 @@ if grep -qx 'changed_since=' "$SC_TMP/scope-config-baseline-auto.output"; then
 else
   fail "scope: config baseline auto-scope clears changed_since output" "outputs were: $OUTPUTS"
 fi
-assert_not_contains "$ENV_OUT" "FALLOW_DIFF_FILE=" "scope: config baseline auto-scope skips auto diff file"
-assert_contains "$OUT" "dead-code baseline comparison is running unscoped because '.fallowrc.json' changed" "scope: config baseline auto-scope warns"
+assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=$SC_TMP/scope-config-baseline-auto.runner/fallow-scope/pr.diff" \
+  "scope: config baseline auto-scope keeps the diff for the mutation run and the review"
+assert_contains "$OUT" "The analysis covers the whole project because '.fallowrc.json' changed" "scope: config baseline auto-scope warns"
 
 OUT=$(run_scope_case "source-baseline-auto" "src/a.ts" "baseline.json" "" "")
 ARGS=$(cat "$SC_TMP/scope-source-baseline-auto/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-source-baseline-auto.output")
 ENV_OUT=$(cat "$SC_TMP/scope-source-baseline-auto.env")
-assert_contains "$ARGS" "--changed-since base1234" "scope: source baseline auto-scope keeps changed-since"
-assert_contains "$OUTPUTS" "changed_since=base1234" "scope: source baseline auto-scope keeps changed_since output"
+BASE=$(cat "$SC_TMP/scope-source-baseline-auto.base")
+assert_contains "$ARGS" "--changed-since $BASE" "scope: source baseline auto-scope keeps changed-since"
+assert_contains "$OUTPUTS" "changed_since=$BASE" "scope: source baseline auto-scope keeps changed_since output"
 assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=" "scope: source baseline auto-scope writes auto diff file"
-assert_contains "$OUT" "Fallow analyzes the files changed since the PR base base123." "scope: auto-scope notice names the base"
+assert_contains "$OUT" "Fallow analyzes the files changed since the PR base ${BASE:0:7}." "scope: auto-scope notice names the base"
 
 # A baseline that only the `baselines` config section names counts the same
 # as the input (issue #5726).
@@ -408,31 +431,35 @@ OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.jso
   run_scope_case "config-section-baseline-auto" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: config section baseline auto-scope removes changed-since"
-assert_contains "$OUT" "dead-code baseline comparison is running unscoped because '.fallowrc.json' changed" \
+assert_contains "$OUT" "The analysis covers the whole project because '.fallowrc.json' changed" \
   "scope: config section baseline auto-scope warns"
 
 # `--no-baseline` turns the config baselines off, so the run stays scoped.
 OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
   run_scope_case "config-section-no-baseline-flag" ".fallowrc.json" "" "" "" "." "" "--no-baseline")
 ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/mock-args")
-assert_contains "$ARGS" "--changed-since base1234" "scope: --no-baseline keeps changed-since with a config section baseline"
+BASE=$(cat "$SC_TMP/scope-config-section-no-baseline-flag.base")
+assert_contains "$ARGS" "--changed-since $BASE" "scope: --no-baseline keeps changed-since with a config section baseline"
 
 OUT=$(run_scope_case "config-no-baseline" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-no-baseline/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-no-baseline.output")
-assert_contains "$ARGS" "--changed-since base1234" "scope: config without baseline keeps changed-since"
-assert_contains "$OUTPUTS" "changed_since=base1234" "scope: config without baseline keeps changed_since output"
+BASE=$(cat "$SC_TMP/scope-config-no-baseline.base")
+assert_contains "$ARGS" "--changed-since $BASE" "scope: config without baseline keeps changed-since"
+assert_contains "$OUTPUTS" "changed_since=$BASE" "scope: config without baseline keeps changed_since output"
 
 # The scope step still gets the PR diff, for the mutation run and the inline
 # review. The PR comment must not filter on it (issue #7329).
 SC_W="$SC_TMP/config-baseline-pr"
-mkdir -p "$SC_W/packages/app"
-SC_PR_ENV=(PATH="$SC_TMP/gh-diff-bin:$SC_TMP/fakegit:$SC_BIN:$PATH" INPUT_ROOT="packages/app" INPUT_COMMAND="dead-code"
-  INPUT_BASELINE="baseline.json" INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="base1234"
-  PR_NUMBER="7" GH_REPO="owner/repo" GH_TOKEN="test")
-# Arguments: <changed file> <render format>
+# Arguments: <changed file> <render format> <environment of the scope step...>
 sc_render_diff() {
-  sc_run_scope "$SC_W" "${SC_PR_ENV[@]}" FAKE_CHANGED_FILES="$1" > /dev/null
+  local base format=$2
+  base=$(sc_change_repo "$SC_W" "$1")
+  shift 2
+  mkdir -p "$SC_W/packages/app"
+  rm -f "$SC_W.env"
+  sc_run_scope "$SC_W" INPUT_ROOT="packages/app" INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
+    INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="$base" "$@" > /dev/null
   echo '{}' > "$SC_W/results.json"
   (
     cd "$SC_W" || exit 1
@@ -441,7 +468,7 @@ sc_render_diff() {
     fallow() { printf 'diff=%s\n' "${FALLOW_DIFF_FILE:-}"; }
     . "$SC_SCRIPTS/render-common.sh"
     FALLOW_RESULTS_FILE=results.json
-    render_with_fallow "$2" out.txt err.txt test > /dev/null
+    render_with_fallow "$format" out.txt err.txt test > /dev/null
     cat out.txt
   )
 }
@@ -450,55 +477,81 @@ assert_eq_sc "$(sc_render_diff .fallowrc.json pr-comment-github)" "diff=" \
   "scope: the PR comment of a config baseline run has no diff filter"
 assert_eq_sc "$(sc_env_value "$SC_W.env" FALLOW_DIFF_FILE)" "$SC_PR_DIFF" \
   "scope: a config baseline run keeps the PR diff for the mutation run"
+if [ -f "$SC_PR_DIFF" ] && [ ! -s "$SC_PR_DIFF" ]; then
+  pass "scope: the diff is empty when the PR changes no file under the root"
+else
+  fail "scope: the diff is empty when the PR changes no file under the root" "$(cat "$SC_PR_DIFF" 2>&1)"
+fi
 assert_eq_sc "$(sc_render_diff .fallowrc.json review-github)" "diff=$SC_PR_DIFF" \
   "scope: the review of a config baseline run keeps the diff filter"
-assert_eq_sc "$(sc_render_diff src/a.ts pr-comment-github)" "diff=$SC_PR_DIFF" \
+assert_eq_sc "$(sc_render_diff packages/app/src/a.ts pr-comment-github)" "diff=$SC_PR_DIFF" \
   "scope: the PR comment of a scoped run keeps the diff filter"
 
-# The CLI also reads the config of a parent directory of `root`, and an explicit
-# config outside `root`.
-SC_W="$SC_TMP/config-above-root"
-mkdir -p "$SC_W/packages/app/src" "$SC_W/ci"
-sc_git() { git -C "$SC_W" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false "$@"; }
-sc_git init -q
-sc_git commit -q --allow-empty -m base
-SC_BASE=$(sc_git rev-parse HEAD)
-# Each line: <whole|scoped> <changed file> <explicit config>
-while read -r expected changed config; do
-  sc_git checkout -q --detach "$SC_BASE"
-  mkdir -p "$SC_W/packages/app/src" "$SC_W/packages/other" "$SC_W/ci"
-  echo changed > "$SC_W/$changed"
-  sc_git add -A
-  sc_git commit -qm change
-  OUT=$(sc_run_scope "$SC_W" PATH="$SC_BIN:$PATH" INPUT_ROOT="./packages/app/" INPUT_COMMAND="dead-code" \
-    INPUT_BASELINE="baseline.json" INPUT_CONFIG="${config/WORKSPACE/$SC_W}" GITHUB_WORKSPACE="$SC_W" INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="$SC_BASE")
-  since=$SC_BASE
-  [ "$expected" = whole ] && since=""
-  assert_eq_sc "$(sc_env_value "$SC_W.env" FALLOW_SCOPE_CHANGED_SINCE)" "$since" \
-    "scope: $changed with root packages/app and config '$config' is $expected"
-done <<'SC_CONFIGS'
-whole .fallowrc.json
-whole packages/fallow.toml
-whole packages/app/.fallowrc.jsonc
-whole ci/own.json ci/own.json
-whole ci/own.json ./ci/own.json
-whole ci/own.json WORKSPACE/ci/own.json
-scoped ci/own.json
-scoped packages/other/.fallowrc.json
-scoped packages/app/src/a.ts
-SC_CONFIGS
+# The rule reads only the config that the CLI loads, at the base or at HEAD.
+# Arguments: <name> <expected path> <files at the base> <change> <root> <config>
+# A file with the suffix `+` has an `extends` key.
+check_changed_config() {
+  local work="$SC_TMP/changed-config" file actual
+  rm -rf "$work"
+  mkdir -p "$work/pkg/app/src" "$work/pkg/app/ci" "$work/pkg/other" "$work/ci"
+  actual=$(
+    unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+    cd "$work" || exit 1
+    . "$SC_SCRIPTS/scope.sh"
+    sc_git init -q
+    for file in $3; do
+      if [ "$file" = "${file%+}" ]; then echo '{}' > "$file"; else echo '{"extends":[]}' > "${file%+}"; fi
+    done
+    sc_git add -A
+    sc_git commit -q --allow-empty -m base
+    eval "$4"
+    sc_git add -A
+    sc_git commit -qm change
+    changed_fallow_config HEAD~1 "$5" "${6/WORKSPACE/$work}"
+  )
+  assert_eq_sc "$actual" "$2" "scope: changed config: $1"
+}
+check_changed_config "root config" .fallowrc.json "" "echo x > .fallowrc.json" .
+check_changed_config "parent of the root" .fallowrc.json "" "echo x > .fallowrc.json" pkg/app
+check_changed_config "nearest parent" pkg/.fallow.toml "" "echo x > pkg/.fallow.toml" ./pkg/app/
+check_changed_config "renamed config" .fallowrc.json .fallowrc.json "git mv .fallowrc.json old.json" pkg/app
+check_changed_config "deleted config" pkg/app/fallow.toml "pkg/app/fallow.toml .fallowrc.json" "rm pkg/app/fallow.toml" pkg/app
+check_changed_config "new config hides the parent" pkg/app/.fallowrc.json .fallowrc.json "echo x > pkg/app/.fallowrc.json" pkg/app
+check_changed_config "inactive parent" "" ".fallowrc.json pkg/app/fallow.toml" "echo x > .fallowrc.json" pkg/app
+check_changed_config "parent with extends" .fallowrc.json ".fallowrc.json pkg/app/fallow.toml+" "echo x > .fallowrc.json" pkg/app
+check_changed_config "lower precedence" "" ".fallowrc.json fallow.toml" "echo x > fallow.toml" .
+check_changed_config "config of another package" "" "" "echo x > pkg/other/.fallowrc.json" pkg/app
+check_changed_config "source file" "" .fallowrc.json "echo x > pkg/app/src/a.ts" pkg/app
+for config in ci/own.json ./ci//own.json ci/../ci/own.json WORKSPACE/ci/own.json; do
+  check_changed_config "explicit $config" ci/own.json ci/own.json "echo x > ci/own.json" pkg/app "$config"
+done
+check_changed_config "special characters" 'ci/a [b]*.json' "" "echo x > 'ci/a [b]*.json'" . 'ci/a [b]*.json'
+check_changed_config "explicit config hides the root config" "" ci/own.json "echo x > .fallowrc.json" . ci/own.json
+check_changed_config "same name under the root" "" ci/own.json "echo x > pkg/app/ci/own.json" pkg/app ci/own.json
+check_changed_config "explicit config outside the checkout" "" "" "echo x > .fallowrc.json" . /own.json
+
+# Without the base commit, the rule reads the old and the new names of the API.
+SC_W="$SC_TMP/config-api"
+mkdir -p "$SC_W" "$SC_W.bin"
+printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != api ] || printf "%s\n" "\"old.json\"" "\".fallowrc.json\""' > "$SC_W.bin/gh"
+chmod +x "$SC_W.bin/gh"
+sc_change_repo "$SC_W" src/a.ts > /dev/null
+OUT=$(sc_run_scope "$SC_W" PATH="$SC_W.bin:$SC_BIN:$PATH" INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
+  INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="0000000000000000000000000000000000000001" \
+  PR_NUMBER="7" GH_REPO="owner/repo" GH_TOKEN="test")
+assert_contains "$OUT" "covers the whole project because '.fallowrc.json' changed" "scope: the API list finds the changed config"
 
 # A combined run reads the dead-code baseline only for `dead-code` and
 # `architecture`. Other analyses keep the automatic scope (issue #7327).
 # Arguments: <case name> <only-analyses> <skip-analyses> <args> <on|off>
+# <changed file> <config JSON> <baseline>. The last three are optional.
 check_combined_scope() {
-  local work="$SC_TMP/scope-$1" out expected=""
-  [ "$5" = on ] && expected=base1234
-  mkdir -p "$work"
-  out=$(sc_run_scope "$work" PATH="$SC_TMP/fakegit:$SC_BIN:$PATH" \
-    FAKE_CHANGED_FILES=".fallowrc.json" INPUT_COMMAND="" INPUT_BASELINE="baseline.json" \
+  local work="$SC_TMP/scope-$1" out expected="" base
+  base=$(sc_change_repo "$work" "${6:-.fallowrc.json}")
+  [ "$5" = on ] && expected=$base
+  out=$(sc_run_scope "$work" MOCK_CONFIG_JSON="${7:-}" INPUT_COMMAND="" INPUT_BASELINE="${8-baseline.json}" \
     INPUT_ONLY_ANALYSES="$2" INPUT_SKIP_ANALYSES="$3" INPUT_ARGS="$4" \
-    INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="base1234")
+    INPUT_AUTO_CHANGED_SINCE="true" EVENT_NAME="pull_request" PR_BASE_SHA="$base")
   if grep -qx "FALLOW_SCOPE_CHANGED_SINCE=$expected" "$work.env"; then
     pass "scope: $1 leaves the automatic scope $5"
   else
@@ -518,6 +571,10 @@ check_combined_scope "combined-skip-both" "" "dead-code,architecture" "" on
 check_combined_scope "combined-skip-args" "" "" "--skip-analyses dead-code --skip-analyses=architecture" on
 check_combined_scope "combined-skip-dead-code" "" "dead-code" "" off
 check_combined_scope "combined-skip-health" "" "health" "" off
+check_combined_scope "config-in-args" "" "" "--config ci/own.json" off ci/own.json
+check_combined_scope "baseline-in-args" "" "" "--baseline=b.json" off .fallowrc.json "" ""
+check_combined_scope "baseline-path-after-separator" "" "" "-- --baseline" on .fallowrc.json "" ""
+check_combined_scope "no-baseline-path-after-separator" "" "" "-- --no-baseline" off .fallowrc.json '{"baselines":{"dead_code":"b.json"}}' ""
 
 # The scope step sees an input only when `action.yml` maps it.
 SC_SCOPE_STEP=$(awk '/^      id: scope$/ { on = 1 } on && /^      run:/ { exit } on' "$DIR/../../action.yml")
@@ -530,31 +587,31 @@ for name in only-analyses skip-analyses; do
     "scope: action.yml gives $name its own input"
 done
 
-OUT=$(run_scope_case "explicit-config-root-prefix" "packages/app/config/fallow.jsonc" "baseline.json" "" "" "packages/app" "config/fallow.jsonc")
+OUT=$(run_scope_case "explicit-config-root-prefix" "packages/app/config/fallow.jsonc" "baseline.json" "" "" "packages/app" "packages/app/config/fallow.jsonc")
 ARGS=$(cat "$SC_TMP/scope-explicit-config-root-prefix/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: explicit config path with root prefix removes auto changed-since"
-assert_contains "$OUT" "because 'config/fallow.jsonc' changed" "scope: explicit config path warning uses root-relative path"
+assert_contains "$OUT" "because 'packages/app/config/fallow.jsonc' changed" "scope: explicit config path warning names the path in the repository"
 
 OUT=$(run_scope_case "config-explicit-changed-since" ".fallowrc.json" "baseline.json" "manual-base" "")
 ARGS=$(cat "$SC_TMP/scope-config-explicit-changed-since/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-explicit-changed-since.output")
 assert_contains "$ARGS" "--changed-since manual-base" "scope: explicit changed-since is preserved"
 assert_contains "$OUTPUTS" "changed_since=manual-base" "scope: explicit changed-since output is preserved"
-assert_contains "$OUT" "explicitly scoped" "scope: explicit changed-since warns about baseline drift"
+assert_contains "$OUT" "changed-since limits the comparison" "scope: explicit changed-since warns about baseline drift"
 
 EXPLICIT_DIFF="$SC_TMP/user.diff"
 OUT=$(run_scope_case "config-explicit-diff" ".fallowrc.json" "baseline.json" "" "$EXPLICIT_DIFF")
 ARGS=$(cat "$SC_TMP/scope-config-explicit-diff/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-explicit-diff.output")
 ENV_OUT=$(cat "$SC_TMP/scope-config-explicit-diff.env")
-assert_not_contains "$ARGS" "--changed-since base1234" "scope: explicit diff still clears auto changed-since"
+assert_not_contains "$ARGS" "--changed-since" "scope: explicit diff still clears auto changed-since"
 if grep -qx 'changed_since=' "$SC_TMP/scope-config-explicit-diff.output"; then
   pass "scope: explicit diff clears auto changed_since output"
 else
   fail "scope: explicit diff clears auto changed_since output" "outputs were: $OUTPUTS"
 fi
 assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=$EXPLICIT_DIFF" "scope: explicit diff file is preserved"
-assert_contains "$OUT" "explicit diff file remains active" "scope: explicit diff warns about remaining scope"
+assert_contains "$OUT" "diff-file limits the comparison" "scope: explicit diff warns about remaining scope"
 
 OUT=$(run_scope_case "newline-filename" $'src/line\nbreak.ts' "" "" "")
 CHANGED_FILE="$SC_TMP/scope-newline-filename/fallow-changed-files.json"

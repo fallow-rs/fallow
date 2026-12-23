@@ -875,89 +875,134 @@ variables:
       # dead-code baseline then covers the whole project. The mutation run is
       # complete at this point and used the changed lines.
 
-      # Prints the first Fallow config that the merge request changes. The
-      # CLI reads the config of FALLOW_ROOT or of the nearest parent
-      # directory, and FALLOW_CONFIG relative to the working directory.
-      changed_fallow_config() {
-        local base top dir name path changed
-        local -a paths=()
-        base=$(git merge-base "$SCOPE_BASE" HEAD 2> /dev/null) || base=$SCOPE_BASE
-        top=$(git rev-parse --show-toplevel 2> /dev/null) || return 0
-        # Git cannot find the prefix of a FALLOW_ROOT that does not exist. The
-        # analysis reports that error.
-        dir=$(cd "$FALLOW_ROOT" 2> /dev/null && git rev-parse --show-prefix 2> /dev/null) || return 0
+      # --- config change: begin ---
+      # The Action and the GitLab template hold the same copy of this block.
+
+      # Reads the arguments of the analysis into RUN_* variables. Each word after
+      # `--` is a path. The path prefix options do not reach the analysis.
+      read_run_args() {
+        local arg previous="" skip=false
+        RUN_BASELINE="" RUN_CONFIG="" RUN_DIFF_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+        for arg in "$@"; do
+          if [ "$skip" = true ]; then skip=false; continue; fi
+          case "$arg" in
+            --report-path-prefix|--annotations-path-prefix) skip=true; continue ;;
+            --report-path-prefix=*|--annotations-path-prefix=*) continue ;;
+          esac
+          case "$previous" in
+            --baseline) RUN_BASELINE=$arg ;;
+            --config|-c) RUN_CONFIG=$arg ;;
+            --only-analyses) RUN_ONLY="$RUN_ONLY$arg," ;;
+            --skip-analyses) RUN_SKIP="$RUN_SKIP$arg," ;;
+          esac
+          previous=$arg
+          case "$arg" in
+            --) return 0 ;;
+            --baseline=*) RUN_BASELINE=${arg#*=} ;;
+            --config=*) RUN_CONFIG=${arg#*=} ;;
+            --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
+            --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
+            --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
+            --diff-file|--diff-file=*|--diff-stdin) RUN_DIFF_FLAG=${arg%%=*} ;;
+          esac
+        done
+      }
+
+      # Prints the path $1 relative to the repository.
+      repository_path() {
+        local prefix
+        prefix=$(cd "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-prefix 2> /dev/null) || return 1
+        printf '%s%s\n' "$prefix" "${1##*/}"
+      }
+
+      # Prints the paths where the CLI looks for the config of root $1, in the order
+      # of the CLI: the root first, then each parent directory in the repository.
+      config_search_paths() {
+        local dir name
+        dir=$(repository_path "$1/.") || return 0
+        dir=${dir%.}
         while :; do
           for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
-            paths+=("$top/$dir$name")
+            printf '%s\n' "$dir$name"
           done
-          [ -n "$dir" ] || break
+          [ -n "$dir" ] || return 0
           dir=${dir%/}
           case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
         done
-        [ -z "${FALLOW_CONFIG:-}" ] || paths+=("$FALLOW_CONFIG")
-        for path in "${paths[@]}"; do
-          # Git refuses a path outside the checkout. The merge request cannot
-          # change such a file.
-          changed=$(git --literal-pathspecs diff --name-only "$base" HEAD -- "$path" 2> /dev/null) || continue
-          if [ -n "$changed" ]; then
-            printf '%s\n' "$changed"
+      }
+
+      # Prints the Fallow config of the run that changed since $1. $2 is the root and
+      # $3 is the explicit config. Only the config that the CLI loads counts, at the
+      # base or at HEAD. A config with `extends` can load the other ones, so each
+      # config on the search path then counts. Returns 1 when Git cannot read the base.
+      changed_fallow_config() {
+        local base path revision content explicit="" extended=false
+        local -a search=() loaded=()
+        base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
+        git cat-file -e "$base^{commit}" 2> /dev/null || return 1
+        while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
+        if [ -n "$3" ]; then
+          # Git cannot name a config outside the checkout, and the change cannot
+          # contain such a file.
+          explicit=$(repository_path "$3") || return 0
+        fi
+        for revision in "$base" HEAD; do
+          for path in ${explicit:+"$explicit"} ${search[@]+"${search[@]}"}; do
+            if content=$(git show "$revision:$path" 2> /dev/null); then
+              loaded+=("$path")
+              case "$content" in *extends*) extended=true ;; esac
+              break
+            fi
+            [ -z "$explicit" ] || break
+          done
+        done
+        if [ "$extended" = true ]; then loaded+=(${search[@]+"${search[@]}"}); fi
+        for path in ${loaded[@]+"${loaded[@]}"}; do
+          if [ "$(git rev-parse -q --verify "$base:$path" 2> /dev/null)" != "$(git rev-parse -q --verify "HEAD:$path" 2> /dev/null)" ]; then
+            printf '%s\n' "$path"
             return 0
           fi
         done
       }
 
-      # True when the run compares a dead-code baseline. The arguments are
-      # those of the analysis. A combined run reads this baseline only for
-      # dead-code and architecture.
+      # True when command $1 compares a dead-code baseline. $2 is the baseline of the
+      # job, $3 is the root and $4 is the explicit config. Call read_run_args first.
+      # A combined run reads this baseline only for dead-code and architecture.
       compares_dead_code_baseline() {
-        local arg previous="" only="," skip="," baseline="$CI_BASELINE" reads_config=true
-        for arg in "$@"; do
-          case "$previous" in
-            --baseline) baseline=$arg ;;
-            --only-analyses) only="$only$arg," ;;
-            --skip-analyses) skip="$skip$arg," ;;
-          esac
-          previous=$arg
-          case "$arg" in
-            --) break ;;
-            --baseline=*) baseline=${arg#*=} ;;
-            --only-analyses=*) only="$only${arg#*=}," ;;
-            --skip-analyses=*) skip="$skip${arg#*=}," ;;
-            --no-baseline|--save-baseline|--save-baseline=*) reads_config=false ;;
-          esac
-        done
-        case "$FALLOW_COMMAND" in
+        case "$1" in
           dead-code|architecture) ;;
           "")
-            if [[ "$only" = *[!,]* ]]; then
-              [[ "$only" = *,dead-code,* || "$only" = *,architecture,* ]] || return 1
-            elif [[ "$skip" = *,dead-code,* && "$skip" = *,architecture,* ]]; then
+            if [[ "$RUN_ONLY" = *[!,]* ]]; then
+              [[ "$RUN_ONLY" = *,dead-code,* || "$RUN_ONLY" = *,architecture,* ]] || return 1
+            elif [[ "$RUN_SKIP" = *,dead-code,* && "$RUN_SKIP" = *,architecture,* ]]; then
               return 1
             fi
             ;;
           *) return 1 ;;
         esac
-        [ -z "$baseline" ] || return 0
-        [ "$reads_config" = true ] || return 1
-        local -a show=(fallow config show --root "$FALLOW_ROOT")
-        [ -z "${FALLOW_CONFIG:-}" ] || show+=(--config "$FALLOW_CONFIG")
-        # The analysis reports an invalid config, so its message is discarded.
-        "${show[@]}" 2> /dev/null | jq -e '.baselines.dead_code | strings | length > 0' > /dev/null 2>&1
+        [ -z "$2$RUN_BASELINE" ] || return 0
+        [ "$RUN_READS_CONFIG_BASELINE" = true ] || return 1
+        local -a show=(config show --root "$3")
+        [ -z "$4" ] || show+=(--config "$4")
+        # The command needs no token. The analysis reports an invalid config, so the
+        # message is discarded here.
+        env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
+          | jq -e '.baselines.dead_code | strings | length > 0' > /dev/null 2>&1
       }
+      # --- config change: end ---
 
       if [ -n "$FALLOW_CHANGED_SINCE" ]; then
-        CHANGED_CONFIG=$(changed_fallow_config)
-        if [ -n "$CHANGED_CONFIG" ] && compares_dead_code_baseline "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}; then
-          if [ "$AUTO_CHANGED_SINCE" != true ]; then
-            echo "WARNING: '$CHANGED_CONFIG' changed, but FALLOW_CHANGED_SINCE limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
+        read_run_args "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+        CHANGED_CONFIG=$(changed_fallow_config "$SCOPE_BASE" "$FALLOW_ROOT" "$RUN_CONFIG") || CHANGED_CONFIG=""
+        if [ -n "$CHANGED_CONFIG" ] && compares_dead_code_baseline "$FALLOW_COMMAND" "$CI_BASELINE" "$FALLOW_ROOT" "$RUN_CONFIG"; then
+          SCOPE_LIMIT=$RUN_DIFF_FLAG
+          if [ -z "$SCOPE_LIMIT" ] && [ -z "$SCOPE_DIFF" ] && [ -n "$FALLOW_DIFF_FILE" ]; then SCOPE_LIMIT=FALLOW_DIFF_FILE; fi
+          if [ "$AUTO_CHANGED_SINCE" = true ]; then FALLOW_CHANGED_SINCE=""; else SCOPE_LIMIT=FALLOW_CHANGED_SINCE; fi
+          if [ -n "$SCOPE_LIMIT" ]; then
+            echo "WARNING: '$CHANGED_CONFIG' changed, but $SCOPE_LIMIT limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
           else
-            FALLOW_CHANGED_SINCE=""
-            if [ -z "$SCOPE_DIFF" ] && [ -n "$FALLOW_DIFF_FILE" ]; then
-              echo "WARNING: '$CHANGED_CONFIG' changed, but FALLOW_DIFF_FILE limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
-            else
-              export FALLOW_DIFF_FILE=""
-              echo "WARNING: The analysis covers the whole project because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
-            fi
+            export FALLOW_DIFF_FILE=""
+            echo "WARNING: The analysis covers the whole project because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
           fi
         fi
       fi

@@ -3,6 +3,9 @@
 # Run: bash ci/tests/run.sh
 
 set -o pipefail
+# A Git hook sets these variables. The Git commands of the fixtures would then
+# change the repository of the caller.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"
@@ -618,7 +621,8 @@ done
 printf '%s\n' "echo '{\"outcome\":\"ok\"}' > fallow-mutation-status.json" >> "$DRIFT_WORK/scripts/mutation.sh"
 cp "$DIR/../scripts/mutation_common.sh" "$DRIFT_WORK/scripts/"
 drift_git() {
-  git -C "$DRIFT_WORK/checkout" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false "$@"
+  git -C "$DRIFT_WORK/checkout" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"
 }
 git init -q "$DRIFT_WORK/checkout"
 drift_git commit -q --allow-empty -m base
@@ -628,10 +632,9 @@ run_drift_case() {
   local changed=$1
   shift
   drift_git checkout -q --detach "$DRIFT_BASE"
-  drift_git clean -qfdx
   mkdir -p "$DRIFT_WORK/checkout/pkg/app/src" "$DRIFT_WORK/checkout/ci"
   echo changed > "$DRIFT_WORK/checkout/$changed"
-  drift_git add -A
+  drift_git add -- "$changed"
   drift_git commit -qm change
   : > "$DRIFT_WORK/seen"
   rm -rf "$INSTALL_TMP/fallow-scripts"
@@ -669,6 +672,7 @@ whole .fallow.toml FALLOW_ARGS=--baseline%b.json
 whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
 whole .fallowrc.json DRIFT_CONFIG={"baselines":{"dead_code":"b.json"}}
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
 whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=./pkg/app/
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health,dead-code
@@ -701,6 +705,8 @@ seen=$(cat "$DRIFT_WORK/seen")
 assert_not_contains "$seen" "--changed-since" "baseline drift: an explicit FALLOW_DIFF_FILE removes the automatic changed-since"
 assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: an explicit FALLOW_DIFF_FILE stays"
 assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
 rm -rf "$INSTALL_TMP/fallow-scripts"
 
 while read -r old replacement; do
@@ -754,15 +760,21 @@ out=$(run_health_gate "$RUNNER_TMP/0.json" health FALLOW_FAIL_ON_REGRESSION=true
 assert_contains "$out" "ERROR: FALLOW_COMMAND=health does not accept FALLOW_FAIL_ON_REGRESSION. Set FALLOW_FAIL_ON_REGRESSION to an empty string for this job, or use it with FALLOW_COMMAND=dead-code or architecture, or an empty FALLOW_COMMAND." \
   "the error names the variable, the commands and the correction"
 
-input_rules_block() {
-  sed -n '/^# --- input rules: begin ---$/,/^# --- input rules: end ---$/p' "$1"
+# Arguments: <block name> <file>
+shared_block() {
+  sed -n "/^# --- $1: begin ---\$/,/^# --- $1: end ---\$/p" "$2"
 }
-if [ -n "$(input_rules_block "$INSTALL_TMP/fallow-run.sh")" ] && diff \
-  <(input_rules_block "$DIR/../../action/scripts/input-rules.sh") <(input_rules_block "$INSTALL_TMP/fallow-run.sh"); then
-  pass "the template has the input rules of the Action"
-else
-  fail "the template has the input rules of the Action" "copy the block of action/scripts/input-rules.sh to ci/gitlab-ci.yml"
-fi
+while read -r file block; do
+  if [ -n "$(shared_block "$block" "$INSTALL_TMP/fallow-run.sh")" ] && diff \
+    <(shared_block "$block" "$DIR/../../action/scripts/$file") <(shared_block "$block" "$INSTALL_TMP/fallow-run.sh"); then
+    pass "the template has the block '$block' of the Action"
+  else
+    fail "the template has the block '$block' of the Action" "copy the block of action/scripts/$file to ci/gitlab-ci.yml"
+  fi
+done <<'SHARED_BLOCKS'
+input-rules.sh input rules
+scope.sh config change
+SHARED_BLOCKS
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
