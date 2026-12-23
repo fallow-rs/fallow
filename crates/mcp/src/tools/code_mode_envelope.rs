@@ -90,6 +90,14 @@ pub(super) fn response_envelope(mut fields: serde_json::Value) -> serde_json::Va
     fields
 }
 
+/// Check the header fields of a response.
+#[cfg(test)]
+pub(super) fn assert_header(response: &serde_json::Value) {
+    assert_eq!(response["kind"], "code-execute");
+    assert_eq!(response["protocol_version"], 1);
+    assert_eq!(response["schema_version"], 1);
+}
+
 /// Build a failed code-mode response, clamping `error` so a thrown message
 /// cannot push megabytes into the calling agent's context the way an oversized
 /// result would. The `truncated` and `error_bytes` fields appear only when the

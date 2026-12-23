@@ -2177,9 +2177,7 @@ mod tests {
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["status"], "ok");
         assert_eq!(json["result"]["count"], 3);
-        assert_eq!(json["kind"], "code-execute");
-        assert_eq!(json["protocol_version"], 1);
-        assert_eq!(json["schema_version"], 1);
+        code_mode_envelope::assert_header(&json);
     }
 
     #[test]
@@ -2343,9 +2341,7 @@ mod tests {
             bytes < 2_000,
             "the whole response must stay bounded, got {bytes} bytes"
         );
-        assert_eq!(json["kind"], "code-execute");
-        assert_eq!(json["protocol_version"], 1);
-        assert_eq!(json["schema_version"], 1);
+        code_mode_envelope::assert_header(&json);
     }
 
     /// A result that fits is returned unchanged, so the cap does not turn into
