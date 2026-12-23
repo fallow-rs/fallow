@@ -342,8 +342,9 @@ pub struct ScheduleOutcome {
     /// tests never ran, so the result of their mutants is not conclusive.
     pub undiscovered_test_files: Vec<String>,
     pub findings: Vec<ScheduleFinding>,
-    /// The survivors and timeouts that kept their first status without a
-    /// retry because the time budget ended, sorted.
+    /// The mutants whose retries the time budget cut short, sorted: a survivor
+    /// or a timeout that keeps its first status, and a `flaky` mutant whose
+    /// two `error` kills got no deciding run.
     pub unretried: Vec<String>,
     /// The mutants that `--mutant-time-cap` left `pending` (issue #5501).
     pub capped: BTreeMap<String, CappedMutant>,
@@ -483,6 +484,9 @@ fallow_types::flag_set! {
         /// The job is the confirmation retry of a load-era non-assertion error
         /// kill (issue #6127).
         ERROR_KILL_RETRY,
+        /// Each `error` kill of the job needs a passing control run, also on a
+        /// quiet host (issue #7301).
+        CONTROLS_ERROR_KILL,
         /// True when `--mutant-time-cap` stopped this job before all covering
         /// tests ran, so its `tests` are a strict subset of its covering tests.
         PARTIAL_STAGES,

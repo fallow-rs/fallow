@@ -15,6 +15,7 @@
 //! some of its earlier tests, or a file whose tests run concurrently, so the
 //! report order is not the run order. Such a kill stays.
 
+use super::split::files_of;
 use super::window::{loop_budget_ms, timeout_ms};
 use super::*;
 
@@ -48,6 +49,34 @@ impl DryRunFacts {
             })
             .cloned()
             .collect()
+    }
+
+    /// The passing tests of the files of `killers`, from the first test of each
+    /// file to its last killer, in dry-run order. Each killer then runs after
+    /// the same tests as in the dry run. A file with no dry-run order gives
+    /// only its killers.
+    pub(super) fn through_killers(&self, killers: &[String]) -> Vec<String> {
+        let mut tests = Vec::new();
+        for file in files_of(self, killers) {
+            let order = self.file_order.get(&file);
+            let last =
+                order.and_then(|order| order.iter().rposition(|test| killers.contains(test)));
+            match (order, last) {
+                (Some(order), Some(last)) => tests.extend(
+                    order[..=last]
+                        .iter()
+                        .filter(|test| self.passing.contains_key(*test))
+                        .cloned(),
+                ),
+                _ => tests.extend(
+                    killers
+                        .iter()
+                        .filter(|test| self.passing.get(*test).is_some_and(|(of, _)| *of == file))
+                        .cloned(),
+                ),
+            }
+        }
+        tests
     }
 }
 
