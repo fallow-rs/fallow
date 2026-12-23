@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
+use super::application_root::ApplicationDirs;
 use super::types::PackageManifestInfo;
 
 /// The enclosing manifest that declares a dependency on a package, together
@@ -30,6 +31,7 @@ pub(super) struct PackageManifests {
     by_name: FxHashMap<String, Vec<usize>>,
     /// Positions of the manifests with an empty root, which holds every path.
     empty_roots: Vec<usize>,
+    pub(super) application_dirs: ApplicationDirs,
 }
 
 impl PackageManifests {
@@ -59,6 +61,7 @@ impl PackageManifests {
             by_root,
             by_name,
             empty_roots,
+            application_dirs: ApplicationDirs::default(),
         }
     }
 
