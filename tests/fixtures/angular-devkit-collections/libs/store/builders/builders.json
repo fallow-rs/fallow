@@ -1,1 +1,1 @@
-{ "builders": { "pack": { "implementation": "./pack" } } }
+{ "builders": { "pack": { "implementation": "./pack.js" } } }
