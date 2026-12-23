@@ -1861,6 +1861,7 @@ mod strapi;
 mod stryker;
 mod stylelint;
 mod supabase;
+mod svelte;
 mod sveltekit;
 mod svgo;
 mod svgr;
