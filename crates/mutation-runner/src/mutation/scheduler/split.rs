@@ -348,15 +348,21 @@ pub(super) fn files_of(facts: &DryRunFacts, tests: &[String]) -> Vec<String> {
     files
 }
 
+/// The [`Job::estimate_ms`] of a run of `tests`.
+pub(super) fn estimate_ms_of(facts: &DryRunFacts, tests: &[String]) -> u64 {
+    let duration_ms = tests
+        .iter()
+        .filter_map(|test| facts.passing.get(test).map(|(_, duration)| *duration))
+        .sum::<f64>()
+        + facts.setup_of(tests);
+    scaled_ms(duration_ms)
+}
+
 /// The job of one part. The part keeps the timeouts of the whole job: a
 /// part never runs longer than the whole job, and a doubled timeout of a
 /// timeout retry stays doubled.
 fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> Job {
-    let estimate = tests
-        .iter()
-        .filter_map(|test| facts.passing.get(test).map(|(_, duration)| *duration))
-        .sum::<f64>()
-        + facts.setup_of(&tests);
+    let estimate_ms = estimate_ms_of(facts, &tests);
     Job {
         id: job.id.clone(),
         test_files: files_of(facts, &tests),
@@ -378,7 +384,7 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         confirmation: None,
         first_tests: job.first_tests.clone(),
         retry_extra_ms: 0,
-        estimate_ms: scaled_ms(estimate),
+        estimate_ms,
         part: Some(part),
         load_widened_from: None,
     }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use fallow_output::{MutantAttempt, MutantStatus};
+use fallow_output::{MutantAttempt, MutantFailureKind, MutantStatus};
 
 use super::retry_set::{retried_status, retry_status, timeout_confirmation_status};
 use super::{Attempt, AttemptFlags, Job, JobFlags};
@@ -17,6 +17,10 @@ pub(super) enum ConfirmKind {
     /// not kill the mutant. The kill passed its control check and needs a
     /// repeat under the mutant.
     ErrorKill(KillEvidence),
+    /// Two runs that each ended in an `error` kill, but by different tests.
+    /// One more run of only these two tests decides: a kill by one of them
+    /// repeats an earlier kill (#7301).
+    EitherKiller([String; 2]),
 }
 
 /// Evidence from the first run and doubled-timeout retry of a mutant awaiting
@@ -69,12 +73,10 @@ impl FirstRun {
         {
             return RetryDecision::Confirm(kind);
         }
-        let verdict = if self.status == MutantStatus::Killed {
-            self.kill.confirm(status, self.duration_ms, attempt)
-        } else {
-            Verdict::new(status, self.duration_ms, attempt)
-        };
-        RetryDecision::Final(verdict)
+        if self.status == MutantStatus::Killed {
+            return self.kill.confirm(status, self.duration_ms, job, attempt);
+        }
+        RetryDecision::Final(Verdict::new(status, self.duration_ms, attempt))
     }
 }
 
@@ -91,9 +93,30 @@ fn unconfirmed_kill(status: MutantStatus, attempt: &Attempt) -> Option<ConfirmKi
         })
 }
 
+/// True when `job` repeats an `error` kill outside the target mode.
+fn is_error_repeat(job: &Job) -> bool {
+    job.flags.contains(JobFlags::ERROR_KILL_RETRY) && job.targets.is_empty()
+}
+
+/// True when the repeat of an `error` kill is a kill by an assertion failure.
+fn is_assertion_repeat(job: &Job, attempt: &Attempt) -> bool {
+    is_error_repeat(job) && attempt.failure_kind == Some(MutantFailureKind::Assertion)
+}
+
+/// True when `attempt` is a kill by one of `killers`, or by an assertion
+/// failure.
+fn repeats_one_of(killers: &[String; 2], attempt: &Attempt) -> bool {
+    attempt.failure_kind == Some(MutantFailureKind::Assertion)
+        || attempt
+            .killed_by
+            .as_ref()
+            .is_some_and(|killer| killers.contains(killer))
+}
+
 impl PendingConfirm {
     /// A timeout survivor can get a new `error` kill here, and that kill needs
-    /// one more confirmation. The confirmation of an `error` kill is final.
+    /// one more confirmation. So does an `error` kill that repeats by another
+    /// test. The run of the two killers is final.
     pub(super) fn confirm(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
         let verdict = match &self.kind {
             ConfirmKind::TimeoutSurvivor => {
@@ -110,7 +133,17 @@ impl PendingConfirm {
             }
             ConfirmKind::ErrorKill(kill) => {
                 let status = retried_status(MutantStatus::Killed, attempt.status);
-                kill.confirm(status, self.first_duration, attempt)
+                return kill.confirm(status, self.first_duration, job, attempt);
+            }
+            ConfirmKind::EitherKiller(killers) => {
+                let status = match attempt.status {
+                    MutantStatus::Killed if repeats_one_of(killers, attempt) => {
+                        MutantStatus::Killed
+                    }
+                    MutantStatus::RuntimeError => MutantStatus::RuntimeError,
+                    _ => MutantStatus::Flaky,
+                };
+                Verdict::new(status, self.first_duration, attempt)
             }
         };
         RetryDecision::Final(verdict)
@@ -118,16 +151,49 @@ impl PendingConfirm {
 }
 
 impl KillEvidence {
-    /// A target kill or an error kill needs the same killers in both runs.
-    fn confirm(&self, status: MutantStatus, earlier_ms: Option<u64>, attempt: &Attempt) -> Verdict {
-        let status = if status == MutantStatus::Killed && !self.matches(attempt) {
+    /// A target kill or an error kill needs the same killers in both runs. An
+    /// assertion failure of another test also confirms an error kill, because
+    /// an assertion kill needs no repeat (#7301).
+    fn confirm(
+        &self,
+        status: MutantStatus,
+        earlier_ms: Option<u64>,
+        job: &Job,
+        attempt: &Attempt,
+    ) -> RetryDecision {
+        let same_killers = self.matches(attempt);
+        if status == MutantStatus::Killed
+            && let Some(killers) = self.other_error_killer(job, attempt)
+        {
+            return RetryDecision::Confirm(ConfirmKind::EitherKiller(killers));
+        }
+        let status = if status == MutantStatus::Killed
+            && !same_killers
+            && !is_assertion_repeat(job, attempt)
+        {
             MutantStatus::Flaky
         } else {
             status
         };
         let mut verdict = Verdict::new(status, earlier_ms, attempt);
-        verdict.kill_matrix_complete &= self.kill_matrix_complete && status == MutantStatus::Killed;
-        verdict
+        verdict.kill_matrix_complete &=
+            self.kill_matrix_complete && same_killers && status == MutantStatus::Killed;
+        RetryDecision::Final(verdict)
+    }
+
+    /// The first killer of each run, when a run that stops at the first
+    /// failure repeats an `error` kill by the error of another test. A matrix
+    /// or target run compares its killer sets instead.
+    fn other_error_killer(&self, job: &Job, retry: &Attempt) -> Option<[String; 2]> {
+        let first_failure_only = self.killing_tests.is_empty() && retry.killing_tests.is_empty();
+        if !first_failure_only
+            || !is_error_repeat(job)
+            || retry.failure_kind != Some(MutantFailureKind::Error)
+        {
+            return None;
+        }
+        let killers = [self.killed_by.clone()?, retry.killed_by.clone()?];
+        (killers[0] != killers[1]).then_some(killers)
     }
 
     /// Matrix and target runs compare sets. Bail runs name only the first killer.
