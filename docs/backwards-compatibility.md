@@ -508,6 +508,8 @@ variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.
+MCP and Node reject an option that the selected report does not use, as the
+CLI does. An option with its default value passes.
 
 Set `report-only: true` to publish findings without enforcing analysis gates.
 Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
@@ -1046,6 +1048,9 @@ versions describe those releases.
   a `location`, an `actions` array and rule-specific `details`. The optional
   `attribution` object is reserved for change attribution. Use
   `summary.by_rule` for counts. Group entries use the same finding shape.
+  The other counts in `summary` cover only the rules of the command. A
+  `dead-code` report has no count for cycles, boundaries or policy, and an
+  `architecture` report has no count for a dead-code rule.
   The `_meta` object carries abstention flags.
 - See `docs/output-schema.json` for the fields of each variant. The saved
   report reader also accepts known v3 envelopes without a protocol header.

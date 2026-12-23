@@ -12,7 +12,7 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 
 With `kind: "duplication"`, use `only_rules: ["code-duplication"]` for clones or `only_rules: ["suppressions"]` for both marker rules. To omit one rule, use `skip_rules: ["stale-suppression"]` or `skip_rules: ["invalid-suppression-marker"]`. An empty `only_rules` list selects no findings. An empty `skip_rules` list excludes none. If the config sets a requested marker rule to `off`, check `workspace_diagnostics` for `requested-rule-off`.
 
-Set `findings_gate: false` to keep explicit gates active and report default verdicts without enforcement. The default is `true`. Set `fail_on_findings: true` to promote warnings. The default is `false`. On `audit`, `fail_on_findings` overrides `audit.failOnFindings`. A value of `true` fails the verdict on counted warnings and keeps each severity. Use `report_only: true` to disable all gate enforcement.
+Set `findings_gate: false` to keep explicit gates active and report default verdicts without enforcement. The default is `true`. Set `fail_on_findings: true` to promote warnings. The default is `false`. On `audit`, `fail_on_findings` overrides `audit.failOnFindings`. A value of `true` fails the verdict on counted warnings and keeps each severity. Use `report_only: true` to disable all gate enforcement. `analyze` with kind `flags` rejects `findings_gate: false` and `fail_on_findings: true`, and `audit` with kind `decision-surface` rejects `findings_gate: false`, because these reports do not use them.
 
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | CLI fallback | Key params | Description |

@@ -421,7 +421,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "audit",
-            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for kind are report, brief, decision-surface.",
+            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks of a report. Values for kind are report, brief, decision-surface.",
             &[AUDIT_SECTIONS],
         ),
         guide(

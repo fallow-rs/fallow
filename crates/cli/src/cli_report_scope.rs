@@ -125,6 +125,15 @@ fn filter_results(value: &mut Value, files: &FxHashSet<PathBuf>) -> Result<(), S
             value["summary"][key] = json!(rows.len());
         }
     }
+    // The summary of a grouped report has no count for each rule.
+    if let (Some(summary), Value::Object(counts)) = (
+        value["summary"].as_object_mut(),
+        json!(fallow_output::build_check_summary(&results)),
+    ) {
+        for (key, count) in counts {
+            summary.entry(key).or_insert(count);
+        }
+    }
     let total = json!(results.total_findings());
     value["total_findings"] = total.clone();
     value["summary"]["total_findings"] = total;
@@ -460,6 +469,36 @@ mod tests {
                 .collect::<Vec<_>>()),
             Some(vec!["src/changed.ts"])
         );
+    }
+
+    #[test]
+    fn scope_of_a_grouped_report_writes_the_counts_of_the_command() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let changed_file = dir.path().join("changed.json");
+        std::fs::write(&changed_file, r#"["src/a.ts"]"#).expect("write changed list");
+        let cycle = fallow_output::wire::into_report(json!({
+            "kind": "architecture-grouped",
+            "grouped_by": "directory",
+            "total_findings": 1,
+            "groups": [{
+                "key": "src",
+                "total_findings": 1,
+                "circular_dependencies": [{
+                    "files": ["src/a.ts", "src/b.ts"], "length": 2, "line": 1, "col": 0, "actions": []
+                }]
+            }],
+            "summary": {}
+        }));
+
+        let scoped = scope(cycle, &changed_file, dir.path()).expect("scope succeeds");
+
+        assert_eq!(
+            scoped["summary"]["circular_dependencies"],
+            json!(1),
+            "{scoped}"
+        );
+        assert_eq!(scoped["summary"]["boundary_violations"], json!(0));
+        assert_eq!(scoped["summary"].get("unused_files"), None);
     }
 
     #[test]

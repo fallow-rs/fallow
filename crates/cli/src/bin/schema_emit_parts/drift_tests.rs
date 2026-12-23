@@ -506,7 +506,8 @@ fn every_command_envelope_kind_is_a_schema_kind() {
 
 /// `fallow architecture` serializes the dead-code structs, so its schema
 /// definitions must keep the dead-code body: the same properties, the same
-/// required list, and the same property schemas except `schema_version`.
+/// required list, and the same property schemas except `schema_version` and
+/// the `summary` of `ArchitectureOutput`.
 #[test]
 fn architecture_envelopes_share_the_dead_code_body() {
     let derived = derived_definitions_for_drift();
@@ -555,6 +556,16 @@ fn architecture_envelopes_share_the_dead_code_body() {
                         .and_then(Value::as_str),
                     Some("#/definitions/ArchitectureSchemaVersion"),
                     "{architecture}.schema_version must reference its own version"
+                );
+                continue;
+            }
+            if name == "summary" && *architecture == "ArchitectureOutput" {
+                assert_eq!(
+                    architecture_properties[name]
+                        .get("$ref")
+                        .and_then(Value::as_str),
+                    Some("#/definitions/ArchitectureSummary"),
+                    "{architecture}.summary must have the counts of the architecture rules"
                 );
                 continue;
             }

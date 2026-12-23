@@ -641,6 +641,7 @@ pub fn write_check_wire_json(
 
     let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
+        crate::wire::retain_owned_counts(map, kind);
         if lean {
             map.retain(|_, count| count.as_u64() != Some(0));
         }
@@ -1076,9 +1077,7 @@ fn write_combined_check_section(
     let dc_total: usize = counts.values().sum();
     let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
-        for &key in ARCHITECTURE_RESULT_KEYS {
-            map.shift_remove(key);
-        }
+        crate::wire::retain_owned_counts(map, "dead-code");
         map.insert("total_findings".into(), json!(dc_total));
         map.insert("by_rule".into(), serde_json::to_value(counts)?);
     }
@@ -1171,23 +1170,20 @@ fn write_combined_architecture_section(
         workspace_diagnostics: Vec::new(),
         next_steps: Vec::new(),
     });
-    let full_summary = serde_json::to_value(&output.summary)?;
-    let mut summary = Map::new();
-    if let Value::Object(map) = full_summary {
-        for &key in ARCHITECTURE_RESULT_KEYS {
-            if let Some(v) = map.get(key) {
-                summary.insert(key.to_owned(), v.clone());
-            }
-        }
+    let mut summary = serde_json::to_value(&output.summary)?;
+    if let Value::Object(map) = &mut summary {
+        // The total follows the counts in this section.
+        map.shift_remove("total_findings");
+        crate::wire::retain_owned_counts(map, "architecture");
+        map.insert("total_findings".into(), json!(arch_total));
+        map.insert("by_rule".into(), serde_json::to_value(counts)?);
     }
-    summary.insert("total_findings".into(), json!(arch_total));
-    summary.insert("by_rule".into(), serde_json::to_value(counts)?);
 
     obj.key("architecture")?;
     let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field("total_findings", &arch_total)?;
-    sec.field("summary", &Value::Object(summary))?;
+    sec.field("summary", &summary)?;
     sec.key("findings")?;
     let mut arr = ArrWriter::open(sec.writer)?;
     write_check_findings(

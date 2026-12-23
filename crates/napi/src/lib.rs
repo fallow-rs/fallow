@@ -13,6 +13,7 @@ use fallow_engine::programmatic as api;
 use fallow_engine::programmatic::CombinedFlags;
 use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
+use fallow_types::unused_option;
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
 use napi_derive::napi;
@@ -165,10 +166,6 @@ struct FeatureFlagsOptions {
 struct ComplexityOptions {
     only_rules: Option<Vec<String>>,
     skip_rules: Option<Vec<String>>,
-    runtime_coverage: Option<String>,
-    min_invocations_hot: Option<u64>,
-    min_observation_volume: Option<u32>,
-    low_traffic_threshold: Option<f64>,
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
@@ -673,14 +670,8 @@ impl ToApiOptions for ComplexityOptions {
                 fallow_types::rules::RuleSurface::Health,
             )
             .map_err(|error| selection_error(&error))?,
-            runtime_coverage: value.runtime_coverage.map(Into::into).map(|path| {
-                fallow_engine::health::RuntimeCoverageOptions {
-                    path,
-                    min_invocations_hot: value.min_invocations_hot.unwrap_or(100),
-                    min_observation_volume: value.min_observation_volume,
-                    low_traffic_threshold: value.low_traffic_threshold,
-                }
-            }),
+            // `analysis_input` refuses the runtime coverage options.
+            runtime_coverage: None,
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -895,8 +886,6 @@ struct CombinedInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuditInput {
     kind: Option<AuditKind>,
-    runtime_coverage: Option<std::path::PathBuf>,
-    min_invocations_hot: Option<u64>,
     group_by: Option<String>,
     explain_skipped: Option<bool>,
     dead_code_baseline: Option<std::path::PathBuf>,
@@ -963,8 +952,6 @@ impl AuditInput {
             analysis.semantic_refinement = Some(fallow_type_aware::refine_audit);
         }
         Ok(api::AuditOptions {
-            runtime_coverage: self.runtime_coverage,
-            min_invocations_hot: self.min_invocations_hot.unwrap_or(100),
             production: analysis.production,
             analysis,
             base: self.base,
@@ -1057,6 +1044,21 @@ struct GuardInput {
 
 #[napi(js_name = "guard")]
 pub fn guard(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    analysis_input::refuse_unread(
+        "guard",
+        &options,
+        &[
+            "diffFile",
+            "production",
+            "changedSince",
+            "workspace",
+            "changedWorkspaces",
+            "explain",
+            "typeAware",
+            "noBaseline",
+            "noPackageBaselines",
+        ],
+    )?;
     let input: GuardInput = decode(options)?;
     let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
@@ -1089,9 +1091,20 @@ struct InspectInput {
 
 #[napi(js_name = "inspect")]
 pub fn inspect(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    analysis_input::refuse_unread(
+        "inspect",
+        &options,
+        &[
+            "diffFile",
+            "changedSince",
+            "changedWorkspaces",
+            "explain",
+            "noBaseline",
+            "noPackageBaselines",
+        ],
+    )?;
     let input: InspectInput = decode(options)?;
-    let mut analysis = map_common_options(input.common, EnvSnapshot::capture())?;
-    analysis.explain = false;
+    let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
     let target = match input.target {
         Target::File { file } => api::InspectTarget::File { file },
         Target::Symbol { file, export_name } => api::InspectTarget::Symbol { file, export_name },
@@ -1194,6 +1207,12 @@ fn architecture_task(args: Value, env: EnvSnapshot) -> napi::Result<Programmatic
 
 fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input: HealthInput = decode(args)?;
+    let filled = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if filled(&input.group) && !filled(&input.group_by) {
+        return Err(selection_error(&unused_option::group_without_grouping(
+            "groupBy",
+        )));
+    }
     let mut options = input.options.to_api(env)?;
     let mut gates = api::GateOptions::report(
         input.group_by.as_deref(),
@@ -1240,10 +1259,22 @@ fn duplication_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticT
 }
 
 fn flags_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    analysis_input::refuse_unread("flags", &args, &["diffFile"])?;
     let input = decode::<FeatureFlagsOptions>(args)?;
     let enforcement = input.enforcement;
     let mut options = input.to_api(env)?;
     enforcement.apply(&mut options.analysis.gates)?;
+    if enforcement.fail_on_findings == Some(true) {
+        return Err(selection_error(&unused_option::flags_findings_promotion(
+            "failOnFindings",
+            "`failOnFindings`",
+        )));
+    }
+    if enforcement.findings_gate == Some(false) {
+        return Err(selection_error(&unused_option::findings_gate_off(
+            "findingsGate: false",
+        )));
+    }
     Ok(ProgrammaticTask::new(move || {
         api::run_feature_flags(&options).and_then(api::serialize_feature_flags_programmatic_json)
     }))
@@ -1290,6 +1321,10 @@ pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>
         ));
     }
     validate_analysis_input(&Value::from("audit"), &args)?;
+    analysis_input::refuse_unread("audit", &args, &["noPackageBaselines"])?;
+    if args.get("kind").is_some_and(|kind| kind == "brief") {
+        analysis_input::refuse_unread("audit --brief", &args, &["onlyAnalyses", "skipAnalyses"])?;
+    }
     let input = decode::<AuditInput>(args)?;
     let brief = matches!(input.kind, Some(AuditKind::Brief));
     let options = input.options(EnvSnapshot::capture())?;

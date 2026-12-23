@@ -631,6 +631,45 @@ fn output_file_works_with_the_formats_that_write_the_file() {
     );
 }
 
+/// The MCP tools and the Node API refuse these options with the texts of
+/// `fallow_types::unused_option`.
+#[test]
+fn the_shared_texts_match_the_command_line() {
+    use fallow_types::unused_option;
+
+    assert_eq!(
+        rejection(&["flags", "--fail-on-findings"]),
+        Some(unused_option::flags_findings_promotion(
+            "--fail-on-findings",
+            "`--ci` and `--fail-on-findings`"
+        ))
+    );
+    for command in [
+        &["flags", "--no-findings-gate"][..],
+        &["audit", "--decisions", "--no-findings-gate"],
+    ] {
+        assert_eq!(
+            rejection(command),
+            Some(unused_option::findings_gate_off("--no-findings-gate")),
+            "{command:?}"
+        );
+    }
+    for (command, option) in [
+        (
+            &["audit", "--no-package-baselines"][..],
+            "--no-package-baselines",
+        ),
+        (&["guard", "a.ts", "--explain"], "--explain"),
+        (&["inspect", "--file", "a.ts", "--explain"], "--explain"),
+    ] {
+        assert_eq!(
+            rejection(command),
+            Some(unused_option::not_read(command[0], option)),
+            "{command:?}"
+        );
+    }
+}
+
 #[test]
 fn a_command_that_does_not_read_a_file_option_rejects_it() {
     let not_read = |command: &str, option: &str| {

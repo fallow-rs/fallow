@@ -169,14 +169,10 @@ fn brief_gate_all() {
     assert_eq!(report["attribution"]["gate"], "all");
 }
 
-/// The CLI rejects a selector on the brief. The MCP and Node calls accept one
-/// for the other report kinds, and the brief still runs every analysis.
+/// Each surface rejects a selection of analyses on the brief.
 #[test]
 fn brief_keeps_all_configured_sections() {
-    let report = audit(
-        &["--brief"],
-        json!({"kind":"brief","only_analyses":["health"]}),
-    );
+    let report = audit(&["--brief"], json!({"kind":"brief"}));
     for section in ["dead_code", "health", "duplication"] {
         assert!(report[section].is_object(), "{section}");
     }
