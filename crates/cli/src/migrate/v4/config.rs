@@ -639,11 +639,11 @@ pub(super) fn pin_v3_duplication_files(
     if current["ignoreSymlinks"].is_null() {
         section.insert("ignoreSymlinks".into(), false.into());
     }
-    if current["ignoreDefaults"] == false || current.pointer("/tests/ignore") == Some(&true.into())
-    {
+    // Only v4 has `tests.ignore`, so a config with this key states its file set.
+    if current["ignoreDefaults"] == false || current.pointer("/tests/ignore").is_some() {
         return Ok(());
     }
-    if !pinned.set_tests_ignore_false && current.pointer("/tests/ignore").is_none() {
+    if !pinned.set_tests_ignore_false {
         set_tests_ignore_false(section)?;
         pinned.set_tests_ignore_false = true;
         pinned.opt_in_reason = TestOptInReason::PreserveFileSet;

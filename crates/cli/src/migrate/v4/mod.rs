@@ -27,6 +27,7 @@ mod suppressions;
 pub mod unread;
 mod yaml_commands;
 
+use bridge_baseline::BaselineScope;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -201,14 +202,27 @@ fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     }
 }
 
+/// A config with the values of its upgraded parents.
+struct EffectiveConfig {
+    values: Value,
+    coverage_parent: Option<String>,
+    /// A parent in an npm package has v3 names. The migration does not edit
+    /// it, and `values` can have the v4 names of its sections.
+    has_v3_package: bool,
+}
+
 fn effective_config(
     plan: &mut Plan,
     path: &Path,
     before: &Value,
     overrides: &rustc_hash::FxHashMap<PathBuf, Value>,
-) -> Result<(Value, Option<String>), String> {
+) -> Result<EffectiveConfig, String> {
     if before.get("extends").is_none() {
-        return Ok((before.clone(), None));
+        return Ok(EffectiveConfig {
+            values: before.clone(),
+            coverage_parent: None,
+            has_v3_package: false,
+        });
     }
     let mut disabled_in = Vec::new();
     let check_inherited = plan.check_inherited();
@@ -237,17 +251,21 @@ fn effective_config(
     if let Some(parent) = &coverage_parent {
         plan.notes.push(format!("Inherited rules.coverage-gaps is off in {parent}. In v4 this also disables --coverage-gaps. Remove the setting in the extended config to keep the v3 flag behavior."));
     }
-    for package in packages {
+    for package in &packages {
         let shown = package
             .strip_prefix(&plan.root)
-            .unwrap_or(&package)
+            .unwrap_or(package)
             .to_string_lossy()
             .replace('\\', "/");
         plan.notes.push(format!(
             "The extended package config {shown} uses v3 names. V4 refuses it until the package publishes a v4 config."
         ));
     }
-    Ok((merged, coverage_parent))
+    Ok(EffectiveConfig {
+        values: merged,
+        coverage_parent,
+        has_v3_package: !packages.is_empty(),
+    })
 }
 
 fn plan_without_config(
@@ -332,8 +350,11 @@ fn settled_config(
     } = shared;
     let owners = local_extends.chain.baseline_owners(dir)?;
     bridge_baseline::pin_test_files(
-        dir,
-        Some(package),
+        BaselineScope {
+            root: dir,
+            package: Some(package),
+            named: None,
+        },
         &mut after,
         &mut merged,
         &mut pinned,
@@ -399,13 +420,14 @@ fn plan_below_config(
     let before = parse(file.before(), config_format(&path))?;
     let mut dropped = Plan::dropped(dir);
     let shared = resolve_config(&mut dropped, &path, before)?;
-    let settings = config_paths::root_sensitive(&shared.effective)?;
+    let settings = config_paths::root_sensitive(&shared.effective.values)?;
     plan.notes
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path.clone(), settings);
     add_regressions(&mut plan, named.regression)?;
-    let gates = health_gates::HealthGateOptions::from_config(preserve, &shared.effective);
-    if named.baseline.is_some() || config_paths::has_saved_baseline(&plan.root, &shared.effective)?
+    let gates = health_gates::HealthGateOptions::from_config(preserve, &shared.effective.values);
+    if named.baseline.is_some()
+        || config_paths::has_saved_baseline(&plan.root, &shared.effective.values)?
     {
         let shared = upgrade_config(&mut dropped, &path, shared, preserve)?;
         add_package_baselines(&mut plan, &path, shared, named)?;
@@ -436,20 +458,16 @@ fn below_root(root: &Path, path: &Path) -> PathBuf {
 /// A v3 config after the upgrade of its parents. The parents are in the plan.
 struct ResolvedConfig {
     before: Value,
-    /// The config with the values of its upgraded parents.
-    effective: Value,
-    coverage_parent: Option<String>,
+    effective: EffectiveConfig,
     local_extends: extends_upgrade::LocalExtendsState,
 }
 
 fn resolve_config(plan: &mut Plan, path: &Path, before: Value) -> Result<ResolvedConfig, String> {
     let local_extends = extends_upgrade::upgrade_local_extends(plan, path, &before)?;
-    let (effective, coverage_parent) =
-        effective_config(plan, path, &before, &local_extends.overrides)?;
+    let effective = effective_config(plan, path, &before, &local_extends.overrides)?;
     Ok(ResolvedConfig {
         before,
         effective,
-        coverage_parent,
         local_extends,
     })
 }
@@ -477,20 +495,26 @@ fn upgrade_config(
     let ResolvedConfig {
         before,
         effective,
-        coverage_parent,
         local_extends,
     } = config;
+    let EffectiveConfig {
+        values: effective,
+        coverage_parent,
+        has_v3_package,
+    } = effective;
     let unsettled_gate = config::unsettled_gate(&effective)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
-    // The migration must not add v3 settings to a config chain for v4. A
-    // baseline can still have the v3 format.
+    // The migration must not add v3 settings to a config chain for v4. When the
+    // chain does not state its file set, a baseline can still have the v3 one.
     let keep_section = !preserve
         && local_extends.overrides.is_empty()
+        && !has_v3_package
         && !support::config_needs_v4_upgrade(&before)
-        && effective.pointer("/baselines/duplication").is_none();
+        && (effective.pointer("/baselines/duplication").is_none()
+            || effective.pointer("/duplication/tests/ignore").is_some());
     let section = after.get("duplication").cloned();
     let upgraded = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
     let pinned = if keep_section {
@@ -583,9 +607,9 @@ fn plan(
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
     plan.baseline_owners = local_extends.chain.baseline_owners(&root)?;
+    let named_baseline = named.baseline.map(|path| below_root(&root, path));
     bridge_baseline::pin_test_files(
-        &root,
-        None,
+        BaselineScope::of_project(&root, named_baseline.as_deref()),
         &mut after,
         &mut merged,
         &mut pinned,

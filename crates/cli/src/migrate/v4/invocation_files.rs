@@ -13,7 +13,7 @@ use clone_gates::CloneStep;
 #[path = "removed_inputs.rs"]
 mod removed_inputs;
 #[path = "script_files.rs"]
-mod script_files;
+pub(super) mod script_files;
 #[path = "threshold_notes.rs"]
 mod threshold_notes;
 use rustc_hash::FxHashSet;

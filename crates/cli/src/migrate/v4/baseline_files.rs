@@ -31,6 +31,41 @@ fn named_files(source: &str) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
+/// The baselines that the scripts and CI files of the project name.
+pub(super) fn files_in_scripts(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for script in super::invocation_files::script_files::command_files(root) {
+        if !can_run_commands(&script) && script.file_name().is_none_or(|n| n != "package.json") {
+            continue;
+        }
+        let Some(text) = fallow_script(root, &script) else {
+            continue;
+        };
+        files.extend(named_files(&text).filter_map(|(_, name)| find_named(root, &script, name)));
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// The text of a script that can run Fallow.
+fn fallow_script(root: &Path, script: &Path) -> Option<String> {
+    let text = fallow_io::read_guard::read_to_string_inside(root, script, 1024 * 1024).ok()?;
+    (text.contains("fallow") || text.contains("FALLOW_")).then_some(text)
+}
+
+fn find_named(root: &Path, script: &Path, name: &str) -> Option<PathBuf> {
+    // A package script runs in the directory of its package.
+    [script.parent(), Some(root)]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(name))
+        // The script can name any path. On Windows, a file check on a network
+        // path connects to its server, so refuse a path outside the project
+        // before the file check.
+        .find(|path| outside_link(root, path).is_none() && path.is_file())
+}
+
 /// Add a note for each version 3 baseline that the plan does not convert.
 pub(super) fn note_unconverted<'a>(
     plan: &mut Plan,
@@ -45,23 +80,11 @@ pub(super) fn note_unconverted<'a>(
     scripts.dedup();
     let mut seen = rustc_hash::FxHashSet::default();
     for script in scripts {
-        let Ok(text) = fallow_io::read_guard::read_to_string_inside(&root, script, 1024 * 1024)
-        else {
+        let Some(text) = fallow_script(&root, script) else {
             continue;
         };
-        if !text.contains("fallow") && !text.contains("FALLOW_") {
-            continue;
-        }
         for (line, name) in named_files(&text) {
-            // A package script runs in the directory of its package.
-            let found = [script.parent(), Some(root.as_path())]
-                .into_iter()
-                .flatten()
-                .map(|dir| dir.join(name))
-                // The script can name any path. On Windows, a file check on a
-                // network path connects to its server, so refuse a path
-                // outside the project before the file check.
-                .find(|path| outside_link(&root, path).is_none() && path.is_file());
+            let found = find_named(&root, script, name);
             let Some(file) = found.and_then(|path| Edit::read(&root, &path).ok()) else {
                 continue;
             };

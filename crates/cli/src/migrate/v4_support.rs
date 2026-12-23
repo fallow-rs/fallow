@@ -504,7 +504,7 @@ pub(super) fn save_duplication_note(plan: &Plan, display_path: &str) -> String {
 const KEEP_OPTIONS: &str = "If your command passes the saved settings as options, keep the file.";
 
 /// The step for a baseline with the settings of a parent config.
-fn align_duplication_note(plan: &Plan, display_path: &str) -> String {
+pub(super) fn align_duplication_note(plan: &Plan, display_path: &str) -> String {
     let config = &plan.config_option;
     let align = match super::baseline::shell_baseline_arg(display_path) {
         Some(arg) => format!("run `fallow migrate v4 {config}--write --baseline {arg}`"),

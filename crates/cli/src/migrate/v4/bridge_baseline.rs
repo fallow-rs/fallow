@@ -40,6 +40,26 @@ impl OwnerSettings {
     }
 }
 
+/// The places that can name a baseline of the config in `root`.
+#[derive(Clone, Copy)]
+pub(super) struct BaselineScope<'a> {
+    pub root: &'a Path,
+    /// The package of this run.
+    pub package: Option<&'a Path>,
+    /// The file of `--baseline`.
+    pub named: Option<&'a Path>,
+}
+
+impl<'a> BaselineScope<'a> {
+    pub(super) fn of_project(root: &'a Path, named: Option<&'a Path>) -> Self {
+        Self {
+            root,
+            package: None,
+            named,
+        }
+    }
+}
+
 /// The baselines in the v4 format of the project and of the packages that share
 /// its config.
 fn saved_baselines(
@@ -62,13 +82,59 @@ fn saved_baselines(
         .collect()
 }
 
+/// True when a baseline that can use this config excludes all test files. Only
+/// v4 saves this state.
+fn has_baseline_without_tests(scope: BaselineScope<'_>, merged: &Value) -> Result<bool, String> {
+    let BaselineScope {
+        root,
+        package,
+        named,
+    } = scope;
+    let settings = support::load_upgraded_settings(merged)?;
+    let mut saved: Vec<Value> = saved_baselines(root, package, &settings)
+        .into_iter()
+        .map(|(_, source)| source)
+        .collect();
+    let extending = workspace_roots(root, &settings)
+        .into_iter()
+        .filter_map(|dir| extending_package_baseline(root, &dir));
+    saved.extend(
+        extending
+            .chain(named.map(Path::to_owned))
+            .chain(super::baseline_files::files_in_scripts(root))
+            .filter_map(|path| Edit::read(root, &path).ok())
+            .filter_map(|edit| serde_json::from_str(edit.before()).ok()),
+    );
+    Ok(saved.iter().any(|source| {
+        duplication_section(source)["settings"]["thresholds"]["tests"]["ignore"] == true
+    }))
+}
+
+/// The duplication baseline of a package whose own config has `extends`.
+fn extending_package_baseline(root: &Path, dir: &Path) -> Option<PathBuf> {
+    let config = support::try_find_config_file(dir).ok().flatten()?;
+    let config = dunce::canonicalize(config).ok()?;
+    if !config.starts_with(dunce::canonicalize(dir).ok()?) {
+        return None;
+    }
+    let (mut merged, _) = support::effective_migration_input_with_overrides(
+        root,
+        &config,
+        &rustc_hash::FxHashMap::default(),
+        |_, _, _| Ok(()),
+    )
+    .ok()?;
+    super::config_names::to_v4(&mut merged).ok()?;
+    let path = merged.pointer("/baselines/duplication")?.as_str()?;
+    Some(dir.join(path))
+}
+
 /// Fallow 3.59 does not accept `tests.ignore`, so its migration cannot write
 /// the file set of v3 to a config. It writes a v4 mode and `ignoreSymlinks:
 /// false`, which v4 users seldom set. Pin the file set for this state, unless
 /// v4 saved a baseline without the test files.
 fn settle_config_of_fallow_3(
-    root: &Path,
-    package: Option<&Path>,
+    scope: BaselineScope<'_>,
     after: &mut Value,
     merged: &mut Value,
     pinned: &mut PinnedTestFiles,
@@ -81,15 +147,8 @@ fn settle_config_of_fallow_3(
     {
         return Ok(());
     }
-    if merged.pointer("/baselines/duplication").is_some() {
-        let settings = support::load_upgraded_settings(merged)?;
-        let saved = saved_baselines(root, package, &settings);
-        if saved.iter().any(|(_, source)| {
-            let thresholds = &duplication_section(source)["settings"]["thresholds"];
-            thresholds["tests"]["ignore"] == true
-        }) {
-            return Ok(());
-        }
+    if has_baseline_without_tests(scope, merged)? {
+        return Ok(());
     }
     preserve_v3_test_opt_in(after, &current, pinned)?;
     pin_v3_duplication_files(section(after, "duplication")?, &current, pinned)?;
@@ -101,17 +160,16 @@ fn settle_config_of_fallow_3(
 /// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
 /// leaves the test patterns of v3 out of the baseline and of the config. Pin
 /// the file set that v3 analyzed, unless a baseline accepts a clone in those
-/// test files. `package` is the package of this run. `owners` are the settings of
-/// the parent configs that name the baseline.
+/// test files. `owners` are the settings of the parent configs that name the
+/// baseline.
 pub(super) fn pin_test_files(
-    root: &Path,
-    package: Option<&Path>,
+    scope: BaselineScope<'_>,
     after: &mut Value,
     merged: &mut Value,
     pinned: &mut PinnedTestFiles,
     owners: &[OwnerSettings],
 ) -> Result<(), String> {
-    settle_config_of_fallow_3(root, package, after, merged, pinned)?;
+    settle_config_of_fallow_3(scope, after, merged, pinned)?;
     let current = &merged["duplication"];
     let explicit = current.pointer("/tests/ignore").is_some() && !pinned.set_tests_ignore_false;
     if current["ignoreDefaults"] == false || merged.pointer("/baselines/duplication").is_none() {
@@ -124,7 +182,7 @@ pub(super) fn pin_test_files(
         list.retain(|known| pinned.added.iter().all(|pattern| known != pattern));
     }
     let settings = support::load_upgraded_settings(&own)?;
-    let saved = saved_baselines(root, package, &settings);
+    let saved = saved_baselines(scope.root, scope.package, &settings);
     if explicit {
         // `keep_recorded_files` restores the list of the config itself when a
         // baseline does not have the patterns.
@@ -387,6 +445,9 @@ pub(super) fn align_named(
         return Ok(());
     };
     let shown = edit.path.to_string_lossy().replace('\\', "/");
+    // This run does the step that a plain migration prints.
+    let align = support::align_duplication_note(plan, &shown);
+    plan.required.retain(|step| *step != align);
     let settings = &duplication_section(&source)["settings"];
     // Only a migration, or a config with both keys, records this file set.
     let thresholds = camel_case_keys(&settings["thresholds"]);
@@ -408,10 +469,6 @@ pub(super) fn align_named(
 
 /// The workspace packages without a config of their own.
 fn package_roots(root: &Path, config: &FallowConfig) -> Vec<PathBuf> {
-    let patterns = config
-        .workspaces
-        .as_ref()
-        .map_or(&[][..], |workspaces| workspaces.patterns.as_slice());
     let shares_config = |dir: &Path| {
         let own = support::try_find_config_file(dir).ok().flatten();
         own.is_none_or(|own| {
@@ -419,9 +476,18 @@ fn package_roots(root: &Path, config: &FallowConfig) -> Vec<PathBuf> {
             dir.is_none_or(|dir| root.starts_with(&dir))
         })
     };
+    let mut roots = workspace_roots(root, config);
+    roots.retain(|dir| shares_config(dir));
+    roots
+}
+
+fn workspace_roots(root: &Path, config: &FallowConfig) -> Vec<PathBuf> {
+    let patterns = config
+        .workspaces
+        .as_ref()
+        .map_or(&[][..], |workspaces| workspaces.patterns.as_slice());
     support::discover_workspaces_with_patterns(root, patterns)
         .into_iter()
         .map(|workspace| workspace.root)
-        .filter(|dir| shares_config(dir))
         .collect()
 }
