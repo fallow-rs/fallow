@@ -359,7 +359,12 @@ fn baseline_kind(source: &Value) -> Option<BaselineKind> {
             ("dupes", BaselineKind::Duplication),
         ]
         .into_iter()
-        .find_map(|(section, kind)| source.get(section).map(|_| kind))
+        .find_map(|(section, kind)| {
+            source
+                .get(section)
+                .filter(|data| !data.is_null())
+                .map(|_| kind)
+        })
     })
 }
 

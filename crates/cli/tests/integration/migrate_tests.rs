@@ -2522,6 +2522,12 @@ fn a_project_that_fallow_3_migrated_gets_the_command_that_repairs_it() {
     config("");
     follow_printed_migration(root, &["duplication"]);
     assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), before);
+
+    // The kind of the file comes from the section that has data.
+    let null = before.replacen('{', r#"{"dead_code":null,"#, 1);
+    fs::write(root.join("base.json"), null).unwrap();
+    config("");
+    follow_printed_migration(root, &["duplication"]);
 }
 
 /// A save keeps the other sections of the file, so it must read a v3 dead-code
