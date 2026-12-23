@@ -298,3 +298,76 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
          {unused_deps:?}"
     );
 }
+
+/// The unlisted dependencies of a project whose only import is `statement` in
+/// `src/<importer>`. The packages `kit` and `nested` are installed.
+fn unlisted_for_installed_stylesheet(
+    importer: &str,
+    statement: &str,
+    manifest: &str,
+) -> Vec<(String, u32)> {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    let write = |path: &str, contents: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, contents).expect("file");
+    };
+    write("package.json", manifest);
+    write("src/index.ts", &format!("import './{importer}';\n"));
+    write(&format!("src/{importer}"), &format!("\n{statement}\n"));
+    write(
+        "node_modules/kit/package.json",
+        r#"{"name":"kit","style":"kit.css"}"#,
+    );
+    write("node_modules/kit/kit.css", "@import 'nested/nested.css';\n");
+    write("node_modules/nested/package.json", r#"{"name":"nested"}"#);
+    write("node_modules/nested/nested.css", "a { color: red }\n");
+
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+    results
+        .unlisted_dependencies
+        .iter()
+        .flat_map(|issue| {
+            issue
+                .dep
+                .imported_from
+                .iter()
+                .map(|site| (issue.dep.package_name.clone(), site.line))
+        })
+        .collect()
+}
+
+/// Each import loads the stylesheet of an installed package, so the target is
+/// a file and not a package name.
+#[test]
+fn stylesheet_of_an_installed_package_needs_a_declaration() {
+    let undeclared = r#"{"name":"app","main":"src/index.ts"}"#;
+    for (importer, statement) in [
+        ("a.css", "@import 'kit';"),
+        ("a.css", "@import 'kit/kit.css';"),
+        ("a.scss", "@import 'kit/kit.css';"),
+        ("a.ts", "import 'kit/kit.css';"),
+        ("a.vue", "<style>@import 'kit/kit.css';</style>"),
+    ] {
+        assert_eq!(
+            unlisted_for_installed_stylesheet(importer, statement, undeclared),
+            [("kit".to_string(), 2)],
+            "{importer}: {statement}"
+        );
+    }
+}
+
+#[test]
+fn stylesheet_of_an_installed_package_that_a_manifest_lists_has_no_finding() {
+    for manifest in [
+        r#"{"name":"app","main":"src/index.ts","devDependencies":{"kit":"1"}}"#,
+        r#"{"name":"kit","main":"src/index.ts"}"#,
+    ] {
+        assert_eq!(
+            unlisted_for_installed_stylesheet("a.css", "@import 'kit/kit.css';", manifest),
+            [],
+            "{manifest}"
+        );
+    }
+}
