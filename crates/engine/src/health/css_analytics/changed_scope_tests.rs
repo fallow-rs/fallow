@@ -228,6 +228,42 @@ fn a_tailwind_config_that_can_read_the_theme_token_removes_the_finding() {
     }
 }
 
+/// Tailwind 4 does not find `tailwind.config.js` by its name. The Nuxt module
+/// for Tailwind does.
+#[test]
+fn a_root_tailwind_config_reads_tokens_only_when_a_tool_loads_it() {
+    for (dependencies, expected) in [
+        (r#""tailwindcss":"4.0.0""#, vec!["--color-brand"]),
+        (
+            r#""tailwindcss":"4.0.0","@nuxtjs/tailwindcss":"7.0.0""#,
+            vec![],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_file(
+            root,
+            1,
+            "package.json",
+            &format!(r#"{{"dependencies":{{{dependencies}}}}}"#),
+        );
+        write_file(
+            root,
+            2,
+            "tailwind.config.js",
+            "module.exports = { plugins: [require('my-plugin')] };",
+        );
+        let css = "@theme {\n  --color-brand: #f00;\n}\n";
+        let sheet = write_file(root, 0, "src/a.css", css);
+        let unused: Vec<String> = deep_report(root, std::slice::from_ref(&sheet), &sheet)
+            .unused_theme_tokens
+            .into_iter()
+            .map(|unused| unused.token)
+            .collect();
+        assert_eq!(unused, expected, "{dependencies}");
+    }
+}
+
 /// Each stylesheet loads a configuration file with a plugin.
 #[test]
 fn a_config_at_rule_is_found_in_each_stylesheet_language() {

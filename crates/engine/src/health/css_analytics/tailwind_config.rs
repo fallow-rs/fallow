@@ -2,7 +2,8 @@
 //!
 //! Tailwind 4 loads a configuration file only when a stylesheet names it with
 //! `@config`. A plugin, a preset or a function in that file can read a `@theme`
-//! token that no source file names. A literal `theme` can name a token only as
+//! token that no source file names. The Nuxt module for Tailwind also loads the
+//! file by its name. A literal `theme` can name a token only as
 //! text, for example `var(--color-brand)`.
 
 use std::borrow::Cow;
@@ -19,6 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::CssTokenSets;
 use super::tailwind_directives::TailwindDirectives;
+use crate::health::package_json::project_uses_nuxt_tailwind;
 
 /// The theme reads of one configuration file.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,12 +42,26 @@ impl CssTokenSets {
         );
     }
 
-    /// Credit the theme tokens that the Tailwind `@config` files read.
+    /// Credit the theme tokens that the loaded Tailwind config files read.
     pub(super) fn record_tailwind_configs(&mut self, root: &Path) {
-        for (stylesheet, path) in &self.tailwind_configs {
-            let stylesheet = root.join(stylesheet);
-            let base = stylesheet.parent().unwrap_or(root);
-            match config_theme_reads(root, base, path) {
+        let mut configs: Vec<(PathBuf, String)> = std::mem::take(&mut self.tailwind_configs)
+            .into_iter()
+            .map(|(stylesheet, path)| {
+                let stylesheet = root.join(stylesheet);
+                (stylesheet.parent().unwrap_or(root).to_path_buf(), path)
+            })
+            .collect();
+        if project_uses_nuxt_tailwind(root) {
+            configs.extend(
+                ["js", "cjs", "mjs", "ts", "mts", "cts"]
+                    .into_iter()
+                    .map(|extension| format!("./tailwind.config.{extension}"))
+                    .filter(|name| root.join(name).is_file())
+                    .map(|name| (root.to_path_buf(), name)),
+            );
+        }
+        for (base, path) in configs {
+            match config_theme_reads(root, &base, &path) {
                 ConfigThemeReads::Unknown => self.has_opaque_theme_reader = true,
                 ConfigThemeReads::Named(texts) => {
                     for text in texts {

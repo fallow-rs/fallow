@@ -77,7 +77,7 @@ fn should_build_token_consumers(input: &TokenConsumersInput<'_>) -> bool {
     if input.tokens.theme_token_definers.is_empty() || !project_uses_tailwind(&input.config.root) {
         return false;
     }
-    !project_uses_tailwind_plugin(input.tokens.has_opaque_theme_reader, &input.config.root)
+    !input.tokens.has_opaque_theme_reader
 }
 
 fn build_token_consumer(

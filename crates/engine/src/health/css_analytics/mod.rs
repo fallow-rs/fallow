@@ -5,9 +5,7 @@ use fallow_types::sort_rows;
 use rayon::prelude::*;
 
 use super::dependency_classes::DependencyClasses;
-use super::package_json::{
-    project_uses_tailwind, project_uses_tailwind_plugin, published_css_paths,
-};
+use super::package_json::{project_uses_tailwind, published_css_paths};
 use super::runtime_filter::relative_to_root;
 use super::tailwind_theme;
 
@@ -1399,11 +1397,11 @@ fn build_theme_usage_plan(
         && ctx.ws_roots.is_none()
         && !tokens.theme_token_definers.is_empty()
         && uses_tailwind
-        && !project_uses_tailwind_plugin(tokens.has_opaque_theme_reader, &ctx.config.root))
-    .then(|| {
-        let published = published.get_or_init(|| published_css_paths(ctx.config));
-        ThemeUsageScanPlan::new(tokens, ctx.config, published, ctx.output_changed_files)
-    })
+        && !tokens.has_opaque_theme_reader)
+        .then(|| {
+            let published = published.get_or_init(|| published_css_paths(ctx.config));
+            ThemeUsageScanPlan::new(tokens, ctx.config, published, ctx.output_changed_files)
+        })
 }
 
 fn unresolved_keyframe_names<'a>(
