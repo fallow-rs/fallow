@@ -1,26 +1,29 @@
 //! Fast ancestor-based lookup for workspace and package root directories.
 //!
-//! Replacing `O(W)` linear `Path::starts_with` scans with `FxHashSet` probes
-//! over `path.ancestors()` reduces per-file ownership queries from `O(W)`
-//! path-component comparisons to `O(path depth)` hash probes while preserving
-//! deepest-ancestor semantics.
+//! An [`AncestorIndex`] answers a per-file ownership query with at most one hash
+//! probe per ancestor. A `Path::starts_with` scan compares each of the `W`
+//! roots.
 
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use fallow_types::AncestorIndex;
+use rustc_hash::FxHashSet;
 
-/// Set of root directories queried by walking a path's ancestors deepest-first.
+/// Set of root directories for ancestor queries, deepest directory first.
 pub(super) struct WorkspaceRootIndex<'a> {
-    roots: FxHashSet<&'a Path>,
+    roots: AncestorIndex<&'a Path>,
 }
 
 impl<'a> WorkspaceRootIndex<'a> {
     /// Build an index from an arbitrary sequence of root directories.
     #[must_use]
     pub(super) fn from_roots(roots: impl IntoIterator<Item = &'a Path>) -> Self {
+        // Two spellings of one directory are equal keys. The set keeps the
+        // first spelling, and the index would keep the last one.
+        let roots: FxHashSet<&'a Path> = roots.into_iter().collect();
         Self {
-            roots: roots.into_iter().collect(),
+            roots: roots.into_iter().map(|root| (root, root)).collect(),
         }
     }
 
@@ -36,20 +39,16 @@ impl<'a> WorkspaceRootIndex<'a> {
         config: &'a ResolvedConfig,
         workspaces: &'a [WorkspaceInfo],
     ) -> Self {
-        let mut roots = FxHashSet::with_capacity_and_hasher(workspaces.len() + 1, FxBuildHasher);
-        roots.insert(config.root.as_path());
-        roots.extend(workspaces.iter().map(|ws| ws.root.as_path()));
-        Self { roots }
+        Self::from_roots(
+            std::iter::once(config.root.as_path())
+                .chain(workspaces.iter().map(|ws| ws.root.as_path())),
+        )
     }
 
     /// Return the deepest indexed root directory that contains `path`, if any.
     #[must_use]
     pub(super) fn deepest_ancestor(&self, path: &Path) -> Option<&'a Path> {
-        if self.roots.is_empty() {
-            return None;
-        }
-        path.ancestors()
-            .find_map(|ancestor| self.roots.get(ancestor).copied())
+        self.roots.nearest(path).copied()
     }
 
     /// Iterate over every indexed root directory that contains `path`, ordered
@@ -58,8 +57,7 @@ impl<'a> WorkspaceRootIndex<'a> {
         &'s self,
         path: &'p Path,
     ) -> impl Iterator<Item = &'a Path> + use<'a, 's, 'p> {
-        path.ancestors()
-            .filter_map(|ancestor| self.roots.get(ancestor).copied())
+        self.roots.containing(path).copied()
     }
 
     /// Return `true` when any indexed root directory contains `path`.
@@ -136,4 +134,20 @@ fn is_excluded_by_hidden_dir_traversal(
     !config
         .ignore_patterns
         .is_lifted(relative_ws.join("package.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceRootIndex;
+    use std::path::Path;
+
+    /// Callers compare or print the root, so the spelling must not depend on
+    /// how many times discovery lists a directory.
+    #[test]
+    fn a_root_with_two_spellings_keeps_the_first_one() {
+        let roots = ["/repo/./app", "/repo/app"].map(Path::new);
+        let index = WorkspaceRootIndex::from_roots(roots);
+        let found = index.deepest_ancestor(Path::new("/repo/app/src/a.ts"));
+        assert_eq!(found.map(Path::as_os_str), Some(roots[0].as_os_str()));
+    }
 }

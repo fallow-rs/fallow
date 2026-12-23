@@ -1410,14 +1410,13 @@ fn bucket_files_by_workspace_roots(
     for (idx, root) in workspace_roots.iter().enumerate() {
         workspace_by_root.entry(root).or_insert(idx);
     }
+    let workspace_by_root: fallow_types::AncestorIndex<usize> =
+        workspace_by_root.into_iter().collect();
 
     let assignments: Vec<Option<(usize, std::path::PathBuf, String)>> = file_paths
         .par_iter()
         .map(|file_path| {
-            let idx = file_path
-                .ancestors()
-                .filter_map(|ancestor| workspace_by_root.get(ancestor).copied())
-                .min()?;
+            let idx = workspace_by_root.containing(file_path).copied().min()?;
             let relative = fallow_types::strip_path_prefix(file_path, workspace_roots[idx])?;
             Some((
                 idx,

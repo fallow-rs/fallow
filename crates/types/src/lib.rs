@@ -15,6 +15,7 @@
     )
 )]
 
+mod ancestor_index;
 /// Typed audit cache-key inputs.
 pub mod audit_cache;
 /// Why a persisted cache was refused, shared by the extraction cache, the
@@ -103,6 +104,7 @@ pub mod output_format;
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
 /// derive is gated per-struct on the `schema` feature.
 pub mod output_health;
+pub use ancestor_index::AncestorIndex;
 mod path_cmp;
 pub use path_cmp::cmp_paths;
 mod path_prefix;
