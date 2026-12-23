@@ -345,36 +345,8 @@ fn normalize_enum_literal(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn parse_duplication_mode(
-    value: Option<String>,
-) -> napi::Result<Option<fallow_config::DetectionMode>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let normalized = normalize_enum_literal(&value);
-    match normalized.as_str() {
-        "exact" => Ok(Some(fallow_config::DetectionMode::Exact)),
-        "structural" => Ok(Some(fallow_config::DetectionMode::Structural)),
-        "loose" => Ok(Some(fallow_config::DetectionMode::Loose)),
-        _ => {
-            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(&normalized) {
-                Err(napi::Error::new(
-                    Status::InvalidArg,
-                    format!(
-                        "mode '{}' was removed in v4. Use {replacement}.",
-                        value.trim()
-                    ),
-                ))
-            } else {
-                Err(invalid_enum_value(
-                    "mode",
-                    &value,
-                    &["exact", "structural", "loose"],
-                ))
-            }
-        }
-    }
-}
+mod duplication_mode;
+use duplication_mode::parse_duplication_mode;
 
 fn parse_complexity_sort(value: Option<String>) -> napi::Result<api::ComplexitySort> {
     let Some(value) = value else {
@@ -1711,30 +1683,6 @@ mod tests {
         assert_eq!(options.cross_language, Some(true));
         assert_eq!(options.ignore_imports, Some(true));
         assert_eq!(options.top, Some(7));
-    }
-
-    #[test]
-    fn duplication_options_reject_removed_v3_modes_with_exact_replacements() {
-        for (mode, replacement) in [
-            ("strict", "exact"),
-            ("mild", "exact"),
-            ("weak", "exact with normalization.ignoreStringValues: true"),
-            (
-                "semantic",
-                "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
-            ),
-        ] {
-            let err = parse_duplication_mode(Some(mode.to_string()))
-                .expect_err(&format!("mode {mode} must fail"));
-            assert_eq!(err.status, Status::InvalidArg);
-            assert!(
-                err.reason.contains(&format!(
-                    "mode '{mode}' was removed in v4. Use {replacement}."
-                )),
-                "{mode}: {}",
-                err.reason
-            );
-        }
     }
 
     #[test]

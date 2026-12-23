@@ -1190,7 +1190,7 @@ fn removed_duplication_mode_cli_error(value: &str) -> Option<String> {
     ))
 }
 
-fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+fn removed_cli_argument_error_message(err: &clap::Error) -> Option<String> {
     if err.kind() == clap::error::ErrorKind::InvalidValue
         && first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
             .as_deref()
@@ -1200,43 +1200,43 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
         && (arg == "--mode" || arg.starts_with("--mode ") || arg.starts_with("--mode="))
         && let Some(clap::error::ContextValue::String(value)) =
             err.get(clap::error::ContextKind::InvalidValue)
-        && let Some(message) = removed_duplication_mode_cli_error(value)
     {
-        let output = if parse_error_uses_json_envelope(std::env::args_os(), 2) {
-            fallow_config::OutputFormat::Json
-        } else {
-            parse_error_output_format(std::env::args_os().skip(1))
-        };
-        return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(message, 2)
-                .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
-            output,
-            parse_error_json_style(std::env::args_os().skip(1)),
-        );
+        return removed_duplication_mode_cli_error(value);
     }
     // Clap identifies the offending argument, so a path after `--` cannot
     // trigger a migration error.
     if err.kind() == clap::error::ErrorKind::UnknownArgument
         && let Some(clap::error::ContextValue::String(flag)) =
             err.get(clap::error::ContextKind::InvalidArg)
-        && let Some(message) = removed_selection_error(
+    {
+        return removed_selection_error(
             flag,
             &std::env::args_os()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
-        )
-    {
-        let output = if parse_error_uses_json_envelope(std::env::args_os(), 2) {
-            fallow_config::OutputFormat::Json
-        } else {
-            parse_error_output_format(std::env::args_os().skip(1))
-        };
-        return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(message, 2)
-                .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
-            output,
-            parse_error_json_style(std::env::args_os().skip(1)),
         );
+    }
+    None
+}
+
+fn try_emit_removed_cli_argument_error(err: &clap::Error) -> Option<ExitCode> {
+    let message = removed_cli_argument_error_message(err)?;
+    let output = if parse_error_uses_json_envelope(std::env::args_os(), 2) {
+        fallow_config::OutputFormat::Json
+    } else {
+        parse_error_output_format(std::env::args_os().skip(1))
+    };
+    Some(crate::error::emit_programmatic_error(
+        &fallow_output::ProgrammaticError::new(message, 2)
+            .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
+        output,
+        parse_error_json_style(std::env::args_os().skip(1)),
+    ))
+}
+
+fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+    if let Some(code) = try_emit_removed_cli_argument_error(err) {
+        return code;
     }
     let exit_code = u8::try_from(err.exit_code()).unwrap_or(INVALID_INPUT.get());
     let mut filtered_err = None;

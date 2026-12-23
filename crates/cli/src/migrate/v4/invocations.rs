@@ -1020,7 +1020,7 @@ pub(super) fn wrapper_args(
             command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
         changes.extend(analysis_option_changes(extra, expand));
         if command == "audit" {
-            changes.extend(dupes_baseline_changes(extra));
+            changes.extend(duplication_args::dupes_baseline_changes(extra));
         }
         expand
     } else {
@@ -1033,7 +1033,7 @@ pub(super) fn wrapper_args(
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
     if matches!(command, "dupes" | "duplication") {
         let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
-        let (mode_edits, mode_notices) = duplication_mode_changes(extra);
+        let (mode_edits, mode_notices) = duplication_args::mode_changes(extra);
         changes.extend(mode_edits);
         notices.extend(mode_notices);
     }
@@ -1052,58 +1052,8 @@ pub(super) fn wrapper_args(
     })
 }
 
-const WEAK_MODE_NOTICE: &str = "`--mode weak` was removed in v4. Replace it with `--mode exact` and set `duplication.normalization.ignoreStringValues: true` in the Fallow config.";
-const SEMANTIC_MODE_NOTICE: &str = "`--mode semantic` rewrote to `--mode loose`, which defaults `consistentIdentifiers` to `true` in v4. Set `duplication.normalization.consistentIdentifiers: false` in the Fallow config to keep v3 matches.";
-
-fn is_duplication(tokens: &[Token<'_>]) -> bool {
-    matches!(
-        first_subcommand(tokens).map(|index| tokens[index].text),
-        Some("dupes" | "duplication")
-    )
-}
-
-fn duplication_mode_changes(tokens: &[Token<'_>]) -> (Vec<Change>, Vec<String>) {
-    let mut changes = Vec::new();
-    let mut saw_weak = false;
-    let mut saw_semantic = false;
-    let mut index = 0;
-    while index < tokens.len() {
-        let token = &tokens[index];
-        if let Some(value) = token.text.strip_prefix("--mode=") {
-            match value.to_ascii_lowercase().as_str() {
-                "strict" | "mild" => changes.push(token.replace("--mode=exact".to_owned())),
-                "semantic" => {
-                    changes.push(token.replace("--mode=loose".to_owned()));
-                    saw_semantic = true;
-                }
-                "weak" => saw_weak = true,
-                _ => {}
-            }
-        } else if token.text == "--mode"
-            && let Some(next) = tokens.get(index + 1)
-        {
-            match next.text.to_ascii_lowercase().as_str() {
-                "strict" | "mild" => changes.push(next.replace("exact".to_owned())),
-                "semantic" => {
-                    changes.push(next.replace("loose".to_owned()));
-                    saw_semantic = true;
-                }
-                "weak" => saw_weak = true,
-                _ => {}
-            }
-            index += 1;
-        }
-        index += 1;
-    }
-    let mut notices = Vec::new();
-    if saw_weak {
-        notices.push(WEAK_MODE_NOTICE.to_owned());
-    }
-    if saw_semantic {
-        notices.push(SEMANTIC_MODE_NOTICE.to_owned());
-    }
-    (changes, notices)
-}
+#[path = "duplication_args.rs"]
+mod duplication_args;
 
 fn include_dupes_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     if is_dead_code(tokens) { tokens } else { &[] }
@@ -1117,44 +1067,6 @@ fn include_dupes_changes(tokens: &[Token<'_>]) -> Vec<Change> {
         .collect()
 }
 
-fn dupes_baseline_changes(tokens: &[Token<'_>]) -> Vec<Change> {
-    tokens
-        .iter()
-        .filter_map(|token| {
-            let (flag, rest) = token
-                .text
-                .split_at(token.text.find('=').unwrap_or(token.text.len()));
-            (flag == "--dupes-baseline")
-                .then(|| token.replace(format!("--duplication-baseline{rest}")))
-        })
-        .collect()
-}
-
-/// The words in which `--dupes-baseline` belongs to `audit`, `review`,
-/// `baselines prune` or `config baselines prune`.
-fn dupes_baseline_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
-    dupes_baseline_subcommand_end(tokens).map_or(&[], |index| &tokens[index + 1..])
-}
-
-fn dupes_baseline_subcommand_end(tokens: &[Token<'_>]) -> Option<usize> {
-    let index = first_subcommand(tokens)?;
-    let tail = &tokens[index + 1..];
-    match tokens[index].text {
-        "audit" | "review" => Some(index),
-        "baselines" => first_word(tail)
-            .filter(|&pos| tail[pos].text == "prune")
-            .map(|pos| index + 1 + pos),
-        "config" => {
-            let baselines = first_word(tail).filter(|&pos| tail[pos].text == "baselines")?;
-            let after_baselines = &tail[baselines + 1..];
-            first_word(after_baselines)
-                .filter(|&pos| after_baselines[pos].text == "prune")
-                .map(|pos| index + 1 + baselines + 1 + pos)
-        }
-        _ => None,
-    }
-}
-
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
     let audit = is_audit(tokens);
     let policy = explicit_audit_policy(tokens);
@@ -1163,11 +1075,11 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
     let drop_issues =
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = summary_changes(line, tokens);
-    changes.extend(dupes_baseline_changes(dupes_baseline_args(tokens)));
+    changes.extend(duplication_args::dupes_baseline_changes(
+        duplication_args::dupes_baseline_args(tokens),
+    ));
     changes.extend(include_dupes_changes(include_dupes_args(tokens)));
-    if is_duplication(tokens) {
-        changes.extend(duplication_mode_changes(tokens).0);
-    }
+    changes.extend(duplication_args::changes_for_command(tokens));
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -1685,9 +1597,7 @@ fn rewrite_invocations(
         if starts_command {
             let options = options_part(args);
             audit_notices(options, preserve, notices);
-            if is_duplication(options) {
-                notices.extend(duplication_mode_changes(options).1);
-            }
+            notices.extend(duplication_args::notices_for_command(options));
             if let Some(reason) = manual_skip_reason(invocation, tokens[launcher].text, args) {
                 skipped.push(reason);
                 continue;
@@ -1972,57 +1882,6 @@ mod tests {
         assert_eq!(
             rewrite("npx fallow dupes --mode mild"),
             "npx fallow duplication --mode exact"
-        );
-        assert_eq!(
-            rewrite("fallow dupes --mode strict"),
-            "fallow duplication --mode exact"
-        );
-        assert_eq!(
-            rewrite("fallow duplication --mode=mild"),
-            "fallow duplication --mode=exact"
-        );
-        for (cmd, expected_rewrite) in [
-            (
-                "fallow dupes --mode semantic",
-                "fallow duplication --mode loose",
-            ),
-            (
-                "fallow duplication --mode=semantic",
-                "fallow duplication --mode=loose",
-            ),
-        ] {
-            let result = rewrite_command(cmd);
-            assert_eq!(result.text.as_deref(), Some(expected_rewrite), "{cmd}");
-            assert!(
-                result
-                    .notices
-                    .iter()
-                    .any(|n| n.contains("duplication.normalization.consistentIdentifiers: false")),
-                "{cmd}: {:?}",
-                result.notices
-            );
-        }
-        for cmd in ["fallow dupes --mode weak", "fallow duplication --mode=weak"] {
-            let result = rewrite_command(cmd);
-            assert!(
-                result
-                    .notices
-                    .iter()
-                    .any(|n| n.contains("duplication.normalization.ignoreStringValues: true")),
-                "{cmd}: {:?}",
-                result.notices
-            );
-        }
-        let wrapped = wrapper_args("duplication", "", "--mode=mild").unwrap();
-        assert_eq!(wrapped.value, "--mode=exact");
-        let wrapped_weak = wrapper_args("duplication", "", "--mode weak").unwrap();
-        assert!(
-            wrapped_weak
-                .notices
-                .iter()
-                .any(|n| n.contains("duplication.normalization.ignoreStringValues: true")),
-            "{:?}",
-            wrapped_weak.notices
         );
         assert_eq!(
             rewrite("fallow health --fail-on-issues --format json"),

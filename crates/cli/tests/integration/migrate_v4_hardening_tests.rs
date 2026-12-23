@@ -636,7 +636,7 @@ fn a_child_keeps_its_v3_mode_after_an_earlier_migration_of_the_parent() {
 }
 
 #[test]
-fn extends_preserves_v3_semantic_and_explicit_parent_normalization_in_json_and_toml() {
+fn extends_preserves_v3_semantic_and_weak_parent_normalization_in_json_and_toml() {
     use fallow_config::{ConfigLoadOptions, DetectionMode, FallowConfig, ResolvedNormalization};
 
     // 1. JSON and TOML base with only `duplication.mode = "semantic"` + child extending it:
@@ -721,6 +721,11 @@ fn extends_preserves_v3_semantic_and_explicit_parent_normalization_in_json_and_t
             "{base_name}: parent ignoreStringValues = false must be preserved for weak child"
         );
     }
+}
+
+#[test]
+fn extends_preserves_parent_normalization_for_mild_and_semantic_children() {
+    use fallow_config::{ConfigLoadOptions, FallowConfig, ResolvedNormalization};
 
     // 3. Parent with `mode = "mild"` + `normalization.ignoreIdentifiers = true` + extending child:
     // v3 defaulted consistentIdentifiers to false for all modes; child must load with false.
@@ -821,6 +826,11 @@ fn extends_preserves_v3_semantic_and_explicit_parent_normalization_in_json_and_t
             "parent consistentIdentifiers = true must be preserved for semantic child"
         );
     }
+}
+
+#[test]
+fn extends_preserves_parent_normalization_across_multi_level_and_sibling_chains() {
+    use fallow_config::{ConfigLoadOptions, FallowConfig, ResolvedNormalization};
 
     // 6. Unchanged parent with `mode = "exact"` + `normalization.ignoreNumericValues = true` + `mild` child:
     // child must keep ignoreNumericValues = true after migration + reload.
@@ -894,46 +904,49 @@ fn extends_preserves_v3_semantic_and_explicit_parent_normalization_in_json_and_t
             "leaf mode must not cause intermediate mild config to drop base ignoreNumericValues=true"
         );
     }
+}
+
+#[test]
+fn extends_preserves_parent_normalization_across_sibling_extends_branch() {
+    use fallow_config::{ConfigLoadOptions, FallowConfig, ResolvedNormalization};
 
     // 8. Sibling branch in extends array: leaf extends `["loose.json", "mid.json"]`,
     // `mid.json` extends `base.json` (only `ignoreNumericValues = true`) and sets `mode = "mild"`:
     // sibling `loose.json` must not cause `mid.json` to lose `ignoreNumericValues = true`.
-    {
-        let (dir, output) = migrate_project(
-            &[
-                ("package.json", r#"{"name":"app"}"#),
-                (
-                    "base.json",
-                    r#"{"duplication":{"normalization":{"ignoreNumericValues":true}}}"#,
-                ),
-                ("loose.json", r#"{"duplication":{"mode":"loose"}}"#),
-                (
-                    "mid.json",
-                    r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
-                ),
-                (
-                    ".fallowrc.json",
-                    r#"{"extends":["./loose.json","./mid.json"]}"#,
-                ),
-            ],
-            &["--write"],
-        );
-        assert_eq!(output.code, 0, "{}", output.stderr);
-        let loaded_mid = FallowConfig::load_for_root(
-            &dir.path().join("mid.json"),
-            dir.path(),
-            ConfigLoadOptions::new(false),
-        )
-        .expect("mid.json with loose.json sibling should load");
-        let resolved = ResolvedNormalization::resolve(
-            loaded_mid.duplication.mode,
-            &loaded_mid.duplication.normalization,
-        );
-        assert!(
-            resolved.ignore_numeric_values,
-            "sibling loose.json must not cause mid.json to drop base ignoreNumericValues=true"
-        );
-    }
+    let (dir, output) = migrate_project(
+        &[
+            ("package.json", r#"{"name":"app"}"#),
+            (
+                "base.json",
+                r#"{"duplication":{"normalization":{"ignoreNumericValues":true}}}"#,
+            ),
+            ("loose.json", r#"{"duplication":{"mode":"loose"}}"#),
+            (
+                "mid.json",
+                r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"extends":["./loose.json","./mid.json"]}"#,
+            ),
+        ],
+        &["--write"],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let loaded_mid = FallowConfig::load_for_root(
+        &dir.path().join("mid.json"),
+        dir.path(),
+        ConfigLoadOptions::new(false),
+    )
+    .expect("mid.json with loose.json sibling should load");
+    let resolved = ResolvedNormalization::resolve(
+        loaded_mid.duplication.mode,
+        &loaded_mid.duplication.normalization,
+    );
+    assert!(
+        resolved.ignore_numeric_values,
+        "sibling loose.json must not cause mid.json to drop base ignoreNumericValues=true"
+    );
 }
 
 #[test]
