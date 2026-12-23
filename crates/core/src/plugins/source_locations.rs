@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::{Plugin, PluginResult, UsedExportRule, config_parser};
+use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 use crate::discover::project_read;
 
 /// Extensions of a location that names one source file, not a directory or an
@@ -117,33 +117,50 @@ impl<'a> SourceLocations<'a> {
     /// `result`. The patterns replace the static defaults only for a config in
     /// the plugin root, because a config below the root is another project.
     pub(super) fn apply(&self, plugin: &dyn Plugin, result: &mut PluginResult) {
-        if !self.has_moved() {
-            return;
+        if self.has_moved() {
+            self.replace(
+                plugin,
+                &plugin.entry_pattern_rules(),
+                &plugin.used_export_rules(),
+                result,
+            );
         }
+    }
+
+    /// [`Self::apply`], and the default locations of a config below the plugin
+    /// root. The static patterns do not match the files of that app.
+    pub(super) fn apply_to_app(&self, plugin: &dyn Plugin, result: &mut PluginResult) {
+        if self.is_root_config() {
+            self.apply(plugin, result);
+        } else {
+            self.replace(
+                plugin,
+                &plugin.entry_pattern_rules(),
+                &plugin.used_export_rules(),
+                result,
+            );
+        }
+    }
+
+    fn is_root_config(&self) -> bool {
         let config_dir = self.config_path.parent().unwrap_or(self.root);
-        let is_root_config = config_parser::lexical_normalize(config_dir)
-            == config_parser::lexical_normalize(self.root);
+        config_parser::lexical_normalize(config_dir) == config_parser::lexical_normalize(self.root)
+    }
+
+    /// [`Self::apply`] with `entries` and `exports` in place of the static
+    /// rules, also when the config moves no location.
+    pub(super) fn replace(
+        &self,
+        plugin: &dyn Plugin,
+        entries: &[PathRule],
+        exports: &[UsedExportRule],
+        result: &mut PluginResult,
+    ) {
+        let is_root_config = self.is_root_config();
         result.accumulate_config_entry_patterns = true;
         result.replace_entry_patterns = is_root_config;
         result.replace_used_export_rules = is_root_config;
-        for rule in plugin.entry_pattern_rules() {
-            for pattern in self.patterns(&rule.pattern) {
-                let mut moved = rule.clone();
-                moved.parent_relative = pattern.starts_with("../");
-                moved.package_relative = !moved.parent_relative;
-                moved.default_name = (pattern == rule.pattern).then(|| pattern.clone());
-                moved.pattern = pattern;
-                result.entry_patterns.push(moved);
-            }
-        }
-        for rule in plugin.used_export_rules() {
-            for pattern in self.patterns(&rule.path.pattern) {
-                let mut moved = UsedExportRule::new(pattern, rule.exports.iter().cloned());
-                moved.path.parent_relative = moved.path.pattern.starts_with("../");
-                moved.path.package_relative = !moved.path.parent_relative;
-                result.used_exports.push(moved);
-            }
-        }
+        self.add_rules(entries, exports, result);
         for pattern in plugin.always_used() {
             result.always_used_files.extend(
                 self.patterns(pattern)
@@ -151,6 +168,46 @@ impl<'a> SourceLocations<'a> {
                     .filter(|moved| moved != pattern && !moved.starts_with("../")),
             );
         }
+    }
+
+    /// Add `entries` and `exports` for the configured locations to `result`.
+    pub(super) fn add_rules(
+        &self,
+        entries: &[PathRule],
+        exports: &[UsedExportRule],
+        result: &mut PluginResult,
+    ) {
+        for rule in entries {
+            result.entry_patterns.extend(self.moved_rules(rule));
+        }
+        for rule in exports {
+            result
+                .used_exports
+                .extend(self.moved_rules(&rule.path).map(|path| UsedExportRule {
+                    path,
+                    exports: rule.exports.clone(),
+                }));
+        }
+    }
+
+    /// `rule` for each configured location.
+    fn moved_rules(&self, rule: &PathRule) -> impl Iterator<Item = PathRule> {
+        let exclude_globs: Vec<String> = rule
+            .exclude_globs
+            .iter()
+            .flat_map(|glob| self.patterns(glob))
+            .collect();
+        self.patterns(&rule.pattern)
+            .into_iter()
+            .map(move |pattern| {
+                let mut moved = rule.clone();
+                moved.exclude_globs.clone_from(&exclude_globs);
+                moved.parent_relative = pattern.starts_with("../");
+                moved.package_relative = !moved.parent_relative;
+                moved.default_name = (pattern == rule.pattern).then(|| pattern.clone());
+                moved.pattern = pattern;
+                moved
+            })
     }
 
     /// `pattern` for each configured location. A pattern outside the added

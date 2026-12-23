@@ -1,7 +1,7 @@
 //! Astro framework plugin.
 //!
-//! Detects Astro projects and marks pages, layouts, content, and middleware
-//! as entry points. Parses astro.config to extract referenced dependencies,
+//! Detects Astro projects and marks pages, content, and middleware as entry
+//! points. A layout is used only when a file imports or names it. Parses astro.config to extract referenced dependencies,
 //! the Vite aliases, and the Starlight `components` overrides and `customCss`
 //! entries. Reads the `layout` of Markdown pages and the request handler.
 //! `srcDir` moves each source location.
@@ -14,9 +14,11 @@ use oxc_ast::ast::{
 };
 
 use super::source_locations::{SourceLocations, is_active_config};
-use super::{Plugin, PluginResult, config_parser};
+use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 use crate::discover::project_read;
 
+#[path = "astro_config_mentions.rs"]
+mod config_mentions;
 #[path = "astro_frontmatter_layout.rs"]
 mod frontmatter_layout;
 #[path = "astro_request_handler.rs"]
@@ -24,9 +26,22 @@ mod request_handler;
 
 const ENABLERS: &[&str] = &["astro"];
 
+const PAGES_PATTERN: &str = "src/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}";
+const LAYOUTS_PATTERN: &str = "src/layouts/**/*.astro";
+const COMPONENT_PAGES_PATTERN: &str = "src/pages/**/*.{tsx,jsx}";
+
+/// The files in the pages directory that Astro does not route. An endpoint is
+/// a `.ts` or `.js` file. Astro skips each file and directory with a name that
+/// starts with `_`. Markdown stays an entry point there, because a content
+/// collection can read it.
+const UNROUTED_PAGES: &[&str] = &[
+    "src/pages/**/*.{tsx,jsx,mts,mjs,cts,cjs}",
+    "src/pages/**/_*.{astro,ts,js}",
+    "src/pages/**/_*/**/*.{astro,ts,js}",
+];
+
 const ENTRY_PATTERNS: &[&str] = &[
-    "src/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}",
-    "src/layouts/**/*.astro",
+    PAGES_PATTERN,
     "src/content/**/*.{ts,js,mts,mjs,cts,cjs,md,mdx}",
     "src/middleware.{js,ts,mjs,mts,cjs,cts}",
     "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
@@ -121,7 +136,6 @@ impl Plugin for AstroPlugin {
     fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
         vec![
             ("src/pages/**/*.{astro,md,mdx}", PAGE_EXPORTS),
-            ("src/pages/**/*.{tsx,jsx}", COMPONENT_PAGE_EXPORTS),
             ("src/pages/**/*.{ts,js,mts,mjs,cts,cjs}", ENDPOINT_EXPORTS),
             ("src/middleware.{js,ts,mjs,mts,cjs,cts}", MIDDLEWARE_EXPORTS),
             (
@@ -142,6 +156,20 @@ impl Plugin for AstroPlugin {
         ]
     }
 
+    fn entry_pattern_rules(&self) -> Vec<PathRule> {
+        ENTRY_PATTERNS
+            .iter()
+            .map(|pattern| {
+                let rule = PathRule::from_static(pattern);
+                if *pattern == PAGES_PATTERN {
+                    rule.with_excluded_globs(UNROUTED_PAGES.iter().copied())
+                } else {
+                    rule
+                }
+            })
+            .collect()
+    }
+
     fn resolve_package_json(&self, pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
         result.set_production_output_bundling(super::production_output::astro_package_bundling(
@@ -152,7 +180,7 @@ impl Plugin for AstroPlugin {
             .iter()
             .any(|name| project_read::is_probed_file(&root.join(name)));
         if !has_config {
-            frontmatter_layout::credit_page_layouts(&mut result, SRC_DIR, root);
+            frontmatter_layout::credit_layouts(&mut result, SRC_DIR, root);
             request_handler::credit_default(&mut result, root);
         }
         result
@@ -200,9 +228,23 @@ impl AstroPlugin {
         }
         let mut locations = SourceLocations::new(ast.path, root);
         locations.add(SRC_DIR, &ast.option_paths(&["srcDir"]));
-        locations.apply(self, result);
+        locations.apply_to_app(self, result);
+        let mentions = config_mentions::ConfigMentions::read(ast);
+        if mentions.pages {
+            locations.add_rules(
+                &[PathRule::from_static(PAGES_PATTERN)],
+                &[UsedExportRule::from_static(
+                    COMPONENT_PAGES_PATTERN,
+                    COMPONENT_PAGE_EXPORTS,
+                )],
+                result,
+            );
+        }
+        if mentions.layouts {
+            locations.add_rules(&[PathRule::from_static(LAYOUTS_PATTERN)], &[], result);
+        }
         for src in locations.paths(SRC_DIR) {
-            frontmatter_layout::credit_page_layouts(result, src, root);
+            frontmatter_layout::credit_layouts(result, src, root);
             request_handler::credit(result, ast, src, root);
         }
     }

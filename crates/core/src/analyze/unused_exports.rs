@@ -117,8 +117,10 @@ pub(super) fn compile_plugin_matchers(
 /// The plugins whose used-export rules name a module contract: a loader reads
 /// the same export names from each matching file, so those names are not
 /// duplicates. TanStack Router reads the route exports. Kysely reads `up` and
-/// `down` from each migration file (issue #5294).
-const DUPLICATE_EXPORT_CONTRACT_PLUGINS: &[&str] = &[TANSTACK_ROUTER_PLUGIN_NAME, "kysely"];
+/// `down` from each migration file (issue #5294). Astro reads `Props` from each
+/// component.
+const DUPLICATE_EXPORT_CONTRACT_PLUGINS: &[&str] =
+    &[TANSTACK_ROUTER_PLUGIN_NAME, "kysely", "astro"];
 
 /// Compile the module contract export rules for duplicate-export filtering.
 fn compile_duplicate_export_contract_matchers(

@@ -153,6 +153,20 @@ fn remix_root_and_client_data_exports_are_covered() {
 }
 
 #[test]
+fn remix_reports_files_of_a_route_folder_that_it_does_not_load() {
+    let root = fixture_path("remix-flat-routes");
+    let config = create_config(root.clone());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        ["app/routes/a/nested/route.tsx", "app/routes/a/unused.ts"]
+    );
+}
+
+#[test]
 fn remix_generated_route_type_imports_are_not_unresolved() {
     let root = fixture_path("remix-conventions");
     let config = create_config(root.clone());

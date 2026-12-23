@@ -1,31 +1,43 @@
-//! The `layout` property in the frontmatter of Markdown and MDX pages.
+//! The `layout` property in the frontmatter of Markdown and MDX files.
 //!
-//! Astro wraps the page in the component that `layout` names. No import names
-//! that component, and it can be outside `src/layouts/`.
+//! Astro wraps the file in the component that `layout` names. No import names
+//! that component, and it can be outside `src/layouts/`. A page always has this
+//! behavior. A file outside `src/pages/` has it when a module imports the file,
+//! and an MDX entry of a content collection has it too.
 
 use std::path::{Path, PathBuf};
 
 use super::super::alias_replacement::resolve_tsconfig_target;
 use super::super::config_parser::{is_relative_specifier, lexical_normalize};
-use super::super::{PluginResult, project_glob};
+use super::super::{PathRule, PluginResult, project_glob};
 
-/// The Markdown pages below the source directory.
-const MARKDOWN_PAGES: &str = "pages/**/*.{md,mdx}";
+/// The Markdown files of an Astro directory.
+const MARKDOWN_FILES: &str = "**/*.{md,mdx}";
 
 /// The maximum number of entries that [`may_hold_markdown`] reads.
 const MARKDOWN_PROBE_ENTRIES: usize = 1_000;
 
 const FENCE: &str = "---";
 
-/// Mark the layout component of each Markdown page as used. `src` is the
-/// source directory relative to `root`.
-pub(super) fn credit_page_layouts(result: &mut PluginResult, src: &str, root: &Path) {
-    let src = root.join(src);
-    let pages = src.join("pages");
-    if !pages.is_dir() || !(src.is_symlink() || may_hold_markdown(pages)) {
+/// Mark the layout component of each Markdown file as used. `src` is the
+/// source directory relative to `root`. Without a layout directory, only the
+/// pages count, so the Markdown of a large content directory stays unread.
+pub(super) fn credit_layouts(result: &mut PluginResult, src: &str, root: &Path) {
+    let src_dir = root.join(src);
+    let has_layouts = src_dir.join("layouts").is_dir();
+    let base = if has_layouts {
+        src_dir.clone()
+    } else {
+        src_dir.join("pages")
+    };
+    if !base.is_dir() || !(src_dir.is_symlink() || may_hold_markdown(base.clone())) {
         return;
     }
-    for page in project_glob::expand(&src, MARKDOWN_PAGES, root).paths {
+    let files = project_glob::expand(&base, MARKDOWN_FILES, root);
+    if files.truncated && has_layouts {
+        push_layout_directory(result, src);
+    }
+    for page in files.paths {
         let layout = crate::discover::project_read::read_project_file(root, &page)
             .and_then(|source| frontmatter_layout(&source));
         let Some(path) = layout.and_then(|layout| layout_path(&layout, &page, root)) else {
@@ -37,7 +49,19 @@ pub(super) fn credit_page_layouts(result: &mut PluginResult, src: &str, root: &P
     }
 }
 
-/// Whether the glob expansion of [`MARKDOWN_PAGES`] can find a page.
+/// Keep each layout, because the Markdown files that can name one are not all
+/// known.
+fn push_layout_directory(result: &mut PluginResult, src: &str) {
+    let mut rule = PathRule::new(fallow_config::glob_validation::literal_dir_glob(
+        src,
+        "layouts/**/*.astro",
+    ));
+    rule.parent_relative = rule.pattern.starts_with("../");
+    rule.package_relative = !rule.parent_relative;
+    result.entry_patterns.push(rule);
+}
+
+/// Whether the glob expansion of [`MARKDOWN_FILES`] can find a page.
 ///
 /// The expansion compiles a glob and loads the ignore rules above the pages
 /// for each workspace, and most Astro packages of a monorepo have no Markdown
@@ -140,7 +164,7 @@ mod tests {
         );
 
         let mut result = PluginResult::default();
-        credit_page_layouts(&mut result, "src", root);
+        credit_layouts(&mut result, "src", root);
 
         let mut files: Vec<String> = result
             .setup_files

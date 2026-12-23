@@ -195,12 +195,16 @@ A plugin with more detail also has its own section in this file.
 - **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.
   - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
   - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
-  - The `layout` in the frontmatter of a Markdown or MDX page is a used file. Without a config file, the package hook reads the pages in `src`.
+  - The `layout` in the frontmatter of a Markdown or MDX file in the source directory is a used file. Without a `layouts` directory, the plugin reads only the pages.
+  - A page is an `.astro`, `.ts`, `.js` or Markdown file. A file or directory name that starts with `_` makes no route. A layout is not an entry point.
+  - An integration or a remark plugin can load such a file by name. When the config, or a local module that it loads, has `pages/` or `layouts/` in its text, or sets the layout in the frontmatter, the whole directory stays an entry point (`astro_config_mentions.rs`).
 - **SvelteKit**: the imported packages, and `alias` and `files` below `kit` in `svelte.config.*` or in the `sveltekit(...)` call of `vite.config.*`.
   - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
   - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
   - An alias with `/*` at the end of the name and the target maps each path below the target.
 - **Remix**: `appDirectory` in `remix.config.*` and in the `vitePlugin(...)` call of `@remix-run/dev` moves `app`.
+  - Remix 2 loads a file directly in `app/routes`, and the `route` or `index` file of a folder directly in `app/routes`. Only these files are entry points when the config certainly has the default routes.
+  - Each file in `app/routes` stays an entry point for Remix 1, an unknown version, the `routes` or `presets` option, the `v3_routeConfig` flag, or options that are not static.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
   - A relative directory in `imports.dirs` resolves against the source directory.
@@ -884,6 +888,8 @@ therefore needs no second list for the moved location.
 - A config in the plugin root replaces the static entry patterns and used
   exports. An old module in the default location then becomes a finding. The
   static always-used files stay. A config below the root only adds patterns.
+  Astro and Remix also add the default locations of such a config, because the
+  static patterns do not match the files of that app.
 
 ## Entries that a source file declares
 

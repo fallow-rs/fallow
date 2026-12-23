@@ -29,6 +29,29 @@ fn astro_template_script_src_and_inline_imports_are_followed() {
 }
 
 #[test]
+fn astro_reports_convention_files_that_it_does_not_load() {
+    let root = fixture_path("astro-conventions");
+    let config = create_config(root.clone());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        [
+            "src/layouts/Unused.astro",
+            "src/pages/_unused.astro",
+            "src/pages/helper.tsx"
+        ]
+    );
+    assert!(
+        results.duplicate_exports.is_empty(),
+        "Astro reads `Props` from each component: {:?}",
+        results.duplicate_exports
+    );
+}
+
+#[test]
 fn astro_current_convention_files_and_exports_are_covered() {
     let root = fixture_path("astro-conventions");
     let config = create_config(root.clone());
