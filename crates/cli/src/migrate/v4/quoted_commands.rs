@@ -1,6 +1,7 @@
 //! Commands in a quoted argument, as in `concurrently "fallow check" "tsc"`,
 //! and in a command substitution.
 
+use super::super::health_gates::{HealthGateOptions, SecurityScope};
 use super::{
     Change, Rewrite, Token, command_position, commands, invocation_text, is_fallow, paths,
     rewrite_command_inner,
@@ -186,14 +187,16 @@ const MAX_DEPTH: usize = 4;
 pub(super) struct Mode {
     pub health_gates: bool,
     pub preserve: bool,
+    pub security: SecurityScope,
     depth: usize,
 }
 
 impl Mode {
-    pub(super) const fn gates(preserve: bool) -> Self {
+    pub(super) const fn gates(gates: HealthGateOptions) -> Self {
         Self {
             health_gates: true,
-            preserve,
+            preserve: gates.preserve,
+            security: gates.security,
             depth: 0,
         }
     }
@@ -294,17 +297,13 @@ pub(super) fn check(
     }
 }
 
-/// Notes for the commands in `$(...)`. The rewrite does not edit them.
-pub(super) fn substitutions(line: &str, mode: Mode) -> Vec<String> {
-    let mut notes = Vec::new();
-    let Some(mode) = mode.nested() else {
-        return notes;
-    };
+/// The outer texts in `$(...)` of a line.
+pub(super) fn substitution_texts(line: &str) -> impl Iterator<Item = &str> {
     let mut done = 0;
-    for (at, open) in line.match_indices("$(") {
-        // The rewrite of the outer command reads a substitution inside it.
+    line.match_indices("$(").filter_map(move |(at, open)| {
+        // The caller reads a substitution inside another one.
         if at < done {
-            continue;
+            return None;
         }
         let rest = &line[at + open.len()..];
         let mut depth = 1_usize;
@@ -315,11 +314,47 @@ pub(super) fn substitutions(line: &str, mode: Mode) -> Vec<String> {
                 _ => {}
             }
             depth == 0
-        });
-        let Some(inner) = end.map(|end| &rest[..end]) else {
-            continue;
+        })?;
+        done = at + open.len() + end;
+        Some(&rest[..end])
+    })
+}
+
+/// Programs that run each quoted argument as a command line. The rewrite does
+/// not edit these arguments.
+const QUOTED_RUNNERS: &[&str] = &["entr", "eval", "onchange", "parallel", "retry", "ssh", "su"];
+
+/// The commands in the quotes of a command that is not Fallow itself. A
+/// launcher can come before the program that runs the quotes, as in
+/// `timeout 9 bash -c "..."`.
+pub(super) fn nested_commands(line: &str, tokens: &[Token<'_>]) -> Vec<String> {
+    for (at, token) in tokens.iter().enumerate() {
+        let name = token.text.rsplit(['/', '\\']).next().unwrap_or_default();
+        let args = &tokens[at + 1..];
+        if at == 0 && TEXT_PROGRAMS.contains(&name) {
+            break;
+        }
+        let indexes = match Commands::of(name) {
+            Some(commands) => commands.indexes(args),
+            None if QUOTED_RUNNERS.contains(&name) => (0..args.len()).collect(),
+            None => continue,
         };
-        done = at + open.len() + inner.len();
+        return indexes
+            .into_iter()
+            .filter_map(|index| quoted(line, args.get(index)?))
+            .map(|(start, end)| line[start..end].replace("\\\"", "\""))
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Notes for the commands in `$(...)`. The rewrite does not edit them.
+pub(super) fn substitutions(line: &str, mode: Mode) -> Vec<String> {
+    let mut notes = Vec::new();
+    let Some(mode) = mode.nested() else {
+        return notes;
+    };
+    for inner in substitution_texts(line) {
         if !inner.contains("fallow") {
             continue;
         }

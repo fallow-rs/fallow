@@ -917,7 +917,12 @@ For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ONLY_RULES: cycles`.
 issue types. The note has the file, the line and the `fallow architecture`
 command with the options that both commands have. There is no note when the
 same script or CI job also runs `fallow architecture` or a bare `fallow`
-command. The migration does not add the command.
+command. The migration does not add the command. For a `dead-code` call that
+another program starts, such as `timeout 300 fallow dead-code`, and for a call
+in program code, the migration prints a required step with each location. The
+step has the `--root` and `--config` options of the call. The migration prints
+no step when `fallow architecture` always runs in the same script or in the
+steps of the same job.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
@@ -1844,9 +1849,20 @@ defaults to `true` and excludes all detected test files (including `**/test/**`,
 is `false`.
 
 To keep the exact v3 file set, `migrate v4` writes `duplication.tests.ignore`
-set to `false` and adds those four patterns to `duplication.ignore` when the
-config has a `threshold`, a duplication baseline or `ignoredClones`, and always
-with `--preserve-v3-defaults`. Remove those settings to use the v4 default.
+set to `false` and adds those four patterns to `duplication.ignore`. It does
+this when the config has one of these settings, and always with
+`--preserve-v3-defaults`:
+
+- a `threshold`, a duplication baseline or `ignoredClones`
+- the severity `error` for `introduced-clone-group`, in `rules` or in an
+  override
+- `audit.failOnFindings: true`, unless `audit.duplication` is `false` or
+  `introduced-clone-group` is `off`
+
+To use the v4 file set, set `duplication.tests.ignore` to `true` and remove
+the four patterns. When the config already has a `duplication` section with only
+v4 names, the migration does not change it. It prints a required step with the
+settings for each file set.
 
 When a v3 config sets `ignoreDefaults: false` or configures `tests.minTokens`
 or `tests.minLines` without setting `tests.ignore`, `migrate v4` sets
@@ -1857,7 +1873,9 @@ require Fallow 4.0 or later because Fallow 3.59 rejects that field.
 
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the `duplication.tests.ignore` and
-`duplication.ignore` settings as a manual step with the file and line.
+`duplication.ignore` settings as a manual step with the file and line. It does
+the same for a command that fails on each clone group, for example
+`fallow dupes --fail-on-issues`.
 V3 ignored `--threshold 0`, and v4 fails on any duplication above 0%. The
 migration tells you to remove the option. It also names `--dupes-threshold`,
 which v4 does not have.
@@ -1865,6 +1883,58 @@ which v4 does not have.
 If a config sets `ignoreDefaults: false` and extends a config that now has the
 patterns, the migration prints the `duplication.ignore` value that keeps the
 test files.
+
+### Gates that depend on a v3 default
+
+V4 lowers some rules from `error` to `warn`, so a command that failed on such a
+finding in v3 can pass in v4. The migration finds these commands in package
+scripts, CI files, shell scripts, task files and program code. It prints one
+required step with the file and line of each command and the `rules` settings
+that keep the gate. This covers `fallow audit`, `fallow health`,
+`fallow dead-code`, `fallow architecture`, a run without a command, and the
+steps of the Action and the GitLab template. The step does not name a command
+that also fails on warnings, or a rule that the config sets.
+
+A config with `boundaries` or with a `maxFileLines` limit gets this step also
+when the migration finds no command, because the user chose that check.
+
+A command can read the config of another directory, for example with `--root`,
+`--config`, `cd` or `working-directory`. The step then names that config, and
+the migration does not change it. For a workspace filter such as
+`pnpm --filter app`, or for program code that sets a working directory, the
+migration does not know the config. The step then says "the config that the
+command reads".
+
+`audit.worsened: error` is a choice for a gate that fails. For this setting the
+migration writes `error` for the complexity rules that the config does not set:
+`high-cyclomatic-complexity`, `high-cognitive-complexity` and
+`high-crap-score`. It also writes `long-file` when the config has a
+`maxFileLines` limit.
+
+A `fallow security` command is a gate with `--gate`, `--fail-on-findings` or
+`--ci`, or when a security rule has the severity `error`. The migration adds
+`--candidates` to such a command in a package script or a CI file, because v4
+otherwise exits 2 for findings without source evidence. Fallow 3.59 does not
+have this option. The migration does not add it when the config has
+`security.candidates`. If it cannot edit the command safely, it prints a
+required step with the file and line. It also prints the step for a command
+with `--root` or `--config`, and when another config of the project has
+`security.candidates`.
+
+Check these commands by hand:
+
+- a command that a program makes from variables
+- a command text in a JavaScript or TypeScript file that has no process call
+  and no export
+- a GitLab job that extends a job of another file: the scan does not follow
+  the `cd` of that job
+
+You can run the migration again on a migrated project. It then finds the same
+gates.
+
+`--fail-on-baseline-growth` exits 2 in the pull request that migrates, because
+the base branch still has the v3 baseline. Remove the option in that pull
+request, check the baseline by hand, and add the option again after the merge.
 
 The migration of Fallow 3.59 does not add the v3 file-set settings. If you
 already ran it, run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add

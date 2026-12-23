@@ -149,15 +149,25 @@ fn note(project: &Path, root: &Path, file: &Path, settings: &PathSettings) -> Op
     Some(message)
 }
 
-pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> String {
+/// The path from a package to the directory of the shared config above it.
+fn owner_dir(root: &Path, file: &Path) -> String {
     let dir = file.parent().unwrap_or(file);
-    let owner = root
-        .strip_prefix(dir)
+    root.strip_prefix(dir)
         .unwrap_or(root)
         .components()
         .map(|_| "..")
         .collect::<Vec<_>>()
-        .join("/");
+        .join("/")
+}
+
+/// The path from a package to the shared config above it.
+pub(super) fn owner_path(root: &Path, file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    format!("{}/{name}", owner_dir(root, file))
+}
+
+pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> String {
+    let owner = owner_dir(root, file);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let mut message = format!(
         "`{owner}/{name}` belongs to `{owner}`. This run does not change it. Run `fallow migrate v4` in that directory."

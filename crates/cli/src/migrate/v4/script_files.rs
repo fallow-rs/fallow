@@ -33,7 +33,7 @@ pub(super) fn other_files(
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
     disabled: &Disabled,
     gates: HealthGateOptions,
-    shared: &mut super::super::config_paths::SharedConfigs,
+    plan: &mut super::super::files::Plan,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
     let mut managed: Vec<std::path::PathBuf> = Vec::new();
@@ -57,7 +57,12 @@ pub(super) fn other_files(
             requests.script(&source);
             disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
         }
-        let mut notes = shared.source_notes(root, &path, &source);
+        plan.commands.extend(super::gate_commands::of_other_file(
+            &super::display_path(root, &path),
+            &path,
+            &source,
+        ));
+        let mut notes = plan.shared.source_notes(root, &path, &source);
         notes.extend(file_notes(&path, &source, gates));
         found.extend(
             notes
@@ -518,7 +523,7 @@ fn extract_toml_strings(slice: &str) -> Vec<String> {
 }
 
 fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -> Vec<String> {
-    let rewrite = rewrite_command_for_migration(candidate, gates.preserve);
+    let rewrite = rewrite_command_for_migration(candidate, gates);
     let suggestion = rewrite
         .text
         .map(|text| format!("Use `{}`.", text.trim()))

@@ -3,8 +3,8 @@
 use super::super::files::{Edit, Plan};
 use super::super::health_gates::HealthGateOptions;
 use super::{
-    CommandMode, Kind, Note, display_path, gitlab_audit, gitlab_document, package_json, support,
-    unused_inputs, workflow, wrapper_args,
+    CommandMode, Kind, Note, display_path, gate_commands, gitlab_audit, gitlab_document,
+    package_json, support, unused_inputs, workflow, wrapper_args,
 };
 
 fn add_file_notes(plan: &mut Plan, display: &str, notices: Vec<Note>, notes: Vec<Note>) {
@@ -76,6 +76,8 @@ impl Invocation {
             ),
         };
         add_file_notes(plan, &display, mode.notices, notes);
+        plan.commands
+            .extend(gate_commands::of_edited_file(&display, &after, kind));
         if after == edit.before() {
             return Ok(false);
         }
