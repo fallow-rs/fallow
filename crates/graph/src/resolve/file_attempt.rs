@@ -9,8 +9,8 @@ use oxc_resolver::{Resolution, ResolveError};
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
 use super::specifier::same_path;
 use super::style_context::is_style_file;
-use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
-use super::types::{ResolveContext, TsconfigError};
+use super::tsconfig_scope::config_owner;
+use super::types::{ConfigOwner, ResolveContext, TsconfigError};
 use crate::read_trace::Resolver;
 
 /// Return `true` for errors raised while loading a tsconfig file (as opposed to
@@ -107,10 +107,13 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
     specifier: &str,
 ) -> ResolveFileAttempt {
     super::work::note_oxc_resolve(specifier);
+    // The attempt below does not read the `paths` of a `jsconfig.json`. The
+    // caller then applies them, as after a tsconfig that failed to load.
+    let owned_by_jsconfig = config_owner(ctx, from_file) == ConfigOwner::Jsconfig;
     match resolve_file_in_root(ctx, resolver, from_file, specifier) {
         Ok(resolution) => ResolveFileAttempt::Resolved {
             resolution,
-            used_tsconfig_fallback: false,
+            used_tsconfig_fallback: owned_by_jsconfig,
         },
         Err(err) if is_tsconfig_error(&err) => {
             note_tsconfig_error(ctx, &err);
@@ -127,7 +130,7 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
             }
         }
         Err(_) => ResolveFileAttempt::Failed {
-            used_tsconfig_fallback: false,
+            used_tsconfig_fallback: owned_by_jsconfig,
         },
     }
 }
@@ -148,16 +151,23 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
 /// A root with no tsconfig on that walk keeps the tsconfig above it. A
 /// workspace package without its own tsconfig, analysed with `--root`, then
 /// keeps the `paths` of the monorepo tsconfig.
+///
+/// A file that a `jsconfig.json` contains also resolves without that
+/// discovery. The discovery does not know this file name, so it would take the
+/// aliases of a tsconfig in a parent directory.
 pub(super) fn resolve_file_in_root(
     ctx: &ResolveContext<'_>,
     resolver: &Resolver,
     from_file: &Path,
     specifier: &str,
 ) -> Result<Resolution, ResolveError> {
-    if root_tsconfigs_leave_file_unowned(ctx, from_file) {
-        resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
-    } else {
-        resolver.resolve_file(from_file, specifier)
+    match config_owner(ctx, from_file) {
+        ConfigOwner::Unowned | ConfigOwner::Jsconfig => {
+            resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
+        }
+        ConfigOwner::NoConfig | ConfigOwner::Tsconfig => {
+            resolver.resolve_file(from_file, specifier)
+        }
     }
 }
 
