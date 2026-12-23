@@ -733,8 +733,8 @@ fn apply_security_gate(
 /// Version 4002 covers the installed packages of the base run (#7016): the key
 /// has the dependency context, and the entry has the installed files that the
 /// run read.
-/// Version 4003 adds the request reads behind `?.` (#7334). An older snapshot
-/// has no candidates for them, so each one would count as new.
+/// Version 4003 adds the request reads behind `?.` (#7334). A snapshot of the
+/// default report can miss their candidates, so each one would count as new.
 const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
 
 #[derive(Debug, Clone, Default)]

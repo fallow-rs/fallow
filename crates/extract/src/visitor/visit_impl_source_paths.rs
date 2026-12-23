@@ -48,12 +48,16 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
                 expr = &member.object;
             }
             Expression::ChainExpression(chain) => {
-                let ChainElement::StaticMemberExpression(member) = &chain.expression else {
-                    return None;
-                };
                 optional = true;
-                properties.push(member.property.name.as_str());
-                expr = &member.object;
+                expr = match &chain.expression {
+                    ChainElement::StaticMemberExpression(member) => {
+                        properties.push(member.property.name.as_str());
+                        &member.object
+                    }
+                    // The parser puts the `!` of `req.query?.cmd!` in the chain.
+                    ChainElement::TSNonNullExpression(non_null) => &non_null.expression,
+                    _ => return None,
+                };
             }
             _ => return None,
         }
@@ -105,6 +109,8 @@ pub(super) fn request_chain_operands<'b, 'a>(
     let Some(mut spine) = operands.first().copied() else {
         return Vec::new();
     };
+    // No path crosses a computed key or a call, so only the names between the
+    // root and the first of them decide.
     loop {
         crate::cost::walk_step();
         spine = match unwrap_static_expr(spine) {
@@ -113,12 +119,11 @@ pub(super) fn request_chain_operands<'b, 'a>(
                 &member.object
             }
             Expression::ComputedMemberExpression(member) => {
-                // The key is not a name, so it separates the names around it.
-                properties.push("");
+                properties.clear();
                 &member.object
             }
             Expression::CallExpression(call) => {
-                properties.push("");
+                properties.clear();
                 &call.callee
             }
             Expression::AwaitExpression(await_expr) => &await_expr.argument,

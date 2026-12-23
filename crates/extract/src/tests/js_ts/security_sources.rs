@@ -718,8 +718,10 @@ fn a_request_read_behind_optional_chaining_gives_the_facts_of_the_plain_read() {
         "eval((await context.params)?.id);",
         "eval(req.body?.cmd!);",
         "log.info(req.body?.id);",
+        "log.info(req.body?.id!);",
         "log.info({ id: req.body?.id, email: req.body?.email });",
         "const cmd = req.query?.cmd; eval(cmd);",
+        "const cmd = req.query?.cmd!; eval(cmd);",
         "const cmd = req?.originalUrl; eval(cmd);",
         "const cmd = (await context.params)?.id; eval(cmd);",
         "const { cmd } = req?.query; eval(cmd);",
@@ -737,12 +739,16 @@ fn optional_chaining_gives_a_source_only_for_a_request_read() {
     for body in [
         "eval(event?.data);",
         "eval(event?.data.name);",
+        "eval(event?.data[0].req.body);",
+        "eval(cache?.get(key).req.query);",
         "const name = event?.data; eval(name);",
         "eval(db.query?.cmd);",
         "eval(context?.url);",
         "eval(req[key]?.cmd);",
     ] {
-        let info = parse_ts(&format!("function handle(event, req, key) {{ {body} }}"));
+        let info = parse_ts(&format!(
+            "function handle(event, req, cache, key) {{ {body} }}"
+        ));
         for sink in info.security_sinks() {
             assert_eq!(sink.arg_source_paths, Vec::<String>::new(), "{body}");
         }
