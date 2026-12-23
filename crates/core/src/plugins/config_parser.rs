@@ -23,7 +23,7 @@ use multi_config::find_default_export_array;
 #[path = "config_parser_string_values.rs"]
 mod string_values;
 pub(crate) use multi_config::find_config_objects;
-use string_values::{join_path_segments, path_argument, string_or_array_in};
+use string_values::{join_path_segments, path_argument, path_strings_in, string_or_array_in};
 #[path = "config_parser_alias_constant.rs"]
 mod alias_constant;
 #[path = "config_parser_alias_entry.rs"]
@@ -35,7 +35,7 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 mod path_helper;
 use path_helper::local_helper_call_path;
 #[cfg(test)]
-pub(crate) use path_helper::take_helper_lookups;
+pub(crate) use path_helper::take_helper_reads;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
@@ -1270,40 +1270,6 @@ fn is_import_meta_url_expression(expr: &Expression) -> bool {
             )
     } else {
         false
-    }
-}
-
-/// Extract an alias replacement string plus whether it was written as a plain
-/// bare string literal. A bare string literal (not starting with `./`/`../`/`/`)
-/// signals a potential package-to-package alias; a path expression
-/// (`path.resolve(...)`, `path.join(...)`, `fileURLToPath(...)`, `new URL(...)`)
-/// or a `./`-prefixed string is always a filesystem path. This is the
-/// filesystem-free discriminator the package-to-package gate relies on.
-fn alias_replacement_kinded(expr: &Expression, scope: PathScope<'_>) -> Option<(String, bool)> {
-    match expr {
-        Expression::ParenthesizedExpression(paren) => {
-            alias_replacement_kinded(&paren.expression, scope)
-        }
-        Expression::TSAsExpression(ts_as) => alias_replacement_kinded(&ts_as.expression, scope),
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            alias_replacement_kinded(&ts_sat.expression, scope)
-        }
-        Expression::StringLiteral(s) => {
-            let value = s.value.text().into_owned();
-            let is_bare =
-                !value.starts_with("./") && !value.starts_with("../") && !value.starts_with('/');
-            Some((value, is_bare))
-        }
-        // tsconfig `compilerOptions.paths` maps each key to an ARRAY of targets
-        // (`{ "@/*": ["./src/*"] }`); take the first entry, matching the prior
-        // non-kinded `expression_to_path_values().next()` behavior.
-        Expression::ArrayExpression(arr) => arr
-            .elements
-            .iter()
-            .find_map(ArrayExpressionElement::as_expression)
-            .and_then(|element| alias_replacement_kinded(element, scope)),
-        Expression::Identifier(id) => alias_constant::constant_replacement(id.name.as_str(), scope),
-        _ => alias_entry::path_value(expr, scope).map(|value| (value, false)),
     }
 }
 

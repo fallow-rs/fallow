@@ -230,8 +230,8 @@ mod tests {
         assert!(patterns(source).is_empty(), "{:?}", patterns(source));
     }
 
-    /// A helper lookup reads the top-level statements, so one lookup for each
-    /// directory makes the work quadratic in the size of the config.
+    /// The plugin resolves no local helper, so it must not read the program to
+    /// find one.
     #[test]
     fn many_directories_look_up_no_local_helper() {
         let statements = "setup();\n".repeat(200);
@@ -242,14 +242,14 @@ mod tests {
         );
         // A large source can parse on another thread, and the count is
         // thread-local, so the closure reads it.
-        let (patterns, lookups) =
+        let (patterns, reads) =
             config_parser::ParsedConfigAst::with(&source, Path::new("/repo/knexfile.js"), |ast| {
-                config_parser::take_helper_lookups();
+                config_parser::take_helper_reads();
                 let patterns = configured_entry_patterns(ast, Path::new("/repo"));
-                (patterns, config_parser::take_helper_lookups())
+                (patterns, config_parser::take_helper_reads())
             });
         assert_eq!(patterns, ["db/*.js"]);
-        assert_eq!(lookups, 0);
+        assert_eq!(reads, 0);
     }
 
     #[test]

@@ -2,11 +2,8 @@
 
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
-use super::alias_entry::object_alias_pairs;
-use super::{
-    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, find_stable_binding_init,
-    property_key_to_string,
-};
+use super::alias_entry::{alias_replacements_kinded, object_alias_pairs};
+use super::{MAX_ALIAS_RESOLVE_DEPTH, PathScope, find_stable_binding_init, property_key_to_string};
 
 /// Convert an alias object or `{ find, replacement }` array to alias tuples.
 ///
@@ -35,10 +32,13 @@ fn collect_alias_pairs_kinded(
             for prop in &obj.properties {
                 if let ObjectPropertyKind::ObjectProperty(prop) = prop
                     && let Some(find) = property_key_to_string(&prop.key)
-                    && let Some((replacement, is_bare)) =
-                        alias_replacement_kinded(&prop.value, scope)
                 {
-                    out.push((find, replacement, is_bare));
+                    let replacements = alias_replacements_kinded(&prop.value, scope);
+                    out.extend(
+                        replacements
+                            .into_iter()
+                            .map(|(replacement, is_bare)| (find.clone(), replacement, is_bare)),
+                    );
                 }
             }
         }
@@ -57,26 +57,28 @@ fn collect_alias_pairs_kinded(
     }
 }
 
-/// The alias replacement that a stable top-level constant holds, as in
+/// The alias replacements that a stable top-level constant holds, as in
 /// `const STUB = path.resolve(__dirname, "stub.ts")` with `replacement: STUB`.
 ///
 /// A chain of constants (`const A = B`) resolves up to
 /// [`MAX_ALIAS_RESOLVE_DEPTH`] hops. An array value gives no replacement, so
 /// that a constant that holds itself (`const A = [A]`) can not recurse.
-pub(super) fn constant_replacement(name: &str, scope: PathScope<'_>) -> Option<(String, bool)> {
+pub(super) fn constant_replacements(name: &str, scope: PathScope<'_>) -> Vec<(String, bool)> {
     let PathScope::Program(program) = scope else {
-        return None;
+        return Vec::new();
     };
     let mut name = name;
     for _ in 0..MAX_ALIAS_RESOLVE_DEPTH {
-        let init = find_stable_binding_init(program, name, false)?;
+        let Some(init) = find_stable_binding_init(program, name, false) else {
+            break;
+        };
         match init.get_inner_expression() {
             Expression::Identifier(next) => name = next.name.as_str(),
-            Expression::ArrayExpression(_) => return None,
-            value => return alias_replacement_kinded(value, scope),
+            Expression::ArrayExpression(_) => break,
+            value => return alias_replacements_kinded(value, scope),
         }
     }
-    None
+    Vec::new()
 }
 
 #[cfg(test)]

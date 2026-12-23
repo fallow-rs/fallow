@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 use fallow_extract::JsText;
-use oxc_ast::ast::{Expression, ObjectPropertyKind};
+use oxc_ast::ast::{Argument, Expression, ObjectPropertyKind};
 
+use super::path_helper::local_helper_call_paths;
 use super::{
     ParsedConfigAst, PathScope, expression_to_string, find_property, find_stable_binding_init,
     get_nested_expression, path_string_in, read_last_config,
@@ -41,7 +42,7 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
                 Expression::ObjectExpression(obj) => find_property(obj, "input")
                     .map(|p| string_or_array_in(&p.value, scope))
                     .unwrap_or_default(),
-                _ => path_string_in(e, scope).into_iter().collect(),
+                _ => path_strings_in(e, scope),
             })
             .collect(),
         Expression::ObjectExpression(obj) => obj
@@ -56,7 +57,7 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
                                 .map(|import_prop| string_or_array_in(&import_prop.value, scope))
                                 .unwrap_or_default()
                         }
-                        _ => path_string_in(&p.value, scope).into_iter().collect(),
+                        _ => path_strings_in(&p.value, scope),
                     }
                 } else {
                     Vec::new()
@@ -75,8 +76,37 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
         }
         Expression::Identifier(id) => match array_binding_values(&id.name, scope) {
             Some(values) => values,
-            None => path_string_in(expr, scope).into_iter().collect(),
+            None => path_strings_in(expr, scope),
         },
+        _ => path_strings_in(expr, scope),
+    }
+}
+
+/// The paths that one path expression can give. A call to a local path helper
+/// gives more than one path when the program can assign the helper again.
+pub(super) fn path_strings_in(expr: &Expression, scope: PathScope<'_>) -> Vec<String> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => path_strings_in(&paren.expression, scope),
+        Expression::TSAsExpression(ts_as) => path_strings_in(&ts_as.expression, scope),
+        Expression::TSSatisfiesExpression(ts_sat) => path_strings_in(&ts_sat.expression, scope),
+        Expression::StaticMemberExpression(member) if member.property.name == "pathname" => {
+            path_strings_in(&member.object, scope)
+        }
+        Expression::CallExpression(call) => {
+            let Expression::Identifier(callee) = &call.callee else {
+                return path_string_in(expr, scope).into_iter().collect();
+            };
+            if let PathScope::Program(program) = scope {
+                let paths = local_helper_call_paths(program, &callee.name, call);
+                if !paths.is_empty() {
+                    return paths;
+                }
+            }
+            match call.arguments.first().and_then(Argument::as_expression) {
+                Some(url) if callee.name == "fileURLToPath" => path_strings_in(url, scope),
+                _ => path_string_in(expr, scope).into_iter().collect(),
+            }
+        }
         _ => path_string_in(expr, scope).into_iter().collect(),
     }
 }
@@ -98,7 +128,7 @@ fn array_binding_values(name: &str, scope: PathScope<'_>) -> Option<Vec<String>>
         .elements
         .iter()
         .filter_map(|element| element.as_expression())
-        .filter_map(|element| path_string_in(element, scope))
+        .flat_map(|element| path_strings_in(element, scope))
         .collect();
     let mut added = Vec::new();
     collect_added_entries(&program.body, name, &mut added);
@@ -106,7 +136,7 @@ fn array_binding_values(name: &str, scope: PathScope<'_>) -> Option<Vec<String>>
         added
             .into_iter()
             .filter_map(|argument| argument.as_expression())
-            .filter_map(|argument| path_string_in(argument, scope)),
+            .flat_map(|argument| path_strings_in(argument, scope)),
     );
     Some(values)
 }

@@ -17,15 +17,16 @@
 //! an exact key is applied. A capture key also matches `<prefix>` without a
 //! rest, which Vite does not alias.
 
+use fallow_extract::JsText;
 use oxc_ast::ast::{
     ArrayExpressionElement, BinaryOperator, Expression, ObjectExpression, Program, RegExpFlags,
     RegExpLiteral, TemplateLiteral,
 };
 
 use super::{
-    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, expression_to_string,
-    find_property, find_variable_init_expression, get_nested_expression, is_dirname_anchor,
-    is_package_specifier, path_string_in, read_each_config,
+    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_constant::constant_replacements,
+    expression_to_string, find_property, find_variable_init_expression, get_nested_expression,
+    is_dirname_anchor, is_package_specifier, path_strings_in, read_each_config,
 };
 
 /// The capture group text that matches the rest of the specifier.
@@ -33,6 +34,10 @@ const REST_CAPTURES: &[&str] = &["(.*)", "(.+)"];
 
 /// The replacement suffix that inserts the first capture after a slash.
 const CAPTURE_SUFFIX: &str = "/$1";
+
+/// The most replacements that one concatenation gives. Each part can give more
+/// than one path.
+const MAX_CONCATENATIONS: usize = 64;
 
 /// The key that a regex `find` maps to.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,11 +93,7 @@ fn collect_entry_replacements(
             collect_entry_replacements(&cond.consequent, scope, depth + 1, out);
             collect_entry_replacements(&cond.alternate, scope, depth + 1, out);
         }
-        _ => {
-            if let Some(pair) = alias_replacement_kinded(expr, scope) {
-                out.push(pair);
-            }
-        }
+        _ => out.extend(alias_replacements_kinded(expr, scope)),
     }
 }
 
@@ -164,7 +165,9 @@ fn regex_find_package(obj: &ObjectExpression<'_>, scope: PathScope<'_>) -> Optio
         return None;
     }
     let (replacement, is_bare) = find_property(obj, "replacement")
-        .and_then(|prop| alias_replacement_kinded(&prop.value, scope))?;
+        .map(|prop| alias_replacements_kinded(&prop.value, scope))?
+        .into_iter()
+        .next()?;
     if !is_bare || !is_package_specifier(&replacement) {
         return None;
     }
@@ -172,48 +175,106 @@ fn regex_find_package(obj: &ObjectExpression<'_>, scope: PathScope<'_>) -> Optio
     (!package.contains('$')).then_some(package)
 }
 
-/// Evaluate an alias replacement path. A template literal that starts with a
-/// path call, such as `${path.resolve(__dirname, 'src')}/$1`, is read too,
-/// because regex aliases use it to append a capture reference to a directory.
-/// A concatenation, such as `path.resolve(__dirname, 'src') + '/'`, is read the
-/// same way.
-pub(super) fn path_value(expr: &Expression<'_>, scope: PathScope<'_>) -> Option<String> {
+/// Extract each alias replacement string plus whether it was written as a plain
+/// bare string literal. A bare string literal (not starting with `./`/`../`/`/`)
+/// signals a potential package-to-package alias; a path expression
+/// (`path.resolve(...)`, `path.join(...)`, `fileURLToPath(...)`, `new URL(...)`)
+/// or a `./`-prefixed string is always a filesystem path. This is the
+/// filesystem-free discriminator the package-to-package gate relies on.
+pub(super) fn alias_replacements_kinded(
+    expr: &Expression,
+    scope: PathScope<'_>,
+) -> Vec<(String, bool)> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => {
+            alias_replacements_kinded(&paren.expression, scope)
+        }
+        Expression::TSAsExpression(ts_as) => alias_replacements_kinded(&ts_as.expression, scope),
+        Expression::TSSatisfiesExpression(ts_sat) => {
+            alias_replacements_kinded(&ts_sat.expression, scope)
+        }
+        Expression::StringLiteral(s) => {
+            let value = s.value.text().into_owned();
+            let is_bare =
+                !value.starts_with("./") && !value.starts_with("../") && !value.starts_with('/');
+            vec![(value, is_bare)]
+        }
+        // tsconfig `compilerOptions.paths` maps each key to an ARRAY of targets
+        // (`{ "@/*": ["./src/*"] }`); take the first entry, matching the prior
+        // non-kinded `expression_to_path_values().next()` behavior.
+        Expression::ArrayExpression(arr) => arr
+            .elements
+            .iter()
+            .find_map(ArrayExpressionElement::as_expression)
+            .map_or_else(Vec::new, |element| {
+                alias_replacements_kinded(element, scope)
+            }),
+        Expression::Identifier(id) => constant_replacements(id.name.as_str(), scope),
+        _ => path_values(expr, scope)
+            .into_iter()
+            .map(|value| (value, false))
+            .collect(),
+    }
+}
+
+/// The paths that an alias replacement can give. A template literal that starts
+/// with a path call, such as `${path.resolve(__dirname, 'src')}/$1`, is read
+/// too, because regex aliases use it to append a capture reference to a
+/// directory. A concatenation, such as `path.resolve(__dirname, 'src') + '/'`,
+/// is read the same way.
+fn path_values(expr: &Expression<'_>, scope: PathScope<'_>) -> Vec<String> {
     match expr {
         Expression::TemplateLiteral(template) if !template.expressions.is_empty() => {
-            path_template_string(template, scope)
+            path_template_strings(template, scope)
         }
         Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
             let left = if is_dirname_anchor(&binary.left) {
-                ".".to_owned()
+                vec![".".to_owned()]
             } else {
-                path_value(&binary.left, scope)?
+                path_values(&binary.left, scope)
             };
-            let right = path_value(&binary.right, scope)?;
-            Some(format!("{left}{right}"))
+            concatenations(&left, &path_values(&binary.right, scope))
         }
-        _ => path_string_in(expr, scope),
+        _ => path_strings_in(expr, scope),
     }
 }
 
 /// Concatenate a template literal whose interpolations all evaluate to paths.
 /// An unknown identifier, such as `${dirname}`, gives no value.
-fn path_template_string(template: &TemplateLiteral<'_>, scope: PathScope<'_>) -> Option<String> {
-    let starts_with_path_call = template.quasis.first()?.value.raw.is_empty()
-        && matches!(
-            template.expressions.first()?.without_parentheses(),
-            Expression::CallExpression(_) | Expression::NewExpression(_)
-        );
+fn path_template_strings(template: &TemplateLiteral<'_>, scope: PathScope<'_>) -> Vec<String> {
+    let starts_with_path_call = template
+        .quasis
+        .first()
+        .is_some_and(|quasi| quasi.value.raw.is_empty())
+        && template.expressions.first().is_some_and(|expr| {
+            matches!(
+                expr.without_parentheses(),
+                Expression::CallExpression(_) | Expression::NewExpression(_)
+            )
+        });
     if !starts_with_path_call {
-        return None;
+        return Vec::new();
     }
-    let mut value = String::new();
+    let mut values = vec![String::new()];
     for (index, quasi) in template.quasis.iter().enumerate() {
-        value.push_str(quasi.value.raw.as_str());
+        for value in &mut values {
+            value.push_str(quasi.value.raw.as_str());
+        }
         if let Some(expr) = template.expressions.get(index) {
-            value.push_str(&path_string_in(expr, scope)?);
+            values = concatenations(&values, &path_strings_in(expr, scope));
         }
     }
-    Some(value)
+    values
+}
+
+/// Each string of `left` with each string of `right` after it, up to
+/// [`MAX_CONCATENATIONS`].
+fn concatenations(left: &[String], right: &[String]) -> Vec<String> {
+    right
+        .iter()
+        .flat_map(|right| left.iter().map(move |left| format!("{left}{right}")))
+        .take(MAX_CONCATENATIONS)
+        .collect()
 }
 
 /// Convert a regex `find` and its evaluated replacement to an alias pair.

@@ -1018,6 +1018,22 @@ Before a reader runs, the constant inline pass replaces a list element
 `test.projects` list of such calls then gives its project objects, also when
 `value` names a local constant.
 
+A path can be a call to a local helper, as in `folder("setup.ts")` with
+`const folder = (x) => path.join(import.meta.dirname, x)`. When the program
+assigns the name again, `config_parser_path_helper.rs` selects the function:
+
+1. The last module-level assignment before the call gives the path.
+2. The program can skip an assignment in a condition, a loop or a function. A
+   reader that can return more than one path (a list, or the replacement of an
+   alias) adds the path of each such function. A reader of one path ignores it.
+3. When Fallow cannot read an assignment that can give the value (`p = other`,
+   `[p] = others`), the function of the declaration gives the first path. Thus
+   an unreadable assignment never makes that file unused.
+
+A call of an inner binding with the same name keeps the path of the
+declaration. Fallow indexes the functions of a program one time, and each call
+evaluates at most `MAX_WRITES` functions of each kind.
+
 The same pass replaces a list element `...[a, b]` with `a, b`. A spread of
 `test ? [a] : [b]` gives `a, b`, because the reader cannot know the test. A
 branch that is not an array literal stays a spread. A `test.projects` list

@@ -1,0 +1,3 @@
+### Fixed
+
+- **A path helper that a config assigns again now gives the correct file.** For `let folder = (x) => path.join(import.meta.dirname, "old", x); folder = ...`, Fallow used the first function. It then reported the file that the tool loads as unused. Fallow now uses the last module-level assignment before the call. When an assignment is in a condition, a loop or a function, a list of files and an alias credit the path of each function. An assignment that Fallow cannot read does not remove the credit of the first function. (Closes [#7193](https://github.com/fallow-rs/fallow/issues/7193))

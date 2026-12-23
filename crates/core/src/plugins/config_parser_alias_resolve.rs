@@ -7,7 +7,7 @@ use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_entry, alias_replacement_kinded, find_exported_init,
+    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_entry, find_exported_init,
     find_relative_import_binding, find_variable_init_expression, property_key_to_string,
     resolve_sibling_module,
 };
@@ -174,9 +174,12 @@ fn collect_property_alias_pairs(
             collect_property_alias_pairs(find, &cond.alternate, scope, depth + 1, pairs);
         }
         _ => {
-            if let Some((replacement, is_bare)) = alias_replacement_kinded(expr, scope) {
-                pairs.push((find.to_owned(), replacement, is_bare));
-            }
+            let replacements = alias_entry::alias_replacements_kinded(expr, scope);
+            pairs.extend(
+                replacements
+                    .into_iter()
+                    .map(|(replacement, is_bare)| (find.to_owned(), replacement, is_bare)),
+            );
         }
     }
 }

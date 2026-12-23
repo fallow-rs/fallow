@@ -591,6 +591,7 @@ fn changed_names(program: &Program<'_>) -> Rc<FxHashSet<String>> {
 pub(super) fn clear_program_caches() {
     CHANGED_NAMES.set(None);
     super::path_values::clear_dirname_constants();
+    super::path_helper::clear_helpers();
 }
 
 /// Each pass changes the program and invalidates the cached facts.
