@@ -197,10 +197,14 @@ A plugin with more detail also has its own section in this file.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
   - A relative directory in `imports.dirs` resolves against the source directory.
+  - `nitro.imports.dirs` names used files too, by the rules of `imports.dirs` in a Nitro config. For `stores/*` in either option, the installed `unimport` version decides whether it loads only the files in `stores/` or also the files one level below. Fallow keeps both.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
   - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
 - **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
   - The nearest manifest gives the version. `nitropack` 2 scans the package root and has no server entry, so it keeps the static entry patterns. Nitro 3 (`nitro`) scans no directory by default.
+  - Nitro 2 loads each file below `api/`, `routes/`, `middleware/`, `plugins/` and `modules/`, and below `tasks/` with `experimental.tasks`. The `ignore` globs remove files, and test files count. It scans `srcDir`, and it resolves each `scanDirs` directory against `srcDir`.
+  - Nitro 2 imports the exports of `utils/` and of the `imports.dirs` directories where code names them, unless `imports` is `false`. An item that starts with `!` removes files. Nitro resolves a relative item against the directory that it runs in: `dirsScanOptions.cwd`, or else the directory of the nearest manifest. It expands no alias there.
+  - The scan of Nitro 2 needs an app. That is a Nitro config, or a package script that runs Nitro in a directory without a config that the plugin reads. A library can depend on `nitropack` without an app of its own.
   - The static patterns stay for Nitro 3 when the plugin cannot read `serverDir`: a dynamic value, a spread, `extends`, an environment block such as `$production`, a `vite.config.*` or `rsbuild.config.*` file, `.nitrorc` or `.config/nitro.*`. The items of `ignorePluginEntries` name these patterns by exact text, so do not change that text.
   - Only the first existing config file in the c12 order counts.
   - `serverDir` replaces the static patterns. `false` or a directory outside the package scans nothing.

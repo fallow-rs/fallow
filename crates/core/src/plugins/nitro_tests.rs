@@ -1,4 +1,5 @@
 use super::*;
+use crate::plugins::CompiledPathRule;
 
 /// The entry patterns of `source` in `config_name`, for a project that holds
 /// the empty `files`.
@@ -225,13 +226,17 @@ fn only_a_config_that_can_set_server_dir_keeps_the_defaults() {
 
 /// A project on disk with a `nitro` 3 manifest that declares every builder.
 fn builder_project(scripts: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let root = dunce::canonicalize(dir.path()).expect("canonicalize tempdir");
     let manifest = format!(
         r#"{{ "scripts": {scripts}, "dependencies": {{ "nitro": "^3.0.0" }}, "devDependencies":
         {{ "rolldown": "1", "rollup": "4", "@rspack/core": "1", "vite": "8" }} }}"#
     );
-    for (name, source) in files.iter().chain([&("package.json", manifest.as_str())]) {
+    project(&manifest, files)
+}
+
+fn project(manifest: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonicalize tempdir");
+    for (name, source) in files.iter().chain([&("package.json", manifest)]) {
         let path = root.join(name);
         std::fs::create_dir_all(path.parent().expect("parent dir")).expect("create dir");
         std::fs::write(path, source).expect("write file");
@@ -541,5 +546,135 @@ fn a_directory_argument_selects_the_app() {
         let pkg = project_read::package_json(&root, &root).expect("read manifest");
         let result = NitroPlugin.resolve_package_json(&pkg, &root);
         assert_eq!(credited(&result), expected, "{script} {files:?}");
+    }
+}
+
+/// The candidates that an entry rule of `result` keeps alive.
+fn matched<'a>(result: &PluginResult, candidates: &[&'a str]) -> Vec<&'a str> {
+    let rules: Vec<_> = result
+        .entry_patterns
+        .iter()
+        .map(|rule| CompiledPathRule::for_entry_rule(rule, "test").expect("valid pattern"))
+        .collect();
+    candidates
+        .iter()
+        .filter(|path| rules.iter().any(|rule| rule.matches(path)))
+        .copied()
+        .collect()
+}
+
+#[test]
+fn nitro_two_scans_the_source_directory_and_imports_utilities() {
+    const FILES: &[&str] = &[
+        "plugins/a.ts",
+        "plugins/a.test.ts",
+        "tasks/a.ts",
+        "modules/a/b/c.ts",
+        "utils/deep/a.ts",
+        "services/a.ts",
+        "services/draft.ts",
+        "services/deep/a.ts",
+        "src/plugins/a.ts",
+        "src/extra/plugins/a.ts",
+        "extra/plugins/a.ts",
+        "extra/services/a.ts",
+    ];
+    for (nitro, options, expected) in [
+        (
+            "nitropack",
+            "",
+            &[
+                "plugins/a.ts",
+                "plugins/a.test.ts",
+                "modules/a/b/c.ts",
+                "utils/deep/a.ts",
+            ][..],
+        ),
+        (
+            "nitropack",
+            "imports: false, experimental: { tasks: true }, ignore: ['**/*.test.ts']",
+            &["plugins/a.ts", "tasks/a.ts", "modules/a/b/c.ts"],
+        ),
+        (
+            "nitropack",
+            "srcDir: 'src', scanDirs: ['extra'], imports: { dirs: ['services'] }",
+            &[
+                "services/a.ts",
+                "services/draft.ts",
+                "src/plugins/a.ts",
+                "src/extra/plugins/a.ts",
+            ],
+        ),
+        (
+            "nitropack",
+            "ignore: ['plugins', 'modules'],
+             imports: { dirs: ['services', '!services/draft.ts', '!utils/deep'] }",
+            &["services/a.ts"],
+        ),
+        (
+            "nitropack",
+            "srcDir: 'src', imports: { dirs: ['services'], dirsScanOptions: { cwd: 'extra' } }",
+            &["src/plugins/a.ts", "extra/services/a.ts"],
+        ),
+        ("nitro", "imports: { dirs: ['services'] }", &[]),
+    ] {
+        let manifest = format!(r#"{{ "dependencies": {{ "{nitro}": "*" }} }}"#);
+        let (_dir, root) = project(&manifest, &[]);
+        let source = format!("export default defineNitroConfig({{ {options} }});");
+        let result = NitroPlugin.resolve_fixture(&root.join("nitro.config.ts"), &source, &root);
+        assert_eq!(matched(&result, FILES), expected, "{nitro}: {options}");
+    }
+}
+
+/// `nitro build apps/web` runs in the package above, unless the app is a
+/// package with its own scripts.
+#[test]
+fn an_import_directory_starts_at_the_package_that_runs_the_app() {
+    const FILES: &[&str] = &["services/a.ts", "apps/web/services/a.ts"];
+    let manifest = r#"{ "dependencies": { "nitropack": "^2" } }"#;
+    for (files, expected) in [
+        (&[][..], &["services/a.ts"][..]),
+        (
+            &[("apps/web/package.json", manifest)],
+            &["apps/web/services/a.ts"],
+        ),
+    ] {
+        let (_dir, root) = project(manifest, files);
+        let result = NitroPlugin.resolve_fixture(
+            &root.join("apps/web/nitro.config.ts"),
+            "export default defineNitroConfig({ imports: { dirs: ['services'] } });",
+            &root,
+        );
+        assert_eq!(matched(&result, FILES), expected, "{files:?}");
+    }
+}
+
+#[test]
+fn nitro_two_without_a_config_scans_the_apps_that_the_scripts_run() {
+    const FILES: &[&str] = &[
+        "plugins/a.ts",
+        "utils/a.ts",
+        "other/a.ts",
+        "apps/web/plugins/a.ts",
+    ];
+    let package: &[&str] = &["plugins/a.ts", "utils/a.ts"];
+    let web: &[&str] = &["apps/web/plugins/a.ts"];
+    for (script, files, expected) in [
+        ("nitropack build", &[][..], package),
+        ("npx nitro dev --port 3000", &[], package),
+        ("nitro prepare", &[], package),
+        ("nitro build apps/web", &[], web),
+        ("cd apps/web && nitro build", &[], web),
+        ("echo nitro build", &[], &[]),
+        ("tsc", &[], &[]),
+        ("nitro build", &[("nitro.config.ts", "")], &[]),
+    ] {
+        let manifest = format!(
+            r#"{{ "scripts": {{ "build": "{script}" }}, "devDependencies": {{ "nitropack": "^2" }} }}"#
+        );
+        let (_dir, root) = project(&manifest, files);
+        let pkg = PackageJson::parse(&manifest).expect("parse manifest");
+        let result = NitroPlugin.resolve_package_json(&pkg, &root);
+        assert_eq!(matched(&result, FILES), expected, "{script}");
     }
 }

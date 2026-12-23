@@ -4,7 +4,9 @@
 //! entry, the scan directories below `serverDir` and `scanDirs`, and the
 //! modules that `nitro.config.*` names. The rules follow `nitro` 3 (`loadOptions`
 //! and `scanHandlers`). Nitro 3 scans no directory by default. `nitropack` 2
-//! scans the package root, so the static entry patterns are its defaults.
+//! scans the package root, so the static entry patterns are its defaults. It
+//! also loads plugins, modules, tasks and auto-imported utilities. The plugin
+//! adds these only for a package that runs Nitro.
 //! Nitro 3 loads its builder from the project by name, so no module imports the
 //! builder package. The plugin credits the package that the build uses.
 
@@ -16,6 +18,7 @@ use oxc_ast::ast::ObjectPropertyKind;
 use crate::discover::project_read;
 
 use super::config_parser::{self, ParsedConfigAst};
+use super::nuxt::imports_dir_pattern;
 use super::production_output::strict_static_config_object;
 use super::registry::EmptyEntryPatterns;
 use super::{PathRule, Plugin, PluginResult};
@@ -157,13 +160,32 @@ impl Plugin for NitroPlugin {
         for module in configured_modules(ast) {
             push_module_entry(&mut result, &module, ast.path, root);
         }
-        let scan = ScanOptions::read(ast);
-        for dir in ast.string_array(&["scanDirs"]) {
-            if let Some(dir) = config_dir_value(Path::new(&dir), ast.path, root) {
+        let version = NitroVersion::nearest(config_dir, project_root);
+        let imports = if version == NitroVersion::Three {
+            ImportDirs::default()
+        } else {
+            ImportDirs::read(ast, &["imports"], root)
+        };
+        let scan = ScanOptions::read(ast, version, imports.excluded.clone());
+        // Nitro 2 resolves `scanDirs` against `srcDir`, and it scans `srcDir`.
+        let src_dir =
+            (version == NitroVersion::Two).then(|| ast.path(&["srcDir"]).unwrap_or_default());
+        let scan_dirs = ast
+            .string_array(&["scanDirs"])
+            .into_iter()
+            .map(PathBuf::from);
+        let scan_dirs: Vec<PathBuf> = match src_dir {
+            Some(src_dir) => std::iter::once(src_dir.clone())
+                .chain(scan_dirs.map(|dir| src_dir.join(dir)))
+                .collect(),
+            None => scan_dirs.collect(),
+        };
+        for dir in scan_dirs {
+            if let Some(dir) = config_dir_value(&dir, ast.path, root) {
                 result.entry_patterns.extend(scan.rules(&dir));
             }
         }
-        let version = NitroVersion::nearest(config_dir, project_root);
+        imports.push_to(&mut result);
         if version != NitroVersion::Two {
             push_server_options(&mut result, ast, root, &app_dir, version, &scan);
         }
@@ -208,6 +230,9 @@ impl Plugin for NitroPlugin {
         }
         if version == NitroVersion::Three {
             push_unread_builder_credits(&mut result, pkg, root);
+        }
+        if version == NitroVersion::Two {
+            push_default_scan(&mut result, pkg, root);
         }
         result
     }
@@ -486,25 +511,39 @@ fn builder_commands(script: &str, script_dir: &Path, project_root: &Path) -> Vec
     commands
 }
 
-/// The `nitro` command in `words` and its directory argument. `--dir` wins
-/// over the positional argument.
+/// The `nitro` command in `words` that selects a builder, and its directory
+/// argument.
 fn nitro_command<'a>(words: &[&'a str]) -> Option<(BuilderTool, Option<&'a str>)> {
-    let index = words.windows(2).position(|pair| {
-        is_binary(pair[0], "nitro")
-            && matches!(pair[1], "build" | "deploy" | "dev" | "serve" | "start")
-    })?;
-    let arguments = own_arguments(&words[index + 2..]);
-    let tool = match words[index + 1] {
+    let (subcommand, arguments) = nitro_call(words)?;
+    let tool = match subcommand {
+        "prepare" => return None,
         "dev" => BuilderTool::Dev,
         "serve" | "start" => BuilderTool::Serve,
         _ => BuilderTool::Build {
             flag: flag_value(arguments, "--builder").map(BuilderChoice::from_name),
         },
     };
-    let dir = flag_value(arguments, "--dir")
+    Some((tool, app_argument(arguments)))
+}
+
+/// The subcommand of the Nitro command in `words`, and its arguments.
+fn nitro_call<'s, 'a>(words: &'s [&'a str]) -> Option<(&'a str, &'s [&'a str])> {
+    let index = words.windows(2).position(|pair| {
+        ENABLERS.iter().any(|name| is_binary(pair[0], name))
+            && matches!(
+                pair[1],
+                "build" | "deploy" | "dev" | "prepare" | "serve" | "start"
+            )
+    })?;
+    Some((words[index + 1], own_arguments(&words[index + 2..])))
+}
+
+/// The directory argument of a Nitro command. `--dir` wins over the positional
+/// argument.
+fn app_argument<'a>(arguments: &[&'a str]) -> Option<&'a str> {
+    flag_value(arguments, "--dir")
         .filter(|dir| !dir.is_empty())
-        .or_else(|| first_positional(arguments, NITRO_VALUE_FLAGS));
-    Some((tool, dir))
+        .or_else(|| first_positional(arguments, NITRO_VALUE_FLAGS))
 }
 
 /// The Vite command in `words` that builds or serves the app, and its root
@@ -590,6 +629,58 @@ fn manifest_commands(pkg: &PackageJson, dir: &Path, project_root: &Path) -> Vec<
         .flat_map(|scripts| scripts.values())
         .flat_map(|script| builder_commands(script, dir, project_root))
         .collect()
+}
+
+/// Add the default scan directories of each Nitro 2 app that a script of the
+/// package runs, when the app has no config that the plugin reads. A library
+/// can depend on `nitropack` without an app of its own.
+fn push_default_scan(result: &mut PluginResult, pkg: &PackageJson, root: &Path) {
+    let project_root = project_read::config_project_root(root);
+    let mut app_dirs: Vec<PathBuf> = pkg
+        .scripts
+        .iter()
+        .flat_map(|scripts| scripts.values())
+        .flat_map(|script| script_app_dirs(script, root))
+        .collect();
+    app_dirs.sort_unstable();
+    app_dirs.dedup();
+    let scan = ScanOptions::defaults(NitroVersion::Two);
+    for app_dir in app_dirs {
+        if NitroVersion::nearest(&app_dir, &project_root) != NitroVersion::Two
+            || BuilderChoice::without_read_config(&app_dir).is_none()
+        {
+            continue;
+        }
+        let rules = dir_below_root(&app_dir, root).map(|dir| scan.rules(&dir));
+        result
+            .entry_patterns
+            .extend(rules.into_iter().flatten().map(|rule| PathRule {
+                package_relative: true,
+                ..rule
+            }));
+    }
+}
+
+/// The directory of each app that the Nitro commands of `script` run. The
+/// script runs in `script_dir`.
+fn script_app_dirs(script: &str, script_dir: &Path) -> Vec<PathBuf> {
+    let mut dir = script_dir.to_path_buf();
+    let mut app_dirs = Vec::new();
+    for segment in split_shell_operators(script) {
+        let words: Vec<&str> = split_unquoted_tokens(segment)
+            .into_iter()
+            .map(unquote)
+            .collect();
+        match words.as_slice() {
+            ["cd", target] => dir = target_dir(&dir, Some(target)),
+            ["cd" | "pushd" | "popd", ..] => break,
+            ["echo" | "printf", ..] => {}
+            words => app_dirs.extend(
+                nitro_call(words).map(|(_, arguments)| target_dir(&dir, app_argument(arguments))),
+            ),
+        }
+    }
+    app_dirs
 }
 
 /// Credit the builders of the package in `root` and of each app that its
@@ -807,32 +898,65 @@ impl ServerEntry {
     }
 }
 
-/// The options that select the files of each scan directory.
+/// What Nitro loads from a scan directory.
 struct ScanOptions {
     /// The directories that Nitro scans recursively.
     names: Vec<String>,
+    /// The files that Nitro loads from `modules/`.
+    modules: &'static [&'static str],
+    /// The files that Nitro never loads from a scan directory.
+    never_loaded: &'static [&'static str],
+    /// Whether Nitro 2 imports the exports of `utils/` where code names them.
+    imports_utils: bool,
+    /// The globs that `imports.dirs` excludes, relative to the package root.
+    import_excludes: Vec<String>,
     /// The `ignore` globs, relative to each scan directory. A glob also ignores
     /// the files below a directory that it matches.
     ignore: Vec<String>,
 }
 
 impl ScanOptions {
-    fn read(ast: &ParsedConfigAst<'_, '_>) -> Self {
-        let configured = |key: &str, default: &str| {
-            ast.string(&[key])
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| default.to_owned())
-        };
-        let mut names = vec![
-            configured("apiDir", "api"),
-            configured("routesDir", "routes"),
-            "middleware".to_owned(),
-            "plugins".to_owned(),
-        ];
-        if ast.boolean(&["experimental", "tasks"]) == Some(true) {
-            names.push("tasks".to_owned());
+    /// The options of an app without a config.
+    fn defaults(version: NitroVersion) -> Self {
+        let is_two = version == NitroVersion::Two;
+        Self {
+            names: ["api", "routes", "middleware", "plugins"]
+                .map(str::to_owned)
+                .to_vec(),
+            modules: if is_two {
+                &[concat!("**/*.", scan_extensions!())]
+            } else {
+                &[
+                    concat!("*.", scan_extensions!()),
+                    concat!("*/index.", scan_extensions!()),
+                ]
+            },
+            never_loaded: if is_two { &[] } else { SCAN_IGNORE },
+            imports_utils: is_two,
+            import_excludes: Vec::new(),
+            ignore: Vec::new(),
         }
-        let ignore = ast
+    }
+
+    fn read(
+        ast: &ParsedConfigAst<'_, '_>,
+        version: NitroVersion,
+        import_excludes: Vec<String>,
+    ) -> Self {
+        let mut options = Self {
+            import_excludes,
+            ..Self::defaults(version)
+        };
+        for (name, key) in options.names.iter_mut().zip(["apiDir", "routesDir"]) {
+            if let Some(configured) = ast.string(&[key]).filter(|value| !value.is_empty()) {
+                *name = configured;
+            }
+        }
+        if ast.boolean(&["experimental", "tasks"]) == Some(true) {
+            options.names.push("tasks".to_owned());
+        }
+        options.imports_utils &= ast.boolean(&["imports"]) != Some(false);
+        options.ignore = ast
             .string_array(&["ignore"])
             .iter()
             // Nitro drops each glob that names a parent directory.
@@ -841,12 +965,10 @@ impl ScanOptions {
             .filter(|glob| !glob.is_empty() && !glob.starts_with('/'))
             .flat_map(|glob| [glob.to_owned(), format!("{glob}/**")])
             .collect();
-        Self { names, ignore }
+        options
     }
 
     /// The rules for one scan directory, which is relative to the package root.
-    /// Nitro loads a module only from `modules/<name>.<ext>` and
-    /// `modules/<name>/index.<ext>`.
     fn rules(&self, scan_dir: &str) -> Vec<PathRule> {
         let below = |name: &str, glob: &str| {
             let dir = config_parser::lexical_normalize(&Path::new(scan_dir).join(name));
@@ -861,15 +983,17 @@ impl ScanOptions {
         self.names
             .iter()
             .map(|name| below(name, concat!("**/*.", scan_extensions!())))
-            .chain([
-                below("modules", concat!("*.", scan_extensions!())),
-                below("modules", concat!("*/index.", scan_extensions!())),
-            ])
+            .chain(self.modules.iter().map(|glob| below("modules", glob)))
             .map(|pattern| {
                 PathRule::new(pattern)
-                    .with_excluded_globs(SCAN_IGNORE.iter().copied())
+                    .with_excluded_globs(self.never_loaded.iter().copied())
                     .with_excluded_extglobs(&ignore)
             })
+            // The import scan does not read `ignore`.
+            .chain(self.imports_utils.then(|| {
+                PathRule::new(below("utils", concat!("**/*.", scan_extensions!())))
+                    .with_excluded_globs(self.import_excludes.iter().cloned())
+            }))
             .collect()
     }
 }
@@ -956,6 +1080,65 @@ fn has_any_file(dir: &Path, names: impl IntoIterator<Item = impl AsRef<Path>>) -
     names
         .into_iter()
         .any(|name| project_read::is_probed_file(&dir.join(name)))
+}
+
+/// The files that the `dirs` list of an `imports` option selects. Nitro 2
+/// imports their exports where code names them.
+#[derive(Default)]
+pub(super) struct ImportDirs {
+    patterns: Vec<String>,
+    /// The globs of the items that start with `!`.
+    excluded: Vec<String>,
+}
+
+impl ImportDirs {
+    /// Read the option at `key`. Nitro resolves a relative item against the
+    /// directory that it runs in, not against the config directory. A script
+    /// runs in the directory of its manifest, so an app without a manifest runs
+    /// in the package above it. Nitro expands no alias here.
+    pub(super) fn read(ast: &ParsedConfigAst<'_, '_>, key: &[&str], root: &Path) -> Self {
+        let option = [key, &["dirs"]].concat();
+        let mut items = ast.string_array(&option);
+        items.extend(ast.array_object_strings(&option, "glob"));
+        let Some(config_dir) = ast.path.parent().filter(|_| !items.is_empty()) else {
+            return Self::default();
+        };
+        let project_root = project_read::config_project_root(root);
+        let mut run_dir = manifests_above(config_dir, &project_root)
+            .next()
+            .and_then(|(manifest, _)| manifest.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| config_dir.to_path_buf());
+        if let Some(cwd) = ast.path(&[key, &["dirsScanOptions", "cwd"]].concat()) {
+            run_dir = run_dir.join(cwd);
+        }
+
+        let mut dirs = Self::default();
+        for item in &items {
+            let (is_excluded, dir) = item
+                .strip_prefix('!')
+                .map_or((false, item.as_str()), |dir| (true, dir));
+            let base = run_dir.join("package.json");
+            let Some(dir) = config_dir_value(Path::new(dir), &base, root) else {
+                continue;
+            };
+            let pattern = imports_dir_pattern(&dir);
+            if is_excluded {
+                dirs.excluded.extend([dir, pattern]);
+            } else {
+                dirs.patterns.push(pattern);
+            }
+        }
+        dirs
+    }
+
+    pub(super) fn push_to(self, result: &mut PluginResult) {
+        let Self { patterns, excluded } = self;
+        result.entry_patterns.extend(
+            patterns.into_iter().map(|pattern| {
+                PathRule::new(pattern).with_excluded_globs(excluded.iter().cloned())
+            }),
+        );
+    }
 }
 
 /// A directory option of the config, relative to `root`: empty for `root`
