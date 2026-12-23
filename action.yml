@@ -223,13 +223,13 @@ inputs:
     required: false
     default: ''
   coverage:
-    description: 'Use command: health or command: audit. Specify the path to an Istanbul coverage-final.json file for CRAP scores.'
+    description: 'Use command: health, command: audit or no command. Specify the path to an Istanbul coverage-final.json file for CRAP scores.'
     required: false
   runtime-coverage:
-    description: 'Use command: health. Specify the path to paid runtime coverage input: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json'
+    description: 'Use command: health, command: audit or command: security. Specify the path to paid runtime coverage input: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json'
     required: false
   coverage-root:
-    description: 'Use command: health or command: audit. Specify the absolute path prefix to remove from coverage or runtime coverage paths.'
+    description: 'Use command: health, command: audit or no command. Specify the absolute path prefix to remove from coverage or runtime coverage paths.'
     required: false
   min-invocations-hot:
     description: 'Fallow v4 removed min-invocations-hot. Use args --min-invocations-hot.'

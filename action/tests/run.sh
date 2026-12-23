@@ -630,6 +630,7 @@ case "$1" in
     printf '%s\n' "$@" > "$PWD/argv"
     printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
     printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
+    printf 'coverage=%s\ncoverage-root=%s\n' "$FALLOW_COVERAGE" "$FALLOW_COVERAGE_ROOT" > "$PWD/coverage-env"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac

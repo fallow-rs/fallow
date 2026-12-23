@@ -27,9 +27,9 @@ min-severity FALLOW_MIN_SEVERITY text health
 score FALLOW_SCORE switch health
 trend FALLOW_TREND switch health
 save-snapshot FALLOW_SAVE_SNAPSHOT text health
-coverage FALLOW_COVERAGE text health audit
-coverage-root FALLOW_COVERAGE_ROOT text health audit
-runtime-coverage FALLOW_PRODUCTION_COVERAGE text health
+coverage FALLOW_COVERAGE text combined health audit
+coverage-root FALLOW_COVERAGE_ROOT text combined health audit
+runtime-coverage FALLOW_PRODUCTION_COVERAGE text health audit security
 gate FALLOW_AUDIT_GATE text audit
 worsened FALLOW_AUDIT_WORSENED text audit
 security-gate FALLOW_SECURITY_GATE text security

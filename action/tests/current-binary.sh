@@ -67,9 +67,11 @@ jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/
 
 # The default findings gate counts errors. Only promotion makes warnings fail.
 for command in duplication ""; do
+  analyses=duplication
+  if [ -n "$command" ]; then analyses=""; fi
   for promote in false true; do
     status=0
-    INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT=tests/fixtures/duplicate-code \
+    INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES="$analyses" INPUT_ROOT=tests/fixtures/duplicate-code \
       INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true INPUT_FAIL_ON_FINDINGS="$promote" \
       bash action/scripts/analyze.sh || status=$?
     jq -e --argjson promote "$promote" --argjson code "$status" '
@@ -117,6 +119,24 @@ fallow health --root "$work/project" --save-baseline "$baseline" \
 INPUT_COMMAND="" INPUT_ROOT="$work/project" INPUT_BASELINE="$baseline" \
   bash action/scripts/analyze.sh
 jq -e '.baseline_staleness.health.matched_entries > 0' "$file" >/dev/null
+
+# The run without a command has no coverage flags, but it uses the inputs. The
+# map comes from another checkout, so it matches only with the coverage root.
+jq -n '{start: {line: 1, column: 45}, end: {line: 15, column: 1}} as $body
+  | "/other/checkout/src/complex.ts" as $path | {($path): {path: $path,
+    statementMap: {"0": $body, "1": $body}, s: {"0": 1, "1": 0}, branchMap: {}, b: {}, f: {"0": 1},
+    fnMap: {"0": {name: "classify", line: 1, loc: $body,
+      decl: {start: {line: 1, column: 16}, end: {line: 1, column: 24}}}}}}' > "$work/project/coverage.json"
+export INPUT_COMMAND="" INPUT_ROOT="$work/project"
+bash action/scripts/analyze.sh
+jq -e '[.. | .coverage_source? // empty] | unique == ["estimated"]' "$file" >/dev/null
+INPUT_COVERAGE=coverage.json INPUT_COVERAGE_ROOT=/other/checkout bash action/scripts/analyze.sh
+jq -e '[.. | .coverage_source? // empty] | unique == ["istanbul"]' "$file" >/dev/null
+status=0
+INPUT_COVERAGE=missing.json bash action/scripts/analyze.sh || status=$?
+test "$status" = 2
+jq -e '.exit_code == 2 and (.message | contains("missing.json"))' "$file" >/dev/null
+export INPUT_ROOT=tests/fixtures/basic-project
 
 # An audit of an event without a base commit. actions/checkout makes a clone
 # of depth 1 and lets the branch track its remote, so the detected base is HEAD.

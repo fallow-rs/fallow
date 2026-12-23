@@ -158,7 +158,7 @@ check_inputs_per_command() {
       esac
     done < <(input_rules)
 
-    rm -f "$RUNNER_TMP/argv" "$RUNNER_TMP/ci-baseline"
+    rm -f "$RUNNER_TMP/argv" "$RUNNER_TMP/ci-baseline" "$RUNNER_TMP/coverage-env"
     out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${used[@]}")
     if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
       argv=$(cat "$RUNNER_TMP/argv")
@@ -166,6 +166,9 @@ check_inputs_per_command() {
         case "$input:$label" in
           baseline:combined | baseline:audit)
             assert_contains "$(cat "$RUNNER_TMP/ci-baseline")" "x-baseline" "$label uses baseline"
+            continue ;;
+          coverage:combined | coverage-root:combined)
+            assert_contains "$(cat "$RUNNER_TMP/coverage-env")" "$input=x-$input:" "$label uses $input"
             continue ;;
           security-gate:*) value=$'--gate\nx-security-gate' ;;
           production:* | fail-on-*:* | score:* | trend:*) value="--$input" ;;

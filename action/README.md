@@ -60,8 +60,9 @@ causes this error.
 | `only-analyses`, `skip-analyses` | combined run, `audit` |
 | `gate`, `worsened` | `audit` |
 | `security-gate` | `security` |
-| `score`, `trend`, `save-snapshot`, `min-score`, `min-severity`, `runtime-coverage` | `health` |
-| `coverage`, `coverage-root` | `health`, `audit` |
+| `score`, `trend`, `save-snapshot`, `min-score`, `min-severity` | `health` |
+| `coverage`, `coverage-root` | combined run, `health`, `audit` |
+| `runtime-coverage` | `health`, `audit`, `security` |
 | `save-baseline` | combined run, `dead-code`, `architecture`, `duplication`, `health` |
 | `production` | combined run and each command except `security` |
 | `fail-on-findings` | combined run and each command except `fix` |

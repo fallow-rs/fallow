@@ -199,7 +199,6 @@ case "$INPUT_COMMAND" in
   health)
     [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
-    [ -n "${INPUT_RUNTIME_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_RUNTIME_COVERAGE")
     [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
     [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
     case "${INPUT_SAVE_SNAPSHOT:-}" in
@@ -224,6 +223,17 @@ case "$INPUT_COMMAND" in
   health|audit)
     [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
     [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
+    ;;
+  "")
+    # The run without a command has no coverage flags. The CLI reads these
+    # variables instead.
+    if [ -n "${INPUT_COVERAGE:-}" ]; then export FALLOW_COVERAGE="$INPUT_COVERAGE"; fi
+    if [ -n "${INPUT_COVERAGE_ROOT:-}" ]; then export FALLOW_COVERAGE_ROOT="$INPUT_COVERAGE_ROOT"; fi
+    ;;
+esac
+case "$INPUT_COMMAND" in
+  health|audit|security)
+    [ -n "${INPUT_RUNTIME_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_RUNTIME_COVERAGE")
     ;;
 esac
 

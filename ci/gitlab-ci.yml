@@ -164,9 +164,9 @@ variables:
   # Dupes specific
 
   # Health specific
-  FALLOW_COVERAGE: ""             # Use an Istanbul coverage-final.json file with FALLOW_COMMAND=health or FALLOW_COMMAND=audit.
-  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND=health. Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
-  FALLOW_COVERAGE_ROOT: ""        # Set the original absolute path for coverage with FALLOW_COMMAND=health or FALLOW_COMMAND=audit.
+  FALLOW_COVERAGE: ""             # With FALLOW_COMMAND health, audit or empty. Path to an Istanbul coverage-final.json file
+  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND health, audit or security. Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
+  FALLOW_COVERAGE_ROOT: ""        # With FALLOW_COMMAND health, audit or empty. Original absolute path of the coverage files
   FALLOW_SCORE: "false"           # Set FALLOW_COMMAND=health to show the health score and grade.
   FALLOW_SAVE_SNAPSHOT: ""        # With FALLOW_COMMAND=health, use true for .fallow/snapshots/ or specify a file path.
   FALLOW_TREND: "false"           # Set FALLOW_COMMAND=health to compare metrics with the latest snapshot.
@@ -576,9 +576,9 @@ variables:
       score FALLOW_SCORE switch health
       trend FALLOW_TREND switch health
       save-snapshot FALLOW_SAVE_SNAPSHOT text health
-      coverage FALLOW_COVERAGE text health audit
-      coverage-root FALLOW_COVERAGE_ROOT text health audit
-      runtime-coverage FALLOW_PRODUCTION_COVERAGE text health
+      coverage FALLOW_COVERAGE text combined health audit
+      coverage-root FALLOW_COVERAGE_ROOT text combined health audit
+      runtime-coverage FALLOW_PRODUCTION_COVERAGE text health audit security
       gate FALLOW_AUDIT_GATE text audit
       worsened FALLOW_AUDIT_WORSENED text audit
       security-gate FALLOW_SECURITY_GATE text security
@@ -793,7 +793,6 @@ variables:
         health)
           [ -n "${FALLOW_MIN_SCORE:-}" ] && ARGS+=(--min-score "$FALLOW_MIN_SCORE")
           [ -n "${FALLOW_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$FALLOW_MIN_SEVERITY")
-          [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
           [ "${FALLOW_SCORE:-}" = true ] && ARGS+=(--score)
           [ "${FALLOW_TREND:-}" = true ] && ARGS+=(--trend)
           case "${FALLOW_SAVE_SNAPSHOT:-}" in
@@ -814,10 +813,17 @@ variables:
           [ -n "${FALLOW_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
           ;;
       esac
+      # The run without a command has no coverage flags. The CLI reads
+      # FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT from the job environment.
       case "$FALLOW_COMMAND" in
         health|audit)
           [ -n "${FALLOW_COVERAGE:-}" ] && ARGS+=(--coverage "$FALLOW_COVERAGE")
           [ -n "${FALLOW_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
+          ;;
+      esac
+      case "$FALLOW_COMMAND" in
+        health|audit|security)
+          [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
           ;;
       esac
 
