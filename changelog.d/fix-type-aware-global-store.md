@@ -9,7 +9,8 @@
   When the checker cannot find a type such as `Array` or `Object`, the project
   is `unavailable` with the reason `blocking-diagnostics`. An example is a
   project with `noLib: true` that does not declare these types. This applies
-  also with `noCheck: true`.
+  also with `noCheck: true`. With `typeAware.require = "complete"`, such a
+  project now fails the gate, and the exit code is 1.
 - **Type-aware analysis warns when it does not read the types of a package.**
   The checker does not read files outside the project. With a global package
   store, this includes the types of the dependencies. The warning is in
