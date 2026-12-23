@@ -1276,6 +1276,93 @@ fn factory_result_variable_does_not_leak_across_sibling_scopes() {
 }
 
 #[test]
+fn factory_result_passed_on_under_the_same_name_credits_the_reads() {
+    // A helper binds `store` to the imported factory result and passes it on.
+    // Each user gets that value through a declaration that does not show it
+    // (issue #7289).
+    let reads_open = |source: &str| {
+        let info = parse_source(&format!(
+            "import {{ createStore }} from './factory';\n{source}\n"
+        ));
+        info.semantic_facts.iter().any(|fact| {
+            matches!(
+                fact,
+                fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                    if access.callee_name == "createStore"
+                        && access.member == "open"
+                        && access.awaited
+            )
+        })
+    };
+    let setup = "async function setup() { const store = await createStore(); return { store }; }";
+    let get = "async function get() { const store = await createStore(); return store; }";
+    for (helper, user) in [
+        (setup, "const { store } = await setup(); store.open();"),
+        (setup, "const { store } = await setup(); store['open']();"),
+        (
+            setup,
+            "const { store } = await setup(); const { open } = store;",
+        ),
+        (
+            setup,
+            "function read() { store.open(); } const { store } = await setup();",
+        ),
+        (
+            setup,
+            "async function a() { const store = (await setup()).store; store.open(); }",
+        ),
+        (setup, "setup().then(({ store }) => store.open());"),
+        (
+            setup,
+            "function a({ store }: Awaited<ReturnType<typeof setup>>) { store.open(); }",
+        ),
+        (
+            setup,
+            "let store: any; ({ store } = await setup()); store.open();",
+        ),
+        (get, "const store = await get(); store.open();"),
+        (
+            get,
+            "const wrap = () => get(); const store = await wrap(); store.open();",
+        ),
+        (
+            "async function use(cb) { const store = await createStore(); await cb(store); }",
+            "use((store) => store.open());",
+        ),
+    ] {
+        assert!(
+            reads_open(&format!("{helper}\n{user}")),
+            "must credit the factory result: {user}"
+        );
+    }
+    let local = "async function f() { const store = await createStore(); store.close(); }";
+    for (helper, user) in [
+        (
+            setup,
+            "function a() { const store = new Other(); store.open(); }",
+        ),
+        (
+            setup,
+            "function a() { const store = { open() {} }; store.open(); }",
+        ),
+        (setup, "function a(store: Other) { store.open(); }"),
+        (
+            setup,
+            "function a({ store }: { store: Other }) { store.open(); }",
+        ),
+        (setup, "function a(other) { other.open(); }"),
+        // No scope gets the result of `f`, so the names are unrelated.
+        (local, "[{ open() {} }].forEach((store) => store.open());"),
+        (local, "const { store } = other(); store.open();"),
+    ] {
+        assert!(
+            !reads_open(&format!("{helper}\n{user}")),
+            "must not credit the factory result: {helper} {user}"
+        );
+    }
+}
+
+#[test]
 fn catch_parameter_shadowing_namespace_import_does_not_emit_factory_fact() {
     let info = parse_source(
         "import * as z from './zod';\n\

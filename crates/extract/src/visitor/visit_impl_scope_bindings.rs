@@ -11,7 +11,7 @@ use crate::template_usage::StaticSinkValue;
 use fallow_types::extract::{SanitizerScope, SinkLiteralValue};
 
 use super::super::helpers::{array_element_type_from_type, map_value_type_from_type};
-use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
+use super::super::{ModuleInfoExtractor, ScopedFactoryLocal, SecurityPathSinkBinding};
 use super::visit_constant_bindings::{LocalBinding, LocalConstValue};
 use super::{sink_literal_value, static_sink_literal_to_string, unwrap_static_expr};
 
@@ -250,6 +250,7 @@ impl ModuleInfoExtractor {
         member: String,
     ) {
         let scope = self.receiver_read_scope(&object);
+        self.record_passed_on_read(&object);
         self.push_scoped_member_access(crate::MemberAccess { object, member }, scope);
     }
 
@@ -790,17 +791,22 @@ impl ModuleInfoExtractor {
         for statement in statements {
             if let Some(declaration) = statement.as_declaration() {
                 self.record_nested_declaration(declaration);
+                self.record_passed_on_declaration(declaration);
             }
         }
     }
 
-    /// Record the `var` names that hoist to module scope, also from a block.
+    /// Record the `var` names that hoist to module scope, also from a block,
+    /// and the module locals whose declaration does not show the value.
     /// An SFC or Astro file visits each script with one extractor, so the
     /// names of every script add up.
     pub(super) fn record_module_vars<'a>(
         &mut self,
         statements: &oxc_allocator::Vec<'a, Statement<'a>>,
     ) {
+        for declaration in statements.iter().filter_map(Statement::as_declaration) {
+            self.record_passed_on_declaration(declaration);
+        }
         self.shadowed_reads
             .module_vars
             .extend(Self::var_binding_roots(statements));
@@ -913,6 +919,7 @@ impl ModuleInfoExtractor {
             let literal_key_scope = self.parameter_literal_key_scope(params);
             self.literal_keys.stack.push(literal_key_scope);
         }
+        self.record_passed_on_parameters(params);
     }
 
     /// Open the nested scope frames of a block. Outside a namespace only.
@@ -1196,24 +1203,47 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// Record a factory-result local binding (`const s = callee()`) in the
-    /// current lexical scope frame so sibling scopes never share bindings.
+    /// Record a local that holds or can hold a factory result in the current
+    /// lexical scope frame so sibling scopes never share bindings.
     pub(super) fn record_scoped_factory_local(
         &mut self,
         local_name: String,
-        callee_name: String,
-        awaited: bool,
+        binding: ScopedFactoryLocal,
     ) {
-        let binding = super::super::ScopedFactoryLocal {
-            callee_name,
-            awaited,
-        };
         if let Some(scope) = self.scoped_factory_return_locals.last_mut() {
             scope.insert(local_name, binding);
         } else {
             self.module_factory_return_locals
                 .insert(local_name, binding);
         }
+    }
+
+    /// The innermost unshadowed binding of `name` that holds or can hold a
+    /// factory result.
+    pub(super) fn lexical_factory_local(&self, name: &str) -> Option<&ScopedFactoryLocal> {
+        if self.is_catch_param_name(name) {
+            return None;
+        }
+        let owner = self
+            .scoped_factory_return_locals
+            .iter()
+            .rposition(|scope| scope.contains_key(name));
+        let Some(owner) = owner else {
+            return if self.nested_scope_shadows(name) {
+                None
+            } else {
+                self.module_factory_return_locals.get(name)
+            };
+        };
+        let is_shadowed = self
+            .nested_declaration_stack
+            .iter()
+            .skip(owner + 1)
+            .any(|scope| scope.contains(name));
+        if is_shadowed {
+            return None;
+        }
+        self.scoped_factory_return_locals[owner].get(name)
     }
 
     /// Resolve a member read (`s.member` or `s.orders.member`) against the
@@ -1223,33 +1253,16 @@ impl ModuleInfoExtractor {
             Some((root, path)) => (root, Some(path)),
             None => (object_name, None),
         };
-        if self.is_catch_param_name(root) {
-            return;
-        }
-        let binding = if let Some(owner) = self
-            .scoped_factory_return_locals
-            .iter()
-            .rposition(|scope| scope.contains_key(root))
-        {
-            if self
-                .nested_declaration_stack
-                .iter()
-                .skip(owner + 1)
-                .any(|scope| scope.contains(root))
-            {
-                return;
-            }
-            self.scoped_factory_return_locals[owner].get(root)
-        } else if !self.nested_scope_shadows(root) {
-            self.module_factory_return_locals.get(root)
-        } else {
-            None
-        };
-        let Some(local) = binding else {
+        let Some(ScopedFactoryLocal::Call {
+            callee_name,
+            awaited,
+            ..
+        }) = self.lexical_factory_local(root)
+        else {
             return;
         };
-        let callee_name = local.callee_name.clone();
-        let awaited = local.awaited;
+        let callee_name = callee_name.clone();
+        let awaited = *awaited;
         if let Some(path) = property_path {
             self.factory_scoped_object_property_accesses.push((
                 callee_name,

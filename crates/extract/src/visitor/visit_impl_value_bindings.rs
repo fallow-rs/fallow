@@ -292,13 +292,22 @@ impl ModuleInfoExtractor {
                         self.attach_captured_binding_value(id.name.as_str(), value);
                     }
                 }
-                self.record_scoped_factory_local(id.name.to_string(), callee_name.clone(), awaited);
+                self.record_scoped_factory_local(
+                    id.name.to_string(),
+                    crate::visitor::ScopedFactoryLocal::Call {
+                        callee_name: callee_name.clone(),
+                        awaited,
+                        candidate: self.factory_return_candidates.len(),
+                    },
+                );
+                self.factory_local_names.insert(id.name.to_string());
                 self.factory_return_candidates
                     .push(crate::visitor::FactoryReturnCandidate {
                         local_name: id.name.to_string(),
                         callee_name,
                         awaited,
                         property_path: None,
+                        is_passed_on: false,
                     });
             }
             // `const { a, b } = useApi()`. The instance is never named, so queue one
@@ -379,6 +388,7 @@ impl ModuleInfoExtractor {
                     callee_name: callee_name.to_string(),
                     awaited: false,
                     property_path: Some(key.text().into_owned()),
+                    is_passed_on: false,
                 });
         }
     }
