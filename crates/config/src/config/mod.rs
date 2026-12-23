@@ -753,7 +753,7 @@ pub struct FallowConfig {
     /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
-    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).
+    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings. Each of the three has its own severity in `rules`, default `error`.
     ///
     /// Supports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).
     #[serde(default)]

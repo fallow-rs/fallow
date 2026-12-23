@@ -1891,12 +1891,12 @@ finding in v3 can pass in v4. The migration finds these commands in package
 scripts, CI files, shell scripts, task files and program code. It prints one
 required step with the file and line of each command and the `rules` settings
 that keep the gate. This covers `fallow audit`, `fallow health`,
-`fallow dead-code`, `fallow architecture`, a run without a command, and the
-steps of the Action and the GitLab template. The step does not name a command
-that also fails on warnings, or a rule that the config sets.
+`fallow dead-code`, a run without a command, and the steps of the Action and
+the GitLab template. The step does not name a command that also fails on
+warnings, or a rule that the config sets.
 
-A config with `boundaries` or with a `maxFileLines` limit gets this step also
-when the migration finds no command, because the user chose that check.
+A config with a `maxFileLines` limit gets this step also when the migration
+finds no command, because the user chose that check.
 
 A command can read the config of another directory, for example with `--root`,
 `--config`, `cd` or `working-directory`. The step then names that config, and
@@ -2024,6 +2024,13 @@ For example, the v3 command `fallow dead-code --unused-deps` becomes
 are needed to keep the v3 findings. A v3 boundary setting applies to
 `boundary-violation`, `boundary-coverage` and `boundary-call-violation`.
 The migration keeps explicit severities for those rules.
+
+The three boundary rules default to `error`, as `boundary-violation` did in v3.
+`fallow architecture` and a run without a command thus exit 1 on a violation of
+the declared boundaries. `fallow audit` exits 1 on a violation that its gate
+counts, by default a new one. The rules defaulted to `warn` in
+4.0.0-rc.1. A v3 config that sets `boundary-violation` to `warn` or `off` needs
+the migration. Without it, the other two rules use their default.
 
 Use `baselines.deadCode` in the config. The v4 baseline container and the
 version 3 regression file use `dead_code` and snake_case settings.

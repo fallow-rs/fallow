@@ -29,7 +29,7 @@
         "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
         "audit.dupesBaseline moves to baselines.duplication. Both `fallow duplication` and bare `fallow` will compare against dup.json and hide matching findings, as `fallow audit` does.",
-        "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
+        "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
         "Set duplication.tests.ignore to false and added **/*.test.*, **/*.spec.*, **/__tests__/**, **/__mocks__/** to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default."
       ],
       "exit_code": 0,

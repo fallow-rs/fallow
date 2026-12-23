@@ -668,11 +668,11 @@ mod tests {
             (
                 r#"{"rules": {"boundary-violation": "off"}}"#,
                 r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off"}}"#,
-                "boundary-coverage: warn -> off",
+                "boundary-coverage: error -> off",
             ),
             (
                 r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "error"}}"#,
-                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "warn"}}"#,
+                r#"{"rules": {"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "error"}}"#,
                 "boundary-coverage: error -> off",
             ),
             (
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(
             names(&config(part, "a/**", only), &config(part, "a/**", split)),
             [
-                "boundary-call-violation: warn -> off for a/**",
+                "boundary-call-violation: error -> off for a/**",
                 "boundary-coverage: error -> off for a/**"
             ]
         );
@@ -729,8 +729,8 @@ mod tests {
         assert_eq!(
             names(&config(only, "a/**", "{}"), &config(split, "a/**", "{}")),
             [
-                "boundary-call-violation: warn -> off",
-                "boundary-coverage: warn -> off"
+                "boundary-call-violation: error -> off",
+                "boundary-coverage: error -> off"
             ]
         );
     }

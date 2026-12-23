@@ -6,7 +6,7 @@
 use super::config::DuplicationFiles;
 use super::health_gates::{COMPLEXITY_RULE_KEYS, SecurityScope, fails_on_complexity};
 use super::invocations::gate_runs::FallowRun;
-use super::rule_codes::{BOUNDARY_CODES, lowered_errors};
+use super::rule_codes::lowered_errors;
 use super::support::{ConfigFormat, replacement_rule_code};
 use fallow_types::security_rules::is_v4_security_rule_name;
 use serde_json::{Map, Value, json};
@@ -192,15 +192,12 @@ impl GateSettings {
         path: Option<String>,
         format: ConfigFormat,
     ) -> Result<Self, String> {
-        let mut lowered = lowered_errors(&config["rules"])?;
-        let boundaries = config.get("boundaries").is_some();
-        lowered.retain(|rule| boundaries || !BOUNDARY_CODES.contains(&rule.as_str()));
         Ok(Self {
             format,
             config: path,
             place: None,
             unpinned: false,
-            lowered,
+            lowered: lowered_errors(&config["rules"])?,
             checks_file_length: checks_file_length(config),
             reports_clones: reports_clones(config),
             audit: config["audit"].clone(),
@@ -230,7 +227,7 @@ impl GateSettings {
             // V3 also judged a combined run only in its human format.
             "" if origin == Origin::Script && !run.is_human() => (false, false),
             "" => (selects("dead-code", ""), selects("health", "")),
-            "dead-code" | "check" | "architecture" => (true, false),
+            "dead-code" | "check" => (true, false),
             "health" => (false, fails_on_complexity(run.options())),
             _ => (false, false),
         };
@@ -245,14 +242,10 @@ impl GateSettings {
                         || run.has_any(&["--max-file-lines"]);
                     return complexity && measured;
                 }
-                let architecture = BOUNDARY_CODES.contains(rule);
-                (dead_code || (architecture && run.selection("architecture") == Some(true)))
-                    && (command != "architecture" || architecture)
+                dead_code
                     && own.as_ref().is_none_or(|own| {
-                        own.iter().any(|name| {
-                            replacement_rule_code(name).unwrap_or(name) == *rule
-                                || (architecture && name.starts_with("boundar"))
-                        })
+                        own.iter()
+                            .any(|name| replacement_rule_code(name).unwrap_or(name) == *rule)
                     })
             })
             .collect()
@@ -349,7 +342,7 @@ impl GateSettings {
         steps
     }
 
-    /// The step for a limit or a boundary that the config sets. The user can
+    /// The step for a file length limit that the config sets. The user can
     /// also run the command by hand, so the step needs no command.
     fn config_step(&self, named: &[&str]) -> Option<String> {
         let path = self.config.as_ref()?;
@@ -357,9 +350,7 @@ impl GateSettings {
             .lowered
             .iter()
             .map(String::as_str)
-            .filter(|rule| {
-                BOUNDARY_CODES.contains(rule) || (*rule == "long-file" && self.checks_file_length)
-            })
+            .filter(|rule| *rule == "long-file" && self.checks_file_length)
             .filter(|rule| !named.contains(rule))
             .collect();
         (!rules.is_empty()).then(|| {
