@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::package_aliases::is_package_alias_replacement;
+use super::super::style_context::StyleLookup;
 use super::super::types::{ResolveContext, ResolveResult};
 use super::{
     extract_package_name_from_node_modules_path, try_pnpm_workspace_fallback, try_source_fallback,
@@ -114,7 +115,7 @@ pub(in crate::resolve) fn try_path_alias_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     applicable_path_aliases(ctx, from_file, specifier)
         .into_iter()
@@ -129,7 +130,7 @@ pub(in crate::resolve) fn try_path_alias_fallback(
                 ctx,
                 ctx.root,
                 &substituted,
-                style_context,
+                lookup,
             )
             .ok()?;
             classify_alias_target(ctx, resolved.path())

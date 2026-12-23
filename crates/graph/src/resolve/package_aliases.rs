@@ -12,8 +12,9 @@ use fallow_types::discover::FileId;
 use fallow_types::extract::{ImportInfo, ModuleInfo, StyleImport};
 use rustc_hash::FxHashMap;
 
-use super::fallbacks::alias_match_remainder;
+use super::fallbacks::{alias_match_remainder, try_scss_node_modules_fallback};
 use super::specifier::resolve_specifier;
+use super::style_context::{is_project_stylesheet, uses_sass_lookup};
 use super::types::{ResolveContext, ResolveResult, ResolvedModule};
 
 /// Marks the replacement of a plugin path alias as a package specifier. Every
@@ -66,8 +67,13 @@ pub(super) fn apply_package_aliases(
         let source = sources.get(&module.file_id).copied();
         for import in &mut module.resolved_imports {
             if !import.info.is_type_only
-                && let Some(target) =
-                    aliased_target(ctx, &module.path, &import.info.source, &import.target)
+                && let Some(target) = aliased_target(
+                    ctx,
+                    &module.path,
+                    &import.info.source,
+                    import.info.style,
+                    &import.target,
+                )
             {
                 import.target = if source.is_some_and(|source| is_require(source, &import.info)) {
                     target.into_commonjs_require()
@@ -78,16 +84,26 @@ pub(super) fn apply_package_aliases(
         }
         for import in &mut module.resolved_dynamic_imports {
             if !import.info.is_type_only
-                && let Some(target) =
-                    aliased_target(ctx, &module.path, &import.info.source, &import.target)
+                && let Some(target) = aliased_target(
+                    ctx,
+                    &module.path,
+                    &import.info.source,
+                    StyleImport::None,
+                    &import.target,
+                )
             {
                 import.target = target;
             }
         }
         for re_export in &mut module.re_exports {
             if !re_export.info.is_type_only
-                && let Some(target) =
-                    aliased_target(ctx, &module.path, &re_export.info.source, &re_export.target)
+                && let Some(target) = aliased_target(
+                    ctx,
+                    &module.path,
+                    &re_export.info.source,
+                    StyleImport::None,
+                    &re_export.target,
+                )
             {
                 re_export.target = target;
             }
@@ -106,10 +122,16 @@ fn is_require(module: &ModuleInfo, import: &ImportInfo) -> bool {
 
 /// The target that a package alias gives to `specifier`, or `None` when the
 /// import keeps `target`.
+///
+/// The extractor writes the bare `styles/theme` of a Sass import as
+/// `./styles/theme`. The bundler matches its aliases against the source text.
+/// That specifier can also name a missing relative file, so the alias counts
+/// only when the stylesheet exists.
 fn aliased_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
+    style: StyleImport,
     target: &ResolveResult,
 ) -> Option<ResolveResult> {
     let package = match target {
@@ -119,7 +141,10 @@ fn aliased_target(
         }
         _ => return None,
     };
-    let aliased = aliased_specifier(ctx, from_file, specifier)?;
+    let bare_sass = specifier
+        .strip_prefix("./")
+        .filter(|_| uses_sass_lookup(style, from_file));
+    let aliased = aliased_specifier(ctx, from_file, bare_sass.unwrap_or(specifier))?;
     let declares = |package: &str| {
         ctx.package_manifests
             .declares_dependency(from_file, package)
@@ -127,7 +152,12 @@ fn aliased_target(
     if package.is_some_and(|package| declares(package) || declares(&format!("@types/{package}"))) {
         return None;
     }
-    replacement_target(ctx, from_file, &aliased)
+    replacement_target(ctx, from_file, &aliased, style).filter(|target| {
+        bare_sass.is_none()
+            || is_project_stylesheet(ctx, target)
+            || matches!(target, ResolveResult::ExternalFile(_))
+            || try_scss_node_modules_fallback(ctx, from_file, &aliased).is_some()
+    })
 }
 
 /// The package specifier that the longest matching package alias gives. An
@@ -166,8 +196,9 @@ fn replacement_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     aliased: &str,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
-    let target = resolve_specifier(ctx, from_file, aliased, StyleImport::None);
+    let target = resolve_specifier(ctx, from_file, aliased, style);
     let usable = match &target {
         ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => ctx
             .package_manifests

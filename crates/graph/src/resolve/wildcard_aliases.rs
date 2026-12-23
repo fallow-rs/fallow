@@ -16,6 +16,7 @@ use rustc_hash::FxHashSet;
 
 use super::fallbacks::normalize_path_lexically;
 use super::specifier::resolve_with_extension_policy;
+use super::style_context::StyleLookup;
 use super::types::{ResolveContext, ResolveResult, ResolvedImport, ResolvedModule, WildcardAlias};
 
 /// Resolve wildcard alias targets for each module's imports and re-exports,
@@ -159,7 +160,9 @@ fn resolve_wildcard_targets(
             continue;
         }
         let substituted = format!("./{relative}");
-        let Ok(resolved) = resolve_with_extension_policy(ctx, ctx.root, &substituted, false) else {
+        let Ok(resolved) =
+            resolve_with_extension_policy(ctx, ctx.root, &substituted, StyleLookup::Script)
+        else {
             continue;
         };
         if let Some(file_id) = lookup_internal_file_id(ctx, resolved.path())

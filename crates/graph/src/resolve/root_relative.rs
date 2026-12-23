@@ -9,6 +9,7 @@ use super::project_root::is_inside_project_root;
 use super::specifier::{
     is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
 };
+use super::style_context::StyleLookup;
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
 use crate::read_trace::TracedPath;
@@ -17,7 +18,7 @@ pub(super) fn try_root_relative_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if !specifier.starts_with('/') || !is_root_relative_importer(from_file) {
         return None;
@@ -29,7 +30,7 @@ pub(super) fn try_root_relative_specifier(
     if let Some(result) = base_dirs
         .iter()
         .flatten()
-        .find_map(|dir| resolve_root_relative_from_dir(ctx, dir, &relative, from_style))
+        .find_map(|dir| resolve_root_relative_from_dir(ctx, dir, &relative, lookup))
     {
         return Some(result);
     }
@@ -40,7 +41,7 @@ pub(super) fn try_root_relative_specifier(
         && let Some(result) = base_dirs
             .iter()
             .flatten()
-            .find_map(|dir| resolve_root_relative_external(ctx, dir, &relative, from_style))
+            .find_map(|dir| resolve_root_relative_external(ctx, dir, &relative, lookup))
     {
         return Some(result);
     }
@@ -88,9 +89,9 @@ fn resolve_root_relative_external(
     ctx: &ResolveContext<'_>,
     base_dir: &Path,
     relative: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
-    let resolved = resolve_with_extension_policy(ctx, base_dir, relative, style_context).ok()?;
+    let resolved = resolve_with_extension_policy(ctx, base_dir, relative, lookup).ok()?;
     let path = resolved.path();
     is_inside_project_root(ctx, path).then(|| ResolveResult::ExternalFile(path.to_path_buf()))
 }
@@ -181,9 +182,9 @@ fn resolve_root_relative_from_dir(
     ctx: &ResolveContext<'_>,
     source_dir: &Path,
     relative: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
-    let resolved = resolve_with_extension_policy(ctx, source_dir, relative, style_context).ok()?;
+    let resolved = resolve_with_extension_policy(ctx, source_dir, relative, lookup).ok()?;
     let resolved_path = resolved.path();
     if let Some(&file_id) = ctx.raw_path_to_id.get(resolved_path) {
         return Some(ResolveResult::InternalModule(file_id));
@@ -220,7 +221,8 @@ mod tests {
         f: F,
     ) {
         let resolver = specifier::create_resolver(root, &[], &[]);
-        let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+        let style_resolvers =
+            crate::resolve::style_context::StyleResolvers::new(&resolver, root, &[], &[]);
         let script_resolver = specifier::create_script_resolver(&resolver);
         let extensions = react_native::build_extensions(&[]);
         let condition_names = react_native::build_condition_names(&[], &[]);
@@ -243,7 +245,8 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &style_resolver,
+            style_resolvers: &style_resolvers,
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,

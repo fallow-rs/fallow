@@ -18,12 +18,12 @@ use fallow_types::extract::StyleImport;
 
 use super::base_url_directory::names_undeclared_base_url_directory;
 use super::fallbacks::{
-    find_scss_in_workspace_package, nearest_package_manifest,
+    find_stylesheet_in_workspace_package, nearest_package_manifest,
     try_workspace_package_exports_fallback, try_workspace_package_fallback,
 };
-use super::path_info::extract_package_name;
+use super::path_info::{extract_package_name, is_bare_specifier};
 use super::semver_range::{is_wildcard_range, npm_semver_range_matches};
-use super::style_context::{is_style_context, uses_sass_lookup};
+use super::style_context::{StyleLookup, is_project_stylesheet, style_lookup};
 use super::types::{ResolveContext, ResolveResult};
 
 /// How a bare package import relates to a project package with the same name.
@@ -111,7 +111,7 @@ fn workspace_fallback_through_alias(
                         ctx,
                         manifest,
                         specifier,
-                        is_style_context(style, from_file),
+                        style_lookup(style, from_file),
                     )
                 })
             }
@@ -139,50 +139,64 @@ fn workspace_fallback_through_alias(
     })
 }
 
-/// [`try_workspace_package_fallback`], with the Sass partial and directory
-/// index names for a Sass import, see [`uses_sass_lookup`].
+/// [`try_workspace_package_fallback`], with the file names of the
+/// [`StyleLookup`] for a stylesheet import.
 ///
-/// Without an `exports` map, the Sass names go first: `button` then means
-/// `_button.scss`, not a `button.tsx` next to it.
+/// Without an `exports` map, the stylesheet names go first: `button` then means
+/// `_button.scss`, not a `button.tsx` next to it. An `exports` map decides a
+/// plain CSS import. For a Sass import, a stylesheet that the map gives goes
+/// first, then the load path, then another target of the map.
 fn resolve_in_workspace_package(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    let package =
-        || try_workspace_package_fallback(ctx, specifier, is_style_context(style, from_file));
-    if !uses_sass_lookup(style, from_file) {
-        return package();
+    let lookup = style_lookup(style, from_file);
+    if lookup == StyleLookup::Script {
+        return try_workspace_package_fallback(ctx, specifier, lookup);
     }
-    let sass = || find_scss_in_workspace_package(ctx, specifier);
-    if ctx
+    let package = || {
+        try_workspace_package_fallback(ctx, specifier, lookup).filter(|target| {
+            target.internal_file_id().is_none() || is_project_stylesheet(ctx, target)
+        })
+    };
+    let stylesheet = || find_stylesheet_in_workspace_package(ctx, specifier, lookup);
+    let has_exports = ctx
         .package_manifests
         .manifests_named(&extract_package_name(specifier))
-        .any(|manifest| manifest.package_json.exports.is_some())
-    {
-        package().or_else(sass)
-    } else {
-        sass().or_else(package)
+        .any(|manifest| manifest.package_json.exports.is_some());
+    if !has_exports {
+        return stylesheet().or_else(package);
     }
+    let target = package();
+    if lookup == StyleLookup::Css
+        || target
+            .as_ref()
+            .is_some_and(|target| is_project_stylesheet(ctx, target))
+    {
+        return target;
+    }
+    stylesheet().or(target)
 }
 
 /// Resolve a Sass import of an unscoped workspace package.
 ///
 /// The extractor writes the bare `styles/theme` as `./styles/theme`, so it
-/// does not reach the bare package fallbacks. A scoped name stays bare.
+/// does not reach the bare package fallbacks. A scoped name stays bare. Only a
+/// stylesheet counts, see [`is_project_stylesheet`].
 pub(super) fn try_unscoped_sass_workspace_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     let bare = specifier.strip_prefix("./")?;
-    let targets_workspace = aliased_specifier(ctx, from_file, bare).is_none()
-        && classify_package_target(ctx, from_file, &extract_package_name(bare))
-            == PackageTargetKind::Workspace;
-    targets_workspace
-        .then(|| find_scss_in_workspace_package(ctx, bare))
-        .flatten()
+    if !is_bare_specifier(bare) {
+        return None;
+    }
+    try_aliased_workspace_package_fallback(ctx, from_file, bare, style)
+        .filter(|result| is_project_stylesheet(ctx, result))
 }
 
 /// Classify a bare package specifier that the resolver and the earlier
@@ -402,7 +416,13 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &resolver,
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
+                &resolver,
+                Path::new("/"),
+                &[],
+                &[],
+            ),
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
@@ -422,6 +442,65 @@ mod tests {
             canonicalize_cache: &canonicalize_cache,
         };
         f(&ctx);
+    }
+
+    /// Each import reads the `exports` conditions of its syntax. Sass can also
+    /// use the package as a load path, and a plain CSS import cannot.
+    #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
+    fn stylesheet_imports_read_the_exports_of_their_syntax() {
+        const SCRIPT: Option<FileId> = Some(FileId(1));
+        const SASS: Option<FileId> = Some(FileId(2));
+        const CSS: Option<FileId> = Some(FileId(3));
+        const PARTIAL: Option<FileId> = Some(FileId(4));
+        let files: Vec<(PathBuf, FileId)> = ["index.js", "theme.scss", "theme.css", "_grid.scss"]
+            .iter()
+            .zip(1..)
+            .map(|(file, id)| (Path::new("/repo/packages/styles").join(file), FileId(id)))
+            .collect();
+        let manifests = || {
+            vec![
+                make_manifest(
+                    "/repo",
+                    r#"{"name":"root","dependencies":{"@acme/styles":"workspace:*"}}"#,
+                ),
+                make_manifest(
+                    "/repo/packages/styles",
+                    r#"{"name":"@acme/styles","exports":{
+                        ".":{"svelte":"./index.js","sass":"./theme.scss","style":"./theme.css","default":"./index.js"},
+                        "./grid":"./index.js",
+                        "./theme.css":null
+                    }}"#,
+                ),
+            ]
+        };
+        with_ctx(manifests(), &files, |ctx| {
+            for (importer, style, root, grid, private) in [
+                ("main.ts", StyleImport::None, SCRIPT, SCRIPT, None),
+                ("main.scss", StyleImport::Plugin, SCRIPT, SCRIPT, None),
+                ("main.css", StyleImport::Plugin, SCRIPT, SCRIPT, None),
+                ("main.scss", StyleImport::None, SASS, PARTIAL, CSS),
+                ("App.vue", StyleImport::Sass, SASS, PARTIAL, CSS),
+                ("main.css", StyleImport::None, CSS, None, None),
+                ("App.vue", StyleImport::Css, CSS, None, None),
+            ] {
+                let importer = Path::new("/repo/src").join(importer);
+                for (specifier, expected) in [
+                    ("@acme/styles", root),
+                    ("@acme/styles/grid", grid),
+                    ("@acme/styles/theme.css", private),
+                ] {
+                    let result =
+                        try_aliased_workspace_package_fallback(ctx, &importer, specifier, style);
+                    assert_eq!(
+                        result.and_then(|result| result.internal_file_id()),
+                        expected,
+                        "{specifier} from {} {style:?}",
+                        importer.display()
+                    );
+                }
+            }
+        });
     }
 
     #[test]
