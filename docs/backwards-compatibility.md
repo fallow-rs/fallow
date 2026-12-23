@@ -12,15 +12,17 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 ### Sections of the combined and audit reports
 
 The JSON of a bare run and of `fallow audit` has a section only for an analysis
-that ran. The CLI, MCP and Node omit the sections of the other analyses. The full report, the
-`--summary` report and the `--lean` report follow the same rule.
+that ran. The CLI, MCP and Node omit the sections of the other analyses. The
+full report, the `--summary` report and the `--lean` report of a bare run follow
+the same rule. Only the CLI has `--lean`.
 
 - `skipped` names each absent analysis: `dead-code`, `architecture`,
   `duplication` or `health`.
 - A section with zero counts ran and found nothing.
 - Dead code and architecture share one analysis. In a run without the dead-code
   report, the `architecture` section holds the data of that analysis, for
-  example `baseline`, `regression` and `production`. The stale baseline data is
+  example `baseline`, `regression` and `production`. An audit report has no
+  `baseline` and no `regression` in a section. The stale baseline data is
   in `baseline_staleness.architecture`.
 - `summary.total_findings`, `gate_outcomes` and the exit code do not change.
 - An audit without changed files runs no analysis. It has no section, and
@@ -39,7 +41,7 @@ To update a script that reads these reports:
 3. Read the stale baseline data of that run from
    `baseline_staleness.architecture`.
 
-Before v4.0.0, prereleases wrote an empty `dead_code` or `architecture` section
+The prereleases of v4.0.0 wrote an empty `dead_code` or `architecture` section
 for a report that the selection left out. `fallow report --from` reads both
 forms.
 

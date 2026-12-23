@@ -311,8 +311,42 @@ fn shared_architecture_section(defs: &mut Definitions) -> Result<(), String> {
                     .or_insert_with(|| schema.clone());
             }
         }
+        defs[envelope]["not"] = contradictory_sections();
     }
     Ok(())
+}
+
+/// Matches a report whose sections disagree with its `skipped` list: a section
+/// that the list names, or one report of the shared analysis without the other
+/// one while the list does not name the absent one.
+fn contradictory_sections() -> Value {
+    let names = |analysis: &str| {
+        json!({
+            "properties":{"skipped":{"contains":{
+                "properties":{"analysis":{"const":analysis}}, "required":["analysis"]
+            }}},
+            "required":["skipped"]
+        })
+    };
+    let has = |section: &str| json!({"required":[section]});
+    let mut cases: Vec<Value> = [
+        ("dead_code", "dead-code"),
+        ("architecture", "architecture"),
+        ("duplication", "duplication"),
+        ("health", "health"),
+    ]
+    .into_iter()
+    .map(|(section, analysis)| json!({"allOf":[has(section), names(analysis)]}))
+    .collect();
+    for (present, absent, analysis) in [
+        ("architecture", "dead_code", "dead-code"),
+        ("dead_code", "architecture", "architecture"),
+    ] {
+        cases.push(json!({
+            "allOf":[has(present), {"not":{"anyOf":[has(absent), names(analysis)]}}]
+        }));
+    }
+    json!({"anyOf":cases})
 }
 
 /// The dead-code and architecture reports each write the counts of their own

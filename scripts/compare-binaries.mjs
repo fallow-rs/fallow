@@ -46,7 +46,8 @@ const TIMINGS = [
   "/elapsed_ms",
   "/check/elapsed_ms",
   "/dead_code/elapsed_ms",
-  ...["/_meta", "/_meta/check", "/_meta/health"].flatMap((meta) => [
+  "/architecture/elapsed_ms",
+  ...["/_meta", "/_meta/check", "/_meta/architecture", "/_meta/health"].flatMap((meta) => [
     `${meta}/type_aware/elapsed_ms`,
     `${meta}/type_aware/call_evidence/elapsed_ms`,
     `${meta}/type_aware/phase_timings_ms/project_setup`,

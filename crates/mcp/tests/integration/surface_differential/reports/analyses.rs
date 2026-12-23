@@ -146,6 +146,55 @@ fn combined_omits_the_section_of_each_skipped_analysis() {
 }
 
 #[test]
+fn a_production_run_states_its_mode_in_each_dead_code_report() {
+    let run = fixture();
+    for (command, arguments, section) in [
+        (&["dead-code"][..], json!({"kind":"dead-code"}), ""),
+        (&["architecture"], json!({"kind":"architecture"}), ""),
+        (
+            &["dead-code", "--group-by", "directory"],
+            json!({"kind":"dead-code","group_by":"directory"}),
+            "",
+        ),
+        (&[], json!({"kind":"combined"}), "/dead_code"),
+        (
+            &["--only-analyses", "architecture"],
+            json!({"kind":"combined","only_analyses":["architecture"]}),
+            "/architecture",
+        ),
+    ] {
+        let mut arguments = arguments;
+        arguments["production"] = json!(true);
+        let report = compare(
+            &run,
+            &[command, &["--explain", "--production"]].concat(),
+            "analyze",
+            arguments,
+        );
+        assert_eq!(
+            report.pointer(&format!("{section}/production")),
+            Some(&json!(true)),
+            "{report}"
+        );
+    }
+    let report = compare(
+        &run,
+        &[
+            "audit",
+            "--explain",
+            "--base",
+            &run.base,
+            "--only-analyses",
+            "architecture",
+            "--production",
+        ],
+        "audit",
+        json!({"base":run.base,"only_analyses":["architecture"],"production":true}),
+    );
+    assert_eq!(report["architecture"]["production"], true, "{report}");
+}
+
+#[test]
 fn audit_verdict() {
     let run = fixture();
     compare(

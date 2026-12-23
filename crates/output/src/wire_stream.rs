@@ -1003,7 +1003,6 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
             &prefix,
             &harmonized,
             counts.as_ref().unwrap_or(&Counts::new()),
-            &root_str,
         )?;
         if shared_reports == SharedReports::Both {
             write_combined_architecture_section(
@@ -1075,7 +1074,6 @@ fn write_combined_check_section(
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
     counts: &Counts,
-    root_str: &str,
 ) -> Result<(), serde_json::Error> {
     let (key, kind, envelope, other) = if slice == CheckSlice::ArchitectureOnly {
         (
@@ -1127,7 +1125,10 @@ fn write_combined_check_section(
     sec.field("summary", &summary)?;
     if let Some(shared) = &section.results.shared_state {
         let mut inventory = serde_json::to_value(shared)?;
-        crate::shared_state::normalize_paths(&mut inventory, root_str);
+        crate::shared_state::normalize_paths(
+            &mut inventory,
+            &format!("{}/", section.root.display()),
+        );
         sec.field("shared_state", &inventory)?;
     }
     if let Some(hidden) = section.results.misplaced_dependencies_hidden {
@@ -1136,30 +1137,7 @@ fn write_combined_check_section(
     if section.results.cascade_hidden > 0 {
         sec.field("cascade_hidden", &section.results.cascade_hidden)?;
     }
-    if let Some(v) = &section.extras.baseline_deltas {
-        sec.field("baseline_deltas", &relative(v, prefix))?;
-    }
-    if let Some(v) = &section.extras.baseline {
-        sec.field("baseline", &relative(v, prefix))?;
-    }
-    if let Some(v) = &section.extras.finding_id_query {
-        sec.field("finding_id_query", &relative(v, prefix))?;
-    }
-    if let Some(v) = &section.extras.regression {
-        sec.field("regression", &relative(v, prefix))?;
-    }
-    if let Some(v) = &section.extras.gate_outcomes {
-        sec.field("gate_outcomes", &relative(v, prefix))?;
-    }
-    if let Some(v) = &section.extras.request_outcomes {
-        sec.field("request_outcomes", v)?;
-    }
-    if !section.extras.package_baselines.is_empty() {
-        sec.field(
-            "package_baselines",
-            &relative(&section.extras.package_baselines, prefix),
-        )?;
-    }
+    write_combined_check_extras(&mut sec, &section.extras, prefix)?;
     if section.results.unused_load_data_keys_global_abstain {
         sec.field(
             "_meta",
@@ -1180,6 +1158,40 @@ fn write_combined_check_section(
     )?;
     arr.close()?;
     sec.close()
+}
+
+/// Write the data that the run adds to the shared analysis, such as the
+/// baseline match and the regression result.
+fn write_combined_check_extras(
+    sec: &mut ObjWriter<'_, '_>,
+    extras: &crate::json_output::CheckJsonExtraOutputs,
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    if let Some(v) = &extras.baseline_deltas {
+        sec.field("baseline_deltas", &relative(v, prefix))?;
+    }
+    if let Some(v) = &extras.baseline {
+        sec.field("baseline", &relative(v, prefix))?;
+    }
+    if let Some(v) = &extras.finding_id_query {
+        sec.field("finding_id_query", &relative(v, prefix))?;
+    }
+    if let Some(v) = &extras.regression {
+        sec.field("regression", &relative(v, prefix))?;
+    }
+    if let Some(v) = &extras.gate_outcomes {
+        sec.field("gate_outcomes", &relative(v, prefix))?;
+    }
+    if let Some(v) = &extras.request_outcomes {
+        sec.field("request_outcomes", v)?;
+    }
+    if !extras.package_baselines.is_empty() {
+        sec.field(
+            "package_baselines",
+            &relative(&extras.package_baselines, prefix),
+        )?;
+    }
+    Ok(())
 }
 
 fn write_combined_architecture_section(

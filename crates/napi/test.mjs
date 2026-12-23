@@ -712,13 +712,13 @@ for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["archit
   assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
 }
 {
-  const project = makeFixture();
-  writeFileSync(join(project, "src/added.ts"), "export const added = 1;\n");
+  const auditRoot = makeFixture();
+  writeFileSync(join(auditRoot, "src/added.ts"), "export const added = 1;\n");
   for (const [filters, present, absent] of [
     [{ onlyAnalyses: ["architecture"] }, "architecture", "dead-code"],
     [{ skipAnalyses: ["architecture"] }, "dead_code", "architecture"],
   ]) {
-    const report = await audit({ root: project, base: "HEAD", ...filters });
+    const report = await audit({ root: auditRoot, base: "HEAD", ...filters });
     assert.equal(report.changed_files_count, 1);
     assert.equal(report[absent.replace("-", "_")], undefined);
     assert.ok(report[present]);

@@ -339,6 +339,30 @@ fn cli_json_documents_conform_to_output_schema() {
         );
     }
 
+    for args in [
+        &["--only-analyses", "architecture"][..],
+        &["audit", "--base", "HEAD", "--only-analyses", "architecture"],
+    ] {
+        let kind = if args.len() == 2 { "combined" } else { "audit" };
+        for summary in [&[][..], &["--summary"]] {
+            let args = [args, summary].concat();
+            let report = run_and_validate(&schema, root, &args, kind);
+            let mut unnamed = report.clone();
+            unnamed.as_object_mut().unwrap().remove("skipped");
+            let mut named = report;
+            named["skipped"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"analysis":"architecture","reason":"not-requested"}));
+            for document in [unnamed, named] {
+                assert!(
+                    !conformance_errors(&schema, kind, &document).is_empty(),
+                    "{args:?}: the schema accepts sections that disagree with `skipped`: {document}"
+                );
+            }
+        }
+    }
+
     // Git-/pipeline-dependent envelopes assembled from a full audit run.
     run_and_validate(
         &schema,
