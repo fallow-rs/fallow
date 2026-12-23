@@ -1162,7 +1162,7 @@ fn run_api_tool_with_deadline(
     run_api_tool_with_deadline_and_runner(
         tool,
         params,
-        deadline,
+        || deadline.checked_duration_since(Instant::now()),
         request,
         run_api_tool,
         &ABANDONED_API_CALLS,
@@ -1172,10 +1172,13 @@ fn run_api_tool_with_deadline(
 /// A timeout or client cancellation sets the token. Analysis can continue
 /// until the next stage boundary. Reject new work when the outstanding
 /// analyses reach the limit. Only cloud reads return no API route.
+///
+/// `remaining` is the time until the deadline, or `None` after it. The wait
+/// reads it again after each `CANCEL_POLL_INTERVAL`.
 fn run_api_tool_with_deadline_and_runner<F>(
     tool: CodeModeTool,
     params: serde_json::Value,
-    deadline: Instant,
+    remaining: impl Fn() -> Option<Duration>,
     request: Option<&CancellationToken>,
     runner: F,
     abandoned: &'static AbandonedApiCalls,
@@ -1192,7 +1195,7 @@ where
     if tool.backing() == CodeModeBacking::Subprocess {
         return Ok(None);
     }
-    if deadline.checked_duration_since(Instant::now()).is_none() {
+    if remaining().is_none() {
         return Err("code mode execution timed out".to_string());
     }
     if abandoned.saturated() {
@@ -1215,10 +1218,10 @@ where
         if is_cancelled(request) {
             break CANCELLED_BY_CLIENT;
         }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        let Some(time_left) = remaining() else {
             break "code mode execution timed out while running fallow";
         };
-        match rx.recv_timeout(remaining.min(CANCEL_POLL_INTERVAL)) {
+        match rx.recv_timeout(time_left.min(CANCEL_POLL_INTERVAL)) {
             Ok(result) => return result,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1266,6 +1269,10 @@ impl CodeModeCall {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+#[cfg(test)]
+#[path = "code_mode_deadline_tests.rs"]
+mod deadline_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1644,124 +1651,13 @@ mod tests {
         assert_eq!(json["calls"].as_array().map(Vec::len), Some(0));
     }
 
-    #[test]
-    fn api_host_calls_check_deadline_before_starting() {
-        let result = run_api_tool_with_deadline(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now()
-                .checked_sub(Duration::from_millis(1))
-                .expect("past instant"),
-            None,
-        );
-
-        let err = result.expect_err("expired deadline must reject API host calls");
-        assert_eq!(err, "code mode execution timed out");
-    }
-
-    /// The deadline is a stop signal, not only a response deadline: the work
-    /// the host abandons is told to cancel, and this asserts the abandoned
-    /// worker actually observed that and returned because of it.
-    #[test]
-    fn the_deadline_cancels_the_work_the_host_abandons() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let observed_cancellation = Arc::new(AtomicBool::new(false));
-        let worker_view = Arc::clone(&observed_cancellation);
-        let timed_out = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_millis(20),
-            None,
-            move |_tool, _params, cancellation| {
-                let cancellation =
-                    cancellation.expect("the host must hand its in-process work a token");
-                // Stand in for an analysis that checks its token at a stage
-                // boundary. The bounded wait means a token that never flips
-                // fails the assertion below instead of hanging the suite.
-                let give_up_at = Instant::now() + Duration::from_secs(10);
-                while !cancellation.load(Ordering::SeqCst) && Instant::now() < give_up_at {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                worker_view.store(cancellation.load(Ordering::SeqCst), Ordering::SeqCst);
-                Ok(Some(serde_json::json!({"ok": true})))
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            timed_out.expect_err("the slow host call must hit the deadline"),
-            "code mode execution timed out while running fallow"
-        );
-
-        let drained = Instant::now() + Duration::from_secs(10);
-        while ABANDONED.saturated() && Instant::now() < drained {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            observed_cancellation.load(Ordering::SeqCst),
-            "the abandoned work must have seen the deadline cancel it"
-        );
-        assert!(
-            !ABANDONED.saturated(),
-            "the cancelled worker must release its slot"
-        );
-    }
-
     /// Cancel `request` from another thread after a short delay.
-    fn cancel_soon(request: &CancellationToken) -> thread::JoinHandle<()> {
+    pub(super) fn cancel_soon(request: &CancellationToken) -> thread::JoinHandle<()> {
         let request = request.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(50));
             request.cancel();
         })
-    }
-
-    /// A client cancel ends the wait on an in-process host call long before
-    /// its deadline, and sets the cancellation flag of the abandoned work.
-    #[test]
-    fn a_client_cancel_sets_the_flag_of_an_in_process_host_call() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let request = CancellationToken::new();
-        let canceller = cancel_soon(&request);
-        let observed_cancellation = Arc::new(AtomicBool::new(false));
-        let worker_view = Arc::clone(&observed_cancellation);
-        let started = Instant::now();
-        let cancelled = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
-            Some(&request),
-            move |_tool, _params, cancellation| {
-                let cancellation =
-                    cancellation.expect("the host must hand its in-process work a token");
-                let give_up_at = Instant::now() + Duration::from_secs(10);
-                while !cancellation.load(Ordering::SeqCst) && Instant::now() < give_up_at {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                worker_view.store(cancellation.load(Ordering::SeqCst), Ordering::SeqCst);
-                Ok(Some(serde_json::json!({"ok": true})))
-            },
-            &ABANDONED,
-        );
-        canceller.join().expect("the canceller ends");
-
-        assert_eq!(
-            cancelled.expect_err("the cancel must end the host call"),
-            CANCELLED_BY_CLIENT
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "the cancel, not the deadline, must end the wait"
-        );
-        let drained = Instant::now() + Duration::from_secs(10);
-        while ABANDONED.saturated() && Instant::now() < drained {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            observed_cancellation.load(Ordering::SeqCst),
-            "the abandoned work must have seen the cancel"
-        );
     }
 
     /// A client cancel stops a snippet that makes no host call, through the
@@ -1810,81 +1706,6 @@ mod tests {
             Err(CANCELLED_BY_CLIENT.to_string())
         );
         assert_eq!(state.dispatched, 0, "the cancelled call must spend no slot");
-    }
-
-    /// A host call that returns inside its deadline is never cancelled.
-    #[test]
-    fn an_in_time_host_call_is_left_alone() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let result = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
-            None,
-            |_tool, _params, cancellation| {
-                let cancellation = cancellation.expect("the host always supplies a token");
-                Ok(Some(serde_json::json!({
-                    "cancelled": cancellation.load(Ordering::SeqCst)
-                })))
-            },
-            &ABANDONED,
-        );
-
-        assert_eq!(
-            result.expect("host call"),
-            Some(serde_json::json!({"cancelled": false}))
-        );
-    }
-
-    /// A timed-out in-process call is asked to stop but stops cooperatively, so
-    /// the next host call must not stack a second analysis on top of it.
-    #[test]
-    fn abandoned_work_refuses_new_analysis_until_the_worker_stops() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let timed_out = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_millis(1),
-            None,
-            move |_tool, _params, _cancellation| {
-                let _ = release_rx.recv();
-                Ok(Some(serde_json::json!({"ok": true})))
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            timed_out.expect_err("the slow host call must hit the deadline"),
-            "code mode execution timed out while running fallow"
-        );
-        assert!(ABANDONED.saturated(), "the abandoned call must be counted");
-
-        let declined = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
-            None,
-            |_tool, _params, _cancellation| {
-                panic!("a saturated host must not start in-process work")
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            declined.unwrap_err(),
-            "The analysis queue is full. Retry this call."
-        );
-
-        drop(release_tx);
-        let drained = Instant::now() + Duration::from_secs(10);
-        while ABANDONED.saturated() && Instant::now() < drained {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            !ABANDONED.saturated(),
-            "the finished worker must release its slot"
-        );
     }
 
     // ---- CodeModeTool::from_name round-trip --------------------------------
