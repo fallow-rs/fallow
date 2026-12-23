@@ -15,7 +15,8 @@
       "changes": [],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
-        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory."
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory.",
+        "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults."
       ],
       "exit_code": 0,
       "type_aware": {

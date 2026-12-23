@@ -862,7 +862,9 @@ For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ONLY_RULES: cycles`.
 issue types. The note has the file, the line and the `fallow architecture`
 command with the options that both commands have. There is no note when the
 same script or CI job also runs `fallow architecture` or a bare `fallow`
-command. The migration does not add the command.
+command. The migration does not add the command. For a `dead-code` call that
+another program starts, such as `timeout 300 fallow dead-code`, and for a call
+in program code, the migration prints one required step with each location.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
@@ -1832,6 +1834,10 @@ that keep the gate. This covers `fallow audit`, `fallow health`,
 steps of the Action and the GitLab template. The step does not name a command
 that also fails on warnings, or a rule that the config sets.
 
+A command can read the config of another directory, for example with `--root`,
+`--config`, `cd` or `working-directory`. The step then names that config, and
+the migration does not change it.
+
 `audit.worsened: error` is a choice for a gate that fails. For this setting the
 migration writes `error` for the complexity rules that the config does not set:
 `high-cyclomatic-complexity`, `high-cognitive-complexity` and
@@ -1846,8 +1852,9 @@ have this option. The migration does not add it when the config has
 `security.candidates`. If it cannot edit the command safely, it prints a
 required step with the file and line.
 
-The scan cannot find a command that a program makes from variables. Check
-such commands by hand.
+The scan cannot find a command that a program makes from variables. For a
+workspace filter such as `pnpm --filter app`, the step names the config of the
+current directory. Check such commands by hand.
 
 You can run the migration again on a migrated project. It then finds the same
 gates.

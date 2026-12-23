@@ -136,6 +136,7 @@ pub(super) fn is_security_gate(run: &FallowRun) -> bool {
 }
 
 /// A command of the project, after the edits of the migration.
+#[derive(Clone)]
 pub(super) struct Command {
     pub file: String,
     pub line: usize,
@@ -156,10 +157,16 @@ pub(super) enum Origin {
 
 /// The settings that v4 loads after the migration, as far as the gates of the
 /// commands depend on them.
+#[derive(Clone)]
 pub(super) struct GateSettings {
     format: ConfigFormat,
     /// The path of the config, or `None` for a project without a config.
-    config: Option<String>,
+    pub config: Option<String>,
+    /// The words for a config without a known path.
+    pub place: Option<String>,
+    /// The config has a duplication gate, and this run does not write its file
+    /// set.
+    pub unpinned: bool,
     /// The rules that v4 lowers from `error` and that the config does not set.
     lowered: Vec<String>,
     checks_file_length: bool,
@@ -182,6 +189,8 @@ impl GateSettings {
         Ok(Self {
             format,
             config: path,
+            place: None,
+            unpinned: false,
             lowered,
             checks_file_length: checks_file_length(config),
             audit: config["audit"].clone(),
@@ -239,19 +248,12 @@ impl GateSettings {
                     && (command != "architecture" || architecture)
                     && own.as_ref().is_none_or(|own| {
                         own.iter().any(|name| {
-                            name == rule || (architecture && name.starts_with("boundar"))
+                            replacement_rule_code(name).unwrap_or(name) == *rule
+                                || (architecture && name.starts_with("boundar"))
                         })
                     })
             })
             .collect()
-    }
-
-    /// Whether the run reads another config than the migration.
-    fn reads_other_config(&self, run: &FallowRun) -> bool {
-        run.value(&["--config", "-c"]).is_some_and(|path| {
-            let path = path.replace('\\', "/");
-            self.config.as_deref() != Some(path.trim_start_matches("./"))
-        })
     }
 
     /// Whether the run fails on clone groups of each severity.
@@ -261,13 +263,16 @@ impl GateSettings {
         let selected = run
             .selection("duplication")
             .unwrap_or_else(|| run.command() != "audit" || self.audit["duplication"] != false);
-        selected && (counted || has_option_gate(run, Judged::Duplication))
+        let unpinned = self.unpinned
+            && matches!(run.command(), "" | "audit" | "dupes" | "duplication")
+            && !run.has_any(&["--report-only", "--no-findings-gate"]);
+        selected && (counted || unpinned || has_option_gate(run, Judged::Duplication))
     }
 
     /// Whether the run needs `--candidates` for the findings of v3.
     fn misses_security(&self, run: &FallowRun, origin: Origin) -> bool {
         run.command() == "security"
-            && (!self.selects_security || self.reads_other_config(run))
+            && !self.selects_security
             && !run.has_any(&["--candidates", "--help", "-h"])
             && (is_security_gate(run)
                 || self.security_error
@@ -287,22 +292,24 @@ impl GateSettings {
         let mut security = Affected::default();
         let mut counted = Affected::default();
         let mut architecture = Affected::default();
-        let covered = commands.iter().any(|command| {
-            let covers = |run: &FallowRun| {
-                run.command() == "architecture"
-                    || (run.command().is_empty() && run.selection("architecture") != Some(false))
-            };
-            command.runs.iter().any(covers)
-        });
+        let covered = commands
+            .iter()
+            .flat_map(|command| &command.runs)
+            .any(|run| run.command() == "architecture");
         for command in commands {
             for run in &command.runs {
                 severity.add(command, &self.lowered_rules(run, command.origin));
-                if self.gates_duplication(run, command.origin)
-                    && (!files.settled || self.reads_other_config(run))
-                {
+                if self.gates_duplication(run, command.origin) && !files.settled {
                     clones.add(command, &[""]);
                 }
-                if !covered && is_plain_dead_code(run) && !has_architecture_note(notes, command) {
+                if !covered
+                    && is_plain_dead_code(run)
+                    && !command
+                        .runs
+                        .iter()
+                        .any(|other| covers_architecture(other, run))
+                    && !has_architecture_note(notes, command)
+                {
                     architecture.add(command, &[""]);
                 }
                 if self.misses_security(run, command.origin) {
@@ -326,7 +333,7 @@ impl GateSettings {
             clones.step(|lines, _| {
                 format!(
                     "These commands fail on duplication, and their result can change in v4: {lines}. {}",
-                    files.file_set_step()
+                    files.file_set_step(self.place().as_deref().unwrap_or("the config"))
                 )
             }),
             security.step(|lines, _| {
@@ -353,16 +360,23 @@ impl GateSettings {
         )
     }
 
+    fn place(&self) -> Option<String> {
+        let path = self.config.as_ref().map(|path| format!("`{path}`"));
+        path.or_else(|| self.place.clone())
+    }
+
     /// The instruction that sets the rules to `error`. The user can copy the
     /// values into the config.
     fn error_settings(&self, rules: &[&str]) -> String {
-        if self.config.is_some() && !matches!(self.format, ConfigFormat::Json) {
+        if let Some(path) = &self.config
+            && !matches!(self.format, ConfigFormat::Json)
+        {
             let lines: Vec<String> = rules
                 .iter()
                 .map(|rule| format!("`{rule} = \"error\"`"))
                 .collect();
             return format!(
-                "set these values in the `[rules]` table: {}",
+                "set these values in the `[rules]` table of `{path}`: {}",
                 lines.join(", ")
             );
         }
@@ -370,10 +384,9 @@ impl GateSettings {
             .iter()
             .map(|rule| ((*rule).to_owned(), "error".into()))
             .collect();
-        let place = if self.config.is_some() {
-            "set these values in the config"
-        } else {
-            "create a `.fallowrc.json` file with these values"
+        let place = match self.place() {
+            Some(place) => format!("set these values in {place}"),
+            None => "create a `.fallowrc.json` file with these values".to_owned(),
         };
         format!("{place}: `{}`", json!({ "rules": rules }))
     }
@@ -381,14 +394,29 @@ impl GateSettings {
 
 /// Whether the run had the architecture findings of v3.
 fn is_plain_dead_code(run: &FallowRun) -> bool {
-    matches!(run.command(), "dead-code" | "check")
-        && run.rules().is_none()
-        && !run.has_any(&["--help", "-h"])
+    run.is_unnamed()
+        || matches!(run.command(), "dead-code" | "check")
+            && run.rules().is_none()
+            && !run.has_any(&["--report-only", "--no-findings-gate", "--help", "-h"])
 }
 
-/// Whether another note already names the command for this line.
+/// Whether a run without a command in the same script has the architecture
+/// findings for the root of `run`.
+fn covers_architecture(other: &FallowRun, run: &FallowRun) -> bool {
+    let root = &["--root", "-r"];
+    other.command().is_empty()
+        && !other.is_unnamed()
+        && other.selection("architecture") != Some(false)
+        && other.value(root) == run.value(root)
+}
+
+/// Whether another note already names the command for this line. The migration
+/// can add lines to a wrapper job, and its note has the line before the edit.
 fn has_architecture_note(notes: &[String], command: &Command) -> bool {
-    let place = format!("{}:{}:", command.file, command.line);
+    let place = match command.origin {
+        Origin::Script => format!("{}:{}:", command.file, command.line),
+        Origin::Wrapper { .. } => format!("{}:", command.file),
+    };
     notes
         .iter()
         .any(|note| note.starts_with(&place) && note.contains("architecture"))

@@ -16,6 +16,7 @@ pub(super) fn of_edited_file(file: &str, source: &str, kind: Kind) -> Vec<Comman
         Kind::PackageJson => {
             for (start, end) in script_values(source) {
                 if let Ok(script) = serde_json::from_str::<String>(&source[start..end]) {
+                    scan.dir = parent_dir(file);
                     scan.script(line_of(source, start), &script);
                 }
             }
@@ -64,15 +65,19 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
         }
         return scan.found;
     }
+    if starts_in_its_directory(path) {
+        scan.dir = parent_dir(file);
+    }
     let shell = is_shell_file(path, extension, source);
     let lines: Vec<&str> = source.lines().collect();
     for (index, line) in lines.iter().enumerate() {
-        if !line.contains("fallow") {
+        let changes_dir = shell && line.trim_start().starts_with("cd ");
+        if (!line.contains("fallow") && !changes_dir) || is_comment(line) {
             continue;
         }
         let end = continued_end(&lines, index);
         let text = lines[index..end].join("\n");
-        if shell {
+        if shell && !is_exec_form(line) {
             scan.script(index + 1, command_text(&text));
         } else {
             scan.code(index + 1, line, &text, &lines[index..]);
@@ -81,12 +86,37 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     scan.found
 }
 
+/// The directory of a file, relative to the project root.
+fn parent_dir(file: &str) -> String {
+    file.rsplit_once('/')
+        .map_or_else(String::new, |(dir, _)| dir.to_owned())
+}
+
+/// Whether a tool starts the commands of a file in the directory of the file.
+/// Other scripts start in the directory of their caller.
+fn starts_in_its_directory(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            matches!(&*name, "makefile" | "deno.json" | "deno.jsonc")
+        })
+}
+
 /// The index after the last line of a command that `\` continues.
 fn continued_end(lines: &[&str], index: usize) -> usize {
     lines[index..]
         .iter()
         .position(|line| !line.trim_end().ends_with('\\'))
         .map_or(lines.len(), |count| index + count + 1)
+}
+
+/// Whether a line of code is a comment, which can name a command.
+fn is_comment(line: &str) -> bool {
+    let text = line.trim_start();
+    ["//", "/*", "* ", "#"]
+        .iter()
+        .any(|mark| text.starts_with(mark))
 }
 
 /// Whether the lines of a file are commands: a shell script, a Git hook, a
@@ -102,6 +132,7 @@ fn is_shell_file(path: &Path, extension: &str, source: &str) -> bool {
         "sh" | "bash" | "zsh" | "mk" | "cmd" | "bat" | "ps1"
     ) || name.ends_with("makefile")
         || name.starts_with("dockerfile")
+        || matches!(&*name, "containerfile" | "earthfile")
         || name == "procfile"
         || path.parent().is_some_and(|dir| dir.ends_with(".husky"))
         || source
@@ -110,14 +141,27 @@ fn is_shell_file(path: &Path, extension: &str, source: &str) -> bool {
             .is_some_and(|line| line.starts_with("#!") && line.ends_with("sh"))
 }
 
+/// Whether a line of a Dockerfile has its command as a list, as in
+/// `CMD ["fallow", "audit"]`.
+fn is_exec_form(line: &str) -> bool {
+    line.trim_start()
+        .split_once(char::is_whitespace)
+        .is_some_and(|(word, rest)| {
+            matches!(word, "RUN" | "CMD" | "ENTRYPOINT") && rest.trim_start().starts_with('[')
+        })
+}
+
 /// A line without the marks of a recipe and without the word `RUN`.
 fn command_text(line: &str) -> &str {
     let text = line.trim_start();
     let text = text.strip_prefix("RUN ").unwrap_or(text);
     text.trim_start_matches(['@', '-'])
 }
+
 struct Scan<'a> {
     file: &'a str,
+    /// The directory of the next command, relative to the project root.
+    dir: String,
     found: Vec<Command>,
 }
 
@@ -125,6 +169,7 @@ impl<'a> Scan<'a> {
     const fn new(file: &'a str) -> Self {
         Self {
             file,
+            dir: String::new(),
             found: Vec::new(),
         }
     }
@@ -143,17 +188,22 @@ impl<'a> Scan<'a> {
     /// Each command of a script on its own line. A script in one string has
     /// the line of the string.
     fn script(&mut self, line: usize, script: &str) {
-        self.push(
-            line,
-            FallowRun::parse(script, Source::Shell),
-            Origin::Script,
-        );
+        let runs = FallowRun::parse(script, Source::Shell, &mut self.dir);
+        self.push(line, runs, Origin::Script);
     }
 
     /// A command in a text that can also be prose or a label.
     fn text(&mut self, line: usize, text: &str) {
         if text.trim().contains(' ') {
-            self.push(line, FallowRun::parse(text, Source::Text), Origin::Script);
+            let runs = FallowRun::parse(text, Source::Text, &mut self.dir.clone());
+            self.push(line, runs, Origin::Script);
+        }
+    }
+
+    fn command(&mut self, line: usize, text: &str, source: Source) {
+        match source {
+            Source::Shell => self.script(line, text),
+            Source::Text => self.text(line, text),
         }
     }
 
@@ -185,8 +235,9 @@ impl<'a> Scan<'a> {
         let run = words
             .iter()
             .position(|word| super::super::invocations::is_fallow(word))
-            .and_then(|at| FallowRun::from_words(&words[at + 1..]));
-        self.push(line, run.into_iter().collect(), Origin::Script);
+            .and_then(|at| FallowRun::from_call(&words[..at], words[at], &words[at + 1..]));
+        let runs = run.map(|run| run.start_in(&self.dir));
+        self.push(line, runs.into_iter().collect(), Origin::Script);
     }
 
     /// The commands under `keys` and the runs of the Fallow wrappers.
@@ -196,25 +247,27 @@ impl<'a> Scan<'a> {
         };
         let root = document.root();
         let defaults = root.get("variables");
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
+        let mut pending = vec![(root, String::new())];
+        while let Some((node, inherited)) = pending.pop() {
             if let Some(items) = node.as_sequence() {
-                pending.extend(items);
+                pending.extend(items.into_iter().map(|item| (item, inherited.clone())));
                 continue;
             }
+            let dir = working_directory(node).unwrap_or(inherited);
             let Some(map) = node.as_mapping() else {
                 continue;
             };
             for (key, value) in map.iter() {
                 let key = key.as_str().unwrap_or_default();
+                self.dir.clone_from(&dir);
                 if keys.contains(&key) {
-                    self.yaml_script(source, value);
-                } else if let (Some(text), Some(range)) = (value.as_str(), value.byte_range())
-                    && !matches!(key, "name" | "description" | "title")
-                {
-                    self.text(line_of(source, range.start), text);
+                    if !self.yaml_list(source, value) {
+                        self.yaml_script(source, value, Source::Shell);
+                    }
+                } else if !matches!(key, "name" | "description" | "title") {
+                    self.yaml_script(source, value, Source::Text);
                 }
-                pending.push(value);
+                pending.push((value, dir.clone()));
             }
             self.action_step(source, node);
             if jobs && node.get("uses").is_none() {
@@ -224,14 +277,38 @@ impl<'a> Scan<'a> {
         // An anchor gives the same command more than once.
         let mut seen = rustc_hash::FxHashSet::default();
         self.found
-            .retain(|command| seen.insert((command.line, command.origin)));
+            .retain(|command| seen.insert((command.line, command.origin, command.runs.clone())));
         self.found.sort_by_key(|command| command.line);
     }
 
-    fn yaml_script(&mut self, source: &str, node: YamlNode<'_>) {
+    /// A command with one word in each item of a list. The result is false for
+    /// a list of commands.
+    fn yaml_list(&mut self, source: &str, node: YamlNode<'_>) -> bool {
+        let Some(items) = node.as_sequence() else {
+            return false;
+        };
+        let mut words = Vec::new();
+        let mut line = None;
+        for item in items {
+            let Some(word) = item.as_str().filter(|word| !word.contains(' ')) else {
+                return false;
+            };
+            if line.is_none() && super::super::invocations::is_fallow(word) {
+                line = item.byte_range().map(|range| line_of(source, range.start));
+            }
+            words.push(word);
+        }
+        let Some(line) = line else {
+            return false;
+        };
+        self.script(line, &words.join(" "));
+        true
+    }
+
+    fn yaml_script(&mut self, source: &str, node: YamlNode<'_>, kind: Source) {
         if let Some(items) = node.as_sequence() {
             for item in items {
-                self.yaml_script(source, item);
+                self.yaml_script(source, item, kind);
             }
         }
         let (Some(script), Some(range)) = (node.as_str(), node.byte_range()) else {
@@ -240,7 +317,7 @@ impl<'a> Scan<'a> {
         let line = line_of(source, range.start);
         let text = &source[range];
         if !text.contains('\n') || text.starts_with(['"', '\'']) {
-            self.script(line, script);
+            self.command(line, script, kind);
             return;
         }
         // The lines of a block keep their numbers. A folded block is one
@@ -256,9 +333,9 @@ impl<'a> Scan<'a> {
             };
             if folded {
                 let at = lines.iter().position(|line| line.contains("fallow"));
-                self.script(line + at.unwrap_or(0), script);
+                self.command(line + at.unwrap_or(0), script, kind);
             } else {
-                self.script(line + index, &lines[index..end].join("\n"));
+                self.command(line + index, &lines[index..end].join("\n"), kind);
             }
             index = end;
         }
@@ -318,8 +395,9 @@ impl<'a> Scan<'a> {
         for (inputs, option) in [
             (&["only-analyses", "only"][..], "--only-analyses"),
             (&["skip-analyses", "skip"], "--skip-analyses"),
-            (&["only-rules"], "--only-rules"),
+            (&["only-rules", "issue-types"], "--only-rules"),
             (&["config"], "--config"),
+            (&["root"], "--root"),
             (&["min-score"], "--min-score"),
             (&["min-severity"], "--min-severity"),
             (&["security-gate"], "--gate"),
@@ -341,9 +419,19 @@ impl<'a> Scan<'a> {
         let origin = Origin::Wrapper {
             counts: counts && gate && !is_true(&["report-only"]),
         };
-        let runs = FallowRun::parse(&words.join(" "), Source::Shell);
+        let runs = FallowRun::parse(&words.join(" "), Source::Shell, &mut String::new());
         self.push(line, runs, origin);
     }
+}
+
+/// The directory that a CI step or a job sets for its commands.
+fn working_directory(node: YamlNode<'_>) -> Option<String> {
+    let run = node.get("defaults").and_then(|node| node.get("run"));
+    ["working-directory", "working_directory", "workingDirectory"]
+        .iter()
+        .find_map(|key| node.get(key).or_else(|| run?.get(key)))
+        .and_then(|node| node.as_str().map(str::to_owned))
+        .filter(|dir| !dir.contains('$'))
 }
 
 /// The text of a scalar. An input can be a boolean or a number.

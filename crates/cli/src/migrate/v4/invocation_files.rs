@@ -169,8 +169,14 @@ pub(super) fn add(
     if changed {
         plan.notes.push(super::baseline_files::version_note(plan));
     }
-    for step in gates.steps(&plan.commands, health_gates.duplication, &plan.notes) {
-        plan.require(step);
+    let commands = std::mem::take(&mut plan.commands);
+    for group in super::gate_configs::by_config(&root, gates, health_gates.duplication, commands)? {
+        for step in group
+            .settings
+            .steps(&group.commands, group.files, &plan.notes)
+        {
+            plan.require(step);
+        }
     }
     Ok(())
 }

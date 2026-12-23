@@ -163,6 +163,7 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         ("fallow --only health", true, false),
         ("fallow check", false, true),
         ("fallow dead-code --unresolved-imports", false, true),
+        ("timeout 9 fallow check --unresolved-imports", false, true),
         ("timeout 300 npx fallow health", true, false),
         ("sh -c 'npx fallow health'", true, false),
         (
@@ -189,6 +190,7 @@ fn a_command_that_gates_on_a_lowered_rule_gets_a_required_step() {
         "fallow audit --fail-on-warnings",
         "fallow --format json",
         "fallow dead-code --unused-exports",
+        "timeout 9 fallow dead-code --unused-exports",
         "fallow dupes",
         "npm install fallow",
         "echo fallow health",
@@ -217,8 +219,8 @@ fn a_security_gate_keeps_the_v3_scope() {
         ),
         (
             "fallow security --gate new --changed-since \"$BASE\"",
-            "fallow security --candidates --gate new --changed-since \"$BASE\"",
-            false,
+            "fallow security --gate new --changed-since \"$BASE\"",
+            true,
         ),
         ("fallow security", "fallow security", false),
         (
@@ -339,4 +341,63 @@ fn the_steps_name_the_commands_of_each_project_file() {
         security.contains(".github/workflows/ci.yml:10"),
         "{security}"
     );
+}
+
+#[test]
+fn a_step_names_the_config_that_the_command_reads() {
+    let root_config = json!({"rules": {"complexity": "error", "crap": "error"}});
+    for script in [
+        "cd app && fallow health",
+        "(cd app && npx fallow health)",
+        "fallow health --root app",
+        "fallow health --config app/.fallowrc.json",
+        "pnpm -C app exec fallow health",
+    ] {
+        let dir = project(Some(&root_config), script);
+        fs::create_dir(dir.path().join("app")).unwrap();
+        fs::write(dir.path().join("app/.fallowrc.json"), "{}").unwrap();
+        let notes = notes(&migrate(&dir));
+        let step = notes
+            .iter()
+            .find(|note| note.contains("These commands failed on such a finding in v3"))
+            .unwrap_or_else(|| panic!("{script}: {notes:?}"));
+        assert!(
+            step.contains("values in `app/.fallowrc.json`"),
+            "{script}: {step}"
+        );
+    }
+    let dir = project(None, "echo ok");
+    for (file, text) in [
+        ("app/.fallowrc.json", "{}"),
+        (
+            "app/package.json",
+            r#"{"scripts": {"gate": "fallow health"}}"#,
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "jobs:\n  a:\n    steps:\n      - working-directory: ./app\n        run: |\n          npm ci\n          npx fallow health\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          root: app\n",
+        ),
+        ("scripts/gate.sh", "#!/bin/sh\ncd app\nnpx fallow health\n"),
+    ] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let notes = notes(&migrate(&dir));
+    let steps: Vec<_> = notes
+        .iter()
+        .filter(|note| note.contains("These commands failed on such a finding in v3"))
+        .collect();
+    let [step] = steps.as_slice() else {
+        panic!("{steps:?}");
+    };
+    for text in [
+        "`app/.fallowrc.json`",
+        "app/package.json:1",
+        "ci.yml:7",
+        "ci.yml:8",
+        "scripts/gate.sh:3",
+    ] {
+        assert!(step.contains(text), "{text}: {step}");
+    }
 }

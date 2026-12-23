@@ -39,7 +39,8 @@
         ".github/workflows/check.yml:5: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         ".github/workflows/check.yml:4: The v3 audit ignored warning promotion from `--ci`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
         ".github/workflows/check.yml:8: The v3 audit ignored warning promotion from `--ci`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
-        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
+        "These commands fail on duplication, and their result can change in v4: package.json:1, .gitlab-ci.yml:2, .gitlab-ci.yml:6, .github/workflows/check.yml:5. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, set `duplication.ignoreSymlinks` to `false`, set `duplication.tests.ignore` to `false`, and add `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, `**/__mocks__/**` to `duplication.ignore` in the config."
       ],
       "exit_code": 0,
       "type_aware": {

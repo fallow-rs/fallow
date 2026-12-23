@@ -320,18 +320,32 @@ pub(super) fn substitution_texts(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The commands in the quotes of a command that is not Fallow itself.
+/// Programs that run each quoted argument as a command line. The rewrite does
+/// not edit these arguments.
+const QUOTED_RUNNERS: &[&str] = &["entr", "eval", "onchange", "parallel", "retry", "ssh", "su"];
+
+/// The commands in the quotes of a command that is not Fallow itself. A
+/// launcher can come before the program that runs the quotes, as in
+/// `timeout 9 bash -c "..."`.
 pub(super) fn nested_commands(line: &str, tokens: &[Token<'_>]) -> Vec<String> {
-    let Some((index, name)) = program(tokens) else {
-        return Vec::new();
-    };
-    let args = &tokens[index + 1..];
-    Commands::of(name)
-        .map_or_else(Vec::new, |commands| commands.indexes(args))
-        .into_iter()
-        .filter_map(|index| quoted(line, args.get(index)?))
-        .map(|(start, end)| line[start..end].replace("\\\"", "\""))
-        .collect()
+    for (at, token) in tokens.iter().enumerate() {
+        let name = token.text.rsplit(['/', '\\']).next().unwrap_or_default();
+        let args = &tokens[at + 1..];
+        if at == 0 && TEXT_PROGRAMS.contains(&name) {
+            break;
+        }
+        let indexes = match Commands::of(name) {
+            Some(commands) => commands.indexes(args),
+            None if QUOTED_RUNNERS.contains(&name) => (0..args.len()).collect(),
+            None => continue,
+        };
+        return indexes
+            .into_iter()
+            .filter_map(|index| quoted(line, args.get(index)?))
+            .map(|(start, end)| line[start..end].replace("\\\"", "\""))
+            .collect();
+    }
+    Vec::new()
 }
 
 /// Notes for the commands in `$(...)`. The rewrite does not edit them.

@@ -2,8 +2,8 @@
 //! reads the commands that the rewrite leaves unchanged.
 
 use super::{
-    Change, Token, command_position, commands, expands, first_subcommand, first_word, is_fallow,
-    is_v3_pinned_launcher, options_part, quoted_commands,
+    Change, Command as RuleCommand, Token, command_position, commands, expands, first_subcommand,
+    first_word, is_fallow, is_v3_pinned_launcher, options_part, quoted_commands,
 };
 
 /// Programs that name Fallow in their arguments and do not start it.
@@ -51,8 +51,12 @@ pub(in super::super) enum Source {
 }
 
 /// One Fallow command. The words have no quotes around them.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(in super::super) struct FallowRun {
+    /// The text has the program in a variable, and the command elsewhere.
+    unnamed: bool,
+    /// The directory where the command starts, relative to the project root.
+    dir: String,
     command: String,
     options: Vec<String>,
 }
@@ -60,11 +64,21 @@ pub(in super::super) struct FallowRun {
 impl FallowRun {
     /// The Fallow commands of a script, also in the quotes of a runner and in
     /// a command substitution.
-    pub(in super::super) fn parse(script: &str, source: Source) -> Vec<Self> {
+    /// The run starts in `dir`, and a `cd` in the script changes it.
+    pub(in super::super) fn parse(script: &str, source: Source, dir: &mut String) -> Vec<Self> {
         let script = script.replace("\\\r\n", "").replace("\\\n", "");
         let mut found = Vec::new();
-        collect(&script, source, 0, &mut found);
+        collect(&script, source, 0, dir, &mut found);
         found
+    }
+
+    pub(in super::super) fn start_in(mut self, dir: &str) -> Self {
+        dir.clone_into(&mut self.dir);
+        self
+    }
+
+    pub(in super::super) fn dir(&self) -> &str {
+        &self.dir
     }
 
     fn from_args(args: &[Token<'_>]) -> Self {
@@ -84,22 +98,47 @@ impl FallowRun {
                 .filter(|(index, _)| Some(*index) != at)
                 .map(|(_, token)| token.text.to_owned())
                 .collect(),
+            ..Self::default()
         }
     }
 
     /// The command of `spawn("fallow", ["audit"])`, from the words of the call.
-    pub(in super::super) fn from_words(words: &[&str]) -> Option<Self> {
+    /// Without a word after the program, only a runner or a path shows that the
+    /// word `fallow` is not the name of a package.
+    pub(in super::super) fn from_call(
+        before: &[&str],
+        fallow: &str,
+        words: &[&str],
+    ) -> Option<Self> {
+        if words.is_empty() {
+            let runs = fallow.contains(['/', '\\'])
+                || before
+                    .iter()
+                    .any(|word| matches!(*word, "npx" | "bunx" | "pnpx" | "exec" | "dlx"));
+            return runs.then(|| Self {
+                unnamed: true,
+                ..Self::default()
+            });
+        }
         let (first, rest) = words.split_first()?;
         if first.starts_with('-') {
             return Some(Self {
                 command: String::new(),
                 options: words.iter().map(|word| (*word).to_owned()).collect(),
+                ..Self::default()
             });
         }
         super::is_command(first).then(|| Self {
             command: (*first).to_owned(),
             options: rest.iter().map(|word| (*word).to_owned()).collect(),
+            ..Self::default()
         })
+    }
+
+    /// Whether the command can have any name, because a variable holds only the
+    /// program.
+    pub(in super::super) const fn is_unnamed(&self) -> bool {
+        self.unnamed
     }
 
     /// The name of the command, or an empty name for a run without a command.
@@ -154,15 +193,22 @@ impl FallowRun {
             .then_some(false)
     }
 
-    /// The rules that the command selects, or `None` without a selection.
+    /// The rules that the command selects with `--only-rules` or with the rule
+    /// flags of v3, or `None` without a selection.
     pub(in super::super) fn rules(&self) -> Option<Vec<&str>> {
         let names = &["--only-rules"];
-        self.has_any(names).then(|| {
-            self.values(names)
-                .flat_map(|list| list.split(','))
-                .map(str::trim)
-                .collect()
-        })
+        let flags = RuleCommand::parse(&self.command).map_or(&[][..], RuleCommand::flags);
+        let mut rules: Vec<&str> = self
+            .values(names)
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .collect();
+        for word in self.options().filter_map(|word| word.strip_prefix("--")) {
+            if let Some(rule) = flags.iter().find(|rule| rule.flag == word) {
+                rules.extend(rule.names);
+            }
+        }
+        (self.has_any(names) || !rules.is_empty()).then_some(rules)
     }
 
     pub(in super::super) fn is_human(&self) -> bool {
@@ -181,36 +227,113 @@ fn plain(word: &str) -> &str {
     word.trim_matches(['"', '\''])
 }
 
-fn collect(text: &str, source: Source, depth: usize, found: &mut Vec<FallowRun>) {
+/// The directory of `cd dir`, when no variable is a part of it.
+fn changed_dir<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    let [command, .., target] = tokens else {
+        return None;
+    };
+    let is_cd = matches!(
+        plain(command.text).trim_start_matches('('),
+        "cd" | "pushd" | "Set-Location"
+    );
+    let target = plain(target.text);
+    (is_cd && !target.starts_with('-') && !expands(target)).then_some(target)
+}
+
+/// The directory from an option of the package manager before Fallow.
+fn manager_dir<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
+    let options = ["-C", "--dir", "--cwd", "--prefix"];
+    prefix.iter().enumerate().find_map(|(index, token)| {
+        let (name, value) = token
+            .text
+            .split_once('=')
+            .map_or((token.text, None), |(name, value)| (name, Some(value)));
+        let value = value.or_else(|| prefix.get(index + 1).map(|next| next.text));
+        value.filter(|value| options.contains(&name) && !expands(value))
+    })
+}
+
+fn joined(dir: &str, next: &str) -> String {
+    let path = std::path::Path::new(dir).join(plain(next));
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn collect(text: &str, source: Source, depth: usize, dir: &mut String, found: &mut Vec<FallowRun>) {
     if depth > MAX_DEPTH {
         return;
     }
+    let start = dir.clone();
+    // `(cd app && fallow audit)` does not change the directory after `)`.
+    let mut outside = None;
     for tokens in commands(text) {
-        if let Some(run) = fallow_run(&tokens, source) {
+        if tokens
+            .first()
+            .is_some_and(|token| token.text.starts_with('('))
+        {
+            outside = Some((dir.clone(), false));
+        }
+        if let Some((before, true)) = &outside {
+            dir.clone_from(before);
+            outside = None;
+        }
+        if let Some((_, closed)) = &mut outside {
+            *closed = tokens.last().is_some_and(|token| token.text.ends_with(')'));
+        }
+        if let Some(next) = changed_dir(&tokens) {
+            *dir = joined(dir, next);
+            continue;
+        }
+        if let Some(mut run) = fallow_run(&tokens, source) {
+            let launcher = tokens.iter().position(|token| is_launcher(token.text));
+            run.dir = manager_dir(&tokens[..launcher.unwrap_or(0)])
+                .map_or_else(|| dir.clone(), |next| joined(dir, next));
             found.push(run);
             continue;
         }
         for inner in quoted_commands::nested_commands(text, &tokens) {
-            collect(&inner, Source::Shell, depth + 1, found);
+            collect(&inner, Source::Shell, depth + 1, &mut dir.clone(), found);
         }
     }
     for inner in quoted_commands::substitution_texts(text) {
-        collect(inner, source, depth + 1, found);
+        collect(inner, source, depth + 1, &mut start.clone(), found);
+    }
+    if source == Source::Shell {
+        for inner in quoted_commands::code_spans(text) {
+            collect(inner, source, depth + 1, &mut start.clone(), found);
+        }
     }
 }
 
+fn is_launcher(word: &str) -> bool {
+    let word = plain(word).trim_start_matches('(');
+    // Deno names a package of npm with a prefix.
+    is_fallow(word.strip_prefix("npm:").unwrap_or(word))
+}
+
 fn fallow_run(tokens: &[Token<'_>], source: Source) -> Option<FallowRun> {
-    let launcher = tokens
-        .iter()
-        .position(|token| is_fallow(plain(token.text).trim_start_matches('(')))?;
+    let launcher = tokens.iter().position(|token| is_launcher(token.text))?;
     let prefix = &tokens[..launcher];
+    // `command -v fallow` looks for the program and does not start it.
+    if let [.., command, option] = prefix
+        && command.text == "command"
+        && option.text.eq_ignore_ascii_case("-v")
+    {
+        return None;
+    }
     let mut args = &tokens[launcher + 1..];
     // `npm exec fallow -- audit` has the arguments of Fallow after `--`.
     if !prefix.is_empty() && args.first().is_some_and(|token| token.text == "--") {
         args = &args[1..];
     }
-    let run = FallowRun::from_args(args);
-    if command_position(prefix) {
+    let mut run = FallowRun::from_args(args);
+    // `BIN=node_modules/.bin/fallow` and `FALLOW := npx fallow`.
+    run.unnamed = args.is_empty()
+        && (is_assignment(tokens[launcher].text)
+            || prefix.iter().any(|token| token.text.ends_with('=')));
+    if run.unnamed
+        || command_position(prefix)
+        || prefix.first().is_some_and(|token| token.text == "deno")
+    {
         return Some(run);
     }
     if source == Source::Text {

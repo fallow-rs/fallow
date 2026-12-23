@@ -341,12 +341,12 @@ impl DuplicationFiles {
     pub(super) fn advice(self) -> String {
         format!(
             "This duplication threshold can change in v4. {}",
-            self.file_set_step()
+            self.file_set_step("the config")
         )
     }
 
-    /// The settings that keep the v3 file set.
-    pub(super) fn file_set_step(self) -> String {
+    /// The settings that keep the v3 file set. `place` is the config.
+    pub(super) fn file_set_step(self, place: &str) -> String {
         let mut steps = Vec::new();
         if !self.sets_symlinks {
             steps.push("set `duplication.ignoreSymlinks` to `false`".to_owned());
@@ -373,7 +373,7 @@ impl DuplicationFiles {
             [head @ .., last] => format!("{}, and {last}", head.join(", ")),
         };
         format!(
-            "V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in the config."
+            "V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in {place}."
         )
     }
 }

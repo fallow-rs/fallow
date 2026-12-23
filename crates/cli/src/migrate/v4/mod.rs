@@ -8,6 +8,7 @@ mod config_names;
 mod config_paths;
 mod extends_upgrade;
 pub(super) mod files;
+mod gate_configs;
 mod gates;
 mod gitlab_includes;
 mod health_gates;
@@ -452,7 +453,11 @@ fn shared_gates(config: &Value, root: &Path, path: &Path) -> Result<gates::GateS
     config_names::to_v4(&mut config)?;
     let effective = config.clone();
     rule_codes::pin_worsened_gate(&mut config, &effective, &mut Vec::new())?;
-    gates::GateSettings::new(&config, Some(shown_path(root, path)), config_format(path))
+    gates::GateSettings::new(
+        &config,
+        Some(config_paths::owner_path(root, path)),
+        config_format(path),
+    )
 }
 
 /// The path of a command-line file below the canonical root. An absolute
