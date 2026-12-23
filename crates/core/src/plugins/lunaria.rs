@@ -78,7 +78,12 @@ fn read_config(ast: &config_parser::ParsedConfigAst<'_, '_>, cwd: &Path) -> Plug
     result.setup_files.extend(
         ast.string_array(&["dashboard", "customCss"])
             .iter()
-            .filter(|file| config_parser::is_relative_specifier(file) && file.ends_with(".css"))
+            .filter(|file| {
+                config_parser::is_relative_specifier(file)
+                    && Path::new(file)
+                        .extension()
+                        .is_some_and(|extension| extension == "css")
+            })
             .map(|file| config_parser::lexical_normalize(&cwd.join(file))),
     );
     result
