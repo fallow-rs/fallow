@@ -245,6 +245,32 @@ fn a_shared_baseline_file_gets_one_edit() {
     assert_eq!(analyzed_files(root), 2);
 }
 
+/// The settings of a baseline file are user input. An unknown name can start
+/// with any character.
+#[test]
+fn an_unknown_setting_in_a_baseline_does_not_stop_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = root.join(".fallowrc.json");
+    let old = r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
+    fs::write(&config, old).unwrap();
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+    let file = root.join("base.json");
+    let saved = fs::read_to_string(&file).unwrap();
+    let unknown = saved.replace(
+        "\"min_tokens\"",
+        "\"élan\": 1, \"x_élan_\": 1, \"min_tokens\"",
+    );
+    assert_ne!(unknown, saved);
+    fs::write(&file, unknown).unwrap();
+    let new = r#"{"baselines":{"duplication":"base.json"},"duplication":{"mode":"exact","ignoreSymlinks":false}}"#;
+    fs::write(&config, new).unwrap();
+    migrate(root);
+    assert_eq!(analyzed_files(root), 2);
+}
+
 /// A command can name a config that no package finds on its own.
 #[test]
 fn a_config_that_a_command_names_repairs_the_package_baselines() {

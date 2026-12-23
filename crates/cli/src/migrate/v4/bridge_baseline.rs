@@ -154,13 +154,11 @@ fn camel_case_keys(value: &Value) -> Value {
     let camel = |name: &str| {
         let mut result = String::new();
         for (index, word) in name.split('_').enumerate() {
-            let (head, tail) = word.split_at(word.len().min(1));
-            if index == 0 {
-                result.push_str(head);
-            } else {
-                result.push_str(&head.to_ascii_uppercase());
+            let mut rest = word.chars();
+            if index > 0 {
+                result.extend(rest.next().map(|first| first.to_ascii_uppercase()));
             }
-            result.push_str(tail);
+            result.push_str(rest.as_str());
         }
         result
     };
