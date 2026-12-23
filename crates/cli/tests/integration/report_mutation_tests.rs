@@ -544,7 +544,8 @@ fn report_renders_mutation_min_coverage_gate_in_comment_check_run_summary_and_an
     );
 }
 
-/// The saved results at `path` with no finding and no gate outcome.
+/// The saved results at `path` as a passing run: no finding, no gate outcome
+/// and exit code 0.
 fn clean_results(path: &Path) -> Value {
     let mut results = read_json(path);
     results["summary"]["by_rule"] = json!({});
@@ -552,6 +553,7 @@ fn clean_results(path: &Path) -> Value {
     let object = results.as_object_mut().expect("results object");
     object.remove("gate_outcomes");
     object.insert("total_findings".to_owned(), json!(0));
+    object.insert("exit_code".to_owned(), json!(0));
     for value in object.values_mut() {
         if value.is_array() {
             *value = json!([]);
