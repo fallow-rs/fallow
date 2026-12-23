@@ -193,7 +193,12 @@ pub struct HealthArgs {
     /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
     ///
     /// Has no effect with `--churn-file`.
-    #[arg(long, value_name = "DURATION", help_heading = "Detection")]
+    #[arg(
+        long,
+        value_name = "DURATION",
+        value_parser = parse_since,
+        help_heading = "Detection"
+    )]
     pub since: Option<String>,
 
     /// Minimum number of commits for a file to appear in hotspot rankings (default: 3).
@@ -669,4 +674,9 @@ fn parse_min_score(s: &str) -> Result<f64, String> {
 fn parse_max_crap(s: &str) -> Result<f64, String> {
     let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
     fallow_engine::resolved_run::validate_max_crap(value)
+}
+
+/// Check `--since` and keep the text, which the health run parses again.
+fn parse_since(s: &str) -> Result<String, String> {
+    fallow_engine::churn::parse_since(s).map(|_| s.to_owned())
 }

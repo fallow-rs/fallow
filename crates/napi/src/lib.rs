@@ -726,7 +726,7 @@ impl ToApiOptions for ComplexityOptions {
             }),
             ownership_emails: parse_ownership_email_mode(value.ownership_emails)?,
             effort: parse_target_effort(value.effort)?,
-            since: value.since,
+            since: analysis_input::since(value.since)?,
             min_commits: value.min_commits,
             coverage: value.coverage.map(std::path::PathBuf::from),
             coverage_root: value.coverage_root.map(std::path::PathBuf::from),

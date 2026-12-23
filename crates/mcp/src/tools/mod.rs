@@ -241,6 +241,14 @@ fn max_crap_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
         .map_err(|reason| validation_error_body(format!("Invalid max_crap: {reason}")))
 }
 
+fn since_from_param(value: Option<&str>) -> Result<Option<String>, String> {
+    let value = api_runtime::non_empty_string(value);
+    if let Some(since) = &value {
+        fallow_engine::churn::parse_since(since).map_err(validation_error_body)?;
+    }
+    Ok(value)
+}
+
 /// Reject an empty or whitespace-only required string. The error is the plain
 /// message; the caller picks the response body.
 fn require_non_empty(field: &str, value: &str) -> Result<(), String> {

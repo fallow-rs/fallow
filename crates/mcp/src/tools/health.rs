@@ -21,7 +21,7 @@ use super::{
         workspace_patterns_from_param,
     },
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    validation_error_body,
+    since_from_param, validation_error_body,
 };
 
 pub async fn run_health(params: HealthParams) -> Result<CallToolResult, McpError> {
@@ -181,7 +181,7 @@ pub(super) fn health_options_from_params(
             .ownership_email_mode
             .map(ownership_email_mode_from_param),
         effort: target_effort_from_param(params.effort.as_deref())?,
-        since: non_empty_string(params.since.as_deref()),
+        since: since_from_param(params.since.as_deref())?,
         min_commits: params.min_commits,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),

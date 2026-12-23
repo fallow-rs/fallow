@@ -30,6 +30,13 @@ pub fn min_score(value: Option<f64>) -> napi::Result<Option<f64>> {
         .map_err(|error| invalid(error.message.replace("min_score", "minScore")))
 }
 
+pub fn since(value: Option<String>) -> napi::Result<Option<String>> {
+    if let Some(since) = &value {
+        fallow_engine::churn::parse_since(since).map_err(invalid)?;
+    }
+    Ok(value)
+}
+
 pub fn check_tolerance(value: Option<&str>) -> napi::Result<()> {
     validate_tolerance(value).map(|_| ()).map_err(invalid)
 }
