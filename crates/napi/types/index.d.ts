@@ -249,40 +249,9 @@ export interface GuardOptions extends ReportInput {
   files: string[];
 }
 
-export interface GuardReport {
-  kind: "guard";
-  protocol_version: 1;
-  schema_version: 1;
-  exit_code: number;
-  type_aware: { enabled: boolean; version: string | null };
-  files: Array<{
-    path: string;
-    exists: boolean;
-    zone: { name: string; patterns: string[] } | null;
-    boundary: {
-      configured: boolean;
-      unrestricted: boolean;
-      allowed_zones: string[];
-      allowed_type_only_zones: string[];
-      forbidden_calls: string[];
-      coverage_required: boolean;
-    };
-    policy_rules: Array<{
-      pack: string;
-      rule_id: string;
-      kind: string;
-      patterns: string[];
-      allowed_names?: string[];
-      allowed_files?: string[];
-      proof_kinds?: string[];
-      message: string | null;
-      severity: string;
-      suppress_token: string;
-    }>;
-    severities: { boundary_violation: string; policy_violation: string };
-    notes: string[];
-  }>;
-}
+/** A copy of `T` without named interfaces, so that `Record<string, string>` accepts its objects. */
+type Plain<T> = T extends object ? { [K in keyof T]: Plain<T[K]> } : T;
+export interface GuardReport extends Plain<Report<"guard">> {}
 
 export interface InspectOptions extends ReportInput, Pick<TypeAwareAnalysisOptions, "production" | "workspace" | "typeAware"> {
   target: { type: "file"; file: string } | { type: "symbol"; file: string; exportName: string };

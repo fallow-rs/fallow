@@ -59,6 +59,8 @@ async function consume() {
     exit_code,
     type_aware.enabled,
     files[0]?.boundary.allowed_zones,
+    files[0]?.severities.boundary_coverage,
+    files[0]?.severities.boundary_call_violation,
     evidence.evidence,
   ];
   // @ts-expect-error Only the duplication analysis accepts minTokens.
