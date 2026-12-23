@@ -607,7 +607,19 @@ mkdir -p "$DRIFT_WORK/bin" "$DRIFT_WORK/scripts" "$DRIFT_WORK/checkout/pkg/app/s
 cat > "$DRIFT_WORK/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
-  config) printf '%s\n' "${DRIFT_CONFIG:-{\}}"; exit ;;
+  config)
+    case " $* " in
+      *" --files "*)
+        [ -z "${DRIFT_FILES_ERROR:-}" ] || { printf '{"error":true,"message":"%s"}\n' "$DRIFT_FILES_ERROR"; exit 2; }
+        config=.fallowrc.json
+        for arg in "$@"; do case "$arg" in --config=*) config=${arg#*=} ;; esac; done
+        jq -n --arg top "$(git rev-parse --show-toplevel)" --arg files "${DRIFT_FILES:-$config}" \
+          '($files | split(",") | map("\($top)/\(.)")) as $paths
+            | {kind: "config-files", files: ($paths[1:] | map({type: "file", links: [], target: .})), absent: $paths[:1]}'
+        ;;
+      *) printf '%s\n' "${DRIFT_CONFIG:-{\}}" ;;
+    esac
+    exit ;;
   report) echo '[]'; exit ;;
 esac
 { printf 'analysis args: %s\n' "$*"; printf 'analysis diff: %s\n' "$FALLOW_DIFF_FILE"; } >> "$DRIFT_SEEN"
@@ -667,15 +679,16 @@ while read -r expected changed settings; do
   fi
 done <<'DRIFT_CASES'
 whole .fallowrc.json FALLOW_BASELINE=b.json
-whole .fallowrc.jsonc FALLOW_BASELINE=b.json FALLOW_COMMAND=
-whole fallow.toml FALLOW_BASELINE=b.json FALLOW_COMMAND=architecture
-whole .fallow.toml FALLOW_ARGS=--baseline%b.json
+whole .fallowrc.jsonc FALLOW_BASELINE=b.json FALLOW_COMMAND= DRIFT_FILES=.fallowrc.jsonc
+whole fallow.toml FALLOW_BASELINE=b.json FALLOW_COMMAND=architecture DRIFT_FILES=fallow.toml
+whole .fallow.toml FALLOW_ARGS=--baseline%b.json DRIFT_FILES=.fallow.toml
 whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
 whole .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}}
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
 whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=-cci/own.json
-whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app
+whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app DRIFT_FILES=pkg/app/.fallowrc.json
+whole ci/base.json FALLOW_BASELINE=b.json DRIFT_FILES=.fallowrc.json,ci/base.json
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=./pkg/app/
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health,dead-code
 whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code
@@ -685,7 +698,8 @@ scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_AR
 scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_SAVE_BASELINE=new.json
 scoped pkg/app/src/a.ts FALLOW_BASELINE=b.json
 scoped pkg/app/.fallowrc.json FALLOW_BASELINE=b.json
-scoped ci/own.json FALLOW_BASELINE=b.json
+scoped ci/own.json FALLOW_BASELINE=b.json DRIFT_FILES=.fallowrc.json,ci/base.json
+scoped ci/base.json DRIFT_FILES=.fallowrc.json,ci/base.json
 scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND=health
 scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health
 scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ARGS=--only-analyses%health
@@ -700,17 +714,23 @@ assert_contains "$seen" "review diff: $DRIFT_DIFF" "baseline drift: the review s
 
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_CHANGED_SINCE="$DRIFT_BASE")
 assert_contains "$(cat "$DRIFT_WORK/seen")" "--changed-since $DRIFT_BASE" "baseline drift: an explicit FALLOW_CHANGED_SINCE stays"
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed and the run compares a dead-code baseline. But FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
 printf 'diff --git a/a b/a\n' > "$DRIFT_WORK/own.diff"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_DIFF_FILE="$DRIFT_WORK/own.diff")
 seen=$(cat "$DRIFT_WORK/seen")
 assert_not_contains "$seen" "--changed-since" "baseline drift: an explicit FALLOW_DIFF_FILE removes the automatic changed-since"
 assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: an explicit FALLOW_DIFF_FILE stays"
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed and the run compares a dead-code baseline. But FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed and the run compares a dead-code baseline. But --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--changed-since $DRIFT_BASE")
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed and the run compares a dead-code baseline. But --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
+out=$(run_drift_case pkg/app/src/a.ts FALLOW_BASELINE=b.json DRIFT_FILES_ERROR="no such file")
+assert_contains "$out" "WARNING: The analysis is not limited to the changed files, because Fallow cannot list the files of its config, so a change of the config is possible (no such file)." \
+  "baseline drift: a failed file list warns"
+assert_not_contains "$(cat "$DRIFT_WORK/seen")" "--changed-since" "baseline drift: a failed file list removes the automatic scope"
+out=$(run_drift_case pkg/app/src/a.ts FALLOW_BASELINE=b.json DRIFT_FILES_ERROR="no such file" FALLOW_CHANGED_SINCE="$DRIFT_BASE")
+assert_contains "$out" "(no such file). But FALLOW_CHANGED_SINCE limits" "baseline drift: a failed file list warns about an explicit scope"
 rm -rf "$INSTALL_TMP/fallow-scripts"
 
 while read -r old replacement; do

@@ -444,10 +444,14 @@ jq -e '
 grep -Fx "sarif=.fallow-clean-dupes-$$/fallow-results.sarif" "$GITHUB_OUTPUT"
 rm -rf ".fallow-clean-dupes-$$"
 
+bash action/tests/config-files.sh
+
 # A config change can add findings in unchanged files. Only the config names the
-# baseline here, so the run must read its key from `fallow config show`.
+# baseline here, so the run must read its key from `fallow config show`. The
+# same command gives the files that `extends` loads. Each case has the baseline
+# key, the number of findings and the changed file.
 drift="$work/config-drift"
-mkdir -p "$drift/src"
+mkdir -p "$drift/src" "$drift/config"
 git init -q -b main "$drift"
 drift_commit() {
   git -C "$drift" add .
@@ -459,13 +463,16 @@ echo 'export const orphan = 2;' > "$drift/src/orphan.ts"
 echo '{"rules":{"unused-file":"off"}}' > "$drift/.fallowrc.json"
 fallow dead-code --root "$drift" --save-baseline "$drift/baseline.json" --quiet > /dev/null
 analyze_script="$PWD/action/scripts/analyze.sh"
-for expected in deadCode:1 health:0; do
-  jq -n --arg key "${expected%:*}" '{baselines: {($key): "baseline.json"}, rules: {"unused-file": "off"}}' \
-    > "$drift/.fallowrc.json"
-  drift_commit "base with ${expected%:*}"
-  base=$(git -C "$drift" rev-parse HEAD)
-  jq '.rules["unused-file"] = "error"' "$drift/.fallowrc.json" > "$work/config" && mv "$work/config" "$drift/.fallowrc.json"
-  drift_commit "enable the rule"
+while read -r key count changed; do
+  jq -n --arg key "$key" '{baselines: {($key): "baseline.json"}, extends: "./config/base.json"}' > "$drift/.fallowrc.json"
+  echo '{"extends":"./leaf.json"}' > "$drift/config/base.json"
+  echo '{}' > "$drift/config/leaf.json"
+  for severity in off error; do
+    base=$(git -C "$drift" rev-parse -q --verify HEAD || true)
+    jq --arg severity "$severity" '.rules["unused-file"] = $severity' "$drift/$changed" > "$work/config"
+    mv "$work/config" "$drift/$changed"
+    drift_commit "$key baseline, unused-file $severity in $changed"
+  done
   status=0
   (
     cd "$drift"
@@ -473,7 +480,11 @@ for expected in deadCode:1 health:0; do
       INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true INPUT_AUTO_CHANGED_SINCE=true \
       EVENT_NAME=pull_request PR_BASE_SHA="$base" bash "$analyze_script"
   ) > "$work/drift.log" 2>&1 || status=$?
-  test "$status" = "${expected#*:}"
-  jq -e --argjson count "${expected#*:}" '.summary.total_findings == $count' "$drift/.artifacts/fallow-results.json" > /dev/null
+  test "$status" = "$count"
+  jq -e --argjson count "$count" '.summary.total_findings == $count' "$drift/.artifacts/fallow-results.json" > /dev/null
   rm -rf "$drift/.artifacts"
-done
+done <<'DRIFT_CASES'
+deadCode 1 .fallowrc.json
+health 0 .fallowrc.json
+deadCode 1 config/leaf.json
+DRIFT_CASES

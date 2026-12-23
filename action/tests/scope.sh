@@ -20,7 +20,17 @@ mkdir -p "$SC_BIN"
 cat > "$SC_BIN/fallow" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "config" ]; then
-  printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}"
+  case "${MOCK_CONFIG_NEEDS:-} $* " in " "*) ;; *" $MOCK_CONFIG_NEEDS "*) ;; *) exit 2 ;; esac
+  case " $* " in
+    *" --files "*)
+      [ "${MOCK_CONFIG_FILES:-}" != fail ] || { echo '{"error":true,"message":"no\nsuch file"}'; exit 2; }
+      config=.fallowrc.json
+      for arg in "$@"; do case "$arg" in --config=*) config=${arg#*=} ;; esac; done
+      jq -nc --arg path "$(git rev-parse --show-toplevel)/$config" \
+        '{kind: "config-files", files: [{type: "file", links: [], target: $path}], absent: []}'
+      ;;
+    *) printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}" ;;
+  esac
   exit 0
 fi
 printf "%s\n" "$*" >>mock-args
@@ -506,67 +516,7 @@ assert_eq_sc "$(sc_render_diff .fallowrc.json review-github)" "diff=$SC_PR_DIFF"
 assert_eq_sc "$(sc_render_diff packages/app/src/a.ts pr-comment-github)" "diff=$SC_PR_DIFF" \
   "scope: the PR comment of a scoped run keeps the diff filter"
 
-# The rule reads only the config that the CLI loads, at the base or at HEAD.
-# Each case runs with the base commit and with the list of the GitHub API. The
-# list has the name of a link, not of its target: <mode> `git` skips it.
-# Arguments: <name> <expected path> <files at the base> <change> <root> <config> <mode>
-# A file with the suffix `+` has an `extends` key.
-check_changed_config() {
-  local work="$SC_TMP/changed-config" file actual
-  rm -rf "$work"
-  mkdir -p "$work/pkg/app/src" "$work/pkg/app/ci" "$work/pkg/other" "$work/ci"
-  actual=$(
-    cd "$work" || exit 1
-    . "$SC_SCRIPTS/scope.sh"
-    sc_git init -q
-    for file in $3; do
-      if [ "$file" = "${file%+}" ]; then echo '{}' > "$file"; else echo '{"extends":[]}' > "${file%+}"; fi
-    done
-    [ "${7:-}" != git ] || ln -s ci/own.json .fallowrc.json
-    ln -s pkg/app via
-    sc_git add -A
-    sc_git commit -q --allow-empty -m base
-    eval "$4"
-    sc_git add -A
-    sc_git commit -qm change
-    list=$(git diff --no-renames --name-only -z HEAD~1 HEAD | jq -Rs 'split("\u0000")')
-    config=${6/WORKSPACE/$work}
-    printf 'git=%s' "$(changed_fallow_config HEAD~1 "$5" "$config" "")"
-    [ "${7:-}" = git ] || printf ' api=%s' "$(changed_fallow_config 0000000000000000000000000000000000000001 "$5" "$config" "$list")"
-  )
-  if [ "${7:-}" = git ]; then
-    assert_eq_sc "$actual" "git=$2" "scope: changed config: $1"
-  else
-    assert_eq_sc "$actual" "git=$2 api=$2" "scope: changed config: $1"
-  fi
-}
-check_changed_config "root config" .fallowrc.json "" "echo x > .fallowrc.json" .
-check_changed_config "parent of the root" .fallowrc.json "" "echo x > .fallowrc.json" pkg/app
-check_changed_config "nearest parent" pkg/.fallow.toml "" "echo x > pkg/.fallow.toml" ./pkg/app/
-check_changed_config "renamed config" .fallowrc.json .fallowrc.json "git mv .fallowrc.json old.json" pkg/app
-check_changed_config "deleted config" pkg/app/fallow.toml "pkg/app/fallow.toml .fallowrc.json" "rm pkg/app/fallow.toml" pkg/app
-check_changed_config "new config hides the parent" pkg/app/.fallowrc.json .fallowrc.json "echo x > pkg/app/.fallowrc.json" pkg/app
-check_changed_config "inactive parent" "" ".fallowrc.json pkg/app/fallow.toml" "echo x > .fallowrc.json" pkg/app
-check_changed_config "parent with extends" .fallowrc.json ".fallowrc.json pkg/app/fallow.toml+" "echo x > .fallowrc.json" pkg/app
-check_changed_config "lower precedence" "" ".fallowrc.json fallow.toml" "echo x > fallow.toml" .
-check_changed_config "config of another package" "" "" "echo x > pkg/other/.fallowrc.json" pkg/app
-check_changed_config "source file" "" .fallowrc.json "echo x > pkg/app/src/a.ts" pkg/app
-for config in ci/own.json ./ci//own.json ci/../ci/own.json WORKSPACE/ci/own.json; do
-  check_changed_config "explicit $config" ci/own.json ci/own.json "echo x > ci/own.json" pkg/app "$config"
-done
-check_changed_config "special characters" 'ci/a [b]*.json' "" "echo x > 'ci/a [b]*.json'" . 'ci/a [b]*.json'
-check_changed_config "explicit config hides the root config" "" ci/own.json "echo x > .fallowrc.json" . ci/own.json
-check_changed_config "same name under the root" "" ci/own.json "echo x > pkg/app/ci/own.json" pkg/app ci/own.json
-check_changed_config "explicit config outside the checkout" "" "" "echo x > .fallowrc.json" . /own.json
-check_changed_config "the word extends in a comment" "" ".fallowrc.json" \
-  "echo '// extends nothing' > pkg/app/fallow.toml; sc_git add -A; sc_git commit -qm config; echo x > .fallowrc.json" pkg/app
-check_changed_config "a link before two dots" pkg/own.json pkg/own.json "echo x > pkg/own.json" . via/../own.json
-check_changed_config "the target of a linked config" .fallowrc.json ci/own.json "echo x > ci/own.json" pkg/app "" git
-mkdir -p "$SC_TMP/sibling"
-sc_git -C "$SC_TMP/sibling" init -q
-echo '{}' > "$SC_TMP/sibling/.fallowrc.json"
-check_changed_config "explicit config of another repository" "" "" "echo x > .fallowrc.json" . "$SC_TMP/sibling/.fallowrc.json"
-
+# action/tests/config-files.sh tests the config change rule with the real CLI.
 # Without the base commit, the rule reads the old and the new names of the API.
 SC_W="$SC_TMP/config-api"
 # The list of a large pull request is longer than one argument can be.
@@ -622,6 +572,10 @@ check_combined_scope "short-config-equals-in-args" "" "" "-c=ci/own.json" off ci
 check_combined_scope "baseline-in-args" "" "" "--baseline=b.json" off .fallowrc.json "" ""
 check_combined_scope "baseline-path-after-separator" "" "" "-- --baseline" on .fallowrc.json "" ""
 check_combined_scope "no-baseline-path-after-separator" "" "" "-- --no-baseline" off .fallowrc.json '{"baselines":{"deadCode":"b.json"}}' ""
+MOCK_CONFIG_FILES=fail check_combined_scope "failed-file-list" "" "" "" off src/a.ts
+MOCK_CONFIG_NEEDS=--none check_combined_scope "failed-config" "" "" "" off src/a.ts "" ""
+MOCK_CONFIG_NEEDS=--allow-remote-extends check_combined_scope "remote-extends-in-args" "" "" "--allow-remote-extends" off \
+  .fallowrc.json '{"baselines":{"deadCode":"b.json"}}' ""
 
 # The scope step sees an input only when `action.yml` maps it.
 SC_SCOPE_STEP=$(awk '/^      id: scope$/ { on = 1 } on && /^      run:/ { exit } on' "$DIR/../../action.yml")
@@ -639,12 +593,16 @@ ARGS=$(cat "$SC_TMP/scope-explicit-config-root-prefix/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: explicit config path with root prefix removes auto changed-since"
 assert_contains "$OUT" "because 'packages/app/config/fallow.jsonc' changed" "scope: explicit config path warning names the path in the repository"
 
+OUT=$(MOCK_CONFIG_FILES=fail run_scope_case "failed-file-list-warning" "src/a.ts" "baseline.json" "" "")
+assert_contains "$OUT" "because Fallow cannot list the files of its config, so a change of the config is possible (no such file)" \
+  "scope: a failed file list gives a warning with the reason"
+
 OUT=$(run_scope_case "config-explicit-changed-since" ".fallowrc.json" "baseline.json" "manual-base" "")
 ARGS=$(cat "$SC_TMP/scope-config-explicit-changed-since/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-explicit-changed-since.output")
 assert_contains "$ARGS" "--changed-since manual-base" "scope: explicit changed-since is preserved"
 assert_contains "$OUTPUTS" "changed_since=manual-base" "scope: explicit changed-since output is preserved"
-assert_contains "$OUT" "changed-since limits the comparison" "scope: explicit changed-since warns about baseline drift"
+assert_contains "$OUT" "But changed-since limits the analysis" "scope: explicit changed-since warns about baseline drift"
 
 EXPLICIT_DIFF="$SC_TMP/user.diff"
 OUT=$(run_scope_case "config-explicit-diff" ".fallowrc.json" "baseline.json" "" "$EXPLICIT_DIFF")
@@ -658,7 +616,7 @@ else
   fail "scope: explicit diff clears auto changed_since output" "outputs were: $OUTPUTS"
 fi
 assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=$EXPLICIT_DIFF" "scope: explicit diff file is preserved"
-assert_contains "$OUT" "diff-file limits the comparison" "scope: explicit diff warns about remaining scope"
+assert_contains "$OUT" "But diff-file limits the analysis" "scope: explicit diff warns about remaining scope"
 
 OUT=$(run_scope_case "newline-filename" $'src/line\nbreak.ts' "" "" "")
 CHANGED_FILE="$SC_TMP/scope-newline-filename/fallow-changed-files.json"

@@ -159,6 +159,10 @@ jobs:
               - 'scripts/nextest-run-tmpdir.sh'
               - 'rust-toolchain.toml'
             windows-rust:
+              - 'action/scripts/scope.sh'
+              - 'action/tests/config-files.sh'
+              - 'crates/config/src/config/parsing_sources.rs'
+              - 'crates/cli/src/config.rs'
               - 'crates/extract/src/cache/store.rs'
               - 'crates/extract/src/cache/model.rs'
               - 'crates/graph/src/graph/types.rs'
@@ -1003,6 +1007,11 @@ jobs:
         run: cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift
       - name: Test drift harness on Windows
         run: cargo test -p fallow-cli --test drift -- --include-ignored
+      # The Action compares the paths of `fallow config show --files` with Git
+      # paths. This step uses the CLI that the drift harness built.
+      - name: Test the config change rule of the Action on Windows
+        shell: bash
+        run: PATH="$PWD/target/debug:$PATH" bash action/tests/config-files.sh
 
   windows-type-aware:
     name: Windows type-aware npm and transport

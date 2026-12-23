@@ -79,6 +79,7 @@ fallow_scope_validate_artifacts_dir() {
 read_run_args() {
   local arg previous="" skip=false
   RUN_BASELINE="" RUN_CONFIG="" RUN_SCOPE_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+  RUN_REMOTE_EXTENDS=""
   for arg in "$@"; do
     if [ "$skip" = true ]; then skip=false; continue; fi
     case "$arg" in
@@ -100,102 +101,89 @@ read_run_args() {
       --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
       --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
       --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
+      --allow-remote-extends) RUN_REMOTE_EXTENDS=true ;;
       --changed-since|--changed-since=*|--diff-file|--diff-file=*|--diff-stdin) RUN_SCOPE_FLAG=${arg%%=*} ;;
     esac
   done
 }
 
-# Prints the path $1 relative to the repository of the working directory.
-# Returns 1 for a path outside that repository.
-repository_path() {
-  local top directory
-  top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
-  # `cd -P` reads `..` after a link as the operating system does.
-  directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
-  case "$directory" in
-    "$top") directory="" ;;
-    "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
-    *) return 1 ;;
-  esac
-  printf '%s%s\n' "$directory" "${1##*/}"
-}
-
-# Prints the paths where the CLI looks for the config of root $1, in the order
-# of the CLI: the root first, then each parent directory in the repository.
-config_search_paths() {
-  local dir name
-  dir=$(repository_path "$1/.") || return 0
-  dir=${dir%.}
-  while :; do
-    for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
-      printf '%s\n' "$dir$name"
-    done
-    [ -n "$dir" ] || return 0
-    dir=${dir%/}
-    case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
+# Prints the Git entry of the path $2 at revision $1. A link has its own entry,
+# not the entry of its target. A file in a submodule has the entry of the
+# submodule.
+config_entry() {
+  local path=$2 entry
+  entry=$(GIT_LITERAL_PATHSPECS=1 git ls-tree --full-tree "$1" -- "$path" 2> /dev/null) || return 0
+  while [ -z "$entry" ]; do
+    case "$path" in */*) path=${path%/*} ;; *) return 0 ;; esac
+    entry=$(GIT_LITERAL_PATHSPECS=1 git ls-tree --full-tree "$1" -- "$path" 2> /dev/null) || return 0
+    case "$entry" in ""|"160000 "*) ;; *) return 0 ;; esac
   done
+  printf '%s\n' "$entry"
 }
 
-# Prints the object of the file $2 at revision $1. Follows a link in the
-# repository.
-config_object() {
-  local object
-  object=$(printf '%s\n' "$1:$2" \
-    | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
-  case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
+# Runs `fallow config show` for root $1 and the explicit config $2. The other
+# arguments are flags. Call read_run_args first. The command needs no token. An
+# error is a JSON object on stdout, so stderr is discarded here.
+show_config() {
+  local root=$1 config=$2
+  shift 2
+  env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow config show --root "$root" \
+    ${config:+"--config=$config"} ${RUN_REMOTE_EXTENDS:+--allow-remote-extends} "$@" 2> /dev/null
 }
 
-# Prints the Fallow config of the run that changed since $1. $2 is the root and
-# $3 is the explicit config. When Git cannot read $1, the function uses $4, a
-# JSON list of the old and the new names of the changed files.
+# True when the path $2 is not the same at HEAD and at revision $1. Without a
+# revision, the function looks for the path in $3, a JSON list of names. The
+# list has the name of a submodule, not the names of its files.
+config_file_changed() {
+  if [ -n "$1" ]; then
+    [ "$(config_entry HEAD "$2")" != "$(config_entry "$1" "$2")" ]
+  else
+    jq -e --arg path "$2" 'any(.[]; . as $name | $path == $name or ($path | startswith($name + "/")))' <<< "$3" > /dev/null
+  fi
+}
+
+# Looks for a changed file of the Fallow config of the run. $1 is the base, $2
+# is the root and $3 is the explicit config. When Git cannot read $1, the
+# function uses $4, a JSON list of the old and the new names of the changed
+# files. The result is one of these:
+#   CHANGED_CONFIG      a changed file
+#   CONFIG_FILES_ERROR  the reason why Fallow cannot list the files
+#   both empty          no change
 #
-# The CLI loads the first config on the search path. A changed config before the
-# first unchanged one is thus the config of the run, at the base or at HEAD. A
-# config with `extends` can load the other ones, so the search then continues.
-# The function does not read the `extends` value. It does not find a changed
-# parent config outside the search path, for example `./config/base.json`.
+# `fallow config show --files` gives each path that decides the config: the files
+# that the CLI loads, each link on the way, and each path where the CLI looks
+# first and finds no file. A deleted config is thus one of the last paths.
 changed_fallow_config() {
-  local base path object content explicit="" extended=false changed
-  local extends_key=$'extends["\']?[[:space:]]*[:=]'
-  local -a search=()
+  local base path files top
+  CHANGED_CONFIG="" CONFIG_FILES_ERROR=""
   base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
-  if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+  if ! base=$(git rev-parse -q --verify "$base^{commit}" 2> /dev/null); then
     [ -n "$4" ] || return 0
     base=""
   fi
-  if [ -n "$3" ]; then
-    # The change cannot contain a config outside the repository.
-    explicit=$(repository_path "$3") || return 0
-    search+=("$explicit")
+  if ! files=$(show_config "$2" "$3" --files) \
+    || ! jq -e '.kind == "config-files" and ([.files, .absent] | all(type == "array"))' <<< "$files" > /dev/null 2>&1; then
+    CONFIG_FILES_ERROR=$(jq -r '.message | strings | gsub("\\s+"; " ")' <<< "$files" 2> /dev/null) || CONFIG_FILES_ERROR=""
+    CONFIG_FILES_ERROR=${CONFIG_FILES_ERROR:-"fallow config show --files failed"}
+    return 0
   fi
-  while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
-  for path in ${search[@]+"${search[@]}"}; do
-    object=$(config_object HEAD "$path")
-    changed=false
-    if [ -n "$base" ]; then
-      [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
-    elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
-      changed=true
-    fi
-    if [ "$changed" = true ]; then
-      printf '%s\n' "$path"
+  top=$(git rev-parse --show-toplevel)
+  while IFS= read -r -d '' path; do
+    # The change cannot contain a file outside the repository.
+    case "$path" in "${top%/}"/*) path=${path#"${top%/}"/} ;; *) continue ;; esac
+    if config_file_changed "$base" "$path" "$4"; then
+      CHANGED_CONFIG=$path
       return 0
     fi
-    [ "$extended" = false ] || continue
-    if [ -n "$object" ]; then
-      content=$(git cat-file blob "$object" 2> /dev/null) || return 0
-      [[ "$content" =~ $extends_key ]] || return 0
-      extended=true
-    elif [ -n "$explicit" ]; then
-      return 0
-    fi
-  done
+  done < <(jq -j '((.files[] | select(.type == "file") | .links[], .target), .absent[]) + "\u0000"' <<< "$files")
 }
 
 # True when command $1 compares a dead-code baseline. $2 is the baseline of the
 # job, $3 is the root and $4 is the explicit config. Call read_run_args first.
-# A combined run reads this baseline only for dead-code and architecture.
+# A combined run reads this baseline only for dead-code and architecture. A
+# config that does not load can name a baseline, so the result is also true.
 compares_dead_code_baseline() {
+  local config
   case "$1" in
     dead-code|architecture) ;;
     "")
@@ -209,12 +197,8 @@ compares_dead_code_baseline() {
   esac
   [ -z "$2$RUN_BASELINE" ] || return 0
   [ "$RUN_READS_CONFIG_BASELINE" = true ] || return 1
-  local -a show=(config show --root "$3")
-  [ -z "$4" ] || show+=(--config "$4")
-  # The command needs no token. The analysis reports an invalid config, so the
-  # message is discarded here.
-  env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
-    | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+  config=$(show_config "$3" "$4") || return 0
+  jq -e '.baselines.deadCode | strings | length > 0' <<< "$config" > /dev/null 2>&1
 }
 # --- config change: end ---
 
@@ -439,19 +423,26 @@ ensure_changed_since_merge_base() {
 }
 
 # Removes the automatic scope of the analysis when the change contains the
-# Fallow config of the run and the run compares a dead-code baseline. A scope
+# Fallow config of the run and the run compares a dead-code baseline, or when
+# Fallow cannot list the files of the config. A scope
 # that the user set stays, with a warning. Reads and writes the variables of
 # fallow_scope_main.
 fallow_scope_check_config_change() {
-  local root="${INPUT_ROOT:-.}" config changed_config limit
+  local root="${INPUT_ROOT:-.}" config reason limit
   local -a words=()
   read -ra words <<< "${INPUT_ARGS:-}"
   read_run_args --only-analyses "${INPUT_ONLY_ANALYSES:-}" --skip-analyses "${INPUT_SKIP_ANALYSES:-}" \
     ${INPUT_SAVE_BASELINE:+--save-baseline} ${words[@]+"${words[@]}"}
   config="${INPUT_CONFIG:-$RUN_CONFIG}"
-  changed_config=$(changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config" "$_API_CHANGED_JSON")
-  [ -n "$changed_config" ] || return 0
   compares_dead_code_baseline "${INPUT_COMMAND:-}" "${INPUT_BASELINE:-}" "$root" "$config" || return 0
+  changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config" "$_API_CHANGED_JSON"
+  if [ -n "$CHANGED_CONFIG" ]; then
+    reason="'${CHANGED_CONFIG}' changed and the run compares a dead-code baseline"
+  elif [ -n "$CONFIG_FILES_ERROR" ]; then
+    reason="Fallow cannot list the files of its config, so a change of the config is possible (${CONFIG_FILES_ERROR%.})"
+  else
+    return 0
+  fi
 
   limit=$RUN_SCOPE_FLAG
   [ "$USER_DIFF_FILE" = "true" ] && limit=diff-file
@@ -461,9 +452,9 @@ fallow_scope_check_config_change() {
   else
     limit="changed-since"
   fi
-  changed_config=$(escape_command_data "$changed_config")
+  reason=$(escape_command_data "$reason")
   if [ -n "$limit" ]; then
-    echo "::warning::fallow: '${changed_config}' changed, but ${limit} limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them." >&2
+    echo "::warning::fallow: ${reason}. But ${limit} limits the analysis to the changed code. A Fallow config can add findings in other files, and this run does not report them." >&2
     return 0
   fi
   FALLOW_SCOPE_WHOLE_PROJECT=true
@@ -473,7 +464,7 @@ fallow_scope_check_config_change() {
     : > "$AUTO_DIFF_FILE"
     FALLOW_DIFF_FILE="$AUTO_DIFF_FILE"
   fi
-  echo "::warning::fallow: The analysis is not limited to the changed files, because '${changed_config}' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
+  echo "::warning::fallow: The analysis is not limited to the changed files, because ${reason}. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
 }
 
 # Resolve the scope, export it to this process and write it to $GITHUB_ENV.
