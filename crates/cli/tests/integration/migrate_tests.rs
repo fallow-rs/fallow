@@ -2170,33 +2170,148 @@ fn migrate_v4_package_baseline_agrees_with_the_shared_config() {
     }
 }
 
+/// A shared config with the v3 mode name `exact` in its parent. The v4
+/// baseline of the shared root records the file set, so the shared migration
+/// keeps that file set. A package run can come before or after it.
 #[test]
-fn migrate_v4_finds_the_clone_of_an_inherited_key_with_the_settings_of_the_child() {
+fn migrate_v4_package_baseline_agrees_with_the_recorded_files_of_the_shared_root() {
+    for package_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let app = root.join("packages/app");
+        fs::create_dir_all(&app).unwrap();
+        for package in [root, app.as_path()] {
+            fs::write(
+                package.join("package.json"),
+                r#"{"name":"lib","main":"i.js"}"#,
+            )
+            .unwrap();
+            fs::write(package.join("i.js"), "export const answer = 42;\n").unwrap();
+        }
+        fs::write(
+            app.join("dupes.json"),
+            r#"{"normalized_clone_fingerprints":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("base.json"),
+            r#"{"duplication":{"mode":"exact"}}"#,
+        )
+        .unwrap();
+        let config = root.join(".fallowrc.json");
+        fs::write(&config, r#"{"extends":"./base.json"}"#).unwrap();
+        let shared = root.to_str().unwrap();
+        let file = root.join("dupes.json");
+        let save = [
+            "duplication",
+            "--root",
+            shared,
+            "--quiet",
+            "--save-baseline",
+            file.to_str().unwrap(),
+        ];
+        let run = run_fallow_raw(&save);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        let named = r#"{"extends":"./base.json","baselines":{"duplication":"dupes.json"}}"#;
+        fs::write(&config, named).unwrap();
+
+        let app = app.to_str().unwrap();
+        let order = if package_first {
+            [app, shared]
+        } else {
+            [shared, app]
+        };
+        for path in order {
+            let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+        for path in order {
+            let run = run_fallow_raw(&["duplication", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+    }
+}
+
+#[test]
+fn migrate_v4_package_run_does_not_stop_on_a_rule_conflict_of_the_shared_config() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = root.to_str().unwrap();
-    let full = write_clone_pair(root);
-    let short = format!("dup:{}", &full["dup:".len() + 8..]);
-    let base = format!(
-        r#"{{"duplicates":{{"minTokens":1000,"ignoredClones":["dup:deadbeef:2","{short}"]}}}}"#
-    );
-    fs::write(root.join("base.json"), base).unwrap();
-    fs::write(
-        root.join(".fallowrc.json"),
-        r#"{"extends":"./base.json","duplicates":{"minTokens":50}}"#,
-    )
-    .unwrap();
+    let app = root.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    let regression = r#"{"schema_version":1,"fallow_version":"2.0.0","timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}}"#;
+    for (path, text) in [
+        (
+            root.join("base.json"),
+            r#"{"rules":{"test-only-export":"warn"}}"#,
+        ),
+        (
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","baselines":{"dupes":"dupes.json"},"rules":{"test-only-export":"off"}}"#,
+        ),
+        (app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#),
+        (app.join("i.js"), "export const answer = 42;\n"),
+        (app.join("fallow-regression.json"), regression),
+        (
+            app.join("dupes.json"),
+            r#"{"normalized_clone_fingerprints":[]}"#,
+        ),
+    ] {
+        fs::write(path, text).unwrap();
+    }
 
-    let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+    let path = app.to_str().unwrap();
+    let args = ["migrate", "v4", "--root", path, "--format", "json"];
+    let run = run_fallow_raw(&args);
     assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
-    assert!(
-        run.stdout
-            .contains("base.json: omits 1 key from duplication.ignoredClones (dup:deadbeef:2)"),
-        "{}",
-        run.stdout
-    );
-    let report = run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
-    assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
+    let changes = &parse_json(&run)["changes"];
+    for (index, file) in ["fallow-regression.json", "dupes.json"].iter().enumerate() {
+        assert_eq!(changes[index]["path"], *file, "{changes}");
+    }
+}
+
+/// The config of the run is the last one. A key can also be valid only with
+/// the settings of a config between the run and the config that has the key.
+#[test]
+fn migrate_v4_finds_the_clone_of_an_inherited_key_with_the_settings_of_a_child() {
+    let child = r#"{"extends":"./base.json","duplicates":{"minTokens":50}}"#;
+    let last = r#"{"extends":"./.fallowrc.json","duplicates":{"minTokens":1000}}"#;
+    for (name, last) in [(".fallowrc.json", None), ("ci.json", Some(last))] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.to_str().unwrap();
+        let full = write_clone_pair(root);
+        let short = format!("dup:{}", &full["dup:".len() + 8..]);
+        let base = format!(
+            r#"{{"duplicates":{{"minTokens":1000,"ignoredClones":["dup:deadbeef:2","{short}"]}}}}"#
+        );
+        fs::write(root.join("base.json"), base).unwrap();
+        fs::write(root.join(".fallowrc.json"), child).unwrap();
+        if let Some(last) = last {
+            fs::write(root.join(name), last).unwrap();
+        }
+
+        let config = root.join(name);
+        let run = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            path,
+            "--config",
+            config.to_str().unwrap(),
+            "--quiet",
+        ]);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .contains("base.json: omits 1 key from duplication.ignoredClones (dup:deadbeef:2)"),
+            "{}",
+            run.stdout
+        );
+        let report =
+            run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
+        assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
+    }
 }
 
 #[test]

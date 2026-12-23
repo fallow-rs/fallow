@@ -372,6 +372,23 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
     saved.tests_ignore = thresholds.pointer("/tests/ignore").and_then(Value::as_bool);
 }
 
+/// The file set of a duplication baseline that already has the v4 format. The
+/// run for `root` reports a file that this function cannot read.
+pub(super) fn recorded_duplication_scope(root: &Path, config: &FallowConfig) -> SavedDuplication {
+    let mut saved = SavedDuplication::default();
+    let kind = BaselineKind::Duplication;
+    let keys = BaselineConfigKeys {
+        baselines: &config.baselines,
+    };
+    let source = configured_baseline(root, kind, keys)
+        .and_then(|path| Edit::read(root, &path).ok())
+        .and_then(|edit| serde_json::from_str::<Value>(edit.before()).ok());
+    if let Some(source) = source.filter(|source| source.get("version").is_some()) {
+        record_v4_duplication_scope(kind, &source, &mut saved);
+    }
+    saved
+}
+
 fn upgrade_legacy_baseline(
     plan: &mut Plan,
     config: &FallowConfig,
