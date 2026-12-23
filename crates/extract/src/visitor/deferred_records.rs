@@ -65,7 +65,12 @@ impl ModuleInfoExtractor {
         self.resolve_pending_binding_forwards();
         let pending = std::mem::take(&mut self.pending_local_export_specifiers);
         for spec in pending {
-            if let Some(import) = self.forwardable_import(&spec.local_name) {
+            let forward = self.forwardable_import(&spec.local_name).filter(|import| {
+                spec.is_type_only
+                    || import.is_type_only
+                    || !self.flags.contains(VisitorFlags::SVELTE_INSTANCE_SCRIPT)
+            });
+            if let Some(import) = forward {
                 self.push_import_forward(import, spec.exported_name, spec.is_type_only, spec.span);
             } else {
                 let is_type_only =

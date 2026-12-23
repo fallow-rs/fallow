@@ -630,7 +630,8 @@ bindings, whole-object credit and framework metadata when changing scanners.
 A value that a Svelte instance script exports is a prop (`export let`) or an
 accessor of the instance (`export const`, `export function`). The script merge
 marks it with `ExportInfo::mark_component_instance`, and the `duplicate-export`
-rule leaves it out. An export of the module script has no mark, and a type
+rule leaves it out. The export of an imported value is also an accessor, so it
+is not a re-export. An export of the module script has no mark, and a type
 export of the instance script has none either.
 
 A markup snippet (a Vue or Svelte template expression, an Astro template

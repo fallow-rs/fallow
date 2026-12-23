@@ -743,4 +743,5 @@ fn svelte_instance_exports_are_not_duplicate_exports() {
         .map(|finding| finding.export.export_name.as_str())
         .collect();
     assert_eq!(names, ["defaultSize"]);
+    assert!(results.unused_exports.is_empty());
 }
