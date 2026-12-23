@@ -141,8 +141,12 @@ fn run(
     if report_only && let Some(gates) = &mut report.gate_outcomes {
         gates.make_advisory();
     }
-    let exit_code = run_exit_code(&report);
-    let document = serialize_mutation_json_output(report.clone()).map_err(invalid)?;
+    let exit_code = blocked
+        .as_ref()
+        .map_or_else(|| run_exit_code(&report), |error| error.exit_code);
+    let mut document = serialize_mutation_json_output(report.clone()).map_err(invalid)?;
+    // The serializer reads the gates only, and a failed run is not a gate.
+    document["exit_code"] = exit_code.into();
     if runner::mutation::save_last_mutation_report(&options.analysis, &document).is_ok() {
         let _ = runner::mutation::remove_finished_mutation_journal(&options.analysis, &report);
     }

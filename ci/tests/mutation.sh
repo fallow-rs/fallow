@@ -179,6 +179,14 @@ mut_assert_eq "$(jq -r '.code + " " + .help' "$W/fallow-mutation.json")" \
   "FALLOW_MUTATION_RUNNER_UNSUPPORTED install vitest 4.1.0" \
   "mutation: on exit 2, fallow-mutation.json holds the error envelope of stdout"
 
+# A failed run also writes a report. An exit_code of 0 in that report must not
+# hide the exit code of the process (issue #7246).
+W="$MUT_TMP/failed-run-report"
+RC=$(mut_run_main "$W" FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=60 \
+  MOCK_MUTATION_EXIT=2 MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json")
+mut_assert_eq "$RC" "2" "mutation: a failed run with a report returns 2"
+mut_assert_eq "$(mut_status "$W")" "tool-failed 2 null" "mutation: a failed run with a report is a tool failure"
+
 # --- Tool failure without an error envelope ---
 
 W="$MUT_TMP/tool-stderr"

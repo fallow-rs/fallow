@@ -242,6 +242,22 @@ fn run_with_progress(
 #[path = "mutation_cli_diff.rs"]
 mod diff;
 
+/// The JSON document of the report, with the exit code of the process. The
+/// serializer reads the gates only, and a failed run is not a gate.
+fn report_document(
+    report: &MutationReport,
+    exit: u8,
+) -> Result<serde_json::Value, ProgrammaticError> {
+    let mut value = serialize_mutation_json_output(report.clone()).map_err(|error| {
+        ProgrammaticError::new(
+            format!("failed to serialize the mutation report: {error}"),
+            2,
+        )
+    })?;
+    value["exit_code"] = exit.into();
+    Ok(value)
+}
+
 fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError> {
     let mut options = run_options(input)?;
     let recheck = recheck_selection(input)?;
@@ -298,14 +314,11 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         report.summary.coverage,
         thresholds.min_coverage,
     );
-    let exit = run_exit_code(&report);
+    let exit = blocked
+        .as_ref()
+        .map_or_else(|| run_exit_code(&report), |error| error.exit_code);
     crate::run_facts::observe(|facts| facts.note_result_count(report.summary.counts.survived));
-    let value = serialize_mutation_json_output(report.clone()).map_err(|error| {
-        ProgrammaticError::new(
-            format!("failed to serialize the mutation report: {error}"),
-            2,
-        )
-    })?;
+    let value = report_document(&report, exit)?;
     let saved_path = save_reports(input, &options.analysis, &value);
     let saved = saved_path.is_some();
     if saved {
