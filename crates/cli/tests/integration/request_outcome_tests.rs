@@ -1239,118 +1239,66 @@ fn a_security_run_reports_the_sarif_file_it_wrote() {
     assert!(sarif.is_file(), "the file the entry claims must exist");
 }
 
-/// This command's writer exits 2 rather than warning and continuing, which the
-/// finding asks to keep: the error document is the report, and it names the cause.
-#[cfg(unix)]
+/// A `--sarif-file` that cannot be written fails the run with exit code 2, with
+/// and without findings and with `--report-only`. The report on stdout stays
+/// complete, states the cause, and carries the same exit code. Without this, a
+/// CI job that uploads the file is green and code scanning gets no alerts.
 #[test]
-fn a_security_sarif_write_failure_still_exits_two_with_the_error_document() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let project = project();
-    let canonical = project.path().canonicalize().expect("canonical root");
-    let root = canonical.to_str().expect("utf8");
-    let locked = canonical.join("locked");
-    std::fs::create_dir_all(&locked).expect("locked dir");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
-        .expect("drop write permission");
-
-    let out = run(&[
-        "security",
-        "--root",
-        root,
-        "--sarif-file",
-        locked.join("security.sarif").to_str().expect("utf8"),
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    assert_eq!(
-        out.code, 2,
-        "this command refuses rather than continuing: {}{}",
-        out.stdout, out.stderr
-    );
-    let envelope = parse_json(&out);
-    assert_eq!(envelope["error"], true, "{envelope}");
-    let message = envelope["message"].as_str().expect("an error document");
-    assert!(
-        message.contains("Failed to write SARIF file"),
-        "the document names what failed: {message}"
-    );
-
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
-        .expect("restore permission");
-}
-
-/// The defect itself: the document on stdout is complete, the exit code is the
-/// one the findings produced, and until now nothing anywhere said the SARIF
-/// artefact a consumer uploads was never written.
-#[cfg(unix)]
-#[test]
-fn an_unwritable_sarif_target_reports_not_applied_without_moving_the_exit_code() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let project = project();
-    // Canonical for the same reason as the applied case above.
-    let canonical = project.path().canonicalize().expect("canonical root");
-    let root = canonical.to_str().expect("utf8");
-    let locked = canonical.join("locked");
-    std::fs::create_dir_all(&locked).expect("locked dir");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
-        .expect("drop write permission");
-
-    let baseline = run(&["dead-code", "--root", root, "--format", "json", "--quiet"]);
-    for (target, reason) in [
-        (locked.join("results.sarif"), "write-failed"),
-        (
-            locked.join("nested").join("results.sarif"),
-            "directory-create-failed",
-        ),
-    ] {
-        let sarif_arg = target.to_str().expect("utf8").to_owned();
-        let out = run(&[
-            "dead-code",
-            "--root",
-            root,
-            "--sarif-file",
-            &sarif_arg,
-            "--format",
-            "json",
-            "--quiet",
-        ]);
-        assert_eq!(
-            baseline.code, out.code,
-            "a missing secondary artefact must not move the exit code"
-        );
-        let envelope = parse_json(&out);
-        let entry = request(&envelope, "sarif-file");
-        assert_eq!(entry["status"], "not-applied", "{entry}");
-        assert_eq!(entry["reason"], reason, "{entry}");
-        let message = entry["message"].as_str().expect("a remedy sentence");
-        assert!(
-            message.contains("code scanning") || message.contains("receives no findings"),
-            "the sentence must say what the consumer loses: {message}"
-        );
-        assert!(
-            !message.contains('\n'),
-            "the sentence travels into a CI annotation and must stay on one line: {message}"
-        );
-        assert!(
-            out.stderr.contains(message),
-            "the wire message and the printed line must be the same string: {}",
-            out.stderr
-        );
+fn an_unwritable_sarif_target_exits_two_and_keeps_the_report() {
+    let clean = project();
+    std::fs::remove_file(clean.path().join("src/orphan.ts")).expect("remove the finding");
+    let dirty = project();
+    for project in [&clean, &dirty] {
+        let canonical = project.path().canonicalize().expect("canonical root");
+        let root = canonical.to_str().expect("utf8");
+        let target = canonical.join("blocked");
+        std::fs::create_dir_all(&target).expect("a directory at the path");
+        for command in [
+            &[][..],
+            &["dead-code"],
+            &["architecture"],
+            &["security"],
+            &["dead-code", "--report-only"],
+        ] {
+            let shared = ["--root", root, "--format", "json", "--quiet"];
+            let complete = run(&[command, &shared].concat());
+            let out = run(&[
+                command,
+                &shared,
+                &["--sarif-file", target.to_str().expect("utf8")],
+            ]
+            .concat());
+            assert_eq!(out.code, 2, "{command:?}: {}{}", out.stdout, out.stderr);
+            let envelope = parse_json(&out);
+            assert_eq!(envelope["exit_code"], 2, "{command:?}: {envelope}");
+            assert_eq!(
+                envelope["summary"],
+                parse_json(&complete)["summary"],
+                "{command:?}: the findings must still print"
+            );
+            let entry = request(&envelope, "sarif-file");
+            assert_eq!(entry["status"], "not-applied", "{entry}");
+            assert_eq!(entry["reason"], "write-failed", "{entry}");
+            let message = entry["message"].as_str().expect("a remedy sentence");
+            assert!(
+                !message.contains('\n'),
+                "the sentence travels into a CI annotation and must stay on one line: {message}"
+            );
+            assert!(
+                out.stderr.contains(&format!("Error: {message}")),
+                "{command:?}: {}",
+                out.stderr
+            );
+        }
     }
-
-    // Restore write permission so the temporary directory can be removed.
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
-        .expect("restore permission");
 }
 
 /// A pipe or a device gets the document while it is written. A reader that
-/// closes the pipe is a write failure, not a failure of the serializer.
+/// closes the pipe is a write failure, not a failure of the serializer. It does
+/// not change the exit code, as `fallow | head` does not.
 #[cfg(unix)]
 #[test]
-fn a_sarif_pipe_that_closes_early_reports_a_write_failure() {
+fn a_report_pipe_that_closes_early_keeps_the_exit_code() {
     use std::io::Read;
 
     let project = project();
@@ -1365,12 +1313,12 @@ fn a_sarif_pipe_that_closes_early_reports_a_write_failure() {
     )
     .expect("entry");
     let root = canonical.to_str().expect("utf8");
-    let run_with_sarif = |target: &Path| {
+    let run_with = |option: &str, target: &Path| {
         run(&[
             "dead-code",
             "--root",
             root,
-            "--sarif-file",
+            option,
             target.to_str().expect("utf8"),
             "--format",
             "json",
@@ -1379,38 +1327,43 @@ fn a_sarif_pipe_that_closes_early_reports_a_write_failure() {
         ])
     };
 
-    let file = canonical.join("results.sarif");
-    let complete = run_with_sarif(&file);
-    let size = std::fs::metadata(&file).expect("the document").len();
-    assert!(
-        size > 3 * 64 * 1024,
-        "the document must not fit in the pipe, so that the close stops a write: {size}"
-    );
+    for option in ["--output-file", "--sarif-file"] {
+        let file = canonical.join("results.out");
+        let complete = run_with(option, &file);
+        let size = std::fs::metadata(&file).expect("the document").len();
+        assert!(
+            size > 2 * 64 * 1024,
+            "the document must not fit in the pipe, so that the close stops a write: {size}"
+        );
 
-    let pipe = canonical.join("pipe.sarif");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&pipe)
-        .status()
-        .expect("run mkfifo");
-    assert!(made.success(), "mkfifo: {made}");
-    let reader = pipe.clone();
-    std::thread::spawn(move || {
-        let mut start = [0; 4096];
-        std::fs::File::open(reader)
-            .and_then(|mut pipe| pipe.read_exact(&mut start))
-            .expect("read the start of the document");
-    });
+        let pipe = canonical.join(format!("pipe{option}"));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo: {made}");
+        let reader = pipe.clone();
+        std::thread::spawn(move || {
+            let mut start = [0; 4096];
+            std::fs::File::open(reader)
+                .and_then(|mut pipe| pipe.read_exact(&mut start))
+                .expect("read the start of the document");
+        });
 
-    let out = run_with_sarif(&pipe);
-    assert_eq!(out.code, complete.code, "{}", out.stderr);
-    let envelope = parse_json(&out);
-    let entry = request(&envelope, "sarif-file");
-    assert_eq!(entry["status"], "not-applied", "{entry}");
-    assert_eq!(entry["reason"], "write-failed", "{entry}");
-    let message = entry["message"].as_str().expect("a remedy sentence");
-    assert!(
-        message.starts_with("failed to write SARIF file"),
-        "{message}"
-    );
-    assert!(out.stderr.contains(message), "{}", out.stderr);
+        let out = run_with(option, &pipe);
+        assert_eq!(out.code, complete.code, "{option}: {}", out.stderr);
+        if option != "--sarif-file" {
+            continue;
+        }
+        let envelope = parse_json(&out);
+        let entry = request(&envelope, "sarif-file");
+        assert_eq!(entry["status"], "not-applied", "{entry}");
+        assert_eq!(entry["reason"], "write-failed", "{entry}");
+        let message = entry["message"].as_str().expect("a remedy sentence");
+        assert!(
+            message.starts_with("failed to write SARIF file"),
+            "{message}"
+        );
+        assert!(out.stderr.contains(message), "{}", out.stderr);
+    }
 }

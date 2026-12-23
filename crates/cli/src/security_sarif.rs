@@ -341,13 +341,17 @@ fn sarif_rule_defs(findings: &[SecurityFinding], cwes: &[u32]) -> Vec<serde_json
 /// hops and source-reachability hops become `relatedLocations` of the result.
 #[must_use]
 pub(super) fn render_sarif(output: &SecurityOutput, root: &Path) -> String {
+    serde_json::to_string_pretty(&sarif_document(output, root))
+        .unwrap_or_else(|_| "{\"error\":\"failed to serialize sarif\"}".to_owned())
+}
+
+/// The SARIF document of one security run.
+pub(super) fn sarif_document(output: &SecurityOutput, root: &Path) -> serde_json::Value {
     let gate = output
         .gate
         .as_ref()
         .and_then(|gate| serde_json::to_value(gate).ok());
-    let sarif = build_security_sarif(&output.security_findings, gate.as_ref(), root);
-    serde_json::to_string_pretty(&sarif)
-        .unwrap_or_else(|_| "{\"error\":\"failed to serialize sarif\"}".to_owned())
+    build_security_sarif(&output.security_findings, gate.as_ref(), root)
 }
 
 /// Build the native security SARIF document from typed findings.

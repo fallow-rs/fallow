@@ -966,7 +966,7 @@ mod tests {
             return;
         }
 
-        assert!(!crate::requests::comparison_failed());
+        assert!(!crate::requests::run_incomplete());
         let results = AnalysisResults::default();
         let opts = make_opts(true, Tolerance::Absolute(0), true, None);
         let config_baseline = fallow_config::RegressionBaseline {
@@ -975,7 +975,7 @@ mod tests {
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
         assert!(matches!(outcome, Some(RegressionOutcome::Skipped { .. })));
-        assert!(crate::requests::comparison_failed());
+        assert!(crate::requests::run_incomplete());
     }
 
     #[test]

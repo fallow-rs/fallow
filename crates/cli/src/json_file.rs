@@ -116,6 +116,9 @@ pub fn write(render: impl FnOnce(JsonStyle) -> ExitCode) {
                 "Error: failed to write {} for --json-file: {message}",
                 request.path.display()
             );
+            // The report on stdout prints after this write and carries the
+            // exit code of the run.
+            crate::requests::unwritten_report_file();
             *lock() = State::Failed;
         }
     }

@@ -78,8 +78,8 @@ pub enum RequestName {
     /// `--sarif-file <path>`: also write the findings as a SARIF document at
     /// `path`. Not applied means the file was never written, so a consumer
     /// uploading it to code scanning has nothing to upload. The primary report
-    /// on stdout is unaffected, which is why the run neither fails nor says
-    /// anything else about it.
+    /// on stdout is complete, and the exit code is 2, unless the reader of a
+    /// pipe closed it early.
     SarifFile,
     /// `--group <KEY>` with `--group-by`: keep only the matching groups in the
     /// `groups` array. `scope_size` counts the groups the run kept, so `0`
@@ -135,8 +135,8 @@ pub enum RequestEffect {
     Scope,
     /// The request produces a secondary file beside the report. Not applied
     /// means that file was not written, so anything consuming it has nothing to
-    /// read. The report on stdout and the exit code are unaffected, and nothing
-    /// about the run's scope changed.
+    /// read. The report on stdout is complete and nothing about the run's scope
+    /// changed. The exit code is 2, unless the reader of a pipe closed it early.
     Artifact,
 }
 
