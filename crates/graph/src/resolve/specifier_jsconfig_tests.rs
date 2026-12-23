@@ -1,0 +1,125 @@
+//! A `jsconfig.json` gives the import aliases of a JavaScript project.
+
+use std::fs;
+use std::path::PathBuf;
+
+use fallow_types::discover::FileId;
+use fallow_types::extract::StyleImport;
+use tempfile::tempdir;
+
+use super::tests::with_ctx_at_root_and_files;
+use crate::resolve::ResolveResult;
+
+const JSCONFIG_PATHS: &str = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+
+/// Resolve `specifier` from `from` in a project with `configs`. The project
+/// has `src/util.js`, `lib/util.js` and `packages/a/src/util.js`. Returns the
+/// path of the module that the import reaches.
+fn resolve(configs: &[(&str, &str)], from: &str, specifier: &str) -> Option<&'static str> {
+    const MODULES: [&str; 3] = ["src/util.js", "lib/util.js", "packages/a/src/util.js"];
+    let temp = tempdir().unwrap();
+    // The resolver returns real paths, and the temporary directory can be a
+    // symlink.
+    let root = fs::canonicalize(temp.path()).unwrap();
+    for (path, content) in MODULES
+        .iter()
+        .map(|path| (*path, "export {};"))
+        .chain([(from, "")])
+        .chain(configs.iter().copied())
+    {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let paths: Vec<PathBuf> = MODULES.iter().map(|path| root.join(path)).collect();
+    let files: Vec<_> = paths
+        .iter()
+        .zip(0..)
+        .map(|(path, id)| (path.as_path(), FileId(id)))
+        .collect();
+
+    let mut reached = None;
+    with_ctx_at_root_and_files(&root, &files, |ctx| {
+        let result = super::resolve_specifier(ctx, &root.join(from), specifier, StyleImport::None);
+        if let ResolveResult::InternalModule(FileId(id)) = result {
+            reached = Some(MODULES[id as usize]);
+        }
+    });
+    reached
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn jsconfig_aliases_resolve_and_a_missing_target_does_not() {
+    let configs = [("jsconfig.json", JSCONFIG_PATHS)];
+    assert_eq!(
+        resolve(&configs, "src/index.js", "@/util"),
+        Some("src/util.js")
+    );
+    assert_eq!(resolve(&configs, "src/index.js", "@/gone"), None);
+
+    let inherited = [
+        ("jsconfig.json", r#"{"extends":"./config/base.json"}"#),
+        (
+            "config/base.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["../src/*"]}}}"#,
+        ),
+    ];
+    assert_eq!(
+        resolve(&inherited, "src/index.js", "@/util"),
+        Some("src/util.js")
+    );
+
+    let base_url = [("jsconfig.json", r#"{"compilerOptions":{"baseUrl":"src"}}"#)];
+    assert_eq!(
+        resolve(&base_url, "src/index.js", "util"),
+        Some("src/util.js")
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn tsconfig_wins_over_jsconfig_in_one_directory() {
+    let configs = [
+        ("jsconfig.json", JSCONFIG_PATHS),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@/*":["./lib/*"]}}}"#,
+        ),
+    ];
+    assert_eq!(
+        resolve(&configs, "src/index.js", "@/util"),
+        Some("lib/util.js")
+    );
+}
+
+/// The nested package has its own aliases, so the config of the root does not
+/// decide them. A nested `jsconfig.json` without aliases hides nothing.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn nested_jsconfig_decides_only_when_it_has_aliases() {
+    let root = ("tsconfig.json", JSCONFIG_PATHS);
+    let from = "packages/a/src/index.js";
+    assert_eq!(
+        resolve(
+            &[root, ("packages/a/jsconfig.json", JSCONFIG_PATHS)],
+            from,
+            "@/util"
+        ),
+        Some("packages/a/src/util.js")
+    );
+    assert_eq!(
+        resolve(
+            &[
+                root,
+                (
+                    "packages/a/jsconfig.json",
+                    r#"{"compilerOptions":{"checkJs":true}}"#
+                )
+            ],
+            from,
+            "@/util"
+        ),
+        Some("src/util.js")
+    );
+}

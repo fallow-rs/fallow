@@ -13,8 +13,10 @@ use fallow_config::{MergedTsconfig, TsconfigFileSet, TsconfigPattern};
 
 use super::fallbacks::normalize_path_lexically;
 use super::specifier::{merged_tsconfig_cached, read_tsconfig_json_cached, same_path};
-use super::types::{CanonicalizeCache, NearestTsconfig, ResolveContext};
+use super::types::{CanonicalizeCache, ConfigOwner, NearestTsconfig, ResolveContext};
 use crate::read_trace::TracedPath;
+
+const JSCONFIG: &str = "jsconfig.json";
 
 pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -> Arc<[PathBuf]> {
     if let Some(chain) = ctx.tsconfig_cache.chain(from_file) {
@@ -26,6 +28,26 @@ pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -
     chain
 }
 
+/// The config that decides the aliases of the files in `dir`.
+///
+/// `tsconfig.json` wins when both files exist, as in TypeScript and in the
+/// bundlers. A `jsconfig.json` counts only when it sets `paths` or `baseUrl`.
+/// Without them it has no aliases, and it must not hide the aliases of a
+/// config in a parent directory.
+fn config_of_directory(ctx: &ResolveContext<'_>, dir: &Path) -> Option<PathBuf> {
+    let tsconfig = dir.join("tsconfig.json");
+    if tsconfig.traced_is_file() {
+        return Some(tsconfig);
+    }
+    let jsconfig = dir.join(JSCONFIG);
+    if !jsconfig.traced_is_file() {
+        return None;
+    }
+    let merged = merged_tsconfig_cached(ctx, &jsconfig)?;
+    (merged.paths().is_some() || merged.compiler_option("baseUrl").is_some()).then_some(jsconfig)
+}
+
+/// The nearest config on the walk from `from_file` up to the root.
 fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
     let dir = from_file.parent()?;
     if let NearestTsconfig::Found(cached) = ctx.tsconfig_cache.get_nearest(dir) {
@@ -39,9 +61,8 @@ fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<P
             break cached;
         }
         walked.push(current);
-        let candidate = current.join("tsconfig.json");
-        if candidate.traced_is_file() {
-            break Some(candidate);
+        if let Some(config) = config_of_directory(ctx, current) {
+            break Some(config);
         }
         if current == root {
             break None;
@@ -60,30 +81,30 @@ fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<P
     found
 }
 
-/// True when the analysed root has a tsconfig on the walk from `from_file` up
-/// to the root, and no tsconfig of that walk contains the file.
+/// The config that contains `from_file`, on the walk from the file up to the
+/// analysed root.
 ///
-/// A tsconfig contains the file through its `files`, `include` and `exclude`,
+/// A config contains the file through its `files`, `include` and `exclude`,
 /// or through a direct reference that contains the file. This is the test
 /// that the tsconfig discovery of `oxc_resolver` applies to each directory.
-/// When this function returns true, that discovery would continue above the
-/// root. The result is cached for each file.
-pub(super) fn root_tsconfigs_leave_file_unowned(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-) -> bool {
+/// The result is cached for each file.
+pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> ConfigOwner {
     if !from_file.starts_with(ctx.root) {
-        return false;
+        return ConfigOwner::NoConfig;
     }
-    ctx.tsconfig_cache.unowned(from_file, || {
+    ctx.tsconfig_cache.owner(from_file, || {
         let mut probe = from_file.to_path_buf();
-        let mut found = false;
-        while let Some(tsconfig) = nearest_tsconfig_path(ctx, &probe) {
-            found = true;
-            if tsconfig_or_reference_applies(ctx, &tsconfig, from_file) {
-                return false;
+        let mut owner = ConfigOwner::NoConfig;
+        while let Some(config) = nearest_tsconfig_path(ctx, &probe) {
+            if tsconfig_or_reference_applies(ctx, &config, from_file) {
+                return if config.ends_with(JSCONFIG) {
+                    ConfigOwner::Jsconfig
+                } else {
+                    ConfigOwner::Tsconfig
+                };
             }
-            let Some(dir) = tsconfig.parent() else {
+            owner = ConfigOwner::Unowned;
+            let Some(dir) = config.parent() else {
                 break;
             };
             if dir == ctx.root {
@@ -93,7 +114,7 @@ pub(super) fn root_tsconfigs_leave_file_unowned(
             // the next lookup starts above this directory.
             probe = dir.to_path_buf();
         }
-        found
+        owner
     })
 }
 

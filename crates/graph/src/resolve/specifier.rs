@@ -1516,6 +1516,10 @@ mod tsconfig_include_tests;
 mod tsconfig_extends_tests;
 
 #[cfg(test)]
+#[path = "specifier_jsconfig_tests.rs"]
+mod jsconfig_tests;
+
+#[cfg(test)]
 #[path = "specifier_tsconfig_paths_tests.rs"]
 mod tsconfig_paths_tests;
 
