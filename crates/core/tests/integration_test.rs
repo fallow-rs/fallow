@@ -676,6 +676,8 @@ mod lit_custom_element;
 mod scoped_used_class_members;
 #[path = "integration_test/scss_partials.rs"]
 mod scss_partials;
+#[path = "integration_test/style_load_paths.rs"]
+mod style_load_paths;
 #[path = "integration_test/super_method_calls.rs"]
 mod super_method_calls;
 #[path = "integration_test/vite_asset_query_imports.rs"]

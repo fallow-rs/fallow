@@ -2320,7 +2320,21 @@ import. `resolve_specifier` uses the CSS lookup first and the Sass lookup next.
 import tries `.css` first and reads the `style` condition. A Sass import tries
 `.scss` first and reads the `sass` and `style` conditions. It also uses a
 workspace package as a load path, so the `exports` map does not hide a
-stylesheet from it. React Native platform variants must remain
+stylesheet from it.
+
+The load paths of a Vite config go after each other lookup, also after a package.
+`try_config_load_paths` in `style_load_paths.rs` reads the nearest config above
+the stylesheet first. An `@import` that Sass passes on to the CSS step does not
+read the load paths. The `scss` and `sass` blocks apply to both Sass syntaxes,
+because the options of the entry file stay active in the files that it loads.
+`apply_config_load_paths` adds the other files with the same name in a load path,
+because Fallow does not always know the order of the directories. It also handles
+a config with paths that Fallow cannot read. A bare name then also uses each
+stylesheet whose path ends with that name, by full path segments. Without a
+match, the name gives no `unresolved-import`. An explicit `../` path still gives
+the finding.
+
+React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform

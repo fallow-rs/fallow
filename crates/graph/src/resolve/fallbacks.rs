@@ -43,8 +43,9 @@ pub(super) use path_aliases::{
 };
 pub(super) use pnpm_store::{pnpm_workspace_direct_path, try_pnpm_workspace_fallback};
 pub(super) use relative_package_root::try_relative_package_root_source_fallback;
+use scss_paths::find_scss_through_path_alias;
 pub(super) use scss_paths::find_stylesheet_in_workspace_package;
-use scss_paths::{find_scss_through_path_alias, lookup_scss_path};
+pub(super) use scss_paths::lookup_scss_path;
 pub(super) use tsconfig_output::{
     try_canonical_source_fallbacks, try_relative_output_source_fallbacks,
 };
@@ -980,6 +981,7 @@ mod tests {
             path_aliases,
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &manifests[0].root,
@@ -1950,6 +1952,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &root,

@@ -85,6 +85,7 @@ impl PluginResult {
             && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
+            && self.style_load_paths.is_empty()
             && self.static_dir_mappings.is_empty()
             && self.framework_static_dir_mappings.is_empty()
             && self.federation_sources.is_empty()
@@ -1266,6 +1267,7 @@ fn merge_plugin_result_fields(
     result
         .scss_include_paths
         .extend(plugin_result.scss_include_paths);
+    super::push_missing(&mut result.style_load_paths, plugin_result.style_load_paths);
     result
         .static_dir_mappings
         .extend(plugin_result.static_dir_mappings);

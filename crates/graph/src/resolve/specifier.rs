@@ -44,9 +44,10 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::static_dirs::try_static_dir_mapping;
+pub(super) use super::style_context::resolve_specifier;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, sass_import_of, style_lookup,
-    stylesheet_candidates, try_scss_fallbacks, uses_sass_lookup,
+    StyleLookup, is_style_context, is_style_file, style_lookup, stylesheet_candidates,
+    try_scss_fallbacks, uses_sass_lookup,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -840,26 +841,13 @@ pub(super) fn resolve_import_specifier(
     })
 }
 
-/// Resolve a single import specifier to a target.
-///
-/// `style` is the stylesheet syntax of the import. It enables the Sass
-/// fallbacks for a Sass `<style>` block of an SFC, without applying them to the
-/// script imports of the same file.
-pub(super) fn resolve_specifier(
+/// Resolve a specifier without the load paths of a bundler config.
+pub(super) fn resolve_request(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
-    if style == StyleImport::CssFromSass {
-        // A bare path has the `./` prefix of a Sass path, so the CSS lookup alone
-        // can miss a package.
-        let target = resolve_specifier(ctx, from_file, specifier, StyleImport::Css);
-        if target.internal_file_id().is_some() || matches!(target, ResolveResult::ExternalFile(_)) {
-            return target;
-        }
-        return resolve_specifier(ctx, from_file, specifier, sass_import_of(from_file));
-    }
     let Some(request) = InlineLoaderRequest::parse(specifier) else {
         return resolve_plain_specifier(ctx, from_file, specifier, style);
     };
@@ -1544,7 +1532,6 @@ mod tests {
         let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id = FxHashMap::default();
-        let raw_path_to_id = FxHashMap::default();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
@@ -1558,7 +1545,7 @@ mod tests {
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
-            raw_path_to_id: &raw_path_to_id,
+            raw_path_to_id: &path_to_id,
             workspace_roots: &workspace_roots,
             package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
@@ -1566,6 +1553,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &project_root,
@@ -1947,7 +1935,6 @@ mod tests {
         let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id: FxHashMap<&Path, FileId> = files.iter().copied().collect();
-        let raw_path_to_id = path_to_id.clone();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
@@ -1961,7 +1948,7 @@ mod tests {
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
-            raw_path_to_id: &raw_path_to_id,
+            raw_path_to_id: &path_to_id,
             workspace_roots: &workspace_roots,
             package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
@@ -1969,6 +1956,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &[],
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root,

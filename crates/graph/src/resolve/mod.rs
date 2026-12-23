@@ -35,6 +35,8 @@ mod package_credit;
 mod package_import_conditions;
 mod package_manifests;
 mod path_info;
+#[cfg(test)]
+mod platform_variant_tests;
 mod project_root;
 mod re_exports;
 mod react_native;
@@ -45,6 +47,7 @@ mod specifier;
 mod static_dirs;
 mod static_imports;
 mod style_context;
+mod style_load_paths;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
@@ -70,6 +73,7 @@ pub use path_info::{
     is_valid_package_name, normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
+pub use style_load_paths::{SassSyntax, StyleLoadPaths};
 pub use type_declarations::resolve_type_declaration;
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
@@ -132,6 +136,8 @@ pub struct ResolveAllImportsInput<'a> {
     pub jsx_import_sources: &'a [JsxImportSourceRule],
     /// Additional Sass and SCSS include directories.
     pub scss_include_paths: &'a [PathBuf],
+    /// The Sass load paths of the bundler configs.
+    pub style_load_paths: &'a [StyleLoadPaths],
     /// Static directory mappings for framework-specific asset resolution.
     pub static_dir_mappings: &'a [(PathBuf, String)],
     /// Mounts a framework serves for the whole project; see `ResolveContext`.
@@ -379,6 +385,7 @@ fn resolve_all_imports_inner(
         path_aliases: input.path_aliases,
         scoped_path_aliases: input.scoped_path_aliases,
         scss_include_paths: input.scss_include_paths,
+        style_load_paths: input.style_load_paths,
         static_dir_mappings: input.static_dir_mappings,
         framework_static_dir_mappings: input.framework_static_dir_mappings,
         root: input.root,
@@ -473,6 +480,7 @@ fn synthesize_project_edges(
     input: &ResolveAllImportsInput<'_>,
     ctx: &ResolveContext<'_>,
 ) {
+    style_load_paths::apply_config_load_paths(resolved, ctx);
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
     apply_package_aliases(resolved, input.modules, ctx);

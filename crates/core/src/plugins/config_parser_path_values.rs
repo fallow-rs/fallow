@@ -2,6 +2,9 @@
 //! holds the directory of the config file, as in
 //! `const dirname = path.dirname(fileURLToPath(import.meta.url))`.
 
+#[path = "config_parser_path_list.rs"]
+mod path_list;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 

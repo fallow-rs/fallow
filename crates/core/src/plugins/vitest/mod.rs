@@ -264,6 +264,7 @@ fn resolve_vitest_config(
         .extend(ast.vite_plugin_option_dependencies());
 
     apply_vitest_aliases(&mut result, ast, root);
+    crate::plugins::style_load_paths::add_style_load_paths(&mut result, ast, root, &[]);
     let dirs = VitestDirs::read(ast, run_dir);
     // Vitest does not load a vite config that a vitest config shadows, so
     // the includes and the JSX settings of that vite config apply to no file.
