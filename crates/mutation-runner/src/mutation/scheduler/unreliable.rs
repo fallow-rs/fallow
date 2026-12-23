@@ -7,6 +7,11 @@
 //! contradictions show that the tests lost a resource during the run, for
 //! example the free network ports of the host.
 //!
+//! A test that never passes a second time does not show this. An example is a
+//! test that creates a file and fails when the file exists. Each run of the
+//! project gives the same result for it, so it stays a baseline failure. Only a
+//! test that also passed in a companion that already ran it counts.
+//!
 //! Only a failed control run shows this. A run with no failed control run can
 //! have the same problem.
 
@@ -103,6 +108,22 @@ impl DryRunFacts {
     }
 }
 
+impl ControlMemo {
+    /// The tests that contradict the dry run and that can pass more than one
+    /// time.
+    fn unreliable_tests(&self) -> ContradictedTests {
+        let (Ok(contradicted), Ok(repeated)) = (self.contradicted.lock(), self.repeated.lock())
+        else {
+            return ContradictedTests::new();
+        };
+        contradicted
+            .iter()
+            .filter(|(test, _)| repeated.contains(*test))
+            .map(|(test, failure)| (test.clone(), failure.clone()))
+            .collect()
+    }
+}
+
 impl Worker<'_> {
     /// Notes each failed test of a run with no active mutant that contradicts
     /// the dry run. `tests` has each test of the report of the run, in the
@@ -129,6 +150,23 @@ impl Worker<'_> {
             }
             if matches!(status, TestStatus::Pass | TestStatus::Fail) {
                 ran.insert(test);
+            }
+        }
+    }
+
+    /// Notes each test of `result` that passed although this companion ran it
+    /// before. A test that the companion took from the index of another
+    /// companion has no earlier run here.
+    pub(super) fn note_repeated(&self, result: &RunResult) {
+        let Ok(mut repeated) = self.memo.repeated.lock() else {
+            return;
+        };
+        for test in &result.tests {
+            if test.status == TestStatus::Pass
+                && !self.unproven.contains_key(&test.test_id)
+                && !repeated.contains(&test.test_id)
+            {
+                repeated.insert(test.test_id.clone());
             }
         }
     }
@@ -225,11 +263,7 @@ pub(super) fn mark_unreliable_run(
     memo: &ControlMemo,
 ) {
     let lost = std::mem::take(&mut outcome.lost_coverage);
-    let contradicted = memo
-        .contradicted
-        .lock()
-        .map(|tests| tests.clone())
-        .unwrap_or_default();
+    let contradicted = memo.unreliable_tests();
     if contradicted.len() < UNRELIABLE_TESTS {
         return;
     }
@@ -352,7 +386,7 @@ fn unreliable_finding(contradicted: &ContradictedTests, unproven: usize) -> Sche
     ScheduleFinding {
         code: UNRELIABLE_BASELINE_CODE,
         message: format!(
-            "this run is not reliable: {} tests passed in the dry run, and then failed in the same order with no active mutant. The host can have no free network ports, another resource can be used up, or the tests keep state between runs.{lost} A `killed` mutant of this run can also come from this cause. Run again, for example with a lower --concurrency. Fallow gives this error only when control runs fail, so a run without it can have the same problem.{example}",
+            "this run is not reliable: {} tests passed in the dry run and in a later run, and also failed in the same order with no active mutant. The host can have no free network ports, or another resource can be used up.{lost} A `killed` mutant of this run can also come from this cause. Run again, for example with a lower --concurrency. Fallow gives this error only when control runs fail, so a run without it can have the same problem.{example}",
             contradicted.len()
         ),
         mutant_id: None,

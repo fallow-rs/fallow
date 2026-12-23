@@ -2015,8 +2015,12 @@ mutant. Their results decide no mutant status.
     that depends on the test order does not contradict the dry run: it fails
     only without an earlier test. A test whose ID more than one test has does
     not count.
-  - When 5 or more tests contradict the dry run, the run is not reliable. The
-    count is for the full run, not for one moment. The report then has an
+  - A test counts only when it also passed a second time in one process of the
+    runner, with or without a mutant. A test that never does this fails in
+    each run of the project. For example, it creates a file and fails when the
+    file exists. It stays a baseline failure only, so it does not stop a gate.
+  - When 5 or more such tests contradict the dry run, the run is not reliable.
+    The count is for the full run, not for one moment. The report then has an
     `errors[]` entry with the code `unreliable-baseline`, which gives the count
     and one example.
   - In such a run, a mutant that lost a covering test and that no other test
@@ -2035,7 +2039,8 @@ mutant. Their results decide no mutant status.
     entry alone. When no mutant has a test result, the run exits `2` with
     `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
   - **A run without this entry is not proof of a reliable run.** Fallow sees
-    the problem only when control runs fail. A `killed` mutant can also come
+    the problem only when control runs fail. When the tests lose the resource
+    before 5 of them pass a second time, the run has only baseline failures. A `killed` mutant can also come
     from this cause, with or without the entry (issue #7324).
   - Run again with a lower `--concurrency`. The tests then use fewer ports at
     the same time. This makes the problem less probable, but it does not

@@ -60,6 +60,7 @@ impl Worker<'_> {
         let mut stderr = None;
         let evidence = match reply {
             Some(Ok(Response::Run(result))) => {
+                self.note_repeated(&result);
                 let evidence = self.memo.modes.classified(job, tests, &result);
                 if matches!(evidence, AttemptEvidence::Fault(_)) {
                     self.reset();

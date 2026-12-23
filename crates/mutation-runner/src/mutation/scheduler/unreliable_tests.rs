@@ -43,6 +43,23 @@ fn plan_of_all() -> SchedulePlan {
     plan(&ids.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
+/// [`one_test_for_each_mutant`], and each test also covers `p1`. With
+/// [`plan_with_p1_first`], the self-check then runs each test.
+fn each_test_also_covers_p1() -> DryRunResult {
+    let mut dry = one_test_for_each_mutant();
+    for ids in dry.hits.values_mut() {
+        ids.push("p1".into());
+        ids.dedup();
+    }
+    dry
+}
+
+fn plan_with_p1_first() -> SchedulePlan {
+    let mut plan = plan_of_all();
+    plan.mutants[0].in_diff = true;
+    plan
+}
+
 fn all_tests() -> Vec<String> {
     (1..=TESTS).map(|n| tid(&format!("t{n}"))).collect()
 }
@@ -65,7 +82,7 @@ fn first_tests_fail(run: &RunRequest, count: usize) -> Response {
     let Response::Run(mut result) = all_fail(run) else {
         unreachable!("all_fail gives a run result")
     };
-    for test in &mut result.tests[count..] {
+    for test in result.tests.iter_mut().skip(count) {
         test.status = TestStatus::Pass;
         test.failure_kind = None;
         test.message = None;
@@ -81,17 +98,26 @@ fn only_the_first_test_passes(mut dry: DryRunResult) -> DryRunResult {
     dry
 }
 
-/// The self-check passes, and each later control run fails each test.
-fn control_fails_after_the_self_check()
--> impl Fn(usize, &RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static {
+/// The first control run is the self-check. It passes each test, so each of
+/// these tests can pass a second time. Each later control run fails `t1` to
+/// `t<count>`.
+fn control_fails_after_the_self_check(
+    count: usize,
+) -> impl Fn(usize, &RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static {
     let calls = AtomicUsize::new(0);
     move |_, run| {
-        Ok(if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            default_control(run)
-        } else {
-            all_fail(run)
-        })
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Ok(default_control(run));
+        }
+        let failed = &all_tests()[..count];
+        let lost = run.test_ids.iter().filter(|test| failed.contains(test));
+        Ok(first_tests_fail(run, lost.count()))
     }
+}
+
+/// A slow run in which the last test throws. Its control run has each test.
+fn last_test_throws(run: &RunRequest) -> Response {
+    error_kill(run, run.test_ids.last().expect("a test"), SLOW_MS)
 }
 
 fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
@@ -108,7 +134,7 @@ fn unreliable_message(outcome: &ScheduleOutcome) -> Option<&str> {
 #[test]
 fn a_mutant_that_loses_its_tests_in_an_unreliable_run_is_no_missing_coverage() {
     let spawner = FakeSpawner::new(script(
-        |_| one_test_for_each_mutant(),
+        |_| each_test_also_covers_p1(),
         |_, run| {
             Ok(match run.mutant_id.as_deref() {
                 Some("p1") => run_result(run, RunStatus::Killed, Some(&run.test_ids[0])),
@@ -116,8 +142,8 @@ fn a_mutant_that_loses_its_tests_in_an_unreliable_run_is_no_missing_coverage() {
             })
         },
     ))
-    .with_control(control_fails_after_the_self_check());
-    let outcome = run_schedule(&spawner, &plan_of_all(), &config(1)).expect("run");
+    .with_control(control_fails_after_the_self_check(TESTS));
+    let outcome = run_schedule(&spawner, &plan_with_p1_first(), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "p1"), MutantStatus::Killed);
     for n in 2..=TESTS {
@@ -162,15 +188,46 @@ fn tests_that_depend_on_the_test_order_do_not_make_a_run_unreliable() {
     }
 }
 
-/// The self-check removes its failed tests from the facts of the dry run. The
-/// mutants still lost these tests, also the edits that run without a switch.
+/// Each test creates a file and fails when the file exists. Each run of such a
+/// project gives the same result, so the failures are baseline failures only.
 #[test]
-fn tests_that_fail_in_the_self_check_make_a_run_unreliable() {
+fn tests_that_never_pass_a_second_time_do_not_make_a_run_unreliable() {
+    let spawner = FakeSpawner::new(script(
+        |_| each_test_covers(&["m1"]),
+        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
+    ))
+    .with_control(|_, run| Ok(first_tests_fail(run, TESTS - 1)));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    assert_eq!(unreliable_message(&outcome), None);
+    assert_eq!(outcome.baseline_failures.len(), TESTS - 1);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+}
+
+/// The self-check removes its failed tests `t1` and `t2` from the facts of the
+/// dry run. When the other tests make the run unreliable, the mutants still
+/// lost these two tests, also the edits that run without a switch.
+#[test]
+fn an_unreliable_run_also_lost_the_tests_that_fail_in_the_self_check() {
     let spawner = FakeSpawner::new(script(
         |_| each_test_covers(&["m1", "m2", "m3"]),
-        |_, run| Ok(passing_control(run)),
+        |_, run| {
+            Ok(match run.mutant_id.as_deref() {
+                Some("m1" | "m2" | "m3") => last_test_throws(run),
+                _ => run_result(run, RunStatus::Survived, None),
+            })
+        },
     ))
-    .with_control(|_, run| Ok(all_fail(run)));
+    .with_control({
+        let calls = AtomicUsize::new(0);
+        move |_, run| {
+            Ok(match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => first_tests_fail(run, 2),
+                1 => all_fail(run),
+                _ => default_control(run),
+            })
+        }
+    });
     let mut plan = plan(&["m1", "m2", "m3"]);
     plan.unreached = plan.mutants.split_off(2);
     plan.pending = plan.mutants.split_off(1);
@@ -185,7 +242,10 @@ fn tests_that_fail_in_the_self_check_make_a_run_unreliable() {
         replacement: "b".into(),
         cacheable: true,
     });
-    let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
+    let dir = tempfile::tempdir().expect("dir");
+    let mut config = config(1);
+    config.init.run_dir = dir.path().to_string_lossy().into_owned();
+    let outcome = run_schedule(&spawner, &plan, &config).expect("run");
 
     assert!(unreliable_message(&outcome).is_some());
     assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
@@ -225,7 +285,7 @@ fn tests_that_fail_in_the_control_run_of_an_adopting_companion_make_a_run_unreli
             other => unreachable!("{other:?}"),
         })
     })
-    .with_control(control_fails_after_the_self_check());
+    .with_control(control_fails_after_the_self_check(TESTS));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
 
     assert!(unreliable_message(&outcome).is_some());
@@ -353,9 +413,9 @@ fn five_tests_that_contradict_the_dry_run_make_a_run_unreliable() {
     for (failed, is_unreliable) in [(4, false), (5, true)] {
         let spawner = FakeSpawner::new(script(
             |_| each_test_covers(&["m1"]),
-            |_, run| Ok(passing_control(run)),
+            |_, run| Ok(last_test_throws(run)),
         ))
-        .with_control(move |_, run| Ok(first_tests_fail(run, failed)));
+        .with_control(control_fails_after_the_self_check(failed));
         let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
 
         assert_eq!(
@@ -423,7 +483,7 @@ fn tests_that_run_after_other_tests_than_in_the_dry_run_do_not_contradict_it() {
 #[test]
 fn tests_that_fail_in_the_check_of_a_timeout_make_a_run_unreliable() {
     let spawner = FakeSpawner::new(script(
-        |_| one_test_for_each_mutant(),
+        |_| each_test_also_covers_p1(),
         |_, run| Ok(run_result(run, RunStatus::Timeout, None)),
     ))
     .with_control(|_, run| {
@@ -433,7 +493,7 @@ fn tests_that_fail_in_the_check_of_a_timeout_make_a_run_unreliable() {
             default_control(run)
         })
     });
-    let outcome = run_schedule(&spawner, &plan_of_all(), &config(1)).expect("run");
+    let outcome = run_schedule(&spawner, &plan_with_p1_first(), &config(1)).expect("run");
 
     assert!(unreliable_message(&outcome).is_some());
     assert_eq!(outcome.baseline_failures.len(), TESTS);
@@ -454,9 +514,15 @@ fn a_mutant_that_no_target_covers_stays_pruned_in_an_unreliable_run() {
             dry.hits.insert(tid("t8"), vec!["m2".into()]);
             dry
         },
-        |_, run| Ok(passing_control(run)),
+        |_, run| {
+            Ok(if run.test_ids == [tid("t8")] {
+                passing_control(run)
+            } else {
+                last_test_throws(run)
+            })
+        },
     ))
-    .with_control(|_, run| Ok(first_tests_fail(run, 5)));
+    .with_control(control_fails_after_the_self_check(TESTS));
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert!(unreliable_message(&outcome).is_some());
@@ -465,9 +531,10 @@ fn a_mutant_that_no_target_covers_stays_pruned_in_an_unreliable_run() {
 }
 
 /// With a stored dry run, the self-check starts a new companion, and the dry
-/// run of that companion is the first real run of the tests.
+/// run of that companion is the first real run of the tests. No test passes in
+/// this run, so nothing shows that a test can pass a second time.
 #[test]
-fn tests_that_fail_in_the_dry_run_of_the_self_check_make_a_run_unreliable() {
+fn tests_that_fail_only_after_a_stored_dry_run_do_not_make_a_run_unreliable() {
     #[derive(Debug)]
     struct Stored;
     impl DryRunLookup for Stored {
@@ -504,6 +571,6 @@ fn tests_that_fail_in_the_dry_run_of_the_self_check_make_a_run_unreliable() {
     let outcome = run_schedule(&spawner, &plan, &cfg).expect("run");
 
     assert_eq!(outcome.dry_run_reused, 1);
-    assert!(unreliable_message(&outcome).is_some());
-    assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
+    assert_eq!(unreliable_message(&outcome), None);
+    assert_eq!(outcome.baseline_failures.len(), TESTS - 1);
 }
