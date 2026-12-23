@@ -1992,9 +1992,19 @@ Check these commands by hand:
 You can run the migration again on a migrated project. It then finds the same
 gates.
 
-`--fail-on-baseline-growth` exits 2 in the pull request that migrates, because
-the base branch still has the v3 baseline. Remove the option in that pull
-request, check the baseline by hand, and add the option again after the merge.
+In the pull request that migrates, the base branch still has the v3 baseline.
+`--fail-on-baseline-growth` compares the v4 baseline with that file. If the v3
+health baseline has counts only for each file, the gate adds the v4 counts of
+the functions for each file.
+
+V4 can find more than v3 in the same code. If you save the baseline again in
+that pull request, the gate exits 1 and lists the keys of these findings for a
+review.
+
+Fallow 4.0.0 exits 2 for a v3 base file. Later versions exit 2 only when the v3
+file does not have the data for a comparison. Then remove
+`--fail-on-baseline-growth` and `--baseline-base` in that pull request, check
+the baseline by hand, and add the options again after the merge.
 
 The migration of Fallow 3.59 does not add the v3 file-set settings. If you
 already ran it, run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add

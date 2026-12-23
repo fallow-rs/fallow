@@ -150,6 +150,25 @@ pub(super) fn convert_for_migration(
     serde_json::to_string_pretty(&checked).map_err(|error| ConvertError::Message(error.to_string()))
 }
 
+/// Convert a v3 dead-code baseline to the v4 text, without a project.
+///
+/// # Errors
+///
+/// Returns the reason if an entry does not contain all data of its v4 key.
+pub fn convert_dead_code_baseline(data: Value) -> Result<String, String> {
+    convert_for_migration(data, &fallow_config::FallowConfig::default(), None).map_err(|error| {
+        match error {
+            ConvertError::DeadCodeMissingSource(categories) => {
+                let names: Vec<_> = categories.into_iter().map(|(name, _)| name).collect();
+                format!("no source file in {}", names.join(", "))
+            }
+            ConvertError::HealthMissingIdentities
+            | ConvertError::HealthAmbiguousCategories
+            | ConvertError::Message(_) => "its entries do not fit the v4 format".to_owned(),
+        }
+    })
+}
+
 fn convert_duplication(
     data: &Value,
     config: &fallow_config::FallowConfig,
