@@ -519,7 +519,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
 /// the serialization.
 fn gated(mut report: MutationReport, min_score: Option<f64>) -> MutationReport {
     report.gate_outcomes =
-        crate::gates::mutation_gate_outcomes(report.summary.score, min_score, None, None);
+        crate::gates::mutation_gate_outcomes(gate_measurements(&report), min_score, None);
     report
 }
 
@@ -649,9 +649,8 @@ fn a_recheck_drops_the_configured_minimum_so_its_report_has_no_gate_object() {
     assert_eq!(thresholds, MutationThresholds::default());
     let mut rechecked = report(Vec::new(), Vec::new());
     rechecked.gate_outcomes = crate::gates::mutation_gate_outcomes(
-        rechecked.summary.score,
+        gate_measurements(&rechecked),
         thresholds.min_score,
-        rechecked.summary.coverage,
         thresholds.min_coverage,
     );
     assert!(rechecked.gate_outcomes.is_none());
@@ -760,9 +759,9 @@ fn a_gate_does_not_pass_on_a_run_with_an_unreliable_baseline() {
         }];
         assert_eq!(unreliable.summary.score, Some(1.0));
         assert_eq!(unreliable.summary.coverage, Some(1.0));
-        let (score, coverage) = gate_measurements(&unreliable);
+        let measured = gate_measurements(&unreliable);
         unreliable.gate_outcomes =
-            crate::gates::mutation_gate_outcomes(score, min_score, coverage, min_coverage);
+            crate::gates::mutation_gate_outcomes(measured, min_score, min_coverage);
         unreliable
     };
     for (name, minimums) in [
@@ -816,10 +815,65 @@ fn a_gate_does_not_pass_because_an_unproven_kill_left_the_score() {
         stderr_tail: None,
     }];
     assert_eq!(run.summary.score, Some(1.0));
-    let (score, coverage) = gate_measurements(&run);
-    assert_eq!((score, coverage), (Some(0.5), Some(1.0)));
-    run.gate_outcomes = crate::gates::mutation_gate_outcomes(score, Some(90.0), coverage, None);
+    run.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(gate_measurements(&run), Some(90.0), None);
     assert_eq!(run_exit_code(&run), 1);
+
+    let entry = serde_json::to_value(&run.gate_outcomes).expect("gate entry");
+    assert_eq!(
+        entry["mutation-min-score"],
+        serde_json::json!({
+            "status": "fail",
+            "enforced": true,
+            "observed": 50.0,
+            "threshold": 90.0,
+            "observed_adjustment": { "reason": "unproven-kill", "count": 1 }
+        })
+    );
+    let text = run_text(
+        &run,
+        &RunReportOptions {
+            min_score: Some(90.0),
+            ..OPTIONS
+        },
+    );
+    assert!(
+        text.contains(
+            "The minimum compares 50.0%: 1 mutant with an unproven kill counts as a survivor."
+        ),
+        "{text}"
+    );
+}
+
+/// The target-first mode has no survivors, so an unproven kill must not give
+/// its score gate a value.
+#[test]
+fn a_target_first_run_has_no_score_for_the_gate() {
+    let mut run = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            mutant("m2", "src/a.ts", 2, MutantStatus::RuntimeError),
+        ],
+        vec![MutationIncompleteReason::RuntimeError],
+    );
+    run.errors = vec![fallow_output::MutationRunFinding {
+        code: fallow_output::UNPROVEN_KILL_CODE.to_owned(),
+        message: "the same error occurs with no active mutant".to_owned(),
+        mutant_id: Some(run.mutants[1].location.mutant_id.clone()),
+        stderr_tail: None,
+    }];
+    run.kill_matrix.target_mode = Some(fallow_output::MutationKillMatrixTargetMode::TargetFirst);
+    run.withhold_target_first_scores();
+    run.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(gate_measurements(&run), Some(90.0), None);
+
+    let gate = run
+        .gate_outcomes
+        .as_ref()
+        .and_then(|gates| gates.get(&GateName::MutationMinScore))
+        .expect("a gate entry");
+    assert_eq!(gate.status, GateStatus::Skipped);
+    assert_eq!(run_exit_code(&run), 0);
 }
 
 #[test]

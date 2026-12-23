@@ -7,7 +7,7 @@ use fallow_output::{MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::Ready;
 use super::control::ControlMemo;
-use super::kill::{KillRecord, Killers, MutantVerdict, SettledVerdict, verdict_accessors};
+use super::kill::{KillState, Killers, MutantVerdict, SettledVerdict, verdict_accessors};
 use super::verdict::Verdict;
 use super::{
     Attempt, DryRunFacts, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
@@ -253,7 +253,7 @@ pub(super) fn record_stored(
 fn journal_result(
     (config, memo): (&ScheduleConfig, &ControlMemo),
     job: &Job,
-    (killers, record): (Killers, KillRecord),
+    (status, killers, kill): (MutantStatus, Killers, KillState),
     run: FinalRun,
 ) {
     if (config.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || !config.targets.is_empty())
@@ -262,7 +262,7 @@ fn journal_result(
         return;
     }
     if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
-        let verdict = MutantVerdict::observed(run.status, killers, record);
+        let verdict = MutantVerdict::observed(status, killers, kill);
         memo.error_kills
             .journal(journal.as_ref(), (&job.id, key), verdict, run);
     }
@@ -271,7 +271,6 @@ fn journal_result(
 /// The facts of a final result that do not depend on its killers.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FinalRun {
-    pub(super) status: MutantStatus,
     pub(super) duration_ms: Option<u64>,
     pub(super) retried: bool,
 }
@@ -309,9 +308,8 @@ pub(super) fn journal_first_run(
     journal_result(
         (config, memo),
         job,
-        (attempt.killers(), attempt.record.clone()),
+        (attempt.status, attempt.killers(), attempt.kill.clone()),
         FinalRun {
-            status: attempt.status,
             duration_ms: attempt.duration_ms,
             retried: attempt.host_retry.is_some(),
         },
@@ -339,9 +337,8 @@ pub(super) fn journal_verdict(
     journal_result(
         context,
         job,
-        (killers, attempt.record.clone()),
+        (verdict.status, killers, attempt.kill.clone()),
         FinalRun {
-            status: verdict.status,
             duration_ms: verdict.duration_ms,
             retried: true,
         },

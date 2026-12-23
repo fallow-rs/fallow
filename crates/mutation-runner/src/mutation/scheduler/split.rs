@@ -169,7 +169,7 @@ impl Split {
             .or_else(|| {
                 attempts
                     .iter()
-                    .min_by_key(|(_, attempt)| status_rank(attempt.status))
+                    .min_by_key(|(_, attempt)| status_rank(attempt))
             })
             .map(|(_, attempt)| attempt.clone());
         let Some(decisive) = decisive else {
@@ -188,10 +188,11 @@ impl Split {
             .collect();
         dropped_tests.sort();
         dropped_tests.dedup();
-        let mut record = KillRecord::new();
-        for (_, attempt) in &attempts {
-            record.merge(attempt.record.clone());
-        }
+        let killed = attempts
+            .iter()
+            .filter(|(_, attempt)| attempt.status == MutantStatus::Killed)
+            .map(|(_, attempt)| &attempt.kill);
+        let kill = decisive.kill.clone().with_parts(decisive.status, killed);
         let error_kill_unconfirmed = decisive.status == MutantStatus::Killed
             && (decisive
                 .flags
@@ -208,7 +209,7 @@ impl Split {
             });
         Attempt {
             killing_tests,
-            record,
+            kill,
             flags: decisive
                 .flags
                 .with_value(
@@ -276,16 +277,20 @@ type Ended = (Job, Attempt, Duration);
 
 /// The order in which the status of a part decides the job when no part
 /// killed the mutant. A part that timed out or gave no result leaves the
-/// mutant undecided, so it wins over a survivor. `no_coverage` needs each
-/// part to agree.
-const fn status_rank(status: MutantStatus) -> u8 {
-    match status {
-        MutantStatus::Killed => 0,
-        MutantStatus::Timeout => 1,
-        MutantStatus::Pending => 3,
-        MutantStatus::Survived => 4,
-        MutantStatus::NoCoverage => 5,
-        _ => 2,
+/// mutant undecided, so it wins over a survivor. A part whose tests do not pass
+/// any more is a run without these tests, so the other parts decide.
+/// `no_coverage` needs each part to agree.
+const fn status_rank(attempt: &Attempt) -> u8 {
+    match (attempt.status, &attempt.kill) {
+        (MutantStatus::Killed, _) => 0,
+        (MutantStatus::Timeout, _) => 1,
+        (_, KillState::Refuted) => 2,
+        (MutantStatus::Pending, KillState::NoTest) => 7,
+        (MutantStatus::Pending, KillState::Unchecked) => 4,
+        (MutantStatus::Pending, _) => 5,
+        (MutantStatus::Survived, _) => 6,
+        (MutantStatus::NoCoverage, _) => 8,
+        _ => 3,
     }
 }
 

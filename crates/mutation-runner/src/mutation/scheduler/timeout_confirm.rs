@@ -117,12 +117,13 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FxHashMap<Strin
         .iter()
         .filter_map(|job| {
             let first = outcome.results.get(&job.id)?;
+            let (status, killers) = first.verdict.observed_run();
             Some((
                 job.id.clone(),
                 FirstRun {
-                    status: first.status(),
+                    status,
                     duration_ms: first.duration_ms,
-                    kill: first.verdict.killers().clone(),
+                    kill: killers.clone(),
                 },
             ))
         })
@@ -175,7 +176,7 @@ pub(super) fn retry_suspects(
     note_control_failures(outcome, facts, runner.memo);
     let mut confirm = TimeoutConfirmQueue::default();
     for (job, attempt) in retries {
-        if attempt.status == MutantStatus::Pending {
+        if attempt.status == MutantStatus::Pending && !attempt.is_not_run() {
             if !job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS) {
                 outcome.unretried.push(job.id);
             }
@@ -309,7 +310,7 @@ fn confirm_retries(
     note_control_failures(outcome, facts, runner.memo);
     let mut next = TimeoutConfirmQueue::default();
     for (job, attempt) in confirmed {
-        if attempt.status == MutantStatus::Pending {
+        if attempt.status == MutantStatus::Pending && !attempt.is_not_run() {
             if has_result(outcome, &job.id) {
                 outcome.unretried.push(job.id);
             }
@@ -363,5 +364,5 @@ fn has_result(outcome: &ScheduleOutcome, id: &str) -> bool {
     outcome
         .results
         .get(id)
-        .is_some_and(|result| result.status() != MutantStatus::Pending)
+        .is_some_and(|result| result.verdict.observed_run().0 != MutantStatus::Pending)
 }

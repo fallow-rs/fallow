@@ -38,7 +38,9 @@
 use crate::exit_code::status_of;
 use serde::Serialize;
 
-pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
+pub use fallow_report_protocol::{
+    GateAdjustment, GateAdjustmentReason, GateFile, GateFileReason, GateOutcome, GateStatus,
+};
 
 /// Which gate an outcome describes.
 ///

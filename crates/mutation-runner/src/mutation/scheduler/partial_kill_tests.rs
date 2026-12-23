@@ -148,7 +148,7 @@ fn a_test_that_fails_in_the_self_check_without_an_earlier_test_still_covers_its_
 fn a_killer_that_fails_also_after_its_earlier_tests_is_a_baseline_failure() {
     // t2 fails in each run after the dry run, also after t1. The self-check
     // runs t2 without t1 and keeps it, but the control run of t1 and t2
-    // fails too, so t2 decides no kill.
+    // fails too, so the kill by t2 is no evidence.
     let spawner = FakeSpawner::new(script(
         |_| ordered_dry(),
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t2")))),
@@ -167,7 +167,14 @@ fn a_killer_that_fails_also_after_its_earlier_tests_is_a_baseline_failure() {
         }))
     });
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
+    let findings: Vec<&str> = outcome
+        .findings
+        .iter()
+        .filter(|finding| finding.mutant_id.as_deref() == Some("m1"))
+        .map(|finding| finding.code)
+        .collect();
+    assert_eq!(findings, [fallow_output::UNPROVEN_KILL_CODE]);
     let failed: Vec<Option<String>> = outcome
         .baseline_failures
         .iter()

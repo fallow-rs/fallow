@@ -129,27 +129,11 @@ fn restarted_baseline_mismatches_suggest_serial_runs_only_for_parallel_phases() 
             ));
             let outcome = run_schedule(&spawner, &plan(&ids), &config(concurrency)).expect("run");
             assert_eq!(outcome.workers, workers);
-            assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
+            assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
             if ids.contains(&"m2") {
                 assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
                 assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
             }
-            let finding = outcome
-                .findings
-                .iter()
-                .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
-                .expect("runtime finding");
-            assert!(
-                finding.message.starts_with("no covering test passed"),
-                "{}",
-                finding.message
-            );
-            assert_eq!(
-                finding.message.contains("--concurrency 1"),
-                workers > 1,
-                "{}",
-                finding.message
-            );
             assert_eq!(outcome.baseline_failures.len(), 1);
             let failure = &outcome.baseline_failures[0];
             assert_eq!(failure.test_id, Some(tid("t1")));
@@ -255,7 +239,14 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
             });
             let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(8)).expect("run");
             assert_eq!(outcome.workers, 2);
-            assert_eq!(status(&outcome, "m1"), MutantStatus::RuntimeError);
+            // The first run of a survivor ran each test, so a retry with no
+            // test left does not change its status.
+            let retried = if baseline_mismatch {
+                MutantStatus::Survived
+            } else {
+                MutantStatus::RuntimeError
+            };
+            assert_eq!(status(&outcome, "m1"), retried);
             assert!(
                 outcome.results["m1"]
                     .flags
@@ -264,21 +255,10 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
             assert_eq!(
                 status(&outcome, "m2"),
                 if all_survive {
-                    MutantStatus::RuntimeError
+                    retried
                 } else {
                     MutantStatus::Killed
                 }
-            );
-            let finding = outcome
-                .findings
-                .iter()
-                .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
-                .expect("retry finding");
-            assert_eq!(
-                finding.message.contains("--concurrency 1"),
-                all_survive,
-                "{}",
-                finding.message
             );
             if baseline_mismatch {
                 let message = outcome.baseline_failures[0]
@@ -290,6 +270,18 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
                     message.contains("--concurrency 1"),
                     all_survive,
                     "{message}"
+                );
+            } else {
+                let finding = outcome
+                    .findings
+                    .iter()
+                    .find(|finding| finding.mutant_id.as_deref() == Some("m1"))
+                    .expect("retry finding");
+                assert_eq!(
+                    finding.message.contains("--concurrency 1"),
+                    all_survive,
+                    "{}",
+                    finding.message
                 );
             }
         }

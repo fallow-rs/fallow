@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -293,8 +293,8 @@ pub(super) struct ControlMemo {
     pub(super) failed_tests: Mutex<BTreeMap<String, String>>,
     restarted_failures: Mutex<BTreeMap<String, TestFailure>>,
     /// The tests that failed in a control run although they ran after the same
-    /// tests as in the dry run, with their failure. See [`super::unreliable`].
-    pub(super) contradicted: Mutex<super::unreliable::ContradictedTests>,
+    /// tests as in the dry run. See [`super::unreliable`].
+    pub(super) contradictions: Mutex<super::unreliable::Contradictions>,
     /// The tests that passed in a companion that already ran them.
     pub(super) repeated: Mutex<FxHashSet<String>>,
     /// The control result of each killer of a run of part of a test file,
@@ -306,8 +306,6 @@ pub(super) struct ControlMemo {
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
-    /// The time of each control run that contradicts the dry run.
-    pub(super) contradicted_at: Mutex<Vec<Instant>>,
     /// The `error` kills of the mutants, and their proof.
     pub(super) error_kills: super::error_proof::ErrorKills,
     /// The `error` kills of the overlay edits, and their proof.
@@ -363,14 +361,6 @@ impl ControlMemo {
         if let Ok(mut known) = self.partial_cell(test).lock() {
             *known = Some(true);
         }
-    }
-
-    /// The time of each control run that contradicts the dry run.
-    pub(super) fn contradiction_times(&self) -> Vec<Instant> {
-        self.contradicted_at
-            .lock()
-            .map(|times| times.clone())
-            .unwrap_or_default()
     }
 
     /// Marks `tests` as failed for `reason`. The first message of a test

@@ -338,11 +338,9 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     }
     // After the verdicts: an equivalent mutant is no lost detection.
     let compare_blocked = compare::apply(baseline.as_ref(), &mut report)?;
-    let (score, coverage) = gate_measurements(&report);
     report.gate_outcomes = crate::gates::mutation_gate_outcomes(
-        score,
+        gate_measurements(&report),
         thresholds.min_score,
-        coverage,
         thresholds.min_coverage,
     );
     // First: a run with no test result can have the same cause, and the other

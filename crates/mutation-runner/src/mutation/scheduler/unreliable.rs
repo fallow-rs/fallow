@@ -16,14 +16,17 @@
 //! have the same problem.
 
 use std::collections::BTreeMap;
+use std::sync::{MutexGuard, PoisonError};
 use std::time::Instant;
 
 use fallow_output::{MutantStatus, UNRELIABLE_BASELINE_CODE};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::protocol::{RunResult, TestStatus};
+use super::clock::Clock;
 use super::control::{ControlMemo, FailedTest, TestFailure, first_line};
 use super::error_proof::settle_error_kills;
+use super::kill::UnprovenKill;
 use super::overlay::static_test_files_for;
 use super::retry_set::whole_files;
 use super::{
@@ -38,6 +41,16 @@ const UNRELIABLE_TESTS: usize = 5;
 
 /// The tests that contradict the dry run, each with its failure.
 pub(super) type ContradictedTests = BTreeMap<String, TestFailure>;
+
+/// The contradictions of the dry run. The journal reads the clock and the times
+/// under the lock of this value, and so does the writer. So a contradiction
+/// that the journal does not see gets a later time than the read.
+#[derive(Debug, Default)]
+pub(super) struct Contradictions {
+    pub(super) tests: ContradictedTests,
+    /// The time of each run that contradicts the dry run.
+    pub(super) times: Vec<Instant>,
+}
 
 /// The covering tests of each mutant that ran without one of them, from the
 /// dry run. The lost test can be the test that detects the mutant.
@@ -114,15 +127,23 @@ impl ControlMemo {
     /// The tests that contradict the dry run and that can pass more than one
     /// time.
     fn unreliable_tests(&self) -> ContradictedTests {
-        let (Ok(contradicted), Ok(repeated)) = (self.contradicted.lock(), self.repeated.lock())
-        else {
+        let contradictions = self.contradictions();
+        let Ok(repeated) = self.repeated.lock() else {
             return ContradictedTests::new();
         };
-        contradicted
+        contradictions
+            .tests
             .iter()
             .filter(|(test, _)| repeated.contains(*test))
             .map(|(test, failure)| (test.clone(), failure.clone()))
             .collect()
+    }
+
+    /// The contradictions so far. The lock stays until the guard ends.
+    pub(super) fn contradictions(&self) -> MutexGuard<'_, Contradictions> {
+        self.contradictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Notes each failed test of a run with no active mutant that contradicts
@@ -132,19 +153,19 @@ impl ControlMemo {
     /// the next `error` kills need a control run, as under host load.
     pub(super) fn note_contradictions<'t>(
         &self,
-        (facts, now): (&DryRunFacts, Instant),
+        (facts, clock): (&DryRunFacts, &dyn Clock),
         reason: &'static str,
         tests: impl IntoIterator<Item = (&'t str, TestStatus, Option<&'t str>)>,
     ) {
-        let Ok(mut contradicted) = self.contradicted.lock() else {
-            return;
-        };
+        let mut contradictions = self.contradictions();
         let mut contradicts = false;
         let mut ran = FxHashSet::default();
         for (test, status, error) in tests {
-            if status == TestStatus::Fail && facts.runs_in_dry_run_order(&ran, test, &contradicted)
+            if status == TestStatus::Fail
+                && facts.runs_in_dry_run_order(&ran, test, &contradictions.tests)
             {
-                contradicted
+                contradictions
+                    .tests
                     .entry(test.to_owned())
                     .or_insert_with(|| (reason, error.map(str::to_owned)));
                 contradicts = true;
@@ -153,12 +174,11 @@ impl ControlMemo {
                 ran.insert(test);
             }
         }
-        drop(contradicted);
         if contradicts {
+            let now = clock.now();
+            contradictions.times.push(now);
+            drop(contradictions);
             self.load.note(now);
-            if let Ok(mut times) = self.contradicted_at.lock() {
-                times.push(now);
-            }
         }
     }
 }
@@ -171,8 +191,8 @@ impl Worker<'_> {
         tests: impl IntoIterator<Item = (&'t str, TestStatus, Option<&'t str>)>,
     ) {
         if let Some(facts) = self.facts {
-            let now = self.config.clock.now();
-            self.memo.note_contradictions((facts, now), reason, tests);
+            let clock = self.config.clock.as_ref();
+            self.memo.note_contradictions((facts, clock), reason, tests);
         }
     }
 
@@ -263,20 +283,22 @@ pub(super) fn note_self_check(
     }
 }
 
-/// True when `result` says that no test detects the mutant. A run without a
-/// covering test does not prove that.
+/// True when `result` says that no test detects the mutant, or that the mutant
+/// did not run. A run without a covering test does not prove that.
 fn is_undetected(result: &MutantOutcome) -> bool {
-    matches!(
-        result.status(),
-        MutantStatus::NoCoverage | MutantStatus::Survived | MutantStatus::NotKilledByTarget
-    ) || (result.status() == MutantStatus::Pruned
-        && result.prune_reason == Some(crate::mutation::report::NO_TARGET_COVERAGE))
+    result.verdict == MutantVerdict::NoTest
+        || matches!(
+            result.status(),
+            MutantStatus::NoCoverage | MutantStatus::Survived | MutantStatus::NotKilledByTarget
+        )
+        || (result.status() == MutantStatus::Pruned
+            && result.prune_reason == Some(crate::mutation::report::NO_TARGET_COVERAGE))
 }
 
 /// Gives a run with a baseline that is not reliable its finding, and marks
 /// each mutant without a detection that lost a covering test as
-/// `runtime_error`. So is each mutant that only an unproven `error` kill
-/// detects, see [`settle_error_kills`]. A mutant that the plan did not run gets
+/// `runtime_error`. A mutant that only an unproven kill detects has the same
+/// status, see [`settle_error_kills`]. A mutant that the plan did not run gets
 /// no result, so it stays `pending`. Each contradicted test is a baseline
 /// failure, so the report of the run is `partial` and `--compare` does not
 /// accept it.
@@ -292,7 +314,7 @@ pub(super) fn mark_unreliable_run(
         settle_error_kills((plan, config), outcome, memo, None);
         return;
     }
-    let times = memo.contradiction_times();
+    let times = memo.contradictions().times.clone();
     let unproven_kills = settle_error_kills((plan, config), outcome, memo, Some(&times));
     note_contradicted_failures(outcome, facts, &contradicted);
     let mut unproven = 0;
@@ -319,12 +341,15 @@ pub(super) fn mark_unreliable_run(
         }
     }
     for (id, result) in &mut outcome.results {
-        let Some(hits) = lost
-            .of(id, result.status())
-            .filter(|_| is_undetected(result))
-        else {
+        let Some(hits) = lost.of(id, result.status()) else {
             continue;
         };
+        if result.verdict == MutantVerdict::Unproven(UnprovenKill::Refuted) {
+            add_hits(&mut result.covering_tests, hits);
+        }
+        if !is_undetected(result) {
+            continue;
+        }
         unproven += 1;
         result.verdict = MutantVerdict::without_killer(MutantStatus::RuntimeError);
         result.prune_reason = None;
@@ -416,9 +441,9 @@ fn unreliable_finding(
     };
     let kills = match unproven_kills {
         0 => String::new(),
-        1 => " 1 mutant has only a kill by an error that no control run proves, and has the status `runtime_error`.".to_owned(),
+        1 => " 1 mutant has only a kill that no control run proves, and has the status `runtime_error`.".to_owned(),
         count => format!(
-            " {count} mutants have only a kill by an error that no control run proves, and have the status `runtime_error`."
+            " {count} mutants have only a kill that no control run proves, and have the status `runtime_error`."
         ),
     };
     ScheduleFinding {

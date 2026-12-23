@@ -140,8 +140,8 @@ fn run(
     if let Some(bytes) = &verdicts {
         runner::apply_mutation_verdicts(&mut report, bytes)?;
     }
-    let (score, coverage) = runner::mutation::gate_measurements(&report);
-    report.gate_outcomes = mutation_gate_outcomes(score, min_score, coverage, min_coverage);
+    let measured = runner::mutation::gate_measurements(&report);
+    report.gate_outcomes = mutation_gate_outcomes(measured, min_score, min_coverage);
     if report_only && let Some(gates) = &mut report.gate_outcomes {
         gates.make_advisory();
     }

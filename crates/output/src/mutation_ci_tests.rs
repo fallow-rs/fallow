@@ -28,6 +28,7 @@ fn gate(status: GateStatus, observed: Option<f64>, threshold: f64) -> GateOutcom
         enforced: true,
         observed,
         threshold: Some(threshold),
+        observed_adjustment: None,
         threshold_label: None,
         files: Vec::new(),
     }

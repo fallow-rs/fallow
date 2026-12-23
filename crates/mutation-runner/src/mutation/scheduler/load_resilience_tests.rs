@@ -296,7 +296,7 @@ fn an_error_kill_under_load_whose_control_reproduces_failure_is_not_killed() {
     cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
-    assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
     assert!(
         outcome
             .baseline_failures

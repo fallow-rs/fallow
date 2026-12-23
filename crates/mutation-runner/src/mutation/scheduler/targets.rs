@@ -248,10 +248,8 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     let other_killer = (others.status == MutantStatus::Killed)
         .then(|| others.killed_by.clone())
         .flatten();
-    let mut record = targets.record.clone();
-    record.merge(others.record.clone());
-    // Each other test failed with no active mutant: the target run decides.
-    if others.status == MutantStatus::NoCoverage {
+    // No other test passes with no active mutant: the target run decides.
+    if others.status == MutantStatus::NoCoverage || others.is_not_run() {
         return Attempt {
             flags: targets.flags.with_value(
                 AttemptFlags::KILL_MATRIX_COMPLETE,
@@ -265,7 +263,6 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     if targets.status != MutantStatus::Killed {
         return Attempt {
             killing_tests: other_killer.into_iter().collect(),
-            record,
             flags: others
                 .flags
                 .with_value(
@@ -292,9 +289,14 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
     killing_tests.extend(other_killer);
     killing_tests.sort();
     killing_tests.dedup();
+    let other_kill = (others.status == MutantStatus::Killed).then_some(&others.kill);
+    let kill = targets
+        .kill
+        .clone()
+        .with_parts(targets.status, other_kill.into_iter());
     Attempt {
         killing_tests,
-        record,
+        kill,
         flags: targets
             .flags
             .with_value(

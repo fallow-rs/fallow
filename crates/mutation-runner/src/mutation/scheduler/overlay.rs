@@ -27,8 +27,8 @@ use super::super::protocol::{
 use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::control::{CONTROL_RUN_FAILURE, ControlMemo};
 use super::dry_facts::passing_order;
-use super::error_proof::{AttemptKills, FileCheck, journal_settled};
-use super::kill::{Killer, Killers, MutantVerdict, Proof};
+use super::error_proof::{AttemptKills, FileCheck, counts, journal_settled};
+use super::kill::{KillState, Killer, Killers, MutantVerdict, Proof};
 use super::stored::{FinalRun, overlay_entry_id};
 use super::{
     DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleFinding, ScheduleOutcome,
@@ -148,6 +148,10 @@ enum KillErrors {
     None,
     /// Each failed test threw an error that is no assertion failure.
     Tests(Vec<String>),
+    /// A test of this file threw such an error, and more than one test of the
+    /// edited file has its id. The id then does not name a test of the
+    /// unedited file.
+    OneOf(String),
     /// An error outside the tests, with its test file when it is known.
     File(Option<String>),
 }
@@ -923,6 +927,7 @@ impl<'a> OverlayPhase<'a> {
                 .iter()
                 .filter_map(|test| Some((Killer::Test(test.clone()), self.file_of(test)?.clone())))
                 .collect(),
+            KillErrors::OneOf(file) => vec![(Killer::OneOf(file.clone()), file.clone())],
             KillErrors::File(file) => file
                 .as_ref()
                 .filter(|file| job.test_files.contains(file))
@@ -959,19 +964,21 @@ impl<'a> OverlayPhase<'a> {
         Ok(MutantVerdict::observed(
             MutantStatus::Killed,
             killers,
-            record,
+            KillState::Observed(record),
         ))
     }
 
     /// Checks each kill by an error that is still open after the last edit.
     fn check_open_kills(&self) -> Result<(), ScheduleError> {
-        let now = self.config.clock.now();
-        let checks: Vec<FileCheck> =
-            std::iter::from_fn(|| self.memo.overlay_kills.next_open(now, |_| true)).collect();
-        if checks.is_empty() {
-            return Ok(());
+        loop {
+            let now = self.config.clock.now();
+            let checks: Vec<FileCheck> =
+                std::iter::from_fn(|| self.memo.overlay_kills.next_open(now, |_| true)).collect();
+            if checks.is_empty() {
+                return Ok(());
+            }
+            self.check_kills(&checks)?;
         }
-        self.check_kills(&checks)
     }
 
     /// Dry-runs the test files of `checks` with no edit. A killer that passes
@@ -982,11 +989,10 @@ impl<'a> OverlayPhase<'a> {
             UneditedDryRun::Done(dry) if !has_runner_fault(&dry.unhandled_errors) => Some(dry),
             _ => None,
         };
-        let now = self.config.clock.now();
         if let Some(dry) = &dry {
             for facts in [self.facts, &self.extra.facts] {
                 self.memo.note_contradictions(
-                    (facts, now),
+                    (facts, self.config.clock.as_ref()),
                     CONTROL_RUN_FAILURE,
                     dry.tests
                         .iter()
@@ -994,6 +1000,7 @@ impl<'a> OverlayPhase<'a> {
                 );
             }
         }
+        let now = (self.config.clock.now(), counts(self.config));
         for check in checks {
             self.memo.overlay_kills.end(check, now, |killer| {
                 dry.as_ref()
@@ -1101,7 +1108,6 @@ impl<'a> OverlayPhase<'a> {
     fn journal_final(&self, job: &OverlayJob<'_>, verdict: &MutantVerdict, retried: bool) {
         if let (Some(journal), Some(key)) = (&self.config.journal, &job.cache_key) {
             let run = FinalRun {
-                status: verdict.status(),
                 duration_ms: None,
                 retried,
             };
@@ -1349,8 +1355,8 @@ fn run_attempt(
 }
 
 /// What `dry`, a dry run of `file` with no edit, shows about a kill by
-/// `killer`. A test id that more than one test has is no proof, because it
-/// does not name the same test in each run.
+/// `killer`. A test id that more than one test has does not name the same test in
+/// each run. The kill then has a proof only when each test of the file passes.
 fn unedited_proof(dry: &DryRunResult, file: &str, killer: &Killer) -> Proof {
     let fails_to_load = dry
         .unhandled_errors
@@ -1360,12 +1366,24 @@ fn unedited_proof(dry: &DryRunResult, file: &str, killer: &Killer) -> Proof {
         return Proof::Failed;
     }
     let mut tests = dry.tests.iter().filter(|test| test.file == file);
+    let is_ambiguous = match killer {
+        Killer::Test(killer) => dry.duplicate_test_ids.contains(killer),
+        Killer::OneOf(_) => true,
+        Killer::File(_) | Killer::Run => false,
+    };
     let status = match killer {
-        Killer::Test(killer) if dry.duplicate_test_ids.contains(killer) => None,
+        _ if is_ambiguous => tests
+            .map(|test| test.status)
+            .filter(|status| matches!(status, TestStatus::Pass | TestStatus::Fail))
+            .reduce(
+                |all, status| {
+                    if all == TestStatus::Fail { all } else { status }
+                },
+            ),
         Killer::Test(killer) => tests
             .find(|test| test.test_id == *killer)
             .map(|test| test.status),
-        Killer::File(_) | Killer::Run => tests.next().map(|_| TestStatus::Pass),
+        Killer::OneOf(_) | Killer::File(_) | Killer::Run => tests.next().map(|_| TestStatus::Pass),
     };
     match status {
         Some(TestStatus::Pass) => Proof::Proven,
@@ -1391,12 +1409,11 @@ fn run_has_host_failure(run: &RunResult) -> bool {
 /// The results of the covering tests in one run of an edit.
 struct Tests<'t> {
     passed: FxHashSet<&'t str>,
-    /// The failed test with the smallest id. A timeout is no failure.
-    killer: Option<&'t str>,
     /// The failed tests with an error that is no assertion failure.
-    errors: Vec<&'t str>,
-    /// True when a test failed in another way.
-    has_other: bool,
+    errors: BTreeSet<&'t str>,
+    /// The test with the smallest id that failed in another way. A timeout is no
+    /// failure.
+    other: Option<&'t str>,
     timed_out: bool,
 }
 
@@ -1409,21 +1426,18 @@ impl<'t> Tests<'t> {
     ) -> Self {
         let mut read = Self {
             passed: FxHashSet::default(),
-            killer: None,
-            errors: Vec::new(),
-            has_other: false,
+            errors: BTreeSet::new(),
+            other: None,
             timed_out: false,
         };
         for (test, status, kind) in tests.filter(|(test, ..)| expected.contains(test)) {
             match (status, kind) {
                 (TestStatus::Fail, Some("timeout")) => read.timed_out = true,
-                (TestStatus::Fail, kind) => {
-                    read.killer = Some(read.killer.map_or(test, |killer| killer.min(test)));
-                    if kind == Some("error") {
-                        read.errors.push(test);
-                    } else {
-                        read.has_other = true;
-                    }
+                (TestStatus::Fail, Some("error")) => {
+                    read.errors.insert(test);
+                }
+                (TestStatus::Fail, _) => {
+                    read.other = Some(read.other.map_or(test, |other| other.min(test)));
                 }
                 (TestStatus::Pass, _) => {
                     read.passed.insert(test);
@@ -1434,16 +1448,34 @@ impl<'t> Tests<'t> {
         read
     }
 
-    /// The kill of these results, when a test failed.
-    fn kill(&self) -> Option<AttemptOutcome> {
-        let killer = self.killer?;
+    /// The kill of these results, when a test failed. A failed assertion needs
+    /// no proof, so its test comes before each test that threw an error.
+    /// `duplicate_file` gives the file of a test with an id that more than one
+    /// test of the run has.
+    fn kill(&self, duplicate_file: impl Fn(&str) -> Option<String>) -> Option<AttemptOutcome> {
+        let (killed_by, by_error) = if let Some(other) = self.other {
+            (Some(other), KillErrors::None)
+        } else {
+            let named: Vec<String> = self
+                .errors
+                .iter()
+                .filter(|test| duplicate_file(test).is_none())
+                .map(|&test| test.to_owned())
+                .collect();
+            let first = *self.errors.first()?;
+            let killer = self
+                .errors
+                .iter()
+                .copied()
+                .find(|test| duplicate_file(test).is_none());
+            match (killer, duplicate_file(first)) {
+                (None, Some(file)) => (None, KillErrors::OneOf(file)),
+                (killer, _) => (killer, KillErrors::Tests(named)),
+            }
+        };
         Some(AttemptOutcome::Killed {
-            killed_by: Some(killer.to_owned()),
-            by_error: if self.has_other {
-                KillErrors::None
-            } else {
-                KillErrors::Tests(self.errors.iter().map(|&test| test.to_owned()).collect())
-            },
+            killed_by: killed_by.map(str::to_owned),
+            by_error,
         })
     }
 }
@@ -1475,7 +1507,7 @@ fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome
             )
         }),
     );
-    if let Some(kill) = tests.kill() {
+    if let Some(kill) = tests.kill(|_| None) {
         return kill;
     }
     if let Some(error) = run.unhandled_errors.first() {
@@ -1539,7 +1571,14 @@ fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome 
             )
         }),
     );
-    if let Some(kill) = tests.kill() {
+    let duplicate_file = |id: &str| {
+        let is_duplicate = dry.duplicate_test_ids.iter().any(|known| known == id);
+        let mut tests = dry.tests.iter().filter(|_| is_duplicate);
+        tests
+            .find(|test| test.test_id == id)
+            .map(|test| test.file.clone())
+    };
+    if let Some(kill) = tests.kill(duplicate_file) {
         return kill;
     }
     if let Some(error) = dry.unhandled_errors.first() {

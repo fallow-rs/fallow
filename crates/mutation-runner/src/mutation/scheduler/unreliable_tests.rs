@@ -157,7 +157,7 @@ fn a_mutant_that_loses_its_tests_in_an_unreliable_run_is_no_missing_coverage() {
     }
     let message = unreliable_message(&outcome).expect("a finding");
     assert!(
-        message.contains("7 mutants lost a covering test"),
+        message.contains("7 mutants have only a kill that no control run proves"),
         "{message}"
     );
     assert!(message.contains("reading 'port'"), "{message}");

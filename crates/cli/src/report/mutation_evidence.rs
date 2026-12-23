@@ -509,6 +509,7 @@ fn named_gate(
     Ok(Some(GateOutcome {
         observed: number("observed")?,
         threshold: number("threshold")?,
+        observed_adjustment: fallow_output::read_gate_adjustment(entry),
         ..GateOutcome::new(status, enforced)
     }))
 }

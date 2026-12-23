@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use fallow_output::MutantStatus;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::kill::KillState;
 use super::kill_order::KillOrder;
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
 use super::{
@@ -255,7 +256,7 @@ impl Phase<'_> {
             ran.extend(stage_job.tests);
             merged = merge(merged, attempt);
             survived |= merged.status == MutantStatus::Survived;
-            if !continues(merged.status) || rest.is_empty() {
+            if !(continues(merged.status) || merged.is_not_run()) || rest.is_empty() {
                 break;
             }
             let ran_estimate = narrowed(self.facts, job, ran.clone()).estimate_ms;
@@ -273,13 +274,14 @@ impl Phase<'_> {
             // journal and the retry reserve see `pending` instead of a
             // partial survivor (#6118).
             merged.status = MutantStatus::Pending;
+            merged.kill = KillState::NONE;
             merged.dropped_tests.clear();
             merged.flags = merged.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
             merged.flags = merged.flags.without(AttemptFlags::SETTLED);
             merged.capped = Some(Box::new(facts));
             return Ok((job.clone(), merged));
         }
-        if survived && continues(merged.status) {
+        if survived && (continues(merged.status) || merged.is_not_run()) {
             merged.status = MutantStatus::Survived;
             merged.flags = merged.flags.without(AttemptFlags::SETTLED);
         }
@@ -315,17 +317,22 @@ impl Phase<'_> {
 /// status and the killer come from the last stage, the finding from the last
 /// stage that has one.
 fn merge(merged: Attempt, stage: Attempt) -> Attempt {
+    // A stage whose tests each fail with no active mutant does not make up for
+    // a stage whose tests did not run.
+    let status = if merged.is_not_run() && stage.kill == KillState::NoTest {
+        MutantStatus::Pending
+    } else {
+        stage.status
+    };
     let mut killing_tests = merged.killing_tests;
     killing_tests.extend(stage.killing_tests);
     killing_tests.sort_unstable();
     killing_tests.dedup();
     let mut dropped_tests = merged.dropped_tests;
     dropped_tests.extend(stage.dropped_tests);
-    let mut record = merged.record;
-    record.merge(stage.record);
     Attempt {
+        status,
         killing_tests,
-        record,
         dropped_tests,
         flags: stage
             .flags

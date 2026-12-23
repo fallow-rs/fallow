@@ -11,6 +11,11 @@
 //! more jobs. The kills of a test that fails in the control run are no
 //! evidence. An open kill is not in the journal and not in the result cache.
 //!
+//! At the end of the run, a mutant whose only kill failed its check is
+//! `runtime_error` with the error `unproven-kill`, and the score gate counts it
+//! as a survivor. A kill that the time budget left without a check is
+//! `pending`.
+//!
 //! A lost resource can come back for a moment. In a run that
 //! [`super::unreliable`] reports, a control run is thus no proof for a kill
 //! inside [`DOUBT_WINDOW`] of a control run that contradicts the dry run. The
@@ -26,10 +31,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::protocol::{RunResult, TestStatus};
 use super::control::{ControlMemo, ControlOutcome};
-use super::error_kill::{ErrorKillCheck, RECENT_LOAD_WINDOW};
+use super::error_kill::RECENT_LOAD_WINDOW;
 use super::kill::{
-    KillBasis, KillClaim, KillId, KillRecord, Killer, MutantVerdict, Proof, UnprovenKill,
-    tests_with,
+    KillBasis, KillClaim, KillId, KillRecord, KillState, Killer, MutantVerdict, Proof, UnprovenKill,
 };
 use super::stored::{CachedResult, FinalRun, OutcomeJournal};
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
@@ -47,6 +51,10 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 /// control runs at the end of a phase have no such limit: they run each test
 /// file at most one time for each worker.
 const CHECK_TIME_DIVISOR: u32 = 20;
+
+/// The number of control runs of a kill that can end without a result, for
+/// example because the companion stopped. The kill then has no proof.
+const MAX_CHECKS: u8 = 2;
 
 /// The time before and after a contradiction of the dry run in which a
 /// passing control run is no proof.
@@ -138,6 +146,8 @@ impl RunErrors {
 struct Kill {
     at: Instant,
     proof: Proof,
+    /// The control runs that gave no result about the kill.
+    checks: u8,
 }
 
 /// The open kills of one test file.
@@ -147,6 +157,9 @@ struct FileKills {
     open: BTreeMap<KillId, Killer>,
     /// The start of the last check, and its number.
     checked: Option<(Instant, KillId)>,
+    /// True when the last check gave no result about an open kill that can
+    /// have one more check.
+    again: bool,
     /// The dry-run time of the tests that a check needs, in milliseconds.
     check_ms: u64,
 }
@@ -159,7 +172,7 @@ pub(super) struct FileCheck {
     started: Instant,
     pub(super) killers: BTreeSet<String>,
     /// True when an open kill has no killing test.
-    pub(super) load_error: bool,
+    load_error: bool,
     /// The estimate of a check between the mutant runs. `None` at the end of a
     /// phase.
     reserved: Option<Duration>,
@@ -174,7 +187,7 @@ struct HeldKill {
 }
 
 #[derive(Debug, Default)]
-struct KillState {
+struct Ledger {
     /// The number of the last kill or check.
     last: u64,
     kills: FxHashMap<KillId, Kill>,
@@ -187,7 +200,7 @@ struct KillState {
     spent: Duration,
 }
 
-impl KillState {
+impl Ledger {
     /// The number of the next kill or check. The checks have numbers too, so a
     /// check knows the kills that came in after its start.
     const fn next_id(&mut self) -> KillId {
@@ -205,6 +218,7 @@ impl KillState {
         let id = self.next_id();
         let kills = self.files.get_mut(&file)?;
         kills.checked = Some((now, id));
+        kills.again = false;
         Some(FileCheck {
             id,
             started: now,
@@ -239,7 +253,12 @@ impl KillState {
             } else {
                 Proof::Open
             };
-            self.kills.insert(id, Kill { at: now, proof });
+            let kill = Kill {
+                at: now,
+                proof,
+                checks: 0,
+            };
+            self.kills.insert(id, kill);
             if is_proven {
                 continue;
             }
@@ -252,7 +271,12 @@ impl KillState {
     }
 
     /// See [`ErrorKills::end`].
-    fn end(&mut self, check: &FileCheck, now: Instant, proof: impl Fn(&Killer) -> Proof) {
+    fn end(
+        &mut self,
+        check: &FileCheck,
+        (now, counts): (Instant, bool),
+        proof: impl Fn(&Killer) -> Proof,
+    ) {
         if let Some(reserved) = check.reserved {
             self.spent =
                 self.spent.saturating_sub(reserved) + now.saturating_duration_since(check.started);
@@ -260,6 +284,7 @@ impl KillState {
         let Some(of_file) = self.files.get_mut(&check.file) else {
             return;
         };
+        let mut again = false;
         of_file.open.retain(|id, killer| {
             if *id > check.id {
                 return true;
@@ -267,9 +292,14 @@ impl KillState {
             let result = proof(killer);
             if let Some(kill) = self.kills.get_mut(id) {
                 kill.proof = result;
+                if result == Proof::Open && counts {
+                    kill.checks += 1;
+                    again |= kill.checks < MAX_CHECKS;
+                }
             }
             result == Proof::Open
         });
+        of_file.again |= again;
         if of_file.open.is_empty() {
             of_file.check_ms = 0;
         }
@@ -296,7 +326,7 @@ impl KillState {
         };
         let mut settled = Vec::new();
         self.held.retain(|id, held| {
-            let MutantVerdict::Settled(verdict) = held.claim.clone().judge(proof_of) else {
+            let Some(verdict) = held.claim.prove_all(proof_of) else {
                 return true;
             };
             settled.push((id.clone(), held.key.clone(), held.run.stored(verdict)));
@@ -309,11 +339,11 @@ impl KillState {
 /// The kills by an error of one phase kind of a run, and their proof.
 #[derive(Debug, Default)]
 pub(super) struct ErrorKills {
-    state: Mutex<KillState>,
+    state: Mutex<Ledger>,
 }
 
 impl ErrorKills {
-    fn state(&self) -> MutexGuard<'_, KillState> {
+    fn state(&self) -> MutexGuard<'_, Ledger> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -352,7 +382,8 @@ impl ErrorKills {
     }
 
     /// The next check at the end of a phase: a test file that `takes` accepts
-    /// and that has an open kill after its last check started.
+    /// and that has an open kill after its last check started, or an open kill
+    /// that this check gave no result about.
     pub(super) fn next_open(
         &self,
         now: Instant,
@@ -364,7 +395,7 @@ impl ErrorKills {
             .iter()
             .find(|(file, kills)| {
                 kills.open.last_key_value().is_some_and(|(newest, _)| {
-                    kills.checked.is_none_or(|(_, check)| *newest > check)
+                    kills.again || kills.checked.is_none_or(|(_, check)| *newest > check)
                 }) && takes(file)
             })
             .map(|(file, _)| file.clone())?;
@@ -372,7 +403,7 @@ impl ErrorKills {
     }
 
     /// The test files with an open kill.
-    pub(super) fn open_files(&self) -> Vec<String> {
+    fn open_files(&self) -> Vec<String> {
         self.state()
             .files
             .iter()
@@ -393,8 +424,14 @@ impl ErrorKills {
     }
 
     /// Ends `check` at `now`. `proof` gives what the control run shows about
-    /// a killer.
-    pub(super) fn end(&self, check: &FileCheck, now: Instant, proof: impl Fn(&Killer) -> Proof) {
+    /// a killer. A control run that the time budget or a signal ended does not
+    /// count, see [`counts`].
+    pub(super) fn end(
+        &self,
+        check: &FileCheck,
+        now: (Instant, bool),
+        proof: impl Fn(&Killer) -> Proof,
+    ) {
         self.state().end(check, now, proof);
     }
 
@@ -407,24 +444,26 @@ impl ErrorKills {
         verdict: MutantVerdict,
         run: FinalRun,
     ) {
-        let decided = match verdict {
-            MutantVerdict::Unproven(UnprovenKill::Unchecked(claim)) => claim.judge(|_| Proof::Open),
-            decided => decided,
-        };
-        match decided {
-            MutantVerdict::Settled(verdict) => {
-                self.release(id);
-                journal.append(id, key, &run.stored(verdict));
-            }
+        let settled = match verdict {
+            MutantVerdict::Settled(verdict) => Some(verdict),
             MutantVerdict::Unproven(UnprovenKill::Unchecked(claim)) => {
-                let held = HeldKill {
-                    key: key.to_owned(),
-                    claim,
-                    run,
-                };
-                self.state().held.insert(id.to_owned(), held);
+                let verdict = claim.prove_all(|_| Proof::Open);
+                if verdict.is_none() {
+                    let held = HeldKill {
+                        key: key.to_owned(),
+                        claim,
+                        run,
+                    };
+                    self.state().held.insert(id.to_owned(), held);
+                    return;
+                }
+                verdict
             }
-            MutantVerdict::Unproven(UnprovenKill::Refuted) => self.release(id),
+            MutantVerdict::Unproven(UnprovenKill::Refuted) | MutantVerdict::NoTest => None,
+        };
+        self.release(id);
+        if let Some(verdict) = settled {
+            journal.append(id, key, &run.stored(verdict));
         }
     }
 
@@ -444,21 +483,35 @@ impl ErrorKills {
         self.state().settled(now, contradictions)
     }
 
-    /// What the control runs show about the kill `id`. With the times of the
-    /// `contradictions` of an unreliable run, a kill near one of them has no
-    /// proof, and a kill with no proof counts as failed.
-    pub(super) fn proof(&self, id: KillId, contradictions: Option<&[Instant]>) -> Proof {
-        let kill = self.state().kills.get(&id).copied();
-        let proof = kill.map_or(Proof::Open, |kill| kill.proof);
-        let Some(times) = contradictions else {
-            return proof;
+    /// What the control runs show about the kill `id` so far.
+    pub(super) fn proof(&self, id: KillId) -> Proof {
+        self.state()
+            .kills
+            .get(&id)
+            .map_or(Proof::Open, |kill| kill.proof)
+    }
+
+    /// What the control runs of the whole run show about the kill `id`. A kill
+    /// whose control runs gave no result has no proof, so it counts as failed.
+    /// With the times of the `contradictions` of an unreliable run, so does
+    /// each kill with no proof, and each kill near one of these times.
+    fn final_proof(&self, id: KillId, contradictions: Option<&[Instant]>) -> Proof {
+        let Some(kill) = self.state().kills.get(&id).copied() else {
+            return Proof::Open;
         };
-        if proof == Proof::Proven && kill.is_some_and(|kill| !is_near(kill.at, times)) {
-            Proof::Proven
-        } else {
-            Proof::Failed
+        match (kill.proof, contradictions) {
+            (Proof::Proven, None) => Proof::Proven,
+            (Proof::Proven, Some(times)) if !is_near(kill.at, times) => Proof::Proven,
+            (Proof::Open, None) if kill.checks == 0 => Proof::Open,
+            _ => Proof::Failed,
         }
     }
+}
+
+/// False when the time budget or a signal can be the cause of a control run
+/// with no result.
+pub(super) fn counts(config: &ScheduleConfig) -> bool {
+    !reserve::expired(config) && !fallow_process::stop_requested()
 }
 
 /// True when `at` is inside [`DOUBT_WINDOW`] of a time of `contradictions`.
@@ -573,31 +626,31 @@ fn control_proof(
 
 impl Worker<'_> {
     /// Notes the kill of `attempt` when its test threw an error, and does the
-    /// control run of the test file when it is due. The job runs again when a
-    /// killer fails in it.
+    /// control run of the test file when it is due. With `is_proven`, a control
+    /// run after the kill already passed. `None` when a killer fails in the
+    /// control run, so the job must run again.
     pub(super) fn prove_error_kill(
         &mut self,
         (job, caps): (&Job, Capabilities),
         tests: &[String],
-        mut attempt: Attempt,
+        (mut attempt, is_proven): (Attempt, bool),
         errors: &RunErrors,
-    ) -> Result<ErrorKillCheck, ScheduleError> {
+    ) -> Result<Option<Attempt>, ScheduleError> {
         let Some(facts) = self
             .facts
             .filter(|_| attempt.status == MutantStatus::Killed)
         else {
-            return Ok(ErrorKillCheck::Kept(attempt));
+            return Ok(Some(attempt));
         };
         let kills = errors.kills(&attempt, tests, facts);
         let (killers, files): (Vec<Killer>, BTreeSet<String>) =
             kills.errors.iter().cloned().unzip();
-        let is_proven = attempt.flags.contains(AttemptFlags::ERROR_KILL_PROVEN);
         let memo = self.memo;
-        attempt.record = memo.error_kills.note(
+        attempt.kill = KillState::Observed(memo.error_kills.note(
             kills,
             (self.config.clock.now(), is_proven),
             |killer, file| facts.check_ms(killer, file, caps.test_filter),
-        );
+        ));
         for file in files {
             if reserve::expired(self.config) || fallow_process::stop_requested() {
                 break;
@@ -609,14 +662,11 @@ impl Worker<'_> {
             }
         }
         journal_settled(self.config, memo, &memo.error_kills);
-        if killers
+        let fails = killers
             .iter()
             .filter_map(Killer::test)
-            .any(|killer| memo.is_failed(killer))
-        {
-            return Ok(ErrorKillCheck::Rerun);
-        }
-        Ok(ErrorKillCheck::Kept(attempt))
+            .any(|killer| memo.is_failed(killer));
+        Ok((!fails).then_some(attempt))
     }
 
     /// Does the control run of `check`. A new companion dry-runs `scope`, or
@@ -642,6 +692,7 @@ impl Worker<'_> {
         if matches!(control.0, ControlOutcome::TimedOut(_)) {
             memo.load.note(now);
         }
+        let now = (now, counts(self.config));
         memo.error_kills.end(check, now, |killer| {
             control_proof(memo, &check.file, &control, killer)
         });
@@ -651,11 +702,11 @@ impl Worker<'_> {
 
 /// Adds the held results of `kills` whose proof is final to the journal.
 pub(super) fn journal_settled(config: &ScheduleConfig, memo: &ControlMemo, kills: &ErrorKills) {
-    let now = config.clock.now();
-    write_journal(
-        config,
-        kills.settled(Some(now), &memo.contradiction_times()),
-    );
+    let results = {
+        let contradictions = memo.contradictions();
+        kills.settled(Some(config.clock.now()), &contradictions.times)
+    };
+    write_journal(config, results);
 }
 
 fn write_journal(config: &ScheduleConfig, results: Vec<(String, String, CachedResult)>) {
@@ -703,114 +754,127 @@ pub(super) enum FirstKill {
 }
 
 impl Attempt {
-    /// Removes the killers of a first run that failed in a later control run.
-    /// The kill stays when another test killed the mutant too.
+    /// Keeps only the proven killers of a first run. The kill stays when it has
+    /// one.
     pub(super) fn settle_first_kill(&mut self, job: &Job, memo: &ControlMemo) -> FirstKill {
         if self.status != MutantStatus::Killed
             || self.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED)
         {
             return FirstKill::Kept;
         }
-        let mut killers = self.killers();
-        let mut proofs = KillClaim::new(killers.clone(), self.record.clone())
-            .proofs(|id| memo.error_kills.proof(id, None));
-        proofs.retain(|(_, proof)| *proof != Proof::Proven);
-        if proofs.is_empty() {
+        let killers = self.killers();
+        let claim = KillClaim::new(
+            killers,
+            match &self.kill {
+                KillState::Observed(record) => record.clone(),
+                _ => KillRecord::new(),
+            },
+        );
+        let proof_of = |id| memo.error_kills.proof(id);
+        if claim.prove_all(proof_of).is_some() {
             return FirstKill::Kept;
         }
         memo.error_kills.release(&job.id);
-        let failed = tests_with(&proofs, |proof| proof == Proof::Failed);
-        self.dropped_tests.extend(failed.iter().cloned());
+        self.dropped_tests.extend(claim.failed_tests(proof_of));
         self.dropped_tests.sort_unstable();
         self.dropped_tests.dedup();
-        killers.is_matrix_complete = false;
-        let is_kept = killers.remove(&tests_with(&proofs, |_| true));
-        let is_void = !is_kept
-            && !killers.remove(&failed)
-            && proofs.iter().any(|(_, proof)| *proof == Proof::Failed);
-        self.set_killers(killers);
-        if is_kept {
-            self.failure_kind = None;
-            return FirstKill::Kept;
-        }
-        if is_void {
-            FirstKill::Void
-        } else {
-            FirstKill::Unproven
+        match claim.judge(proof_of) {
+            MutantVerdict::Settled(verdict) => {
+                self.set_killers(verdict.killers().clone());
+                self.failure_kind = None;
+                FirstKill::Kept
+            }
+            MutantVerdict::Unproven(UnprovenKill::Unchecked(claim)) => {
+                self.set_killers(claim.killers().clone());
+                FirstKill::Unproven
+            }
+            MutantVerdict::Unproven(UnprovenKill::Refuted) | MutantVerdict::NoTest => {
+                self.flags = self.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
+                FirstKill::Void
+            }
         }
     }
 }
 
 /// Gives each mutant and each edit whose kill has no proof its final status,
-/// and returns the count of those that are no longer `killed`.
+/// and returns the count of those with a kill that is no evidence.
 ///
-/// A kill by a test that fails with no active mutant is `runtime_error`. In an
-/// unreliable run, with the times of its `contradictions`, so is each kill
-/// with no proof. In another run a kill with no control result stays
-/// `killed`, but the result cache does not store it. A result of an earlier run
-/// has no open kill, so it stays.
+/// A kill by a test that does not pass in its control run is `runtime_error`.
+/// In an unreliable run, with the times of its `contradictions`, so is each
+/// kill with no proof. In another run a kill with no control run is `pending`.
+/// A result of an earlier run has no open kill, so it stays.
+///
+/// Each kill that is no evidence has one finding. An unreliable run has one
+/// finding for all of them, which its caller adds.
 pub(super) fn settle_error_kills(
     (plan, config): (&SchedulePlan, &ScheduleConfig),
     outcome: &mut ScheduleOutcome,
     memo: &ControlMemo,
     contradictions: Option<&[Instant]>,
 ) -> usize {
-    let mut withdrawn = Vec::new();
+    let mut refuted: BTreeSet<String> = BTreeSet::new();
     for (id, result) in &mut outcome.results {
-        let Some(claim) = result.verdict.claim() else {
-            continue;
-        };
-        let verdict = claim
-            .clone()
-            .judge(|kill| memo.error_kills.proof(kill, contradictions));
-        let keeps_killers = verdict.killers() == result.verdict.killers();
-        if !(keeps_killers && matches!(verdict, MutantVerdict::Settled(_))) {
+        if let Some(claim) = result.verdict.claim() {
+            let verdict = claim
+                .clone()
+                .judge(|kill| memo.error_kills.final_proof(kill, contradictions));
+            if !matches!(&verdict, MutantVerdict::Settled(kill) if kill.killers() == claim.killers())
+            {
+                outcome.cache_keys.remove(id);
+                result.failure_kind = None;
+            }
+            if verdict.status() != MutantStatus::Killed {
+                outcome.unretried.retain(|unretried| unretried != id);
+            }
+            result.verdict = verdict;
+        }
+        if result.verdict == MutantVerdict::Unproven(UnprovenKill::Refuted) {
             outcome.cache_keys.remove(id);
+            refuted.insert(id.clone());
         }
-        if matches!(verdict, MutantVerdict::Unproven(UnprovenKill::Refuted)) {
-            withdrawn.push(id.clone());
-            outcome.unretried.retain(|unretried| unretried != id);
-            result.failure_kind = None;
-        } else if !keeps_killers {
-            result.failure_kind = None;
-        }
-        result.verdict = verdict;
     }
     for overlay in &plan.overlays {
         let Some(result) = outcome.overlay_results.get_mut(&overlay.key) else {
             continue;
         };
-        let Some(claim) = result.verdict.claim() else {
-            continue;
-        };
-        result.verdict = claim
-            .clone()
-            .judge_any(|kill| memo.overlay_kills.proof(kill, contradictions));
-        if !matches!(result.verdict, MutantVerdict::Settled(_)) {
-            result.cache_key = None;
+        if let Some(claim) = result.verdict.claim() {
+            result.verdict = claim
+                .clone()
+                .judge(|kill| memo.overlay_kills.final_proof(kill, contradictions));
+            if !matches!(result.verdict, MutantVerdict::Settled(_)) {
+                result.cache_key = None;
+            }
         }
-        if matches!(
-            result.verdict,
-            MutantVerdict::Unproven(UnprovenKill::Refuted)
-        ) {
-            withdrawn.push(overlay.mutant_id.clone());
+        if result.verdict == MutantVerdict::Unproven(UnprovenKill::Refuted) {
+            refuted.insert(overlay.mutant_id.clone());
         }
     }
     let times = contradictions.unwrap_or_default();
     for kills in [&memo.error_kills, &memo.overlay_kills] {
         write_journal(config, kills.settled(None, times));
     }
+    let mut reported = FxHashSet::default();
+    outcome.findings.retain(|finding| {
+        finding.code != UNPROVEN_KILL_CODE
+            || contradictions.is_none()
+                && finding
+                    .mutant_id
+                    .as_ref()
+                    .is_some_and(|id| refuted.contains(id) && reported.insert(id.clone()))
+    });
     if contradictions.is_none() {
-        let findings = withdrawn.iter().map(|id| withdrawn_finding(id));
-        outcome.findings.extend(findings);
+        let missing = refuted.iter().filter(|id| !reported.contains(*id));
+        outcome
+            .findings
+            .extend(missing.map(|id| refuted_finding(id)));
     }
-    withdrawn.len()
+    refuted.len()
 }
 
-fn withdrawn_finding(id: &str) -> ScheduleFinding {
+fn refuted_finding(id: &str) -> ScheduleFinding {
     ScheduleFinding {
         code: UNPROVEN_KILL_CODE,
-        message: "an error that is no assertion failure ended the run of the mutant, and the same error also occurs in a control run with no active mutant".to_owned(),
+        message: "a test killed the mutant, and it did not pass in a control run with no active mutant, so no run proves the kill".to_owned(),
         mutant_id: Some(id.to_owned()),
         stderr_tail: None,
     }

@@ -14,16 +14,16 @@ use crate::report::colorize::Colorize as _;
 use fallow_mutation_runner::mutation::{gate_measurements, split_control_run_failure};
 use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
-    DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
-    MutationCacheOutput, MutationCompletionStatus, MutationInspectOutput, MutationInspectStatus,
-    MutationKillMatrix, MutationKillMatrixStatus, MutationKillMatrixTargetMode,
-    MutationKillMatrixTargetStatus, MutationPlanDisposition, MutationPlanOutput,
-    MutationReachSelectionMode, MutationReachSelectionOutput, MutationReachSelectionSource,
-    MutationReplayCall, MutationReplayOutcome, MutationReplayOutput, MutationReplaySide,
-    MutationReplayVerdict, MutationReport, MutationResumeOutput, MutationScopeKind,
-    MutationScopeOutput, MutationSkippedFile, MutationStaleReason, MutationTargetOnlyKill,
-    MutationTestKillRow, MutationTypecheckOutput, MutationUnmatchedPath, SKIPPED_TESTS_CODE,
-    TestReachClass,
+    DUPLICATE_TEST_IDS_CODE, GateAdjustment, GateAdjustmentReason, MutantEquivalenceHint,
+    MutantResult, MutantStatus, MutantTestReach, MutationCacheOutput, MutationCompletionStatus,
+    MutationInspectOutput, MutationInspectStatus, MutationKillMatrix, MutationKillMatrixStatus,
+    MutationKillMatrixTargetMode, MutationKillMatrixTargetStatus, MutationPlanDisposition,
+    MutationPlanOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
+    MutationReachSelectionSource, MutationReplayCall, MutationReplayOutcome, MutationReplayOutput,
+    MutationReplaySide, MutationReplayVerdict, MutationReport, MutationResumeOutput,
+    MutationScopeKind, MutationScopeOutput, MutationSkippedFile, MutationStaleReason,
+    MutationTargetOnlyKill, MutationTestKillRow, MutationTypecheckOutput, MutationUnmatchedPath,
+    SKIPPED_TESTS_CODE, TestReachClass, gate_adjustment_text,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -360,6 +360,20 @@ fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
                     line,
                     " ({} over the mutant time cap)",
                     report.summary.mutant_time_capped
+                );
+            }
+            if label == "pending" && report.summary.unchecked_kills > 0 {
+                let _ = write!(
+                    line,
+                    " ({} with a kill that had no check)",
+                    report.summary.unchecked_kills
+                );
+            }
+            if label == "pending" && report.summary.no_passing_test > 0 {
+                let _ = write!(
+                    line,
+                    " ({} whose tests no longer pass without the mutant)",
+                    report.summary.no_passing_test
                 );
             }
         }
@@ -853,12 +867,23 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             let _ = writeln!(out, "{}", result.text(counts));
         }
     }
-    let (gate_score, gate_coverage) = gate_measurements(report);
-    if let Some(min_score) = min_score {
-        write_minimum_line(out, "Minimum score", gate_score, min_score);
+    let measured = gate_measurements(report);
+    if let Some(minimum) = min_score {
+        write_minimum_line(out, "Minimum score", measured.score, minimum);
+        if measured.unproven_kills > 0 {
+            let _ = writeln!(
+                out,
+                "  The minimum compares {}: {}.",
+                percent_against(measured.score, min_score),
+                gate_adjustment_text(GateAdjustment {
+                    reason: GateAdjustmentReason::UnprovenKill,
+                    count: measured.unproven_kills,
+                })
+            );
+        }
     }
     if let Some(min_coverage) = min_coverage {
-        write_minimum_line(out, "Minimum coverage", gate_coverage, min_coverage);
+        write_minimum_line(out, "Minimum coverage", measured.coverage, min_coverage);
     }
     let typecheck_not_run = report.runner.as_ref().is_some_and(|runner| {
         runner

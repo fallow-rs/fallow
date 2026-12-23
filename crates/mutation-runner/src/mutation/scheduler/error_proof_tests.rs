@@ -10,9 +10,9 @@ use super::unreliable_tests::{
 };
 use super::*;
 use crate::mutation::protocol::ErrorOrigin;
+use crate::mutation::scheduler::ScheduledOverlay;
 use crate::mutation::scheduler::error_proof::{AttemptKills, ErrorKills};
 use crate::mutation::scheduler::kill::{KillClaim, KillRecord, Killer, Proof};
-use crate::mutation::scheduler::ScheduledOverlay;
 
 /// [`all_fail`] in a fast run, which is no sign of host load.
 fn fast_errors(run: &RunRequest) -> Response {
@@ -282,8 +282,8 @@ fn the_kill_of_a_test_that_fails_without_the_mutant_is_void() {
     assert_eq!(outcome.baseline_failures[0].test_id, Some(tid("t1")));
 }
 
-/// After the time budget, no control run can prove a kill. The mutant stays
-/// `killed`, and a later run does it again.
+/// After the time budget, no control run can prove a kill. The mutant is
+/// `pending`, and a later run does it again.
 #[test]
 fn a_kill_with_no_control_run_is_not_stored() {
     let clock = FakeClock::new();
@@ -302,8 +302,12 @@ fn a_kill_with_no_control_run_is_not_stored() {
     let outcome = run_schedule(&spawner, &plan_of(&["p1"]), &cfg).expect("run");
 
     assert_eq!(spawner.controls().len(), 1, "the self-check");
-    assert_eq!(status(&outcome, "p1"), MutantStatus::Killed);
-    assert_eq!(outcome.unretried, ["p1"]);
+    assert_eq!(status(&outcome, "p1"), MutantStatus::Pending);
+    assert_eq!(
+        outcome.results["p1"].verdict.pending_cause(),
+        Some(PendingCause::UncheckedKill)
+    );
+    assert!(outcome.cache_keys.is_empty());
     assert_eq!(journal.ids(), Vec::<String>::new());
 }
 
@@ -387,14 +391,18 @@ fn the_error_kill_of_an_edit_needs_its_test_to_pass_with_no_edit() {
 
 /// The dry run numbers tests with one title in report order, so such an id can
 /// name another test in the control run.
+/// Such a kill has a proof only when each test of the file passes.
 #[test]
-fn a_duplicate_test_id_does_not_prove_the_kill_of_an_edit() {
-    let (outcome, journal) = run_edit(&["m1"], 0, true);
+fn a_duplicate_test_id_needs_each_test_of_its_file_to_prove_the_kill_of_an_edit() {
+    for (failing, expected) in [(0, MutantStatus::Killed), (1, MutantStatus::RuntimeError)] {
+        let (outcome, journal) = run_edit(&["m1"], failing, true);
 
-    let edit = &outcome.overlay_results["edit"];
-    assert_eq!(edit.status(), MutantStatus::Killed);
-    assert_eq!(edit.cache_key, None);
-    assert_eq!(journal.ids(), Vec::<String>::new());
+        let edit = &outcome.overlay_results["edit"];
+        let is_proven = expected == MutantStatus::Killed;
+        assert_eq!(edit.status(), expected, "{failing}");
+        assert_eq!(edit.cache_key.is_some(), is_proven, "{failing}");
+        assert_eq!(journal.ids().len(), usize::from(is_proven), "{failing}");
+    }
 }
 
 /// Runs one edit that fails `t1` and `t2`. After the baseline, the first
@@ -404,6 +412,41 @@ fn run_edit(
     mutants: &[&str],
     failing: usize,
     duplicate: bool,
+) -> (ScheduleOutcome, Arc<FakeJournal>) {
+    run_edit_with(mutants, move |dry, run| {
+        let failed = match run {
+            EditDryRun::Edited => 2,
+            EditDryRun::Unedited(0) => 0,
+            EditDryRun::Unedited(_) => {
+                if duplicate {
+                    dry.duplicate_test_ids.extend([tid("t1"), tid("t2")]);
+                }
+                failing
+            }
+        };
+        for test in &mut dry.tests[..failed] {
+            fail(test, "error");
+        }
+    })
+}
+
+fn fail(test: &mut DryTest, kind: &str) {
+    test.status = TestStatus::Fail;
+    test.failure_kind = Some(kind.into());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditDryRun {
+    Edited,
+    /// The number of the dry run with no edit. The first is the baseline.
+    Unedited(usize),
+}
+
+/// Runs one edit. `change` sets the result of each dry run, in which each test
+/// passes before.
+fn run_edit_with(
+    mutants: &[&str],
+    change: impl Fn(&mut DryRunResult, EditDryRun) + Send + Sync + 'static,
 ) -> (ScheduleOutcome, Arc<FakeJournal>) {
     let dir = tempfile::tempdir().expect("a directory");
     let journal = Arc::new(FakeJournal::default());
@@ -432,20 +475,12 @@ fn run_edit(
             }
             Request::DryRun { .. } => {
                 let mut dry = each_test_covers(&[]);
-                let failed = if edits.lock().expect("edits")[&companion] {
-                    2
-                } else if baselines.fetch_add(1, Ordering::SeqCst) == 0 {
-                    0
+                let run = if edits.lock().expect("edits")[&companion] {
+                    EditDryRun::Edited
                 } else {
-                    if duplicate {
-                        dry.duplicate_test_ids.extend([tid("t1"), tid("t2")]);
-                    }
-                    failing
+                    EditDryRun::Unedited(baselines.fetch_add(1, Ordering::SeqCst))
                 };
-                for test in &mut dry.tests[..failed] {
-                    test.status = TestStatus::Fail;
-                    test.failure_kind = Some("error".into());
-                }
+                change(&mut dry, run);
                 Response::DryRun(dry)
             }
             other => unreachable!("{other:?}"),
@@ -453,6 +488,55 @@ fn run_edit(
     });
     let outcome = run_schedule(&spawner, &plan, &cfg).expect("run");
     (outcome, journal)
+}
+
+/// `t1` throws with and without the edit, and `t2` fails an assertion only
+/// with the edit. So `t2` is the killer.
+#[test]
+fn the_killer_of_an_edit_is_the_test_with_an_assertion_failure() {
+    let (outcome, _) = run_edit_with(&[], |dry, run| {
+        if run != EditDryRun::Unedited(0) {
+            fail(&mut dry.tests[0], "error");
+        }
+        if run == EditDryRun::Edited {
+            fail(&mut dry.tests[1], "assertion");
+        }
+    });
+
+    let edit = &outcome.overlay_results["edit"];
+    assert_eq!(edit.status(), MutantStatus::Killed);
+    assert_eq!(edit.killed_by().cloned(), Some(tid("t2")));
+}
+
+/// Only the edited run has a second test with the title of `t1`, and the test
+/// that throws has the id `t1`. That id can name the other test, so the result
+/// names no test, and each test of the file must pass with no edit.
+#[test]
+fn an_id_that_is_ambiguous_only_with_the_edit_names_no_killer() {
+    for failing in [None, Some(4)] {
+        let (outcome, journal) = run_edit_with(&[], move |dry, run| {
+            if run == EditDryRun::Edited {
+                fail(&mut dry.tests[0], "error");
+                dry.duplicate_test_ids.extend([tid("t1"), tid("t1 (2)")]);
+                dry.tests.push(test("t1 (2)", 1.0, TestStatus::Pass));
+            } else if run != EditDryRun::Unedited(0)
+                && let Some(failing) = failing
+            {
+                fail(&mut dry.tests[failing], "error");
+            }
+        });
+
+        let edit = &outcome.overlay_results["edit"];
+        assert_eq!(edit.killed_by(), None, "{failing:?}");
+        let expected = failing.map_or(MutantStatus::Killed, |_| MutantStatus::RuntimeError);
+        assert_eq!(edit.status(), expected, "{failing:?}");
+        assert_eq!(edit.cache_key.is_some(), failing.is_none(), "{failing:?}");
+        assert_eq!(
+            journal.ids().len(),
+            usize::from(failing.is_none()),
+            "{failing:?}"
+        );
+    }
 }
 
 /// A run whose tests pass and whose test file then throws outside a test.
@@ -519,10 +603,10 @@ fn a_killer_that_passes_after_a_failed_test_is_proven() {
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
 }
 
-/// The first control run is the confirmation of the first kill, the second is
-/// the check of the kills. The check gives no result, so both mutants run
-/// again and `m1` survives. The check of the second kill of `m2` passes. It
-/// also covers the first kill of `m1`, which is no longer the result.
+/// The first control run is the confirmation of the first kill, the next two
+/// are the checks of the kills. They give no result, so both mutants run again
+/// and `m1` survives. The check of the second kill of `m2` passes. It is also
+/// after the first kill of `m1`, which is no longer the result.
 #[test]
 fn a_kill_that_does_not_repeat_is_not_in_the_journal() {
     let m1_runs = AtomicUsize::new(0);
@@ -541,10 +625,9 @@ fn a_kill_that_does_not_repeat_is_not_in_the_journal() {
         },
     ))
     .with_control(move |_, run| {
-        Ok(if checks.fetch_add(1, Ordering::SeqCst) == 1 {
-            run_result(run, RunStatus::HostFailure, None)
-        } else {
-            passing_control(run)
+        Ok(match checks.fetch_add(1, Ordering::SeqCst) {
+            1 | 2 => run_result(run, RunStatus::HostFailure, None),
+            _ => passing_control(run),
         })
     });
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &journaled(&journal)).expect("run");
@@ -552,6 +635,39 @@ fn a_kill_that_does_not_repeat_is_not_in_the_journal() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
     assert_eq!(journal.ids(), ["m2"]);
+}
+
+/// The companion dies in the run of `m3`, and the next companion does not list
+/// `t2`. The control run of the file then passes without `t2`, so it proves
+/// nothing about the kill of `m2` by `t2`.
+#[test]
+fn a_control_run_without_the_killing_test_does_not_prove_the_kill() {
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |index| {
+            let mut dry = standard_dry();
+            dry.tests.push(test("t3", 200.0, TestStatus::Pass));
+            dry.hits = BTreeMap::from([
+                (tid("t1"), vec!["m2".to_owned(), "m3".to_owned()]),
+                (tid("t2"), vec!["m2".to_owned()]),
+                (tid("t3"), vec!["m3".to_owned()]),
+            ]);
+            if index > 0 {
+                dry.tests.retain(|test| test.test_id != tid("t2"));
+                dry.hits.remove(&tid("t2"));
+            }
+            dry
+        },
+        |index, run| match run.mutant_id.as_deref() {
+            Some("m2") if run.test_ids.contains(&tid("t2")) => Ok(error_kill(run, &tid("t2"), 5.0)),
+            Some("m3") if index == 0 => Err(LinkFault::Protocol("the companion died".to_owned())),
+            _ => Ok(passing_control(run)),
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2", "m3"]), &journaled(&journal)).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert!(!journal.ids().contains(&"m2".to_owned()));
 }
 
 /// The control run gives no result for the error of `t1`. The assertion
@@ -632,15 +748,15 @@ fn a_control_run_proves_only_the_earlier_kills() {
             killed_by: Some("t1".to_owned()),
             ..Killers::default()
         };
-        KillClaim::new(killers, record).proofs(|kill| kills.proof(kill, None))
+        KillClaim::new(killers, record).judge(|kill| kills.proof(kill))
     };
     let first = note();
     let check = kills.next_open(start, |_| true).expect("an open kill");
     let second = note();
-    kills.end(&check, start, |_| Proof::Proven);
+    kills.end(&check, (start, true), |_| Proof::Proven);
 
-    assert_eq!(proof(first), [(killer.clone(), Proof::Proven)]);
-    assert_eq!(proof(second), [(killer.clone(), Proof::Open)]);
+    assert_eq!(proof(first).status(), MutantStatus::Killed);
+    assert!(proof(second).claim().is_some(), "still open");
     assert!(kills.next_open(start, |_| true).is_some());
 }
 
@@ -659,7 +775,7 @@ fn a_control_run_between_the_mutant_runs_starts_only_when_it_fits_in_its_part_of
     assert!(kills.due(file, at(19), 1).is_none(), "1 of 19 seconds");
     let check = kills.due(file, at(20), 1).expect("1 of 20 seconds");
     assert!(kills.due(file, at(39), 1).is_none(), "a check runs");
-    kills.end(&check, at(25), |_| Proof::Open);
+    kills.end(&check, (at(25), true), |_| Proof::Open);
     assert!(
         kills.due(file, at(119), 1).is_none(),
         "5 and 1 of 119 seconds"
@@ -668,4 +784,170 @@ fn a_control_run_between_the_mutant_runs_starts_only_when_it_fits_in_its_part_of
         kills.due(file, at(120), 1).is_some(),
         "5 and 1 of 120 seconds"
     );
+}
+
+/// The only test of `p1` throws with and without the mutant. The lost kill
+/// must stay visible for the gate, so the mutant is not `no_coverage`.
+#[test]
+fn a_kill_whose_only_test_fails_without_the_mutant_has_one_finding() {
+    let calls = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| one_test_for_each_mutant(),
+        |_, run| {
+            Ok(if run.mutant_id.as_deref() == Some("p1") {
+                fast_errors(run)
+            } else {
+                run_result(run, RunStatus::Killed, Some(&tid("t2")))
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            passing_control(run)
+        } else {
+            errors_except(run, &["t2"])
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan_of(&["p1", "p2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "p1"), MutantStatus::RuntimeError);
+    assert_eq!(status(&outcome, "p2"), MutantStatus::Killed);
+    assert_eq!(unproven_kills(&outcome), ["p1"]);
+}
+
+fn unproven_kills(outcome: &ScheduleOutcome) -> Vec<&str> {
+    outcome
+        .findings
+        .iter()
+        .filter(|finding| finding.code == fallow_output::UNPROVEN_KILL_CODE)
+        .filter_map(|finding| finding.mutant_id.as_deref())
+        .collect()
+}
+
+/// A control run without a result says nothing about the test, so the check of
+/// a kill repeats one time. After two such checks the mutant runs again. A
+/// second kill with two such checks has no proof.
+#[test]
+fn a_kill_whose_control_runs_give_no_result_is_unproven() {
+    for (without_result, expected) in [
+        (1, MutantStatus::Killed),
+        (3, MutantStatus::Killed),
+        (4, MutantStatus::RuntimeError),
+    ] {
+        let calls = AtomicUsize::new(0);
+        let spawner = FakeSpawner::new(script(
+            |_| one_test_for_each_mutant(),
+            |_, run| Ok(fast_errors(run)),
+        ))
+        .with_control(move |_, run| {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            Ok(if (1..=without_result).contains(&call) {
+                run_result(run, RunStatus::HostFailure, None)
+            } else {
+                passing_control(run)
+            })
+        });
+        let cfg = journaled(&Arc::new(FakeJournal::default()));
+        let outcome = run_schedule(&spawner, &plan_of(&["p1"]), &cfg).expect("run");
+
+        assert_eq!(status(&outcome, "p1"), expected, "{without_result}");
+        let is_unproven = expected != MutantStatus::Killed;
+        assert_eq!(
+            unproven_kills(&outcome).len(),
+            usize::from(is_unproven),
+            "{without_result}"
+        );
+        assert_eq!(outcome.cache_keys.is_empty(), is_unproven);
+    }
+}
+
+/// The run of `t2` alone fails an assertion. The run after its earlier test
+/// `t1` has another result: `t1` fails an assertion and `t2` throws. So `t2`
+/// needs a control run, and it fails there.
+#[test]
+fn a_wider_run_gives_each_killer_its_own_failure_kind() {
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        flags: ScheduleConfigFlags::KILL_MATRIX,
+        ..journaled(&journal)
+    };
+    let controls = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| one_test_for_each_mutant(),
+        |_, run| {
+            let Response::Run(mut result) = fast_errors(run) else {
+                unreachable!("fast_errors gives a run result")
+            };
+            result.tests[0].failure_kind = Some("assertion".into());
+            Ok(Response::Run(result))
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(match controls.fetch_add(1, Ordering::SeqCst) {
+            0 | 2 => passing_control(run),
+            _ => errors_except(run, &["t1"]),
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan_of(&["p2"]), &cfg).expect("run");
+
+    let mutant = &outcome.results["p2"];
+    assert_eq!(mutant.status(), MutantStatus::Killed);
+    assert_eq!(mutant.killing_tests(), [tid("t1")]);
+    assert!(!mutant.is_matrix_complete());
+    assert_eq!(journal.ids(), Vec::<String>::new());
+}
+
+/// The time of a contradiction comes from the end of the read of the failed
+/// tests. The journal reads the times under the same lock, so it cannot write
+/// a kill between that time and the note.
+#[test]
+fn a_contradiction_that_the_journal_does_not_see_has_a_later_time() {
+    let clock = FakeClock::new();
+    let dry = one_test_for_each_mutant();
+    let facts = read_dry_run(&plan_of(&["p1"]), VITEST_CAPS, &dry).expect("facts");
+    let memo = ControlMemo::default();
+    let failed = dry.tests.iter().map(|test| {
+        assert!(memo.contradictions.try_lock().is_err());
+        clock.advance(Duration::from_secs(1));
+        (test.test_id.as_str(), TestStatus::Fail, None)
+    });
+    memo.note_contradictions((&facts, clock.as_ref()), CONTROL_RUN_FAILURE, failed);
+
+    assert_eq!(memo.contradictions().times, [clock.now()]);
+}
+
+/// `m1` survives its only test. The check of the kill of `m2` then shows that
+/// this test does not pass any more, so the retry of `m1` has no test. The
+/// first run still proves that no test detects `m1`, so it stays in the score.
+#[test]
+fn a_survivor_whose_test_fails_before_the_retry_stays_a_survivor() {
+    let calls = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            // The retry of a survivor runs each test of the file.
+            dry.tests.truncate(1);
+            dry.hits = BTreeMap::from([(tid("t1"), vec!["m1".to_owned(), "m2".to_owned()])]);
+            dry
+        },
+        |_, run| {
+            Ok(if run.mutant_id.as_deref() == Some("m1") {
+                passing_control(run)
+            } else {
+                fast_errors(run)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            passing_control(run)
+        } else {
+            fast_errors(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
+    assert_eq!(unproven_kills(&outcome), ["m2"]);
 }

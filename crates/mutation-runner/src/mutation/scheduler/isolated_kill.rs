@@ -64,16 +64,14 @@ impl Worker<'_> {
         if tests.iter().any(|test| self.memo.is_failed(test)) {
             return Ok(ErrorKillCheck::Rerun);
         }
-        let mut fault = Attempt::runtime_error(
+        Ok(ErrorKillCheck::Kept(Attempt::refuted_kill(
             job,
             format!(
                 "{killer} killed the mutant in a run of its test file alone, and the control run of that file with no active mutant did not pass, so no run proves a kill or a survivor"
             ),
-            None,
-        );
-        fault.dropped_tests = checked.dropped_tests;
-        fault.flags = fault.flags.with(AttemptFlags::SETTLED);
-        Ok(ErrorKillCheck::Kept(fault))
+            checked.dropped_tests,
+            true,
+        )))
     }
 
     /// Keeps the survivor of the retry of a pass in a shared process only when

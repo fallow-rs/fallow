@@ -1991,26 +1991,25 @@ fn a_timed_out_list_unselected_request_restarts_the_companion_and_keeps_the_warn
 }
 
 #[test]
-fn no_covering_test_message_gives_a_count_and_the_first_test_only() {
+fn the_message_of_a_lost_kill_gives_a_count_and_the_first_test_only() {
     let many: Vec<String> = (1..=28)
         .map(|index| tid(&format!("case {index}")))
         .collect();
     assert_eq!(
-        no_covering_test_message(&many),
-        "no covering test passed in the dry run of the restarted companion \
+        lost_kill_message(&many),
+        "a test killed the mutant, and no covering test passes with no active mutant any more \
          (28 tests, first: test/a.test.ts::case 1)"
     );
     let long = vec![format!("test/a.test.ts::{}", "x".repeat(200))];
-    let message = no_covering_test_message(&long);
-    assert!(message.starts_with("no covering test passed"), "{message}");
+    let message = lost_kill_message(&long);
+    assert!(message.starts_with("a test killed the mutant"), "{message}");
     assert!(message.ends_with("...)"), "{message}");
-    assert!(message.chars().count() < 140, "{message}");
+    assert!(message.chars().count() < 180, "{message}");
 }
 
 /// A covering test that fails in the dry run of a respawned companion is a
 /// baseline failure of that companion. The mutant runs with the other
-/// covering tests, and only a mutant with no covering test left is a
-/// runtime error.
+/// covering tests, and a mutant with no covering test left does not run.
 #[test]
 fn a_covering_test_that_fails_in_a_respawned_dry_run_is_a_baseline_failure() {
     let dry = |index: usize| DryRunResult {
@@ -2060,19 +2059,18 @@ fn a_covering_test_that_fails_in_a_respawned_dry_run_is_a_baseline_failure() {
         vec![tid("t1"), tid("t2")],
         "the report keeps each covering test of the first dry run"
     );
-    assert_eq!(status(&outcome, "m3"), MutantStatus::RuntimeError);
-    let m3_finding = outcome
-        .findings
-        .iter()
-        .find(|finding| finding.mutant_id.as_deref() == Some("m3"))
-        .expect("m3 finding");
     assert_eq!(
-        m3_finding.message,
-        format!(
-            "no covering test passed in the dry run of the restarted companion (1 test: {})",
-            tid("t2")
-        ),
-        "the human footer adds the mutant id, so the message leaves it out"
+        status(&outcome, "m3"),
+        MutantStatus::Pending,
+        "it did not run"
+    );
+    assert_eq!(
+        outcome.results["m3"].verdict.pending_cause(),
+        Some(PendingCause::NoTest)
+    );
+    assert!(
+        outcome.findings.iter().all(|it| it.mutant_id.is_none()),
+        "the baseline failure names m3"
     );
     assert_eq!(
         outcome.baseline_failures,
@@ -2135,7 +2133,7 @@ fn a_respawned_dry_run_failure_keeps_the_error_of_the_test() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(status(&outcome, "m3"), MutantStatus::RuntimeError);
+    assert_eq!(status(&outcome, "m3"), MutantStatus::Pending);
     assert_eq!(
         outcome.baseline_failures,
         vec![BaselineFailure {
@@ -2849,7 +2847,7 @@ fn a_zero_test_kill_whose_tests_fail_without_the_mutant_is_a_runtime_error() {
         .iter()
         .find(|finding| finding.mutant_id.as_deref() == Some("m2"))
         .expect("a finding");
-    assert_eq!(finding.code, "runtime-error");
+    assert_eq!(finding.code, fallow_output::UNPROVEN_KILL_CODE);
     assert!(
         finding
             .message
@@ -3187,7 +3185,7 @@ fn a_load_kill_control_keys_the_memo_on_the_tests_that_are_not_marked_failed() {
         "the unfiltered set has no control result"
     );
 
-    // When each test is marked failed, the mutant has no covering test.
+    // When each test is marked failed, the kill is no evidence.
     memo.mark_failed(
         &[FailedTest {
             test_id: tid("t1"),
@@ -3196,12 +3194,12 @@ fn a_load_kill_control_keys_the_memo_on_the_tests_that_are_not_marked_failed() {
         CONTROL_RUN_FAILURE,
     );
     let attempt = Attempt::decided(MutantStatus::Killed, None, Some(4));
-    let uncovered = worker
+    let refuted = worker
         .confirm_load_kill(&job, &job.tests, VITEST_CAPS, attempt)
         .expect("confirm");
-    assert_eq!(uncovered.status, MutantStatus::NoCoverage);
+    assert_eq!(refuted.kill, KillState::Refuted);
     assert!(
-        uncovered
+        refuted
             .flags
             .contains(crate::mutation::scheduler::AttemptFlags::SETTLED)
     );

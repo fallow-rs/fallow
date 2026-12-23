@@ -249,6 +249,15 @@ fn pending_text(mutant: &SavedMutant) -> String {
             "Mutant time cap: {ran} of {} covering tests ran with no kill.",
             mutant.covering_tests.len()
         ),
+        (Some(fallow_output::TIME_BUDGET_REASON), _) => {
+            "A test killed the mutant with an error, and the time budget ended before a control run of the test.".to_owned()
+        }
+        (Some(fallow_output::INTERRUPTED_REASON), _) => {
+            "A test killed the mutant with an error, and a signal ended the run before a control run of the test.".to_owned()
+        }
+        (Some(fallow_output::NO_PASSING_TEST_REASON), _) => {
+            "The mutant did not run: no covering test passes with no active mutant any more.".to_owned()
+        }
         _ => "The mutant did not run: the mutant limit or the time budget ended first.".to_owned(),
     }
 }

@@ -207,18 +207,12 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
 /// Apply the CLI enforcement policy before the runner saves the report.
 #[cfg(any(feature = "mutation", test))]
 pub fn mutation_gate_outcomes(
-    score: Option<f64>,
+    measured: fallow_output::MutationGateMeasurements,
     min_score: Option<f64>,
-    coverage: Option<f64>,
     min_coverage: Option<f64>,
 ) -> Option<GateOutcomes> {
-    fallow_engine::programmatic::mutation::mutation_gate_outcomes(
-        score,
-        min_score,
-        coverage,
-        min_coverage,
-    )
-    .and_then(finish)
+    fallow_engine::programmatic::mutation::mutation_gate_outcomes(measured, min_score, min_coverage)
+        .and_then(finish)
 }
 
 /// The audit verdict, for the envelope's `gate_outcomes`.
@@ -605,8 +599,19 @@ mod tests {
         }
     }
 
+    fn measured(
+        score: Option<f64>,
+        coverage: Option<f64>,
+    ) -> fallow_output::MutationGateMeasurements {
+        fallow_output::MutationGateMeasurements {
+            score,
+            coverage,
+            unproven_kills: 0,
+        }
+    }
+
     fn mutation_entry(score: Option<f64>, min_score: Option<f64>) -> Option<GateOutcome> {
-        mutation_gate_outcomes(score, min_score, None, None)
+        mutation_gate_outcomes(measured(score, None), min_score, None)
             .and_then(|gates| gates.get(&GateName::MutationMinScore).cloned())
     }
 
@@ -614,7 +619,7 @@ mod tests {
         coverage: Option<f64>,
         min_coverage: Option<f64>,
     ) -> Option<GateOutcome> {
-        mutation_gate_outcomes(None, None, coverage, min_coverage)
+        mutation_gate_outcomes(measured(None, coverage), None, min_coverage)
             .and_then(|gates| gates.get(&GateName::MutationMinCoverage).cloned())
     }
 
@@ -645,8 +650,8 @@ mod tests {
 
     #[test]
     fn a_mutation_run_without_a_minimum_has_no_gate_object() {
-        assert!(mutation_gate_outcomes(Some(0.1), None, Some(0.1), None).is_none());
-        assert!(mutation_gate_outcomes(None, None, None, None).is_none());
+        assert!(mutation_gate_outcomes(measured(Some(0.1), Some(0.1)), None, None).is_none());
+        assert!(mutation_gate_outcomes(measured(None, None), None, None).is_none());
     }
 
     #[test]
@@ -665,7 +670,7 @@ mod tests {
         assert_eq!(skipped.observed, None);
         assert_eq!(skipped.threshold, Some(80.0));
 
-        let both = mutation_gate_outcomes(Some(0.9), Some(80.0), Some(0.5), Some(75.0))
+        let both = mutation_gate_outcomes(measured(Some(0.9), Some(0.5)), Some(80.0), Some(75.0))
             .expect("both minimums armed");
         assert_eq!(
             both.get(&GateName::MutationMinScore),

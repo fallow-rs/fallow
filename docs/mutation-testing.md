@@ -1513,7 +1513,8 @@ exception (see [Timeouts](#timeouts)).
   non-assertion `error` kill runs a fresh control check on the failing test
   (issue #6127). If the control run reproduces the failure, the scheduler
   marks that test as a baseline failure and reruns the remaining covering
-  tests (or reports `no_coverage` when none remain). The control run also
+  tests. When none remain, the mutant is `runtime_error` with an `errors[]`
+  entry of the code `unproven-kill` (see below). The control run also
   has each earlier test of the file of the failing test that the mutant run
   had, because the test can depend on it. If the control run
   passes, the mutant runs again in a new companion so a transient error that
@@ -1559,7 +1560,9 @@ exception (see [Timeouts](#timeouts)).
   test of its file, and the kill stays. When the test fails alone, the
   scheduler runs it after each earlier test of its file, with no active
   mutant, one time for each killing test. When it fails there too, it is a
-  baseline failure, and the mutant runs again without it. Otherwise the
+  baseline failure, and the mutant runs again without it. A mutant with no
+  other covering test is then `runtime_error` with an `errors[]` entry of the
+  code `unproven-kill`. When the test passes after its earlier tests, the
   mutant runs again with the left-out earlier tests of the file, and that
   run decides the status. The test stays a covering test of each other
   mutant. A control run that times out or gives no result keeps the kill.
@@ -1585,21 +1588,32 @@ exception (see [Timeouts](#timeouts)).
   - When the killing test fails in the control run, the kill is no evidence,
     and the test is a baseline failure. The mutant runs again without the
     test, and that run decides the status. After the retries there is no
-    more run: the mutant is then `runtime_error`, with an `errors[]` entry of
-    the code `unproven-kill`. A mutant that another test also killed stays
-    `killed`.
+    more run, and a mutant can also have no other covering test. The mutant is
+    then `runtime_error`, with one `errors[]` entry of the code
+    `unproven-kill`. A mutant that another test also killed stays `killed`,
+    and `killing_tests` names only the tests with a proof.
+  - A control run can end without a result, for example because the companion
+    stopped. It then repeats one time. When both give no result, the mutant
+    runs again. When its second kill also gets no result, it has the entry
+    `unproven-kill`.
   - The mutant of an `unproven-kill` entry is not in the score. For
     `--min-score`, it counts as a survivor, because no test detects it. Thus a
     gate does not pass because a flaky test took a mutant out of the score.
+    The `observed_adjustment` of the gate entry gives the number of these
+    mutants, and the human report shows it below the minimum.
   - A mutant that `--mutant-time-cap` ran in stages can lose the kill that
     ended its stages. When the tests of these stages do not detect it again,
     it is `pending` with the reason `mutant-time-cap`.
   - The result cache does not store a kill without proof. When the
     `--time-budget` deadline or a signal comes before the control run, the
-    mutant stays `killed`, and a later run does it again. The first pass keeps
-    time free for the control runs.
+    mutant is `pending` with the reason `time-budget` or `interrupted`, and a
+    later run does it again. `summary.unchecked_kills` gives the number of
+    these mutants, and the human report shows it after the `pending` count.
+    The first pass keeps time free for the control runs.
   - For an edit of `--mutants`, the control run is a dry run of the test file
-    with no edit. A test ID that more than one test has gives no proof there.
+    with no edit. When more than one test has the ID of the killing test, each
+    test of the file must pass there. When only the run with the edit has the ID
+    two times, `killed_by` is also `null`.
   - A kill by an assertion failure, and a kill for which the runner gives no
     failure kind, get no such control run. A loss that starts and ends between
     two control runs is not seen.
@@ -1936,9 +1950,14 @@ mutant. Their results decide no mutant status.
 - Each restarted companion runs its own dry run. A covering test that does
   not pass there is a baseline failure of that companion, with the ids of the
   affected mutants in `mutant_ids`. The mutant runs with its other covering
-  tests. Only a mutant with no covering test left is `runtime_error`, and its
-  `errors[]` entry names the mutant. The message says that the test did not
-  pass in the dry run of a restarted companion, then gives the first error
+  tests. A mutant with no covering test left does not run. It is `pending`
+  with the reason `no-passing-test`, and `summary.no_passing_test` gives the
+  number of these mutants. The completion is thus `partial`. **A gate compares
+  only the mutants with a result, so it can pass although these mutants did not
+  run.** When a test killed the mutant before, the mutant has the entry
+  `unproven-kill` (see [Retries](#retries)). A survivor whose first run had each
+  test stays `survived`. The message of the baseline failure says that the test
+  did not pass in the dry run of a restarted companion, then gives the first error
   of the test from the first restarted companion that sent one. The error
   has the same shape and bounds as the error of a control-run failure, and
   the human footer splits it in the same way. A test that passes in the
@@ -6181,6 +6200,11 @@ for a partial run.
 - `mutation-min-score`: `status` is `fail` when `summary.score * 100` is lower
   than the minimum, `pass` otherwise, and `skipped` when `summary.score` is
   null.
+- A mutant with an `unproven-kill` error is not in `summary.score`, but the
+  score gate counts it as a survivor. `observed` can thus be lower than
+  `summary.score * 100`. The entry then has
+  `"observed_adjustment": { "reason": "unproven-kill", "count": 1 }`. `count` is
+  the number of these mutants. A later version can add more values of `reason`.
 - `mutation-min-coverage`: `status` is `fail` when `summary.coverage * 100` is
   lower than the minimum, `pass` otherwise, and `skipped` when
   `summary.coverage` is null. Because `summary.coverage` covers the full plan,

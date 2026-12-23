@@ -1,10 +1,10 @@
 //! The constructors of an [`Attempt`].
 
-use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
+use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause, UNPROVEN_KILL_CODE};
 
 use super::super::protocol::RunResult;
 use super::classification::matrix_evidence;
-use super::kill::{KillRecord, Killers, MutantVerdict};
+use super::kill::{KillState, Killers, MutantVerdict};
 use super::window::{round_ms, settles_loop_timeout};
 use super::{Attempt, AttemptFlags, Job, ScheduleFinding};
 
@@ -27,7 +27,7 @@ impl Attempt {
 
     /// The verdict of the attempt, before the control runs decide about a kill.
     pub(super) fn verdict(&self) -> MutantVerdict {
-        MutantVerdict::observed(self.status, self.killers(), self.record.clone())
+        MutantVerdict::observed(self.status, self.killers(), self.kill.clone())
     }
 
     pub(super) fn set_killers(&mut self, killers: Killers) {
@@ -44,7 +44,7 @@ impl Attempt {
             status: MutantStatus::RuntimeError,
             killed_by: None,
             killing_tests: Vec::new(),
-            record: KillRecord::new(),
+            kill: KillState::NONE,
             flags: AttemptFlags::empty(),
             duration_ms: None,
             failure_kind: None,
@@ -61,6 +61,48 @@ impl Attempt {
         }
     }
 
+    /// A kill whose control run did not pass. `is_settled` is false when a new
+    /// companion can give another result.
+    pub(super) fn refuted_kill(
+        job: &Job,
+        message: String,
+        dropped_tests: Vec<String>,
+        is_settled: bool,
+    ) -> Self {
+        let mut attempt = Self::runtime_error(job, message, None);
+        if let Some(finding) = &mut attempt.finding {
+            finding.code = UNPROVEN_KILL_CODE;
+        }
+        attempt.kill = KillState::Refuted;
+        attempt.dropped_tests = dropped_tests;
+        attempt.flags = attempt.flags.with_value(AttemptFlags::SETTLED, is_settled);
+        attempt
+    }
+
+    /// A kill that the time budget leaves without a control run.
+    pub(super) fn unchecked_kill() -> Self {
+        let mut attempt = Self::decided(MutantStatus::Pending, None, None);
+        attempt.kill = KillState::Unchecked;
+        attempt
+    }
+
+    /// No covering test passed in this companion, and not each of them failed
+    /// in a control run. The mutant did not run.
+    pub(super) fn not_run(dropped_tests: Vec<String>) -> Self {
+        Self {
+            kill: KillState::NoTest,
+            dropped_tests,
+            ..Self::decided(MutantStatus::Pending, None, None)
+        }
+    }
+
+    pub(super) const fn is_not_run(&self) -> bool {
+        matches!(
+            (self.status, &self.kill),
+            (MutantStatus::Pending, KillState::NoTest)
+        )
+    }
+
     /// Each covering test failed in a control run, so no test covers the
     /// mutant. The same rule as a self-check drop: `no_coverage`, no retry.
     pub(super) const fn uncovered(dropped_tests: Vec<String>) -> Self {
@@ -68,7 +110,7 @@ impl Attempt {
             status: MutantStatus::NoCoverage,
             killed_by: None,
             killing_tests: Vec::new(),
-            record: KillRecord::new(),
+            kill: KillState::NoTest,
             flags: AttemptFlags::SETTLED,
             duration_ms: None,
             failure_kind: None,
@@ -96,7 +138,7 @@ impl Attempt {
             status,
             killed_by,
             killing_tests: Vec::new(),
-            record: KillRecord::new(),
+            kill: KillState::NONE,
             flags: AttemptFlags::empty(),
             duration_ms,
             failure_kind,

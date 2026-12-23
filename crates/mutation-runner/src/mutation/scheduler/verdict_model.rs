@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::mutation::protocol::{Adopted, RunWorkerMode, WorkersChecked};
-use MutantStatus::{Flaky, Killed, NoCoverage, Pending, RuntimeError, Survived, Timeout};
+use MutantStatus::{Flaky, Killed, Pending, RuntimeError, Survived, Timeout};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reply {
@@ -100,7 +100,12 @@ fn check_schedule(
         assert_eq!(result.status(), verdict, "{id} in {case:?}");
         let complete = result.is_matrix_complete();
         let retried = result.flags.contains(MutantOutcomeFlags::RETRIED);
+        let lost_test = outcome
+            .baseline_failures
+            .iter()
+            .any(|failure| failure.mutant_ids.iter().any(|mutant| mutant == id));
         let reusable = !outcome.unretried.iter().any(|skipped| skipped == id)
+            && (verdict != Survived || !lost_test)
             && result.failure_kind != Some(MutantFailureKind::Crash)
             && (!cfg.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || complete);
         let report = CachedResult {
@@ -257,7 +262,7 @@ impl State {
             ],
             CheckError => vec![
                 (Control(Pass), RepeatError),
-                (Control(Kill), Done(NoCoverage)),
+                (Control(Kill), Done(RuntimeError)),
                 (Control(Silent), Done(RuntimeError)),
             ],
             RepeatError => vec![
@@ -283,7 +288,10 @@ impl State {
                 ),
             ],
             Alone => vec![(Control(Pass), Done(Killed)), (Control(Kill), Prefix)],
-            Prefix => vec![(Control(Kill), Done(NoCoverage)), (Control(Pass), Widened)],
+            Prefix => vec![
+                (Control(Kill), Done(RuntimeError)),
+                (Control(Pass), Widened),
+            ],
             Widened => vec![(Mutant(Kill), Done(Killed)), (Mutant(Pass), RepeatPass)],
             Done(_) => Vec::new(),
         }
@@ -350,13 +358,18 @@ fn checked_workers_prove_adopted_tests_once_per_companion() {
                     proof.send(run)
                 }
             });
-            // A proven kill contradicts the three survivors. A failed
-            // proof leaves the companion with no runnable covering test.
-            let verdict = if proof == Pass { Flaky } else { RuntimeError };
+            // A proven kill contradicts the three survivors. A failed proof
+            // leaves the companion with no runnable covering test: the kill of
+            // `m1` is no evidence, and the other two do not run again.
+            let (first, others) = if proof == Pass {
+                (Flaky, Flaky)
+            } else {
+                (RuntimeError, Survived)
+            };
             check_schedule(
                 &spawner,
                 config(1),
-                &[("m1", verdict), ("m2", verdict), ("m3", verdict)],
+                &[("m1", first), ("m2", others), ("m3", others)],
                 &(check, proof),
             );
             let expected = check.filter(|mode| *mode != Isolated);

@@ -8,17 +8,18 @@ use fallow_engine::module_graph::ExportTestReach;
 use fallow_engine::mutation::{MutantDisposition, MutationPlan, PlannedMutant, PruneReason};
 use fallow_output::GateName;
 use fallow_output::{
-    MUTANT_TIME_CAP_REASON, MutantEquivalenceHint, MutantLocation, MutantResult, MutantStatus,
-    MutantTestReach, MutationBaselineFailure, MutationCompletion, MutationFunctionResult,
-    MutationIncompleteReason, MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile,
-    MutationPlanMutant, MutationReport, MutationRunFinding, MutationSkippedFile,
-    MutationStatusCounts, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
-    UNPROVEN_KILL_CODE, UNRELIABLE_BASELINE_CODE,
+    INTERRUPTED_REASON, MUTANT_TIME_CAP_REASON, MutantEquivalenceHint, MutantLocation,
+    MutantResult, MutantStatus, MutantTestReach, MutationBaselineFailure, MutationCompletion,
+    MutationFunctionResult, MutationGateMeasurements, MutationIncompleteReason,
+    MutationKillMatrixTargetMode, MutationPlanCountsOutput, MutationPlanDisposition,
+    MutationPlanFile, MutationPlanMutant, MutationReport, MutationRunFinding, MutationSkippedFile,
+    MutationStatusCounts, NO_PASSING_TEST_REASON, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE,
+    TIME_BUDGET_REASON, TestReachClass, UNPROVEN_KILL_CODE, UNRELIABLE_BASELINE_CODE,
 };
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashSet;
 
-use super::scheduler::ScheduleOutcome;
+use super::scheduler::{PendingCause, ScheduleOutcome};
 use crate::ProgrammaticError;
 
 /// Adds a digest for each mutated file that the run report does not list.
@@ -275,10 +276,19 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         ) => MutantResult {
             status: result.status(),
             pending_reason: if result.flags.contains(MutantOutcomeFlags::CLOCK_UNCONFIRMED) {
-                Some(CLOCK_UNCONFIRMED.to_owned())
+                Some(CLOCK_UNCONFIRMED)
+            } else if let Some(cause) = result.verdict.pending_cause() {
+                Some(match cause {
+                    PendingCause::NoTest => NO_PASSING_TEST_REASON,
+                    PendingCause::UncheckedKill if outcome.is_some_and(|run| run.interrupted) => {
+                        INTERRUPTED_REASON
+                    }
+                    PendingCause::UncheckedKill => TIME_BUDGET_REASON,
+                })
             } else {
-                capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned())
-            },
+                capped.map(|_| MUTANT_TIME_CAP_REASON)
+            }
+            .map(str::to_owned),
             tests_run: capped.map(|capped| capped.tests_run),
             estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
             time_cap_ms: capped.map(|capped| capped.cap_ms),
@@ -449,7 +459,10 @@ fn pending_reasons(
         if result.status != MutantStatus::Pending {
             continue;
         }
-        if result.pending_reason.as_deref() == Some(CLOCK_UNCONFIRMED) {
+        if matches!(
+            result.pending_reason.as_deref(),
+            Some(CLOCK_UNCONFIRMED | NO_PASSING_TEST_REASON)
+        ) {
             continue;
         }
         if result.pending_reason.as_deref() == Some(MUTANT_TIME_CAP_REASON) {
@@ -501,7 +514,9 @@ pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
     if !facts.undiscovered_test_files.is_empty() {
         reasons.push(MutationIncompleteReason::TestFilesNotDiscovered);
     }
-    if !facts.baseline_failures.is_empty() {
+    let has_lost_test =
+        |result: &MutantResult| result.pending_reason.as_deref() == Some(NO_PASSING_TEST_REASON);
+    if !facts.baseline_failures.is_empty() || facts.results.iter().any(has_lost_test) {
         reasons.push(MutationIncompleteReason::BaselineFailure);
     }
     if facts.flags.contains(CompletionFactsFlags::WORKTREE_CHANGED) {
@@ -562,8 +577,9 @@ fn has_unloaded_reached_file(
 /// `flaky`. Such a run measured nothing, because the failed tests could not
 /// detect a mutant. The error fires only when each other mutant is final
 /// (`no_coverage`, `runtime_error`, `compile_error`, `equivalent` or
-/// `pruned`). A `pending` mutant means that the time budget or
-/// `--max-mutants` stopped the run, so the baseline failure is not the cause.
+/// `pruned`), or `pending` because no covering test passes any more. Another
+/// `pending` mutant means that the time budget or `--max-mutants` stopped the
+/// run, so the baseline failure is not the cause.
 /// A run without a baseline failure and with only `no_coverage` mutants is a
 /// fact about the tests and gets no error. The error has exit code 2 and the
 /// code `FALLOW_MUTATION_BASELINE_FAILED`, the same as a dry run that fails
@@ -575,8 +591,14 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
     // results count here too.
     let mut counts = MutationStatusCounts::default();
     let mut has_ignored_static = false;
+    let mut pending = 0;
     for mutant in &report.mutants {
         counts.add(mutant.status);
+        if mutant.status == MutantStatus::Pending
+            && mutant.pending_reason.as_deref() != Some(NO_PASSING_TEST_REASON)
+        {
+            pending += 1;
+        }
         if mutant.status == MutantStatus::Pruned
             && mutant.prune_reason.as_deref() == Some(fallow_output::IGNORED_STATIC_REASON)
         {
@@ -584,8 +606,11 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
         }
     }
     if has_test_result(&counts)
-        || counts.pending > 0
-        || (has_ignored_static && counts.no_coverage == 0 && counts.runtime_error == 0)
+        || pending > 0
+        || (has_ignored_static
+            && counts.no_coverage == 0
+            && counts.runtime_error == 0
+            && counts.pending == 0)
     {
         return None;
     }
@@ -619,18 +644,25 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
     )
 }
 
-/// The score and the coverage that the mutation gates compare. Both are `None`
+/// The values that the mutation gates compare. Score and coverage are `None`
 /// for a run with an `unreliable-baseline` error. Such a run has `runtime_error`
 /// mutants that are in neither value, so a value over the minimum proves
-/// nothing.
+/// nothing. The score is also `None` in the target-first mode of
+/// `--kill-matrix-for`, which has no survivors.
 ///
 /// A mutant with an `unproven-kill` error is not in the score of the report. No
 /// test detects it, so it counts as a survivor here. Without this rule, a gate
 /// could pass because a test of the project is flaky.
 #[must_use]
-pub fn gate_measurements(report: &MutationReport) -> (Option<f64>, Option<f64>) {
+pub fn gate_measurements(report: &MutationReport) -> MutationGateMeasurements {
     if has_unreliable_baseline(report) {
-        return (None, None);
+        return MutationGateMeasurements::default();
+    }
+    if report.kill_matrix.target_mode == Some(MutationKillMatrixTargetMode::TargetFirst) {
+        return MutationGateMeasurements {
+            coverage: report.summary.coverage,
+            ..MutationGateMeasurements::default()
+        };
     }
     let unproven: FxHashSet<&str> = report
         .errors
@@ -650,7 +682,11 @@ pub fn gate_measurements(report: &MutationReport) -> (Option<f64>, Option<f64>) 
         0 => report.summary.score,
         more => report.summary.counts.score_with_survivors(more),
     };
-    (score, report.summary.coverage)
+    MutationGateMeasurements {
+        score,
+        coverage: report.summary.coverage,
+        unproven_kills: unproven,
+    }
 }
 
 /// The error of a run with an enforced gate and an `unreliable-baseline`

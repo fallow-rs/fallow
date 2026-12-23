@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use fallow_output::{MutantAttempt, MutantFailureKind, MutantStatus};
 
-use super::kill::Killers;
+use super::kill::{KillState, Killers};
 use super::retry_set::{retried_status, retry_status, timeout_confirmation_status};
 use super::{Attempt, AttemptFlags, Job, JobFlags};
 
@@ -55,6 +55,9 @@ pub(super) struct Verdict {
 
 impl FirstRun {
     pub(super) fn retry(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
+        if let Some(status) = status_without_test(self.status, attempt) {
+            return RetryDecision::Final(Verdict::new(status, self.duration_ms, attempt));
+        }
         if job.flags.contains(JobFlags::REPLACES_VOID_KILL) {
             return replaced_kill(attempt);
         }
@@ -76,6 +79,18 @@ impl FirstRun {
         }
         RetryDecision::Final(Verdict::new(status, self.duration_ms, attempt))
     }
+}
+
+/// The final status after a run with no covering test left. `earlier` is the
+/// status that the runs before it observed. A survivor ran each test, so it
+/// stays. A kill by a test that does not pass any more is no evidence. `None`
+/// for a run with a test.
+fn status_without_test(earlier: MutantStatus, attempt: &Attempt) -> Option<MutantStatus> {
+    (attempt.kill == KillState::NoTest).then_some(match earlier {
+        MutantStatus::Killed => MutantStatus::RuntimeError,
+        MutantStatus::Survived => MutantStatus::Survived,
+        _ => attempt.status,
+    })
 }
 
 /// The decision of the retry of a kill that is no evidence. A timeout needs a
@@ -125,6 +140,13 @@ impl PendingConfirm {
     /// one more confirmation. So does an `error` kill that repeats by another
     /// test. The run of the two killers is final.
     pub(super) fn confirm(&self, job: &Job, attempt: &Attempt) -> RetryDecision {
+        let earlier = match self.kind {
+            ConfirmKind::TimeoutSurvivor => MutantStatus::Survived,
+            ConfirmKind::ErrorKill(_) | ConfirmKind::EitherKiller(_) => MutantStatus::Killed,
+        };
+        if let Some(status) = status_without_test(earlier, attempt) {
+            return RetryDecision::Final(Verdict::new(status, self.first_duration, attempt));
+        }
         let verdict = match &self.kind {
             ConfirmKind::TimeoutSurvivor => {
                 let status = timeout_confirmation_status(job, attempt);

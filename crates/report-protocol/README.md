@@ -8,8 +8,8 @@ The crate contains:
 
 - `ErrorOutput`: the JSON error document that a command writes to stdout when
   it fails with `--format json`.
-- `GateOutcome`, `GateStatus`, `GateFile` and `GateFileReason`: the verdict of
-  one gate on one run.
+- `GateOutcome`, `GateStatus`, `GateAdjustment`, `GateAdjustmentReason`,
+  `GateFile` and `GateFileReason`: the verdict of one gate on one run.
 - `GateOutcomes<K>`: the verdict of every gate of one run, keyed by gate name.
   Each tool supplies its own key type. `fallow-output` uses
   `GateOutcomes<GateName>`.

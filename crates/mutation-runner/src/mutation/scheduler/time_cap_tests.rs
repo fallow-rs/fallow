@@ -527,6 +527,55 @@ fn a_mutant_is_pending_when_the_kill_that_ended_its_stages_is_void() {
     assert!(!outcome.cache_keys.contains_key("m1"));
 }
 
+/// Each test passes, and the file then throws an error.
+fn error_after_the_tests(run: &RunRequest) -> Response {
+    let Response::Run(mut result) = passing_control(run) else {
+        unreachable!("passing_control gives a run response")
+    };
+    result.status = RunStatus::Killed;
+    result.unhandled_errors.push(UnhandledError {
+        origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
+        message: "listen EADDRNOTAVAIL".to_owned(),
+        file: Some("test/a.test.ts".to_owned()),
+    });
+    Response::Run(result)
+}
+
+/// The file of the first stage throws an error outside its tests, also once
+/// with no active mutant. The retry passes and drops no test, but the test of the other stage did not
+/// run. A journal line would give `survived` to a later `--resume`.
+#[test]
+fn the_retry_of_a_void_kill_in_a_stage_is_not_in_the_journal() {
+    let runs = AtomicUsize::new(0);
+    let controls = AtomicUsize::new(0);
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..capped_config()
+    };
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        move |_, run| {
+            Ok(if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                error_after_the_tests(run)
+            } else {
+                passing_control(run)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(if controls.fetch_add(1, Ordering::SeqCst) == 1 {
+            error_after_the_tests(run)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert_eq!(journal.ids(), Vec::<String>::new());
+}
+
 /// The companion does not name the test file that did not load. Each file of
 /// the run can be the cause, so each of them needs a control run.
 #[test]

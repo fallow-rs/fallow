@@ -61,6 +61,10 @@ pub struct GateOutcome {
     /// there is one. Absent for a gate that compares no number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
+    /// Why `observed` differs from the value that the report publishes for the
+    /// same measurement. Absent when the gate compared the published value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_adjustment: Option<GateAdjustment>,
     /// How the limit was spelled, for a gate whose `threshold` number does not
     /// carry its unit. Examples are a severity floor such as `high`, the rule
     /// severity that the gate counts such as `error`, or a tolerance as the
@@ -73,6 +77,30 @@ pub struct GateOutcome {
     /// empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<GateFile>,
+}
+
+/// Items that a gate counts in another way than the report does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct GateAdjustment {
+    /// Why the gate counts these items in another way.
+    pub reason: GateAdjustmentReason,
+    /// The number of these items.
+    pub count: usize,
+}
+
+/// Why a gate counts an item in another way than the report does.
+///
+/// Serialized as kebab-case and published as an open set: a later version can
+/// add a reason. A consumer that does not know a reason can still use `count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum GateAdjustmentReason {
+    /// The killing test of a mutant also fails with no active mutant. The
+    /// score of the report leaves the mutant out, and the score gate counts it
+    /// as a survivor.
+    UnprovenKill,
 }
 
 /// One file that a file-judging gate names, with the reason that the gate
@@ -114,6 +142,7 @@ impl GateOutcome {
             enforced,
             observed: None,
             threshold: None,
+            observed_adjustment: None,
             threshold_label: None,
             files: Vec::new(),
         }
@@ -132,6 +161,7 @@ impl GateOutcome {
             enforced,
             observed: Some(observed),
             threshold: Some(threshold),
+            observed_adjustment: None,
             threshold_label: None,
             files: Vec::new(),
         }
@@ -150,6 +180,7 @@ impl GateOutcome {
             enforced,
             observed: Some(observed),
             threshold: None,
+            observed_adjustment: None,
             threshold_label: Some(threshold_label.to_owned()),
             files: Vec::new(),
         }
@@ -168,6 +199,7 @@ impl GateOutcome {
             enforced,
             observed: Some(observed),
             threshold: None,
+            observed_adjustment: None,
             threshold_label: None,
             files,
         }

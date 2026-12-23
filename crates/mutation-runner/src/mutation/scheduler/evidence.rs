@@ -2,7 +2,7 @@
 
 use super::super::protocol::{RunWorkerMode, SwitchVisit};
 use super::classification::AttemptEvidence;
-use super::kill::{KillBasis, Killer};
+use super::kill::{KillBasis, KillRecord, KillState, Killer};
 use super::*;
 use crate::mutation::scheduler::AttemptFlags;
 use crate::mutation::scheduler::JobFlags;
@@ -215,7 +215,7 @@ fn killed(killer: Option<String>, kind: Option<MutantFailureKind>) -> Attempt {
     }
     Attempt {
         failure_kind: kind,
-        record,
+        kill: KillState::Observed(record),
         ..Attempt::decided(MutantStatus::Killed, killer, None)
     }
 }

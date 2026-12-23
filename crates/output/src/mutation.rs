@@ -98,6 +98,18 @@ pub enum MutantStatus {
 /// out of the plan.
 pub const SAMPLED_OUT_REASON: &str = "sampled-out";
 
+/// The `pending_reason` of a mutant that a test killed with an error, when the
+/// time budget ended before a control run of the test.
+pub const TIME_BUDGET_REASON: &str = "time-budget";
+
+/// The `pending_reason` of a mutant that a test killed with an error, when a
+/// signal ended the run before a control run of the test.
+pub const INTERRUPTED_REASON: &str = "interrupted";
+
+/// The `pending_reason` of a mutant that did not run, because no covering test
+/// passes with no active mutant any more.
+pub const NO_PASSING_TEST_REASON: &str = "no-passing-test";
+
 /// The `pending_reason` of a mutant that reached `--mutant-time-cap` with no
 /// kill.
 pub const MUTANT_TIME_CAP_REASON: &str = "mutant-time-cap";
@@ -221,6 +233,18 @@ impl MutationStatusCounts {
         self.survived = self.survived.saturating_add(more);
         self.score()
     }
+}
+
+/// The values that the mutation gates compare, each a fraction from 0 to 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MutationGateMeasurements {
+    /// The score, with each mutant of `unproven_kills` as a survivor.
+    pub score: Option<f64>,
+    /// The coverage.
+    pub coverage: Option<f64>,
+    /// The mutants with an `unproven-kill` error. [`MutationSummary::score`]
+    /// leaves them out.
+    pub unproven_kills: usize,
 }
 
 /// Whether the result is conclusive.
@@ -452,9 +476,13 @@ pub struct MutantResult {
     /// the plan. `mutant-time-cap`: the measured test time of the mutant
     /// reached `--mutant-time-cap` before each covering test ran, and the
     /// tests that ran did not kill the mutant; `tests_run`,
-    /// `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A
-    /// mutant that the mutant limit or the time budget left out has no
-    /// reason.
+    /// `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost.
+    /// `time-budget` and `interrupted`: a test killed the mutant with an error
+    /// that is no assertion failure, and the time budget or a signal ended the
+    /// run before a control run showed that the test passes without the mutant.
+    /// `no-passing-test`: the mutant did not run, because no covering test
+    /// passes with no active mutant any more. A mutant that the mutant limit
+    /// or the time budget left out has no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_reason: Option<String>,
     /// The covering tests that ran for a `mutant-time-cap` mutant: the first
@@ -796,6 +824,17 @@ pub struct MutationSummary {
     /// The `pending` mutants that reached `--mutant-time-cap` with no kill.
     /// They are part of `counts.pending`.
     pub mutant_time_capped: usize,
+    /// The `pending` mutants with the `pending_reason` `time-budget` or
+    /// `interrupted`: a test killed each of them with an error, and no control
+    /// run shows that the test passes without the mutant. They are part of
+    /// `counts.pending`, so they are not in `score`. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchecked_kills: usize,
+    /// The `pending` mutants with the `pending_reason` `no-passing-test`. They
+    /// are part of `counts.pending`, so they are not in `score`. Absent when
+    /// zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub no_passing_test: usize,
     /// The `timeout` mutants with the `timeout_cause` `clock`. They are part
     /// of `counts.timeout` and count as detected in `score`. Host load can
     /// cause a clock timeout, so this count shows how much of the score
@@ -831,6 +870,7 @@ impl MutationSummary {
         let mut counts = MutationStatusCounts::default();
         let (mut covered, mut uncovered) = (0usize, 0usize);
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
+        let (mut unchecked_kills, mut no_passing_test) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
         let mut killed_by_error = 0usize;
         let mut crashes = 0usize;
@@ -861,6 +901,8 @@ impl MutationSummary {
                 match result.pending_reason.as_deref() {
                     Some(SAMPLED_OUT_REASON) => sampled_out += 1,
                     Some(MUTANT_TIME_CAP_REASON) => mutant_time_capped += 1,
+                    Some(TIME_BUDGET_REASON | INTERRUPTED_REASON) => unchecked_kills += 1,
+                    Some(NO_PASSING_TEST_REASON) => no_passing_test += 1,
                     _ => {}
                 }
             }
@@ -888,6 +930,8 @@ impl MutationSummary {
             coverage: ratio(covered, covered + uncovered),
             sampled_out,
             mutant_time_capped,
+            unchecked_kills,
+            no_passing_test,
             clock_timeouts,
             crashes,
             killed_by_error,
