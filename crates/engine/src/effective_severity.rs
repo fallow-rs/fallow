@@ -243,16 +243,14 @@ impl RuleSeverity for UnusedClassMemberFinding {
         use fallow_types::semantic::{SemanticCandidateDecisionKind, SemanticCompleteness};
 
         source.for_path(&self.member.path, |rules| {
-            if rules.unused_class_members == Severity::Warn
-                && !rules.unused_class_members_configured
-                && self.reachability_caveats.is_empty()
+            if self.reachability_caveats.is_empty()
                 && self.semantic.as_ref().is_some_and(|decision| {
                     decision.status == SemanticCompleteness::Complete
                         && decision.decision
                             == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
                 })
             {
-                Severity::Error
+                rules.confirmed_class_member_severity()
             } else {
                 rules.unused_class_members
             }

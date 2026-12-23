@@ -2,6 +2,7 @@
 //! dev-in-production dependencies, and unlisted binaries.
 
 use super::*;
+use fallow_types::rules::Rule;
 
 #[derive(Clone, Copy)]
 pub(super) struct DependencyDetectorInput<'a> {
@@ -93,7 +94,10 @@ fn populate_type_only_dependency_findings(
     pkg: &PackageJson,
     results: &mut AnalysisResults,
 ) {
-    if input.config.production() && input.config.rules.type_only_dependencies != Severity::Off {
+    if fallow_config::production_exclusion(Rule::TypeOnlyDependency, input.config.production())
+        .is_none()
+        && input.config.rules.type_only_dependencies != Severity::Off
+    {
         results.type_only_dependencies =
             find_type_only_dependencies(input.graph, pkg, input.config, input.workspaces)
                 .into_iter()
@@ -107,7 +111,10 @@ fn populate_test_only_dependency_findings(
     pkg: &PackageJson,
     results: &mut AnalysisResults,
 ) {
-    if !input.config.production() && input.config.rules.test_only_dependencies != Severity::Off {
+    if fallow_config::production_exclusion(Rule::TestOnlyDependency, input.config.production())
+        .is_none()
+        && input.config.rules.test_only_dependencies != Severity::Off
+    {
         results.test_only_dependencies =
             find_test_only_dependencies(input.graph, pkg, input.config, input.workspaces)
                 .into_iter()

@@ -4267,6 +4267,10 @@ export type SelectionView = ("run" | "not-requested" | "off-by-config")
  */
 export type TypeAwareRequire = ("best-effort" | "complete")
 /**
+ * Why a run does not use the configured severity of a rule.
+ */
+export type RuleSeverityReason = ("type-aware" | "production" | "requires-production")
+/**
  * The state of the license.
  */
 export type LicenseState = ("valid" | "expired_warning" | "expired_watermark" | "hard_fail" | "missing")
@@ -31162,6 +31166,14 @@ root: SourcedForString
 config_file: SourcedFor_NullableString
 analyses: AnalysesView
 settings: RunSettingsView
+/**
+ * The severity of each rule, by rule code. A rule reports findings only
+ * when its analysis runs. A matching entry of `overrides` can change the
+ * severity for a file.
+ */
+rules: {
+[k: string]: RuleDecision
+}
 env: EnvView
 /**
  * Whether the run uses the default config because the discovered config
@@ -31320,6 +31332,17 @@ export interface SourcedFor_ArrayOfString {
 value: string[]
 source: Source
 scope: Scope
+}
+/**
+ * The severity of one rule in the run that `fallow config show --resolved`
+ * describes, before `overrides`. That run has the command of `--for`, and the
+ * flags and environment variables of this call.
+ */
+export interface RuleDecision {
+severity: Severity
+configured_severity: Severity
+confirmed_severity?: Severity
+reason?: RuleSeverityReason
 }
 /**
  * The environment variables of one run, by name.

@@ -16,8 +16,9 @@ pub struct ConfigArgs {
     pub path: bool,
 
     /// Print each decision of a run and its source as JSON, including the
-    /// selected analyses, production modes, `settings.type_aware_require`
-    /// and `settings.type_aware_projects`. Environment variables show by name only.
+    /// selected analyses, production modes, the severity of each rule,
+    /// `settings.type_aware_require` and `settings.type_aware_projects`.
+    /// Environment variables show by name only.
     /// Invalid type-aware settings that the run reads cause exit code 2.
     #[arg(long, conflicts_with = "path", help_heading = "Output")]
     pub resolved: bool,

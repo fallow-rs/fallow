@@ -15609,7 +15609,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Print each decision of a run and its source as JSON, including the selected analyses, production modes, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2",
+              "help": "Print each decision of a run and its source as JSON, including the selected analyses, production modes, the severity of each rule, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

@@ -1,19 +1,10 @@
 //! The requested checks that did not run because their rule is off, as
 //! `workspace_diagnostics[]` entries (issue #4067).
 
-use fallow_config::{ResolvedConfig, Severity, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
+use fallow_config::{
+    ResolvedConfig, Severity, WorkspaceDiagnostic, WorkspaceDiagnosticKind, production_exclusion,
+};
 use fallow_types::rules::{Rule, RuleSet, RuleSurface, Selector};
-
-/// The run can force a rule off even when the config enables it.
-fn rule_applies(rule: Rule, production: bool) -> bool {
-    match rule {
-        Rule::TypeOnlyDependency => production,
-        Rule::TestOnlyDependency | Rule::UnusedDevDependency | Rule::UnusedOptionalDependency => {
-            !production
-        }
-        _ => true,
-    }
-}
 
 /// A selection asks for a code it names or a group member that would run if unset.
 fn requested_check(requested: RuleSet, rule: Rule) -> bool {
@@ -43,7 +34,7 @@ pub fn requested_rule_off_diagnostics(
                 Some(RuleSurface::Health | RuleSurface::Security)
             ) && !config.rules.explicitly_disabled.contains(rule))
             || !requested_check(requested, rule)
-            || !rule_applies(rule, config.production())
+            || production_exclusion(rule, config.production()).is_some()
             || (!reports_dependencies
                 && matches!(
                     row.selector,

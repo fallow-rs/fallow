@@ -720,3 +720,45 @@ fn a_production_session_with_replaced_rule_packs_rewalks_with_isolated_exclusion
         "replacing rule_packs must not overwrite the shared base config record"
     );
 }
+
+/// The view lists the severity of each rule. This test compares it with the
+/// config that the dead-code analysis reads, so a rule that a run changes in
+/// another place fails here.
+#[test]
+fn the_view_gives_each_rule_the_severity_of_the_analysis_config() {
+    use fallow_types::rules::RULES;
+
+    for production in [false, true] {
+        for type_aware in [false, true] {
+            for rules in [
+                "{}",
+                r#"{"private-type-leak":"off","unused-class-member":"warn"}"#,
+            ] {
+                let (_dir, root) = project(Some(&format!(
+                    r#"{{"production":{production},"typeAware":{{"enabled":{type_aware}}},"rules":{rules}}}"#
+                )));
+                let run = resolve(&combined(&root));
+                let view = run.view();
+                let mut config = run
+                    .entry(production)
+                    .expect("the dead-code analysis has a config")
+                    .config
+                    .clone();
+                config.apply_type_aware_rule_defaults(false);
+                for row in RULES.iter().filter(|row| !row.inventory) {
+                    let runs = fallow_config::production_exclusion(row.rule, production).is_none();
+                    let expected = if runs {
+                        config.rules.severity_for_kind(row.rule)
+                    } else {
+                        fallow_config::Severity::Off
+                    };
+                    assert_eq!(
+                        view.rules[row.code].severity, expected,
+                        "{} production={production} type_aware={type_aware} rules={rules}",
+                        row.code
+                    );
+                }
+            }
+        }
+    }
+}

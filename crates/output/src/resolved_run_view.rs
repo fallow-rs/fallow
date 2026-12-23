@@ -1,8 +1,9 @@
 //! The serializable view of one resolved run: each decision with its source.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use fallow_config::{CommandKind, Surface, TypeAwareRequire};
+use fallow_config::{CommandKind, RuleDecision, Surface, TypeAwareRequire};
 use fallow_types::sourced::Sourced;
 use serde::Serialize;
 
@@ -41,6 +42,10 @@ pub struct ResolvedRunView {
     pub analyses: AnalysesView,
     /// The settings of the run.
     pub settings: RunSettingsView,
+    /// The severity of each rule, by rule code. A rule reports findings only
+    /// when its analysis runs. A matching entry of `overrides` can change the
+    /// severity for a file.
+    pub rules: BTreeMap<&'static str, RuleDecision>,
     /// The environment variables of the run, by name. The view never holds a
     /// value.
     pub env: EnvView,

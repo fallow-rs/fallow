@@ -109,6 +109,85 @@ fn resolved_view_names_the_source_of_each_production_mode() {
     );
 }
 
+/// A run can use another severity than the config. The view gives both, and
+/// the plain output keeps the config and prints a note.
+#[test]
+fn resolved_view_gives_the_severity_that_the_run_uses() {
+    let same = |severity: &str| serde_json::json!({ "severity": severity, "configured_severity": severity });
+    let unset = r#"{"typeAware":{"enabled":true}}"#;
+    let set = r#"{"typeAware":{"enabled":true},"rules":{"private-type-leak":"off","unused-class-member":"warn"}}"#;
+    let leak = serde_json::json!({
+        "severity": "warn", "configured_severity": "off", "reason": "type-aware",
+    });
+    let member = serde_json::json!({
+        "severity": "warn", "configured_severity": "warn",
+        "confirmed_severity": "error", "reason": "type-aware",
+    });
+    let off = |reason: &str| {
+        serde_json::json!({
+            "severity": "off", "configured_severity": "warn", "reason": reason,
+        })
+    };
+    let production = r#"{"production":true}"#;
+    for (file, env, rule, expected, note) in [
+        (unset, None, "private-type-leak", leak, true),
+        (unset, None, "unused-class-member", member, true),
+        (set, None, "private-type-leak", same("off"), false),
+        (set, None, "unused-class-member", same("warn"), false),
+        (
+            unset,
+            Some(("FALLOW_TYPE_AWARE", "0")),
+            "private-type-leak",
+            same("off"),
+            true,
+        ),
+        (
+            production,
+            None,
+            "unused-dev-dependency",
+            off("production"),
+            true,
+        ),
+        (production, None, "type-only-dependency", same("warn"), true),
+        (
+            "{}",
+            None,
+            "type-only-dependency",
+            off("requires-production"),
+            false,
+        ),
+        (
+            r#"{"rules":{"type-only-dependency":"off"}}"#,
+            None,
+            "type-only-dependency",
+            same("off"),
+            false,
+        ),
+    ] {
+        let tmp = project(&[(".fallowrc.json", file)]);
+        let env: Vec<_> = env.into_iter().collect();
+        let output = config(&tmp, &["--resolved", "--for", "dead-code"], &env);
+        assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+        assert_eq!(
+            parse_json(&output)["rules"][rule],
+            expected,
+            "{file} {env:?}"
+        );
+
+        let plain = config(&tmp, &[], &env);
+        assert_eq!(
+            parse_json(&plain)["rules"][rule],
+            expected["configured_severity"]
+        );
+        assert_eq!(
+            plain.stderr.contains("can use another severity"),
+            note,
+            "{file}: {}",
+            plain.stderr
+        );
+    }
+}
+
 #[test]
 fn plain_config_keeps_exit_3_with_path_and_no_file() {
     let tmp = project(&[]);

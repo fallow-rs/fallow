@@ -1590,12 +1590,8 @@ impl ResolvedConfig {
     /// rules that does not hold the leaks: the rule stays off and the
     /// companion does no API-surface work.
     pub fn apply_type_aware_rule_defaults(&mut self, finding_filters_active: bool) {
-        if self.type_aware.enabled
-            && !finding_filters_active
-            && self.rules.private_type_leaks == Severity::Off
-            && !self.rules.private_type_leaks_configured
-        {
-            self.rules.private_type_leaks = Severity::Warn;
+        if self.type_aware.enabled && !finding_filters_active {
+            self.rules.apply_type_aware_defaults();
         }
     }
 

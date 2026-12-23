@@ -42355,6 +42355,13 @@
           "description": "The settings of the run.",
           "$ref": "#/definitions/RunSettingsView"
         },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/RuleDecision"
+          },
+          "description": "The severity of each rule, by rule code. A rule reports findings only\nwhen its analysis runs. A matching entry of `overrides` can change the\nseverity for a file."
+        },
         "env": {
           "description": "The environment variables of the run, by name. The view never holds a\nvalue.",
           "$ref": "#/definitions/EnvView"
@@ -42400,6 +42407,7 @@
         "config_file",
         "analyses",
         "settings",
+        "rules",
         "env",
         "fell_back",
         "protocol_version",
@@ -54652,6 +54660,52 @@
         }
       ],
       "description": "Why an export's shape could not be decided syntactically."
+    },
+    "RuleDecision": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "description": "The severity that the run uses. Type-aware analysis that finds no\ncompanion lowers `error` to `warn` for the rules that it can disprove.\nThis value does not include that change, because only the run finds it.",
+          "$ref": "#/definitions/Severity"
+        },
+        "configured_severity": {
+          "description": "The severity of the config file, or the default of the rule. `fallow\nconfig show` prints this value.",
+          "$ref": "#/definitions/Severity"
+        },
+        "confirmed_severity": {
+          "description": "The severity that a finding can get instead of `severity`: a finding\ngets it only when complete type-aware evidence confirms the finding.\nAbsent when no finding can get another severity.",
+          "$ref": "#/definitions/Severity"
+        },
+        "reason": {
+          "description": "Why a finding can have another severity than `configured_severity`.\nAbsent when each finding has that severity.",
+          "$ref": "#/definitions/RuleSeverityReason"
+        }
+      },
+      "required": [
+        "severity",
+        "configured_severity"
+      ],
+      "description": "The severity of one rule in the run that `fallow config show --resolved`\ndescribes, before `overrides`. That run has the command of `--for`, and the\nflags and environment variables of this call."
+    },
+    "RuleSeverityReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "type-aware",
+          "description": "Type-aware analysis is on, and the config does not set the rule. The\nseverity changes, or a confirmed finding can get `confirmed_severity`."
+        },
+        {
+          "type": "string",
+          "const": "production",
+          "description": "The rule does not run in production mode."
+        },
+        {
+          "type": "string",
+          "const": "requires-production",
+          "description": "The rule runs only in production mode."
+        }
+      ],
+      "description": "Why a run does not use the configured severity of a rule."
     },
     "FindingLocation": {
       "type": "object",

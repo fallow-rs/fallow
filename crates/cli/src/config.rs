@@ -6,7 +6,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_config::{FallowConfig, OutputFormat};
+use fallow_config::{
+    FallowConfig, OutputFormat, ProductionAnalysis, RuleRunMode, RuleSeverityReason,
+};
 
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
@@ -96,6 +98,9 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 // | jq` (any format) gets clean, parseable JSON.
                 if !input.quiet {
                     eprintln!("loaded config: {}", path.display());
+                    if let Some(note) = run_severity_note(&config) {
+                        eprintln!("{note}");
+                    }
                 }
                 match input.json_style.serialize(&config) {
                     Ok(json) => crate::report::sink::stdoutln!("{json}"),
@@ -133,6 +138,32 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
         }
         Err(e) => emit_input_error(&e, output),
     }
+}
+
+/// One line that names the rules whose printed severity is not the severity
+/// of a run with this config. The note leaves out the rules that only
+/// production mode runs, because these rules are off in each default run.
+fn run_severity_note(config: &FallowConfig) -> Option<String> {
+    let mode = RuleRunMode {
+        production: config.production.for_analysis(ProductionAnalysis::DeadCode),
+        type_aware: config.type_aware.enabled,
+    };
+    let rules: Vec<&str> = config
+        .rules
+        .decisions(mode)
+        .filter(|(_, decision)| {
+            decision
+                .reason
+                .is_some_and(|reason| reason != RuleSeverityReason::RequiresProduction)
+        })
+        .map(|(rule, _)| rule.descriptor().code)
+        .collect();
+    (!rules.is_empty()).then(|| {
+        format!(
+            "note: a run can use another severity for {}. See `fallow config show --resolved`.",
+            rules.join(", ")
+        )
+    })
 }
 
 /// Run `fallow config show`: the view of the run with `--resolved`, else the

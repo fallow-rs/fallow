@@ -10,13 +10,24 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 
 `--resolved` prints the decisions of a run as JSON: for each analysis whether it runs and its production mode, and the run settings, each with its source (a flag, an environment variable by name, a config key with its file, or a default). `--for` picks the command whose rules apply (`combined`, `audit`, `dead-code`, `duplication`, `health`); the default is the bare run. A config that does not resolve exits 2 with a structured error.
 
+`rules` in the `--resolved` output has an entry for each rule code. The severity of a run can differ from the config, because type-aware analysis and production mode change some rules:
+
+- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. A matching `overrides` entry can change it for a file.
+- `configured_severity` is the severity that `fallow config show` prints.
+- `confirmed_severity` is present when a finding can get another severity than `severity`. A finding gets it only when type-aware analysis confirms the finding. For example, an `unused-class-member` finding is `warn` and can become `error`.
+- `reason` is present when a finding can have another severity than the configured one: `type-aware`, `production` (the rule does not run in production mode) or `requires-production` (the rule runs only in production mode).
+
+When type-aware analysis is on but Fallow finds no companion, the run lowers `error` to `warn` for `unused-export`, `unused-type`, `unused-class-member`, `test-only-export` and `private-type-leak`. The output does not include this change, because `config show` does not start the companion.
+
+`fallow config show` without `--resolved` prints a one-line note on stderr when type-aware analysis or production mode in the config can change a severity. `--quiet` hides the note.
+
 ## Flags
 
 <!-- generated:flags:config:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--path` | `bool` | `false` | Print only the config file path (one line, no JSON) |
-| `--resolved` | `bool` | `false` | Print each decision of a run and its source as JSON, including the selected analyses, production modes, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2 |
+| `--resolved` | `bool` | `false` | Print each decision of a run and its source as JSON, including the selected analyses, production modes, the severity of each rule, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2 |
 | `--for` | `combined\|audit\|dead-code\|duplication\|health` | - | The command whose rules `--resolved` applies. Without it, the rules of the bare `fallow` run apply |
 | `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | With `--resolved`: run only these analyses, as `--only-analyses` of the bare run or of `fallow audit` does |
 | `--skip-analyses` | `dead-code\|duplication\|health\|architecture` | - | With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or of `fallow audit` does |

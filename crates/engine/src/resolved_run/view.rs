@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{AnalysisSelection, SkipReason, WorkspaceDiagnosticKind};
+use fallow_config::{AnalysisSelection, RuleRunMode, SkipReason, WorkspaceDiagnosticKind};
 use fallow_output::{
     AnalysesView, AnalysisView, EnvView, RESOLVED_RUN_VIEW_SCHEMA_VERSION, ResolvedRunKind,
     ResolvedRunView, RunSettingsView, SelectionView,
@@ -88,6 +88,15 @@ impl ResolvedRun {
                 audit_base: audit_base.named,
                 audit_base_fallback: audit_base.fallback,
             },
+            rules: self
+                .file
+                .rules
+                .decisions(RuleRunMode {
+                    production: *self.dead_code.production.value(),
+                    type_aware: type_aware.is_some_and(|setting| *setting.enabled.value()),
+                })
+                .map(|(rule, decision)| (rule.descriptor().code, decision))
+                .collect(),
             env: self.env_view(),
             fell_back: self.fallback.is_some(),
         }
