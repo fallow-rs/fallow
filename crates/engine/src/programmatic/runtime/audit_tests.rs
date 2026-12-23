@@ -516,10 +516,12 @@ fn empty_audit_output_uses_resolved_root_for_head_sha() {
             detected: false,
         },
         project.path(),
-        0,
-        std::time::Duration::ZERO,
-        StaleBaselineGate::NotNeeded,
-        Vec::new(),
+        Instant::now(),
+        AuditRunFacts {
+            changed_files_count: 0,
+            stale_gate: StaleBaselineGate::NotNeeded,
+            skipped: Vec::new(),
+        },
     );
 
     assert!(output.head_sha.is_some());

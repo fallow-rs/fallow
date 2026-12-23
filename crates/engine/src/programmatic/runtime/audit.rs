@@ -128,22 +128,16 @@ fn audit_in_context(
     // changeset, so a key that names a missing file fails an empty changeset
     // too.
     load_audit_baselines(resolved, &run, options)?;
-    let stale_gate = StaleBaselineGate::of_audit(options, resolved, &run);
-    let skipped = super::skipped_analyses(&run, analysis.gates.architecture);
-    let empty_output = |base| {
-        empty_audit_output(
-            options,
-            base,
-            resolved.root(),
-            changed_files_count,
-            start.elapsed(),
-            stale_gate,
-            skipped.clone(),
-        )
+    let facts = AuditRunFacts {
+        changed_files_count,
+        stale_gate: StaleBaselineGate::of_audit(options, resolved, &run),
+        skipped: super::skipped_analyses(&run, analysis.gates.architecture),
     };
+    let empty_output =
+        |base, facts| empty_audit_output(options, base, resolved.root(), start, facts);
 
     if changed_files.is_empty() {
-        return Ok(empty_output(resolved_base));
+        return Ok(empty_output(resolved_base, facts));
     }
 
     if !type_aware_config::resolves_refinement(analysis) {
@@ -177,7 +171,7 @@ fn audit_in_context(
         analyses, outcome, ..
     }) = audit.comparison
     else {
-        return Ok(empty_output(resolved_base));
+        return Ok(empty_output(resolved_base, facts));
     };
 
     let mut head = analyses.subanalyses;
@@ -213,13 +207,13 @@ fn audit_in_context(
         cleared_complexity,
         workspace_changes: outcome.manifests.workspace_changes(),
         next_steps,
-        skipped,
+        skipped: facts.skipped,
         telemetry_analysis_run_id: None,
     };
     Ok(finish_audit(
         options,
         output,
-        stale_gate,
+        facts.stale_gate,
         AuditBase::Compared,
     ))
 }
@@ -681,14 +675,19 @@ fn head_config(run: &ResolvedRun) -> ProgrammaticResult<&ResolvedConfig> {
     })
 }
 
+/// The facts of an audit run that do not depend on its comparison.
+struct AuditRunFacts {
+    changed_files_count: usize,
+    stale_gate: StaleBaselineGate,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
+}
+
 fn empty_audit_output(
     options: &AuditOptions,
     base: ResolvedAuditBase,
     root: &Path,
-    changed_files_count: usize,
-    elapsed: std::time::Duration,
-    stale_gate: StaleBaselineGate,
-    skipped: Vec<fallow_output::SkippedAnalysis>,
+    start: Instant,
+    facts: AuditRunFacts,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
     let side = if base.is_head_of_shallow_clone(root) {
         AuditBase::Missing
@@ -716,11 +715,11 @@ fn empty_audit_output(
             worsened: options.worsened.unwrap_or_default(),
             ..AuditAttribution::default()
         },
-        changed_files_count,
+        changed_files_count: facts.changed_files_count,
         base_ref: base.git_ref,
         base_description: base.description,
         head_sha: repo_refs::short_head_sha(root),
-        elapsed,
+        elapsed: start.elapsed(),
         base_snapshot_skipped: None,
         base_snapshot: None,
         dead_code: None,
@@ -730,10 +729,10 @@ fn empty_audit_output(
         cleared_complexity: None,
         workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         next_steps: Vec::new(),
-        skipped,
+        skipped: facts.skipped,
         telemetry_analysis_run_id: None,
     };
-    finish_audit(options, output, stale_gate, side)
+    finish_audit(options, output, facts.stale_gate, side)
 }
 
 struct AuditSubanalyses {
