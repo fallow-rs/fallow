@@ -1165,63 +1165,8 @@ fn assert_binary_meets_minimum_version(
     ))
 }
 
-fn validate_rule_names(
-    path: &Path,
-    merged: &serde_json::Value,
-    local_values: &[super::outside_root::LocalValue],
-) -> Result<(), miette::Report> {
-    let Some(finding) = collect_unknown_rule_keys(merged).into_iter().next() else {
-        return Ok(());
-    };
-
-    // Top-level rules merge by name. An override index belongs to the file
-    // that supplied the entire array. Only show keys from project files.
-    let mut sources = local_values
-        .iter()
-        .filter(|value| value.inside)
-        .filter(|value| {
-            if finding.context == "rules" {
-                value
-                    .value
-                    .get("rules")
-                    .is_some_and(|rules| rules.get(&finding.key).is_some())
-            } else {
-                value.value.get("overrides") == merged.get("overrides")
-            }
-        });
-    let path = match (sources.next(), sources.next()) {
-        (Some(value), None) => &value.path,
-        (None, _) if super::outside_root::has_outside(local_values) => {
-            return Err(super::outside_root::merged_error(path, local_values));
-        }
-        _ => path,
-    };
-    let hint = if let Some(codes) = super::rules::group_rule_codes(&finding.key) {
-        format!(". Set these rules separately: '{}'.", codes.join("', '"))
-    } else if let Some(code) = super::rules::replacement_rule_code(&finding.key) {
-        format!(". Use '{code}'.")
-    } else {
-        finding.suggestion.map_or_else(
-            || {
-                ". Correct or remove the rule. If the rule needs a newer version of fallow, \
-             set minimumVersion and upgrade fallow."
-                    .to_owned()
-            },
-            |name| format!(" (did you mean '{name}'?)"),
-        )
-    };
-    let update = if removed_keys::in_package(path) {
-        " Update the npm package that has this file."
-    } else {
-        ""
-    };
-    Err(miette::miette!(
-        "unknown rule '{}' in {} of {}{hint}{update}",
-        finding.key.escape_debug(),
-        finding.context,
-        path.display()
-    ))
-}
+#[path = "parsing_rule_names.rs"]
+mod rule_names;
 
 #[path = "parsing_removed_keys.rs"]
 mod removed_keys;
@@ -1510,7 +1455,7 @@ impl FallowConfig {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, merged, &outside_keys)?;
         removed_keys::check(path, merged, local_values)?;
-        validate_rule_names(path, merged, local_values)?;
+        rule_names::check(path, merged, local_values)?;
 
         let require_explicit = merged.pointer("/typeAware/require").is_some();
         let mut config = Self::deserialize(merged).map_err(|e| {

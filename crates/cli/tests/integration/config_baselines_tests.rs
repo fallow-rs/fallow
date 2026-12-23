@@ -179,7 +179,10 @@ fn removed_keys_fail_with_migration_advice() {
         let output = run(&dir, &["dead-code", "--no-baseline"]);
         assert_eq!(output.code, 2, "{config}: {}", output.stdout);
         assert!(output.stdout.contains(replacement), "{}", output.stdout);
-        assert!(output.stdout.contains("fallow migrate v4 --write"));
+        // The run starts in another directory, so the command names the root.
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let command = format!("fallow migrate v4 --root {} --write", root.display());
+        assert!(output.stdout.contains(&command), "{}", output.stdout);
     }
 }
 

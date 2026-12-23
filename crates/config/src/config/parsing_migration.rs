@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
     ConfigLoadOptions, ConfigResourceId, ExtendsResolver, FallowConfig, OLD_DUPLICATION_KEYS,
-    deep_merge_json,
+    deep_merge_json, removed_keys::in_package,
 };
 
 /// Canonicalize unambiguous v3 aliases within a single config source before
@@ -140,6 +140,11 @@ fn format_unmigrated_extends_error(root: &Path, source_path: &Path) -> miette::R
         .unwrap_or(source_path)
         .to_string_lossy()
         .replace('\\', "/");
+    if in_package(source_path) {
+        return miette::miette!(
+            "The extended package file {display_path} has v3 settings that the migration cannot apply to this project. Update the npm package to a version with a v4 config."
+        );
+    }
     let guarded = if display_path.starts_with('-') {
         format!("./{display_path}")
     } else {
@@ -362,7 +367,10 @@ impl FallowConfig {
             let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
                 .iter()
                 .any(|key| value["audit"].get(key).is_some());
-            let inherited_clones = value.pointer("/duplication/ignoredClones");
+            // A package keeps its v3 section name, and `merged` has the v4 name.
+            let inherited_clones = value
+                .pointer("/duplication/ignoredClones")
+                .or_else(|| value.pointer("/duplicates/ignoredClones"));
             let needs_clone_keys = inherited_clones == merged.pointer("/duplication/ignoredClones")
                 && inherited_clones
                     .and_then(serde_json::Value::as_array)
@@ -382,10 +390,7 @@ impl FallowConfig {
             if !old_paths
                 && !needs_clone_keys
                 && value.get("regression").is_none()
-                && source
-                    .path
-                    .components()
-                    .any(|part| part.as_os_str() == "node_modules")
+                && in_package(&source.path)
             {
                 packages.push(source.path.clone());
             } else {
@@ -487,7 +492,24 @@ mod tests {
         let (merged, packages) =
             FallowConfig::migration_input(&root, &config, |_, _, _| Ok(())).unwrap();
         assert_eq!(merged["health"]["ownership"]["emailMode"], "anonymized");
-        assert_eq!(packages, vec![package_config]);
+        assert_eq!(packages, vec![package_config.clone()]);
+
+        for unusable in [
+            r#"{"audit":{"dupesBaseline":"b.json"}}"#,
+            r#"{"duplicates":{"ignoredClones":["dup:61b693d8:2"]}}"#,
+            r#"{"duplication":{"ignoredClones":["dup:61b693d8:2"]}}"#,
+        ] {
+            std::fs::write(&package_config, unusable).unwrap();
+            let error = FallowConfig::migration_input(&root, &config, |_, _, _| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("node_modules/@acme/fallow/c.json")
+                    && error.contains("Update the npm package")
+                    && !error.contains("fallow migrate"),
+                "{error}"
+            );
+        }
 
         let local_parent = root.join("base.json");
         std::fs::write(

@@ -11,7 +11,11 @@ impl RunContext<'_> {
         change: impl FnOnce(&mut fallow_config::RunInputs),
     ) -> Result<fallow_engine::resolved_run::ResolvedRun, String> {
         self.resolve_inputs(change).map_err(|err| {
-            crate::cli_production::resolve_error_message(&err, self.config_path.as_deref())
+            crate::cli_production::resolve_error_message(
+                &err,
+                self.root,
+                self.config_path.as_deref(),
+            )
         })
     }
 

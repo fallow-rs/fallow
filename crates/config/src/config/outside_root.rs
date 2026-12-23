@@ -173,7 +173,7 @@ pub(super) fn merged_error(path: &Path, values: &[LocalValue]) -> miette::Report
         .map(|value| value.path.display().to_string())
         .collect();
     miette::miette!(
-        "invalid config in {}: a file of its extends chain outside the project does not match the config schema ({}). The text of a file outside the project is not shown",
+        "invalid config in {}: a file of its extends chain outside the project does not match the config schema ({}). The text of a file outside the project is not shown. If that file is a v3 config, run `fallow migrate v4 --root <directory> --config <file>` with a directory that contains both files",
         path.display(),
         outside.join(", ")
     )

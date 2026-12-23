@@ -2,11 +2,14 @@
 //! programmatic API read the config file through [`load_config_file`], so the
 //! trust policy and the error detail are the same on each surface.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
+use fallow_types::MIGRATE_V4_HINT;
+use fallow_types::display_text::shell_word;
 
 use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
@@ -148,6 +151,65 @@ impl ConfigLoadError {
             Self::Parse { chain, .. } => chain,
         }
     }
+
+    /// The top error for a command line that runs in `root`. `given` is the
+    /// `--config` path as the user wrote it. Without `given`, an explicit
+    /// file shows its loaded path. The migration commands in the text name
+    /// the project and the config of the run.
+    #[must_use]
+    pub fn command_line_message(&self, root: &Path, given: Option<&Path>) -> String {
+        let Self::Parse { path, message, .. } = self;
+        let explicit = path.as_deref().map(|path| given.unwrap_or(path));
+        let message = if message.contains(MIGRATE_V4_HINT) {
+            let command = migrate_command(root, explicit);
+            let hint = format!("Run `{command}` to preview, then `{command} --write`.");
+            message.replace(MIGRATE_V4_HINT, &hint)
+        } else {
+            message.clone()
+        };
+        match explicit {
+            Some(shown) => format!("failed to load config '{}': {message}", shown.display()),
+            None => message,
+        }
+    }
+}
+
+/// The migration command for the project in `root`. The migration reads
+/// `--config` relative to `--root`, but `config` is relative to the current
+/// directory.
+fn migrate_command(root: &Path, config: Option<&Path>) -> String {
+    let real = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let below = |path: &Path, dir: &Path| {
+        path.strip_prefix(dir)
+            .map_or_else(|_| path.to_path_buf(), Path::to_path_buf)
+    };
+    let root = real(root);
+    let cwd = std::env::current_dir().map_or_else(|_| root.clone(), |dir| real(&dir));
+    let mut command = "fallow migrate v4".to_owned();
+    if root != cwd {
+        command.push_str(" --root ");
+        command.push_str(&path_arg(&below(&root, &cwd)));
+    }
+    if let Some(config) = config {
+        let config = if root == cwd {
+            config.to_path_buf()
+        } else {
+            below(&real(config), &root)
+        };
+        command.push_str(" --config ");
+        command.push_str(&path_arg(&config));
+    }
+    command
+}
+
+/// `path` as the value of an option in a shell command. A path that starts
+/// with a dash gets `./`, because the CLI reads it as an option.
+fn path_arg(path: &Path) -> String {
+    let mut shown = path.display().to_string();
+    if shown.starts_with('-') {
+        shown.insert_str(0, "./");
+    }
+    shell_word(&shown).map_or_else(|| "<path>".to_owned(), Cow::into_owned)
 }
 
 impl From<ConfigLoadError> for EngineError {
