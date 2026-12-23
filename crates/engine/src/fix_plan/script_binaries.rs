@@ -137,9 +137,10 @@ fn words(command: &str) -> impl Iterator<Item = &str> {
 ///
 /// The nearest installed manifest declares them. For an alias, a parent
 /// directory can hold another package with the name of the alias key, so only
-/// a manifest that names `alias_target` settles the answer. Without such a
-/// manifest, the result holds each candidate: the binaries of the manifests
-/// found, the unscoped dependency key and the unscoped name of the target. A
+/// a manifest that names `alias_target` ends the search. The result also holds
+/// the binaries of each nearer manifest, because the target of `npm:latest` is
+/// a tag and not a name. Without a manifest that ends the search, the result
+/// adds the unscoped dependency key and the unscoped name of the target. A
 /// wrong candidate keeps a dependency, and a missing one breaks a script.
 fn binary_names(package_dir: &Path, package: &str, alias_target: Option<&str>) -> Vec<String> {
     let mut names = Vec::new();
@@ -153,10 +154,10 @@ fn binary_names(package_dir: &Path, package: &str, alias_target: Option<&str>) -
             .and_then(serde_json::Value::as_str)
             .filter(|name| !name.is_empty());
         let binaries = declared_binaries(&manifest, name.unwrap_or(package));
-        if alias_target.is_none_or(|target| name == Some(target)) {
-            return binaries;
-        }
         names.extend(binaries);
+        if alias_target.is_none_or(|target| name == Some(target)) {
+            return names;
+        }
     }
     names.push(unscoped(package));
     names.extend(alias_target.map(unscoped));
