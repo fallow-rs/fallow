@@ -8,7 +8,7 @@ use super::super::invocations::{
 use super::threshold_notes::script_threshold;
 use super::{
     Disabled, Requests, manual_note, manual_replacements, path_replacements, removed_inputs,
-    string_end, support,
+    string_end, support, unused_inputs,
 };
 
 /// Folders that hold no hand-written command of the project.
@@ -80,7 +80,7 @@ fn file_notes(
     gates: HealthGateOptions,
 ) -> Vec<(usize, String)> {
     let mut notes = old_selection_lines_for_path(path, source, gates);
-    notes.extend(removed_input_notes(path, source));
+    notes.extend(wrapper_input_notes(path, source));
     // A document explains a command and does not gate a build.
     if !path
         .extension()
@@ -94,9 +94,9 @@ fn file_notes(
 /// One note stands for all files that the next install replaces.
 const MANAGED_FILES_NOTE: &str = "Fallow writes this file and the other Fallow agent files. Run `fallow setup agent install` to update them.";
 
-/// The removed wrapper inputs of a composite action, a reusable pipeline or
+/// The removed and unused wrapper inputs of a composite action, a reusable pipeline or
 /// another YAML file that the migration does not edit.
-fn removed_input_notes(path: &std::path::Path, source: &str) -> Vec<(usize, String)> {
+fn wrapper_input_notes(path: &std::path::Path, source: &str) -> Vec<(usize, String)> {
     if path
         .extension()
         .is_none_or(|ext| ext != "yml" && ext != "yaml")
@@ -113,6 +113,8 @@ fn removed_input_notes(path: &std::path::Path, source: &str) -> Vec<(usize, Stri
     .into_iter()
     .flat_map(|wrapper| removed_inputs::find(source, document.root(), wrapper))
     .map(removed_inputs::Found::into_note)
+    .chain(unused_inputs::action_notes(source, document.root()))
+    .chain(unused_inputs::pipeline_notes(source, document.root()))
     .collect()
 }
 

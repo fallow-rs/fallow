@@ -371,8 +371,9 @@ In v4, move them to a separate step or job with the `health` command.
 Remove the input, or select a command that uses it. A default value never
 causes this error. In GitLab, a variable in the global `variables:` section
 applies to every job. Set it to `""` in a job whose command does not use it.
-`fallow migrate v4` renames `only` and `skip`, but it does not remove an input
-that the command does not use.
+`fallow migrate v4` renames `only` and `skip`. It prints a note for each input
+that the command does not use, with the commands that use it. It does not remove
+the input.
 
 ### GitHub Action
 

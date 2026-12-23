@@ -3,6 +3,8 @@
 
 #[path = "gitlab_audit.rs"]
 mod gitlab_audit;
+#[path = "gitlab_jobs.rs"]
+mod gitlab_jobs;
 
 use super::support;
 
@@ -10,17 +12,22 @@ use super::support;
 mod clone_gates;
 use clone_gates::CloneStep;
 
+#[path = "invocation_rewrite.rs"]
+mod invocation_rewrite;
 #[path = "removed_inputs.rs"]
 mod removed_inputs;
 #[path = "script_files.rs"]
 mod script_files;
 #[path = "threshold_notes.rs"]
 mod threshold_notes;
+#[path = "unused_inputs.rs"]
+mod unused_inputs;
+use invocation_rewrite::{Invocation, rewrite_ci_files};
 use rustc_hash::FxHashSet;
 pub(super) use script_files::task_runner_commands;
 use script_files::{command_files, other_files};
 
-use super::files::{Edit, Plan};
+use super::files::Plan;
 use super::health_gates::{
     CiHealthAction, HealthGateOptions, MappingEntry, classify_action_step,
     classify_gitlab_variables,
@@ -68,106 +75,6 @@ fn display_path(root: &std::path::Path, path: &std::path::Path) -> String {
         .replace('\\', "/")
 }
 
-fn add_file_notes(plan: &mut Plan, display: &str, notices: Vec<Note>, notes: Vec<Note>) {
-    plan.notes.extend(
-        notices
-            .into_iter()
-            .map(|(line, notice)| format!("{display}:{line}: {notice}")),
-    );
-    plan.notes.extend(notes.into_iter().map(|(line, note)| {
-        format!(
-            "{display}:{line}: left unchanged. {}.",
-            note.trim_end_matches('.')
-        )
-    }));
-    if display == ".gitlab-ci.yml" {
-        plan.notes.push(format!(
-            "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES."
-        ));
-    }
-}
-
-struct Invocation {
-    edit: Edit,
-    kind: Kind,
-    notes: Vec<Note>,
-    yaml: Option<support::yaml::YamlDocument>,
-    includes: Vec<std::path::PathBuf>,
-}
-
-impl Invocation {
-    fn rewrite(
-        self,
-        plan: &mut Plan,
-        health_gates: HealthGateOptions,
-        shared: &rustc_hash::FxHashMap<String, gitlab_audit::SharedArgs>,
-        pipeline: &wrapper_args::Pipeline,
-    ) -> Result<bool, String> {
-        let Self {
-            mut edit,
-            kind,
-            mut notes,
-            yaml,
-            ..
-        } = self;
-        let display = edit.path.to_string_lossy().replace('\\', "/");
-        let mut mode = CommandMode {
-            health_gates,
-            pipeline: pipeline.clone(),
-            format_from_env: edit.before().contains("FALLOW_FORMAT"),
-            gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
-            notices: Vec::new(),
-        };
-        let after = match kind {
-            Kind::PackageJson => package_json(edit.before(), &mut notes, &mut mode),
-            Kind::Workflow => workflow(edit.before(), &mut notes, &mut mode),
-            Kind::GitLab => yaml.map_or_else(
-                || edit.before().to_owned(),
-                |document| {
-                    gitlab_document(
-                        edit.before(),
-                        document.root(),
-                        shared.get(&display),
-                        &mut notes,
-                        &mut mode,
-                    )
-                },
-            ),
-        };
-        add_file_notes(plan, &display, mode.notices, notes);
-        if after == edit.before() {
-            return Ok(false);
-        }
-        edit.after = after;
-        plan.add(edit)?;
-        Ok(true)
-    }
-}
-
-/// GitLab merges nested includes before their parent and later entries override
-/// earlier ones. Walk in reverse precedence without changing the order of the plan.
-fn collect_audit_jobs(root: &std::path::Path, files: &[Invocation]) -> gitlab_audit::AuditJobs {
-    let mut jobs = gitlab_audit::AuditJobs::default();
-    let mut documents: rustc_hash::FxHashMap<_, _> = files
-        .iter()
-        .filter_map(|file| Some((root.join(&file.edit.path), (file, file.yaml.as_ref()?))))
-        .collect();
-    let main = root.join(".gitlab-ci.yml");
-    let mut pending = vec![&main];
-    while let Some(path) = pending.pop() {
-        let Some((file, document)) = documents.remove(path) else {
-            continue;
-        };
-        jobs.collect(
-            file.edit.before(),
-            &display_path(root, path),
-            document.root(),
-        );
-        pending.extend(&file.includes);
-    }
-    jobs
-}
-
 /// Add the rewrites of the project files to the plan.
 pub(super) fn add(
     plan: &mut Plan,
@@ -213,6 +120,7 @@ pub(super) fn add(
             edit,
             kind,
             notes,
+            notices: Vec::new(),
             yaml: None,
             includes: Vec::new(),
         };
@@ -245,13 +153,7 @@ pub(super) fn add(
         }
         ci_files.push(file);
     }
-    // A parent job can appear in a later include. Keep the original file order for the plan.
-    let mut job_notes = Vec::new();
-    let shared = collect_audit_jobs(&root, &ci_files).resolve_jobs(&mut job_notes);
-    for file in ci_files {
-        changed |= file.rewrite(plan, health_gates, &shared, &pipeline)?;
-    }
-    plan.notes.extend(job_notes);
+    changed |= rewrite_ci_files(plan, &root, ci_files, health_gates, &pipeline)?;
     super::baseline_files::note_unconverted(plan, handled.iter(), &candidates);
     for (path, line, suggestion) in other_files(
         &root,
@@ -1069,6 +971,8 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     };
     mode.notices
         .extend(command_notes::workflow_notes(source, document.root()));
+    mode.notices
+        .extend(unused_inputs::action_notes(source, document.root()));
     mode.notices.extend(super::action_outputs::version_notes(
         source,
         document.root(),
