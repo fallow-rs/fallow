@@ -847,6 +847,10 @@ variables:
             if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = fix ]; then refuse_fix_apply; fi
             FILTERED_EXTRA_ARGS+=("$arg")
             ;;
+          --summary)
+            echo "ERROR: FALLOW_ARGS cannot contain --summary. The JSON report then has counts and no findings, and the template cannot make the MR comment or the Code Quality report. Remove --summary."
+            exit 2
+            ;;
           --report-path-prefix|--annotations-path-prefix)
             if [ $((i + 1)) -ge "${#EXTRA_ARGS[@]}" ]; then
               echo "ERROR: ${arg} requires a prefix value"

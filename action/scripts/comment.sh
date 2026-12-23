@@ -103,7 +103,9 @@ if FALLOW_PR_COMMENT_ENVELOPE_FILE="$PR_COMMENT_ENVELOPE_FILE" \
   POST_COMMENT_ARGS+=(--format json)
   POST_COMMENT_ARGS+=(--marker-id "$COMMENT_MARKER_ID")
   _FALLOW_RECORDED_ARTIFACTS+=("$PLAN_FILE")
-  if ! fallow "${POST_COMMENT_ARGS[@]}" > "$PLAN_FILE"; then
+  # The body is final here. The diff has paths relative to the analysis root, and
+  # this command runs in the repository root, so it could not place the diff.
+  if ! FALLOW_DIFF_FILE="" fallow "${POST_COMMENT_ARGS[@]}" > "$PLAN_FILE"; then
     if is_dedup_lookup_failure "$PLAN_FILE"; then
       [ -z "${GITHUB_OUTPUT:-}" ] || echo "dedup_lookup_failed=true" >> "$GITHUB_OUTPUT"
       echo "::warning::Skipped the PR comment: fallow could not read the existing comments, so a new comment could be a duplicate"

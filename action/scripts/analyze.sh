@@ -251,6 +251,10 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
       if [ -z "$INPUT_COMMAND" ] || [ "$INPUT_COMMAND" = fix ]; then refuse_fix_apply; fi
       FILTERED_EXTRA_ARGS+=("$arg")
       ;;
+    --summary)
+      echo "::error::The args input cannot contain --summary. The JSON report then has counts and no findings, and the Action cannot make the comment, the annotations or the SARIF file. Remove --summary."
+      exit 2
+      ;;
     --report-path-prefix|--annotations-path-prefix)
       if [ $((i + 1)) -ge "${#EXTRA_ARGS[@]}" ]; then
         echo "::error::${arg} requires a prefix value"
