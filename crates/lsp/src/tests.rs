@@ -922,7 +922,7 @@ fn parse_initialization_options_reads_full_payload() {
         "changedSince": "origin/main",
         "production": true,
         "duplication": {
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "minTokens": 64
         },
@@ -1046,7 +1046,7 @@ fn disabled_diagnostic_codes_union_rules_and_exact_muted_categories() {
 fn initialization_duplication_options_reads_vscode_payload() {
     let opts = json!({
         "duplication": {
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "threshold": 7.5,
             "minTokens": 64,
@@ -1078,7 +1078,7 @@ fn initialization_duplication_options_reads_vscode_payload() {
 #[test]
 fn lsp_duplication_options_override_project_config() {
     let project = DuplicationConfig {
-        mode: DetectionMode::Weak,
+        mode: DetectionMode::Structural,
         near: true,
         min_tokens: 50,
         min_lines: 5,

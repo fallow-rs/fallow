@@ -1,7 +1,7 @@
 {
   "files": {
     ".fallowrc.json": "{\"extends\":\"./preset.json\",\"audit\":{\"healthBaseline\":\"health.json\"}}\n",
-    "preset.json": "{\"baselines\":{\"dead_code\":\"dead.json\"}}\n",
+    "preset.json": "{\"baselines\":{\"deadCode\":\"dead.json\"}}\n",
     "package.json": "{\"scripts\":{\"check\":\"fallow --root packages/app && fallow health --root packages/app && fallow --root packages/lib && fallow --root packages/other && fallow --root packages/empty\"}}\n",
     "packages/app/health.json": "{\"file_lines_categories\":true,\"identity_finding_counts\":{},\"target_keys\":[]}\n",
     "packages/lib/dead.json": "{\"kind\":\"dead-code\",\"identity\":\"dc1\",\"unused_files\":[],\"unused_exports\":[],\"unused_types\":[],\"unused_dependencies\":[],\"unused_dev_dependencies\":[]}\n",

@@ -96,7 +96,7 @@ fn migrated(config: &str) -> TempDir {
     write(root, "src/dead.ts", "export const dead = 1;\n");
     let config: Value = serde_json::from_str(config).unwrap();
     for (kind, key, extra) in [
-        ("dead-code", "dead_code", &[][..]),
+        ("dead-code", "deadCode", &[][..]),
         ("health", "health", &["--baseline-mode", "identity"]),
         ("duplication", "duplication", &[]),
     ] {
@@ -111,7 +111,7 @@ fn migrated(config: &str) -> TempDir {
     dir
 }
 
-const SEPARATE: &str = r#"{"baselines":{"dead_code":"dead.json","health":"health.json","duplication":"duplication.json"}}"#;
+const SEPARATE: &str = r#"{"baselines":{"deadCode":"dead.json","health":"health.json","duplication":"duplication.json"}}"#;
 
 #[test]
 fn a_shared_v4_file_keeps_the_prune_of_each_analysis() {
@@ -129,7 +129,7 @@ fn a_shared_v4_file_keeps_the_prune_of_each_analysis() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"baselines":{"dead_code":"all.json","health":"all.json","duplication":"all.json"}}"#,
+        r#"{"baselines":{"deadCode":"all.json","health":"all.json","duplication":"all.json"}}"#,
     );
     std::fs::remove_file(root.join("src/dead.ts")).unwrap();
     write(root, "src/b.ts", "export const b = 1;\n");
@@ -244,7 +244,7 @@ fn a_v4_rule_filtered_baseline_keeps_its_entries() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"baselines":{"dead_code":"dead.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead.json"}}"#,
     );
     let save = fallow(
         root,

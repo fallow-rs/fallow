@@ -255,7 +255,7 @@ pub fn cli_combined(root: &Path, baselines: Option<&[PathBuf; 3]>) -> Value {
         settings["extends"] = json!("../.fallowrc.json");
     }
     for (name, path) in [
-        ("dead_code", dead_code),
+        ("deadCode", dead_code),
         ("duplication", duplication),
         ("health", health),
     ] {

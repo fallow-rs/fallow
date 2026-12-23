@@ -345,32 +345,8 @@ fn normalize_enum_literal(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn parse_duplication_mode(
-    value: Option<String>,
-) -> napi::Result<Option<fallow_config::DetectionMode>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    match normalize_enum_literal(&value).as_str() {
-        "exact" | "strict" | "mild" => Ok(Some(fallow_config::DetectionMode::Exact)),
-        "structural" => Ok(Some(fallow_config::DetectionMode::Structural)),
-        "weak" => Ok(Some(fallow_config::DetectionMode::Weak)),
-        "loose" | "semantic" => Ok(Some(fallow_config::DetectionMode::Loose)),
-        _ => Err(invalid_enum_value(
-            "mode",
-            &value,
-            &[
-                "exact",
-                "structural",
-                "loose",
-                "strict",
-                "mild",
-                "weak",
-                "semantic",
-            ],
-        )),
-    }
-}
+mod duplication_mode;
+use duplication_mode::parse_duplication_mode;
 
 fn parse_complexity_sort(value: Option<String>) -> napi::Result<api::ComplexitySort> {
     let Some(value) = value else {
@@ -1521,7 +1497,7 @@ mod tests {
         assert_eq!(error.status, Status::InvalidArg);
         assert_eq!(
             error.reason,
-            "invalid `mode` value `strictest`; expected one of: exact, structural, loose, strict, mild, weak, semantic"
+            "invalid `mode` value `strictest`; expected one of: exact, structural, loose"
         );
     }
 
@@ -1678,7 +1654,7 @@ mod tests {
     #[test]
     fn duplication_options_map_modes_thresholds_and_flags() {
         let options = to_api(DuplicationOptions {
-            mode: Some(" SEMANTIC ".to_string()),
+            mode: Some(" LOOSE ".to_string()),
             near: Some(true),
             min_tokens: Some(30),
             min_lines: Some(4),

@@ -448,7 +448,14 @@ fn upgrade_config(
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
     let pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
-    keep_normalization(&mut after, &before, &effective, path, &local_extends)?;
+    keep_normalization(
+        &plan.root,
+        &mut after,
+        &before,
+        &effective,
+        path,
+        &local_extends,
+    )?;
     let mut merged = effective.clone();
     if merged == before {
         merged = after.clone();
@@ -586,6 +593,7 @@ fn v4_spelling(name: &str, clone_names: &rustc_hash::FxHashMap<String, String>) 
 
 /// Keep the v3 normalization of a config that inherits duplication settings.
 fn keep_normalization(
+    root: &Path,
     after: &mut Value,
     before: &Value,
     effective: &Value,
@@ -598,7 +606,9 @@ fn keep_normalization(
     {
         return config::reconcile_inherited_normalization(after, effective, pre_upgrade);
     }
-    config::keep_own_v3_mode(after, before, effective)
+    let parent_mode =
+        extends_upgrade::ancestor_duplication_mode(root, path, &local_extends.pre_upgrade_merged);
+    config::keep_own_v3_mode(after, before, effective, parent_mode.as_deref())
 }
 
 fn extract_embedded_regression(plan: &mut Plan, path: &Path, before: &Value) -> Result<(), String> {

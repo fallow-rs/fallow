@@ -1351,12 +1351,12 @@ fn duplication_rejects_incompatible_detection_settings_before_comparison() {
     let save = run_fallow(
         "duplication",
         "duplicate-code",
-        &["--mode", "weak", "--save-baseline", path, "--quiet"],
+        &["--mode", "loose", "--save-baseline", path, "--quiet"],
     );
     assert_eq!(save.code, 0, "{}", save.stderr);
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(saved["duplication"]["settings"]["mode"], "exact");
+    assert_eq!(saved["duplication"]["settings"]["mode"], "loose");
     assert_eq!(
         saved["duplication"]["settings"]["thresholds"]["normalization"]["ignore_string_values"],
         true
@@ -1372,6 +1372,43 @@ fn duplication_rejects_incompatible_detection_settings_before_comparison() {
         "{}",
         compare.stderr
     );
+}
+
+#[test]
+fn duplication_cli_rejects_removed_v3_modes_with_exact_replacements() {
+    for (mode, expected) in [
+        (
+            "strict",
+            "--mode strict was removed in v4. Use --mode exact.",
+        ),
+        ("mild", "--mode mild was removed in v4. Use --mode exact."),
+        (
+            "weak",
+            "--mode weak was removed in v4. Use --mode exact with duplication.normalization.ignoreStringValues: true in your config.",
+        ),
+        (
+            "semantic",
+            "--mode semantic was removed in v4. Use --mode loose (set duplication.normalization.consistentIdentifiers: false in your config to keep v3 matches).",
+        ),
+    ] {
+        let eq_flag = format!("--mode={mode}");
+        for args in [
+            vec!["--mode", mode, "--quiet"],
+            vec![eq_flag.as_str(), "--quiet"],
+        ] {
+            let out = run_fallow("duplication", "duplicate-code", &args);
+            assert_eq!(
+                out.code, 2,
+                "{args:?}: stdout={} stderr={}",
+                out.stdout, out.stderr
+            );
+            assert!(
+                out.stderr.contains(expected),
+                "{args:?}: expected `{expected}` in stderr, got: {}",
+                out.stderr
+            );
+        }
+    }
 }
 
 /// Standalone `fallow duplication` must include React Router's `.client` / `.server`

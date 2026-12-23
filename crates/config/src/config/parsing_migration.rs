@@ -15,7 +15,7 @@ use super::{
 pub(super) fn canonicalize_source_aliases(value: &mut serde_json::Value) {
     const RENAMED: [(&str, &str, &str); 7] = [
         ("", "duplicates", "duplication"),
-        ("baselines", "deadCode", "dead_code"),
+        ("baselines", "dead_code", "deadCode"),
         ("baselines", "dupes", "duplication"),
         ("audit", "dupes", "duplication"),
         ("audit", "failOnWarnings", "failOnFindings"),
@@ -55,7 +55,7 @@ fn has_removed_email_mode_hash(value: &serde_json::Value) -> bool {
 
 fn canonicalize_audit_baseline_paths(value: &mut serde_json::Value) {
     for (old, new) in [
-        ("deadCodeBaseline", "dead_code"),
+        ("deadCodeBaseline", "deadCode"),
         ("healthBaseline", "health"),
         ("dupesBaseline", "duplication"),
     ] {
@@ -114,12 +114,17 @@ fn uses_v3_config_names(value: &serde_json::Value) -> bool {
             !super::super::rules::find_unknown_rule_keys(rules, "rules").is_empty()
         })
     };
+    let old_duplication_mode = value
+        .pointer("/duplication/mode")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|mode| crate::removed_v3_mode_replacement(mode).is_some());
     OLD_DUPLICATION_KEYS.iter().any(|&(pointer, old)| {
         value
             .pointer(pointer)
             .and_then(|section| section.get(old))
             .is_some()
-    }) || value.pointer("/baselines/deadCode").is_some()
+    }) || old_duplication_mode
+        || value.pointer("/baselines/dead_code").is_some()
         || value.pointer("/audit/failOnWarnings").is_some()
         || value.pointer("/workspaces/packages").is_some()
         || value.pointer("/security/categories").is_some()
@@ -262,11 +267,16 @@ impl FallowConfig {
                     .filter_map(serde_json::Value::as_str)
                     .any(|key| !super::super::is_valid_ignored_clone_key(key))
             });
+        let old_duplication_mode = value
+            .pointer("/duplication/mode")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|mode| crate::removed_v3_mode_replacement(mode).is_some());
         old_duplication
+            || old_duplication_mode
             || old_paths
             || needs_clone_keys
             || value.get("regression").is_some()
-            || value.pointer("/baselines/deadCode").is_some()
+            || value.pointer("/baselines/dead_code").is_some()
             || value.pointer("/audit/failOnWarnings").is_some()
             || value.pointer("/workspaces/packages").is_some()
             || value.pointer("/security/categories").is_some()

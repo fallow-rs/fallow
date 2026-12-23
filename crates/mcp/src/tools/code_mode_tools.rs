@@ -703,14 +703,21 @@ fn combined_options_from_params(
 fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMode>, String> {
     match value {
         None | Some("") => Ok(None),
-        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("exact") => Ok(Some(DuplicationMode::Exact)),
         Some("structural") => Ok(Some(DuplicationMode::Structural)),
-        Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
-        Some(value) => Err(format!(
-            "Invalid duplication_mode '{value}'. Valid values: {}",
-            VALID_DUPLICATION_MODES.join(", ")
-        )),
+        Some("loose") => Ok(Some(DuplicationMode::Loose)),
+        Some(value) => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(value) {
+                Err(format!(
+                    "duplication_mode '{value}' was removed in v4. Use {replacement}."
+                ))
+            } else {
+                Err(format!(
+                    "Invalid duplication_mode '{value}'. Valid values: {}",
+                    VALID_DUPLICATION_MODES.join(", ")
+                ))
+            }
+        }
     }
 }
 

@@ -7,7 +7,24 @@ removed_inputs() {
     variable="INPUT_${name//-/_}"
     variable=$(printf '%s' "$variable" | tr '[:lower:]' '[:upper:]')
     if [ -n "${!variable:-}" ]; then
-      echo "::error::Fallow v4 removed $name. Use $replacement."
+      if [ "$name" = dupes-mode ]; then
+        case "$(printf '%s' "${!variable}" | tr '[:upper:]' '[:lower:]')" in
+          strict|mild)
+            echo "::error::Fallow v4 removed $name. Use $replacement: \"exact\"."
+            ;;
+          weak)
+            echo "::error::Fallow v4 removed $name. Use $replacement: \"exact\" with duplication.normalization.ignoreStringValues: true."
+            ;;
+          semantic)
+            echo "::error::Fallow v4 removed $name. Use $replacement: \"loose\" (set duplication.normalization.consistentIdentifiers: false to keep v3 matches)."
+            ;;
+          *)
+            echo "::error::Fallow v4 removed $name. Use $replacement (exact, structural, or loose)."
+            ;;
+        esac
+      else
+        echo "::error::Fallow v4 removed $name. Use $replacement."
+      fi
       failed=true
     fi
   done <<'REMOVED'

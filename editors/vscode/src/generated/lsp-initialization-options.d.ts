@@ -9,7 +9,7 @@
  */
 /* eslint-disable */
 
-export type LspDuplicationMode = "exact" | "structural" | "loose" | "strict" | "mild" | "weak" | "semantic";
+export type LspDuplicationMode = "exact" | "structural" | "loose";
 
 export interface LspDuplicationOptions {
   readonly mode: LspDuplicationMode | undefined;

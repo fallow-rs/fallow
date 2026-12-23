@@ -1,7 +1,7 @@
 {
   "files": {
     ".fallowrc.json": "{\"extends\":\"./preset.json\",\"audit\":{\"healthBaseline\":\"health.json\"},\"duplicates\":{\"ignore\":[\"packages/app/gen/**\",\"other/**\"],\"ignoredClones\":[\"dup:0123abcd0123abcd:2\"]},\"health\":{\"ignore\":[\"packages/app/out/**\"],\"thresholdOverrides\":[{\"files\":[\"packages/app/src/**\"],\"maxCyclomatic\":15,\"reason\":\"App\"}]}}\n",
-    "preset.json": "{\"baselines\":{\"dead_code\":\"dead.json\",\"duplication\":\"dup.json\"}}\n",
+    "preset.json": "{\"baselines\":{\"deadCode\":\"dead.json\",\"duplication\":\"dup.json\"}}\n",
     "packages/app/package.json": "{}\n",
     "packages/app/fallow-regression.json": "{\"schema_version\":1,\"fallow_version\":\"2.0.0\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"check\":{\"total_issues\":4,\"unused_files\":4}}\n",
     "packages/app/dup.json": "{\"clone_groups\":[\"a.ts:1-9\"],\"normalized_clone_fingerprints\":[\"dup:0123abcd0123abcd:2\"]}\n",

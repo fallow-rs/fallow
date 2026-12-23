@@ -573,6 +573,10 @@ while read -r setting hint; do
   fi
 done <<'INPUTS'
 INPUT_DUPES_MODE=false .fallowrc duplication.mode
+INPUT_DUPES_MODE=strict .fallowrc duplication.mode: "exact"
+INPUT_DUPES_MODE=mild .fallowrc duplication.mode: "exact"
+INPUT_DUPES_MODE=weak duplication.normalization.ignoreStringValues: true
+INPUT_DUPES_MODE=semantic duplication.normalization.consistentIdentifiers: false
 INPUT_MIN_TOKENS=false .fallowrc duplication.minTokens
 INPUT_MIN_LINES=false .fallowrc duplication.minLines
 INPUT_THRESHOLD=false .fallowrc duplication.threshold

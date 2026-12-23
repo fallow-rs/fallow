@@ -182,15 +182,7 @@ fn push_production(args: &mut Vec<String>, production: Option<bool>) {
 }
 
 /// Detection modes for `analyze` with `kind = duplication`.
-pub const VALID_DUPLICATION_MODES: &[&str] = &[
-    "exact",
-    "structural",
-    "loose",
-    "strict",
-    "mild",
-    "weak",
-    "semantic",
-];
+pub const VALID_DUPLICATION_MODES: &[&str] = &["exact", "structural", "loose"];
 
 /// Map the `mode` parameter to a duplication mode. An absent or empty value
 /// keeps the configured default.
@@ -200,14 +192,21 @@ fn duplication_mode_from_param(
     use fallow_config::DetectionMode as DuplicationMode;
     match mode {
         None | Some("") => Ok(None),
-        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("exact") => Ok(Some(DuplicationMode::Exact)),
         Some("structural") => Ok(Some(DuplicationMode::Structural)),
-        Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
-        Some(mode) => Err(validation_error_body(format!(
-            "Invalid mode '{mode}'. Valid values: {}",
-            VALID_DUPLICATION_MODES.join(", ")
-        ))),
+        Some("loose") => Ok(Some(DuplicationMode::Loose)),
+        Some(mode) => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(mode) {
+                Err(validation_error_body(format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )))
+            } else {
+                Err(validation_error_body(format!(
+                    "Invalid mode '{mode}'. Valid values: {}",
+                    VALID_DUPLICATION_MODES.join(", ")
+                )))
+            }
+        }
     }
 }
 

@@ -68,6 +68,7 @@ pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplication_config::{
     DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
     ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
+    removed_v3_mode_replacement,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -842,7 +843,7 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
+    /// Shared baseline file paths (`deadCode`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 

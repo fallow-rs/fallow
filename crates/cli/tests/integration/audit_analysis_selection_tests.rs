@@ -238,7 +238,7 @@ fn a_skipped_sub_analysis_ignores_its_configured_baseline() {
     // The baseline file does not exist: a pass that read it would exit 2.
     let mut config: Value =
         serde_json::from_str(&config_with_audit(r#"{"deadCode":false}"#)).unwrap();
-    config["baselines"] = serde_json::json!({"dead_code":"missing-baseline.json"});
+    config["baselines"] = serde_json::json!({"deadCode":"missing-baseline.json"});
     let tmp = fixture(&config.to_string());
     let json = report(&audit(tmp.path(), &[]));
     assert_eq!(sections(&json), [false, true, true], "{json:#}");

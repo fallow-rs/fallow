@@ -24,7 +24,7 @@ const baseArgsOptions = {
   workspace: "",
   configPath: "",
   allowRemoteExtends: false,
-  duplicationMode: "mild" as const,
+  duplicationMode: "exact" as const,
   duplicationNear: false,
   duplicationThreshold: 0,
   duplicationMinTokens: 50,

@@ -102,7 +102,7 @@ mod tests {
         let params = FindDuplicationParams {
             root: Some(String::new()),
             config: Some(String::new()),
-            mode: Some("semantic".to_string()),
+            mode: Some("loose".to_string()),
             near: Some(true),
             workspace: Some("apps/web".to_string()),
             min_tokens: Some(12),
@@ -145,12 +145,25 @@ mod tests {
     #[test]
     fn api_path_reuses_cli_validation_for_bad_mode() {
         let params = FindDuplicationParams {
-            mode: Some("SEMANTIC".to_string()),
+            mode: Some("LOOSE".to_string()),
             ..FindDuplicationParams::default()
         };
         let err = duplication_options_from_params(&params, None, EnvSnapshot::capture())
             .expect_err("invalid mode");
-        assert!(err.contains("Invalid mode"));
+        assert!(err.contains("Invalid mode"), "{err}");
+
+        let removed = FindDuplicationParams {
+            mode: Some("SEMANTIC".to_string()),
+            ..FindDuplicationParams::default()
+        };
+        let err = duplication_options_from_params(&removed, None, EnvSnapshot::capture())
+            .expect_err("removed v3 mode");
+        assert!(
+            err.contains(
+                "was removed in v4. Use loose (set normalization.consistentIdentifiers: false to keep v3 matches)."
+            ),
+            "{err}"
+        );
     }
 
     #[test]

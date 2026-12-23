@@ -78,7 +78,7 @@ fn saved(root: &Path, name: &str) -> Option<bool> {
 pub(super) fn retain_saved(root: &Path, settings: &mut Value) {
     if let Some(paths) = settings.get_mut("baselines").and_then(Value::as_object_mut) {
         paths.retain(|key, value| {
-            !matches!(key.as_str(), "dead_code" | "health" | "duplication")
+            !matches!(key.as_str(), "deadCode" | "health" | "duplication")
                 || value.as_str().and_then(|name| saved(root, name)) != Some(false)
         });
     }

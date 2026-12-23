@@ -1020,7 +1020,7 @@ pub(super) fn wrapper_args(
             command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
         changes.extend(analysis_option_changes(extra, expand));
         if command == "audit" {
-            changes.extend(dupes_baseline_changes(extra));
+            changes.extend(duplication_args::dupes_baseline_changes(extra));
         }
         expand
     } else {
@@ -1031,6 +1031,12 @@ pub(super) fn wrapper_args(
         false
     };
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
+    if matches!(command, "dupes" | "duplication") {
+        let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
+        let (mode_edits, mode_notices) = duplication_args::mode_changes(extra);
+        changes.extend(mode_edits);
+        notices.extend(mode_notices);
+    }
     if expand_notice {
         notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
     }
@@ -1046,6 +1052,9 @@ pub(super) fn wrapper_args(
     })
 }
 
+#[path = "duplication_args.rs"]
+mod duplication_args;
+
 fn include_dupes_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     if is_dead_code(tokens) { tokens } else { &[] }
 }
@@ -1058,44 +1067,6 @@ fn include_dupes_changes(tokens: &[Token<'_>]) -> Vec<Change> {
         .collect()
 }
 
-fn dupes_baseline_changes(tokens: &[Token<'_>]) -> Vec<Change> {
-    tokens
-        .iter()
-        .filter_map(|token| {
-            let (flag, rest) = token
-                .text
-                .split_at(token.text.find('=').unwrap_or(token.text.len()));
-            (flag == "--dupes-baseline")
-                .then(|| token.replace(format!("--duplication-baseline{rest}")))
-        })
-        .collect()
-}
-
-/// The words in which `--dupes-baseline` belongs to `audit`, `review`,
-/// `baselines prune` or `config baselines prune`.
-fn dupes_baseline_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
-    dupes_baseline_subcommand_end(tokens).map_or(&[], |index| &tokens[index + 1..])
-}
-
-fn dupes_baseline_subcommand_end(tokens: &[Token<'_>]) -> Option<usize> {
-    let index = first_subcommand(tokens)?;
-    let tail = &tokens[index + 1..];
-    match tokens[index].text {
-        "audit" | "review" => Some(index),
-        "baselines" => first_word(tail)
-            .filter(|&pos| tail[pos].text == "prune")
-            .map(|pos| index + 1 + pos),
-        "config" => {
-            let baselines = first_word(tail).filter(|&pos| tail[pos].text == "baselines")?;
-            let after_baselines = &tail[baselines + 1..];
-            first_word(after_baselines)
-                .filter(|&pos| after_baselines[pos].text == "prune")
-                .map(|pos| index + 1 + baselines + 1 + pos)
-        }
-        _ => None,
-    }
-}
-
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
     let audit = is_audit(tokens);
     let policy = explicit_audit_policy(tokens);
@@ -1104,8 +1075,11 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
     let drop_issues =
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = summary_changes(line, tokens);
-    changes.extend(dupes_baseline_changes(dupes_baseline_args(tokens)));
+    changes.extend(duplication_args::dupes_baseline_changes(
+        duplication_args::dupes_baseline_args(tokens),
+    ));
     changes.extend(include_dupes_changes(include_dupes_args(tokens)));
+    changes.extend(duplication_args::changes_for_command(tokens));
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -1621,7 +1595,9 @@ fn rewrite_invocations(
         // Prose and comments that name Fallow have backticks too.
         let expanded = starts_command && tokens.iter().any(|token| expands(token.text));
         if starts_command {
-            audit_notices(options_part(args), preserve, notices);
+            let options = options_part(args);
+            audit_notices(options, preserve, notices);
+            notices.extend(duplication_args::notices_for_command(options));
             if let Some(reason) = manual_skip_reason(invocation, tokens[launcher].text, args) {
                 skipped.push(reason);
                 continue;
@@ -1905,7 +1881,7 @@ mod tests {
     fn dupes_and_fail_on_issues_take_the_v4_names() {
         assert_eq!(
             rewrite("npx fallow dupes --mode mild"),
-            "npx fallow duplication --mode mild"
+            "npx fallow duplication --mode exact"
         );
         assert_eq!(
             rewrite("fallow health --fail-on-issues --format json"),

@@ -955,11 +955,23 @@ try {
   const report = await analyze({
     kind: "duplication",
     root,
-    mode: "mild",
+    mode: "exact",
     minTokens: 10,
     minLines: 3,
   });
   assert.ok(findingsFor(report, "code-duplication").length >= 1);
+  for (const [mode, replacement] of [
+    ["strict", "exact"],
+    ["mild", "exact"],
+    ["weak", "exact with normalization.ignoreStringValues: true"],
+    ["semantic", "loose (set normalization.consistentIdentifiers: false to keep v3 matches)"],
+  ]) {
+    await assert.rejects(
+      () => analyze({ kind: "duplication", root, mode }),
+      (err) => err.message.includes(`mode '${mode}' was removed in v4. Use ${replacement}.`),
+      `expected removed mode ${mode} to fail with exact replacement`,
+    );
+  }
   console.log("  [PASS] analyze duplication");
 }
 

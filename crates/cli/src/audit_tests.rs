@@ -3271,7 +3271,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"exact"}}"#,
     )
     .expect("config should be written");
     let duplicated = "export function same(input: number): number {\n  const doubled = input * 2;\n  const shifted = doubled + 1;\n  return shifted;\n}\n";
@@ -3840,7 +3840,7 @@ fn inherited_duplicate_audit_repo() -> tempfile::TempDir {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplication":{"minTokens":10,"minLines":3,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":10,"minLines":3,"mode":"exact"}}"#,
     )
     .expect("config should be written");
 
@@ -4171,7 +4171,7 @@ fn audit_duplication_only_materializes_groups_touching_changed_files() {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"exact"}}"#,
     )
     .expect("config should be written");
 

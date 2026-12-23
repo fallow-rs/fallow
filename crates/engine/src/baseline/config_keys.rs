@@ -95,7 +95,7 @@ pub fn configured_baseline(
 }
 
 /// The config key that names the baseline of `kind`, for example
-/// `baselines.dead_code`, or `None` when no key of `keys` names one.
+/// `baselines.deadCode`, or `None` when no key of `keys` names one.
 #[must_use]
 pub fn configured_baseline_key(
     kind: BaselineKind,
@@ -109,7 +109,7 @@ fn config_value(
     keys: BaselineConfigKeys<'_>,
 ) -> Option<(&str, &'static str, BaselineSource)> {
     let (value, key) = match kind {
-        BaselineKind::DeadCode => (keys.baselines.dead_code.as_deref(), "baselines.dead_code"),
+        BaselineKind::DeadCode => (keys.baselines.dead_code.as_deref(), "baselines.deadCode"),
         BaselineKind::Health => (keys.baselines.health.as_deref(), "baselines.health"),
         BaselineKind::Duplication => (
             keys.baselines.duplication.as_deref(),

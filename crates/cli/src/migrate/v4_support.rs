@@ -169,21 +169,49 @@ pub(super) struct DuplicationSettings {
     pub resolved: ResolvedNormalization,
 }
 
-pub(super) fn duplication_settings(value: Option<&Value>) -> Result<DuplicationSettings, String> {
-    let config: DuplicationConfig = value
-        .cloned()
+pub(super) fn duplication_settings(
+    value: Option<&Value>,
+    v3_defaults: bool,
+) -> Result<DuplicationSettings, String> {
+    let mut owned = value.cloned();
+    let v3_mode = owned
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|section| {
+            let mode = section.get("mode")?.as_str()?.to_ascii_lowercase();
+            let (replacement, raw_kind) = match mode.as_str() {
+                "strict" | "mild" => ("exact", "exact"),
+                "weak" => ("exact", "weak"),
+                "semantic" => ("loose", "semantic"),
+                _ => return None,
+            };
+            section.insert("mode".into(), replacement.into());
+            Some(raw_kind)
+        });
+    let config: DuplicationConfig = owned
         .map(serde_json::from_value)
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
+    let is_weak = v3_mode == Some("weak");
+    let mut overrides = config.normalization;
+    if is_weak && overrides.ignore_string_values.is_none() {
+        overrides.ignore_string_values = Some(true);
+    }
+    // In v3.59.1, consistentIdentifiers defaulted to false for all modes.
+    if v3_defaults && overrides.consistent_identifiers.is_none() {
+        overrides.consistent_identifiers = Some(false);
+    }
     Ok(DuplicationSettings {
-        mode: match config.mode {
-            DetectionMode::Loose => "loose",
-            DetectionMode::Weak => "weak",
-            _ => "exact",
+        mode: if is_weak {
+            "weak"
+        } else if config.mode == DetectionMode::Loose {
+            "loose"
+        } else {
+            "exact"
         },
-        consistent_identifiers: config.normalization.consistent_identifiers.unwrap_or(false),
-        resolved: ResolvedNormalization::resolve(config.mode, &config.normalization),
+        consistent_identifiers: overrides.consistent_identifiers.unwrap_or(false),
+        resolved: ResolvedNormalization::resolve(config.mode, &overrides),
     })
 }
 
@@ -383,7 +411,7 @@ fn add_baseline(
 /// in the migration, so the advice is to restore or save the file.
 fn baseline_error(kind: BaselineKind, display_path: &str, error: &str) -> String {
     let key = match kind {
-        BaselineKind::DeadCode => "baselines.dead_code",
+        BaselineKind::DeadCode => "baselines.deadCode",
         BaselineKind::Health => "baselines.health",
         BaselineKind::Duplication => "baselines.duplication",
     };

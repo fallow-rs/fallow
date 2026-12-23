@@ -153,8 +153,8 @@ pub struct DuplicationConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Token matching mode. Defaults to `exact`. The v3 names `strict`,
-    /// `mild`, `weak` and `semantic` are deprecated aliases.
+    /// Token matching mode (`exact`, `structural`, or `loose`). Defaults to
+    /// `exact`.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(schema_with = "detection_mode_schema"))]
     pub mode: DetectionMode,
@@ -480,7 +480,6 @@ impl ResolvedNormalization {
         let (default_ids, default_strings, default_numbers) = match mode {
             DetectionMode::Exact => (false, false, false),
             DetectionMode::Structural => (true, false, false),
-            DetectionMode::Weak => (false, true, false),
             DetectionMode::Loose => (true, true, true),
         };
 
@@ -496,19 +495,29 @@ impl ResolvedNormalization {
     }
 }
 
-// Serde aliases also need to pass config validation in editors.
 #[cfg(feature = "schema")]
 fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "oneOf": [
             {"const": "exact", "description": "Compare AST tokens, names and literals."},
             {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies."},
-            {"const": "loose", "description": "Normalize all identifiers and literal values."},
-            {"enum": ["strict", "mild"], "deprecated": true, "description": "Use exact."},
-            {"const": "weak", "deprecated": true, "description": "Use exact with ignoreStringValues."},
-            {"const": "semantic", "deprecated": true, "description": "Use loose."}
+            {"const": "loose", "description": "Normalize all identifiers and literal values."}
         ]
     })
+}
+
+/// Replacement guidance for a v3 duplication mode name removed in v4.
+/// Returns `None` for non-v3 values.
+#[must_use]
+pub fn removed_v3_mode_replacement(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "strict" | "mild" => Some("exact"),
+        "weak" => Some("exact with normalization.ignoreStringValues: true"),
+        "semantic" => {
+            Some("loose (set normalization.consistentIdentifiers: false to keep v3 matches)")
+        }
+        _ => None,
+    }
 }
 
 /// Token normalization mode for duplication detection.
@@ -520,15 +529,11 @@ fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars
 pub enum DetectionMode {
     /// Match AST tokens with their names and literals.
     #[default]
-    #[serde(alias = "strict", alias = "mild")]
     Exact,
     /// Rename locals consistently and strip annotations in functions with bodies.
     Structural,
     /// Normalize identifiers, including API names, and literal values.
-    #[serde(alias = "semantic")]
     Loose,
-    /// Deprecated alias for exact with string values normalized.
-    Weak,
 }
 
 impl std::fmt::Display for DetectionMode {
@@ -537,7 +542,6 @@ impl std::fmt::Display for DetectionMode {
             Self::Exact => "exact",
             Self::Structural => "structural",
             Self::Loose => "loose",
-            Self::Weak => "weak",
         })
     }
 }
@@ -547,11 +551,18 @@ impl std::str::FromStr for DetectionMode {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
-            "strict" | "mild" | "exact" => Ok(Self::Exact),
+            "exact" => Ok(Self::Exact),
             "structural" => Ok(Self::Structural),
-            "weak" => Ok(Self::Weak),
-            "semantic" | "loose" => Ok(Self::Loose),
-            other => Err(format!("unknown detection mode: '{other}'")),
+            "loose" => Ok(Self::Loose),
+            other => {
+                if let Some(replacement) = removed_v3_mode_replacement(other) {
+                    Err(format!(
+                        "duplication mode '{other}' was removed in v4. Use {replacement}."
+                    ))
+                } else {
+                    Err(format!("unknown detection mode: '{other}'"))
+                }
+            }
         }
     }
 }
@@ -584,21 +595,36 @@ mod tests {
     #[test]
     fn detection_mode_from_str_all_variants() {
         assert_eq!(
-            "strict".parse::<DetectionMode>().unwrap(),
+            "exact".parse::<DetectionMode>().unwrap(),
             DetectionMode::Exact
         );
         assert_eq!(
-            "mild".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Exact
+            "structural".parse::<DetectionMode>().unwrap(),
+            DetectionMode::Structural
         );
         assert_eq!(
-            "weak".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Weak
-        );
-        assert_eq!(
-            "semantic".parse::<DetectionMode>().unwrap(),
+            "loose".parse::<DetectionMode>().unwrap(),
             DetectionMode::Loose
         );
+    }
+
+    #[test]
+    fn detection_mode_from_str_rejects_removed_v3_names() {
+        for (old, expected) in [
+            ("strict", "Use exact."),
+            ("mild", "Use exact."),
+            (
+                "weak",
+                "Use exact with normalization.ignoreStringValues: true.",
+            ),
+            (
+                "semantic",
+                "Use loose (set normalization.consistentIdentifiers: false to keep v3 matches).",
+            ),
+        ] {
+            let err = old.parse::<DetectionMode>().unwrap_err();
+            assert!(err.contains(old) && err.contains(expected), "{old}: {err}");
+        }
     }
 
     #[test]
@@ -612,7 +638,6 @@ mod tests {
     fn detection_mode_display() {
         assert_eq!(DetectionMode::Exact.to_string(), "exact");
         assert_eq!(DetectionMode::Structural.to_string(), "structural");
-        assert_eq!(DetectionMode::Weak.to_string(), "weak");
         assert_eq!(DetectionMode::Loose.to_string(), "loose");
     }
 
@@ -638,9 +663,12 @@ mod tests {
     }
 
     #[test]
-    fn resolve_weak_mode_only_strings_true() {
-        let resolved =
-            ResolvedNormalization::resolve(DetectionMode::Weak, &NormalizationConfig::default());
+    fn resolve_exact_with_ignore_string_values_only_strings_true() {
+        let overrides = NormalizationConfig {
+            ignore_string_values: Some(true),
+            ..NormalizationConfig::default()
+        };
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Exact, &overrides);
         assert!(!resolved.ignore_identifiers);
         assert!(resolved.ignore_string_values);
         assert!(!resolved.ignore_numeric_values);
@@ -684,16 +712,16 @@ mod tests {
     }
 
     #[test]
-    fn resolve_all_overrides_on_weak() {
+    fn resolve_all_overrides_on_structural() {
         let overrides = NormalizationConfig {
-            ignore_identifiers: Some(true),
-            ignore_string_values: Some(false), // override weak default (true -> false)
+            ignore_identifiers: Some(false),
+            ignore_string_values: Some(true),
             ignore_numeric_values: Some(true),
             consistent_identifiers: None,
         };
-        let resolved = ResolvedNormalization::resolve(DetectionMode::Weak, &overrides);
-        assert!(resolved.ignore_identifiers);
-        assert!(!resolved.ignore_string_values); // overridden from true to false
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Structural, &overrides);
+        assert!(!resolved.ignore_identifiers);
+        assert!(resolved.ignore_string_values);
         assert!(resolved.ignore_numeric_values);
     }
 
@@ -722,7 +750,7 @@ mod tests {
     fn duplication_config_json_all_fields() {
         let json = r#"{
             "enabled": false,
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "minTokens": 100,
             "minLines": 10,
@@ -756,10 +784,10 @@ mod tests {
 
     #[test]
     fn duplication_config_json_partial_uses_defaults() {
-        let json = r#"{"mode": "weak"}"#;
+        let json = r#"{"mode": "structural"}"#;
         let config: DuplicationConfig = serde_json::from_str(json).unwrap();
         assert!(config.enabled); // default
-        assert_eq!(config.mode, DetectionMode::Weak);
+        assert_eq!(config.mode, DetectionMode::Structural);
         assert_eq!(config.min_tokens, 50); // default
         assert_eq!(config.min_lines, 5); // default
         assert!(config.ignored_clones.is_empty());

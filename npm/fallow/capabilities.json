@@ -5248,7 +5248,7 @@
           "name": "--mode",
           "type": "string",
           "required": false,
-          "description": "Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated",
+          "description": "Match exact tokens (default), local renames (structural) or all names and literals (loose)",
           "possible_values": [
             "exact",
             "structural",

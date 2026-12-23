@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fallow report --from` also accepts saved v3 reports.
   ([#6401](https://github.com/fallow-rs/fallow/issues/6401))
 
-- **Duplication detection uses exact AST tokens by default.** Use `structural` for consistent local renames or `loose` to normalize API names and literals. The v3 names remain available as deprecated aliases. Set `normalization.consistentIdentifiers` to `false` to allow inconsistent renames.
+- **Duplication detection uses exact AST tokens by default.** Use `structural` for consistent local renames or `loose` to normalize API names and literals. Set `normalization.consistentIdentifiers` to `false` to allow inconsistent renames. V4 rejects the v3 mode names `strict`, `mild`, `weak`, and `semantic` with exact replacements.
+
+  Replace `strict` and `mild` with `exact`, and `weak` with `exact` plus `normalization.ignoreStringValues: true`. Replace `semantic` with `loose` and `normalization.consistentIdentifiers: false`. Config loading and the CLI exit with code 2. MCP returns a validation error, NAPI throws `InvalidArg`, and VS Code warns and ignores the setting. Run `fallow migrate v4 --write` to upgrade v3 configs.
 - **Duplication skips symlinks and detected test files by default.** Set `duplication.ignoreSymlinks` to `false` to include linked files. This default excludes more files than 3.59.1 did. Set `duplication.tests.ignore` to `false` to analyze test files. For the file set of 3.59.1, also add `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**` and `**/__mocks__/**` to `duplication.ignore`. Omit `duplication.threshold` or set it to `null` to disable the gate. Zero permits no duplication.
 - **Near matches are advisory.** Read `near_clone_groups` for Type-3 matches. They do not affect duplication statistics, gates or the health score.
 - **Clone fingerprints use 16 hex digits.** Update reviewed keys from `fallow duplication --format json`. Regenerate duplication baselines with `--save-baseline`. A comparison with different detection settings now fails with a diagnostic. (Closes [#5956](https://github.com/fallow-rs/fallow/issues/5956))
@@ -263,7 +265,7 @@ The CLI flags and JSON fields stay the same.
   still uses the analysis root. Automatic plugin discovery uses the same
   base as `plugins`. A package run warns about package plugins to list in
   the shared config. Each run keeps its own state. The paths in
-  `baselines.dead_code`, `baselines.health`, `baselines.duplication` and
+  `baselines.deadCode`, `baselines.health`, `baselines.duplication` and
   `cache.dir` stay relative to the analysis root.
   `fallow fix` can write `ignoreExports` rules
   to an ancestor config. `fallow migrate v4` reports affected invocations

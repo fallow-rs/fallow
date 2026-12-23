@@ -70,10 +70,7 @@ impl BaselineSettings {
     #[must_use]
     pub fn duplication(config: &fallow_config::DuplicationConfig, production: bool) -> Self {
         Self {
-            mode: match config.mode {
-                fallow_config::DetectionMode::Weak => "exact".to_owned(),
-                mode => mode.to_string(),
-            },
+            mode: config.mode.to_string(),
             production,
             type_aware: false,
             thresholds: baseline_keys(json!({

@@ -1,6 +1,6 @@
 {
   "files": {
-    ".fallowrc.json": "{\"ignorePatterns\":[\"**/*.test.ts\"],\"baselines\":{\"health\":\"state/health.json\",\"dead_code\":\"state/dead.json\",\"duplication\":\"state/clones.json\"},\"cache\":{\"dir\":\"state/cache\"}}\n",
+    ".fallowrc.json": "{\"ignorePatterns\":[\"**/*.test.ts\"],\"baselines\":{\"health\":\"state/health.json\",\"deadCode\":\"state/dead.json\",\"duplication\":\"state/clones.json\"},\"cache\":{\"dir\":\"state/cache\"}}\n",
     "package.json": "{\"scripts\":{\"check\":\"fallow --root packages/app\"}}\n",
     "packages/app/package.json": "{}\n"
   },

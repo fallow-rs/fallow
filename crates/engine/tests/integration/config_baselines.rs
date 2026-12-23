@@ -242,7 +242,7 @@ fn programmatic_reports_use_the_configured_severity_for_the_exit_code() {
 #[test]
 fn dead_code_applies_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -266,7 +266,7 @@ fn dead_code_applies_the_dead_code_key() {
 #[test]
 fn an_explicit_baseline_wins_over_the_config_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -365,7 +365,7 @@ fn combined_applies_each_key_to_its_section() {
 
     let root = project(
         dir.path(),
-        r#"{"dead_code": "dead-code.json", "health": "health.json", "duplication": "duplication.json"}"#,
+        r#"{"deadCode": "dead-code.json", "health": "health.json", "duplication": "duplication.json"}"#,
     );
     write(
         &root,
@@ -398,7 +398,7 @@ fn combined_applies_each_key_to_its_section() {
 #[test]
 fn a_missing_file_fails_with_the_key_as_context() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "missing.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "missing.json"}"#);
     let err = run_dead_code(&DeadCodeOptions {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()
@@ -411,7 +411,7 @@ fn a_missing_file_fails_with_the_key_as_context() {
     );
     assert_eq!(
         err.context.as_deref(),
-        Some("baselines.dead_code"),
+        Some("baselines.deadCode"),
         "{err:?}"
     );
     assert_eq!(err.exit_code, 2, "{err:?}");
@@ -441,7 +441,7 @@ fn a_runner_without_that_analysis_reads_no_key() {
 #[test]
 fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",

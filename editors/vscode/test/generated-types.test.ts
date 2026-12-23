@@ -80,7 +80,7 @@ describe("generated/output-contract.d.ts", () => {
         minLines: 8,
         minOccurrences: 3,
         minTokens: 80,
-        mode: "semantic",
+        mode: "loose",
         near: true,
         skipLocal: true,
         threshold: 8,

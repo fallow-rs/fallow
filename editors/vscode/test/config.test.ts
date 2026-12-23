@@ -13,8 +13,12 @@ type InspectValue<T> = {
 let inspected: Record<string, InspectValue<unknown> | undefined> = {};
 let configured: Record<string, unknown> = {};
 let scopedConfigured: Record<string, Record<string, unknown>> = {};
+const showWarningMessage = vi.fn();
 
 vi.mock("vscode", () => ({
+  window: {
+    showWarningMessage: (...args: unknown[]) => showWarningMessage(...args),
+  },
   workspace: {
     workspaceFolders: undefined,
     getConfiguration: (_section: string, resource?: { readonly fsPath: string }) => ({
@@ -54,11 +58,12 @@ describe("duplication setting overrides", () => {
     inspected = {};
     configured = {};
     scopedConfigured = {};
+    showWarningMessage.mockReset();
   });
 
   it("ignores package defaults so project config can win", () => {
     inspected = {
-      "duplication.mode": { defaultValue: "mild" },
+      "duplication.mode": { defaultValue: "exact" },
       "duplication.near": { defaultValue: false },
       "duplication.threshold": { defaultValue: 0 },
       "duplication.minTokens": { defaultValue: 50 },
@@ -84,7 +89,7 @@ describe("duplication setting overrides", () => {
 
   it("returns explicit configured values, including defaults used as overrides", () => {
     inspected = {
-      "duplication.mode": { workspaceValue: "mild" },
+      "duplication.mode": { workspaceValue: "exact" },
       "duplication.near": { workspaceValue: true },
       "duplication.threshold": { workspaceValue: 0 },
       "duplication.minTokens": { workspaceValue: 50 },
@@ -96,7 +101,7 @@ describe("duplication setting overrides", () => {
       "duplication.ignoreSymlinks": { workspaceValue: false },
     };
 
-    expect(getDuplicationModeOverride()).toBe("mild");
+    expect(getDuplicationModeOverride()).toBe("exact");
     expect(getDuplicationNearOverride()).toBe(true);
     expect(getDuplicationThresholdOverride()).toBe(0);
     expect(getDuplicationMinTokensOverride()).toBe(50);
@@ -106,6 +111,40 @@ describe("duplication setting overrides", () => {
     expect(getDuplicationCrossLanguageOverride()).toBe(false);
     expect(getDuplicationIgnoreImportsOverride()).toBe(false);
     expect(getDuplicationIgnoreSymlinksOverride()).toBe(false);
+  });
+
+  it("warns and ignores removed v3 duplication mode names", () => {
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ["strict", "Use `exact`."],
+      ["mild", "Use `exact`."],
+      [
+        "weak",
+        "Use `exact` with `duplication.normalization.ignoreStringValues: true` in your Fallow config.",
+      ],
+      [
+        "semantic",
+        "Use `loose` (set `duplication.normalization.consistentIdentifiers: false` in your Fallow config to keep v3 matches).",
+      ],
+    ];
+    for (const [removed, replacement] of expected) {
+      inspected = {
+        "duplication.mode": { workspaceValue: removed },
+      };
+      expect(getDuplicationModeOverride()).toBeUndefined();
+      expect(showWarningMessage).toHaveBeenCalledWith(
+        expect.stringContaining(`\`${removed}\` was removed in v4. ${replacement}`),
+      );
+    }
+  });
+
+  it("ignores non-string duplication mode values without throwing", () => {
+    for (const invalid of [false, 42, null, { mode: "exact" }]) {
+      inspected = {
+        "duplication.mode": { workspaceValue: invalid },
+      };
+      expect(getDuplicationModeOverride()).toBeUndefined();
+      expect(showWarningMessage).not.toHaveBeenCalled();
+    }
   });
 
   it("clamps hand-edited numeric overrides before forwarding them", () => {
@@ -124,6 +163,7 @@ describe("rule settings", () => {
     inspected = {};
     configured = {};
     scopedConfigured = {};
+    showWarningMessage.mockReset();
   });
 
   it("ignores retired names and applies exact rule codes", () => {
@@ -162,6 +202,7 @@ describe("production override setting (#1055)", () => {
     inspected = {};
     configured = {};
     scopedConfigured = {};
+    showWarningMessage.mockReset();
   });
 
   it("defers to the project config when unset or auto", () => {
@@ -224,9 +265,7 @@ describe("resolved config path", () => {
       },
     };
 
-    expect(getResolvedConfigPath("/repo/packages/app")).toBe(
-      "/repo/packages/app/.fallow-app.json",
-    );
+    expect(getResolvedConfigPath("/repo/packages/app")).toBe("/repo/packages/app/.fallow-app.json");
   });
 });
 
