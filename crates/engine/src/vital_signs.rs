@@ -703,7 +703,7 @@ pub(crate) fn save_snapshot(
     };
     let json =
         serde_json::to_string_pretty(snapshot).map_err(|e| format!("failed to serialize: {e}"))?;
-    crate::write_guard::write_file(
+    crate::write_guard::replace_file(
         &path,
         json.as_bytes(),
         crate::write_guard::WriteTarget::Path,
