@@ -25,7 +25,7 @@ use oxc_ast::ast::{
 use super::{
     MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, expression_to_string,
     find_property, find_variable_init_expression, get_nested_expression, is_dirname_anchor,
-    is_package_specifier, path_string_in, read_each_config,
+    is_dirname_constant, is_package_specifier, path_string_in, read_each_config,
 };
 
 /// The capture group text that matches the rest of the specifier.
@@ -297,6 +297,25 @@ fn unescape_literal(fragment: &str) -> Option<String> {
         }
     }
     Some(literal)
+}
+
+/// Whether an alias value is the directory of the config: `__dirname` or
+/// another anchor, alone or as the only argument of `resolve` or `join`.
+pub(super) fn names_config_directory(expr: &Expression, scope: PathScope<'_>) -> bool {
+    let is_anchor = |expr: &Expression| is_dirname_anchor(expr) || is_dirname_constant(expr, scope);
+    if is_anchor(expr) {
+        return true;
+    }
+    let Expression::CallExpression(call) = expr else {
+        return false;
+    };
+    let callee = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        _ => return false,
+    };
+    matches!(callee, "resolve" | "join")
+        && matches!(call.arguments.as_slice(), [only] if only.as_expression().is_some_and(is_anchor))
 }
 
 #[cfg(test)]
