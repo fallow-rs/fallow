@@ -165,7 +165,7 @@ variables:
 
   # Health specific
   FALLOW_COVERAGE: ""             # With FALLOW_COMMAND health, audit or empty. Path to an Istanbul coverage-final.json file
-  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND health, audit or security. Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
+  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND health, audit or security. Path to runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
   FALLOW_COVERAGE_ROOT: ""        # With FALLOW_COMMAND health, audit or empty. Original absolute path of the coverage files
   FALLOW_SCORE: "false"           # Set FALLOW_COMMAND=health to show the health score and grade.
   FALLOW_SAVE_SNAPSHOT: ""        # With FALLOW_COMMAND=health, use true for .fallow/snapshots/ or specify a file path.
@@ -873,7 +873,7 @@ variables:
       if [ "$FALLOW_COMMAND" = health ]; then
         health_gate=false
         section_selected=false
-        for arg in "${ARGS[@]}" "${EXTRA_ARGS[@]}"; do
+        for arg in "${RUN_ARGS[@]}"; do
           case "$arg" in
             --complexity) section_selected=false; break ;;
             --min-severity|--min-severity=*) health_gate=true ;;
