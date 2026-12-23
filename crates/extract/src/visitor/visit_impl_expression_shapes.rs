@@ -1,6 +1,8 @@
 //! Free helpers that read the shape of an expression, a binding or a body,
 //! and the regex risk and imported call site records that use them.
 
+use std::borrow::Cow;
+
 use super::*;
 
 /// Split an Angular `@Component` selector string into its individual selectors.
@@ -317,6 +319,80 @@ pub(super) fn unwrap_parens<'a, 'b>(mut expr: &'b Expression<'a>) -> &'b Express
     expr
 }
 
+/// What an expression reads, without the syntax that keeps the value.
+pub(super) enum ReadShape<'b, 'a> {
+    Member(&'b MemberExpression<'a>),
+    Call(&'b CallExpression<'a>),
+    Other(&'b Expression<'a>),
+}
+
+/// The member access or the call of `expr`, below parentheses, type assertions
+/// and the node that holds an optional chain. `a?.b`, `(a as T).b` and `a.b`
+/// read the same value, so a reader of source paths must not see a difference.
+pub(super) fn read_shape<'b, 'a>(expr: &'b Expression<'a>) -> ReadShape<'b, 'a> {
+    let mut expr = expr;
+    loop {
+        expr = match expr.get_inner_expression() {
+            Expression::CallExpression(call) => return ReadShape::Call(call),
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::CallExpression(call) => return ReadShape::Call(call),
+                ChainElement::TSNonNullExpression(non_null) => &non_null.expression,
+                element => {
+                    return element
+                        .as_member_expression()
+                        .map_or(ReadShape::Other(expr), ReadShape::Member);
+                }
+            },
+            inner => {
+                return inner
+                    .as_member_expression()
+                    .map_or(ReadShape::Other(inner), ReadShape::Member);
+            }
+        };
+    }
+}
+
+/// The member access that `expr` reads. See [`read_shape`].
+pub(super) fn read_member<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b MemberExpression<'a>> {
+    match read_shape(expr) {
+        ReadShape::Member(member) => Some(member),
+        _ => None,
+    }
+}
+
+/// The call that gives the value of `expr`. See [`read_shape`].
+pub(super) fn read_call<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b CallExpression<'a>> {
+    match read_shape(expr) {
+        ReadShape::Call(call) => Some(call),
+        _ => None,
+    }
+}
+
+/// The name that `expr` reads. See [`read_shape`].
+pub(super) fn read_name<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b IdentifierReference<'a>> {
+    match read_shape(expr) {
+        ReadShape::Other(Expression::Identifier(name)) => Some(name),
+        _ => None,
+    }
+}
+
+/// The static property name of a member access: `a.b`, `a["b"]` and
+/// `a["b" as const]` have the name `b`.
+pub(super) fn member_name<'b>(member: &'b MemberExpression<'_>) -> Option<Cow<'b, str>> {
+    let MemberExpression::ComputedMemberExpression(computed) = member else {
+        return member.static_property_name().map(|name| name.text());
+    };
+    static_string_literal_value(&computed.expression).map(Cow::Owned)
+}
+
+/// The object and the static property name of the member access in `expr`.
+pub(super) fn read_property<'b, 'a>(
+    expr: &'b Expression<'a>,
+) -> Option<(&'b Expression<'a>, Cow<'b, str>)> {
+    let member = read_member(expr)?;
+    Some((member.object(), member_name(member)?))
+}
+
 /// Root reference of a static callee without optional or computed members.
 fn imported_callee_root<'a>(expression: &'a Expression<'a>) -> Option<&'a IdentifierReference<'a>> {
     match unwrap_parens(expression) {
@@ -429,9 +505,13 @@ pub(super) fn push_ident(name: &str, out: &mut Vec<String>) {
 
 /// The source path for a DESTRUCTURE binding (`const { id } = req.query`): the
 /// FULL flattened init path (`req.query`), since the destructured keys are the
-/// leaves. A bare-identifier init (`const { id } = req`) yields `req`.
+/// leaves. A bare-identifier init (`const { id } = req`) yields `req`. A dynamic
+/// key (`const { id } = req.query[name]`) yields the path of its object.
 pub(super) fn destructure_source_path(expr: &Expression<'_>) -> Option<String> {
-    flatten_member_path(expr)
+    match read_member(expr) {
+        Some(member) if member_name(member).is_none() => flatten_member_path(member.object()),
+        _ => flatten_member_path(expr),
+    }
 }
 
 pub(super) fn subclass_receiver_reference<'a, 'b>(
@@ -606,13 +686,11 @@ impl ModuleInfoExtractor {
         &self,
         expr: &'b CallExpression<'c>,
     ) -> Option<(&'b Expression<'c>, String)> {
-        let Expression::StaticMemberExpression(member) = &expr.callee else {
-            return None;
-        };
-        let method = member.property.name.as_str();
+        let (object, method) = read_property(&expr.callee)?;
+        let method = method.as_ref();
         if matches!(method, "test" | "exec") {
             let input = expr.arguments.first().and_then(Argument::as_expression)?;
-            let pattern = self.risky_regex_fragment_for_expr(&member.object)?;
+            let pattern = self.risky_regex_fragment_for_expr(object)?;
             return Some((input, pattern));
         }
         if matches!(
@@ -624,7 +702,7 @@ impl ModuleInfoExtractor {
                 .first()
                 .and_then(Argument::as_expression)
                 .and_then(|arg| self.risky_regex_fragment_for_expr(arg))?;
-            return Some((&member.object, pattern));
+            return Some((object, pattern));
         }
         None
     }

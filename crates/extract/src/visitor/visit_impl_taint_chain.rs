@@ -20,20 +20,8 @@ use super::*;
 ///   sanitizers live; #878 already covers proven helper-return shapes
 /// - logical / conditional / sequence expressions (`a || "x"`, `c ? a : b`)
 pub(super) fn collect_chained_taint_idents(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
+    match expr.get_inner_expression() {
         Expression::Identifier(ident) => push_ident(ident.name.as_str(), out),
-        Expression::ParenthesizedExpression(paren) => {
-            collect_chained_taint_idents(&paren.expression, out);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            collect_chained_taint_idents(&ts_as.expression, out);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            collect_chained_taint_idents(&ts_sat.expression, out);
-        }
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_chained_taint_idents(&ts_non_null.expression, out);
-        }
         Expression::AwaitExpression(await_expr) => {
             collect_chained_taint_idents(&await_expr.argument, out);
         }

@@ -2,7 +2,7 @@
 
 use oxc_ast::ast::*;
 
-use super::unwrap_parens;
+use super::{ReadShape, member_name, read_property, read_shape, unwrap_parens};
 
 pub(super) fn is_http_route_handler_name(name: &str) -> bool {
     matches!(
@@ -23,20 +23,27 @@ pub(super) fn is_trpc_procedure_method(method: &str) -> bool {
 }
 
 pub(super) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
-    let Expression::StaticMemberExpression(member) = unwrap_parens(expr) else {
-        return false;
-    };
-    member.property.name == method && trpc_chain_has_procedure(&member.object)
+    read_property(expr)
+        .is_some_and(|(receiver, name)| name == method && trpc_chain_has_procedure(receiver))
 }
 
 fn trpc_chain_has_procedure(expr: &Expression<'_>) -> bool {
-    match unwrap_parens(expr) {
-        Expression::Identifier(ident) => ident.name.to_ascii_lowercase().ends_with("procedure"),
-        Expression::StaticMemberExpression(member) => {
-            member.property.name == "procedure" || trpc_chain_has_procedure(&member.object)
-        }
-        Expression::CallExpression(call) => trpc_chain_has_procedure(&call.callee),
-        _ => false,
+    let mut expr = expr;
+    loop {
+        crate::cost::walk_step();
+        expr = match read_shape(expr) {
+            ReadShape::Other(Expression::Identifier(ident)) => {
+                return ident.name.to_ascii_lowercase().ends_with("procedure");
+            }
+            ReadShape::Member(member) => {
+                if member_name(member).is_some_and(|name| name == "procedure") {
+                    return true;
+                }
+                member.object()
+            }
+            ReadShape::Call(call) => &call.callee,
+            ReadShape::Other(_) => return false,
+        };
     }
 }
 

@@ -1,15 +1,13 @@
 use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape, SinkSite};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{
-    BinaryOperator, CallExpression, Expression, ObjectExpression, ObjectPropertyKind, Statement,
-};
+use oxc_ast::ast::{BinaryOperator, Expression, Statement};
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::visitor::ModuleInfoExtractor;
+use crate::visitor::{ModuleInfoExtractor, collect_arg_idents};
 use crate::{MemberAccess, ModuleInfo};
 
 /// The bindings that the script pass of a component declares and that its
@@ -553,10 +551,7 @@ fn template_dom_sink(
         if !is_non_literal_template_arg(expr) {
             return None;
         }
-        Some((
-            classify_template_arg_kind(expr),
-            collect_template_arg_idents(expr),
-        ))
+        Some((classify_template_arg_kind(expr), collect_arg_idents(expr)))
     });
     let (arg_kind, arg_idents) = match parsed {
         Some(Some(parsed)) => parsed,
@@ -630,102 +625,6 @@ fn classify_template_arg_kind(expr: &Expression<'_>) -> SinkArgKind {
         Expression::ObjectExpression(_) => SinkArgKind::Object,
         Expression::CallExpression(_) => SinkArgKind::Call,
         _ => SinkArgKind::Other,
-    }
-}
-
-fn collect_template_arg_idents(expr: &Expression<'_>) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_template_idents_into(expr, &mut out);
-    out
-}
-
-fn push_template_ident(name: &str, out: &mut Vec<String>) {
-    if !out.iter().any(|existing| existing == name) {
-        out.push(name.to_string());
-    }
-}
-
-fn collect_template_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
-        Expression::Identifier(ident) => push_template_ident(&ident.name, out),
-        Expression::ParenthesizedExpression(paren) => {
-            collect_template_idents_into(&paren.expression, out);
-        }
-        Expression::StaticMemberExpression(member) => {
-            collect_template_idents_into(&member.object, out);
-        }
-        Expression::ComputedMemberExpression(member) => {
-            collect_template_pair_idents(&member.object, &member.expression, out);
-        }
-        Expression::BinaryExpression(bin) => {
-            collect_template_pair_idents(&bin.left, &bin.right, out);
-        }
-        Expression::LogicalExpression(logical) => {
-            collect_template_pair_idents(&logical.left, &logical.right, out);
-        }
-        Expression::ConditionalExpression(cond) => {
-            collect_template_conditional_idents(&cond.test, &cond.consequent, &cond.alternate, out);
-        }
-        Expression::SequenceExpression(seq) => {
-            for expr in &seq.expressions {
-                collect_template_idents_into(expr, out);
-            }
-        }
-        Expression::TemplateLiteral(tpl) => {
-            for expr in &tpl.expressions {
-                collect_template_idents_into(expr, out);
-            }
-        }
-        Expression::AwaitExpression(await_expr) => {
-            collect_template_idents_into(&await_expr.argument, out);
-        }
-        Expression::UnaryExpression(unary) => {
-            collect_template_idents_into(&unary.argument, out);
-        }
-        Expression::CallExpression(call) => {
-            collect_template_call_idents(call, out);
-        }
-        Expression::ObjectExpression(obj) => {
-            collect_template_object_idents(obj, out);
-        }
-        _ => {}
-    }
-}
-
-fn collect_template_pair_idents(
-    left: &Expression<'_>,
-    right: &Expression<'_>,
-    out: &mut Vec<String>,
-) {
-    collect_template_idents_into(left, out);
-    collect_template_idents_into(right, out);
-}
-
-fn collect_template_conditional_idents(
-    test: &Expression<'_>,
-    consequent: &Expression<'_>,
-    alternate: &Expression<'_>,
-    out: &mut Vec<String>,
-) {
-    collect_template_idents_into(test, out);
-    collect_template_idents_into(consequent, out);
-    collect_template_idents_into(alternate, out);
-}
-
-fn collect_template_call_idents(call: &CallExpression<'_>, out: &mut Vec<String>) {
-    collect_template_idents_into(&call.callee, out);
-    for arg in &call.arguments {
-        if let Some(arg_expr) = arg.as_expression() {
-            collect_template_idents_into(arg_expr, out);
-        }
-    }
-}
-
-fn collect_template_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
-    for prop in &obj.properties {
-        if let ObjectPropertyKind::ObjectProperty(prop) = prop {
-            collect_template_idents_into(&prop.value, out);
-        }
     }
 }
 

@@ -13,8 +13,8 @@ use crate::template_usage::StaticSinkValue;
 
 use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
-    ModuleInfoExtractor, callee_leaf_name, expression_has_boundary_validation_keys,
-    expression_has_fastify_schema, unwrap_static_expr,
+    ModuleInfoExtractor, ReadShape, callee_leaf_name, expression_has_boundary_validation_keys,
+    expression_has_fastify_schema, read_property, read_shape, unwrap_static_expr,
 };
 
 /// The most member and call steps that the oRPC chain walk reads. The visitor
@@ -120,8 +120,7 @@ fn branch_exits_immediately(statement: &Statement<'_>) -> bool {
 }
 
 fn is_origin_property(expression: &Expression<'_>) -> bool {
-    matches!(unwrap_static_expr(expression), Expression::StaticMemberExpression(member)
-        if member.property.name == "origin")
+    read_property(expression).is_some_and(|(_, property)| property == "origin")
 }
 
 impl ModuleInfoExtractor {
@@ -304,9 +303,9 @@ impl ModuleInfoExtractor {
     fn capture_orpc_handler_inputs(&mut self, handler_callee: &Expression<'_>) {
         let mut expr = handler_callee;
         for _ in 0..MAX_PROCEDURE_CHAIN_STEPS {
-            expr = match unwrap_static_expr(expr) {
-                Expression::StaticMemberExpression(member) => &member.object,
-                Expression::CallExpression(call) => {
+            expr = match read_shape(expr) {
+                ReadShape::Member(member) => member.object(),
+                ReadShape::Call(call) => {
                     if has_schema_argument(call)
                         && matches!(
                             callee_leaf_name(&call.callee).as_deref(),
@@ -318,7 +317,7 @@ impl ModuleInfoExtractor {
                     }
                     &call.callee
                 }
-                _ => return,
+                ReadShape::Other(_) => return,
             };
         }
     }

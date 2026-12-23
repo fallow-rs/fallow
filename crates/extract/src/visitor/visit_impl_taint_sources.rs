@@ -17,8 +17,8 @@ use super::{
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
     function_body_has_use_server, function_like_params, is_framework_route_receiver_path,
     is_http_route_handler_name, is_route_registration_method, is_trpc_procedure_callee,
-    is_trpc_procedure_method, last_callback_params, route_callback_params, source_returning_helper,
-    unwrap_parens,
+    is_trpc_procedure_method, last_callback_params, read_call, read_name, route_callback_params,
+    source_returning_helper, unwrap_parens,
 };
 
 /// The root operation types of a GraphQL schema.
@@ -233,7 +233,7 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        let Expression::Identifier(ident) = unwrap_parens(init) else {
+        let Some(ident) = read_name(init) else {
             return;
         };
         let idents = vec![ident.name.to_string()];
@@ -464,6 +464,7 @@ impl ModuleInfoExtractor {
         let Some(method) = callee_method_name(&call.callee, callee_path.as_deref()) else {
             return;
         };
+        let method = method.as_ref();
         if is_route_registration_method(method) {
             let Some(callee_path) = callee_path.as_deref() else {
                 return;
@@ -528,10 +529,10 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        let Expression::CallExpression(call) = unwrap_parens(expr) else {
+        let Some(call) = read_call(expr) else {
             return;
         };
-        let Expression::Identifier(callee) = &call.callee else {
+        let Some(callee) = read_name(&call.callee) else {
             return;
         };
         if self.nested_scope_shadows(callee.name.as_str()) {
