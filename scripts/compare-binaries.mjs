@@ -92,7 +92,7 @@ Options:
   --project DIR     Project root. Repeatable. Default: ${DEFAULT_PROJECTS.join(", ")}
                     under ${FIXTURES_RELATIVE}
   --command CMD     fallow subcommand with optional arguments, for example
-                    "duplication --mode semantic". Use "${BARE_COMMAND}" for bare fallow.
+                    "duplication --mode loose". Use "${BARE_COMMAND}" for bare fallow.
                     Repeatable. Default: ${DEFAULT_COMMANDS.join(", ")}
                     With --cache-replay: ${DEFAULT_REPLAY_COMMANDS.join(", ")}
   --out-dir DIR     Normalized output and diffs. Default: target/compare-binaries

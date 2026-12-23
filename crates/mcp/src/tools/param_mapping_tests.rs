@@ -221,12 +221,30 @@ fn duplication_and_trace_refuse_a_bad_mode_or_occurrence_count() {
             message(&trace_clone(trace_params).unwrap_err()),
         ]
     };
-    for mode in ["aggressive", "Strict"] {
+    for mode in ["aggressive", "Exact"] {
         for text in refusals(json!({ "mode": mode })) {
             assert!(text.contains(&format!("Invalid mode '{mode}'")), "{text}");
-            for valid in ["strict", "mild", "weak", "semantic"] {
+            for valid in ["exact", "structural", "loose"] {
                 assert!(text.contains(valid), "{text}");
             }
+        }
+    }
+    for (mode, replacement) in [
+        ("strict", "exact"),
+        ("mild", "exact"),
+        ("weak", "exact with normalization.ignoreStringValues: true"),
+        (
+            "semantic",
+            "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
+        ),
+    ] {
+        for text in refusals(json!({ "mode": mode })) {
+            assert!(
+                text.contains(&format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )),
+                "{mode}: {text}"
+            );
         }
     }
     for text in refusals(json!({ "min_occurrences": 1 })) {
@@ -816,7 +834,7 @@ fn trace_clone_params_reach_the_options() {
     let options = trace_clone(json!({
         "file": "src/original.ts",
         "line": 12,
-        "mode": "semantic",
+        "mode": "loose",
         "min_tokens": 80,
         "min_lines": 7,
         "min_occurrences": 3,

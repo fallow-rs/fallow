@@ -150,6 +150,10 @@ while read -r setting hint; do
   fi
 done <<'INPUTS'
 FALLOW_DUPES_MODE=false .fallowrc duplication.mode
+FALLOW_DUPES_MODE=strict .fallowrc duplication.mode: "exact"
+FALLOW_DUPES_MODE=mild .fallowrc duplication.mode: "exact"
+FALLOW_DUPES_MODE=weak duplication.normalization.ignoreStringValues: true
+FALLOW_DUPES_MODE=semantic duplication.normalization.consistentIdentifiers: false
 FALLOW_MIN_TOKENS=false .fallowrc duplication.minTokens
 FALLOW_MIN_LINES=false .fallowrc duplication.minLines
 FALLOW_THRESHOLD=false .fallowrc duplication.threshold

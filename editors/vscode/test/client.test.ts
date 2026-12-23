@@ -7,7 +7,7 @@ let mockPackageBaselines = true;
 let mockConfigPath = "";
 let mockAllowRemoteExtends = false;
 let mockProductionOverride: boolean | undefined;
-let mockDuplicationMode = "mild";
+let mockDuplicationMode = "exact";
 let mockDuplicationThreshold = 0;
 let mockDuplicationMinTokens = 50;
 let mockDuplicationMinLines = 5;
@@ -196,7 +196,7 @@ beforeEach(() => {
   mockConfigPath = "/workspace/.fallowrc.jsonc";
   mockAllowRemoteExtends = false;
   mockProductionOverride = undefined;
-  mockDuplicationMode = "semantic";
+  mockDuplicationMode = "loose";
   mockDuplicationThreshold = 8;
   mockDuplicationMinTokens = 80;
   mockDuplicationMinLines = 9;
@@ -237,7 +237,7 @@ describe("createInitializationOptions", () => {
       production: undefined,
       typeAware: { enabled: false, projects: [], require: "best-effort" },
       duplication: {
-        mode: "semantic",
+        mode: "loose",
         threshold: 8,
         minTokens: 80,
         minLines: 9,

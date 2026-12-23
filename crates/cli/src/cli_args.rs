@@ -570,7 +570,7 @@ pub enum TraceCli {
 /// Baseline kind selected by `fallow config baselines prune --only-analyses`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
-    /// Dead-code baseline (`baselines.dead_code`).
+    /// Dead-code baseline (`baselines.deadCode`).
     DeadCode,
     /// Health baseline (`baselines.health`).
     Health,
@@ -593,7 +593,7 @@ pub enum BaselinesCli {
     /// Remove baseline entries that match no current finding and tighten
     /// downgraded health severity buckets.
     ///
-    /// Reads the files configured under `baselines.dead_code`,
+    /// Reads the files configured under `baselines.deadCode`,
     /// `baselines.health`, and `baselines.duplication`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
@@ -621,7 +621,7 @@ pub enum BaselinesCli {
         )]
         only: Vec<BaselineKindArg>,
 
-        /// Dead-code baseline file to prune. Overrides `baselines.dead_code`.
+        /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
         #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         dead_code_baseline: Option<PathBuf>,
 

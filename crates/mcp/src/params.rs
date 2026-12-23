@@ -516,7 +516,7 @@ pub struct FindDuplicationParams {
     pub no_package_baselines: Option<bool>,
 
     /// Detection mode. Use "exact" (default), "structural" or "loose".
-    /// The v3 names "strict", "mild", "weak" and "semantic" are deprecated.
+    /// Cargo-only workspaces support "exact" and "loose".
     pub mode: Option<String>,
 
     /// Report near matches separately. They do not affect duplication statistics.
@@ -1232,7 +1232,6 @@ pub struct TraceCloneParams {
     pub allow_remote_extends: Option<bool>,
 
     /// Detection mode. Use "exact" (default), "structural" or "loose".
-    /// The v3 names "strict", "mild", "weak" and "semantic" are deprecated.
     pub mode: Option<String>,
 
     /// Detect function-scoped near-miss clones before resolving the trace.

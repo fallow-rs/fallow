@@ -44,7 +44,7 @@ In a dead-code report, read `findings[].actions[]` for each finding. The `auto_f
 
 - Unused files, exports, types, enum and class members, and dependencies
 - Circular dependencies and re-export cycles
-- Code duplication as clone families in `exact` (default), `structural` or `loose` mode. Fallow deprecates the v3 aliases `strict`, `mild`, `weak` and `semantic`.
+- Code duplication as clone families in `exact` (default), `structural` or `loose` mode
 - Complexity hotspots and a 0 to 100 health score
 - Architecture boundary violations, with zero-config presets
 - Design-system styling drift for CSS and CSS-in-JS (Sass/Less, CSS Modules, Tailwind, styled-components, Emotion, and more)

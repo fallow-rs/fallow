@@ -809,8 +809,8 @@ error by suppressing a downstream detector.
 - Styling and CSS-in-JS extraction must preserve source line mapping.
 - Duplication token or normalization changes require the duplication cache
   version to move with the changed semantics.
-- Exact duplication uses the configured strict, mild, weak, or semantic token
-  normalization. The opt-in `duplication.near` pass is orthogonal: it compares
+- Exact duplication uses the configured `exact`, `structural`, or `loose` token
+  normalization (plus any `duplication.normalization` overrides). The opt-in `duplication.near` pass is orthogonal: it compares
   function-like spans with semantic shingles while retaining exact results from
   the configured mode. Candidate generation is deterministically bounded and
   reports skipped comparisons instead of hiding incomplete work.

@@ -636,9 +636,311 @@ fn a_child_keeps_its_v3_mode_after_an_earlier_migration_of_the_parent() {
 }
 
 #[test]
+fn extends_preserves_v3_semantic_and_explicit_parent_normalization_in_json_and_toml() {
+    use fallow_config::{ConfigLoadOptions, DetectionMode, FallowConfig, ResolvedNormalization};
+
+    // 1. JSON and TOML base with only `duplication.mode = "semantic"` + child extending it:
+    // v3 semantic defaulted consistentIdentifiers to false; child must load with false.
+    for (base_name, base_body, child_body) in [
+        (
+            "base.json",
+            r#"{"duplication":{"mode":"semantic"}}"#,
+            r#"{"extends":"./base.json"}"#,
+        ),
+        (
+            "base.toml",
+            "[duplication]\nmode = \"semantic\"\n",
+            r#"{"extends":"./base.toml"}"#,
+        ),
+    ] {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (base_name, base_body),
+                (".fallowrc.json", child_body),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{base_name}: {}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{base_name} child failed to load: {e}"));
+        assert_eq!(loaded.duplication.mode, DetectionMode::Loose, "{base_name}");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(resolved.ignore_identifiers, "{base_name}");
+        assert!(resolved.ignore_string_values, "{base_name}");
+        assert!(resolved.ignore_numeric_values, "{base_name}");
+        assert!(
+            !resolved.consistent_identifiers,
+            "{base_name}: v3 semantic defaulted consistentIdentifiers to false"
+        );
+    }
+
+    // 2. JSON and TOML parent with only `normalization.ignoreStringValues = false` + `weak` child:
+    // child must keep ignoreStringValues = false after migration.
+    for (base_name, base_body, child_body) in [
+        (
+            "base.json",
+            r#"{"duplication":{"normalization":{"ignoreStringValues":false}}}"#,
+            r#"{"extends":"./base.json","duplication":{"mode":"weak"}}"#,
+        ),
+        (
+            "base.toml",
+            "[duplication.normalization]\nignoreStringValues = false\n",
+            r#"{"extends":"./base.toml","duplication":{"mode":"weak"}}"#,
+        ),
+    ] {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (base_name, base_body),
+                (".fallowrc.json", child_body),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{base_name}: {}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{base_name} weak child failed to load: {e}"));
+        assert_eq!(loaded.duplication.mode, DetectionMode::Exact, "{base_name}");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(
+            !resolved.ignore_string_values,
+            "{base_name}: parent ignoreStringValues = false must be preserved for weak child"
+        );
+    }
+
+    // 3. Parent with `mode = "mild"` + `normalization.ignoreIdentifiers = true` + extending child:
+    // v3 defaulted consistentIdentifiers to false for all modes; child must load with false.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"mode":"mild","normalization":{"ignoreIdentifiers":true}}}"#,
+                ),
+                (".fallowrc.json", r#"{"extends":"./base.json"}"#),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("mild+ignoreIdentifiers child should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(resolved.ignore_identifiers);
+        assert!(
+            !resolved.consistent_identifiers,
+            "v3 defaulted consistentIdentifiers to false for all modes"
+        );
+    }
+
+    // 4. Parent with ONLY `normalization.ignoreNumericValues = true` + `mild` child:
+    // child must keep ignoreNumericValues = true.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"normalization":{"ignoreNumericValues":true}}}"#,
+                ),
+                (
+                    ".fallowrc.json",
+                    r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+                ),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("ignoreNumericValues+mild child should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(
+            resolved.ignore_numeric_values,
+            "parent ignoreNumericValues = true must be preserved for mild child"
+        );
+    }
+
+    // 5. Parent with explicit `consistentIdentifiers = true` + `semantic` child:
+    // child must keep consistentIdentifiers = true.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"normalization":{"consistentIdentifiers":true}}}"#,
+                ),
+                (
+                    ".fallowrc.json",
+                    r#"{"extends":"./base.json","duplication":{"mode":"semantic"}}"#,
+                ),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("consistentIdentifiers+semantic child should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(
+            resolved.consistent_identifiers,
+            "parent consistentIdentifiers = true must be preserved for semantic child"
+        );
+    }
+
+    // 6. Unchanged parent with `mode = "exact"` + `normalization.ignoreNumericValues = true` + `mild` child:
+    // child must keep ignoreNumericValues = true after migration + reload.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"mode":"exact","normalization":{"ignoreNumericValues":true}}}"#,
+                ),
+                (
+                    ".fallowrc.json",
+                    r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+                ),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded = FallowConfig::load_for_root(
+            &dir.path().join(".fallowrc.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("exact+ignoreNumericValues parent with mild child should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded.duplication.mode,
+            &loaded.duplication.normalization,
+        );
+        assert!(
+            resolved.ignore_numeric_values,
+            "unchanged parent exact+ignoreNumericValues=true must survive mild child migration"
+        );
+    }
+
+    // 7. 3-level chain: base with only `normalization.ignoreNumericValues = true`,
+    // intermediate with `mode = "mild"`, leaf with `mode = "exact"`:
+    // intermediate reload must preserve ignoreNumericValues = true.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"normalization":{"ignoreNumericValues":true}}}"#,
+                ),
+                (
+                    "mid.json",
+                    r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+                ),
+                (
+                    ".fallowrc.json",
+                    r#"{"extends":"./mid.json","duplication":{"mode":"exact"}}"#,
+                ),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded_mid = FallowConfig::load_for_root(
+            &dir.path().join("mid.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("mid.json in 3-level chain should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded_mid.duplication.mode,
+            &loaded_mid.duplication.normalization,
+        );
+        assert!(
+            resolved.ignore_numeric_values,
+            "leaf mode must not cause intermediate mild config to drop base ignoreNumericValues=true"
+        );
+    }
+
+    // 8. Sibling branch in extends array: leaf extends `["loose.json", "mid.json"]`,
+    // `mid.json` extends `base.json` (only `ignoreNumericValues = true`) and sets `mode = "mild"`:
+    // sibling `loose.json` must not cause `mid.json` to lose `ignoreNumericValues = true`.
+    {
+        let (dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (
+                    "base.json",
+                    r#"{"duplication":{"normalization":{"ignoreNumericValues":true}}}"#,
+                ),
+                ("loose.json", r#"{"duplication":{"mode":"loose"}}"#),
+                (
+                    "mid.json",
+                    r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+                ),
+                (
+                    ".fallowrc.json",
+                    r#"{"extends":["./loose.json","./mid.json"]}"#,
+                ),
+            ],
+            &["--write"],
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let loaded_mid = FallowConfig::load_for_root(
+            &dir.path().join("mid.json"),
+            dir.path(),
+            ConfigLoadOptions::new(false),
+        )
+        .expect("mid.json with loose.json sibling should load");
+        let resolved = ResolvedNormalization::resolve(
+            loaded_mid.duplication.mode,
+            &loaded_mid.duplication.normalization,
+        );
+        assert!(
+            resolved.ignore_numeric_values,
+            "sibling loose.json must not cause mid.json to drop base ignoreNumericValues=true"
+        );
+    }
+}
+
+#[test]
 fn a_truncated_baseline_names_its_key_and_file() {
     for (key, name) in [
-        ("deadCode", "dead_code"),
+        ("deadCode", "deadCode"),
+        ("dead_code", "deadCode"),
         ("health", "health"),
         ("dupes", "duplication"),
     ] {

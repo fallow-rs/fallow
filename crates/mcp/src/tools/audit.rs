@@ -716,7 +716,7 @@ mod tests {
         let project = audit_fixture();
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"baselines":{"dead_code":"dead-code-baseline.json"}}"#,
+            r#"{"baselines":{"deadCode":"dead-code-baseline.json"}}"#,
         )
         .expect("write config baseline");
         std::fs::write(

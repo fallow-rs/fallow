@@ -104,7 +104,7 @@ fn a_missing_config_file_names_the_key_and_the_save_command() {
     let error = effective_baseline(root.path(), request(None, false), false, keys)
         .expect_err("missing file");
     assert!(
-        error.starts_with("baselines.dead_code names missing.json"),
+        error.starts_with("baselines.deadCode names missing.json"),
         "{error}"
     );
     assert!(

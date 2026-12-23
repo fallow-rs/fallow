@@ -511,7 +511,7 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
     let mut files = fixed_model(false).materialize(true);
     let config = r#"{
   "baselines": {
-    "dead_code": "dead-code-baseline.json",
+    "deadCode": "dead-code-baseline.json",
     "duplication": "duplication-baseline.json",
     "health": "health-baseline.json"
   }

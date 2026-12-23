@@ -173,7 +173,8 @@ fn upgrade_ancestor(
     {
         config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
     } else {
-        config::keep_own_v3_mode(&mut after, &before, &effective)?;
+        let parent_mode = ancestor_duplication_mode(&plan.root, ancestor, pre_upgrade_merged);
+        config::keep_own_v3_mode(&mut after, &before, &effective, parent_mode.as_deref())?;
     }
     extract_embedded_regression(plan, ancestor, &before)?;
     let clone_names = if let Some(keys) = ignored {
@@ -253,4 +254,22 @@ fn record_ancestor_edit(
         overrides.insert(ancestor.to_path_buf(), after);
     }
     Ok(())
+}
+
+/// Effective `duplication.mode` (or v3 `duplicates.mode`) set by any actual
+/// transitive `extends` ancestor of `path`, never siblings or descendants.
+pub(super) fn ancestor_duplication_mode(
+    root: &Path,
+    path: &Path,
+    pre_upgrade_merged: &FxHashMap<PathBuf, Value>,
+) -> Option<String> {
+    let (actual_ancestors, _) = support::migration_extends_order(root, path).ok()?;
+    actual_ancestors.iter().rev().find_map(|ancestor| {
+        let value = pre_upgrade_merged.get(ancestor)?;
+        value
+            .pointer("/duplication/mode")
+            .or_else(|| value.pointer("/duplicates/mode"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    })
 }

@@ -108,7 +108,6 @@ pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<
         }
         let paths = section(config, "baselines")?;
         let name = match name {
-            "deadCode" => "dead_code",
             "dupes" => "duplication",
             _ => name,
         };
@@ -118,7 +117,7 @@ pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<
         {
             return Err(format!("Conflicting paths for baselines.{name}"));
         }
-        let command = if name == "dead_code" {
+        let command = if name == "deadCode" {
             "dead-code"
         } else {
             name
@@ -412,20 +411,21 @@ pub(super) fn reconcile_inherited_normalization(
     effective: &Value,
     pre_upgrade: &Value,
 ) -> Result<(), String> {
-    let resolved_of = |source: &Value| -> Result<support::DuplicationSettings, String> {
-        let mut copy = source.clone();
-        super::config_names::to_v4(&mut copy)?;
-        let mut dup = copy["duplication"].take();
-        if let Some(section) = dup.as_object_mut() {
-            section.remove("ignoredClones");
-        }
-        support::duplication_settings((!dup.is_null()).then_some(&dup))
-    };
-    let before_settings = resolved_of(pre_upgrade)?;
+    let resolved_of =
+        |source: &Value, v3_defaults: bool| -> Result<support::DuplicationSettings, String> {
+            let mut copy = source.clone();
+            super::config_names::to_v4(&mut copy)?;
+            let mut dup = copy["duplication"].take();
+            if let Some(section) = dup.as_object_mut() {
+                section.remove("ignoredClones");
+            }
+            support::duplication_settings((!dup.is_null()).then_some(&dup), v3_defaults)
+        };
+    let before_settings = resolved_of(pre_upgrade, true)?;
     let mut post = effective.clone();
     super::config_names::to_v4(&mut post)?;
     apply_upgraded_duplication(config, &mut post);
-    let after_settings = resolved_of(&post)?;
+    let after_settings = resolved_of(&post, false)?;
 
     let want = &before_settings.resolved;
     let got = &after_settings.resolved;
@@ -469,18 +469,63 @@ pub(super) fn keep_own_v3_mode(
     config: &mut Value,
     before: &Value,
     effective: &Value,
+    parent_mode: Option<&str>,
 ) -> Result<(), String> {
     if before.get("extends").is_none() {
         return Ok(());
     }
     let mut own = before.clone();
     super::config_names::to_v4(&mut own)?;
-    let section = own["duplication"].take();
+    let mut section = own["duplication"].take();
     if !matches!(
         section["mode"].as_str(),
         Some("strict" | "mild" | "weak" | "semantic")
     ) {
         return Ok(());
+    }
+    // When no ancestor sets `duplication.mode`, every inherited normalization
+    // flag was authored directly (not synthesized by an earlier v4 migration).
+    let Some(parent_mode) = parent_mode else {
+        return Ok(());
+    };
+    // Even when an ancestor sets `duplication.mode`, an earlier v4 migration
+    // never synthesizes `false` for ignore* flags, `true` for
+    // `consistentIdentifiers`, or `ignoreNumericValues: true` on non-`loose`
+    // modes, so preserve those explicit parent overrides.
+    let mut inherited = effective.clone();
+    super::config_names::to_v4(&mut inherited)?;
+    if let Some(inherited_norm) = inherited
+        .pointer("/duplication/normalization")
+        .and_then(Value::as_object)
+        && let Some(section_obj) = section.as_object_mut()
+    {
+        for (key, explicit_val) in [
+            ("ignoreIdentifiers", false),
+            ("ignoreStringValues", false),
+            ("ignoreNumericValues", false),
+            ("consistentIdentifiers", true),
+        ] {
+            if inherited_norm.get(key) == Some(&Value::Bool(explicit_val)) {
+                let norm = section_obj
+                    .entry("normalization")
+                    .or_insert_with(|| json!({}));
+                if let Some(norm_obj) = norm.as_object_mut() {
+                    norm_obj.entry(key).or_insert(Value::Bool(explicit_val));
+                }
+            }
+        }
+        if parent_mode != "loose"
+            && inherited_norm.get("ignoreNumericValues") == Some(&Value::Bool(true))
+        {
+            let norm = section_obj
+                .entry("normalization")
+                .or_insert_with(|| json!({}));
+            if let Some(norm_obj) = norm.as_object_mut() {
+                norm_obj
+                    .entry("ignoreNumericValues")
+                    .or_insert(Value::Bool(true));
+            }
+        }
     }
     reconcile_inherited_normalization(config, effective, &json!({"duplication": section}))
 }
@@ -595,7 +640,7 @@ pub(super) fn upgrade_duplication(
     if !pin && unset {
         return Ok(pinned);
     }
-    let settings = support::duplication_settings((!current.is_null()).then_some(&current))?;
+    let settings = support::duplication_settings((!current.is_null()).then_some(&current), true)?;
     let section = section(config, "duplication")?;
     if !mode_upgraded {
         if let Some(mode) = v4_mode(&current) {
@@ -687,7 +732,36 @@ mod tests {
         ] {
             let upgraded = migrate(json!({"duplication":old}), false).unwrap();
             assert_eq!(upgraded["duplication"], new, "{old}");
+            support::load_upgraded_settings(&upgraded)
+                .unwrap_or_else(|err| panic!("migrated config for {old} failed to load: {err}"));
         }
+    }
+
+    #[test]
+    fn baselines_dead_code_stays_camel_case_and_snake_case_migrates() {
+        let camel = json!({"baselines":{"deadCode":"baselines/dead.json"}});
+        let kept = migrate(camel.clone(), false).unwrap();
+        assert_eq!(kept, camel);
+        assert_eq!(
+            support::load_upgraded_settings(&kept)
+                .unwrap()
+                .baselines
+                .dead_code
+                .as_deref(),
+            Some("baselines/dead.json")
+        );
+
+        let snake = json!({"baselines":{"dead_code":"baselines/dead.json"}});
+        let migrated = migrate(snake, false).unwrap();
+        assert_eq!(migrated, camel);
+        assert_eq!(
+            support::load_upgraded_settings(&migrated)
+                .unwrap()
+                .baselines
+                .dead_code
+                .as_deref(),
+            Some("baselines/dead.json")
+        );
     }
 
     #[test]

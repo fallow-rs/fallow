@@ -114,16 +114,47 @@ const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
   "exact",
   "structural",
   "loose",
-  "strict",
-  "mild",
-  "weak",
-  "semantic",
 ]);
 
+const REMOVED_DUPLICATION_MODE_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
+  ["strict", "`exact`"],
+  ["mild", "`exact`"],
+  [
+    "weak",
+    "`exact` with `duplication.normalization.ignoreStringValues: true` in your Fallow config",
+  ],
+  [
+    "semantic",
+    "`loose` (set `duplication.normalization.consistentIdentifiers: false` in your Fallow config to keep v3 matches)",
+  ],
+]);
+
+const warnedRemovedDuplicationModes = new Set<string>();
+
+const warnRemovedDuplicationMode = (mode: string, replacement: string): void => {
+  if (warnedRemovedDuplicationModes.has(mode)) {
+    return;
+  }
+  warnedRemovedDuplicationModes.add(mode);
+  void vscode.window.showWarningMessage(
+    `Fallow: \`fallow.duplication.mode\` value \`${mode}\` was removed in v4. Use ${replacement}.`,
+  );
+};
+
 export const getDuplicationModeOverride = (): DuplicationMode | undefined => {
-  const value = getConfiguredValue<DuplicationMode>("duplication.mode");
-  // A hand-edited settings.json can contain a mode the server cannot use.
-  return value !== undefined && DUPLICATION_MODES.has(value) ? value : undefined;
+  const value = getConfiguredValue<unknown>("duplication.mode");
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  if (DUPLICATION_MODES.has(value)) {
+    return value as DuplicationMode;
+  }
+  const normalized = value.trim().toLowerCase();
+  const replacement = REMOVED_DUPLICATION_MODE_REPLACEMENTS.get(normalized);
+  if (replacement !== undefined) {
+    warnRemovedDuplicationMode(normalized, replacement);
+  }
+  return undefined;
 };
 
 export const getDuplicationNearOverride = (): boolean | undefined =>

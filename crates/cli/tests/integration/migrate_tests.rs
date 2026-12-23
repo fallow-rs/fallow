@@ -876,7 +876,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(
         config["baselines"],
-        serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
+        serde_json::json!({"deadCode":"dead.json","health":"health.json","duplication":"dup.json"})
     );
     assert_eq!(config["duplication"]["mode"], "exact");
     assert_eq!(config["rules"]["unused-export"], "off");
@@ -1774,7 +1774,8 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
     // The migration upgrades local extended parents before children.
     for base in [
         r#"{"workspaces":{"packages":["packages/*"]}}"#,
-        r#"{"baselines":{"deadCode":"dead.json"}}"#,
+        r#"{"baselines":{"dead_code":"dead.json"}}"#,
+        r#"{"duplication":{"mode":"weak"}}"#,
         r#"{"rules":{"unused-exports":"off"}}"#,
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -3358,9 +3359,9 @@ fn migrate_v4_extends_containment_normalization_and_overrides() {
             serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
                 .unwrap();
         assert_eq!(base["rules"]["unused-export"], "warn");
-        assert_eq!(base["baselines"]["dead_code"], "base.json");
+        assert_eq!(base["baselines"]["deadCode"], "base.json");
         assert_eq!(child["rules"]["unused-export"], "error");
-        assert_eq!(child["baselines"]["dead_code"], "child.json");
+        assert_eq!(child["baselines"]["deadCode"], "child.json");
     }
 }
 

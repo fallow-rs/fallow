@@ -351,24 +351,28 @@ fn parse_duplication_mode(
     let Some(value) = value else {
         return Ok(None);
     };
-    match normalize_enum_literal(&value).as_str() {
-        "exact" | "strict" | "mild" => Ok(Some(fallow_config::DetectionMode::Exact)),
+    let normalized = normalize_enum_literal(&value);
+    match normalized.as_str() {
+        "exact" => Ok(Some(fallow_config::DetectionMode::Exact)),
         "structural" => Ok(Some(fallow_config::DetectionMode::Structural)),
-        "weak" => Ok(Some(fallow_config::DetectionMode::Weak)),
-        "loose" | "semantic" => Ok(Some(fallow_config::DetectionMode::Loose)),
-        _ => Err(invalid_enum_value(
-            "mode",
-            &value,
-            &[
-                "exact",
-                "structural",
-                "loose",
-                "strict",
-                "mild",
-                "weak",
-                "semantic",
-            ],
-        )),
+        "loose" => Ok(Some(fallow_config::DetectionMode::Loose)),
+        _ => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(&normalized) {
+                Err(napi::Error::new(
+                    Status::InvalidArg,
+                    format!(
+                        "mode '{}' was removed in v4. Use {replacement}.",
+                        value.trim()
+                    ),
+                ))
+            } else {
+                Err(invalid_enum_value(
+                    "mode",
+                    &value,
+                    &["exact", "structural", "loose"],
+                ))
+            }
+        }
     }
 }
 
@@ -1521,7 +1525,7 @@ mod tests {
         assert_eq!(error.status, Status::InvalidArg);
         assert_eq!(
             error.reason,
-            "invalid `mode` value `strictest`; expected one of: exact, structural, loose, strict, mild, weak, semantic"
+            "invalid `mode` value `strictest`; expected one of: exact, structural, loose"
         );
     }
 
@@ -1678,7 +1682,7 @@ mod tests {
     #[test]
     fn duplication_options_map_modes_thresholds_and_flags() {
         let options = to_api(DuplicationOptions {
-            mode: Some(" SEMANTIC ".to_string()),
+            mode: Some(" LOOSE ".to_string()),
             near: Some(true),
             min_tokens: Some(30),
             min_lines: Some(4),
@@ -1707,6 +1711,30 @@ mod tests {
         assert_eq!(options.cross_language, Some(true));
         assert_eq!(options.ignore_imports, Some(true));
         assert_eq!(options.top, Some(7));
+    }
+
+    #[test]
+    fn duplication_options_reject_removed_v3_modes_with_exact_replacements() {
+        for (mode, replacement) in [
+            ("strict", "exact"),
+            ("mild", "exact"),
+            ("weak", "exact with normalization.ignoreStringValues: true"),
+            (
+                "semantic",
+                "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
+            ),
+        ] {
+            let err = parse_duplication_mode(Some(mode.to_string()))
+                .expect_err(&format!("mode {mode} must fail"));
+            assert_eq!(err.status, Status::InvalidArg);
+            assert!(
+                err.reason.contains(&format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )),
+                "{mode}: {}",
+                err.reason
+            );
+        }
     }
 
     #[test]

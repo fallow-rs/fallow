@@ -1170,7 +1170,50 @@ fn curated_subcommand_help(command_path: &str) -> Option<String> {
     }
 }
 
+fn removed_duplication_mode_cli_error(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let replacement = fallow_config::removed_v3_mode_replacement(trimmed)?;
+    let cli_replacement = match trimmed.to_ascii_lowercase().as_str() {
+        "strict" | "mild" => "--mode exact".to_owned(),
+        "weak" => {
+            "--mode exact with duplication.normalization.ignoreStringValues: true in your config"
+                .to_owned()
+        }
+        "semantic" => {
+            "--mode loose (set duplication.normalization.consistentIdentifiers: false in your config to keep v3 matches)"
+                .to_owned()
+        }
+        _ => replacement.to_owned(),
+    };
+    Some(format!(
+        "--mode {trimmed} was removed in v4. Use {cli_replacement}."
+    ))
+}
+
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+    if err.kind() == clap::error::ErrorKind::InvalidValue
+        && first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+            .as_deref()
+            == Some("duplication")
+        && let Some(clap::error::ContextValue::String(arg)) =
+            err.get(clap::error::ContextKind::InvalidArg)
+        && (arg == "--mode" || arg.starts_with("--mode ") || arg.starts_with("--mode="))
+        && let Some(clap::error::ContextValue::String(value)) =
+            err.get(clap::error::ContextKind::InvalidValue)
+        && let Some(message) = removed_duplication_mode_cli_error(value)
+    {
+        let output = if parse_error_uses_json_envelope(std::env::args_os(), 2) {
+            fallow_config::OutputFormat::Json
+        } else {
+            parse_error_output_format(std::env::args_os().skip(1))
+        };
+        return crate::error::emit_programmatic_error(
+            &fallow_output::ProgrammaticError::new(message, 2)
+                .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
+            output,
+            parse_error_json_style(std::env::args_os().skip(1)),
+        );
+    }
     // Clap identifies the offending argument, so a path after `--` cannot
     // trigger a migration error.
     if err.kind() == clap::error::ErrorKind::UnknownArgument

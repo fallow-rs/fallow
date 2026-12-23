@@ -73,7 +73,7 @@ export interface ArchitectureOptions extends AnalysisOptions, ReportOptions {
   files?: string[];
 }
 
-export type DuplicationMode = 'exact' | 'structural' | 'loose' | 'strict' | 'mild' | 'weak' | 'semantic';
+export type DuplicationMode = 'exact' | 'structural' | 'loose';
 
 export interface DuplicationOptions extends AnalysisOptions, ReportOptions {
   /** Select duplication rules or groups, such as ["code-duplication"] or ["suppressions"]. An empty list selects none. */

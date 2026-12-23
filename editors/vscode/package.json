@@ -778,21 +778,13 @@
           "enum": [
             "exact",
             "structural",
-            "loose",
-            "strict",
-            "mild",
-            "weak",
-            "semantic"
+            "loose"
           ],
           "description": "Duplication detection mode.",
           "enumDescriptions": [
             "Match exact AST tokens",
             "Allow consistent local renames",
-            "Normalize all names and literals",
-            "Deprecated alias for exact",
-            "Deprecated alias for exact",
-            "Deprecated alias for exact with normalized strings",
-            "Deprecated alias for loose"
+            "Normalize all names and literals"
           ]
         },
         "fallow.duplication.near": {

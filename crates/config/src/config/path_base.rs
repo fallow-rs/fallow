@@ -78,7 +78,7 @@ const PATHS: &[(&str, Kind)] = &[
     ("boundaries.zones.root", ZoneRoot),
     ("boundaries.coverage.allowUnmatched", Glob),
     ("codeowners", File),
-    ("baselines.dead_code", State),
+    ("baselines.deadCode", State),
     ("baselines.health", State),
     ("baselines.duplication", State),
     ("cache.dir", State),
@@ -122,7 +122,7 @@ impl FallowConfig {
         [
             (self.codeowners.clone(), "codeowners"),
             (coverage, "health.coverage"),
-            (self.baselines.dead_code.clone(), "baselines.dead_code"),
+            (self.baselines.dead_code.clone(), "baselines.deadCode"),
             (self.baselines.health.clone(), "baselines.health"),
             (self.baselines.duplication.clone(), "baselines.duplication"),
         ]

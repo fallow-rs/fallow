@@ -419,9 +419,30 @@ pub fn duplication_call(
         params,
         DUPLICATION_PARAMS,
     )?;
+    let mode = match params.mode.as_deref() {
+        None | Some("") => None,
+        Some("exact") => Some("mild"),
+        Some("loose") => Some("semantic"),
+        Some("structural") => {
+            return Err(super::validation_error_body(
+                "mode 'structural' has no equivalent in cargo-fallow (Cargo-only projects). Valid values: exact, loose"
+                    .to_owned(),
+            ));
+        }
+        Some(mode) => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(mode) {
+                return Err(super::validation_error_body(format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )));
+            }
+            return Err(super::validation_error_body(format!(
+                "Invalid mode '{mode}'. Valid values: exact, loose"
+            )));
+        }
+    };
     let threshold = super::duplication_threshold_from_param(params.threshold)?;
     let mut args = base_args("dupes", manifest);
-    push_value(&mut args, "--mode", params.mode.as_deref());
+    push_value(&mut args, "--mode", mode);
     push_value(&mut args, "--min-tokens", params.min_tokens);
     push_value(&mut args, "--min-lines", params.min_lines);
     push_value(&mut args, "--threshold", threshold);
@@ -683,35 +704,89 @@ mod tests {
 
     #[test]
     fn duplication_maps_the_supported_params_to_flags() {
-        let params = FindDuplicationParams {
+        for (input, flag_value) in [("exact", "mild"), ("loose", "semantic")] {
+            let params = FindDuplicationParams {
+                root: Some("/repo".into()),
+                mode: Some(input.into()),
+                min_tokens: Some(40),
+                min_lines: Some(4),
+                threshold: Some(2.5),
+                ..FindDuplicationParams::default()
+            };
+            let call = duplication_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
+            assert_eq!(call.tool, "analyze");
+            assert_eq!(
+                call.args,
+                [
+                    "dupes",
+                    "--manifest-path",
+                    "/repo/Cargo.toml",
+                    "--format",
+                    "json",
+                    "--quiet",
+                    "--mode",
+                    flag_value,
+                    "--min-tokens",
+                    "40",
+                    "--min-lines",
+                    "4",
+                    "--threshold",
+                    "2.5"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn duplication_rejects_structural_and_removed_v3_modes_on_cargo_roots() {
+        let structural = FindDuplicationParams {
             root: Some("/repo".into()),
-            mode: Some("semantic".into()),
-            min_tokens: Some(40),
-            min_lines: Some(4),
-            threshold: Some(2.5),
+            mode: Some("structural".into()),
             ..FindDuplicationParams::default()
         };
-        let call = duplication_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "analyze");
-        assert_eq!(
-            call.args,
-            [
-                "dupes",
-                "--manifest-path",
-                "/repo/Cargo.toml",
-                "--format",
-                "json",
-                "--quiet",
-                "--mode",
-                "semantic",
-                "--min-tokens",
-                "40",
-                "--min-lines",
-                "4",
-                "--threshold",
-                "2.5"
-            ]
+        let err = duplication_call(&structural, Path::new("/repo/Cargo.toml"))
+            .expect_err("structural must be rejected on Cargo-only roots");
+        assert!(
+            err.contains("structural") && err.contains("exact") && err.contains("loose"),
+            "{err}"
         );
+
+        let unknown = FindDuplicationParams {
+            root: Some("/repo".into()),
+            mode: Some("aggressive".into()),
+            ..FindDuplicationParams::default()
+        };
+        let err = duplication_call(&unknown, Path::new("/repo/Cargo.toml"))
+            .expect_err("unknown mode must be rejected on Cargo-only roots");
+        assert!(
+            err.contains("Invalid mode 'aggressive'. Valid values: exact, loose")
+                && !err.contains("structural"),
+            "{err}"
+        );
+
+        for (mode, replacement) in [
+            ("strict", "exact"),
+            ("mild", "exact"),
+            ("weak", "exact with normalization.ignoreStringValues: true"),
+            (
+                "semantic",
+                "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
+            ),
+        ] {
+            let params = FindDuplicationParams {
+                root: Some("/repo".into()),
+                mode: Some(mode.into()),
+                ..FindDuplicationParams::default()
+            };
+            let err = duplication_call(&params, Path::new("/repo/Cargo.toml"))
+                .expect_err(&format!("{mode} must be rejected"));
+            assert!(
+                err.contains(&format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )),
+                "{mode}: {err}"
+            );
+        }
     }
 
     #[test]

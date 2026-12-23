@@ -60,7 +60,7 @@ fn unused_export_count(json: &serde_json::Value) -> usize {
 
 #[test]
 fn dead_code_reads_the_dead_code_baseline_from_the_config() {
-    let dir = project(r#"{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}"#);
     std::fs::create_dir_all(dir.path().join("fallow-baselines")).expect("baseline dir");
     save(&dir, "dead-code", "fallow-baselines/dead-code.json");
 
@@ -94,7 +94,7 @@ fn health_and_duplication_read_their_baselines_from_the_config() {
 #[test]
 fn the_bare_run_reads_every_section_baseline_from_the_config() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
@@ -116,13 +116,13 @@ fn the_bare_run_reads_every_section_baseline_from_the_config() {
 
 #[test]
 fn a_missing_config_baseline_fails_with_the_save_command() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     let output = run(&dir, &["dead-code"]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     let json = parse_json(&output);
     let message = json["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("baselines.dead_code names dead-code.json")
+        message.contains("baselines.deadCode names dead-code.json")
             && message.contains("fallow dead-code --save-baseline dead-code.json"),
         "{json}"
     );
@@ -130,7 +130,7 @@ fn a_missing_config_baseline_fails_with_the_save_command() {
 
 #[test]
 fn a_save_run_does_not_read_the_config_baseline() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     save(&dir, "dead-code", "dead-code.json");
     // A second save writes every current finding again. A run that read the
     // config baseline first would write a file without the unused export.
@@ -162,11 +162,11 @@ fn removed_keys_fail_with_migration_advice() {
     for (config, replacement) in [
         (
             r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#,
-            "baselines.dead_code",
+            "baselines.deadCode",
         ),
         (
-            r#"{"baselines":{"deadCode":"old.json"}}"#,
-            "baselines.dead_code",
+            r#"{"baselines":{"dead_code":"old.json"}}"#,
+            "baselines.deadCode",
         ),
         (r#"{"audit":{"healthBaseline":null}}"#, "baselines.health"),
         (
@@ -186,7 +186,7 @@ fn removed_keys_fail_with_migration_advice() {
 #[test]
 fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
     let dir = project(
-        r#"{"baselines":{"health":"all.json","dead_code":"all.json","duplication":"all.json"}}"#,
+        r#"{"baselines":{"health":"all.json","deadCode":"all.json","duplication":"all.json"}}"#,
     );
     for command in ["dead-code", "architecture", "health", "duplication"] {
         save(&dir, command, "all.json");
@@ -263,7 +263,7 @@ fn a_skipped_analysis_does_not_read_its_missing_config_baseline() {
 
 #[test]
 fn baselines_prune_reads_the_baselines_section() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     save(&dir, "dead-code", "dead-code.json");
     let output = run(&dir, &["config", "baselines", "prune", "--check"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
@@ -274,7 +274,7 @@ fn baselines_prune_reads_the_baselines_section() {
 #[test]
 fn baseline_staleness_names_the_source_of_the_baseline_path() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
@@ -309,7 +309,7 @@ fn baseline_staleness_names_the_source_of_the_baseline_path() {
 
 #[test]
 fn audit_names_the_config_section_of_each_baseline() {
-    let dir = project(r#"{"baselines":{"health":"health.json","dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"health":"health.json","deadCode":"dead-code.json"}}"#);
     git(dir.path(), &["init", "-b", "main"]);
     commit_all(dir.path(), "initial");
     save(&dir, "dead-code", "dead-code.json");

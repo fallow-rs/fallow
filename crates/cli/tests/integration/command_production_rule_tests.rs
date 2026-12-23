@@ -253,7 +253,7 @@ fn baselines_prune_production_rule_is_unchanged() {
     let root = dir.path();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production": true, "baselines": {"dead_code": "baseline.json"}}"#,
+        r#"{"production": true, "baselines": {"deadCode": "baseline.json"}}"#,
     )
     .unwrap();
     // The save runs without the variable, so the baseline has the production

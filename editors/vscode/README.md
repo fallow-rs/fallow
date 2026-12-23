@@ -100,7 +100,7 @@ approved to `fallow fix --plan -`.
 | `fallow.duplication.minTokens` | `50` | Minimum token count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minOccurrences` | `2` | Minimum number of occurrences before a clone group is reported. Defaults to `2` (every duplicated pair). Raise to `3`+ to focus on widespread duplication and skip context-sensitive pairs. |
-| `fallow.duplication.mode` | `"exact"` | Select `exact`, `structural` or `loose`. The extension also accepts the deprecated aliases `strict`, `mild`, `weak` and `semantic`. |
+| `fallow.duplication.mode` | `"exact"` | Select `exact`, `structural` or `loose`. |
 | `fallow.duplication.skipLocal` | `false` | Report only the clone groups with instances in two or more directories. |
 | `fallow.duplication.crossLanguage` | `false` | Compare TypeScript and JavaScript files after stripping TypeScript type annotations. |
 | `fallow.duplication.ignoreImports` | `true` | Exclude imports, re-exports and top-level static `require` bindings from duplicate-code detection. When unset, the project config decides. |

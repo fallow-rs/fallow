@@ -318,8 +318,7 @@ pub struct DuplicationArgs {
     #[command(flatten)]
     pub rules: crate::rule_selection_args::RuleSelectionArgs<4>,
     /// Match exact tokens (default), local renames (structural) or all names
-    /// and literals (loose). The v3 aliases strict, mild, weak and semantic
-    /// are deprecated.
+    /// and literals (loose).
     #[arg(long, help_heading = "Detection")]
     pub mode: Option<DuplicationMode>,
 

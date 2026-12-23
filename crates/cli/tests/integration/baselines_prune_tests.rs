@@ -20,7 +20,7 @@ use tempfile::TempDir;
 
 const CONFIG: &str = r#"{
   "baselines": {
-    "dead_code": "baselines/dead-code.json",
+    "deadCode": "baselines/dead-code.json",
     "health": "baselines/health.json",
     "duplication": "baselines/duplication.json"
   }
@@ -357,7 +357,7 @@ fn prune_without_a_configured_baseline_exits_2() {
     let (output, _) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.stdout.contains("baselines.dead_code"),
+        output.stdout.contains("baselines.deadCode"),
         "{}",
         output.stdout
     );

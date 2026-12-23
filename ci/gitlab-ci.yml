@@ -265,7 +265,24 @@ variables:
         while read -r name replacement; do
           variable=$name
           if [ -n "${!variable:-}" ]; then
-            echo "ERROR: Fallow v4 removed $name. Use $replacement."
+            if [ "$name" = FALLOW_DUPES_MODE ]; then
+              case "$(printf '%s' "${!variable}" | tr '[:upper:]' '[:lower:]')" in
+                strict|mild)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"exact\"."
+                  ;;
+                weak)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"exact\" with duplication.normalization.ignoreStringValues: true."
+                  ;;
+                semantic)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"loose\" (set duplication.normalization.consistentIdentifiers: false to keep v3 matches)."
+                  ;;
+                *)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement (exact, structural, or loose)."
+                  ;;
+              esac
+            else
+              echo "ERROR: Fallow v4 removed $name. Use $replacement."
+            fi
             failed=true
           fi
         done <<'REMOVED'

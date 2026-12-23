@@ -13,11 +13,11 @@ const REMOVED: &[(&str, &str, &str)] = &[
     ("baselines", "dupes", "baselines.duplication"),
     ("workspaces", "packages", "workspaces.patterns"),
     ("audit", "failOnWarnings", "audit.failOnFindings"),
-    ("audit", "deadCodeBaseline", "baselines.dead_code"),
+    ("audit", "deadCodeBaseline", "baselines.deadCode"),
     ("audit", "healthBaseline", "baselines.health"),
     ("audit", "dupesBaseline", "baselines.duplication"),
     ("regression", "baseline", "the --regression-baseline option"),
-    ("baselines", "deadCode", "baselines.dead_code"),
+    ("baselines", "dead_code", "baselines.deadCode"),
 ];
 
 fn has(value: &serde_json::Value, section: &str, key: &str) -> bool {
@@ -38,7 +38,8 @@ fn has_removed_email_mode_hash(value: &serde_json::Value) -> bool {
         == Some("hash")
 }
 
-/// Refuse a merged config with a removed key. `path` is the project config.
+/// Refuse a merged config with a removed key, email mode, or v3 duplication
+/// mode. `path` is the project config.
 pub(super) fn check(
     path: &Path,
     merged: &serde_json::Value,
@@ -62,6 +63,21 @@ pub(super) fn check(
         let advice = advice(path, local_values, has_removed_email_mode_hash);
         return Err(miette::miette!(
             "health.ownership.emailMode \"hash\" was removed in v4. Use \"anonymized\". {advice}"
+        ));
+    }
+    if let Some(mode) = merged
+        .pointer("/duplication/mode")
+        .and_then(serde_json::Value::as_str)
+        && let Some(replacement) = crate::removed_v3_mode_replacement(mode)
+    {
+        let advice = advice(path, local_values, |value| {
+            value
+                .pointer("/duplication/mode")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case(mode))
+        });
+        return Err(miette::miette!(
+            "duplication.mode '{mode}' was removed in v4. Use {replacement}. {advice}"
         ));
     }
     Ok(())
@@ -179,6 +195,96 @@ mod tests {
                 "health.ownership.emailMode \"hash\" was removed in v4. Use \"anonymized\". {}",
                 fallow_types::MIGRATE_V4_HINT
             )
+        );
+    }
+
+    #[test]
+    fn baselines_dead_code_camel_case_loads_and_snake_case_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let config = root.join(".fallowrc.json");
+
+        std::fs::write(
+            &config,
+            r#"{"baselines":{"deadCode":"baselines/dead.json"}}"#,
+        )
+        .unwrap();
+        let loaded = FallowConfig::load_for_root(&config, &root, ConfigLoadOptions::new(false))
+            .expect("3.59.1 baselines.deadCode must load directly in v4");
+        assert_eq!(
+            loaded.baselines.dead_code.as_deref(),
+            Some("baselines/dead.json")
+        );
+
+        std::fs::write(
+            &config,
+            r#"{"baselines":{"dead_code":"baselines/dead.json"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load_error(&root),
+            format!(
+                "baselines.dead_code was removed in v4. Use baselines.deadCode. {}",
+                fallow_types::MIGRATE_V4_HINT
+            )
+        );
+    }
+
+    #[test]
+    fn removed_duplication_modes_name_exact_replacements_and_extended_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let config = root.join(".fallowrc.json");
+
+        for (mode, replacement) in [
+            ("strict", "exact"),
+            ("mild", "exact"),
+            ("weak", "exact with normalization.ignoreStringValues: true"),
+            (
+                "semantic",
+                "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
+            ),
+        ] {
+            std::fs::write(&config, format!(r#"{{"duplication":{{"mode":"{mode}"}}}}"#)).unwrap();
+            assert_eq!(
+                load_error(&root),
+                format!(
+                    "duplication.mode '{mode}' was removed in v4. Use {replacement}. {}",
+                    fallow_types::MIGRATE_V4_HINT
+                )
+            );
+        }
+
+        // TOML config is rejected identically.
+        let toml_path = root.join("fallow.toml");
+        std::fs::write(&toml_path, "[duplication]\nmode = \"weak\"\n").unwrap();
+        let toml_err =
+            FallowConfig::load_for_root(&toml_path, &root, ConfigLoadOptions::new(false))
+                .unwrap_err()
+                .to_string();
+        assert_eq!(
+            toml_err,
+            format!(
+                "duplication.mode 'weak' was removed in v4. Use exact with normalization.ignoreStringValues: true. {}",
+                fallow_types::MIGRATE_V4_HINT
+            )
+        );
+
+        // Inherited via extends names the extended file.
+        std::fs::write(
+            root.join("base.json"),
+            r#"{"duplication":{"mode":"semantic"}}"#,
+        )
+        .unwrap();
+        std::fs::write(&config, r#"{"extends":"./base.json"}"#).unwrap();
+        let extended_err = load_error(&root);
+        assert!(
+            extended_err.contains(
+                "duplication.mode 'semantic' was removed in v4. Use loose (set normalization.consistentIdentifiers: false to keep v3 matches)."
+            )
+                && extended_err.contains("extended file base.json")
+                && extended_err.contains(fallow_types::MIGRATE_V4_HINT),
+            "{extended_err}"
         );
     }
 }

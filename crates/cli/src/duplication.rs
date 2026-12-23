@@ -17,13 +17,9 @@ use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum DuplicationMode {
-    #[value(alias = "strict", alias = "mild")]
     Exact,
     Structural,
-    #[value(alias = "semantic")]
     Loose,
-    #[value(hide = true)]
-    Weak,
 }
 
 impl From<DuplicationMode> for fallow_config::DetectionMode {
@@ -32,7 +28,6 @@ impl From<DuplicationMode> for fallow_config::DetectionMode {
             DuplicationMode::Exact => Self::Exact,
             DuplicationMode::Structural => Self::Structural,
             DuplicationMode::Loose => Self::Loose,
-            DuplicationMode::Weak => Self::Weak,
         }
     }
 }
@@ -43,7 +38,6 @@ impl From<fallow_config::DetectionMode> for DuplicationMode {
             fallow_config::DetectionMode::Exact => Self::Exact,
             fallow_config::DetectionMode::Structural => Self::Structural,
             fallow_config::DetectionMode::Loose => Self::Loose,
-            fallow_config::DetectionMode::Weak => Self::Weak,
         }
     }
 }
@@ -1482,7 +1476,6 @@ mod tests {
         for (cli_mode, expected) in [
             (DuplicationMode::Exact, DetectionMode::Exact),
             (DuplicationMode::Structural, DetectionMode::Structural),
-            (DuplicationMode::Weak, DetectionMode::Weak),
             (DuplicationMode::Loose, DetectionMode::Loose),
         ] {
             let opts = default_opts_for_config(&root, cli_mode);

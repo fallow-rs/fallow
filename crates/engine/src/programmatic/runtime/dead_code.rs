@@ -247,7 +247,7 @@ pub fn run_dead_code_with_baseline(
 }
 
 /// Record the dead-code baseline of a dead-code run: `baseline` when the
-/// caller passed one, else the `baselines.dead_code` key, as `fallow
+/// caller passed one, else the `baselines.deadCode` key, as `fallow
 /// dead-code` and `fallow architecture` read it.
 fn load_dead_code_baseline(
     resolved: &ProgrammaticAnalysisContext,

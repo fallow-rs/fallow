@@ -192,12 +192,12 @@ mod tests {
         }
     }
 
-    /// `baselines.dead_code` makes `fallow architecture` hide the findings of
+    /// `baselines.deadCode` makes `fallow architecture` hide the findings of
     /// that file. The typed route applies it too, so the tool needs no CLI.
     #[tokio::test]
     async fn config_dead_code_baseline_stays_on_the_typed_route() {
         use super::super::api_runtime::{baselines_config_project, typed_result_json};
-        let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
+        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
         let params = ArchitectureParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),

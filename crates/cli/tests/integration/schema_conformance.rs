@@ -754,7 +754,7 @@ fn maintenance_fixture() -> TempDir {
     );
     write(
         "stale.json",
-        r#"{"baselines":{"dead_code":"dead-code-baseline.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead-code-baseline.json"}}"#,
     );
     git(tmp.path(), &["init", "-b", "main"]);
     git(tmp.path(), &["add", "."]);

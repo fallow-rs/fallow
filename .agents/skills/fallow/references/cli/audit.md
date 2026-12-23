@@ -145,7 +145,7 @@ fallow audit \
   --dead-code-baseline fallow-baselines/dead-code.json \
   --health-baseline    fallow-baselines/health.json \
   --duplication-baseline     fallow-baselines/duplication.json
-# Set baselines.dead_code, baselines.health and baselines.duplication in the config to use these paths for each audit.
+# Set baselines.deadCode, baselines.health and baselines.duplication in the config to use these paths for each audit.
 # Use the analysis flags above. The global --baseline and --save-baseline flags exit with code 2 on audit.
 ```
 

@@ -105,7 +105,20 @@ impl Wrapper {
             ));
         }
         let advice = match self.replacement(name)? {
-            Config("duplication.mode") => "Set `duplication.mode` to `exact`, `structural` or `loose` in the Fallow config. V4 reads `strict`, `mild` and `weak` as `exact`, and `semantic` as `loose`".to_owned(),
+            Config("duplication.mode") => match shown.map(str::to_ascii_lowercase).as_deref() {
+                Some("strict" | "mild") => {
+                    "Set `duplication.mode` to `exact` in the Fallow config".to_owned()
+                }
+                Some("weak") => {
+                    "Set `duplication.mode` to `exact` and `duplication.normalization.ignoreStringValues` to `true` in the Fallow config".to_owned()
+                }
+                Some("semantic") => {
+                    "Set `duplication.mode` to `loose` in the Fallow config (set `duplication.normalization.consistentIdentifiers` to `false` to keep v3 matches)".to_owned()
+                }
+                _ => {
+                    "Set `duplication.mode` to `exact`, `structural` or `loose` in the Fallow config. V4 rejects `strict`, `mild`, `weak` and `semantic` (`strict` and `mild` map to `exact`, `weak` maps to `exact` with `duplication.normalization.ignoreStringValues: true`, and `semantic` maps to `loose` with `duplication.normalization.consistentIdentifiers: false` to keep v3 matches)".to_owned()
+                }
+            },
             Config(key) => match shown {
                 Some(value) if !value.contains([',', ' ']) => {
                     format!("Set `{key}` to `{value}` in the Fallow config")

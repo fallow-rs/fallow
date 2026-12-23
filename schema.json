@@ -1083,7 +1083,7 @@
           "default": true
         },
         "mode": {
-          "description": "Token matching mode. Defaults to `exact`. The v3 names `strict`,\n`mild`, `weak` and `semantic` are deprecated aliases.",
+          "description": "Token matching mode (`exact`, `structural`, or `loose`). Defaults to\n`exact`.",
           "oneOf": [
             {
               "description": "Compare AST tokens, names and literals.",
@@ -1096,24 +1096,6 @@
             {
               "description": "Normalize all identifiers and literal values.",
               "const": "loose"
-            },
-            {
-              "description": "Use exact.",
-              "enum": [
-                "strict",
-                "mild"
-              ],
-              "deprecated": true
-            },
-            {
-              "description": "Use exact with ignoreStringValues.",
-              "const": "weak",
-              "deprecated": true
-            },
-            {
-              "description": "Use loose.",
-              "const": "semantic",
-              "deprecated": true
             }
           ],
           "default": "exact"
@@ -5618,7 +5600,7 @@
       "description": "Baseline file paths for each analysis, used by every command that accepts a\nbaseline.",
       "type": "object",
       "properties": {
-        "dead_code": {
+        "deadCode": {
           "description": "Path to the dead-code baseline file created by\n`fallow dead-code --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow dead-code`, `fallow architecture`, bare\n`fallow`, `fallow audit`, and `fallow config baselines prune` if no baseline\nflag is passed.\n\nPass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to\noverride it, or `--no-baseline` to disable it for that run. A missing\nfile fails the run unless you are saving this baseline. Older fallow\nversions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",
