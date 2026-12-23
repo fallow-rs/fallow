@@ -124,12 +124,45 @@ fn nested_jsconfig_decides_only_when_it_has_aliases() {
     );
 }
 
-/// TypeScript looks in `node_modules` when no target of a matching pattern
-/// exists. An alias for local packages can share its scope with an installed
-/// package.
+/// The config that contains the file decides, not the nearest one.
 #[test]
 #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
-fn an_installed_package_that_matches_an_alias_without_a_target_resolves() {
+fn a_jsconfig_that_excludes_the_file_does_not_decide_its_aliases() {
+    let nested = r#"{"include":["src"],"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+    let configs = [
+        ("jsconfig.json", JSCONFIG_PATHS),
+        ("packages/a/jsconfig.json", nested),
+    ];
+    assert_eq!(
+        resolve(&configs, "packages/a/test/index.js", "@/util"),
+        Some("src/util.js")
+    );
+    assert_eq!(
+        resolve(&configs, "packages/a/src/index.js", "@/util"),
+        Some("packages/a/src/util.js")
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn a_wildcard_alias_does_not_match_a_relative_import() {
+    let configs = [(
+        "jsconfig.json",
+        r#"{"compilerOptions":{"paths":{"*":["./src/*"]}}}"#,
+    )];
+    assert_eq!(
+        resolve(&configs, "test/index.js", "util"),
+        Some("src/util.js")
+    );
+    assert_eq!(resolve(&configs, "test/index.js", "./util"), None);
+}
+
+/// An alias can reach a file that is not a module of the project. An alias
+/// pattern can also match an installed package. TypeScript looks in
+/// `node_modules` when no target of the pattern exists.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn aliases_reach_assets_and_do_not_hide_installed_packages() {
     let temp = tempdir().unwrap();
     let root = fs::canonicalize(temp.path()).unwrap();
     for (path, content) in [
@@ -138,6 +171,7 @@ fn an_installed_package_that_matches_an_alias_without_a_target_resolves() {
             r#"{"compilerOptions":{"paths":{"@acme/*":["./src/*"]}}}"#,
         ),
         ("src/index.js", ""),
+        ("src/data.json", "{}"),
         (
             "node_modules/@acme/ui/package.json",
             r#"{"name":"@acme/ui","main":"index.js"}"#,
@@ -154,6 +188,9 @@ fn an_installed_package_that_matches_an_alias_without_a_target_resolves() {
             |specifier| super::resolve_specifier(ctx, &from, specifier, StyleImport::None);
         assert!(
             matches!(resolve("@acme/ui"), ResolveResult::NpmPackage(name) if name == "@acme/ui")
+        );
+        assert!(
+            matches!(resolve("@acme/data.json"), ResolveResult::ExternalFile(path) if path == root.join("src/data.json"))
         );
         assert!(matches!(
             resolve("@acme/gone"),

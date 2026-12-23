@@ -600,7 +600,7 @@ pub(super) enum NearestTsconfig {
 }
 
 /// The config inside the analysed root that contains a source file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ConfigOwner {
     /// No directory from the file up to the root has a config.
     NoConfig,
@@ -609,9 +609,10 @@ pub(super) enum ConfigOwner {
     /// A `tsconfig.json`, or a config that it references. `oxc_resolver`
     /// finds it.
     Tsconfig,
-    /// A `jsconfig.json`. The tsconfig discovery of `oxc_resolver` does not
-    /// know this name, so the reader of this crate applies its `paths`.
-    Jsconfig,
+    /// The path of a `jsconfig.json`, or of a config that it references. The
+    /// tsconfig discovery of `oxc_resolver` does not know this file name, so
+    /// the caller gives the config to the resolver.
+    Jsconfig(Arc<Path>),
 }
 
 /// Session-local cache for tsconfig helper lookups used during import resolution.
@@ -717,10 +718,10 @@ impl TsconfigCache {
     /// Return the config owner of a source file, computing it on first miss.
     pub fn owner(&self, from_file: &Path, compute: impl FnOnce() -> ConfigOwner) -> ConfigOwner {
         if let Some(entry) = self.owners.get(from_file) {
-            return *entry;
+            return entry.clone();
         }
         let owner = compute();
-        self.owners.insert(from_file.to_path_buf(), owner);
+        self.owners.insert(from_file.to_path_buf(), owner.clone());
         owner
     }
 
