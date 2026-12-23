@@ -199,6 +199,18 @@ pub(super) struct RecoveredClones {
 }
 
 impl RecoveredClones {
+    /// Add the keys that a search with other settings found. `keys` gives the
+    /// original order.
+    pub fn add_found(&mut self, keys: &[String], found: Self) {
+        self.renamed.extend(found.renamed);
+        self.omitted = found.omitted;
+        self.kept = keys
+            .iter()
+            .filter(|key| !self.omitted.contains(key))
+            .map(|key| self.renamed.get(key).unwrap_or(key).clone())
+            .collect();
+    }
+
     /// The notes for the config at `display_path`.
     pub fn notes(&self, display_path: &str) -> Vec<String> {
         let mut notes = Vec::new();

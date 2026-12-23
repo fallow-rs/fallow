@@ -2,7 +2,7 @@ use super::{
     BOM, ConfigFormat, ConfigWriteError, ConfigWriteResult, json_to_cst_input, json_to_toml_item,
     json_to_toml_value, parse_toml_document, preserve_line_endings,
 };
-use jsonc_parser::cst::{CstNode, CstObject, CstRootNode};
+use jsonc_parser::cst::{CstArray, CstNode, CstObject, CstRootNode};
 use serde_json::{Map, Value};
 use toml_edit::{Array, TableLike};
 
@@ -80,6 +80,22 @@ fn with_names(before: &Map<String, Value>, renames: &[(String, String)]) -> Map<
         .collect()
 }
 
+fn rename_json_members(object: &CstObject, renames: &[(String, String)]) -> ConfigWriteResult<()> {
+    for (old, new) in renames {
+        let name = object
+            .get(old)
+            .and_then(|prop| prop.name())
+            .ok_or_else(invalid_shape)?;
+        let raw = serde_json::to_string(new).map_err(|_| invalid_shape())?;
+        match (name.as_string_lit(), name.as_word_lit()) {
+            (Some(text), _) => text.set_raw_value(raw),
+            (None, Some(word)) => word.set_raw_value(new.clone()),
+            (None, None) => return Err(invalid_shape()),
+        }
+    }
+    Ok(())
+}
+
 fn edit_json(
     object: &CstObject,
     before: &Map<String, Value>,
@@ -92,18 +108,7 @@ fn edit_json(
         ));
     }
     let renames = renamed_members(before, after, rename);
-    for (old, new) in &renames {
-        let name = object
-            .get(old)
-            .and_then(|prop| prop.name())
-            .ok_or_else(invalid_shape)?;
-        let raw = serde_json::to_string(new).map_err(|_| invalid_shape())?;
-        match (name.as_string_lit(), name.as_word_lit()) {
-            (Some(text), _) => text.set_raw_value(raw),
-            (None, Some(word)) => word.set_raw_value(new.clone()),
-            (None, None) => return Err(invalid_shape()),
-        }
-    }
+    rename_json_members(object, &renames)?;
     let renamed;
     let before = if renames.is_empty() {
         before
@@ -142,24 +147,8 @@ fn edit_json(
             (Some(Value::Array(old)), Value::Array(new))
                 if entry_edits(old, new, rename).is_some() =>
             {
-                let entries = object
-                    .array_value(key)
-                    .ok_or_else(invalid_shape)?
-                    .elements();
-                let edits = entry_edits(old, new, rename).unwrap_or_default();
-                for (entry, edit) in entries.into_iter().zip(edits) {
-                    match edit {
-                        EntryEdit::Keep => {}
-                        EntryEdit::Rename(text) => {
-                            let raw = serde_json::to_string(text).map_err(|_| invalid_shape())?;
-                            entry
-                                .as_string_lit()
-                                .ok_or_else(invalid_shape)?
-                                .set_raw_value(raw);
-                        }
-                        EntryEdit::Remove => remove_json_entry(&entry)?,
-                    }
-                }
+                let array = object.array_value(key).ok_or_else(invalid_shape)?;
+                edit_json_entries(&array, entry_edits(old, new, rename).unwrap_or_default())?;
             }
             (Some(_), _) => object
                 .get(key)
@@ -360,6 +349,24 @@ fn entry_edits<'a>(
         edits.push(edit);
     }
     rest.next().is_none().then_some(edits)
+}
+
+/// Edit the string entries of a JSON array in place.
+fn edit_json_entries(array: &CstArray, edits: Vec<EntryEdit<'_>>) -> ConfigWriteResult<()> {
+    for (entry, edit) in array.elements().iter().zip(edits) {
+        match edit {
+            EntryEdit::Keep => {}
+            EntryEdit::Rename(text) => {
+                let raw = serde_json::to_string(text).map_err(|_| invalid_shape())?;
+                entry
+                    .as_string_lit()
+                    .ok_or_else(invalid_shape)?
+                    .set_raw_value(raw);
+            }
+            EntryEdit::Remove => remove_json_entry(entry)?,
+        }
+    }
+    Ok(())
 }
 
 /// Remove a string entry and its comma from a JSON array. `CstNode::remove`

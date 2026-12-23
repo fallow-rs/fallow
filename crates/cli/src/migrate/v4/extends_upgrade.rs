@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::files::{Edit, Plan};
 use super::support::{self, render_config_edits};
 use super::{
-    config, config_format, config_paths, extract_embedded_regression, parse, promoted, security,
-    shown_path, take_ignored_clones, v4_spelling,
+    config, config_format, config_names, config_paths, extract_embedded_regression, parse,
+    promoted, security, shown_path, take_ignored_clones, v4_spelling,
 };
 
 pub(super) struct LocalExtendsState {
@@ -29,9 +29,8 @@ pub(super) fn upgrade_local_extends(
 ) -> Result<LocalExtendsState, String> {
     let mut overrides = FxHashMap::default();
     let mut handled = FxHashSet::default();
-    if let Ok(canonical) = dunce::canonicalize(path) {
-        handled.insert(canonical);
-    }
+    let entry = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    handled.insert(entry.clone());
     if before.get("extends").is_none() {
         return Ok(LocalExtendsState {
             overrides,
@@ -42,7 +41,7 @@ pub(super) fn upgrade_local_extends(
     let (ancestors, pre_upgrade_merged) = support::migration_extends_order(&plan.root, path)?;
     for ancestor in ancestors {
         handled.insert(ancestor.clone());
-        upgrade_ancestor(plan, &ancestor, &pre_upgrade_merged, &mut overrides)?;
+        upgrade_ancestor(plan, &ancestor, &entry, &pre_upgrade_merged, &mut overrides)?;
     }
     Ok(LocalExtendsState {
         overrides,
@@ -51,9 +50,26 @@ pub(super) fn upgrade_local_extends(
     })
 }
 
+/// The settings of the config at the end of the chain, for a clone search in
+/// the v3 file set. `merged` has the values of its parents.
+fn clone_search_settings(root: &Path, merged: &Value) -> Result<support::FallowConfig, String> {
+    let mut value = merged.clone();
+    config_names::to_v4(&mut value)?;
+    take_ignored_clones(&mut value)?;
+    let before = value.clone();
+    config::upgrade(&mut value, &before, false, &mut Vec::new())?;
+    config::pin_v3_files(&mut value)?;
+    if let Some(map) = value.as_object_mut() {
+        map.remove("extends");
+    }
+    config_paths::retain_saved(root, &mut value);
+    support::load_upgraded_settings(&value)
+}
+
 fn upgrade_ancestor(
     plan: &mut Plan,
     ancestor: &Path,
+    entry: &Path,
     pre_upgrade_merged: &FxHashMap<PathBuf, Value>,
     overrides: &mut FxHashMap<PathBuf, Value>,
 ) -> Result<(), String> {
@@ -125,7 +141,18 @@ fn upgrade_ancestor(
         config_paths::retain_saved(&plan.root, &mut merged);
         let mut settings = support::load_upgraded_settings(&merged)?;
         let mut clones = support::CloneKeys::new(&plan.root);
-        let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        let mut recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        // The child can change the detection, so a clone can exist only with
+        // the settings of the child.
+        if !recovered.omitted.is_empty()
+            && let Some(merged) = pre_upgrade_merged.get(entry)
+        {
+            let mut settings = clone_search_settings(&plan.root, merged)?;
+            let mut clones = support::CloneKeys::new(&plan.root);
+            let omitted = std::mem::take(&mut recovered.omitted);
+            let found = support::recover_ignored(&mut clones, &mut settings, &omitted)?;
+            recovered.add_found(&keys, found);
+        }
         notes.extend(recovered.notes(&shown_path(&plan.root, ancestor)));
         after["duplication"]["ignoredClones"] = json!(recovered.kept);
         recovered.renamed

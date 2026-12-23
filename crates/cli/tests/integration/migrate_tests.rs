@@ -2129,31 +2129,74 @@ fn migrate_v4_omits_unmatched_ignored_clones_and_keeps_the_comments() {
 }
 
 #[test]
-fn migrate_v4_package_baseline_agrees_with_the_ignored_clones_of_the_shared_config() {
+fn migrate_v4_package_baseline_agrees_with_the_shared_config() {
+    let keys = r#""duplicates":{"ignoredClones":["SHORT","dup:deadbeef:2"]}"#;
+    let baseline = r#""baselines":{"dupes":"dupes.json"}"#;
+    // V3 also reads the mode name `exact`, so a v3 parent can have it.
+    let exact = r#"{"duplication":{"mode":"exact"}}"#;
+    for (base, config) in [
+        (None, format!("{{{keys},{baseline}}}")),
+        (
+            Some(exact),
+            format!(r#"{{"extends":"./base.json",{keys},{baseline}}}"#),
+        ),
+        (
+            Some(exact),
+            format!(r#"{{"extends":"./base.json",{baseline}}}"#),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // The clone is in the shared root only, so the package run cannot see it.
+        let short = format!("dup:{}", &write_clone_pair(root)["dup:".len() + 8..]);
+        let app = root.join("packages/app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#).unwrap();
+        fs::write(app.join("i.js"), "export const answer = 42;\n").unwrap();
+        let saved = r#"{"normalized_clone_fingerprints":[]}"#;
+        fs::write(app.join("dupes.json"), saved).unwrap();
+        fs::write(root.join(".fallowrc.json"), config.replace("SHORT", &short)).unwrap();
+        if let Some(base) = base {
+            fs::write(root.join("base.json"), base).unwrap();
+        }
+
+        for path in [app.as_path(), root] {
+            let path = path.to_str().unwrap();
+            let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+        let run = run_fallow_raw(&["duplication", "--root", app.to_str().unwrap(), "--quiet"]);
+        assert_eq!(run.code, 0, "{config}: {} {}", run.stdout, run.stderr);
+    }
+}
+
+#[test]
+fn migrate_v4_finds_the_clone_of_an_inherited_key_with_the_settings_of_the_child() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    let path = root.to_str().unwrap();
     let full = write_clone_pair(root);
-    // The clone is in the shared root only, so the package run cannot see it.
-    let app = root.join("packages/app");
-    fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#).unwrap();
-    fs::write(app.join("i.js"), "export const answer = 42;\n").unwrap();
+    let short = format!("dup:{}", &full["dup:".len() + 8..]);
+    let base = format!(
+        r#"{{"duplicates":{{"minTokens":1000,"ignoredClones":["dup:deadbeef:2","{short}"]}}}}"#
+    );
+    fs::write(root.join("base.json"), base).unwrap();
     fs::write(
-        app.join("dupes.json"),
-        r#"{"normalized_clone_fingerprints":[]}"#,
+        root.join(".fallowrc.json"),
+        r#"{"extends":"./base.json","duplicates":{"minTokens":50}}"#,
     )
     .unwrap();
-    let config = r#"{"duplicates":{"ignoredClones":["SHORT","dup:deadbeef:2"]},"baselines":{"dupes":"dupes.json"}}"#;
-    let short = format!("dup:{}", &full["dup:".len() + 8..]);
-    fs::write(root.join(".fallowrc.json"), config.replace("SHORT", &short)).unwrap();
 
-    for path in [app.as_path(), root] {
-        let path = path.to_str().unwrap();
-        let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
-        assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
-    }
-    let run = run_fallow_raw(&["duplication", "--root", app.to_str().unwrap(), "--quiet"]);
+    let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
     assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("base.json: omits 1 key from duplication.ignoredClones (dup:deadbeef:2)"),
+        "{}",
+        run.stdout
+    );
+    let report = run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
+    assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
 }
 
 #[test]
