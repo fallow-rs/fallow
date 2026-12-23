@@ -31,7 +31,7 @@ use crate::missed_probes::{is_plain_relative, portable};
 
 /// What a path was when a resolution crossed it. No step follows a link.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum Step {
+pub enum Step {
     Dir,
     File,
     /// The text of the link.
@@ -42,7 +42,7 @@ enum Step {
 
 impl Step {
     /// The state of `path` now. `None` when the text of the link is not UTF-8.
-    fn read(path: &Path) -> Option<Self> {
+    pub(crate) fn read(path: &Path) -> Option<Self> {
         let Ok(metadata) = path.symlink_metadata() else {
             return Some(Self::Missing);
         };
@@ -58,7 +58,7 @@ impl Step {
     }
 
     /// True when `path` has this state now.
-    fn holds(&self, path: &Path) -> bool {
+    pub(crate) fn holds(&self, path: &Path) -> bool {
         match self {
             // One system call: `read_link` fails for a path that is no link.
             Self::Link(target) => {
@@ -156,8 +156,8 @@ pub struct CrossedRecorder {
     covered: FxHashSet<PathBuf>,
     /// A path enters this map after each of its parent directories.
     steps: DashMap<PathBuf, Step, FxBuildHasher>,
-    /// The files and missing paths that end a link, and the files that a
-    /// lookup needed as a directory.
+    /// The files and missing paths that end a link, the files that a lookup
+    /// needed as a directory, and the paths of [`Self::keep`].
     blockers: DashSet<PathBuf, FxBuildHasher>,
     uncacheable: AtomicBool,
 }
@@ -194,6 +194,14 @@ impl CrossedRecorder {
         if self.walk(scopes, path, found) == Kind::Missing {
             self.uncacheable.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Like [`Self::note`], and keep the state of a `path` inside a package. A
+    /// build step or a manual edit can replace a file with a directory, or a
+    /// directory with a file.
+    pub(crate) fn keep(&self, scopes: &[PathBuf], path: &Path) {
+        self.note(scopes, path, Found::Unknown);
+        self.block(scopes, path);
     }
 
     /// Record why nothing is at `path`: a link or a file above it. The missed
@@ -319,7 +327,9 @@ impl CrossedRecorder {
         for entry in &self.steps {
             let in_key = match entry.value() {
                 Step::Link(_) => false,
-                Step::Dir => is_install_content(entry.key()),
+                Step::Dir => {
+                    is_install_content(entry.key()) && !self.blockers.contains(entry.key())
+                }
                 Step::File => {
                     discovered.contains(entry.key().as_path())
                         || (is_package_file(entry.key()) && !self.blockers.contains(entry.key()))
@@ -342,7 +352,7 @@ impl CrossedRecorder {
 /// The path that the link at `path` names, which can cross other links.
 /// A relative target starts at the real directory of the link, so its first
 /// parent steps cross no link.
-fn link_target(path: &Path, target: &Path) -> Option<PathBuf> {
+pub fn link_target(path: &Path, target: &Path) -> Option<PathBuf> {
     if target.is_absolute() {
         return Some(target.to_path_buf());
     }

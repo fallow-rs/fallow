@@ -627,11 +627,16 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
                     "packages/docs/tsconfig.json",
                     r#"{"extends":"./config/base.json"}"#,
                 ),
-                ("packages/docs/config/base.json", r#"{"extends":"preset"}"#),
+                // The walk of the cache key does not find `sub/tsconfig.json`, so
+                // only the missed path shows the new copy.
+                (
+                    "packages/docs/config/base.json",
+                    r#"{"extends":"preset/sub"}"#,
+                ),
             ],
             vec![(
-                "packages/docs/config/node_modules/preset/tsconfig.json",
-                r#"{"compilerOptions":{"paths":{"@/*":["../../../src/b/*"]}}}"#,
+                "packages/docs/config/node_modules/preset/sub/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../../../src/b/*"]}}}"#,
             )],
         ),
         (
@@ -670,9 +675,47 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
         ),
         (
             "a missing preset appears above the root",
-            vec![("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#)],
+            vec![("packages/docs/tsconfig.json", r#"{"extends":"preset/sub"}"#)],
             vec![(
-                "../node_modules/preset/tsconfig.json",
+                "../node_modules/preset/sub/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../../project/packages/docs/src/b/*"]}}}"#,
+            )],
+        ),
+        (
+            "a directory replaces a file with the name of a preset above the root",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset/sub"}"#),
+                ("../node_modules/preset", ""),
+            ],
+            vec![(
+                "../node_modules/preset/sub/tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../../../project/packages/docs/src/b/*"]}}}"#,
+            )],
+        ),
+        (
+            "a file replaces a directory with the name in the main field",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
+                (
+                    "packages/docs/node_modules/preset/package.json",
+                    r#"{"name":"preset","main":"cfg"}"#,
+                ),
+                ("packages/docs/node_modules/preset/cfg/readme.md", ""),
+            ],
+            vec![("packages/docs/node_modules/preset/cfg", new_config)],
+        ),
+        (
+            "a file replaces such a directory of a preset above the root",
+            vec![
+                ("packages/docs/tsconfig.json", r#"{"extends":"preset"}"#),
+                (
+                    "../node_modules/preset/package.json",
+                    r#"{"name":"preset","main":"cfg"}"#,
+                ),
+                ("../node_modules/preset/cfg/readme.md", ""),
+            ],
+            vec![(
+                "../node_modules/preset/cfg",
                 r#"{"compilerOptions":{"paths":{"@/*":["../../project/packages/docs/src/b/*"]}}}"#,
             )],
         ),
@@ -702,6 +745,13 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
         assert_eq!(calls == 0, skip.is_none(), "{name}");
         assert_eq!(warm, original, "{name}");
         for (path, content) in after {
+            let target = project.path(path);
+            if target.is_dir() {
+                std::fs::remove_dir_all(&target).unwrap();
+            }
+            for parent in target.ancestors().filter(|parent| parent.is_file()) {
+                std::fs::remove_file(parent).unwrap();
+            }
             project.write(path, content);
         }
         let (_, _, edited) = run_with_timings(&project);
@@ -711,6 +761,48 @@ fn a_config_that_appears_in_a_preset_package_gives_the_cache_free_result() {
         );
         assert_eq!(edited, project.observe_cold().analysis, "{name}");
     }
+}
+
+/// The files behind the link are equal, so only the link shows the change. The
+/// aliases of a preset start at its real directory.
+#[cfg(unix)]
+#[test]
+fn a_changed_link_of_a_preset_above_the_root_gives_the_cache_free_result() {
+    let config = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+    let mut project = Project::new(&[
+        ("package.json", r#"{"main":"src/index.ts"}"#),
+        ("tsconfig.json", r#"{"extends":"preset"}"#),
+        ("src/index.ts", "import '@/x';\n"),
+        ("a/src/x.ts", "export {};\n"),
+        ("b/src/x.ts", "export {};\n"),
+        ("a/tsconfig.json", config),
+        ("b/tsconfig.json", config),
+        ("../node_modules/readme.md", ""),
+    ]);
+    project.touch("a/tsconfig.json");
+    let time = std::fs::metadata(project.path("a/tsconfig.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(project.path("b/tsconfig.json"))
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    // A link through another link, such as `/tmp` on macOS, stores no graph.
+    let real = |name| std::fs::canonicalize(project.path(name)).unwrap();
+    let link = project.path("../node_modules/preset");
+    std::os::unix::fs::symlink(real("a"), &link).unwrap();
+    let (_, skip, original) = run_with_timings(&project);
+    assert_eq!(skip, None);
+    assert_eq!(run_with_timings(&project), (0, None, original.clone()));
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(real("b"), &link).unwrap();
+    let (_, _, edited) = run_with_timings(&project);
+    assert_ne!(edited, original, "the link must change the findings");
+    assert_eq!(edited, project.observe_cold().analysis);
 }
 
 #[test]

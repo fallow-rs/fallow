@@ -29,7 +29,7 @@ use dashmap::DashSet;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
-use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
+use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found, Step, link_target};
 use crate::installed_versions::PARALLEL_MIN;
 use crate::resolve::{extract_package_name, is_bare_specifier};
 
@@ -65,6 +65,9 @@ struct Active {
     /// Absolute missed paths of [`MissRecorder::in_installed_scope`] outside
     /// the project root.
     outside_paths: DashSet<PathBuf, FxBuildHasher>,
+    /// Absolute found paths in the `node_modules` directories outside the
+    /// project root, from the same scope.
+    outside_found: DashSet<PathBuf, FxBuildHasher>,
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
@@ -93,6 +96,7 @@ impl MissRecorder {
             paths: DashSet::with_hasher(FxBuildHasher),
             installed_paths: DashSet::with_hasher(FxBuildHasher),
             outside_paths: DashSet::with_hasher(FxBuildHasher),
+            outside_found: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
             dotted_packages: DashSet::with_hasher(FxBuildHasher),
             crossed: CrossedRecorder::new(root, files),
@@ -106,9 +110,9 @@ impl MissRecorder {
         task()
     }
 
-    /// Like [`Self::in_scope`], and also record each missed path inside a
-    /// package and outside the project root. A build step or a manual edit can
-    /// create such a path without a change to an install marker.
+    /// Like [`Self::in_scope`], and also record each path inside a package and
+    /// outside the project root. A build step or a manual edit can change what
+    /// is there without a change to an install marker.
     pub(crate) fn in_installed_scope<T>(&self, task: impl FnOnce() -> T) -> T {
         let _guard = InstalledGuard(INSTALLED.replace(true));
         self.in_scope(task)
@@ -169,6 +173,7 @@ impl MissRecorder {
         missed.outside = OutsideProbes::new(
             &active.scopes[0],
             active.outside_paths.iter().map(|path| path.clone()),
+            active.outside_found.iter().map(|path| path.clone()),
         );
         let mut package_manifests: Vec<String> = active
             .package_manifests
@@ -207,7 +212,8 @@ pub struct MissedProbes {
     outside: OutsideProbes,
 }
 
-/// Missed paths outside the project root.
+/// What a lookup in the `node_modules` directories outside the project root
+/// learned: the missed paths and the state of each found path.
 ///
 /// A graph cache file from a clone can hold any path. So a stored path is
 /// relative to an ancestor of the current root, and it must be a
@@ -218,55 +224,106 @@ struct OutsideProbes {
     /// The number of ancestors of the root. A root at another depth has other
     /// directories to look in, so its lookups are not the recorded ones.
     root_depth: usize,
-    /// Sorted. The number of steps up from the root, and the path from there.
-    paths: Vec<(usize, String)>,
+    /// Sorted.
+    missed: Vec<OutsidePath>,
+    /// Sorted by path.
+    found: Vec<(OutsidePath, Step)>,
     #[serde(skip)]
     uncacheable: bool,
 }
 
+/// The number of steps up from the project root, and the path from there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+struct OutsidePath(usize, String);
+
+impl OutsidePath {
+    fn new(root: &Path, path: &Path) -> Option<Self> {
+        root.ancestors()
+            .enumerate()
+            .skip(1)
+            .find_map(|(up, base)| Some(Self(up, portable(path.strip_prefix(base).ok()?)?)))
+            .filter(Self::is_allowed)
+    }
+
+    fn is_allowed(&self) -> bool {
+        let relative = Path::new(&self.1);
+        is_plain_relative(&self.1)
+            && (is_below_node_modules(relative) || relative.ends_with("package.json"))
+    }
+
+    fn below(&self, root: &Path) -> Option<PathBuf> {
+        Some(root.ancestors().nth(self.0)?.join(&self.1))
+    }
+}
+
 impl OutsideProbes {
-    fn new(root: &Path, missed: impl Iterator<Item = PathBuf>) -> Self {
+    fn new(
+        root: &Path,
+        missed: impl Iterator<Item = PathBuf>,
+        found: impl Iterator<Item = PathBuf>,
+    ) -> Self {
         let mut probes = Self {
             root_depth: root.ancestors().count(),
             ..Self::default()
         };
         for path in missed {
-            let entry = root
-                .ancestors()
-                .enumerate()
-                .skip(1)
-                .find_map(|(up, base)| Some((up, portable(path.strip_prefix(base).ok()?)?)));
-            match entry {
-                Some((up, path)) if is_outside_probe(&path) => probes.paths.push((up, path)),
-                _ => {
-                    tracing::debug!(path = %path.display(), "Cannot represent this path in the graph cache");
-                    probes.uncacheable = true;
-                }
+            if let Some(key) = OutsidePath::new(root, &path) {
+                probes.missed.push(key);
+            } else {
+                probes.refuse(&path);
             }
         }
-        probes.paths.sort_unstable();
+        for path in found {
+            match (OutsidePath::new(root, &path), Step::read(&path)) {
+                (Some(key), Some(step)) if is_stable_step(&path, &step) => {
+                    probes.found.push((key, step));
+                }
+                _ => probes.refuse(&path),
+            }
+        }
+        probes.missed.sort_unstable();
+        probes.found.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         probes
     }
 
-    fn any_exists(&self, root: &Path) -> bool {
-        !self.paths.is_empty()
-            && (self.root_depth != root.ancestors().count()
-                || self.paths.iter().any(|(up, path)| {
-                    root.ancestors()
-                        .nth(*up)
-                        .is_none_or(|base| base.join(path).metadata().is_ok())
-                }))
+    fn refuse(&mut self, path: &Path) {
+        tracing::debug!(path = %path.display(), "Cannot represent this path in the graph cache");
+        self.uncacheable = true;
+    }
+
+    /// True when a missed path exists now, or a found path has another state.
+    fn changed(&self, root: &Path) -> bool {
+        if self.missed.is_empty() && self.found.is_empty() {
+            return false;
+        }
+        self.root_depth != root.ancestors().count()
+            || self
+                .missed
+                .iter()
+                .any(|key| key.below(root).is_none_or(|path| path.metadata().is_ok()))
+            || self
+                .found
+                .iter()
+                .any(|(key, step)| key.below(root).is_none_or(|path| !step.holds(&path)))
     }
 
     fn has_plain_paths(&self) -> bool {
-        !self.uncacheable && self.paths.iter().all(|(_, path)| is_outside_probe(path))
+        !self.uncacheable
+            && self.missed.iter().all(OutsidePath::is_allowed)
+            && self.found.iter().all(|(key, _)| key.is_allowed())
     }
 }
 
-fn is_outside_probe(path: &str) -> bool {
-    let relative = Path::new(path);
-    is_plain_relative(path)
-        && (is_below_node_modules(relative) || relative.ends_with("package.json"))
+/// True when `step` describes all of `path`. It does not for a path that is
+/// gone, or for a link that leads through another link.
+fn is_stable_step(path: &Path, step: &Step) -> bool {
+    match step {
+        Step::Dir | Step::File => true,
+        Step::Missing => false,
+        Step::Link(target) => link_target(path, Path::new(target)).is_some_and(|target| {
+            dunce::canonicalize(&target).is_ok_and(|real| real.components().eq(target.components()))
+        }),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -320,10 +377,10 @@ impl MissedProbes {
         self.dirs.is_empty()
     }
 
-    /// True when a missed path exists below `root` now.
+    /// True when a missed path exists now, below `root` or outside it.
     #[must_use]
     pub(crate) fn any_exists(&self, root: &Path) -> bool {
-        if self.outside.any_exists(root) {
+        if self.outside.changed(root) {
             return true;
         }
         let check = |entry: &MissedDir| {
@@ -474,7 +531,18 @@ pub(crate) fn note_found(path: &Path, found: Found) {
         if let Some(active) = current
             && path.is_absolute()
         {
-            active.crossed.note(&active.scopes, path, found);
+            if !INSTALLED.get() {
+                active.crossed.note(&active.scopes, path, found);
+            } else if active.scopes.iter().any(|scope| path.starts_with(scope)) {
+                active.crossed.keep(&active.scopes, path);
+            } else {
+                for part in path
+                    .ancestors()
+                    .take_while(|part| is_below_node_modules(part))
+                {
+                    active.outside_found.insert(part.to_path_buf());
+                }
+            }
         }
     });
 }
