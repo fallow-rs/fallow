@@ -1,11 +1,13 @@
 use oxc_ast::ast::{
-    Argument, AssignmentTarget, BinaryOperator, CallExpression, ChainElement, ChainExpression,
-    Expression, ObjectPropertyKind,
+    Argument, AssignmentTarget, BinaryOperator, CallExpression, Expression, ObjectPropertyKind,
 };
 
 use fallow_types::extract::{SecurityUrlShape, SinkArgKind, SinkLiteralValue, SinkObjectProperty};
 
-use super::{ModuleInfoExtractor, flatten_callee_path, unwrap_parens, unwrap_static_expr};
+use super::{
+    ModuleInfoExtractor, ReadShape, flatten_member_path, read_member, read_shape,
+    unwrap_static_expr,
+};
 use crate::js_text::JsText;
 
 pub(super) fn risky_redos_fragment(pattern: &str) -> Option<String> {
@@ -357,13 +359,15 @@ fn is_static_header_primitive(expr: &Expression<'_>) -> bool {
 /// TypeScript wrappers are unwrapped first; a `+` `BinaryExpression` is treated
 /// as a string concatenation.
 pub(super) fn classify_arg_kind(expr: &Expression<'_>) -> SinkArgKind {
-    match unwrap_static_expr(expr) {
-        Expression::TemplateLiteral(_) => SinkArgKind::TemplateWithSubst,
-        Expression::BinaryExpression(bin) if bin.operator == BinaryOperator::Addition => {
+    match read_shape(expr) {
+        ReadShape::Other(Expression::TemplateLiteral(_)) => SinkArgKind::TemplateWithSubst,
+        ReadShape::Other(Expression::BinaryExpression(bin))
+            if bin.operator == BinaryOperator::Addition =>
+        {
             SinkArgKind::Concat
         }
-        Expression::ObjectExpression(_) => SinkArgKind::Object,
-        Expression::CallExpression(_) => SinkArgKind::Call,
+        ReadShape::Other(Expression::ObjectExpression(_)) => SinkArgKind::Object,
+        ReadShape::Call(_) => SinkArgKind::Call,
         _ => SinkArgKind::Other,
     }
 }
@@ -417,7 +421,7 @@ pub(super) fn static_sink_literal_to_string(value: &SinkLiteralValue) -> String 
 }
 
 pub(super) fn static_string_literal_value(expr: &Expression<'_>) -> Option<String> {
-    match unwrap_static_expr(expr) {
+    match expr.get_inner_expression() {
         Expression::StringLiteral(lit) => Some(lit.value.text().into_owned()),
         Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() && tpl.quasis.len() == 1 => {
             tpl.quasis
@@ -607,7 +611,8 @@ pub(super) fn is_token_like_security_name(name: &str) -> bool {
 /// `Math.random()` use.
 fn call_contains_math_random(call: &CallExpression<'_>) -> bool {
     is_math_random_zero_arg_call(call)
-        || expression_callee_contains_math_random(&call.callee)
+        || read_member(&call.callee)
+            .is_some_and(|member| expression_contains_math_random_call(member.object()))
         || call
             .arguments
             .iter()
@@ -616,8 +621,12 @@ fn call_contains_math_random(call: &CallExpression<'_>) -> bool {
 }
 
 pub(super) fn expression_contains_math_random_call(expr: &Expression<'_>) -> bool {
-    match unwrap_parens(expr) {
-        Expression::CallExpression(call) => call_contains_math_random(call),
+    let value = match read_shape(expr) {
+        ReadShape::Call(call) => return call_contains_math_random(call),
+        ReadShape::Member(member) => return expression_contains_math_random_call(member.object()),
+        ReadShape::Other(value) => value,
+    };
+    match value {
         Expression::BinaryExpression(bin) => {
             expression_contains_math_random_call(&bin.left)
                 || expression_contains_math_random_call(&bin.right)
@@ -646,13 +655,6 @@ pub(super) fn expression_contains_math_random_call(expr: &Expression<'_>) -> boo
             };
             expression_contains_math_random_call(&prop.value)
         }),
-        Expression::ParenthesizedExpression(paren) => {
-            expression_contains_math_random_call(&paren.expression)
-        }
-        Expression::StaticMemberExpression(member) => {
-            expression_contains_math_random_call(&member.object)
-        }
-        Expression::ChainExpression(chain) => chain_element_contains_math_random(chain),
         _ => false,
     }
 }
@@ -669,37 +671,5 @@ pub(super) fn assignment_target_security_context_name(
 
 /// A zero-argument `Math.random()` call (the literal insecure-randomness shape).
 fn is_math_random_zero_arg_call(call: &CallExpression<'_>) -> bool {
-    call.arguments.is_empty() && flatten_callee_path(&call.callee).as_deref() == Some("Math.random")
-}
-
-/// Whether an optional-chain element is, or contains, a `Math.random()` use.
-fn chain_element_contains_math_random(chain: &ChainExpression<'_>) -> bool {
-    match &chain.expression {
-        ChainElement::CallExpression(call) => {
-            is_math_random_zero_arg_call(call)
-                || expression_callee_contains_math_random(&call.callee)
-        }
-        ChainElement::StaticMemberExpression(member) => {
-            expression_contains_math_random_call(&member.object)
-        }
-        _ => false,
-    }
-}
-
-fn expression_callee_contains_math_random(callee: &Expression<'_>) -> bool {
-    match callee {
-        Expression::StaticMemberExpression(member) => {
-            expression_contains_math_random_call(&member.object)
-        }
-        Expression::ChainExpression(chain) => match &chain.expression {
-            ChainElement::StaticMemberExpression(member) => {
-                expression_contains_math_random_call(&member.object)
-            }
-            ChainElement::CallExpression(call) => {
-                expression_callee_contains_math_random(&call.callee)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
+    call.arguments.is_empty() && flatten_member_path(&call.callee).as_deref() == Some("Math.random")
 }

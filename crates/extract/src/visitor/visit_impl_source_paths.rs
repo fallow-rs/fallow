@@ -4,6 +4,8 @@ use oxc_ast::ast::*;
 
 use rustc_hash::FxHashSet;
 
+use super::{ReadShape, is_found_source_path, member_name, read_shape};
+
 /// The most links a recorded receiver name holds (`a` plus 64 `.b`).
 ///
 /// No real receiver path is this deep, and factory credit reads only the start
@@ -14,10 +16,11 @@ use rustc_hash::FxHashSet;
 /// binding key for it.
 pub const MAX_RECORDED_CHAIN_LINKS: usize = 64;
 
-/// Flatten an expression to a dotted member path, unwrapping `await` and parens.
-/// Returns `None` for anything that is not an identifier-rooted static-member
-/// chain (call results, computed members, etc. are not flattened: a conservative
-/// miss, never a wrong source link).
+/// Flatten an expression to a dotted member path, unwrapping `await`, parens,
+/// type assertions and optional chains. Returns `None` for anything that is not
+/// an identifier-rooted chain of static property names (call results, dynamic
+/// keys, etc. are not flattened: a conservative miss, never a wrong source
+/// link). A key with a dot gives no path, because it reads as two properties.
 ///
 /// The security-sink walk asks for this path at every link of a chain, so a
 /// path longer than `MAX_RECORDED_CHAIN_LINKS` links is `None`. One call then
@@ -30,8 +33,20 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
         if properties.len() > MAX_RECORDED_CHAIN_LINKS {
             return None;
         }
-        match expr {
-            Expression::ParenthesizedExpression(paren) => expr = &paren.expression,
+        let value = match read_shape(expr) {
+            ReadShape::Member(member) => {
+                let property = member_name(member)?;
+                if property.contains('.') {
+                    return None;
+                }
+                properties.push(property);
+                expr = member.object();
+                continue;
+            }
+            ReadShape::Call(_) => return None,
+            ReadShape::Other(value) => value,
+        };
+        match value {
             Expression::AwaitExpression(await_expr) => expr = &await_expr.argument,
             Expression::Identifier(ident) => break ident.name.as_str(),
             // `import.meta` is a meta property, not a member chain; flattening it as
@@ -39,14 +54,11 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
             // same way `process.env.X` is (issue #890, Vite secrets).
             Expression::ImportMeta(_) => break "import.meta",
             Expression::NewTarget(_) => break "new.target",
-            Expression::StaticMemberExpression(member) => {
-                properties.push(member.property.name.as_str());
-                expr = &member.object;
-            }
             _ => return None,
         }
     };
-    Some(join_member_path(root, &properties))
+    let path = join_member_path(root, &properties);
+    (!is_found_source_path(&path)).then_some(path)
 }
 
 /// `root.p1.p2...` from the properties of a member chain, outermost first.
@@ -70,21 +82,23 @@ pub(in crate::visitor) fn join_member_path(
 
 /// The source path for a DIRECT binding (`const id = req.query.id`): the OBJECT
 /// path of the member-access init, i.e. the chain with its final property
-/// dropped (`req.query`). A bare-identifier init (`const x = req`) has no object
+/// dropped (`req.query`), also when that property is a dynamic key
+/// (`req.query[name]`). A bare-identifier init (`const x = req`) has no object
 /// to drop and is not a source binding on its own (`None`). A PUBLIC env var
 /// (`process.env.NEXT_PUBLIC_X`, `import.meta.env.VITE_Y`) is build-inlined and
 /// is NOT a secret source, so it is dropped here (issue #890).
 fn tainted_source_path(expr: &Expression<'_>) -> Option<String> {
-    match expr {
-        Expression::ParenthesizedExpression(paren) => tainted_source_path(&paren.expression),
-        Expression::AwaitExpression(await_expr) => tainted_source_path(&await_expr.argument),
-        Expression::StaticMemberExpression(member) => {
+    match read_shape(expr) {
+        ReadShape::Other(Expression::AwaitExpression(await_expr)) => {
+            tainted_source_path(&await_expr.argument)
+        }
+        ReadShape::Member(member) => {
             if let Some(full) = flatten_member_path(expr)
                 && fallow_types::extract::is_public_env_path(&full)
             {
                 return None;
             }
-            flatten_member_path(&member.object)
+            flatten_member_path(member.object())
         }
         _ => None,
     }
@@ -119,45 +133,47 @@ pub(super) fn source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
 }
 
 pub(super) fn binding_source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
-    let mut out = UniquePaths::default();
+    let mut out = UniqueNames::default();
     collect_binding_source_path_candidates(expr, &mut out);
-    out.paths
+    out.into_vec()
 }
 
-/// Distinct paths in first-seen order. A `+` chain of N distinct operands gives
-/// N candidates, and a scan of the list at each push is quadratic.
+/// Distinct names and paths in first-seen order. An array of N distinct reads
+/// gives N names, and a scan of the list at each push is quadratic.
 #[derive(Default)]
-struct UniquePaths {
-    paths: Vec<String>,
+pub(super) struct UniqueNames {
+    names: Vec<String>,
     seen: FxHashSet<String>,
 }
 
-impl UniquePaths {
-    fn push(&mut self, path: String) {
-        if self.seen.insert(path.clone()) {
-            self.paths.push(path);
+impl UniqueNames {
+    pub(super) fn push(&mut self, name: &str) {
+        if !self.seen.contains(name) {
+            self.seen.insert(name.to_owned());
+            self.names.push(name.to_owned());
         }
+    }
+
+    pub(super) fn into_vec(self) -> Vec<String> {
+        self.names
     }
 }
 
-fn collect_binding_source_path_candidates(expr: &Expression<'_>, out: &mut UniquePaths) {
+fn collect_binding_source_path_candidates(expr: &Expression<'_>, out: &mut UniqueNames) {
     // Unwrap the wrappers first. Their own candidates are those of the inner
     // expression (parens, `await`) or none (TS wrappers), and a candidate scan at
     // each layer of `await await ... x` is quadratic.
     let mut expr = expr;
     loop {
         crate::cost::walk_step();
-        expr = match expr {
-            Expression::ParenthesizedExpression(paren) => &paren.expression,
-            Expression::TSAsExpression(ts_as) => &ts_as.expression,
-            Expression::TSSatisfiesExpression(ts_sat) => &ts_sat.expression,
-            Expression::TSNonNullExpression(ts_non_null) => &ts_non_null.expression,
-            Expression::AwaitExpression(await_expr) => &await_expr.argument,
-            _ => break,
+        expr = expr.get_inner_expression();
+        let Expression::AwaitExpression(await_expr) = expr else {
+            break;
         };
+        expr = &await_expr.argument;
     }
     for path in source_path_candidates(expr) {
-        out.push(path);
+        out.push(&path);
     }
 
     match expr {

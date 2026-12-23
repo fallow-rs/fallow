@@ -735,7 +735,9 @@ fn apply_security_gate(
 /// run read.
 /// Version 4003 adds the oRPC procedure source (#6751). An older snapshot has
 /// no oRPC candidates, so each one would count as new.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
+/// Version 4004 adds the sources behind an optional chain, a bracket key or a
+/// type assertion (#7334).
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

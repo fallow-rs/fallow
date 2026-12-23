@@ -1,16 +1,15 @@
 //! Shared object and callee helpers for visitor extraction.
 
+use std::borrow::Cow;
+
 use oxc_ast::ast::*;
 
+use super::{ReadShape, member_name, read_shape};
+
 pub(super) fn callee_leaf_name(callee: &Expression<'_>) -> Option<String> {
-    match callee {
-        Expression::Identifier(ident) => Some(ident.name.to_string()),
-        Expression::StaticMemberExpression(member) => Some(member.property.name.to_string()),
-        Expression::ChainExpression(chain) => match &chain.expression {
-            ChainElement::CallExpression(call) => callee_leaf_name(&call.callee),
-            ChainElement::StaticMemberExpression(member) => Some(member.property.name.to_string()),
-            _ => None,
-        },
+    match read_shape(callee) {
+        ReadShape::Other(Expression::Identifier(ident)) => Some(ident.name.to_string()),
+        ReadShape::Member(member) => member_name(member).map(Cow::into_owned),
         _ => None,
     }
 }

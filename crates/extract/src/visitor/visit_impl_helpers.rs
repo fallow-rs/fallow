@@ -3,6 +3,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::ScopeFlags;
 use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
 use std::path::{Component, PathBuf};
 
 use crate::MemberAccess;
@@ -13,8 +14,8 @@ use super::super::helpers::{extract_type_annotation_name, is_meta_url_arg};
 use super::visit_computed_keys::{ComputedKeyPart, computed_key_parts};
 use super::visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 use super::{
-    ITERABLE_ELEMENT_CALLBACK_METHODS, assignment_target_identifier_name,
-    static_member_object_name, unwrap_parens, unwrap_static_expr, walk_receiver_new_arguments,
+    ITERABLE_ELEMENT_CALLBACK_METHODS, assignment_target_identifier_name, read_property,
+    static_member_object_name, unwrap_static_expr, walk_receiver_new_arguments,
 };
 use crate::visitor::worker_env::THIS_ENV_RECEIVER;
 
@@ -31,6 +32,22 @@ pub(super) const MCP_TOOL_INPUT_SOURCE: &str = "mcp.tool-input";
 pub(super) const GRAPHQL_ARGS_SOURCE: &str = "graphql.resolver-args";
 pub(super) const TRPC_INPUT_SOURCE: &str = "trpc.procedure-input";
 pub(super) const ORPC_INPUT_SOURCE: &str = "orpc.procedure-input";
+
+/// Whether `path` is the path of a source that the walk itself finds. A member
+/// read such as `queue["job-input"]` gives the same text and is no source.
+pub(super) fn is_found_source_path(path: &str) -> bool {
+    matches!(
+        path,
+        FRAMEWORK_REQUEST_SOURCE
+            | NEXT_REQUEST_SOURCE
+            | NEXT_FORM_DATA_SOURCE
+            | QUEUE_JOB_SOURCE
+            | MCP_TOOL_INPUT_SOURCE
+            | GRAPHQL_ARGS_SOURCE
+            | TRPC_INPUT_SOURCE
+            | ORPC_INPUT_SOURCE
+    )
+}
 
 /// Hop depth of a directly captured tainted binding: a source read
 /// (`const id = req.query.id`), a framework handler param, a one-hop helper
@@ -1849,19 +1866,14 @@ mod tests {
     }
 }
 
-fn terminal_static_member_name<'a>(expr: &'a Expression<'_>) -> Option<&'a str> {
-    match unwrap_parens(expr) {
-        Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
-        _ => None,
-    }
-}
-
 pub(super) fn callee_method_name<'a>(
     callee: &'a Expression<'_>,
     callee_path: Option<&'a str>,
-) -> Option<&'a str> {
+) -> Option<Cow<'a, str>> {
     if let Some(callee_path) = callee_path {
-        return callee_path.rsplit_once('.').map(|(_, method)| method);
+        return callee_path
+            .rsplit_once('.')
+            .map(|(_, method)| Cow::Borrowed(method));
     }
-    terminal_static_member_name(callee)
+    read_property(callee).map(|(_, method)| method)
 }
