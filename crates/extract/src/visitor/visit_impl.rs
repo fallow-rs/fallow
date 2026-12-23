@@ -44,6 +44,8 @@ use super::{
     try_extract_import_then_callback, try_extract_property_callback_import,
 };
 
+#[path = "visit_impl_agreed_values.rs"]
+mod visit_agreed_values;
 #[path = "visit_impl_callback_properties.rs"]
 mod visit_callback_properties;
 #[path = "visit_impl_chain_names.rs"]
@@ -148,12 +150,12 @@ use visit_chain_names::{
 pub(super) use visit_dynamic_imports::{ComponentLoaderImport, NewUrlContext};
 use visit_factory_returns::{
     FactoryReturnFunctionInput, classify_factory_assigned_value, collect_self_scope_assignments,
-    function_body_is_terminal, function_body_returns_call_of, function_body_returns_identifier,
+    function_body_returns_call_of, function_body_returns_identifier,
     function_body_returns_new_class, function_body_returns_new_class_unanimous,
-    function_body_returns_object_shape,
+    function_body_returns_object_shape, function_body_returns_static_call,
 };
 pub(super) use visit_factory_returns::{
-    collect_return_args_in_statements, count_returns_in_statements,
+    collect_return_args_in_statements, count_returns_in_statements, function_body_is_terminal,
 };
 use visit_helpers::*;
 use visit_object_helpers::*;
@@ -275,6 +277,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.walk_program_and_finish_inert_callees(program);
         self.finish_local_import_loaders();
         self.finish_promise_import_bindings();
+        self.record_agreed_values(program);
         self.finish_register_loader_new_urls();
         self.record_jsx_import_source_pragma(program);
     }
@@ -407,6 +410,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.capture_hardcoded_secret_literal_sink(&name.text(), value, prop.span);
         }
         self.record_this_bound_function(prop.value.as_ref());
+        self.note_agreed_field_value(prop.value.as_ref());
 
         walk::walk_property_definition(self, prop);
     }
@@ -1518,9 +1522,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         }
-        if let Some(callee_name) = self.factory_call_callee_name(&expr.object)
-            && Self::inline_store_factory_receiver(&expr.object).is_none()
-        {
+        if let Some(callee_name) = self.factory_call_callee_name(&expr.object) {
             // `useApi().member`, with no local ever naming the result. Only this
             // first-level member belongs to the factory's class: in `f().a.b`, `b` is
             // read off whatever type `a` has, and the outer member expression's
@@ -1808,6 +1810,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_lit_custom_element(class);
         self.record_worker_env_bodies(class);
         self.record_decorator_metadata(class);
+        self.note_agreed_class(class);
 
         if let Some(meta) = extract_angular_component_metadata(class)
             .filter(|_| !self.flags.contains(VisitorFlags::SFC_SCRIPT))

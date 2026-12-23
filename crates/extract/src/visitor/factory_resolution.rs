@@ -651,7 +651,7 @@ impl ModuleInfoExtractor {
     /// and reads are matched by name, not by scope, so a second binding (a
     /// shadowing local, a parameter, an import) or an assignment can give the
     /// name another value.
-    fn name_has_one_fixed_binding(&self, name: &str) -> bool {
+    pub(super) fn name_has_one_fixed_binding(&self, name: &str) -> bool {
         self.binding_name_counts.get(name) == Some(&1)
             && !self.identifier_write_values.contains_key(name)
             && !self.has_imported_local(name)

@@ -1,12 +1,32 @@
 //! Persisted facts of free-function factories: the class that an exported
 //! factory returns, and the member reads on the result of an imported one.
 
-/// An exported free-function factory proven to return one class instance, or
+/// What a factory returns. The names are local to the module of the factory.
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    bitcode::Encode,
+    bitcode::Decode,
+    PartialEq,
+    Eq,
+)]
+pub enum FactoryValue {
+    /// An instance of this class.
+    Class(String),
+    /// The result of a call of this imported factory: a function (`make`), a
+    /// function of a module namespace (`ns.make`), a static method
+    /// (`Store.create`), or the read of a typed context (`Ctx.get`).
+    Call(String),
+}
+
+/// An exported factory proven to return one class instance, or
 /// one that declares an array of a class as its return type.
 ///
 /// `export function useApi() { return new RESTApi() }` records
-/// `FactoryReturnExport { export_name: "useApi", class_local_name: "RESTApi" }`.
-/// The `class_local_name` is the factory module's own LOCAL name, resolved at
+/// `FactoryReturnExport { export_name: "useApi", value: Class("RESTApi") }`.
+/// The class name is the factory module's own LOCAL name, resolved at
 /// analyze time through that module's imports/exports to the real class export,
 /// so a cross-module `const x = useApi(); x.member` consumer credits the class
 /// across the boundary. See issue #1441 (Part A).
@@ -23,8 +43,8 @@
 pub struct FactoryReturnExport {
     /// Public export name (honors `export { useApi as useRestApi }`).
     pub export_name: String,
-    /// The returned class's local name within the factory module.
-    pub class_local_name: String,
+    /// What the factory returns.
+    pub value: FactoryValue,
     /// The factory returns a promise of the class (an `async` function, or a
     /// `Promise<Class>` return type). Only an awaited call result is the class.
     #[serde(default)]

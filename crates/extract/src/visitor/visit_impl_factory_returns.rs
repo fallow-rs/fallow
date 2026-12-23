@@ -307,7 +307,7 @@ pub(super) fn function_body_returns_new_class_unanimous(body: BodyRef<'_, '_>) -
 /// (if/else where both arms return, with no trailing statement) is treated as
 /// non-terminal, a safe coverage gap, never an over-credit. Required before a
 /// factory may be exported cross-module. See issue #1441 (Part A).
-pub(super) fn function_body_is_terminal(body: BodyRef<'_, '_>) -> bool {
+pub(in super::super) fn function_body_is_terminal(body: BodyRef<'_, '_>) -> bool {
     let BodyRef::Block(body) = body else {
         return true;
     };
@@ -381,6 +381,34 @@ pub(super) fn function_body_returns_call_of(
     body: BodyRef<'_, '_>,
     params: &FormalParameters<'_>,
 ) -> Option<String> {
+    returned_callee(body, params, |call| match &call.callee {
+        Expression::Identifier(callee) => Some(callee.name.to_string()),
+        _ => super::visit_di::context_read_callee(call),
+    })
+}
+
+/// The callee `object.method` of a function whose single result is the call
+/// `object.method(...)`, with the limits of `function_body_returns_call_of`.
+pub(super) fn function_body_returns_static_call(
+    body: BodyRef<'_, '_>,
+    params: &FormalParameters<'_>,
+) -> Option<String> {
+    returned_callee(body, params, |call| {
+        let Expression::StaticMemberExpression(member) = &call.callee else {
+            return None;
+        };
+        let Expression::Identifier(object) = &member.object else {
+            return None;
+        };
+        Some(format!("{}.{}", object.name, member.property.name))
+    })
+}
+
+fn returned_callee(
+    body: BodyRef<'_, '_>,
+    params: &FormalParameters<'_>,
+    callee_of: impl FnOnce(&CallExpression<'_>) -> Option<String>,
+) -> Option<String> {
     let returned = match body {
         BodyRef::Concise(expr) => expr,
         BodyRef::Block(body) => {
@@ -396,10 +424,7 @@ pub(super) fn function_body_returns_call_of(
     if call.optional {
         return None;
     }
-    let callee = match &call.callee {
-        Expression::Identifier(callee) => callee.name.to_string(),
-        _ => super::visit_di::context_read_callee(call)?,
-    };
+    let callee = callee_of(call)?;
     let root = callee
         .split_once('.')
         .map_or(callee.as_str(), |(root, _)| root);

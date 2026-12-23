@@ -20,8 +20,19 @@ struct StaticField<'a> {
     private: bool,
 }
 
-/// Whether the last statement of `body` returns the instance that a static
-/// field of `class` holds.
+impl StaticField<'_> {
+    /// The field as source text: `instance` or `#instance`.
+    fn spelling(self) -> String {
+        if self.private {
+            format!("#{}", self.name)
+        } else {
+            self.name.to_string()
+        }
+    }
+}
+
+/// The static field of `class` whose instance the last statement of `body`
+/// returns.
 ///
 /// These return forms qualify, also inside `!`, `as` or `satisfies`:
 /// - `return (Cls.instance ??= new Cls())`, also with `=` and `||=`;
@@ -29,22 +40,17 @@ struct StaticField<'a> {
 /// - `return Cls.instance` (or `this.instance`), when the field declares the
 ///   class as its type, starts as `new Cls()`, or the body assigns
 ///   `new Cls()` to it.
-pub(super) fn returns_static_singleton_instance(
+pub(super) fn returned_static_singleton_field(
     class: &Class<'_>,
     body: &FunctionBody<'_>,
     class_name: Option<&str>,
-) -> bool {
-    let Some(name) = class_name else {
-        return false;
-    };
+) -> Option<String> {
+    let name = class_name?;
     let Some(Statement::ReturnStatement(ret)) = body.statements.last() else {
-        return false;
+        return None;
     };
-    let Some(argument) = ret.argument.as_ref() else {
-        return false;
-    };
-    match argument.get_inner_expression() {
-        Expression::AssignmentExpression(assign) => singleton_assignment(assign, name).is_some(),
+    let field = match ret.argument.as_ref()?.get_inner_expression() {
+        Expression::AssignmentExpression(assign) => singleton_assignment(assign, name),
         Expression::LogicalExpression(logical)
             if matches!(
                 logical.operator,
@@ -53,16 +59,17 @@ pub(super) fn returns_static_singleton_instance(
         {
             let Expression::AssignmentExpression(assign) = logical.right.get_inner_expression()
             else {
-                return false;
+                return None;
             };
-            let left = static_field(logical.left.get_inner_expression(), name);
-            left.is_some() && singleton_assignment(assign, name) == left
+            static_field(logical.left.get_inner_expression(), name)
+                .filter(|field| singleton_assignment(assign, name) == Some(*field))
         }
-        expr => static_field(expr, name).is_some_and(|field| {
+        expr => static_field(expr, name).filter(|&field| {
             static_field_holds_instance(class, field, name)
                 || body_assigns_instance(body, field, name)
         }),
-    }
+    };
+    field.map(StaticField::spelling)
 }
 
 /// The field of `Cls.field`, `Cls.#field`, `this.field` or `this.#field`.

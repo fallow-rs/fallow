@@ -414,7 +414,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         }],
         exported_factory_returns: std::sync::Arc::from([FactoryReturnExport {
             export_name: "useApi".to_string(),
-            class_local_name: "RESTApi".to_string(),
+            value: FactoryValue::Class("RESTApi".to_string()),
             is_async: false,
             returns_array: false,
         }]),

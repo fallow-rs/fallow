@@ -246,6 +246,10 @@ fn shapes() -> Vec<Shape> {
             "export interface I extends {} {{}}\n",
             member("A", n)
         )),
+        shape!("namespace object", "a.ts", |n| format!(
+            "import * as a from './a';\nexport const x = {};\n",
+            member("a", n)
+        )),
         shape!("mdx member tag", "a.mdx", |n| format!(
             "import * as a from './a'\n\n<{0}>x</{0}>\n",
             member("a", n)

@@ -46,6 +46,21 @@ pub struct FactoryFnWholeObjectFact {
     pub callee_name: String,
 }
 
+/// A member read through an object that another module exports, on a namespace
+/// of that module: `ns.registry.client.send()`. Each binding of
+/// `namespace_local` in the module is the namespace of the same module.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct NamespaceObjectMemberAccessFact {
+    /// Local name of the namespace: `import * as ns`, `await import()` or
+    /// `require()`.
+    pub namespace_local: String,
+    /// The export and the property path in it: `registry.client`.
+    pub property_path: String,
+    /// Member accessed on the object at the path.
+    pub member: String,
+}
+
 /// A member access reached through a property of a value returned by an imported
 /// factory that returns an object literal.
 ///

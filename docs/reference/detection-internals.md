@@ -379,6 +379,42 @@ error by suppressing a downstream detector.
   A static method that returns `Ctx.set(new Self(...))` gives an instance of
   its class when `Ctx` is an import or a runed context of the module. The `set`
   of another local object can return a different value.
+- An exported factory records what it returns as a `FactoryValue`: a class of
+  its module, or the call of an imported factory (issue #7318). The member pass
+  follows such calls through at most 8 factories, so a cycle ends too. The
+  callee is a function (`make`), a function of a module namespace (`ns.make`), a
+  static method (`Store.create`) or the read of a typed context (`Ctx.get`). An
+  exported factory whose returns name different classes credits none of them.
+  In the module that declares the factory, a direct read (`pick().run()`) or a
+  `const` credits the class of the last top-level `return`.
+- An exported class records each static method that gives an instance of it, as
+  the factory `Store.create`. The proof is strict
+  (`crates/extract/src/visitor/helpers_static_factories.rs`): the return type
+  names the class, or each return gives `new Store()`, or the only return gives
+  a static field that the module fills only with `new Store()`, `null` or
+  `undefined`. An `async` method and a `Promise<Store>` return type give the
+  class only after an `await`. Overloads give no proof.
+- A class field and a dynamic module namespace use a separate strict pass
+  (`crates/extract/src/visitor/visit_impl_agreed_values.rs`). A name counts only
+  when each binding of the name in the module has the same value and nothing
+  writes to it. The pass credits these reads:
+  - `this.field.member` in an instance context, when each write to the field
+    gives the result of one factory call, `null` or `undefined` (issue #7317). A
+    write through another object, `this[key] = value`, `Object.assign(this)`, a
+    decorator, a method with the same name, and the same field in a related
+    class of the module stop the credit;
+  - `lib.make()`, `new lib.Job()` and `lib.conf.job` for
+    `const lib = await import("./lib")` and `const lib = require("./lib")`
+    (issue #7320). `lib.conf.job` also works for `import * as lib`;
+  - `this.member` in a class that is not exported, for the base class that
+    declares the member. A class on the way that declares or writes the member
+    stops the credit.
+
+  Known limits: a read through another object (`view.store.run()`), a property
+  of a factory result in a field (`this.parts.store.run()`), and the parameter
+  of `import("./lib").then((lib) => ...)`.
+  The pass reads one module, so a write to the field in another module or
+  through `Object.assign(view, ...)` does not stop the credit.
 - Markup of a component reads a factory result in two forms: a top-level local
   of the script (`const c = make()` or `const c = Store.create()`, then
   `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,

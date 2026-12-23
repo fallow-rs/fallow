@@ -2,7 +2,7 @@
 //! returns that a module exports.
 
 use fallow_types::extract::{
-    ExportName, FactoryFnMemberAccessFact, FactoryReturnExport, SemanticFact,
+    ExportName, FactoryFnMemberAccessFact, FactoryReturnExport, FactoryValue, SemanticFact,
 };
 use oxc_ast::ast::*;
 
@@ -109,6 +109,9 @@ impl<'a> ModuleInfoExtractor {
         if self.strict_factory_return_functions.is_empty()
             && self.strict_async_factory_return_functions.is_empty()
             && self.local_function_array_return_types.is_empty()
+            && self.static_factories.is_empty()
+            && self.factory_pass_through_functions.is_empty()
+            && self.static_call_wrappers.is_empty()
         {
             return Vec::new();
         }
@@ -125,7 +128,7 @@ impl<'a> ModuleInfoExtractor {
             if let Some(class_local_name) = self.strict_factory_return_functions.get(local_name) {
                 out.push(FactoryReturnExport {
                     export_name: export.name.to_string(),
-                    class_local_name: class_local_name.clone(),
+                    value: FactoryValue::Class(class_local_name.clone()),
                     is_async: false,
                     returns_array: false,
                 });
@@ -134,17 +137,19 @@ impl<'a> ModuleInfoExtractor {
             {
                 out.push(FactoryReturnExport {
                     export_name: export.name.to_string(),
-                    class_local_name: class_local_name.clone(),
+                    value: FactoryValue::Class(class_local_name.clone()),
                     is_async: true,
                     returns_array: false,
                 });
+            } else {
+                self.push_agreed_factory_exports(local_name, &export.name.to_string(), &mut out);
             }
             // `export const Ctx = new Context<Config>('key')`: `Ctx.get()` in
             // another module gives a `Config`.
             for (reader, class_local_name) in self.context_readers(local_name) {
                 out.push(FactoryReturnExport {
                     export_name: format!("{}.{reader}", export.name),
-                    class_local_name: class_local_name.clone(),
+                    value: FactoryValue::Class(class_local_name.clone()),
                     is_async: false,
                     returns_array: false,
                 });
@@ -154,7 +159,7 @@ impl<'a> ModuleInfoExtractor {
             if let Some(class_local_name) = self.local_function_array_return_types.get(local_name) {
                 out.push(FactoryReturnExport {
                     export_name: export.name.to_string(),
-                    class_local_name: class_local_name.clone(),
+                    value: FactoryValue::Class(class_local_name.clone()),
                     is_async: false,
                     returns_array: true,
                 });

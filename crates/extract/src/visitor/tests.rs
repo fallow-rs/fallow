@@ -8,8 +8,8 @@ use crate::tests::parse_ts as parse;
 use crate::{ImportedName, MemberKind};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{
-    DiFramework, DiRole, SanitizerScope, SecurityControlKind, SecurityUrlShape, SemanticFact,
-    SinkArgKind, SinkLiteralValue, SinkShape, SkippedSecurityCalleeExpressionKind,
+    DiFramework, DiRole, FactoryValue, SanitizerScope, SecurityControlKind, SecurityUrlShape,
+    SemanticFact, SinkArgKind, SinkLiteralValue, SinkShape, SkippedSecurityCalleeExpressionKind,
     SkippedSecurityCalleeReason,
 };
 
@@ -637,9 +637,9 @@ fn has_factory_fn_fact(info: &crate::ModuleInfo, callee: &str, member: &str) -> 
 }
 
 fn has_exported_factory_return(info: &crate::ModuleInfo, export: &str, class_local: &str) -> bool {
-    info.exported_factory_returns
-        .iter()
-        .any(|fr| fr.export_name == export && fr.class_local_name == class_local)
+    info.exported_factory_returns.iter().any(|fr| {
+        fr.export_name == export && fr.value == FactoryValue::Class(class_local.to_string())
+    })
 }
 
 #[test]
@@ -838,11 +838,10 @@ fn exported_factory_return_entries(info: &crate::ModuleInfo) -> Vec<(&str, &str,
     info.exported_factory_returns
         .iter()
         .map(|fr| {
-            (
-                fr.export_name.as_str(),
-                fr.class_local_name.as_str(),
-                fr.is_async,
-            )
+            let FactoryValue::Class(class) = &fr.value else {
+                panic!("expected a class: {fr:?}");
+            };
+            (fr.export_name.as_str(), class.as_str(), fr.is_async)
         })
         .collect()
 }

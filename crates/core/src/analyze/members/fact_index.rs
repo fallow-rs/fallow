@@ -11,8 +11,9 @@ use fallow_types::extract::{
     FactoryFnMemberAccessFact, FactoryFnWholeObjectFact, FactoryReturnObjectPropertyAccessFact,
     FactoryReturnObjectPropertySourceFact, FluentChainMemberAccessFact,
     FluentChainNewMemberAccessFact, HolderValueFact, InstanceExportBindingFact,
-    MemberNameProbeFact, NamespaceMemberUseFact, QualifiedClassMemberAccessFact, SemanticFact,
-    StringEnumMemberValueFact, TypeAliasSurfaceTargetFact, TypedPropertyMemberAccessFact,
+    MemberNameProbeFact, NamespaceMemberUseFact, NamespaceObjectMemberAccessFact,
+    QualifiedClassMemberAccessFact, SemanticFact, StringEnumMemberValueFact,
+    TypeAliasSurfaceTargetFact, TypedPropertyMemberAccessFact,
 };
 
 use crate::resolve::ResolvedModule;
@@ -29,6 +30,8 @@ pub(super) struct MemberFactIndex<'a> {
         &'a ResolvedModule,
         &'a FactoryReturnObjectPropertyAccessFact,
     )>,
+    pub(super) namespace_object_accesses:
+        Vec<(&'a ResolvedModule, &'a NamespaceObjectMemberAccessFact)>,
     pub(super) proven_factory_return_object_accesses: Vec<(
         &'a ResolvedModule,
         &'a FactoryReturnObjectPropertyAccessFact,
@@ -96,6 +99,9 @@ impl<'a> MemberFactIndex<'a> {
                 }
                 SemanticFact::FactoryReturnObjectPropertyAccess(access) => {
                     self.factory_return_object_accesses.push((module, access));
+                }
+                SemanticFact::NamespaceObjectMemberAccess(access) => {
+                    self.namespace_object_accesses.push((module, access));
                 }
                 SemanticFact::ProvenFactoryReturnObjectPropertyAccess(access) => {
                     self.proven_factory_return_object_accesses

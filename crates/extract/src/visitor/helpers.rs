@@ -17,6 +17,8 @@ mod host_refs;
 mod return_bindings;
 #[path = "helpers_singleton_return.rs"]
 mod singleton_return;
+#[path = "helpers_static_factories.rs"]
+mod static_factories;
 pub(super) use super::visit_impl::visit_value_alias::is_builtin_constructor;
 use super::visit_impl::visit_value_alias::value_alias_source;
 use crate::js_text::JsText;
@@ -32,6 +34,7 @@ use return_bindings::{
     collect_getter_binding, collect_method_return_binding, is_self_returning_instance_method,
     mark_builder_chain_statics, push_array_element_binding, returns_named_class_type,
 };
+pub(super) use static_factories::{replaced_singletons, static_factories};
 
 pub struct AngularComponentMetadata {
     pub template_url: Option<String>,
@@ -1234,7 +1237,7 @@ fn is_instance_returning_static_method(
     body.statements
         .last()
         .is_some_and(|stmt| statement_returns_class_instance(stmt, class_name))
-        || singleton_return::returns_static_singleton_instance(class, body, class_name)
+        || singleton_return::returned_static_singleton_field(class, body, class_name).is_some()
 }
 
 fn statement_returns_class_instance(stmt: &Statement<'_>, class_name: Option<&str>) -> bool {

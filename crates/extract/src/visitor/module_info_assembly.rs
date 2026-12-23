@@ -36,6 +36,8 @@ impl ModuleInfoExtractor {
         // Separate from the candidate pass, which early-returns when no member
         // candidate exists: an unnamed factory result records no member candidate.
         self.resolve_factory_unnamed_result_accesses();
+        self.resolve_held_call_reads();
+        self.resolve_base_member_reads();
         self.resolve_factory_whole_object_candidates();
         // Before `record_exported_instance_bindings`, so that
         // `export const sm = Cls.getInstance()` binds the export to the class.

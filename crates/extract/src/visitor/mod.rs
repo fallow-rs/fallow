@@ -1,3 +1,4 @@
+mod agreed_factories;
 mod binding_resolution;
 mod deferred_records;
 mod dynamic_import_shapes;
@@ -1135,6 +1136,17 @@ pub(crate) struct ModuleInfoExtractor {
     /// factory call candidate on a wrapper resolves through the callee
     /// (issue #5366).
     factory_pass_through_functions: FxHashMap<String, String>,
+    /// Functions whose single result is the call of a method of an import or a
+    /// class (`const useStore = () => Store.create()`), with the callee. Only
+    /// `strict_factory_value` reads them.
+    static_call_wrappers: FxHashMap<String, String>,
+    /// The static methods that give an instance of their class, by class name.
+    static_factories: FxHashMap<String, Vec<agreed_factories::StaticFactory>>,
+    /// The walk found a class field that holds a call, or a class with a base,
+    /// so `record_agreed_values` has work.
+    needs_agreed_values: bool,
+    held_call_reads: Vec<agreed_factories::HeldCallRead>,
+    base_member_reads: Vec<agreed_factories::BaseMemberRead>,
     /// Subset of factory-return functions (by local name) whose body provably
     /// returns a SINGLE class across ALL static return paths, the all-paths
     /// unanimity proof required before a factory may be exported as cross-module

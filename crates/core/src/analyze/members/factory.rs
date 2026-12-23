@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::extract::FactoryValue;
 
 #[path = "factory_callback.rs"]
 mod callback;
@@ -7,6 +8,9 @@ const MAX_EXPORTED_OBJECT_INSTANCE_MEMBER_ASSOCIATIONS: usize = 8192;
 
 type FactoryPropertySources<'a> =
     FxHashMap<(FileId, &'a str, &'a str), &'a fallow_types::extract::FactoryPropertySource>;
+
+/// The provider classes of the Svelte context accessors, by accessor export.
+type ContextClasses = FxHashMap<ExportKey, Vec<ExportKey>>;
 
 /// Credit member accesses produced by static-factory call bindings on the
 /// originating class export.
@@ -128,17 +132,10 @@ pub(super) fn propagate_factory_fn_accesses(
             let classes = classes_by_use
                 .entry((seed_key.clone(), access.awaited, access.element))
                 .or_insert_with(|| {
-                    if !access.element
-                        && !contexts.is_empty()
-                        && let Some(origin) =
-                            walk_re_export_origins(graph, seed_key.file_id, &seed_key.export_name)
-                        && let Some(classes) = contexts.get(&origin)
-                    {
-                        return classes.clone();
-                    }
                     factory_return_classes_for_callee(
                         graph,
                         indexes,
+                        &contexts,
                         seed_key,
                         FactoryResultUse {
                             awaited: access.awaited,
@@ -154,6 +151,29 @@ pub(super) fn propagate_factory_fn_accesses(
             }
         }
     }
+}
+
+/// The modules whose namespace the local `namespace_local` of `resolved` holds.
+fn namespace_target_files<'c, 'b>(
+    resolved: &ResolvedModule,
+    namespace_local: &'b str,
+    namespace_targets: &'c mut FxHashMap<(FileId, &'b str), Vec<FileId>>,
+) -> &'c [FileId] {
+    namespace_targets
+        .entry((resolved.file_id, namespace_local))
+        .or_insert_with(|| {
+            resolved
+                .all_resolved_imports()
+                .filter(|import| {
+                    import.info.local_name() == namespace_local
+                        && matches!(
+                            import.info.imported_name(),
+                            crate::extract::ImportedName::Namespace
+                        )
+                })
+                .filter_map(|import| import.target.internal_file_id())
+                .collect()
+        })
 }
 
 /// Resolve a factory callee name (`fn` or `ns.exportName` for a namespace import)
@@ -172,24 +192,7 @@ fn callee_seed_keys<'a, 'b>(
         if export_name.contains('.') {
             return std::borrow::Cow::Borrowed(&[]);
         }
-        let target_files = namespace_targets
-            .entry((resolved.file_id, namespace_local))
-            .or_insert_with(|| {
-                resolved
-                    .all_resolved_imports()
-                    .filter_map(|import| {
-                        if import.info.local_name() != namespace_local
-                            || !matches!(
-                                import.info.imported_name(),
-                                crate::extract::ImportedName::Namespace
-                            )
-                        {
-                            return None;
-                        }
-                        import.target.internal_file_id()
-                    })
-                    .collect()
-            });
+        let target_files = namespace_target_files(resolved, namespace_local, namespace_targets);
         if !target_files.is_empty() {
             let keys: Vec<ExportKey> = target_files
                 .iter()
@@ -228,7 +231,7 @@ fn callee_seed_keys<'a, 'b>(
 fn svelte_context_classes(
     input: UnusedMemberScanInput<'_>,
     indexes: &MemberPassIndexes<'_>,
-) -> FxHashMap<ExportKey, Vec<ExportKey>> {
+) -> ContextClasses {
     use fallow_types::extract::SvelteContextSite;
 
     let mut providers = FxHashMap::default();
@@ -443,12 +446,17 @@ pub(super) fn propagate_exported_object_instance_accesses(
     if indexes.exported_object_classes_by_property.is_empty() {
         return;
     }
-    let mut origin_cache: FxHashMap<ExportKey, Option<ExportKey>> = FxHashMap::default();
-    let mut class_origins_by_property: FxHashMap<(FileId, String, String), Vec<ExportKey>> =
-        FxHashMap::default();
-    let mut processed_accesses: FxHashSet<(FileId, String, String, String)> = FxHashSet::default();
-    let mut abstained_properties: FxHashSet<(FileId, String, String)> = FxHashSet::default();
-    let mut emitted_associations = 0usize;
+    let mut credits = ExportedObjectCredits {
+        graph,
+        indexes,
+        accessed_members,
+        whole_object_used_exports,
+        origin_cache: FxHashMap::default(),
+        class_origins_by_property: FxHashMap::default(),
+        processed_accesses: FxHashSet::default(),
+        abstained_properties: FxHashSet::default(),
+        emitted_associations: 0,
+    };
     for consumer in resolved_modules {
         let local_to_export_keys = indexes.local_keys(consumer.file_id);
         for access in SemanticFactView::new(&consumer.semantic_facts, &consumer.member_accesses)
@@ -457,72 +465,147 @@ pub(super) fn propagate_exported_object_instance_accesses(
             let Some((container_local, property_path)) = access.object.split_once('.') else {
                 continue;
             };
-            let Some(container_keys) = local_to_export_keys.get(container_local) else {
-                continue;
-            };
-            for container_key in container_keys {
-                let Some(container_origin) = origin_cache
-                    .entry(container_key.clone())
-                    .or_insert_with(|| {
-                        walk_re_export_origins(
-                            graph,
-                            container_key.file_id,
-                            container_key.export_name.as_str(),
-                        )
-                    })
-                    .as_ref()
-                else {
-                    continue;
-                };
-                let property_key = (
-                    container_origin.file_id,
-                    container_origin.export_name.clone(),
-                    property_path.to_string(),
-                );
-                if abstained_properties.contains(&property_key) {
-                    continue;
-                }
-                let class_origins = class_origins_by_property
-                    .entry(property_key.clone())
-                    .or_insert_with(|| {
-                        resolve_exported_object_class_origins(
-                            graph,
-                            indexes,
-                            container_origin,
-                            property_path,
-                        )
-                    });
-                if class_origins.is_empty() {
-                    continue;
-                }
-                let processed_key = (
-                    container_origin.file_id,
-                    container_origin.export_name.clone(),
-                    property_path.to_string(),
-                    access.member.clone(),
-                );
-                if processed_accesses.contains(&processed_key) {
-                    continue;
-                }
-                if emitted_associations >= MAX_EXPORTED_OBJECT_INSTANCE_MEMBER_ASSOCIATIONS
-                    || emitted_associations.saturating_add(class_origins.len())
-                        > MAX_EXPORTED_OBJECT_INSTANCE_MEMBER_ASSOCIATIONS
-                {
-                    whole_object_used_exports.extend(class_origins.iter().cloned());
-                    abstained_properties.insert(property_key);
-                    continue;
-                }
-                processed_accesses.insert(processed_key);
-                emitted_associations += class_origins.len();
-                for class_origin in class_origins {
-                    accessed_members
-                        .entry(class_origin.clone())
-                        .or_default()
-                        .insert(access.member.clone());
-                }
+            for container in local_to_export_keys
+                .get(container_local)
+                .into_iter()
+                .flatten()
+            {
+                credits.credit(container, property_path, &access.member);
             }
         }
     }
+    let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
+    for &(consumer, access) in &indexes.facts.namespace_object_accesses {
+        // `ns.registry.client.send()`: the first property is the export.
+        let Some((export_name, property_path)) = access.property_path.split_once('.') else {
+            continue;
+        };
+        for &file in namespace_target_files(
+            consumer,
+            access.namespace_local.as_str(),
+            &mut namespace_targets,
+        ) {
+            credits.credit(
+                &ExportKey::new(file, export_name),
+                property_path,
+                &access.member,
+            );
+        }
+    }
+}
+
+struct ExportedObjectCredits<'a, 'ctx> {
+    graph: &'ctx ModuleGraph,
+    indexes: &'ctx MemberPassIndexes<'a>,
+    accessed_members: &'ctx mut FxHashMap<ExportKey, FxHashSet<String>>,
+    whole_object_used_exports: &'ctx mut FxHashSet<ExportKey>,
+    origin_cache: FxHashMap<ExportKey, Option<ExportKey>>,
+    class_origins_by_property: FxHashMap<(FileId, String, String), Vec<ExportKey>>,
+    processed_accesses: FxHashSet<(FileId, String, String, String)>,
+    abstained_properties: FxHashSet<(FileId, String, String)>,
+    emitted_associations: usize,
+}
+
+impl ExportedObjectCredits<'_, '_> {
+    /// Credit `member` on the classes that the exported object `container`
+    /// holds at `property_path`.
+    fn credit(&mut self, container: &ExportKey, property_path: &str, member: &str) {
+        let Some(origin) = self
+            .origin_cache
+            .entry(container.clone())
+            .or_insert_with(|| {
+                walk_re_export_origins(
+                    self.graph,
+                    container.file_id,
+                    container.export_name.as_str(),
+                )
+            })
+            .as_ref()
+        else {
+            return;
+        };
+        let property_key = (
+            origin.file_id,
+            origin.export_name.clone(),
+            property_path.to_string(),
+        );
+        if self.abstained_properties.contains(&property_key) {
+            return;
+        }
+        let class_origins = self
+            .class_origins_by_property
+            .entry(property_key.clone())
+            .or_insert_with(|| {
+                resolve_exported_object_class_origins(
+                    self.graph,
+                    self.indexes,
+                    origin,
+                    property_path,
+                )
+            });
+        if class_origins.is_empty() {
+            return;
+        }
+        let processed_key = (
+            origin.file_id,
+            origin.export_name.clone(),
+            property_path.to_string(),
+            member.to_string(),
+        );
+        if self.processed_accesses.contains(&processed_key) {
+            return;
+        }
+        if self.emitted_associations >= MAX_EXPORTED_OBJECT_INSTANCE_MEMBER_ASSOCIATIONS
+            || self
+                .emitted_associations
+                .saturating_add(class_origins.len())
+                > MAX_EXPORTED_OBJECT_INSTANCE_MEMBER_ASSOCIATIONS
+        {
+            self.whole_object_used_exports
+                .extend(class_origins.iter().cloned());
+            self.abstained_properties.insert(property_key);
+            return;
+        }
+        self.processed_accesses.insert(processed_key);
+        self.emitted_associations += class_origins.len();
+        for class_origin in class_origins {
+            self.accessed_members
+                .entry(class_origin.clone())
+                .or_default()
+                .insert(member.to_string());
+        }
+    }
+}
+
+/// The factory that builds the object which a call of `seed` gives: the export
+/// itself, or the factory whose result it returns through wrappers.
+fn object_factory_origin<'a>(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'a>,
+    seed: &ExportKey,
+) -> Option<(ExportKey, &'a ResolvedModule)> {
+    let mut current = factory_origin(graph, indexes, seed)?;
+    for _ in 0..MAX_FACTORY_CALLS {
+        let (origin, module) = &current;
+        let callee =
+            module
+                .exported_factory_returns
+                .iter()
+                .find_map(|factory| match &factory.value {
+                    FactoryValue::Call(callee)
+                        if factory.export_name == origin.export_name.as_str() =>
+                    {
+                        Some(callee)
+                    }
+                    _ => None,
+                });
+        let Some(callee) = callee else {
+            return Some(current);
+        };
+        let next = wrapped_factory(graph, indexes, module, callee)?;
+        current = factory_origin(graph, indexes, &next)?;
+    }
+    None
 }
 
 /// Class exports a callee's object-literal factory exposes at `property_path`,
@@ -537,12 +620,12 @@ fn factory_return_object_property_classes(
     sources: Option<&FactoryPropertySources<'_>>,
 ) -> Vec<ExportKey> {
     let mut out = Vec::new();
-    let Some(factory_origin) =
-        walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-    else {
-        return out;
+    let origin = if sources.is_none() {
+        object_factory_origin(graph, indexes, seed_key)
+    } else {
+        factory_origin(graph, indexes, seed_key)
     };
-    let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
+    let Some((factory_origin, factory_module)) = origin else {
         return out;
     };
     for shape in factory_module
@@ -603,11 +686,13 @@ fn factory_return_object_property_classes(
                     .get(callee_name.as_str())
                 {
                     for seed in seeds {
-                        for class in
-                            factory_return_classes_for_callee(graph, indexes, seed, PLAIN_CALL)
-                        {
-                            out.push(class);
-                        }
+                        out.extend(factory_return_classes_for_callee(
+                            graph,
+                            indexes,
+                            &ContextClasses::default(),
+                            seed,
+                            PLAIN_CALL,
+                        ));
                     }
                 }
             }
@@ -778,9 +863,46 @@ impl FactoryResultUse {
     }
 }
 
-/// The classes a callee's proven exported factory returns, resolved across modules.
-/// Empty for any callee that is not an internal exported factory with a strict,
-/// value-proven return: each link of the chain is an over-credit gate.
+/// The most calls that a factory result is followed through. A longer chain of
+/// wrappers gives no class.
+const MAX_FACTORY_CALLS: usize = 8;
+
+/// The exported factory that starts at `seed`, and the module that declares it.
+fn factory_origin<'a>(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'a>,
+    seed: &ExportKey,
+) -> Option<(ExportKey, &'a ResolvedModule)> {
+    // A dotted key such as `Ctx.get` already names the declaring module.
+    let origin = if seed.export_name.contains('.') {
+        seed.clone()
+    } else {
+        walk_re_export_origins(graph, seed.file_id, seed.export_name.as_str())?
+    };
+    let module = *indexes.module_by_id.get(&origin.file_id)?;
+    Some((origin, module))
+}
+
+/// The one callee that the wrapper factory `origin` calls, as an export key.
+fn wrapped_factory(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'_>,
+    module: &ResolvedModule,
+    callee: &str,
+) -> Option<ExportKey> {
+    let seeds = callee_seed_keys(graph, module, indexes, callee, &mut FxHashMap::default());
+    let (first, others) = seeds.split_first()?;
+    others
+        .iter()
+        .all(|seed| seed == first)
+        .then(|| first.clone())
+}
+
+/// The classes a callee's proven exported factory returns, resolved across modules
+/// and through wrappers that return the result of another factory. Empty for any
+/// callee that is not an internal exported factory with a strict, value-proven
+/// return: each link of the chain is an over-credit gate. A cycle of wrappers
+/// ends at `MAX_FACTORY_CALLS`.
 ///
 /// An `async` factory returns a promise of the class, so it credits the class only
 /// when the consumer awaited the call. A sync factory credits for both call kinds.
@@ -790,43 +912,42 @@ impl FactoryResultUse {
 fn factory_return_classes_for_callee(
     graph: &ModuleGraph,
     indexes: &MemberPassIndexes<'_>,
+    contexts: &ContextClasses,
     seed_key: &ExportKey,
     result_use: FactoryResultUse,
 ) -> Vec<ExportKey> {
-    let mut origins = Vec::new();
-    // A dotted key such as `Ctx.get` already names the declaring module.
-    let factory_origin = if seed_key.export_name.contains('.') {
-        Some(seed_key.clone())
-    } else {
-        walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-    };
-    let Some(factory_origin) = factory_origin else {
-        return origins;
-    };
-    let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
-        return origins;
-    };
-    let Some(factory_return) =
-        factory_module
-            .exported_factory_returns
-            .iter()
-            .find(|factory_return| {
-                factory_origin.export_name.as_str() == factory_return.export_name.as_str()
-                    && result_use.reads_value_of(factory_return)
-            })
-    else {
-        return origins;
-    };
-    if factory_return.is_async && !result_use.awaited {
-        return origins;
+    let mut seed = seed_key.clone();
+    for _ in 0..MAX_FACTORY_CALLS {
+        let Some((origin, module)) = factory_origin(graph, indexes, &seed) else {
+            return Vec::new();
+        };
+        if !result_use.element
+            && let Some(classes) = contexts.get(&origin)
+        {
+            return classes.clone();
+        }
+        let Some(factory) = module.exported_factory_returns.iter().find(|factory| {
+            origin.export_name.as_str() == factory.export_name.as_str()
+                && result_use.reads_value_of(factory)
+        }) else {
+            return Vec::new();
+        };
+        if factory.is_async && !result_use.awaited {
+            return Vec::new();
+        }
+        match &factory.value {
+            FactoryValue::Class(name) => {
+                return factory_return_class_origins(graph, indexes, origin.file_id, name);
+            }
+            FactoryValue::Call(callee) => {
+                let Some(next) = wrapped_factory(graph, indexes, module, callee) else {
+                    return Vec::new();
+                };
+                seed = next;
+            }
+        }
     }
-    origins.extend(factory_return_class_origins(
-        graph,
-        indexes,
-        factory_origin.file_id,
-        factory_return.class_local_name.as_str(),
-    ));
-    origins
+    Vec::new()
 }
 
 /// Suppress a class whose factory-returned instance is consumed opaquely
@@ -857,7 +978,13 @@ pub(super) fn propagate_factory_fn_whole_object_uses(
             continue;
         }
         let classes = seed_keys.iter().flat_map(|seed_key| {
-            factory_return_classes_for_callee(graph, indexes, seed_key, PLAIN_CALL)
+            factory_return_classes_for_callee(
+                graph,
+                indexes,
+                &ContextClasses::default(),
+                seed_key,
+                PLAIN_CALL,
+            )
         });
         whole_object_used_exports.extend(classes);
     }

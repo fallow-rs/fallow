@@ -163,6 +163,9 @@ pub enum SemanticFact {
     /// re-export it.
     /// Appended because bitcode encodes enum variants by ordinal.
     ForwardOnlyImportBinding(ForwardOnlyImportBindingFact),
+    /// A member read through an exported object on a module namespace.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    NamespaceObjectMemberAccess(NamespaceObjectMemberAccessFact),
 }
 
 /// A string URL of a worker script.
