@@ -15,7 +15,7 @@ use fallow_engine::baseline::BaselineFile;
 pub(super) use fallow_engine::{
     baseline::{
         BaselineConfigKeys, BaselineKind, BaselineSettings, CloneKeys, clone_keys_need_files,
-        configured_baseline, matching_clone_keys,
+        configured_baseline, matching_clone_keys, v3_names_that_changed,
     },
     discover,
     project_config::{find_config_file, try_find_config_file},
@@ -418,7 +418,8 @@ fn add_baseline(
         };
         Some(converted)
     };
-    let file = BaselineFile::parse(upgrade.as_deref().unwrap_or_else(|| edit.before()))?;
+    let text = upgrade.as_deref().unwrap_or_else(|| edit.before());
+    let file = BaselineFile::parse(text)?;
     let present = match kind {
         BaselineKind::DeadCode => file.dead_code.is_some(),
         BaselineKind::Health => file.health.is_some(),
@@ -426,6 +427,15 @@ fn add_baseline(
     };
     if !present {
         return Err(format!("Expected a {} baseline", kind.as_str()));
+    }
+    if matches!(kind, BaselineKind::Health) {
+        let display_path = edit.path.to_string_lossy().replace('\\', "/");
+        let from_v3 = is_v3_baseline(edit.before());
+        let note = renamed_functions_note(&plan.root, &display_path, text, from_v3);
+        // The config and `--baseline` can name the same file.
+        if let Some(note) = note.filter(|note| !plan.notes.contains(note)) {
+            plan.notes.push(note);
+        }
     }
     if let Some(content) = upgrade {
         edit.after = content;
@@ -627,6 +637,55 @@ const fn baseline_save_command(kind: BaselineKind) -> &'static str {
         BaselineKind::Health => "fallow health --save-baseline",
         BaselineKind::Duplication => "fallow duplication --save-baseline",
     }
+}
+
+/// The step for a health baseline with function names that version 4 gives to
+/// another function. These entries can match no finding.
+///
+/// A file in the version 4 format can come from the migration of 3.59 or from
+/// a save with version 4. Only the first has old names, so `from_v3` is false
+/// and the note reads only the placeholder names.
+fn renamed_functions_note(
+    root: &Path,
+    display_path: &str,
+    baseline: &str,
+    from_v3: bool,
+) -> Option<String> {
+    let file: Value = serde_json::from_str(baseline).ok()?;
+    let mut saved: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for key in file["health"]["identity_finding_counts"]
+        .as_object()?
+        .keys()
+    {
+        if let Some((path, name)) = key.split_once('\0')
+            && (from_v3 || fallow_types::extract::is_anonymous_function_name(name))
+        {
+            saved.entry(path).or_default().push(name);
+        }
+    }
+    let files: Vec<&str> = saved
+        .into_iter()
+        .filter(|(path, names)| {
+            let changed =
+                fallow_io::read_guard::read_to_string_inside(root, &root.join(path), 1024 * 1024)
+                    .map(|source| v3_names_that_changed(Path::new(path), &source))
+                    .unwrap_or_default();
+            names.iter().any(|name| changed.contains(*name))
+        })
+        .map(|(path, _)| path)
+        .collect();
+    let first = files.first()?;
+    let count = match files.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    let save = match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!("run `fallow health --save-baseline {arg}`"),
+        None => "save a new health baseline".to_owned(),
+    };
+    Some(format!(
+        "{display_path} can have old function names in {count} with class decorators or accessors (for example {first}). Version 3 lost the name of a method or class field when its decorator had a function or an object. Version 4 keeps that name, so `fallow health` can report such a function as a new finding. Review these findings. Then, from the project root, {save} after upgrading."
+    ))
 }
 
 fn unupgradable_health_note(display_path: &str, reason: &str) -> String {

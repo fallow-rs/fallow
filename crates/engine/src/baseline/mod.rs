@@ -7,7 +7,9 @@ use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
 
 use crate::duplication::DuplicationReport;
 
+mod decorated_names;
 mod upgrade_clones;
+pub use decorated_names::v3_names_that_changed;
 pub use upgrade_clones::{
     BaselineCloneUpgrade, CloneKeys, clone_keys_need_files, matching_clone_keys,
 };
