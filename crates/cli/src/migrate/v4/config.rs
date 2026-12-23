@@ -1,4 +1,4 @@
-use super::rule_codes::{correct_rules, pin_severities};
+use super::rule_codes::{correct_rules, pin_severities, pin_worsened_gate};
 use super::support;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -47,6 +47,7 @@ pub(super) fn upgrade(
     if preserve {
         pin_severities(config, effective)?;
     }
+    pin_worsened_gate(config, effective, notes)?;
     super::config_names::to_v4(config)?;
     if let Some(email_mode) = config
         .get_mut("health")
@@ -188,10 +189,12 @@ pub(super) fn unsettled_files(
     if section.pointer("/tests/ignore").is_some() {
         return Ok(None);
     }
-    if has_gate(section) {
+    let gates = super::gates::duplication_gates(&config);
+    if !gates.is_empty() {
         let settings = v3_file_set(section, format)?;
+        let names = gates.join(" and ");
         return Ok(Some(UnsettledFiles::Gate(format!(
-            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {settings}. To use the v4 file set, set only `duplication.tests.ignore` to `true`. After a change of the file set, save each duplication baseline again."
+            "This duplication gate can change in v4: {names}. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {settings}. To use the v4 file set, set only `duplication.tests.ignore` to `true`. After a change of the file set, save each duplication baseline again."
         ))));
     }
     if config.pointer("/baselines/duplication").is_none()
@@ -209,7 +212,12 @@ pub(super) fn unsettled_files(
 /// The instruction that gives a duplication section the v3 file set. The user
 /// can copy the values into the config.
 fn v3_file_set(section: &Value, format: support::ConfigFormat) -> Result<String, String> {
-    let mut config = json!({"duplication": section});
+    let own = if section.is_null() {
+        json!({})
+    } else {
+        section.clone()
+    };
+    let mut config = json!({"duplication": own});
     pin_v3_files(&mut config)?;
     let mut changed = Object::new();
     for key in ["ignoreSymlinks", "tests", "ignore"] {
@@ -234,10 +242,6 @@ fn v3_file_set(section: &Value, format: support::ConfigFormat) -> Result<String,
         "set these values in the `[duplication]` table: {}",
         lines.join(", ")
     ))
-}
-
-fn has_gate(duplication: &Value) -> bool {
-    duplication["threshold"].as_f64().is_some_and(|v| v > 0.0)
 }
 
 pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
@@ -335,6 +339,14 @@ impl DuplicationFiles {
     /// The manual step for a threshold outside the config. The scan finds it
     /// after the upgrade wrote the config, so the user adds only the missing settings.
     pub(super) fn advice(self) -> String {
+        format!(
+            "This duplication threshold can change in v4. {}",
+            self.file_set_step()
+        )
+    }
+
+    /// The settings that keep the v3 file set.
+    pub(super) fn file_set_step(self) -> String {
         let mut steps = Vec::new();
         if !self.sets_symlinks {
             steps.push("set `duplication.ignoreSymlinks` to `false`".to_owned());
@@ -361,7 +373,7 @@ impl DuplicationFiles {
             [head @ .., last] => format!("{}, and {last}", head.join(", ")),
         };
         format!(
-            "This duplication threshold can change in v4. V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in the config."
+            "V4 excludes all detected test files by default, while v3 skipped only four test patterns. To keep the v3 file set, {joined} in the config."
         )
     }
 }
@@ -723,6 +735,7 @@ pub(super) fn upgrade_duplication(
     let baseline = [&*config, &inherited]
         .iter()
         .any(|value| value.pointer("/baselines/duplication").is_some());
+    let has_gate = !super::gates::duplication_gates(&inherited).is_empty();
     let mut current = inherited["duplication"].take();
     let ignored = current.get("ignoredClones").is_some();
     // Strict v4 deserialization accepts only full keys. The caller has already
@@ -731,7 +744,7 @@ pub(super) fn upgrade_duplication(
         let own = config.pointer("/duplication/ignoredClones").cloned();
         section.insert("ignoredClones".into(), own.unwrap_or_else(|| json!([])));
     }
-    let pin = preserve || baseline || ignored || has_gate(&current);
+    let pin = preserve || baseline || ignored || has_gate;
     let mut pinned = PinnedTestFiles::default();
     if !mode_upgraded || preserve || baseline {
         preserve_v3_test_opt_in(config, &current, &mut pinned)?;

@@ -27,7 +27,7 @@
 
 use serde_json::Value;
 
-const COMPLEXITY_RULE_KEYS: &[&str] = &[
+pub(super) const COMPLEXITY_RULE_KEYS: &[&str] = &[
     "high-cyclomatic-complexity",
     "high-cognitive-complexity",
     "high-crap-score",
@@ -72,12 +72,41 @@ fn all_complexity_rules_are_error(merged: &Value) -> bool {
     !has_lowering_override
 }
 
-/// Migration options passed to invocation rewriters for v4 health gate rules.
+/// How the config settles the matches that a `fallow security` gate reads.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SecurityScope {
+    /// `security.candidates` selects the matches.
+    #[default]
+    Selected,
+    /// V4 leaves out the matches without source evidence.
+    SourceBacked,
+    /// The same scope, and a rule at `error` makes each run a gate.
+    ErrorRules,
+}
+
+impl SecurityScope {
+    fn from_config(config: &Value) -> Self {
+        if super::gates::selects_security(config) {
+            Self::Selected
+        } else if super::gates::has_security_error(config) {
+            Self::ErrorRules
+        } else {
+            Self::SourceBacked
+        }
+    }
+
+    pub(super) fn needs_option(self) -> bool {
+        self != Self::Selected
+    }
+}
+
+/// Migration options passed to invocation rewriters for the gates of v4.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HealthGateOptions {
     pub preserve: bool,
     all_complexity_rules_error: bool,
     pub duplication: super::config::DuplicationFiles,
+    pub security: SecurityScope,
 }
 
 impl HealthGateOptions {
@@ -86,6 +115,7 @@ impl HealthGateOptions {
             preserve,
             all_complexity_rules_error: all_complexity_rules_are_error(merged),
             duplication: super::config::DuplicationFiles::from_config(merged),
+            security: SecurityScope::from_config(merged),
         }
     }
 }
@@ -323,6 +353,14 @@ fn scan_cli_words<'a>(words: impl IntoIterator<Item = &'a str>) -> HealthFlagSet
         }
     }
     flags
+}
+
+/// Whether a v3 `fallow health` run with these options failed on a complexity
+/// finding of the severity `error`.
+pub(super) fn fails_on_complexity<'a>(words: impl IntoIterator<Item = &'a str>) -> bool {
+    let flags = scan_cli_words(words);
+    flags.has(HealthFlagSet::MIN_SEVERITY)
+        || !(flags.has(HealthFlagSet::MIN_SCORE) || flags.is_v3_view_or_badge())
 }
 
 /// Classify a CLI `fallow ...` invocation (`words` are `(text, end_offset)`
@@ -627,7 +665,7 @@ pub(super) fn classify_gitlab_variables(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::migrate::v4::invocations::{rewrite_command, rewrite_command_for_migration};
+    use crate::migrate::v4::invocations::{Rewrite, rewrite_command};
     use serde_json::json;
 
     const DEFAULT_OPTS: HealthGateOptions = HealthGateOptions {
@@ -638,6 +676,7 @@ mod tests {
             sets_symlinks: false,
             test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
         },
+        security: SecurityScope::Selected,
     };
     const PRESERVE_OPTS: HealthGateOptions = HealthGateOptions {
         preserve: true,
@@ -647,7 +686,17 @@ mod tests {
             sets_symlinks: false,
             test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
         },
+        security: SecurityScope::Selected,
     };
+
+    fn rewrite_with(line: &str, preserve: bool) -> Rewrite {
+        let gates = if preserve {
+            PRESERVE_OPTS
+        } else {
+            DEFAULT_OPTS
+        };
+        crate::migrate::v4::invocations::rewrite_command_for_migration(line, gates)
+    }
 
     const fn entry(index: usize, key: &'static str, value: &'static str) -> MappingEntry<'static> {
         MappingEntry { index, key, value }
@@ -678,12 +727,12 @@ mod tests {
             let plain = rewrite_command(line);
             assert!(plain.text.is_none() && plain.skipped.is_empty(), "{line}");
 
-            let default = rewrite_command_for_migration(line, false);
+            let default = rewrite_with(line, false);
             assert_eq!(default.text, None, "{line}");
             assert_eq!(default.skipped.len(), 1, "{line}");
             assert!(default.skipped[0].contains("--no-findings-gate"), "{line}");
 
-            let preserve = rewrite_command_for_migration(line, true);
+            let preserve = rewrite_with(line, true);
             assert_eq!(
                 preserve.text.as_deref(),
                 Some(format!("{line} --no-findings-gate").as_str()),
@@ -696,19 +745,19 @@ mod tests {
     #[test]
     fn cli_health_redirections_and_separator_keep_flag_before_tail() {
         assert_eq!(
-            rewrite_command_for_migration("fallow health --format badge > badge.svg", true)
+            rewrite_with("fallow health --format badge > badge.svg", true)
                 .text
                 .as_deref(),
             Some("fallow health --format badge --no-findings-gate > badge.svg")
         );
         assert_eq!(
-            rewrite_command_for_migration("fallow health --score 2>/dev/null", true)
+            rewrite_with("fallow health --score 2>/dev/null", true)
                 .text
                 .as_deref(),
             Some("fallow health --score --no-findings-gate 2>/dev/null")
         );
         assert_eq!(
-            rewrite_command_for_migration("fallow health --score -- src/a.ts", true)
+            rewrite_with("fallow health --score -- src/a.ts", true)
                 .text
                 .as_deref(),
             Some("fallow health --score --no-findings-gate -- src/a.ts")
@@ -737,7 +786,7 @@ mod tests {
             "fallow help health --score",
         ] {
             for preserve in [false, true] {
-                let res = rewrite_command_for_migration(line, preserve);
+                let res = rewrite_with(line, preserve);
                 assert_eq!(res.text, None, "{line} preserve={preserve}");
                 assert!(res.skipped.is_empty(), "{line} preserve={preserve}");
             }
@@ -750,7 +799,7 @@ mod tests {
             "fallow health --format badge --css",
         ] {
             for preserve in [false, true] {
-                let res = rewrite_command_for_migration(line, preserve);
+                let res = rewrite_with(line, preserve);
                 assert_eq!(res.text, None, "{line} preserve={preserve}");
                 assert_eq!(res.skipped.len(), 1, "{line} preserve={preserve}");
                 assert!(
@@ -770,7 +819,7 @@ mod tests {
             "fallow health --score --min-score 70 --fail-on-findings",
         ] {
             for preserve in [false, true] {
-                let res = rewrite_command_for_migration(line, preserve);
+                let res = rewrite_with(line, preserve);
                 assert_eq!(res.text, None, "{line} preserve={preserve}");
                 assert_eq!(res.skipped.len(), 1, "{line} preserve={preserve}");
                 assert!(
@@ -824,12 +873,7 @@ mod tests {
                 HealthGateOptions {
                     preserve: true,
                     all_complexity_rules_error: true,
-                    duplication: crate::migrate::v4::config::DuplicationFiles {
-                        settled: false,
-                        sets_symlinks: false,
-                        test_files:
-                            crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
-                    },
+                    ..PRESERVE_OPTS
                 },
             ),
             None

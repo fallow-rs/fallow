@@ -12,6 +12,8 @@ use super::support;
 mod clone_gates;
 use clone_gates::CloneStep;
 
+#[path = "gate_commands.rs"]
+mod gate_commands;
 #[path = "invocation_rewrite.rs"]
 mod invocation_rewrite;
 #[path = "removed_inputs.rs"]
@@ -81,6 +83,7 @@ pub(super) fn add(
     patterns: &[String],
     disabled: &Disabled,
     health_gates: HealthGateOptions,
+    gates: &super::gates::GateSettings,
 ) -> Result<(), String> {
     let root = plan.root.clone();
     let targets = invocation_targets(&root, patterns);
@@ -155,14 +158,9 @@ pub(super) fn add(
     }
     changed |= rewrite_ci_files(plan, &root, ci_files, health_gates, &pipeline)?;
     super::baseline_files::note_unconverted(plan, handled.iter(), &candidates);
-    for (path, line, suggestion) in other_files(
-        &root,
-        candidates,
-        &handled,
-        disabled,
-        health_gates,
-        &mut plan.shared,
-    )? {
+    for (path, line, suggestion) in
+        other_files(&root, candidates, &handled, disabled, health_gates, plan)?
+    {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
             display_path(&root, &path)
@@ -170,6 +168,9 @@ pub(super) fn add(
     }
     if changed {
         plan.notes.push(super::baseline_files::version_note(plan));
+    }
+    for step in gates.steps(&plan.commands, health_gates.duplication, &plan.notes) {
+        plan.require(step);
     }
     Ok(())
 }
@@ -421,7 +422,7 @@ impl CommandMode {
     }
 
     fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
-        let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        let mut result = rewrite_command_for_migration(command, self.health_gates);
         self.note_threshold(command, line);
         if self.format_from_env
             && command.contains("--summary")
@@ -1498,6 +1499,12 @@ mod tests {
                 &[],
                 &Disabled::default(),
                 HealthGateOptions::from_config(preserve, &serde_json::Value::Null),
+                &super::super::gates::GateSettings::new(
+                    &serde_json::Value::Null,
+                    None,
+                    support::ConfigFormat::Json,
+                )
+                .unwrap(),
             )
             .unwrap();
             assert!(
@@ -1817,7 +1824,7 @@ variables:
                 false,
                 &serde_json::json!({"duplication": {"ignoreDefaults": false}}),
             ),
-            &mut super::super::config_paths::SharedConfigs::default(),
+            &mut Plan::new(root),
         )
         .unwrap();
         assert_eq!(

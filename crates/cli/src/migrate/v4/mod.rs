@@ -8,6 +8,7 @@ mod config_names;
 mod config_paths;
 mod extends_upgrade;
 pub(super) mod files;
+mod gates;
 mod gitlab_includes;
 mod health_gates;
 mod invocation_files;
@@ -297,6 +298,7 @@ fn plan_without_config(
         &[],
         &invocation_files::Disabled::default(),
         health_gates::HealthGateOptions::from_config(preserve, &defaults),
+        &gates::GateSettings::new(&defaults, None, ConfigFormat::Json)?,
     )?;
     config_hints::add(&mut plan, &rustc_hash::FxHashSet::default());
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
@@ -421,7 +423,12 @@ fn plan_below_config(
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path.clone(), settings);
     add_regressions(&mut plan, named.regression)?;
-    let gates = health_gates::HealthGateOptions::from_config(preserve, &shared.effective.values);
+    let health_gates =
+        health_gates::HealthGateOptions::from_config(preserve, &shared.effective.values);
+    let settings = shared_gates(&shared.effective.values, &plan.root, &path)?;
+    if !preserve {
+        rule_codes::note_lower_defaults(&shared.effective.values["rules"], &mut plan.notes)?;
+    }
     if named.baseline.is_some()
         || config_paths::has_saved_baseline(&plan.root, &shared.effective.values)?
     {
@@ -432,9 +439,20 @@ fn plan_below_config(
         &mut plan,
         &[],
         &invocation_files::Disabled::default(),
-        gates,
+        health_gates,
+        &settings,
     )?;
     Ok(plan)
+}
+
+/// The gates that v4 has after the migration of a shared config. The run in the
+/// directory of that config writes its settings.
+fn shared_gates(config: &Value, root: &Path, path: &Path) -> Result<gates::GateSettings, String> {
+    let mut config = config.clone();
+    config_names::to_v4(&mut config)?;
+    let effective = config.clone();
+    rule_codes::pin_worsened_gate(&mut config, &effective, &mut Vec::new())?;
+    gates::GateSettings::new(&config, Some(shown_path(root, path)), config_format(path))
 }
 
 /// The path of a command-line file below the canonical root. An absolute
@@ -575,6 +593,7 @@ impl Restore {
         let has_baseline = effective.pointer("/baselines/duplication").is_some();
         match (is_v4, preserve) {
             (true, true) if states_files => Self::Ignore,
+            (true, false) if gates::has_undated_gate(effective) => Self::Nothing,
             (true, false) if states_files || !has_baseline => Self::Section,
             _ => Self::Nothing,
         }
@@ -644,6 +663,7 @@ fn plan(
     let private_leak_off = promoted::private_leak_off(&merged);
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    let gates = gates::GateSettings::new(&merged, Some(shown_path(&root, &path)), format)?;
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(&merged)?;
     let mut clones = support::CloneKeys::new(&root);
@@ -699,7 +719,7 @@ fn plan(
         private_leak_off,
         coverage_parent,
     };
-    invocation_files::add(&mut plan, patterns, &disabled, health_gates)?;
+    invocation_files::add(&mut plan, patterns, &disabled, health_gates, &gates)?;
     config_hints::add(&mut plan, &local_extends.handled);
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)

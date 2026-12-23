@@ -4,6 +4,7 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
+use super::health_gates::{HealthGateOptions, SecurityScope};
 use super::paths;
 
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
@@ -476,7 +477,7 @@ fn is_v3_pinned_launcher(token: &str) -> bool {
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
 /// or a package spec such as `fallow@3` or `@fallow-rs/fallow@3`. On Windows
 /// the path can have backslashes and the name an extension.
-fn is_fallow(token: &str) -> bool {
+pub(super) fn is_fallow(token: &str) -> bool {
     let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
     let stem = name.rsplit_once('.').map_or(name, |(stem, extension)| {
         let known = ["exe", "cmd", "ps1"]
@@ -1467,8 +1468,8 @@ pub fn rewrite_command(line: &str) -> Rewrite {
 
 /// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
 /// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
-pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
-    rewrite_command_inner(line, quoted_commands::Mode::gates(preserve))
+pub(super) fn rewrite_command_for_migration(line: &str, gates: HealthGateOptions) -> Rewrite {
+    rewrite_command_inner(line, quoted_commands::Mode::gates(gates))
 }
 
 fn check_invocation(
@@ -1502,6 +1503,9 @@ pub mod unread_args;
 
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
+
+#[path = "gate_runs.rs"]
+pub(super) mod gate_runs;
 
 #[path = "quoted_commands.rs"]
 pub(super) mod quoted_commands;
@@ -1631,6 +1635,10 @@ fn rewrite_invocations(
         }
         if mode.health_gates && starts_command {
             apply_health_gate_migration(args, expanded, preserve, changes, skipped);
+        }
+        if starts_command && mode.security.needs_option() {
+            let always = mode.security == SecurityScope::ErrorRules;
+            gate_runs::add_candidates(tokens[launcher].text, args, always, changes);
         }
     }
 }
@@ -1842,10 +1850,10 @@ mod tests {
                 "fallow audit --format sarif --quiet --no-fail-on-findings",
             ),
         ] {
-            let first = super::rewrite_command_for_migration(old, false);
+            let first = super::rewrite_command_for_migration(old, HealthGateOptions::default());
             assert_eq!(first.text.as_deref(), Some(new));
             assert_eq!(
-                super::rewrite_command_for_migration(new, false),
+                super::rewrite_command_for_migration(new, HealthGateOptions::default()),
                 Rewrite::default()
             );
         }
@@ -1869,9 +1877,12 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                super::rewrite_command_for_migration(old, true)
-                    .text
-                    .as_deref(),
+                super::rewrite_command_for_migration(
+                    old,
+                    HealthGateOptions::from_config(true, &serde_json::Value::Null)
+                )
+                .text
+                .as_deref(),
                 Some(new)
             );
         }

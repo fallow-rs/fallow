@@ -102,6 +102,9 @@ pub(super) fn version_note(plan: &Plan) -> String {
     if plan.introduces("--include-duplication") {
         return "The rewritten scripts, workflows and CI variables require fallow 4.0 or newer (`--include-duplication` is not accepted by fallow 3.59).".to_owned();
     }
+    if plan.introduces("--candidates") {
+        return "The rewritten scripts, workflows and CI variables require fallow 4.0 or newer (`--candidates` is not accepted by fallow 3.59).".to_owned();
+    }
     let floor = if plan.introduces("--duplication-baseline") {
         "3.59.1"
     } else {
