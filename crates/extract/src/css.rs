@@ -1,7 +1,7 @@
 //! CSS/SCSS file parsing and CSS Module class name extraction.
 //!
-//! Handles `@import`, `@use`, `@forward`, `@plugin`, `@apply`, `@tailwind` directives,
-//! and extracts class names as named exports from `.module.css`, `.module.scss`,
+//! Handles `@import`, `@use`, `@forward`, `@plugin`, `@config`, `@reference`,
+//! `@apply`, `@tailwind` directives, and extracts class names as named exports from `.module.css`, `.module.scss`,
 //! `.module.sass`, and `.module.less` files.
 //!
 //! Extraction is a deliberate hybrid, not a half-finished migration. lightningcss
@@ -42,10 +42,10 @@ static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
 static SCSS_USE_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+["']([^"']+)["']"#));
 
-/// Regex to extract Tailwind CSS @plugin sources.
-/// Matches: @plugin "package"; @plugin 'package'; @plugin "./local-plugin.js";
-static CSS_PLUGIN_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@plugin\s+["']([^"']+)["']"#));
+/// Regex to extract the sources of the Tailwind CSS directives that load a file.
+/// Matches: @plugin "package"; @config "./tailwind.config.js"; @reference "./app.css";
+static CSS_TAILWIND_LOAD_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@(plugin|config|reference)\s+["']([^"']+)["']"#));
 
 /// Regex to extract @apply class references.
 /// Matches: @apply class1 class2 class3;
@@ -95,17 +95,79 @@ pub(crate) fn is_css_file(path: &Path) -> bool {
         .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass" | "less"))
 }
 
+/// The directive that names a CSS import source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CssDirective {
+    /// `@import`, `@use` or `@forward`.
+    Import,
+    /// Tailwind CSS `@plugin`.
+    Plugin,
+    /// Tailwind CSS `@config`.
+    Config,
+    /// Tailwind CSS `@reference`.
+    Reference,
+}
+
+impl CssDirective {
+    /// The syntax of an import in a stylesheet of `syntax`. Tailwind reads a
+    /// `@reference` as plain CSS, also in a Sass file.
+    const fn style(self, syntax: StyleImport) -> StyleImport {
+        match self {
+            Self::Import => syntax,
+            Self::Plugin | Self::Config => StyleImport::Plugin,
+            Self::Reference => StyleImport::Css,
+        }
+    }
+
+    /// Whether only the CSS compiler reads the target. A `@reference` gives its
+    /// definitions to the importer and adds no CSS to the output.
+    const fn is_build_time(self) -> bool {
+        !matches!(self, Self::Import)
+    }
+}
+
 /// A CSS import source with both the literal source and fallow's resolver-normalized form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssImportSource {
-    /// The import source exactly as it appeared in `@import` / `@use` / `@forward` / `@plugin`.
+    /// The import source exactly as it appeared in the directive.
     pub raw: String,
     /// The source normalized for fallow's resolver (`variables` -> `./variables` in SCSS).
     pub normalized: String,
-    /// Whether this source came from Tailwind CSS `@plugin`.
-    pub is_plugin: bool,
+    /// The directive that names this source.
+    pub directive: CssDirective,
     /// Span of the source specifier in the original CSS/SCSS input.
     pub span: Span,
+}
+
+impl CssImportSource {
+    /// The import of this source in a stylesheet of `syntax` that starts at
+    /// `offset`, and the fact that marks a build-time import.
+    pub(crate) fn into_import(
+        self,
+        syntax: StyleImport,
+        offset: u32,
+    ) -> (ImportInfo, Option<SemanticFact>) {
+        let span = Span::new(offset + self.span.start, offset + self.span.end);
+        let style = self.directive.style(syntax);
+        let imported = if style == StyleImport::Plugin {
+            ImportedName::Default
+        } else {
+            ImportedName::SideEffect
+        };
+        let load_kind =
+            self.directive
+                .is_build_time()
+                .then_some(SemanticFact::ImportLoadKindOverride(
+                    ImportLoadKindOverrideFact {
+                        span_start: span.start,
+                        kind: ImportLoadKind::BuildTime,
+                    },
+                ));
+        let import = ImportInfo::new(self.normalized, imported, String::new())
+            .with_spans(span, span, Span::default())
+            .with_style(style);
+        (import, load_kind)
+    }
 }
 
 fn is_css_module_file(path: &Path) -> bool {
@@ -216,16 +278,33 @@ pub(crate) fn mask_css_comments(source: &str, is_scss: bool) -> String {
     masked
 }
 
-/// Normalize a Tailwind CSS `@plugin` target.
+/// Normalize the target of a Tailwind CSS directive that loads a file.
 ///
-/// Unlike SCSS `@use`, extensionless targets such as `daisyui` are package
-/// specifiers, not local partials. Keep bare specifiers bare and only preserve
-/// explicit relative/root-relative paths.
-fn normalize_css_plugin_path(path: String) -> String {
-    path
+/// - `@plugin`: an extensionless target such as `daisyui` is a package, not a
+///   local partial, so a bare specifier stays bare.
+/// - `@config`: Tailwind 3 reads each path from the directory of the stylesheet.
+///   A bare script file name such as `admin.config.js` is therefore relative.
+///   Other bare paths stay bare, because Tailwind 4 reads them from a package.
+/// - `@reference`: the same as an `@import` of plain CSS.
+fn normalize_tailwind_path(directive: CssDirective, path: String) -> String {
+    match directive {
+        CssDirective::Reference => normalize_css_import_path(path, false),
+        CssDirective::Config if !path.contains('/') && is_script_file_name(&path) => {
+            format!("./{path}")
+        }
+        _ => path,
+    }
 }
 
-/// Extract `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+fn is_script_file_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext, "js" | "cjs" | "mjs" | "ts" | "cts" | "mts"))
+}
+
+/// Extract the source paths of `@import`, `@use`, `@forward`, `@plugin`,
+/// `@config` and `@reference` from a CSS/SCSS string.
 ///
 /// Returns both the raw source and the normalized source. URL imports
 /// (`http://`, `https://`, `data:`) are skipped. Use [`extract_css_imports`]
@@ -252,7 +331,7 @@ pub(crate) fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<C
                 out.push(CssImportSource {
                     normalized: normalize_css_import_path(src.clone(), is_scss),
                     raw: src,
-                    is_plugin: false,
+                    directive: CssDirective::Import,
                     span,
                 });
             }
@@ -266,21 +345,26 @@ pub(crate) fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<C
                 out.push(CssImportSource {
                     normalized: normalize_css_import_path(raw.clone(), true),
                     raw,
-                    is_plugin: false,
+                    directive: CssDirective::Import,
                     span,
                 });
             }
         }
     }
 
-    for cap in CSS_PLUGIN_RE.captures_iter(stripped) {
-        if let Some(m) = cap.get(1) {
+    for cap in CSS_TAILWIND_LOAD_RE.captures_iter(stripped) {
+        if let Some(m) = cap.get(2) {
+            let directive = match &cap[1] {
+                "plugin" => CssDirective::Plugin,
+                "config" => CssDirective::Config,
+                _ => CssDirective::Reference,
+            };
             let (raw, span) = trimmed_match_with_span(m);
             if !raw.is_empty() && !is_css_url_import(&raw) {
                 out.push(CssImportSource {
-                    normalized: normalize_css_plugin_path(raw.clone()),
+                    normalized: normalize_tailwind_path(directive, raw.clone()),
                     raw,
-                    is_plugin: true,
+                    directive,
                     span,
                 });
             }
@@ -299,7 +383,7 @@ pub(crate) fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
     (raw.trim().to_string(), Span::new(start as u32, end as u32))
 }
 
-/// Extract normalized `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+/// Extract the normalized source paths of [`extract_css_import_sources`].
 ///
 /// Returns specifiers normalized via `normalize_css_import_path`. URL imports
 /// (`http://`, `https://`, `data:`) are skipped. Used by callers that only need
@@ -1087,38 +1171,20 @@ fn css_class_export(class_name: String, class_match: regex::Match<'_>) -> Export
 }
 
 /// Build the import edges and load-kind overrides for a CSS/SCSS source: every
-/// `@import`/`@use`/`@forward`/`@plugin` directive plus a synthetic
-/// `tailwindcss` side-effect import when `@apply` or `@tailwind` is present.
+/// directive that names a file or a package, plus a synthetic `tailwindcss`
+/// side-effect import when `@apply` or `@tailwind` is present.
 ///
-/// Each `@plugin` directive runs at build time inside the CSS compiler, so it
-/// records an [`ImportLoadKind::BuildTime`] override keyed by its specifier
-/// span start.
+/// Only the CSS compiler reads the target of a `@plugin`, `@config` or
+/// `@reference`. Each one records an [`ImportLoadKind::BuildTime`] override
+/// keyed by its specifier span start.
 fn build_css_imports(stripped: &str, is_scss: bool) -> (Vec<ImportInfo>, Vec<SemanticFact>) {
     let mut imports = Vec::new();
     let mut semantic_facts = Vec::new();
 
     for css_source in import_sources_from_masked(stripped, is_scss) {
-        if css_source.is_plugin {
-            semantic_facts.push(SemanticFact::ImportLoadKindOverride(
-                ImportLoadKindOverrideFact {
-                    span_start: css_source.span.start,
-                    kind: ImportLoadKind::BuildTime,
-                },
-            ));
-        }
-        imports.push(
-            ImportInfo::new(
-                css_source.normalized,
-                if css_source.is_plugin {
-                    ImportedName::Default
-                } else {
-                    ImportedName::SideEffect
-                },
-                String::new(),
-            )
-            .with_spans(css_source.span, css_source.span, oxc_span::Span::default())
-            .with_style(StyleImport::None.or_plugin(css_source.is_plugin)),
-        );
+        let (import, load_kind) = css_source.into_import(StyleImport::None, 0);
+        imports.push(import);
+        semantic_facts.extend(load_kind);
     }
 
     if CSS_APPLY_RE.is_match(stripped) || CSS_TAILWIND_RE.is_match(stripped) {

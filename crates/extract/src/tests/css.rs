@@ -264,18 +264,40 @@ fn css_plugin_directive_creates_plugin_dependency() {
 }
 
 #[test]
-fn css_plugin_directive_tracks_relative_plugin_file() {
-    let info = parse_css(r#"@plugin "./tailwind-plugin.js";"#, "styles.css");
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "./tailwind-plugin.js");
-    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
-}
-
-#[test]
-fn scss_plugin_directive_keeps_package_specifier_bare() {
-    let info = parse_css(r#"@plugin "daisyui";"#, "styles.scss");
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "daisyui");
+fn tailwind_directives_import_a_script_or_a_stylesheet() {
+    use fallow_types::extract::StyleImport::{Css, Plugin};
+    for (file, directive, source, style) in [
+        ("a.css", "@plugin './plugin.js'", "./plugin.js", Plugin),
+        ("a.scss", "@plugin 'daisyui'", "daisyui", Plugin),
+        ("a.css", "@config '../tw.js'", "../tw.js", Plugin),
+        (
+            "a.css",
+            "@config 'admin.config.js'",
+            "./admin.config.js",
+            Plugin,
+        ),
+        ("a.css", "@config 'pkg/tw.js'", "pkg/tw.js", Plugin),
+        ("a.css", "@reference './app.css'", "./app.css", Css),
+        ("a.css", "@reference 'app.css'", "./app.css", Css),
+        // Tailwind reads this one, not Sass.
+        ("a.scss", "@reference 'tailwindcss'", "tailwindcss", Css),
+    ] {
+        let info = parse_css(&format!("{directive};"), file);
+        let [import] = info.imports.as_slice() else {
+            panic!("{directive}: {:?}", info.imports);
+        };
+        let imported = if style == Plugin {
+            ImportedName::Default
+        } else {
+            ImportedName::SideEffect
+        };
+        assert_eq!(import.source, source, "{directive}");
+        assert_eq!(import.style, style, "{directive}");
+        assert_eq!(import.imported_name(), imported, "{directive}");
+        assert_eq!(info.semantic_facts.len(), 1, "{directive} is build-time");
+    }
+    let info = parse_css("/* @config './a.js'; */ @configure 'b.js';", "a.css");
+    assert!(info.imports.is_empty(), "{:?}", info.imports);
 }
 
 #[test]

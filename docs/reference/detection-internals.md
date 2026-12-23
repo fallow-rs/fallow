@@ -2173,26 +2173,28 @@ must resolve.
 Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
 paths and installed-package fallback. `ImportInfo::style` is part of that
-routing contract. It separates a Sass `<style>` block of an SFC from a plain CSS
-block and from an `@plugin`. `style_lookup` in
+routing contract. It separates a Sass `<style>` block of an SFC from a plain
+CSS block and from a Tailwind directive. `style_lookup` in
 `crates/graph/src/resolve/style_context.rs` gives each import one lookup:
 script, CSS or Sass. The importer decides when the import has no syntax of its
 own. Each resolver step reads that lookup, also behind a tsconfig alias, a
 bundler alias or a dependency alias. Only a Sass import uses the Sass file
-names, and an `@plugin` loads a script. A stylesheet import never resolves to a
-script or a component file (`StyleLookup::accepts`), also when a package names
-one. The `sass` and `style` fields of a package without an `exports` map go
-before `main`. The
-extractor writes the bare Sass specifier `styles/theme` as `./styles/theme`.
-The alias lookups remove the prefix again, and they accept only an existing
-stylesheet, because the source can also name a missing relative file.
+names. An `@plugin` or `@config` loads a script, and a `@reference` loads plain
+CSS, also in a Sass file. Only the CSS compiler reads the targets of these
+three directives, so `CssDirective` marks their edges as `BuildTime`. A
+stylesheet import never resolves to a script or a component file
+(`StyleLookup::accepts`), also when a package names one. The `sass` and `style`
+fields of a package without an `exports` map go before `main`. The extractor
+writes the bare Sass specifier `styles/theme` as `./styles/theme`. The alias
+lookups remove the prefix again, and they accept only an existing stylesheet,
+because the source can also name a missing relative file.
 `stylesheet_candidates` gives the file names of a target in lookup order. A CSS
 import tries `.css` first and reads the `style` condition. A Sass import tries
 `.scss` first and reads the `sass` and `style` conditions. It also uses a
 workspace package as a load path, so the `exports` map does not hide a
-stylesheet from it. React Native platform variants must remain
-reachable alongside standard source extensions. When a platform extension
-makes a specifier resolve to the importing file, for example `./Button` in
+stylesheet from it. React Native platform variants must remain reachable
+alongside standard source extensions. When a platform extension makes a
+specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform
 extensions, the same as TypeScript without `moduleSuffixes`. A base file wins.
 Without a base file, the first result stays. The family edges that

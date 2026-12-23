@@ -75,6 +75,7 @@ fn write_css_plugin_dev_dep_packages(root: &std::path::Path) {
         "@tailwindcss/forms",
         "tailwindcss",
         "plugin-helper",
+        "config-helper",
         "runtime-dev-dep",
         "dual-plugin",
         "ext-only-plugin",
@@ -96,6 +97,13 @@ fn write_css_plugin_dev_dep_packages(root: &std::path::Path) {
             ("index.js", "module.exports = {};\n"),
             ("theme.css", ".dual { color: red; }\n"),
         ],
+    );
+
+    write_stub_package(
+        root,
+        "reference-only",
+        r#"{"name":"reference-only","version":"1.0.0"}"#,
+        &[("tokens.css", "@theme { --color-brand: red; }\n")],
     );
 
     // Plugin package that also exposes a `style` export condition (like daisyui).
@@ -145,6 +153,8 @@ fn write_css_plugin_dev_dep_fixture(root: &std::path::Path) -> &'static str {
     "@tailwindcss/forms": "0.5.10",
     "tailwindcss": "4.3.3",
     "plugin-helper": "1.0.0",
+    "config-helper": "1.0.0",
+    "reference-only": "1.0.0",
     "runtime-dev-dep": "1.0.0",
     "dual-plugin": "1.0.0",
     "same-file-dual": "1.0.0",
@@ -174,6 +184,8 @@ export const app = [Widget, helper, dual];
 @plugin "dual-plugin";
 @plugin "same-file-dual";
 @plugin "style-export-plugin";
+@config "./admin.config.js";
+@config "./missing.config.js";
 "#,
     )
     .expect("write index.css");
@@ -182,17 +194,27 @@ export const app = [Widget, helper, dual];
         "import { createUtility } from \"plugin-helper\";\nexport default function localPlugin() { return createUtility(); }\n",
     )
     .expect("write local-plugin.js");
+    for (name, source) in [
+        (
+            "admin.config.js",
+            "import { preset } from \"config-helper\";\nexport default preset;\n",
+        ),
+        ("stray.config.js", "export default {};\n"),
+        ("tokens.css", "@import \"reference-only/tokens.css\";\n"),
+    ] {
+        std::fs::write(root.join("src").join(name), source).expect("write directive target");
+    }
     std::fs::write(
         root.join("src/Widget.vue"),
-        "<template><div /></template>\n<style>\n@plugin \"@tailwindcss/forms\";\n</style>\n",
+        "<template><div /></template>\n<style>\n@plugin \"@tailwindcss/forms\";\n@reference \"./tokens.css\";\n</style>\n",
     )
     .expect("write Widget.vue");
     index_source
 }
 
-/// CSS `@plugin` at-rules load packages and local JS plugins at build time only.
-/// Dev dependencies used solely through `@plugin` must not be reported as
-/// `dev-dependencies-in-production` (#6626).
+/// CSS `@plugin`, `@config` and `@reference` at-rules load packages and local
+/// files at build time only. Dev dependencies used solely through them must not
+/// be reported as `dev-dependencies-in-production` (#6626, #7323).
 #[test]
 fn css_plugin_directive_dev_dependencies_are_build_time() {
     let dir = tempfile::tempdir().expect("create tempdir");
@@ -225,12 +247,14 @@ fn css_plugin_directive_dev_dependencies_are_build_time() {
             "@tailwindcss/typography",
             "@tailwindcss/forms",
             "plugin-helper",
+            "config-helper",
+            "reference-only",
             "style-export-plugin",
             "ext-only-plugin",
         ] {
             assert!(
                 !flagged.contains(&build_time_pkg),
-                "[{pass}] build-time @plugin devDependency {build_time_pkg} must not be flagged: {flagged:?}"
+                "[{pass}] build-time devDependency {build_time_pkg} must not be flagged: {flagged:?}"
             );
         }
         for runtime_pkg in [
@@ -254,6 +278,8 @@ fn css_plugin_directive_dev_dependencies_are_build_time() {
             "@tailwindcss/typography",
             "@tailwindcss/forms",
             "plugin-helper",
+            "config-helper",
+            "reference-only",
             "style-export-plugin",
             "ext-only-plugin",
         ] {
@@ -263,13 +289,18 @@ fn css_plugin_directive_dev_dependencies_are_build_time() {
             );
         }
 
-        assert!(
-            !results
-                .unused_files
-                .iter()
-                .any(|f| f.file.path.ends_with("src/local-plugin.js")),
-            "[{pass}] local @plugin target must stay reachable"
-        );
+        let unused_files: Vec<_> = results
+            .unused_files
+            .iter()
+            .filter_map(|f| f.file.path.file_name())
+            .collect();
+        assert_eq!(unused_files, ["stray.config.js"], "[{pass}]");
+        let unresolved: Vec<_> = results
+            .unresolved_imports
+            .iter()
+            .map(|i| i.import.specifier.as_str())
+            .collect();
+        assert_eq!(unresolved, ["./missing.config.js"], "[{pass}]");
         assert!(
             !results.unused_exports.iter().any(|e| {
                 e.export.path.ends_with("src/local-plugin.js") && e.export.export_name == "default"

@@ -56,7 +56,7 @@ pub enum ImportLoadKind {
     AssetReference = 5,
     /// The bundler or CSS compiler runs the target at build time and inlines
     /// the result: `import { x } from './x.ts' with { type: 'macro' }` or a
-    /// CSS `@plugin` at-rule. The target and its imports stay in use, but they
+    /// CSS `@plugin`, `@config` or `@reference` at-rule. The target and its imports stay in use, but they
     /// do not run in the shipped program.
     BuildTime = 6,
 }

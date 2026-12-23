@@ -32,27 +32,23 @@ pub enum StyleImport {
     /// file. The extension of that file gives the syntax.
     #[default]
     None,
-    /// An `@import` or a `src` of an SFC `<style>` block that is not Sass.
+    /// An `@import` or a `src` of an SFC `<style>` block that is not Sass, or a
+    /// Tailwind CSS `@reference` of any stylesheet.
     Css,
     /// An `@import`, `@use`, `@forward` or `src` of an SFC Sass `<style>`
     /// block.
     Sass,
-    /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
+    /// A Tailwind CSS `@plugin` or `@config` of any stylesheet. Its target is a
+    /// script.
     Plugin,
 }
 
 impl StyleImport {
-    /// Whether the import of an SFC `<style>` block loads a stylesheet.
+    /// Whether the import of an SFC `<style>` block, or a `@reference`, loads a
+    /// stylesheet.
     #[must_use]
     pub const fn loads_stylesheet(self) -> bool {
         matches!(self, Self::Css | Self::Sass)
-    }
-
-    /// The syntax of one import of a stylesheet: [`Self::Plugin`] for an
-    /// `@plugin`, else `self`.
-    #[must_use]
-    pub const fn or_plugin(self, is_plugin: bool) -> Self {
-        if is_plugin { Self::Plugin } else { self }
     }
 }
 

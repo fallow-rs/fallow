@@ -29,8 +29,7 @@ use crate::visitor::ModuleInfoExtractor;
 use crate::{ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{
-    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
-    byte_offset_to_line_col, compute_line_offsets,
+    FunctionComplexity, StyleImport, byte_offset_to_line_col, compute_line_offsets,
 };
 use oxc_span::Span;
 
@@ -902,37 +901,15 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
     }
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
-    let mut plugin_load_overrides = Vec::new();
+    let mut load_kinds = Vec::new();
     for source in crate::css::import_sources_from_masked(&masked, is_scss) {
-        let source_span = Span::new(
-            style.byte_offset as u32 + source.span.start,
-            style.byte_offset as u32 + source.span.end,
-        );
-        if source.is_plugin {
-            plugin_load_overrides.push(SemanticFact::ImportLoadKindOverride(
-                ImportLoadKindOverrideFact {
-                    span_start: source_span.start,
-                    kind: ImportLoadKind::BuildTime,
-                },
-            ));
-        }
-        combined.imports.push(
-            ImportInfo::new(
-                source.normalized,
-                if source.is_plugin {
-                    ImportedName::Default
-                } else {
-                    ImportedName::SideEffect
-                },
-                String::new(),
-            )
-            .with_spans(source_span, source_span, oxc_span::Span::default())
-            .with_style(syntax.or_plugin(source.is_plugin)),
-        );
+        let (import, load_kind) = source.into_import(syntax, style.byte_offset as u32);
+        combined.imports.push(import);
+        load_kinds.extend(load_kind);
     }
-    if !plugin_load_overrides.is_empty() {
+    if !load_kinds.is_empty() {
         let mut merged = std::mem::take(&mut combined.semantic_facts).to_vec();
-        merged.extend(plugin_load_overrides);
+        merged.extend(load_kinds);
         combined.semantic_facts = merged.into();
     }
 }

@@ -22,7 +22,7 @@ use crate::read_trace::Resolver;
 /// The file names that an import without an extension can select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StyleLookup {
-    /// A script import, or an `@plugin` of a stylesheet. A stylesheet has no
+    /// A script import, or an `@plugin` or `@config` of a stylesheet. A stylesheet has no
     /// priority.
     Script,
     /// A plain CSS import: the stylesheet extensions, without the Sass names.
@@ -157,7 +157,7 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
 }
 
 /// Whether the import loads a stylesheet: it comes from a stylesheet file or from
-/// an SFC `<style>` block. An `@plugin` loads a script.
+/// an SFC `<style>` block. An `@plugin` or `@config` loads a script.
 pub(super) fn is_style_context(style: StyleImport, from_file: &Path) -> bool {
     style_lookup(style, from_file) != StyleLookup::Script
 }
