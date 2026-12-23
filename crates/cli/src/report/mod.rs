@@ -729,7 +729,7 @@ fn print_results_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
-            no_changed_files: false,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
@@ -976,7 +976,7 @@ fn print_duplication_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
-            no_changed_files: false,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
@@ -1383,7 +1383,7 @@ fn print_health_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
-            no_changed_files: false,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )

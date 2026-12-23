@@ -322,7 +322,10 @@ fn print_audit_pr_comment(
             gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
-            no_changed_files: result.changed_files_count == 0,
+            evidence: report::ci::pr_comment::RunEvidence::of_run(
+                result.changed_files_count == 0,
+                fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
+            ),
         },
     )
 }

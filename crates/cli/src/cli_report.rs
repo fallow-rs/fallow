@@ -474,8 +474,7 @@ fn render_saved_ci_target(
     // The comment and the job summary render from one envelope, so a run whose
     // gate failed must not say "Quality gate passed" on the surface a reviewer
     // actually reads while the summary says it failed. The gate line is carried
-    // as the status note, which leaves the check-run `conclusion` alone: that
-    // is a documented non-blocker and moving it is a separate decision.
+    // as the status note. The check run never becomes a failure because of it.
     let status_message = saved_status_message(
         envelope,
         status_message,
@@ -507,8 +506,10 @@ fn render_saved_ci_target(
                     gates: &crate::report::gate_outcome_text::gate_rows(envelope),
                     config_patterns: &config_patterns,
                     audit_gate,
-                    no_changed_files: kind == EnvelopeKind::Audit
-                        && envelope["changed_files_count"] == 0,
+                    evidence: crate::report::ci::pr_comment::RunEvidence::of_run(
+                        kind == EnvelopeKind::Audit && envelope["changed_files_count"] == 0,
+                        exit_code,
+                    ),
                 },
                 mutation,
             )
