@@ -1,6 +1,7 @@
 //! The imports of a stylesheet: the directives that name a file or a package.
 
 use std::cell::LazyCell;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use fallow_types::extract::{
@@ -9,25 +10,21 @@ use fallow_types::extract::{
 use oxc_span::Span;
 
 use crate::css::mask_css_comments;
+use crate::import_rule::{ImportPath, import_paths};
 use crate::{ImportInfo, ImportedName};
 
-/// Regex to extract CSS @import sources.
-/// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
-static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(
-        r#"@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)]+))\s*\)|"([^"]+)"|'([^']+)')"#,
-    )
-});
+static CSS_IMPORT_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@import[\s"'(]"#));
 
 /// Regex to extract SCSS @use and @forward sources.
 /// Matches: @use "path"; @use 'path'; @forward "path"; @forward 'path';
 static SCSS_USE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+(?:"([^"]+)"|'([^']+)')"#));
+    LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s*(?:"([^"]+)"|'([^']+)')"#));
 
 /// Regex to extract the sources of the Tailwind CSS directives that load a file.
 /// Matches: @plugin "package"; @config "./tailwind.config.js"; @reference "./app.css";
 static CSS_TAILWIND_LOAD_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"@(plugin|config|reference)\s+(?:"([^"]+)"|'([^']+)')"#)
+    crate::static_regex(r#"@(plugin|config|reference)\s*(?:"([^"]+)"|'([^']+)')"#)
 });
 
 /// A CSS string on one line, with its escapes.
@@ -49,16 +46,6 @@ pub enum CssDirective {
 }
 
 impl CssDirective {
-    /// The kind of an import in a stylesheet of `syntax`.
-    const fn style(self, syntax: StyleImport) -> StyleImport {
-        match self {
-            Self::Import => syntax,
-            Self::Plugin => StyleImport::Plugin,
-            Self::Config => StyleImport::Config,
-            Self::Reference => StyleImport::Reference,
-        }
-    }
-
     /// Whether only the CSS compiler reads the target. A `@reference` gives its
     /// definitions to the importer and adds no CSS to the output.
     const fn is_build_time(self) -> bool {
@@ -75,23 +62,38 @@ pub struct CssImportSource {
     pub normalized: String,
     /// The directive that names this source.
     pub directive: CssDirective,
+    /// The kind of the import, which selects the lookup.
+    pub style: StyleImport,
     /// Span of the source specifier in the original CSS/SCSS input.
     pub span: Span,
 }
 
 impl CssImportSource {
-    /// The import of this source in a stylesheet of `syntax` that starts at
-    /// `offset`, and the fact that marks a build-time import.
-    pub(crate) fn into_import(
-        self,
-        syntax: StyleImport,
-        offset: u32,
-    ) -> (ImportInfo, Option<SemanticFact>) {
+    /// The path of an `@import`, `@use` or `@forward` in a stylesheet of `syntax`.
+    /// `loader` is the kind of the tool that loads the file.
+    fn stylesheet(raw: String, span: Span, syntax: StyleImport, loader: StyleImport) -> Self {
+        // A bundler also reads the prefix of a package in the CSS that Sass and
+        // Less pass on.
+        let package = strip_package_prefix(&raw).filter(|_| syntax != StyleImport::Css);
+        let normalized = package.map_or_else(
+            || normalize_css_import_path(raw.clone(), loader != StyleImport::Css),
+            ToOwned::to_owned,
+        );
+        let is_name = normalized.starts_with("./") && !raw.starts_with('.');
+        Self {
+            style: if is_name { loader.of_name() } else { loader },
+            normalized,
+            raw,
+            directive: CssDirective::Import,
+            span,
+        }
+    }
+
+    /// The import of this source in a stylesheet that starts at `offset`, and the
+    /// fact that marks a build-time import.
+    pub(crate) fn into_import(self, offset: u32) -> (ImportInfo, Option<SemanticFact>) {
         let span = Span::new(offset + self.span.start, offset + self.span.end);
-        let is_name = self.normalized.starts_with("./") && !self.raw.starts_with('.');
-        let style = self.directive.style(syntax);
-        let style = if is_name { style.of_name() } else { style };
-        let imported = if matches!(style, StyleImport::Plugin | StyleImport::Config) {
+        let imported = if matches!(self.style, StyleImport::Plugin | StyleImport::Config) {
             ImportedName::Default
         } else {
             ImportedName::SideEffect
@@ -107,14 +109,38 @@ impl CssImportSource {
                 ));
         let import = ImportInfo::new(self.normalized, imported, String::new())
             .with_spans(span, span, Span::default())
-            .with_style(style);
+            .with_style(self.style);
         (import, load_kind)
     }
 }
 
 /// Returns true if a CSS import source is a remote URL or data URI that should be skipped.
 pub fn is_css_url_import(source: &str) -> bool {
-    source.starts_with("http://") || source.starts_with("https://") || source.starts_with("data:")
+    ["http://", "https://", "//", "data:"]
+        .iter()
+        .any(|prefix| source.starts_with(prefix))
+}
+
+/// The kind of the tool that loads a path of an `@import` in a stylesheet of
+/// `syntax`.
+///
+/// Sass keeps an import for the CSS step of the bundler when the path ends in
+/// `.css`, when it is a `url()`, and when it has a condition.
+fn import_loader(text: &str, path: &ImportPath, syntax: StyleImport) -> StyleImport {
+    let is_plain_css =
+        syntax == StyleImport::Sass && (path.is_url || path.has_condition || names_css_file(text));
+    if is_plain_css {
+        StyleImport::Css
+    } else {
+        syntax
+    }
+}
+
+fn names_css_file(path: &str) -> bool {
+    let file = path.split(['?', '#']).next().unwrap_or(path);
+    std::path::Path::new(file)
+        .extension()
+        .is_some_and(|ext| ext == "css")
 }
 
 /// Normalize a CSS/SCSS import path to use `./` prefix for relative paths.
@@ -204,13 +230,14 @@ fn is_style_extension(ext: &str) -> bool {
 /// forms, which lightningcss does not parse, so unlike class extraction there is
 /// no parser-backed set to defer the membership decision to.
 #[must_use]
-pub fn extract_css_import_sources(source: &str, is_scss: bool) -> Vec<CssImportSource> {
-    import_sources_from_masked(&mask_css_comments(source, is_scss), is_scss)
+pub fn extract_css_import_sources(source: &str, syntax: StyleImport) -> Vec<CssImportSource> {
+    let stripped = mask_css_comments(source, syntax != StyleImport::Css);
+    import_sources_from_masked(&stripped, syntax)
 }
 
 /// [`extract_css_import_sources`] on a source whose comments are already
 /// masked by [`mask_css_comments`].
-pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImportSource> {
+pub fn import_sources_from_masked(stripped: &str, syntax: StyleImport) -> Vec<CssImportSource> {
     let mut out = Vec::new();
     // The text of a string can look like a directive.
     let strings = LazyCell::new(|| {
@@ -219,51 +246,55 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
             .map(|string| string.range())
             .collect::<Vec<_>>()
     });
-    let is_directive = |cap: &regex::Captures<'_>| {
-        let start = cap.get_match().start();
+    let is_directive = |start: usize| {
         let next = strings.partition_point(|string| string.end <= start);
         !strings
             .get(next)
             .is_some_and(|string| string.contains(&start))
     };
 
-    for cap in CSS_IMPORT_RE.captures_iter(stripped).filter(is_directive) {
-        if let Some(m) = first_group(&cap, 1) {
-            let (src, span) = trimmed_match_with_span(m);
-            if !src.is_empty() && !is_css_url_import(&src) {
-                out.push(CssImportSource {
-                    normalized: normalize_css_import_path(src.clone(), is_scss),
-                    raw: src,
-                    directive: CssDirective::Import,
-                    span,
-                });
+    for rule in CSS_IMPORT_RE
+        .find_iter(stripped)
+        .filter(|rule| is_directive(rule.start()))
+    {
+        let start = rule.start() + "@import".len();
+        for path in import_paths(stripped, start, syntax == StyleImport::Sass) {
+            let text = &stripped[path.range.clone()];
+            // Sass fills an interpolation in, so the file is unknown.
+            let is_unknown = path.is_url && text.contains("#{");
+            if is_css_url_import(text) || is_unknown {
+                continue;
             }
+            out.push(CssImportSource::stylesheet(
+                text.to_owned(),
+                span_of(path.range.clone()),
+                syntax,
+                import_loader(text, &path, syntax),
+            ));
         }
     }
 
-    if is_scss {
-        for cap in SCSS_USE_RE.captures_iter(stripped).filter(is_directive) {
+    if syntax != StyleImport::Css {
+        for cap in SCSS_USE_RE
+            .captures_iter(stripped)
+            .filter(|cap| is_directive(cap.get_match().start()))
+        {
             if let Some(m) = first_group(&cap, 1).filter(|m| !m.as_str().trim().is_empty()) {
                 let (raw, span) = trimmed_match_with_span(m);
-                out.push(CssImportSource {
-                    normalized: normalize_css_import_path(raw.clone(), true),
-                    raw,
-                    directive: CssDirective::Import,
-                    span,
-                });
+                out.push(CssImportSource::stylesheet(raw, span, syntax, syntax));
             }
         }
     }
 
     for cap in CSS_TAILWIND_LOAD_RE
         .captures_iter(stripped)
-        .filter(is_directive)
+        .filter(|cap| is_directive(cap.get_match().start()))
     {
         if let Some(m) = first_group(&cap, 2) {
-            let directive = match &cap[1] {
-                "plugin" => CssDirective::Plugin,
-                "config" => CssDirective::Config,
-                _ => CssDirective::Reference,
+            let (directive, style) = match &cap[1] {
+                "plugin" => (CssDirective::Plugin, StyleImport::Plugin),
+                "config" => (CssDirective::Config, StyleImport::Config),
+                _ => (CssDirective::Reference, StyleImport::Reference),
             };
             let (raw, span) = trimmed_match_with_span(m);
             if !raw.is_empty() && !is_css_url_import(&raw) {
@@ -272,6 +303,7 @@ pub fn import_sources_from_masked(stripped: &str, is_scss: bool) -> Vec<CssImpor
                     normalized: raw.clone(),
                     raw,
                     directive,
+                    style,
                     span,
                 });
             }
@@ -291,9 +323,12 @@ pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
     let raw = m.as_str();
     let trimmed_start = raw.len() - raw.trim_start().len();
     let trimmed_end = raw.trim_end().len().max(trimmed_start);
-    let start = m.start() + trimmed_start;
-    let end = m.start() + trimmed_end;
-    (raw.trim().to_string(), Span::new(start as u32, end as u32))
+    let range = m.start() + trimmed_start..m.start() + trimmed_end;
+    (raw.trim().to_string(), span_of(range))
+}
+
+fn span_of(range: Range<usize>) -> Span {
+    Span::new(range.start as u32, range.end as u32)
 }
 
 /// Extract the normalized source paths of [`extract_css_import_sources`].
@@ -304,7 +339,12 @@ pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
 /// should use [`extract_css_import_sources`].
 #[must_use]
 pub fn extract_css_imports(source: &str, is_scss: bool) -> Vec<String> {
-    extract_css_import_sources(source, is_scss)
+    let syntax = if is_scss {
+        StyleImport::Sass
+    } else {
+        StyleImport::Css
+    };
+    extract_css_import_sources(source, syntax)
         .into_iter()
         .map(|source| source.normalized)
         .collect()

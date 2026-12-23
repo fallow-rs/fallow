@@ -14,3 +14,15 @@
   the package as `unused-dependency`. An import that names a key of the
   `imports` map of a package, such as `#theme.css`, also resolves. (Closes
   [#7336](https://github.com/fallow-rs/fallow/issues/7336))
+- **An `@import` in a Sass file selects the file that the build loads.** Sass
+  passes `@import "theme" screen`, `@import url(theme)` and
+  `@import "./theme.css"` on to the bundler, which loads `theme.css`. Fallow
+  selected `theme.scss`, or accepted a package for a missing `./theme.css`. A
+  plain CSS import without an extension also no longer selects a `.scss` file,
+  so Fallow now reports such an import as `unresolved-import`.
+
+  Fallow now also reads each path of `@import "a", "b"`, an import without a
+  space before the quote, and an import without quotes in a `.sass` file. It
+  reported these files as `unused-file`. It no longer reports an
+  `unresolved-import` for a `//host/theme.css` URL. (Closes
+  [#7323](https://github.com/fallow-rs/fallow/issues/7323))

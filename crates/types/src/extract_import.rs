@@ -55,6 +55,16 @@ pub enum StyleImport {
 }
 
 impl StyleImport {
+    /// The syntax of a file extension or of the `lang` of a style block.
+    #[must_use]
+    pub fn of_lang(lang: Option<&str>) -> Self {
+        match lang {
+            Some("scss" | "sass") => Self::Sass,
+            Some("less") => Self::Less,
+            _ => Self::Css,
+        }
+    }
+
     /// The import of the same syntax with a bare name.
     #[must_use]
     pub const fn of_name(self) -> Self {

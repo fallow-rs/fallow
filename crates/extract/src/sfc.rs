@@ -902,8 +902,8 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
     let mut load_kinds = Vec::new();
-    for source in crate::css_imports::import_sources_from_masked(&masked, is_scss) {
-        let (import, load_kind) = source.into_import(syntax, style.byte_offset as u32);
+    for source in crate::css_imports::import_sources_from_masked(&masked, syntax) {
+        let (import, load_kind) = source.into_import(style.byte_offset as u32);
         combined.imports.push(import);
         load_kinds.extend(load_kind);
     }

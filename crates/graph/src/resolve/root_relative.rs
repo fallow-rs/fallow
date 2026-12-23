@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_types::extract::StyleImport;
+
 use super::application_root::application_roots;
 use super::fallbacks::{lookup_internal_file_id, matches_plugin_path_alias};
 use super::literal_question_mark::with_appended_extension;
@@ -12,7 +14,7 @@ use super::project_root::is_inside_project_root;
 use super::specifier::{
     is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
 };
-use super::style_context::{StyleLookup, is_style_file};
+use super::style_context::{StyleLookup, is_style_file, style_lookup};
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
 use crate::read_trace::TracedPath;
@@ -34,10 +36,13 @@ enum RootImporter {
 /// The syntax of an import that only a bundler reads. Each one has its own
 /// file names, as in the resolvers of Vite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BundledSyntax {
+pub(super) enum BundledSyntax {
     /// A script import of a component file.
     Script,
     Css,
+    /// A Tailwind CSS `@reference`. It has the names of plain CSS, but it does not
+    /// read the `public` directory.
+    Reference,
     Sass,
     Less,
 }
@@ -47,7 +52,7 @@ impl BundledSyntax {
     const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Script => &[],
-            Self::Css => &[".css"],
+            Self::Css | Self::Reference => &[".css"],
             Self::Sass => &[".scss", ".sass", ".css"],
             Self::Less => &[".less", ".css"],
         }
@@ -55,7 +60,7 @@ impl BundledSyntax {
 }
 
 impl RootImporter {
-    fn of(from_file: &Path, lookup: StyleLookup) -> Option<Self> {
+    fn of(from_file: &Path, style: StyleImport) -> Option<Self> {
         let extension = from_file.extension()?.to_str()?;
         match extension {
             "html" | "mdx" => return Some(Self::Page),
@@ -65,7 +70,8 @@ impl RootImporter {
             "css" | "scss" | "sass" | "less" | "vue" | "svelte" | "astro" => {}
             _ => return None,
         }
-        Some(Self::Bundled(match lookup {
+        Some(Self::Bundled(match style_lookup(style, from_file) {
+            _ if style == StyleImport::Reference => BundledSyntax::Reference,
             StyleLookup::Css => BundledSyntax::Css,
             StyleLookup::Sass => BundledSyntax::Sass,
             StyleLookup::Script if extension == "less" => BundledSyntax::Less,
@@ -78,14 +84,15 @@ pub(super) fn try_root_relative_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    lookup: StyleLookup,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     if !specifier.starts_with('/') {
         return None;
     }
+    let lookup = style_lookup(style, from_file);
     let relative = format!(".{specifier}");
     let source_dir = from_file.parent().unwrap_or(ctx.root);
-    let importer = match RootImporter::of(from_file, lookup)? {
+    let importer = match RootImporter::of(from_file, style)? {
         RootImporter::Bundled(syntax) => {
             return resolve_bundled(ctx, from_file, specifier, syntax);
         }
@@ -123,9 +130,7 @@ pub(super) fn try_root_relative_specifier(
 /// goes next, also when its target does not exist. The application root goes
 /// last.
 ///
-/// Sass and Less keep an `@import` of a `.css` file as a plain CSS import. A
-/// Sass `@use` does not read `public`, but the import does not say which
-/// directive it comes from.
+/// Less keeps an `@import` of a `.css` file as a plain CSS import.
 ///
 /// `None` leaves the specifier to the later steps, which apply the aliases.
 fn resolve_bundled(
@@ -136,11 +141,9 @@ fn resolve_bundled(
 ) -> Option<ResolveResult> {
     let roots = application_roots(ctx, from_file.parent().unwrap_or(ctx.root));
     let is_plain_css = match syntax {
-        BundledSyntax::Script => false,
+        BundledSyntax::Script | BundledSyntax::Reference | BundledSyntax::Sass => false,
         BundledSyntax::Css => true,
-        BundledSyntax::Sass | BundledSyntax::Less => {
-            has_extension(Path::new(strip_url_suffix(specifier)), "css")
-        }
+        BundledSyntax::Less => has_extension(Path::new(strip_url_suffix(specifier)), "css"),
     };
     if is_plain_css
         && roots.serves_public
@@ -187,7 +190,8 @@ fn resolve_component_script(
 /// The files that a stylesheet import of `target` can mean, in the lookup order
 /// of Vite: the exact name, then each extension. Sass then tries the partial
 /// and the index file of a directory, which can also have the partial prefix.
-fn stylesheet_names(target: &Path, syntax: BundledSyntax) -> Vec<PathBuf> {
+/// Sass does not load a file without a stylesheet extension.
+pub(super) fn stylesheet_names(target: &Path, syntax: BundledSyntax) -> Vec<PathBuf> {
     let mut stems = vec![target.to_path_buf()];
     if syntax == BundledSyntax::Sass {
         let partial = target
@@ -209,6 +213,7 @@ fn stylesheet_names(target: &Path, syntax: BundledSyntax) -> Vec<PathBuf> {
                 .collect::<Vec<_>>();
             std::iter::once(stem).chain(named)
         })
+        .filter(|path| syntax != BundledSyntax::Sass || is_style_file(path))
         .filter(|path| StyleLookup::Css.accepts(path))
         .collect()
 }
@@ -227,7 +232,10 @@ fn try_public_asset(
     resolve_existing_file(ctx, &base_dir.join("public").join(relative))
 }
 
-fn resolve_existing_file(ctx: &ResolveContext<'_>, path: &Path) -> Option<ResolveResult> {
+pub(super) fn resolve_existing_file(
+    ctx: &ResolveContext<'_>,
+    path: &Path,
+) -> Option<ResolveResult> {
     let resolved = resolve_filesystem_path(ctx, path)?;
     if let ResolveResult::ExternalFile(_) = resolved
         && !path.traced_is_file()
@@ -484,7 +492,12 @@ mod tests {
                 ("a.scss", StyleImport::None, "/src/grid", Some(2)),
                 ("a.scss", StyleImport::None, "/src/grid?v=1", Some(2)),
                 ("a.scss", StyleImport::None, "/only.scss", None),
-                ("a.scss", StyleImport::None, "/reset.css", Some(5)),
+                ("a.scss", StyleImport::Sass, "/reset.css", None),
+                ("a.scss", StyleImport::Sass, "/both.css", Some(9)),
+                // `@import url("/reset.css")` stays in the CSS that Sass writes.
+                ("a.scss", StyleImport::Css, "/reset.css", Some(5)),
+                ("a.scss", StyleImport::Css, "/src/grid", None),
+                ("a.css", StyleImport::Reference, "/both.css", Some(9)),
                 ("a.less", StyleImport::None, "/src/vars", Some(3)),
                 ("a.less", StyleImport::None, "/both.css", Some(8)),
                 ("A.vue", StyleImport::Css, "/src/theme.css", Some(1)),

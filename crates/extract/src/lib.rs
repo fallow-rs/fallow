@@ -54,6 +54,7 @@ pub mod glimmer;
 pub(crate) mod graphql;
 pub(crate) mod html;
 mod iconify;
+mod import_rule;
 pub mod inventory;
 pub mod js_text;
 mod jsdoc_attach;

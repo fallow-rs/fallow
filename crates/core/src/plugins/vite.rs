@@ -3,6 +3,8 @@
 //! Detects Vite projects and marks conventional entry points and config files.
 //! Parses vite config to extract entry points, dependency references, and SSR externals.
 
+use fallow_types::extract::StyleImport;
+
 use super::config_parser;
 use super::{Plugin, PluginResult};
 
@@ -372,11 +374,11 @@ fn resolve_vite(
     super::paraglide::credit_project(&mut result, ast, root);
 
     for preprocessor in ["scss", "sass", "less", "stylus"] {
+        let syntax = StyleImport::of_lang(Some(preprocessor));
         let body =
             ast.string_or_array(&["css", "preprocessorOptions", preprocessor, "additionalData"]);
-        let is_scss_like = matches!(preprocessor, "scss" | "sass");
         for blob in body {
-            for spec in fallow_extract::css::extract_css_import_sources(&blob, is_scss_like) {
+            for spec in fallow_extract::css::extract_css_import_sources(&blob, syntax) {
                 if let Some(dep) = additional_data_package_name(root, &spec) {
                     result.referenced_dependencies.push(dep);
                 }

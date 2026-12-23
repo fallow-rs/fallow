@@ -10,8 +10,8 @@ use serde_json::Value;
 use fallow_types::extract::StyleImport;
 
 use super::css_style_subpath::{
-    is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file,
-    resolve_failed_css_style_subpath, try_css_fallbacks,
+    is_bare_style_package_reference, is_plain_css_subpath, resolve_failed_css_style_subpath,
+    try_css_fallbacks, try_css_file,
 };
 use super::extension_alias::{build_extension_aliases, extension_alias_matches};
 #[cfg(test)]
@@ -44,7 +44,7 @@ use super::project_root::{is_inside_project_root, try_project_package_outside_ro
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, resolve_tailwind_path, style_lookup,
+    StyleLookup, is_style_context, is_style_file, resolve_plain_specifier, style_lookup,
     stylesheet_candidates, try_scss_fallbacks, try_style_block_fallbacks, uses_sass_lookup,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
@@ -100,7 +100,7 @@ pub(super) fn resolve_with_extension_policy(
     }
     super::work::note_oxc_resolve(specifier);
     let resolved = ctx.resolver.resolve(directory, specifier)?;
-    if lookup.accepts(resolved.path()) {
+    if lookup.selects(specifier, resolved.path()) {
         Ok(resolved)
     } else {
         Err(ResolveError::NotFound(specifier.to_string()))
@@ -667,7 +667,7 @@ fn should_preserve_node_modules_style_file(
     is_node_modules_path(from_file) && (specifier.starts_with('.') || specifier.starts_with('/'))
 }
 
-fn try_style_condition_package_resolution(
+pub(super) fn try_style_condition_package_resolution(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
@@ -986,16 +986,14 @@ pub(super) fn resolve_specifier(
     }
 }
 
-/// Resolve a specifier that is not a webpack inline loader request.
-fn resolve_plain_specifier(
+/// Resolve a specifier without a webpack loader and without the lookup order of
+/// the Tailwind directives, which [`resolve_plain_specifier`] adds.
+pub(super) fn resolve_request(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
-    if let Some(result) = resolve_tailwind_path(ctx, from_file, specifier, style) {
-        return result;
-    }
     // Deno import maps rewrite matching specifiers within the nearest package
     // scope. Mapped targets may be external schemes or config-relative paths.
     let mapped = if ctx.has_deno_import_maps {
@@ -1081,13 +1079,13 @@ fn try_pre_file_resolution_fallbacks(
         return Some(result);
     }
 
-    if let Some(result) =
-        try_root_relative_specifier(ctx, from_file, specifier, style_lookup(style, from_file))
-    {
+    if let Some(result) = try_root_relative_specifier(ctx, from_file, specifier, style) {
         return Some(result);
     }
 
-    if let Some(result) = try_style_block_fallbacks(ctx, from_file, specifier, style) {
+    if let Some(result) = try_css_file(ctx, from_file, specifier, style)
+        .or_else(|| try_style_block_fallbacks(ctx, from_file, specifier, style))
+    {
         return Some(result);
     }
 
@@ -1328,7 +1326,7 @@ fn resolve_failed_regular_specifier(
     if let Some(result) = try_css_fallbacks(ctx, from_file, specifier, style) {
         return result;
     }
-    if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
+    if is_plain_css_subpath(specifier, from_file, style) {
         return resolve_failed_css_style_subpath(
             ctx,
             from_file,
@@ -1849,7 +1847,7 @@ mod tests {
         assert!(!is_node_modules_path(&p));
     }
 
-    // ---- is_style_file / is_js_ts_extension / is_plain_css_file ----
+    // ---- is_style_file / is_js_ts_extension ----
 
     #[test]
     fn is_style_file_recognizes_css_scss_sass() {

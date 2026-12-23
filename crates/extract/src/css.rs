@@ -897,8 +897,8 @@ fn build_css_imports(stripped: &str, syntax: StyleImport) -> (Vec<ImportInfo>, V
     let mut imports = Vec::new();
     let mut semantic_facts = Vec::new();
 
-    for css_source in import_sources_from_masked(stripped, syntax != StyleImport::Css) {
-        let (import, load_kind) = css_source.into_import(syntax, 0);
+    for css_source in import_sources_from_masked(stripped, syntax) {
+        let (import, load_kind) = css_source.into_import(0);
         imports.push(import);
         semantic_facts.extend(load_kind);
     }
@@ -924,11 +924,7 @@ pub(crate) fn parse_css_to_module(
     content_hash: u64,
 ) -> ModuleInfo {
     let parsed_suppressions = crate::suppress::parse_suppressions_from_source(source);
-    let syntax = match path.extension().and_then(|ext| ext.to_str()) {
-        Some("scss" | "sass") => StyleImport::Sass,
-        Some("less") => StyleImport::Less,
-        _ => StyleImport::Css,
-    };
+    let syntax = StyleImport::of_lang(path.extension().and_then(|ext| ext.to_str()));
     let is_scss = syntax != StyleImport::Css;
 
     let stripped = crate::css_mask::mask_sass_shorthand(mask_css_comments(source, is_scss), path);

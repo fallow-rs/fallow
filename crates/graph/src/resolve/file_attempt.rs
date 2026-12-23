@@ -77,7 +77,7 @@ pub(super) fn resolve_file_with_tsconfig_fallback(
             ResolveFileAttempt::Resolved {
                 resolution,
                 used_tsconfig_fallback,
-            } if !lookup.accepts(resolution.path()) => ResolveFileAttempt::Failed {
+            } if !lookup.selects(specifier, resolution.path()) => ResolveFileAttempt::Failed {
                 used_tsconfig_fallback,
             },
             attempt => attempt,

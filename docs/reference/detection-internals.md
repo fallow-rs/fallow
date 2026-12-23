@@ -2179,26 +2179,44 @@ CSS block and from a Tailwind directive. `style_lookup` in
 script, CSS or Sass. The importer decides when the import has no syntax of its
 own. Each resolver step reads that lookup, also behind a tsconfig alias, a
 bundler alias or a dependency alias. Only a Sass import uses the Sass file
-names. An `@plugin` or `@config` loads a script, and a `@reference` loads plain
-CSS, also in a Sass file. Only the CSS compiler reads the targets of these
-three directives, so `CssDirective` marks their edges as `BuildTime`. The text
-of a CSS string is not a directive. A bare `@config` or `@reference` path is a
-package path (Tailwind 4), and then a file next to the stylesheet (Tailwind 3)
-(`resolve_tailwind_path`). A bare name such as `animate.css` is a file next to
-the stylesheet, and then a package with that name (`try_css_named_package`).
-The extractor writes both `animate.css` and `./animate.css` as
-`./animate.css`, and `StyleImport::can_name_package` keeps the difference: an explicit
-path never names a package in CSS and Less. Sass has no difference, because Vite
-also reads `@use "./kit"` as the package `kit`. An installed package counts only when the import
-finds a stylesheet in it. A stylesheet import never resolves to a script or a
-component file (`StyleLookup::accepts`), also when a package names one. The
-`sass` and `style` fields of a package without an `exports` map go before
+names. A stylesheet import never resolves to a script or a component file
+(`StyleLookup::accepts`), also when a package names one.
+
+`StyleImport` names the tool that loads the file, not the syntax of the
+importer. `import_loader` in `crates/extract/src/css_imports.rs` makes the
+choice. Sass passes an `@import` on to the CSS step of the bundler when the path
+ends in `.css`, when it is a `url()`, and when a media query or a `supports()`
+condition follows it. `@use` and `@forward` always stay with Sass. Sass has
+lists of imports, and the indented syntax has paths without quotes.
+
+The CSS step appends only `.css`. It reads a file next to the stylesheet before
+an alias or a package (`try_css_file`), and it reads a `.scss` file only by its
+full name. A `/` path reads the `public` directory and then the root. Sass and
+`@reference` do not read `public`.
+
+An `@plugin` or `@config` loads a script, and a `@reference` loads plain CSS,
+also in a Sass file. Only the CSS compiler reads the targets of these three
+directives, so `CssDirective` marks their edges as `BuildTime`. The text of a
+CSS string is not a directive. `resolve_tailwind_path` gives the order for a
+bare `@config` or `@reference` path: a package (Tailwind 4), a file next to the
+stylesheet (Tailwind 3), and for `@reference` a file in the root (the Vite plugin
+of Tailwind).
+
+A bare name such as `animate.css` is a file next to the stylesheet, then a
+bundler alias, and then a package with that name (`try_css_named_package`). The
+extractor writes both `animate.css` and `./animate.css` as `./animate.css`, and
+`StyleImport::can_name_package` keeps the difference: an explicit path never
+names a package in CSS and Less. `@use "./kit"` can name the package `kit`,
+because the Sass importer of a bundler removes the prefix. An installed package
+counts only when the import finds a stylesheet in it.
+
+The `sass` and `style` fields of a package without an `exports` map go before
 `main`. The extractor writes the bare Sass specifier `styles/theme` as
 `./styles/theme`. The alias lookups remove the prefix again, and they accept
 only an existing stylesheet, because the source can also name a missing
 relative file. `stylesheet_candidates` gives the file names of a target in
-lookup order. A CSS import tries `.css` first and reads the `style` condition.
-A Sass import tries `.scss` first and reads the `sass` and `style` conditions.
+lookup order. A CSS import reads the `style` condition. A Sass import tries
+`.scss` first and reads the `sass` and `style` conditions.
 It also uses a workspace package as a load path, so the `exports` map does not
 hide a stylesheet from it. React Native platform variants must remain reachable
 alongside standard source extensions. When a platform extension makes a

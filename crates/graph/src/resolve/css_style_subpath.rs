@@ -4,20 +4,21 @@ use std::path::Path;
 
 use fallow_types::extract::StyleImport;
 
+use super::fallbacks::normalize_path_lexically;
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
+use super::root_relative::{BundledSyntax, resolve_existing_file, stylesheet_names};
 use super::specifier::resolve_specifier;
-use super::style_context::try_css_named_package;
+use super::style_context::{StyleLookup, style_lookup, try_css_named_package};
 use super::types::{ResolveContext, ResolveResult};
-use super::url_suffix::installed_package_dir;
+use super::url_suffix::{installed_package_dir, strip_url_suffix};
 use super::workspace_alias::{aliased_specifier, resolve_failed_bare_package_specifier};
 
-pub(super) fn is_plain_css_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext == "css")
+/// Whether the CSS step of the bundler reads this bare stylesheet subpath.
+pub(super) fn is_plain_css_subpath(specifier: &str, from_file: &Path, style: StyleImport) -> bool {
+    style_lookup(style, from_file) == StyleLookup::Css && is_bare_style_subpath(specifier)
 }
 
-pub(super) fn is_bare_style_subpath(specifier: &str) -> bool {
+fn is_bare_style_subpath(specifier: &str) -> bool {
     is_bare_specifier(specifier)
         && specifier.contains('/')
         && Path::new(specifier)
@@ -39,6 +40,27 @@ pub(super) fn is_bare_style_package_reference(specifier: &str) -> bool {
     is_bare_style_subpath(specifier) || extract_package_name(specifier) == specifier
 }
 
+/// The file next to the stylesheet that an import of the CSS step of a bundler
+/// names. A package and a `.scss` file with the same name come later or never.
+///
+/// webpack also reads the index file of a directory.
+pub(super) fn try_css_file(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    let is_path = specifier.starts_with('.') || is_bare_specifier(specifier);
+    if !is_path || !matches!(style, StyleImport::Css | StyleImport::CssName) {
+        return None;
+    }
+    let target = normalize_path_lexically(&from_file.parent()?.join(strip_url_suffix(specifier)));
+    stylesheet_names(&target, BundledSyntax::Css)
+        .into_iter()
+        .chain([target.join("index.css")])
+        .find_map(|path| resolve_existing_file(ctx, &path))
+}
+
 /// The file next to the stylesheet that a bare subpath names, or the package that
 /// a bare name names.
 pub(super) fn try_css_fallbacks(
@@ -57,7 +79,7 @@ fn try_css_relative_subpath_fallback(
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    if !is_plain_css_file(from_file) || !is_bare_style_subpath(specifier) {
+    if !is_plain_css_subpath(specifier, from_file, style) {
         return None;
     }
 
@@ -145,13 +167,22 @@ fn project_package_canonical_root<'a>(
 mod tests {
     use std::path::Path;
 
-    use super::{is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file};
+    use fallow_types::extract::StyleImport;
+
+    use super::{is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_subpath};
 
     #[test]
-    fn is_plain_css_file_matches_only_css_extension() {
-        assert!(is_plain_css_file(Path::new("main.css")));
-        assert!(!is_plain_css_file(Path::new("main.scss")));
-        assert!(!is_plain_css_file(Path::new("main.ts")));
+    fn is_plain_css_subpath_reads_the_syntax_of_the_import() {
+        for (importer, style, expected) in [
+            ("main.css", StyleImport::Css, true),
+            ("Card.vue", StyleImport::Css, true),
+            ("main.less", StyleImport::Css, true),
+            ("main.scss", StyleImport::Sass, false),
+            ("main.ts", StyleImport::None, false),
+        ] {
+            let actual = is_plain_css_subpath("kit/theme.css", Path::new(importer), style);
+            assert_eq!(actual, expected, "{importer}");
+        }
     }
 
     #[test]

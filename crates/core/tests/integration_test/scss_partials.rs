@@ -841,3 +841,90 @@ fn bare_names_in_a_stylesheet_are_files_and_then_packages() {
     dependencies.sort_unstable();
     assert_eq!(dependencies, ["both.css", "broken.css", "path.css"]);
 }
+
+/// Sass passes an import with a `.css` path, a `url()` or a condition on to the CSS
+/// step of the bundler. That step appends only `.css`, reads a file next to the
+/// stylesheet before a package, and applies the bundler aliases.
+#[test]
+fn css_imports_of_a_stylesheet_select_the_file_that_the_build_loads() {
+    let project = tempfile::tempdir().expect("project");
+    let write = |path: &str, contents: &str| {
+        let path = project.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, contents).expect("file");
+    };
+    write(
+        "package.json",
+        r#"{"name":"root","private":true,"main":"src/index.ts",
+            "dependencies":{"kit.css":"1","aliased.css":"1"},"devDependencies":{"vite":"8"}}"#,
+    );
+    write(
+        "vite.config.js",
+        "export default { resolve: { alias: { 'aliased.css': '/src/alias-target.css' } } };\n",
+    );
+    write(
+        "tsconfig.json",
+        r#"{"compilerOptions":{"paths":{"mapped.css":["./src/path-target.css"]}}}"#,
+    );
+    for package in ["kit.css", "aliased.css"] {
+        write(
+            &format!("node_modules/{package}/package.json"),
+            &format!(r#"{{"name":"{package}","style":"a.css"}}"#),
+        );
+        write(&format!("node_modules/{package}/a.css"), "\n");
+    }
+    write("src/index.ts", "import './a.css';\nimport './a.scss';\n");
+    write(
+        "src/a.css",
+        r#"@import "plain"; @import "./sass-only"; @import "aliased.css"; @import "mapped.css";"#,
+    );
+    write(
+        "src/a.scss",
+        r#"@import "media" screen; @import url("./url"); @import "first", "second";
+            @import "./kit.css"; @import"compact"; @import "//cdn.example/a.css";"#,
+    );
+    for file in [
+        "plain.css",
+        "plain.scss",
+        "sass-only.scss",
+        "alias-target.css",
+        "path-target.css",
+        "media.css",
+        "media.scss",
+        "url.css",
+        "url.scss",
+        "_first.scss",
+        "_second.scss",
+        "_compact.scss",
+    ] {
+        write(&format!("src/{file}"), "\n");
+    }
+
+    let results = crate::run(&create_config(project.path().to_path_buf())).expect("analysis");
+
+    let mut unused: Vec<_> = results
+        .unused_files
+        .iter()
+        .filter_map(|issue| issue.file.path.file_name()?.to_str())
+        .collect();
+    unused.sort_unstable();
+    assert_eq!(
+        unused,
+        ["media.scss", "plain.scss", "sass-only.scss", "url.scss"]
+    );
+    let mut unresolved: Vec<_> = results
+        .unresolved_imports
+        .iter()
+        .map(|issue| issue.import.specifier.as_str())
+        .collect();
+    unresolved.sort_unstable();
+    assert_eq!(unresolved, ["./kit.css", "./sass-only"]);
+    let mut dependencies: Vec<_> = results
+        .unused_dependencies
+        .iter()
+        .map(|issue| issue.dep.package_name.as_str())
+        .collect();
+    dependencies.sort_unstable();
+    assert_eq!(dependencies, ["kit.css"]);
+    assert!(results.unlisted_dependencies.is_empty());
+}
