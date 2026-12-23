@@ -136,6 +136,34 @@ fn plain_config_ignores_a_broken_plugin_file() {
     assert!(printed.get("plugins").is_some(), "{printed:#}");
 }
 
+/// The JSON shows `warn` for `unused-class-member`, but a type-aware run can
+/// give `error` to a finding while the config does not set the rule.
+#[test]
+fn plain_config_notes_the_severity_of_a_confirmed_class_member() {
+    let on = r#"{"typeAware":{"enabled":true}}"#;
+    let on_in_audit = r#"{"audit":{"typeAware":true}}"#;
+    let rule_set = r#"{"typeAware":{"enabled":true},"rules":{"unused-class-member":"warn"}}"#;
+    let check = |file: &str, args: &[&str], env: &[(&str, &str)], noted: bool| {
+        let tmp = project(&[(".fallowrc.json", file)]);
+        let output = config(&tmp, args, env);
+        let case = format!("{file} {args:?} {env:?}: {}", output.stderr);
+
+        assert_eq!(output.code, 0, "{case}");
+        let printed = parse_json(&output);
+        assert_eq!(printed["rules"]["unused-class-member"], "warn", "{case}");
+        let notes = output.stderr.matches("rules.unused-class-member").count();
+        assert_eq!(notes, usize::from(noted), "{case}");
+    };
+
+    check(on, &[], &[], true);
+    check(on_in_audit, &[], &[], true);
+    check("{}", &[], &[("FALLOW_TYPE_AWARE", "1")], true);
+    check("{}", &[], &[], false);
+    check(on, &[], &[("FALLOW_TYPE_AWARE", "0")], false);
+    check(rule_set, &[], &[], false);
+    check(on, &["--quiet"], &[], false);
+}
+
 #[test]
 fn resolved_view_lists_env_names_not_values() {
     let tmp = project(&[]);
