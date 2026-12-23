@@ -21,6 +21,8 @@
 #     - local: 'ci/gitlab-ci.yml'
 #
 # All variables are optional and have sensible defaults.
+# The job exits 2 when you set a variable that FALLOW_COMMAND does not use.
+# To drop a variable from the global `variables:` in one job, set it to "".
 #
 # Features:
 #   - Inline MR annotations via GitLab Code Quality reports (CodeClimate format)
@@ -110,8 +112,8 @@ variables:
   # "false" passes no flag, so audit.failOnFindings: true in the config still applies.
   FALLOW_FAIL_ON_FINDINGS: "false"
   FALLOW_FINDINGS_GATE: "true" # Set false to disable the default findings gates. Other gates stay active.
-  FALLOW_MIN_SEVERITY: ""       # Minimum severity for complexity findings. Use moderate, high or critical.
-  FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
+  FALLOW_MIN_SEVERITY: ""       # With FALLOW_COMMAND=health. Minimum severity for complexity findings. Use moderate, high or critical.
+  FALLOW_MIN_SCORE: ""          # With FALLOW_COMMAND=health. Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
   # Fail the pipeline when the run analyzed no source file at all, so every
   # count it reports is zero because nothing was measured. Warns and passes by
   # default, because a scope that legitimately holds no source should not break.
@@ -154,27 +156,27 @@ variables:
   # Dead-code specific
   FALLOW_ONLY_RULES: ""             # Include rule codes or groups for dead-code or architecture. Leave FALLOW_SKIP_RULES empty.
   FALLOW_SKIP_RULES: ""           # Exclude rule codes or groups for dead-code or architecture. Leave FALLOW_ONLY_RULES empty.
-  FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
-  FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
-  FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
-  FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
+  FALLOW_FAIL_ON_REGRESSION: "false"   # With FALLOW_COMMAND dead-code, architecture or empty. Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE
+  FALLOW_TOLERANCE: "0"                # With FALLOW_COMMAND dead-code, architecture or empty. Allowed regression tolerance before failing (e.g. "2%" or "5")
+  FALLOW_REGRESSION_BASELINE: ""       # With FALLOW_COMMAND dead-code, architecture or empty. Path to a regression baseline file for comparison
+  FALLOW_SAVE_REGRESSION_BASELINE: ""  # With FALLOW_COMMAND dead-code, architecture or empty. Save the current finding counts as a regression baseline file
 
   # Dupes specific
 
   # Health specific
   FALLOW_COVERAGE: ""             # Use an Istanbul coverage-final.json file with FALLOW_COMMAND=health or FALLOW_COMMAND=audit.
-  FALLOW_PRODUCTION_COVERAGE: ""  # Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
+  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND=health. Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
   FALLOW_COVERAGE_ROOT: ""        # Set the original absolute path for coverage with FALLOW_COMMAND=health or FALLOW_COMMAND=audit.
   FALLOW_SCORE: "false"           # Set FALLOW_COMMAND=health to show the health score and grade.
   FALLOW_SAVE_SNAPSHOT: ""        # With FALLOW_COMMAND=health, use true for .fallow/snapshots/ or specify a file path.
   FALLOW_TREND: "false"           # Set FALLOW_COMMAND=health to compare metrics with the latest snapshot.
 
   # Audit specific
-  FALLOW_AUDIT_GATE: ""                 # new-only or all
-  FALLOW_AUDIT_WORSENED: ""             # warn, error or off: effect of an inherited complexity finding that got worse
+  FALLOW_AUDIT_GATE: ""                 # With FALLOW_COMMAND=audit. new-only or all
+  FALLOW_AUDIT_WORSENED: ""             # With FALLOW_COMMAND=audit. warn, error or off: effect of an inherited complexity finding that got worse
 
   # Security specific
-  FALLOW_SECURITY_GATE: ""       # new or newly-reachable
+  FALLOW_SECURITY_GATE: ""       # With FALLOW_COMMAND=security. new or newly-reachable
 
   # Fix specific
   FALLOW_DRY_RUN: "true"        # The fix command only previews edits. A false value exits with code 2.
@@ -549,38 +551,80 @@ variables:
       if [ "${FALLOW_COMMAND:-}" = fix ] && [ "${FALLOW_DRY_RUN:-true}" != true ]; then
         refuse_fix_apply
       fi
-      if [ "$FALLOW_COMMAND" = security ]; then
-        if [ "${FALLOW_PRODUCTION:-}" = true ]; then
-          echo "ERROR: security does not accept FALLOW_PRODUCTION."
-          exit 2
-        fi
-        if [ -n "${FALLOW_BASELINE:-}" ]; then
-          echo "ERROR: security does not accept FALLOW_BASELINE."
-          exit 2
-        fi
-        if [ -n "${FALLOW_SAVE_BASELINE:-}" ]; then
-          echo "ERROR: security does not accept FALLOW_SAVE_BASELINE."
-          exit 2
-        fi
-        if [ "${FALLOW_FAIL_ON_STALE_BASELINE:-}" = true ]; then
-          echo "ERROR: security does not accept FALLOW_FAIL_ON_STALE_BASELINE."
-          exit 2
-        fi
-      fi
-      if [ "$FALLOW_COMMAND" != health ] && [ -n "${FALLOW_MIN_SCORE:-}${FALLOW_MIN_SEVERITY:-}" ]; then
-        echo "ERROR: Use min-score and min-severity with FALLOW_COMMAND=health."
-        exit 2
-      fi
-      if [ "$FALLOW_COMMAND" != health ]; then
-        if [ "${FALLOW_SCORE:-}" = true ] || [ "${FALLOW_TREND:-}" = true ] || [ -n "${FALLOW_SAVE_SNAPSHOT:-}" ]; then
-          echo "ERROR: Use FALLOW_SCORE, FALLOW_TREND and FALLOW_SAVE_SNAPSHOT with FALLOW_COMMAND=health."
-          exit 2
-        fi
-        if [ "$FALLOW_COMMAND" != audit ] && [ -n "${FALLOW_COVERAGE:-}${FALLOW_COVERAGE_ROOT:-}" ]; then
-          echo "ERROR: Use FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT with FALLOW_COMMAND=health or FALLOW_COMMAND=audit."
-          exit 2
-        fi
-      fi
+
+      # A copy of the block in action/scripts/input-rules.sh.
+      # --- input rules: begin ---
+      # Columns: the Action input, the GitLab variable, the values that set it, and
+      # the commands that use it. `combined` is the run without a command. The type
+      # `switch` is set only by `true`, and `number` by each value except 0, so the
+      # default of an input never sets it. `text` is set by each value.
+      input_rules() {
+        cat <<'INPUT_RULES'
+      production FALLOW_PRODUCTION switch combined dead-code architecture duplication health audit fix
+      baseline FALLOW_BASELINE text combined dead-code architecture duplication health audit
+      save-baseline FALLOW_SAVE_BASELINE text combined dead-code architecture duplication health
+      fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit fix
+      only-analyses FALLOW_ONLY_ANALYSES text combined audit
+      skip-analyses FALLOW_SKIP_ANALYSES text combined audit
+      fail-on-regression FALLOW_FAIL_ON_REGRESSION switch combined dead-code architecture
+      tolerance FALLOW_TOLERANCE number combined dead-code architecture
+      regression-baseline FALLOW_REGRESSION_BASELINE text combined dead-code architecture
+      save-regression-baseline FALLOW_SAVE_REGRESSION_BASELINE text combined dead-code architecture
+      min-score FALLOW_MIN_SCORE text health
+      min-severity FALLOW_MIN_SEVERITY text health
+      score FALLOW_SCORE switch health
+      trend FALLOW_TREND switch health
+      save-snapshot FALLOW_SAVE_SNAPSHOT text health
+      coverage FALLOW_COVERAGE text health audit
+      coverage-root FALLOW_COVERAGE_ROOT text health audit
+      runtime-coverage FALLOW_PRODUCTION_COVERAGE text health
+      gate FALLOW_AUDIT_GATE text audit
+      worsened FALLOW_AUDIT_WORSENED text audit
+      security-gate FALLOW_SECURITY_GATE text security
+      INPUT_RULES
+      }
+
+      # Exits 2 when an input is set that the command does not use, and names each
+      # such input. $1 is `action` or `gitlab`, and $2 is the command.
+      check_input_rules() {
+        local integration=$1 command=${2:-combined} failed=false
+        local input variable type commands name value word used_by run
+        while read -r input variable type commands; do
+          case " $commands " in *" $command "*) continue ;; esac
+          name=$variable
+          if [ "$integration" = action ]; then
+            name=$input
+            variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
+          fi
+          value=${!variable:-}
+          case "$type:$value" in
+            *: | number:0) continue ;;
+            switch:true) ;;
+            switch:*) continue ;;
+          esac
+
+          used_by=""
+          for word in $commands; do
+            [ "$word" = combined ] || used_by="${used_by:+$used_by, }$word"
+          done
+          case "$used_by" in *", "*) used_by="${used_by%, *} or ${used_by##*, }" ;; esac
+          if [ "$integration" = action ]; then
+            run="command: $command"
+            if [ "$command" = combined ]; then run="The combined run (no command)"; fi
+            case "$commands" in combined*) used_by="$used_by, or no command" ;; esac
+            echo "::error::$run does not accept $name. Remove $name, or use it with command: $used_by."
+          else
+            run="FALLOW_COMMAND=$command"
+            if [ "$command" = combined ]; then run="The combined run (empty FALLOW_COMMAND)"; fi
+            case "$commands" in combined*) used_by="$used_by, or an empty FALLOW_COMMAND" ;; esac
+            echo "ERROR: $run does not accept $name. Set $name to an empty string for this job, or use it with FALLOW_COMMAND=$used_by."
+          fi
+          failed=true
+        done < <(input_rules)
+        if [ "$failed" = true ]; then exit 2; fi
+      }
+      # --- input rules: end ---
+      check_input_rules gitlab "$FALLOW_COMMAND"
 
       # ── Auto changed-since in MR context ───────────────────────────
       if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$FALLOW_CHANGED_SINCE" ] && [ "$FALLOW_COMMAND" != "fix" ]; then

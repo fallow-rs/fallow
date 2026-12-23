@@ -519,6 +519,7 @@ case "$1" in
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
     printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
+    printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac
@@ -640,9 +641,20 @@ run_health_gate() {
 }
 source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gates.env" \
   FALLOW_GATES_FAILED FALLOW_GATES_SKIPPED
-check_health_inputs \
-  "ERROR: Use FALLOW_SCORE, FALLOW_TREND and FALLOW_SAVE_SNAPSHOT with FALLOW_COMMAND=health." \
-  "ERROR: Use FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT with FALLOW_COMMAND=health or FALLOW_COMMAND=audit."
+check_inputs_per_command gitlab "$DIR/../gitlab-ci.yml"
+out=$(run_health_gate "$RUNNER_TMP/0.json" health FALLOW_FAIL_ON_REGRESSION=true)
+assert_contains "$out" "ERROR: FALLOW_COMMAND=health does not accept FALLOW_FAIL_ON_REGRESSION. Set FALLOW_FAIL_ON_REGRESSION to an empty string for this job, or use it with FALLOW_COMMAND=dead-code or architecture, or an empty FALLOW_COMMAND." \
+  "the error names the variable, the commands and the correction"
+
+input_rules_block() {
+  sed -n '/^# --- input rules: begin ---$/,/^# --- input rules: end ---$/p' "$1"
+}
+if [ -n "$(input_rules_block "$INSTALL_TMP/fallow-run.sh")" ] && diff \
+  <(input_rules_block "$DIR/../../action/scripts/input-rules.sh") <(input_rules_block "$INSTALL_TMP/fallow-run.sh"); then
+  pass "the template has the input rules of the Action"
+else
+  fail "the template has the input rules of the Action" "copy the block of action/scripts/input-rules.sh to ci/gitlab-ci.yml"
+fi
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"

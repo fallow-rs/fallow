@@ -629,6 +629,7 @@ case "$1" in
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
     printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
+    printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac
@@ -683,17 +684,21 @@ run_health_gate() {
     "$@" bash "$DIR/../scripts/analyze.sh" 2>&1)
 }
 source "$DIR/health-gates.sh" INPUT_ "$RUNNER_TMP/output" gates_failed gates_skipped
-check_health_inputs \
-  "::error::Use score, trend and save-snapshot with command: health." \
-  "::error::Use coverage and coverage-root with command: health or command: audit."
+check_inputs_per_command action "$DIR/../../action.yml"
+out=$(INPUT_COMMAND=health INPUT_FAIL_ON_REGRESSION=true INPUT_GATE=all bash "$DIR/../scripts/check-inputs.sh" 2>&1)
+assert_contains "$out" "::error::command: health does not accept fail-on-regression. Remove fail-on-regression, or use it with command: dead-code or architecture, or no command." \
+  "the error names the input, the commands and the correction"
+assert_contains "$out" "::error::command: health does not accept gate. Remove gate, or use it with command: audit." \
+  "the error lists each input"
 
 # The first step checks the inputs, so a wrong input stops the job before the
 # install and before mutation testing.
 first_step=$(awk '/^    - name:/ { steps++ } steps == 1' "$DIR/../../action.yml")
 assert_contains "$first_step" "action/scripts/check-inputs.sh" "the first step checks the inputs"
-while read -r variable; do
-  assert_contains "$first_step" "$variable: \${{ inputs." "the first step passes $variable"
-done < <(grep -o 'INPUT_[A-Z_]*' "$DIR/../scripts/check-inputs.sh" | sort -u)
+while read -r input _; do
+  variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
+  assert_contains "$first_step" "$variable: \${{ inputs.$input }}" "the first step passes $variable"
+done < <(source "$DIR/../scripts/input-rules.sh"; input_rules)
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"

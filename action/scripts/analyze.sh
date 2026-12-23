@@ -199,7 +199,7 @@ case "$INPUT_COMMAND" in
   health)
     [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
-    [ -n "${INPUT_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_PRODUCTION_COVERAGE")
+    [ -n "${INPUT_RUNTIME_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_RUNTIME_COVERAGE")
     [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
     [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
     case "${INPUT_SAVE_SNAPSHOT:-}" in

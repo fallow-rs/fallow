@@ -47,6 +47,29 @@ For `dead-code` or `architecture`, set only one of `only-rules` and
 `only-rules: cycles,policy-violation` with `command: architecture`.
 For a combined run or audit, use `only-analyses` or `skip-analyses`.
 
+### Inputs for one command
+
+The first step exits with code 2 when you set an input that the command does
+not use. The error names the input and the commands that use it. Remove the
+input, or select one of those commands. An input that you do not set never
+causes this error.
+
+| Input | Commands |
+|---|---|
+| `fail-on-regression`, `tolerance`, `regression-baseline`, `save-regression-baseline` | combined run, `dead-code`, `architecture` |
+| `only-analyses`, `skip-analyses` | combined run, `audit` |
+| `gate`, `worsened` | `audit` |
+| `security-gate` | `security` |
+| `score`, `trend`, `save-snapshot`, `min-score`, `min-severity`, `runtime-coverage` | `health` |
+| `coverage`, `coverage-root` | `health`, `audit` |
+| `baseline` | combined run and each command except `fix` and `security` |
+| `save-baseline` | combined run, `dead-code`, `architecture`, `duplication`, `health` |
+| `production`, `fail-on-stale-baseline` | combined run and each command except `security` |
+
+The GitLab template has the same rule for the matching variables.
+
+### Fix previews
+
 The `fix` command only previews changes. Keep `dry-run: true`. The Action
 exits with code 2 if you set `dry-run: false` or request approval in `args`.
 Save the JSON report from the `results` output. Review the edits, then run
