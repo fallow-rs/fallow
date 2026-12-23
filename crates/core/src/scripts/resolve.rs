@@ -70,7 +70,8 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
 /// that most likely provides it, but only when neither `node_modules` nor the
 /// bin map names the provider, because a workspace package or another
 /// dependency can ship a binary with the same name.
-static FALLBACK_BINARY_TO_PACKAGE: &[(&str, &str)] = &[("email", "react-email")];
+static FALLBACK_BINARY_TO_PACKAGE: &[(&str, &str)] =
+    &[("email", "react-email"), ("figma", "@figma/code-connect")];
 
 /// The package that the fallback table maps `binary` to.
 fn fallback_package(binary: &str) -> Option<&'static str> {

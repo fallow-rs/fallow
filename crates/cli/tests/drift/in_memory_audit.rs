@@ -627,6 +627,51 @@ fn i16_control_edit_only_audit_covers_all_three_domains() {
     assert_worktree_fallback_creates_snapshot(materialized);
 }
 
+/// A `figma.connect()` call makes its file an entry point, and the in-memory
+/// base replay reuses the entry points of the head. So a diff that adds or
+/// removes the call must give the findings of the worktree base.
+#[test]
+fn a_changed_tool_call_gives_the_findings_of_the_worktree_base() {
+    let with_call = "import figma from \"@figma/code-connect\";\nfigma.connect(\"a\", \"b\");\n";
+    let without_call = "import figma from \"@figma/code-connect\";\nconsole.log(figma);\n";
+    let files = |connect: &str| -> BTreeMap<String, String> {
+        [
+            (
+                "package.json",
+                r#"{ "name": "connect", "main": "src/index.ts",
+                    "devDependencies": { "@figma/code-connect": "1" } }"#,
+            ),
+            (
+                "figma.config.json",
+                r#"{ "codeConnect": { "parser": "react", "include": ["src/**/*.tsx"] } }"#,
+            ),
+            ("src/index.ts", "export {};\n"),
+            ("src/Button.figma.tsx", connect),
+        ]
+        .map(|(path, source)| (path.to_string(), source.to_string()))
+        .into()
+    };
+    for (base, head, introduced) in [(with_call, without_call, 1), (without_call, with_call, 0)] {
+        let project = Project::from_files(Materialized {
+            base: files(base),
+            head: files(head),
+            renames: Vec::new(),
+        });
+        let cli = audit_keys(&cli_audit(&project.root));
+        assert_eq!(cli.introduced.len(), introduced, "{cli:#?}");
+        let results = vec![
+            ("CLI".to_string(), cli),
+            (
+                "fallow_engine (worktree)".to_string(),
+                audit_keys(&api_audit(&project.root)),
+            ),
+        ];
+        project
+            .explain(invariants::i5_audit_surfaces_agree(&results))
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
 /// Control for the snapshot detector itself: adding a new file makes the diff
 /// ineligible for in-memory replay and must create a worktree snapshot.
 fn assert_worktree_fallback_creates_snapshot(mut fallback_files: Materialized) {

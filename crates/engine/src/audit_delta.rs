@@ -75,9 +75,10 @@ impl AuditDeadCodeDeltaState {
     ///
     /// Returns `None` when any modified file is absent from discovery, is a
     /// plugin config file, exceeds discovery size/minification filters, is a
-    /// symlink (or the project has discovered symlinks), fails to parse
-    /// cleanly, when an added doc may be imported by a module, or when
-    /// production mode is active.
+    /// symlink (or the project has discovered symlinks), gains or loses a call
+    /// that makes it an entry point, or fails to parse cleanly. Also returns
+    /// `None` when an added doc may be imported by a module, or when production
+    /// mode is active.
     #[must_use]
     pub fn run_base_delta(
         mut self,
@@ -109,21 +110,8 @@ impl AuditDeadCodeDeltaState {
             &self.workspaces,
             base_sources,
         )?;
-        let (base_modules, changed_indices) = parse_modified_base_modules(
-            &self.config,
-            &mut self.modules,
-            &files,
-            &modified,
-            need_complexity,
-        );
-        if changed_indices.iter().any(|&idx| {
-            let module = &base_modules[idx];
-            module.parse_error_count > 0
-                || module.parse_panicked()
-                || module.parse_nesting_too_deep()
-        }) {
-            return None;
-        }
+        let (base_modules, changed_indices) =
+            self.parse_base_modules(&files, &modified, need_complexity)?;
         if !added_docs.is_empty()
             && changed_indices.iter().any(|&idx| {
                 any_module_may_import_added_doc(
@@ -194,6 +182,42 @@ impl AuditDeadCodeDeltaState {
             modules: base_modules,
             script_used_packages,
         })
+    }
+
+    /// The modules of the base, and the index of each module that differs from
+    /// the head. `None` when a changed file does not parse cleanly, or when it
+    /// gains or loses a call that makes it an entry point, because the base run
+    /// reuses the entry points of the head.
+    fn parse_base_modules(
+        &mut self,
+        files: &[DiscoveredFile],
+        modified: &[(usize, &str)],
+        need_complexity: bool,
+    ) -> Option<(Arc<[ModuleInfo]>, Vec<usize>)> {
+        let marked = |parts: &core_backend::OwnedDeadCodePreludeParts, modules: &[ModuleInfo]| {
+            modified
+                .iter()
+                .map(|&(idx, _)| parts.is_marked_by_call(&files[idx].path, &modules[idx]))
+                .collect::<Vec<bool>>()
+        };
+        let marked_at_head = marked(&self.prelude_parts, &self.modules);
+        let (base_modules, changed_indices) = parse_modified_base_modules(
+            &self.config,
+            &mut self.modules,
+            files,
+            modified,
+            need_complexity,
+        );
+        let is_unclean = changed_indices.iter().any(|&idx| {
+            let module = &base_modules[idx];
+            module.parse_error_count > 0
+                || module.parse_panicked()
+                || module.parse_nesting_too_deep()
+        });
+        if is_unclean || marked(&self.prelude_parts, &base_modules) != marked_at_head {
+            return None;
+        }
+        Some((base_modules, changed_indices))
     }
 }
 

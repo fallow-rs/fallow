@@ -80,6 +80,7 @@ impl PluginResult {
             && self.path_aliases.is_empty()
             && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
+            && self.marked_files.is_empty()
             && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
@@ -1180,6 +1181,13 @@ fn merge_path_aliases(
         );
 }
 
+/// Each value of a plugin with the name of the plugin.
+fn with_plugin<T>(values: Vec<T>, pname: &str) -> impl Iterator<Item = (T, String)> {
+    values
+        .into_iter()
+        .map(move |value| (value, pname.to_string()))
+}
+
 /// Merge a validated `PluginResult`'s payload fields into the aggregate, applying
 /// the per-plugin `replace_*` semantics for entry patterns, used-export rules,
 /// and path aliases.
@@ -1209,12 +1217,9 @@ fn merge_plugin_result_fields(
         &mut result.required_dependencies,
         plugin_result.required_dependencies,
     );
-    result.discovered_always_used.extend(
-        plugin_result
-            .always_used_files
-            .into_iter()
-            .map(|p| (p, pname.to_string())),
-    );
+    result
+        .discovered_always_used
+        .extend(with_plugin(plugin_result.always_used_files, pname));
     merge_path_aliases(
         plugin_result.path_aliases,
         plugin_result.checked_alias_prefixes,
@@ -1223,13 +1228,15 @@ fn merge_plugin_result_fields(
     result
         .wildcard_aliases
         .extend(plugin_result.wildcard_aliases);
-    let with_plugin = |path: PathBuf| (path, pname.to_string());
     result
         .setup_files
-        .extend(plugin_result.setup_files.into_iter().map(with_plugin));
+        .extend(with_plugin(plugin_result.setup_files, pname));
+    result
+        .marked_files
+        .extend(with_plugin(plugin_result.marked_files, pname));
     result
         .test_alias_files
-        .extend(plugin_result.test_alias_files.into_iter().map(with_plugin));
+        .extend(with_plugin(plugin_result.test_alias_files, pname));
     result.fixture_patterns.extend(
         plugin_result
             .fixture_patterns

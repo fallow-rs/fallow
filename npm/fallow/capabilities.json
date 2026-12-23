@@ -12311,7 +12311,7 @@
     ]
   },
   "plugins": {
-    "count": 168,
+    "count": 172,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12358,6 +12358,7 @@
       "i18next",
       "qwik",
       "convex",
+      "liveblocks",
       "lit",
       "lexical",
       "ag-ui",
@@ -12396,6 +12397,7 @@
       "tsd",
       "k6",
       "storybook",
+      "figma-code-connect",
       "stryker",
       "karma",
       "cucumber",
@@ -12435,6 +12437,8 @@
       "commitizen",
       "commit-and-tag-version",
       "semantic-release",
+      "auto",
+      "taze",
       "release-it",
       "danger",
       "hardhat",

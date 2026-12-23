@@ -254,6 +254,11 @@ impl DeadCodeBackendPrelude<'_> {
         );
     }
 
+    /// Whether the entry points of the project depend on its parsed modules.
+    pub fn entry_points_need_modules(&self) -> bool {
+        !self.inner.plugin_result().marked_files.is_empty()
+    }
+
     /// The plugin stage's result, as the analysis sees it.
     pub fn plugin_result(&self) -> BackendAggregatedPluginResult {
         BackendAggregatedPluginResult::from_core(self.inner.plugin_result().clone())
@@ -424,9 +429,10 @@ fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscove
 
 pub fn discover_dead_code_entry_points(
     prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[fallow_types::extract::ModuleInfo],
 ) -> DeadCodeEntryPoints {
     DeadCodeEntryPoints {
-        inner: fallow_core::discover_dead_code_entry_points(&prelude.inner),
+        inner: fallow_core::discover_dead_code_entry_points(&prelude.inner, modules),
         beside_resolve_imports: false,
     }
 }

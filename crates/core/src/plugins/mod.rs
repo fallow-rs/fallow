@@ -18,6 +18,7 @@ use entry_point_roles::builtin_entry_point_role;
 use entry_point_roles::{
     RUNTIME_ENTRY_POINT_PLUGINS, SUPPORT_ENTRY_POINT_PLUGINS, TEST_ENTRY_POINT_PLUGINS,
 };
+pub use marked_files::MarkedFileRule;
 
 /// Whether an entry rule of `result` matches the project-relative `path`, as
 /// entry point discovery compiles and matches the rules.
@@ -80,6 +81,8 @@ pub struct PluginResult {
     checked_alias_prefixes: Vec<String>,
     /// Setup/helper files referenced from config.
     setup_files: Vec<PathBuf>,
+    /// The files that a tool selects by a call or a comment in their source.
+    marked_files: Vec<MarkedFileRule>,
     /// Source files that a test runner alias names as its replacement. They
     /// stay used like a setup file, but a runner does not load them for each
     /// test.
@@ -1129,7 +1132,8 @@ pub trait Plugin: Send + Sync {
     /// the workspace. These patterns keep their project-root path. Use them
     /// for a tool that a workspace package declares but that reads its
     /// config file from the project root, for example a PM2 ecosystem file
-    /// that a root container script starts.
+    /// that a root container script starts. A [`Self::used_exports`] rule with
+    /// the same pattern keeps its project-root path too.
     fn project_root_always_used(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1686,6 +1690,7 @@ mod module_request;
 use module_request::{has_glob_syntax, has_source_extension, module_request, names_project_file};
 mod compiled_path_rule;
 pub mod manifest_entries;
+pub mod marked_files;
 mod mise;
 mod osls;
 mod path_rule_index;
@@ -1696,6 +1701,7 @@ mod railway;
 pub mod registry;
 mod rstest;
 mod serverless_framework;
+mod taze;
 mod test_includes;
 mod textlint;
 mod tooling;
@@ -1737,6 +1743,7 @@ mod alias_replacement;
 mod analog;
 mod angular;
 mod astro;
+mod auto;
 mod ava;
 mod babel;
 mod biome;
@@ -1776,6 +1783,7 @@ mod expo;
 mod expo_packages;
 mod expo_router;
 mod extends_walk;
+mod figma_code_connect;
 mod firebase;
 mod fumadocs;
 mod gatsby;
@@ -1799,6 +1807,7 @@ mod lexical;
 mod lingui;
 mod lint_staged;
 mod lit;
+mod liveblocks;
 mod markdownlint;
 mod mintlify;
 mod mkdocs;
