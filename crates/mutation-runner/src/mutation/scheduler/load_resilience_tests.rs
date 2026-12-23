@@ -598,7 +598,128 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
     let m2_runs = Arc::new(AtomicUsize::new(0));
     let m2_runs_script = Arc::clone(&m2_runs);
     // m2 is covered by [t1, t2]. First pass throws an error in t1; retry throws
-    // an unrelated error in t2. Neither repeated -> Flaky, never cached/journaled.
+    // an unrelated error in t2. The run of these two tests passes, so neither
+    // error repeats -> Flaky, never cached/journaled.
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            Ok(match m2_runs_script.fetch_add(1, Ordering::SeqCst) {
+                0 => error_kill(run, &tid("t1"), 12.0),
+                1 => error_kill(run, &tid("t2"), 12.0),
+                _ => run_result(run, RunStatus::Survived, None),
+            })
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(m2_runs.load(Ordering::SeqCst), 3);
+    assert!(
+        outcome.results["m2"]
+            .flags
+            .contains(MutantOutcomeFlags::RETRIED)
+    );
+    assert!(!journal.ids().contains(&"m2".to_owned()));
+}
+
+/// The first killing test can differ between two runs of one mutant, because
+/// the test files of a run finish in a different order. An assertion failure
+/// is a detection without a repeat, so it confirms the error kill (#7301).
+#[test]
+fn an_assertion_kill_by_another_test_confirms_an_error_kill() {
+    let journal = Arc::new(FakeJournal::default());
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            if m2_runs_script.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(error_kill(run, &tid("t1"), 12.0))
+            } else {
+                Ok(run_result(run, RunStatus::Killed, Some(&tid("t2"))))
+            }
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(m2_runs.load(Ordering::SeqCst), 2, "no added run");
+    assert!(journal.ids().contains(&"m2".to_owned()));
+}
+
+/// Two `error` kills by different tests get one run of only these two tests. A
+/// kill by one of them repeats, also when it is not the test that failed last
+/// (#7301). The report keeps each covering test.
+#[test]
+fn a_repeated_error_of_one_of_two_killers_confirms_the_kill() {
+    for repeated in ["t1", "t2"] {
+        let journal = Arc::new(FakeJournal::default());
+        let m2_runs = Arc::new(Mutex::new(Vec::new()));
+        let m2_runs_script = Arc::clone(&m2_runs);
+        let spawner = FakeSpawner::new(script(
+            |_| {
+                let mut dry = standard_dry();
+                dry.tests.push(test("t3", 50.0, TestStatus::Pass));
+                dry.hits.insert(tid("t3"), vec!["m2".to_owned()]);
+                dry
+            },
+            move |index, run| {
+                if run.mutant_id.as_deref() == Some("m1") {
+                    return if index == 0 {
+                        Err(LinkFault::Timeout)
+                    } else {
+                        Ok(run_result(run, RunStatus::Timeout, None))
+                    };
+                }
+                let earlier_runs = {
+                    let mut runs = m2_runs_script.lock().expect("runs");
+                    runs.push(run.test_ids.clone());
+                    runs.len() - 1
+                };
+                let killer = ["t1", "t2", repeated][earlier_runs];
+                Ok(error_kill(run, &tid(killer), 12.0))
+            },
+        ));
+        let mut cfg = config(1);
+        cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+        let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+        let result = &outcome.results["m2"];
+        assert_eq!(result.status, MutantStatus::Killed, "{repeated}");
+        assert_eq!(result.killed_by, Some(tid(repeated)));
+        assert_eq!(result.covering_tests, [tid("t1"), tid("t2"), tid("t3")]);
+        assert_eq!(result.attempts.len(), 3);
+        let last_run = m2_runs.lock().expect("runs").pop();
+        assert_eq!(last_run, Some(vec![tid("t1"), tid("t2")]));
+        assert!(journal.ids().contains(&"m2".to_owned()));
+    }
+}
+
+/// The retry of an `error` kill runs no control, so the run of the two killers
+/// must not accept a test that also fails without the mutant.
+#[test]
+fn a_second_killer_that_fails_without_the_mutant_does_not_confirm_the_kill() {
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),
         move |index, run| {
@@ -610,24 +731,25 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
                 };
             }
             let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
-            if n == 0 {
-                Ok(error_kill(run, &tid("t1"), 12.0))
+            Ok(if n == 0 {
+                error_kill(run, &tid("t1"), 12.0)
+            } else if run.test_ids.contains(&tid("t2")) {
+                error_kill(run, &tid("t2"), 12.0)
             } else {
-                Ok(error_kill(run, &tid("t2"), 12.0))
-            }
+                run_result(run, RunStatus::Survived, None)
+            })
         },
-    ));
-    let mut cfg = config(1);
-    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
-    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+    ))
+    .with_control(|_, run| {
+        Ok(if run.test_ids.contains(&tid("t2")) {
+            run_result(run, RunStatus::Killed, Some(&tid("t2")))
+        } else {
+            run_result(run, RunStatus::Survived, None)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
-    assert!(
-        outcome.results["m2"]
-            .flags
-            .contains(MutantOutcomeFlags::RETRIED)
-    );
-    assert!(!journal.ids().contains(&"m2".to_owned()));
 }
 
 #[test]
