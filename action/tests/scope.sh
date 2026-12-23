@@ -404,7 +404,7 @@ assert_contains "$OUT" "Fallow analyzes the files changed since the PR base base
 
 # A baseline that only the `baselines` config section names counts the same
 # as the input (issue #5726).
-OUT=$(MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
+OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
   run_scope_case "config-section-baseline-auto" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/mock-args")
 assert_not_contains "$ARGS" "--changed-since" "scope: config section baseline auto-scope removes changed-since"
@@ -412,7 +412,7 @@ assert_contains "$OUT" "dead-code baseline comparison is running unscoped becaus
   "scope: config section baseline auto-scope warns"
 
 # `--no-baseline` turns the config baselines off, so the run stays scoped.
-OUT=$(MOCK_CONFIG_JSON='{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}' \
+OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
   run_scope_case "config-section-no-baseline-flag" ".fallowrc.json" "" "" "" "." "" "--no-baseline")
 ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/mock-args")
 assert_contains "$ARGS" "--changed-since base1234" "scope: --no-baseline keeps changed-since with a config section baseline"
