@@ -1101,7 +1101,7 @@ pub(crate) fn expression_to_string(expr: &Expression) -> Option<String> {
 }
 
 /// Convert an expression to a shell command when static command tokens are recoverable.
-fn expression_to_command(expr: &Expression) -> Option<String> {
+pub(crate) fn expression_to_command(expr: &Expression) -> Option<String> {
     match expr {
         Expression::StringLiteral(s) => Some(s.value.text().into_owned()),
         Expression::TemplateLiteral(template) => template_literal_to_command(template),

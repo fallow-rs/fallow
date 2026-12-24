@@ -1158,6 +1158,15 @@ select. `--include-dependents` and `--include-dependencies` select every package
 A new wrapper needs a row in one table. It also needs a row in
 `BINARY_TO_PACKAGE` when the binary and its package have different names.
 
+## Vercel commands
+
+`crates/core/src/scripts/vercel_commands.rs` reads `ignoreCommand`,
+`installCommand`, `buildCommand` and `devCommand` of the `vercel.json` or
+`vercel.ts` in the project root and in each workspace. The script layer reads
+them as `package.json` scripts. Production mode leaves out `devCommand`,
+because only `vercel dev` runs it. A config that `ignorePatterns` excludes gives
+no commands.
+
 ## dotenv CLI
 
 The `dotenv` plugin registers dotenv CLI usage for plugin discovery and Knip

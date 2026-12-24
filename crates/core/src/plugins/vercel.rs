@@ -7,6 +7,9 @@
 //! Many Vercel projects declare no `vercel` dependency and deploy from a
 //! `vercel.json` only. The plugin also activates when `vercel.json` exists at
 //! the package root.
+//!
+//! The script analysis reads the command fields of the config, such as
+//! `buildCommand`, as it reads a `package.json` script.
 
 use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
