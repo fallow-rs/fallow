@@ -666,7 +666,7 @@ fn local_cases(dir: &Path) -> [Case; 4] {
             commands: &[&["architecture"], BARE],
             raised: Reported,
             rules: &["policy-violation"],
-            extra: json!({ "rulePacks": [local.join("pack.json")] }),
+            extra: json!({ "rulePacks": ["local/pack.json"] }),
         },
         Case {
             root: local.clone(),
