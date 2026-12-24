@@ -35,7 +35,10 @@ const finding = (input: SecurityFindingInput): SecurityFinding => ({
 const result = (
   findings: ReadonlyArray<SecurityFindingInput>,
   overrides: Partial<
-    Pick<SecurityOutput, "unresolved_edge_files" | "unresolved_callee_sites">
+    Pick<
+      SecurityOutput,
+      "matches_without_source_evidence" | "unresolved_edge_files" | "unresolved_callee_sites"
+    >
   > = {},
 ): SecurityOutput => ({
   schema_version: 1,
@@ -54,6 +57,7 @@ const result = (
   summary: { by_rule: {}, total_findings: findings.length },
   findings: [],
   security_findings: findings.map(finding),
+  matches_without_source_evidence: overrides.matches_without_source_evidence ?? 0,
   unresolved_edge_files: overrides.unresolved_edge_files ?? 0,
   unresolved_callee_sites: overrides.unresolved_callee_sites ?? 0,
 });
@@ -259,6 +263,18 @@ describe("SecurityTreeProvider", () => {
     expect(blindSpot.iconPath?.id).toBe("info");
     expect(blindSpot.command).toBeUndefined();
     expect(provider.getChildren(blindSpot as never)).toEqual([]);
+  });
+
+  it("says how many matches the report leaves out", () => {
+    const provider = new SecurityTreeProvider();
+    provider.update(result([], { matches_without_source_evidence: 3 }));
+
+    const items = provider.getChildren() as TestTreeItem[];
+    expect(items.map((item) => item.label)).toEqual([
+      "Not listed: 3 matches without source evidence",
+    ]);
+    expect(items[0]!.tooltip).toContain("security.candidates");
+    expect(provider.getChildren(items[0] as never)).toEqual([]);
   });
 
   it("omits the blind-spot node when both counters are zero", () => {

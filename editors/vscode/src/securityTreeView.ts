@@ -52,7 +52,8 @@ type SecurityItem =
   | SecurityGroupItem
   | SecurityFindingItem
   | SecurityHopItem
-  | SecurityBlindSpotItem;
+  | SecurityBlindSpotItem
+  | SecurityLeftOutItem;
 
 class SecurityGroupItem extends vscode.TreeItem {
   readonly findings: ReadonlyArray<SecurityFindingItem>;
@@ -104,6 +105,26 @@ class SecurityBlindSpotItem extends vscode.TreeItem {
       `${pluralize(edgeFiles, "unresolved import edge", "unresolved import edges")} not analyzed`,
       `${pluralize(calleeSites, "unresolved sink site", "unresolved sink sites")} not analyzed`,
       "An empty result is not a clean bill of health.",
+    ].join("\n");
+    this.contextValue = "securityBlindSpot";
+    this.iconPath = new vscode.ThemeIcon("info");
+  }
+}
+
+class SecurityLeftOutItem extends vscode.TreeItem {
+  constructor(count: number) {
+    super(
+      `Not listed: ${pluralize(count, "match", "matches")} without source evidence`,
+      vscode.TreeItemCollapsibleState.None,
+    );
+
+    this.description = "not a clean bill of health";
+    this.tooltip = [
+      CANDIDATE_TOOLTIP_PREFIX,
+      "",
+      "Without a source trace, the report lists only the most precise rules",
+      "and the rules in security.candidates of the Fallow config.",
+      "Run fallow security --candidates in a terminal to see all matches.",
     ].join("\n");
     this.contextValue = "securityBlindSpot";
     this.iconPath = new vscode.ThemeIcon("info");
@@ -203,6 +224,11 @@ export class SecurityTreeProvider implements vscode.TreeDataProvider<SecurityIte
     const items: SecurityItem[] = [...groups.entries()].map(
       ([label, findings]) => new SecurityGroupItem(label, findings),
     );
+
+    const leftOut = this.result.matches_without_source_evidence ?? 0;
+    if (leftOut > 0) {
+      items.push(new SecurityLeftOutItem(leftOut));
+    }
 
     if (this.result.unresolved_edge_files > 0 || this.result.unresolved_callee_sites > 0) {
       items.push(new SecurityBlindSpotItem(this.result));
