@@ -1,6 +1,0 @@
-### Fixed
-
-- **The error for a v3 rule name prints the migration command.** A config with a v3 rule name, for example `unused-exports`, gave an error that named only the new name of one rule. The error now also prints `fallow migrate v4`, which changes all names. When the run has `--root` or `--config`, the printed command has the correct values for them. The errors for keys and modes that v4 removed also print these options.
-- **`fallow migrate v4` names the correct step for a baseline that it cannot convert.** When only a script names a v3 health baseline without function identities, the migration printed a command that did not change the file. It now prints a required step that tells how to save the baseline again with the command of the script. It does the same for a v3 dead-code baseline without source files. The migration also finds a quoted baseline path that contains a space.
-- **The migration does not tell the user to migrate an npm package.** When an extended package has a setting that the migration cannot apply, for example `audit.dupesBaseline` or a short clone key, the error now tells the user to update the package.
-- **The error for an extended v3 config outside the project names the migration.** The error now tells the user to run `fallow migrate v4` with a root that contains both files.

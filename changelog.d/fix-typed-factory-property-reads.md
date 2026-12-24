@@ -1,3 +1,0 @@
-### Fixed
-
-- **A class member stays used when a function returns a typed object that holds the class.** With `const ctx = await load()` and `load(): Promise<Ctx>`, Fallow reported `hit` as `unused-class-member` for the call `ctx.admin.hit()`. This occurred when another function in the same file also had a local with the name `ctx`. The same problem occurred for a destructured read, such as `const { hit } = ctx.admin`, for a use of the full object, such as `Object.keys(ctx.admin)`, and for a closure that comes before the declaration of `ctx`. Version 3.59.1 does not have this problem. (Closes [#7489](https://github.com/fallow-rs/fallow/issues/7489))

@@ -1,3 +1,0 @@
-### Fixed
-
-- **A package run applies rule packs and `CODEOWNERS` of a repository config to the same files as the repository run.** With `--root packages/app`, the `files`, `exclude` and `allowedFiles` globs, the `module` paths of a pack and the `CODEOWNERS` patterns matched relative to the package. A rule for `packages/app/src/**` then checked no file. They now match relative to the directory of the config file, also in `fallow guard`. In 4.0.0, `files` globs relative to the package worked only in the package run. Add the package path to these globs. Fallow shows a warning when a rule needs this change. (Closes [#7513](https://github.com/fallow-rs/fallow/issues/7513))
