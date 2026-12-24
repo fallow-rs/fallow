@@ -33,6 +33,9 @@ use serde_json::{Map, Value, json};
 
 pub(super) use crate::agent_install::is_managed_file as is_managed_agent_file;
 pub(super) use crate::ci_template::input_rules as ci_input_rules;
+#[cfg(test)]
+pub(super) use crate::cli_startup::parse_host_args;
+pub(super) use crate::removed_options;
 pub(super) use crate::report::sink::stdoutln;
 
 #[cfg(test)]

@@ -141,6 +141,23 @@ impl Wrapper {
         };
         Some(format!("V4 removed `{name}`. {advice}"))
     }
+
+    /// The advice for the extra arguments in a flow mapping, which gets no
+    /// edit.
+    fn args_note(self, name: &str, args: &str, inputs: YamlNode<'_>) -> Option<String> {
+        if name != self.name("args") {
+            return None;
+        }
+        let command = inputs.get(&self.name("command"));
+        let command = command.and_then(|node| node.as_str());
+        // A GitLab job can inherit its command.
+        let command = command.or_else(|| matches!(self, Self::Action).then_some(""));
+        let hints = super::super::invocations::wrapper_hints(command, args).join(" ");
+        (!hints.is_empty()).then(|| {
+            let hints = hints.trim_end_matches('.');
+            format!("Check `{name}` by hand. {hints}")
+        })
+    }
 }
 
 /// The advice for a GitLab variable on a line that has no automatic edit. The
@@ -197,7 +214,14 @@ pub(super) fn find(source: &str, root: YamlNode<'_>, wrapper: Wrapper) -> Vec<Fo
             let raw = value
                 .byte_range()
                 .map(|span| source[span].trim().trim_matches(['"', '\'']));
-            let Some(note) = wrapper.note(name, value.as_str().or(raw)) else {
+            let text = value.as_str().or(raw);
+            let is_flow = inputs
+                .and_then(|inputs| inputs.byte_range())
+                .is_some_and(|span| source[span].starts_with('{'));
+            let note = wrapper
+                .note(name, text)
+                .or_else(|| wrapper.args_note(name, text.filter(|_| is_flow)?, inputs?));
+            let Some(note) = note else {
                 continue;
             };
             if seen.insert(span.start) {

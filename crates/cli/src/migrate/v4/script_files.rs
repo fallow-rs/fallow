@@ -539,7 +539,7 @@ fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -
         })
         .or_else(|| {
             let hints = if candidate.contains("--") {
-                manual_replacements(candidate)
+                manual_replacements(candidate, false)
             } else if quoted_commands::code_spans(candidate).next().is_some() {
                 path_replacements(candidate).join(" ")
             } else {

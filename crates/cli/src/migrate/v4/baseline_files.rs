@@ -99,6 +99,45 @@ pub(super) fn unconverted<'a>(
     steps
 }
 
+/// The steps for the variables that v4 rejects. Fallow 3 does not read the new
+/// name, so the change belongs to the upgrade of the package.
+pub(super) fn removed_variables<'a>(
+    plan: &Plan,
+    edited: impl Iterator<Item = &'a PathBuf>,
+    candidates: &'a [PathBuf],
+) -> Vec<String> {
+    let mut files: Vec<&PathBuf> = edited
+        .chain(candidates.iter().filter(|path| can_run_commands(path)))
+        .collect();
+    files.sort();
+    files.dedup();
+    let mut steps = Vec::new();
+    for file in files {
+        let Ok(text) = fallow_io::read_guard::read_to_string_inside(&plan.root, file, 1024 * 1024)
+        else {
+            continue;
+        };
+        let place = file.strip_prefix(&plan.root).unwrap_or(file);
+        let place = place.to_string_lossy().replace('\\', "/");
+        for (old, new) in support::removed_options::VARIABLES {
+            for (index, line) in text.lines().enumerate() {
+                let is_set = line
+                    .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                    .any(|word| word == *old);
+                let place = format!("{place}:{}:", index + 1);
+                let is_noted = |note: &String| note.starts_with(&place) && note.contains(old);
+                if is_set && !line.trim_start().starts_with('#') && !plan.notes.iter().any(is_noted)
+                {
+                    steps.push(format!(
+                        "{place} v4 exits 2 when `{old}` is set. Rename it to `{new}` when you upgrade. Fallow 3 does not read the new name."
+                    ));
+                }
+            }
+        }
+    }
+    steps
+}
+
 /// The versions that can run the migrated commands.
 pub(super) fn version_note(plan: &Plan) -> String {
     if plan.introduces("--include-duplication") {
@@ -106,6 +145,9 @@ pub(super) fn version_note(plan: &Plan) -> String {
     }
     if plan.introduces("--candidates") {
         return "The rewritten scripts, workflows and CI variables require fallow 4.0 or newer (`--candidates` is not accepted by fallow 3.59).".to_owned();
+    }
+    if plan.introduces("--production-duplication") {
+        return "The rewritten scripts, workflows and CI variables require fallow 4.0 or newer (`--production-duplication` is not accepted by fallow 3.59).".to_owned();
     }
     let floor = if plan.introduces("--duplication-baseline") {
         "3.59.1"

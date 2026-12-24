@@ -161,6 +161,7 @@ pub(super) fn add(
     }
     changed |= rewrite_ci_files(plan, &root, ci_files, health_gates, &pipeline)?;
     let conversions = super::baseline_files::unconverted(plan, handled.iter(), &candidates);
+    let variables = super::baseline_files::removed_variables(plan, handled.iter(), &candidates);
     for (path, line, suggestion) in
         other_files(&root, candidates, &handled, disabled, health_gates, plan)?
     {
@@ -176,7 +177,11 @@ pub(super) fn add(
     super::gate_configs::add_steps(plan, gates, health_gates.duplication)?;
     // The conversion records the settings of the config, so it comes after the
     // steps that change them.
-    for step in conversions.into_iter().chain(other_options) {
+    for step in conversions
+        .into_iter()
+        .chain(variables)
+        .chain(other_options)
+    {
         plan.require(step);
     }
     Ok(())
@@ -300,10 +305,14 @@ fn path_replacements(line: &str) -> Vec<String> {
 
 /// Supply the replacement even when a variable, an anchor or an indirect
 /// shell invocation prevents an automatic edit.
-fn manual_replacements(line: &str) -> String {
+///
+/// `has_step` is true when the reader already has the step for the options that
+/// need a decision.
+fn manual_replacements(line: &str, has_step: bool) -> String {
     let mut hints = path_replacements(line);
     // A view flag such as `list --boundaries` belongs to the command path.
     let has_path = !hints.is_empty();
+    hints.extend(super::invocations::removed_option_hints(line, has_step));
     for word in line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
         let replacement = match word {
             "--only" => "--only-analyses".to_owned(),
@@ -339,10 +348,11 @@ fn manual_replacements(line: &str) -> String {
 }
 
 fn manual_note(reason: &str, command: &str) -> String {
-    if reason.starts_with("Replace `fallow ") || reason.starts_with("In v4, ") {
+    let is_step = super::invocations::is_removed_option_step(reason);
+    if reason.starts_with("Replace `fallow ") || (reason.starts_with("In v4, ") && !is_step) {
         return reason.to_owned();
     }
-    let replacement = manual_replacements(command);
+    let replacement = manual_replacements(command, is_step);
     if replacement.is_empty() {
         reason.to_owned()
     } else {
@@ -736,7 +746,7 @@ fn anchored_lines(lines: &[String], notes: &mut Vec<Note>) -> FxHashSet<usize> {
         }
         if parent.is_some() {
             shared.insert(index);
-            let hints = manual_replacements(line);
+            let hints = manual_replacements(line, false);
             if !hints.is_empty() {
                 notes.push((index + 1, format!("Check this YAML anchor. {hints}")));
             }
@@ -957,7 +967,7 @@ fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<support::yaml::Y
         Err(_) => {
             let before = notes.len();
             for (index, line) in source.lines().enumerate() {
-                let replacements = manual_replacements(line);
+                let replacements = manual_replacements(line, false);
                 if !replacements.is_empty() {
                     notes.push((index + 1, format!("Cannot parse the YAML. {replacements}")));
                 }

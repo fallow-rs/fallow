@@ -873,8 +873,7 @@ fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
 /// An explicit format takes precedence over the SARIF default of `--ci`.
 fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
     let format = tokens.iter().any(|token| {
-        token.text == "--format"
-            || token.text.starts_with("--format=")
+        matches!(token.text.split('=').next(), Some("--format" | "--output"))
             || token.text.starts_with("-f")
     });
     let quiet = tokens
@@ -1040,7 +1039,13 @@ pub(super) fn wrapper_args(
         }
         false
     };
+    changes.extend(
+        removed_options::wrapper_changes(&line, tokens)?
+            .into_iter()
+            .filter(|change| change.0 >= prefix.len()),
+    );
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
+    notices.extend(removed_options::wrapper_notices(tokens));
     if matches!(command, "dupes" | "duplication") {
         let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
         let (mode_edits, mode_notices) = duplication_args::mode_changes(extra);
@@ -1115,7 +1120,8 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
 /// Locate the first command before looking for section flags. A file named
 /// like a command after a different command must stay a file.
 fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec<Change>, String> {
-    let mut changes = renamed_flags(line, tokens, preserve);
+    let mut changes = removed_options::changes(line, tokens)?;
+    changes.extend(renamed_flags(line, tokens, preserve));
     let Some(mut index) = first_subcommand(tokens) else {
         return Ok(changes);
     };
@@ -1235,6 +1241,12 @@ fn takes_value(word: &str) -> bool {
             | "--dupes-min-lines"
             | "--dupes-min-occurrences"
             | "--dupes-threshold"
+            | "--output"
+            | "--branch"
+            | "--trend-from"
+            | "--coverage"
+            | "--coverage-root"
+            | "--churn-file"
             | "--duplication-baseline"
             | "--health-baseline"
             | "--dead-code-baseline"
@@ -1278,6 +1290,23 @@ fn takes_value(word: &str) -> bool {
     }
     false
 }
+
+/// The advice for the removed options of each command of a line, also when a
+/// variable starts the command.
+pub(super) fn removed_option_hints(line: &str, has_step: bool) -> Vec<String> {
+    commands(line)
+        .iter()
+        .filter_map(|tokens| {
+            let launcher = tokens
+                .iter()
+                .position(|token| is_fallow(token.text) || token.text.starts_with('$'))?;
+            Some(removed_options::hints(&tokens[launcher + 1..], has_step))
+        })
+        .flatten()
+        .collect()
+}
+
+pub(super) use removed_options::{is_step as is_removed_option_step, wrapper_hints};
 
 /// Keep the same path advice for invocations that contain shell variables.
 pub(super) fn path_hints(line: &str) -> Vec<String> {
@@ -1510,6 +1539,9 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+#[path = "removed_options.rs"]
+mod removed_options;
+
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
 
@@ -1560,6 +1592,11 @@ fn manual_skip_reason(invocation: &str, launcher: &str, args: &[Token<'_>]) -> O
     {
         return Some(format!(
             "`{invocation}` pins fallow v3, which does not accept `--include-duplication`. Upgrade the pinned package to v4, then replace `--include-dupes` with `--include-duplication`"
+        ));
+    }
+    if is_v3_pinned_launcher(launcher) && removed_options::needs_v4(options) {
+        return Some(format!(
+            "`{invocation}` pins fallow v3, which does not accept `--production-duplication`. Upgrade the pinned package to v4, then replace `--production-dupes` with `--production-duplication`"
         ));
     }
     None
@@ -1638,6 +1675,7 @@ fn rewrite_invocations(
                     notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
                 }
                 changes.extend(found);
+                notices.extend(removed_options::notices(options_part(args)));
                 notices.extend(removals);
             }
             Err(reason) => skipped.push(reason),

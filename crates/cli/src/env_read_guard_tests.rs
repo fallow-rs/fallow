@@ -80,6 +80,11 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the migration matches a GitLab YAML key without reading the process environment",
     },
     NameOwner {
+        path: "crates/cli/src/removed_options.rs",
+        names: 2,
+        why: "the migration table of removed names does not read the process environment",
+    },
+    NameOwner {
         path: "crates/cli/src/schema/environment.rs",
         names: 17,
         why: "the schema of the environment variables names each one",

@@ -22,6 +22,7 @@ fn can_rewrite(
         Some(
             "" | "dead-code"
                 | "check"
+                | "architecture"
                 | "security"
                 | "dupes"
                 | "duplication"
@@ -38,7 +39,10 @@ fn can_rewrite(
         notes.push((line, invocations::SUMMARY_NOTE.to_owned()));
     }
     let has_include_dupes = words.clone().any(|word| word == "--include-dupes");
+    let command = selected.filter(|_| !unknown);
+    let hints = invocations::wrapper_hints(command, value).join(" ");
     let affected = has_include_dupes
+        || !hints.is_empty()
         || words.any(|word| {
             matches!(
                 word.split('=').next(),
@@ -79,6 +83,9 @@ fn can_rewrite(
         }
         if dynamic && selected != Some("audit") {
             note.push_str(" On a bare run include architecture wherever the list names dead-code.");
+        }
+        if !hints.is_empty() {
+            note = format!("{note} {hints}");
         }
         notes.push((line, note));
     }
@@ -951,6 +958,33 @@ fn render_args(line: &str, key: &KeyLine<'_>, name: &str, value: &str) -> String
 #[cfg(test)]
 mod tests {
     use super::CommandMode;
+
+    #[test]
+    fn removed_options_get_an_edit_or_a_note() {
+        let run = |command: &str| {
+            let mut lines = [
+                command.to_owned(),
+                "FALLOW_ARGS: --baseline-mode count --quiet".to_owned(),
+            ];
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1],
+                ["FALLOW_COMMAND", "FALLOW_ARGS"],
+                false,
+                &mut notes,
+            );
+            (lines[1].clone(), notes)
+        };
+        let (line, notes) = run("FALLOW_COMMAND: architecture");
+        assert_eq!((line.as_str(), notes.len()), ("FALLOW_ARGS: --quiet", 0));
+        // Another file can set the command.
+        let (_, notes) = run("OTHER: x");
+        assert!(
+            notes[0].1.contains("Remove `--baseline-mode count`"),
+            "{notes:?}"
+        );
+    }
 
     #[test]
     fn expressions_on_a_selection_without_a_reader_need_a_note() {
