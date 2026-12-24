@@ -88,6 +88,44 @@ pub struct PrCommentStatus<'a> {
     /// ungated inherited findings and keep non-gating findings from failing
     /// the verdict heading. `None` outside an audit.
     pub audit_gate: Option<super::review::AuditGatePolicy>,
+    /// Whether a run without findings is a pass.
+    pub evidence: RunEvidence,
+}
+
+/// What a run without findings proves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunEvidence {
+    /// The run checked its scope, so no finding is a pass.
+    #[default]
+    Complete,
+    /// The audit found no changed file against its base.
+    NoChange,
+    /// The run exited non-zero because a required step did not complete, for
+    /// example a baseline that the scope of the run cannot judge.
+    Incomplete,
+}
+
+impl RunEvidence {
+    /// The evidence of a run with `exit_code`. A failed enforced gate also
+    /// gives a non-zero code, and the check run names that gate first.
+    pub(crate) const fn of_run(no_changed_files: bool, exit_code: u8) -> Self {
+        if exit_code != 0 {
+            Self::Incomplete
+        } else if no_changed_files {
+            Self::NoChange
+        } else {
+            Self::Complete
+        }
+    }
+
+    /// The title of a check run that has no finding and no failed gate.
+    const fn title(self) -> Option<&'static str> {
+        match self {
+            Self::Complete => None,
+            Self::NoChange => Some("No change checked"),
+            Self::Incomplete => Some("Quality gate not complete"),
+        }
+    }
 }
 
 /// The mutation evidence that `fallow report --mutation-report` or
@@ -200,6 +238,7 @@ pub fn render_pr_comment_with_status_note(
             gates: &[],
             config_patterns,
             audit_gate: None,
+            evidence: RunEvidence::Complete,
         },
         None,
     )
@@ -243,8 +282,8 @@ fn render_pr_comment_with_mutation(
 /// A gate row is `Failure` only when the run enforced that gate and it failed,
 /// so the CLI exited non-zero. The diff filter can drop every finding from the
 /// body of such a run. Without this fold, the heading then says "Quality gate
-/// passed" while the CLI exit fails the job. Only the heading reads this
-/// value: the check-run conclusion stays the caller's.
+/// passed" while the CLI exit fails the job. The check run does
+/// not take this `Failure`: see [`check_run_conclusion`].
 ///
 /// The heading follows the CLI exit code. A CI job can also enforce
 /// conditions outside this report.
@@ -259,6 +298,45 @@ fn heading_conclusion(
         return Some(PrDecisionConclusion::Failure);
     }
     conclusion
+}
+
+/// The conclusion of the check run.
+///
+/// The caller derives `conclusion` from the findings. `Success` is wrong when
+/// the run failed an enforced gate without a finding, for example a stale
+/// baseline, or when its evidence is not complete. Both give `Neutral`, as a
+/// failed gate with findings does, so an advisory check does not become a
+/// merge blocker.
+fn check_run_conclusion(
+    conclusion: PrDecisionConclusion,
+    gates: &[PrDecisionGate],
+    evidence: RunEvidence,
+) -> PrDecisionConclusion {
+    let gate_failed =
+        heading_conclusion(Some(conclusion), gates) == Some(PrDecisionConclusion::Failure);
+    if conclusion == PrDecisionConclusion::Success
+        && (gate_failed || evidence != RunEvidence::Complete)
+    {
+        PrDecisionConclusion::Neutral
+    } else {
+        conclusion
+    }
+}
+
+/// The evidence of the run together with its mutation evidence. A mutation
+/// run that failed or stopped also fails the CI job.
+fn run_evidence(status: PrCommentStatus<'_>, mutation: Option<&MutationCiView>) -> RunEvidence {
+    let mutation_failed = mutation
+        .is_some_and(|view| mutation_decision_row(view).status == PrDecisionConclusion::Failure);
+    let verdict_skipped = status
+        .gates
+        .iter()
+        .any(|gate| gate.id == "audit-verdict" && gate.status == PrDecisionConclusion::Skipped);
+    match status.evidence {
+        _ if mutation_failed => RunEvidence::Incomplete,
+        RunEvidence::Complete if verdict_skipped => RunEvidence::NoChange,
+        evidence => evidence,
+    }
 }
 
 /// Map a fallow rule id to its category for sticky-comment grouping.
@@ -410,6 +488,14 @@ fn print_pr_comment_from_ci_findings(
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
 ) -> ExitCode {
+    let status = if crate::requests::run_incomplete() {
+        PrCommentStatus {
+            evidence: RunEvidence::Incomplete,
+            ..status
+        }
+    } else {
+        status
+    };
     let layout = pr_comment_layout_from_env();
     let body = render_pr_comment_with_mutation(
         command,
@@ -437,7 +523,14 @@ fn print_pr_comment_from_ci_findings(
             && heading_conclusion(Some(conclusion), status.gates)
                 == Some(PrDecisionConclusion::Success),
         details_url: None,
-        check_summary: Some(decision_summary_label(conclusion).to_owned()),
+        check_summary: Some(
+            decision_summary_label(check_run_conclusion(
+                conclusion,
+                status.gates,
+                run_evidence(status, mutation),
+            ))
+            .to_owned(),
+        ),
         truncation,
     };
     let decision = build_finding_decision_surface(
@@ -465,10 +558,12 @@ fn build_finding_decision_surface(
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
 ) -> PrDecisionSurface {
-    // The command row stays first and the caller's `conclusion` stays the
-    // surface's: the gate rows are additive display, and deriving the check-run
-    // conclusion from them would turn an advisory check into a merge blocker
-    // for every consumer with a required check.
+    // The command row stays first. `--split-gates` posts it as its own status,
+    // so it states missing evidence when no gate row states a failure. A gate
+    // row never makes the surface `Failure`: that would turn an advisory
+    // check into a merge blocker for every consumer with a required check.
+    let evidence = run_evidence(status, mutation);
+    let heading = heading_conclusion(Some(conclusion), status.gates);
     let active: Vec<&CiFinding> = findings
         .iter()
         .filter(|finding| !finding.is_ungated_inherited())
@@ -477,19 +572,30 @@ fn build_finding_decision_surface(
     let mut gates = vec![PrDecisionGate {
         id: command.to_owned(),
         label: command_title(command).to_owned(),
-        status: conclusion,
+        status: if heading == Some(PrDecisionConclusion::Failure) {
+            conclusion
+        } else {
+            check_run_conclusion(conclusion, status.gates, evidence)
+        },
         observed: count_label(active.len(), "finding", "findings"),
         threshold: None,
         scope: "new code".to_owned(),
     }];
     gates.extend(mutation.map(mutation_decision_row));
     gates.extend(status.gates.iter().cloned());
-    let heading = heading_conclusion(Some(conclusion), status.gates);
-    let verdict = fallow_output::pr_verdict_title_for_command(
-        command,
-        findings,
-        heading.map(review_conclusion),
-    );
+    let verdict = evidence
+        .title()
+        .filter(|_| heading == Some(PrDecisionConclusion::Success))
+        .map_or_else(
+            || {
+                fallow_output::pr_verdict_title_for_command(
+                    command,
+                    findings,
+                    heading.map(review_conclusion),
+                )
+            },
+            str::to_owned,
+        );
     let failed = heading == Some(PrDecisionConclusion::Failure);
     let cap_at_warning = command == "audit" && conclusion != PrDecisionConclusion::Failure;
     let summary_markdown = decision_summary_markdown(
@@ -503,7 +609,7 @@ fn build_finding_decision_surface(
     PrDecisionSurface {
         schema: PR_DECISION_SCHEMA.to_owned(),
         title: verdict,
-        conclusion,
+        conclusion: check_run_conclusion(conclusion, status.gates, evidence),
         gates,
         annotations: active
             .iter()
@@ -959,11 +1065,11 @@ mod tests {
         );
     }
 
-    /// A gate row is additive display: it lands after the command row and does
-    /// not move the surface `conclusion`, which `ci post-check-run` maps
-    /// straight onto the GitHub check-run conclusion.
+    /// A gate row lands after the command row. A failed gate without a finding
+    /// makes the check run `Neutral`: `Success` contradicts the failed job, and
+    /// `Failure` makes an advisory check a merge blocker.
     #[test]
-    fn gate_rows_follow_the_command_row_without_moving_the_conclusion() {
+    fn a_failed_gate_without_findings_makes_the_check_run_neutral() {
         let envelope = PrCommentEnvelope {
             marker_id: "fallow-results".to_owned(),
             body: "body".to_owned(),
@@ -999,10 +1105,79 @@ mod tests {
             None,
         );
 
-        assert_eq!(decision.conclusion, PrDecisionConclusion::Success);
+        assert_eq!(decision.conclusion, PrDecisionConclusion::Neutral);
+        assert_eq!(decision.title, "Quality gate failed");
         assert_eq!(decision.gates[0].id, "dead-code");
         assert_eq!(decision.gates[1].id, "stale-baseline");
         assert_eq!(decision.gates[1].scope, "this run");
+    }
+
+    #[test]
+    fn a_run_without_evidence_does_not_pass_the_check_run() {
+        let envelope = PrCommentEnvelope {
+            marker_id: "fallow-results".to_owned(),
+            body: "body".to_owned(),
+            is_clean: true,
+            details_url: None,
+            check_summary: None,
+            truncation: PrCommentTruncation {
+                truncated: false,
+                shown_findings: 0,
+                total_findings: 0,
+            },
+        };
+        let verdict_gate = |status| {
+            [PrDecisionGate {
+                id: "audit-verdict".to_owned(),
+                ..gate_row(status)
+            }]
+        };
+        let decide = |conclusion, gates: &[PrDecisionGate], evidence| {
+            let decision = build_finding_decision_surface(
+                ("audit", Provider::Github),
+                &[],
+                &envelope,
+                conclusion,
+                PrCommentStatus {
+                    gates,
+                    evidence,
+                    ..PrCommentStatus::default()
+                },
+                None,
+            );
+            (
+                decision.conclusion,
+                decision.gates[0].status,
+                decision.title,
+            )
+        };
+        use PrDecisionConclusion::{Failure, Neutral, Skipped, Success};
+        use RunEvidence::{Complete, NoChange};
+        let no_change = (Neutral, Neutral, "No change checked".to_owned());
+        let unjudged = RunEvidence::of_run(false, 2);
+
+        assert_eq!(decide(Success, &verdict_gate(Success), NoChange), no_change);
+        assert_eq!(decide(Success, &verdict_gate(Skipped), Complete), no_change);
+        assert_eq!(
+            decide(Success, &verdict_gate(Success), unjudged),
+            (Neutral, Neutral, "Quality gate not complete".to_owned())
+        );
+        assert_eq!(
+            decide(
+                Success,
+                &verdict_gate(Failure),
+                RunEvidence::of_run(false, 1)
+            ),
+            (Neutral, Success, "Quality gate failed".to_owned())
+        );
+        assert_eq!(
+            decide(Success, &verdict_gate(Success), Complete),
+            (Success, Success, "Quality gate passed".to_owned())
+        );
+        assert_eq!(
+            decide(Failure, &verdict_gate(Skipped), NoChange),
+            (Failure, Failure, "Quality gate failed".to_owned())
+        );
     }
 
     fn gate_row(status: PrDecisionConclusion) -> PrDecisionGate {
@@ -1231,8 +1406,8 @@ mod tests {
         );
         assert_eq!(
             decision.conclusion,
-            PrDecisionConclusion::Success,
-            "the mutation rows do not move the conclusion"
+            PrDecisionConclusion::Neutral,
+            "a failed mutation gate fails the job, so the check run is not a success"
         );
     }
 

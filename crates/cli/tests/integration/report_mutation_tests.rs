@@ -414,8 +414,7 @@ fn pr_comments_join_the_survivors_the_section_and_the_decision_rows() {
 }
 
 #[test]
-fn a_clean_analysis_with_only_a_failed_gate_keeps_the_check_conclusion_and_posts_a_failed_heading()
-{
+fn a_clean_analysis_with_only_a_failed_gate_is_neutral_and_posts_a_failed_heading() {
     let fixture = Fixture::new();
     let report = mutation_report(
         fixture.root(),
@@ -436,7 +435,7 @@ fn a_clean_analysis_with_only_a_failed_gate_keeps_the_check_conclusion_and_posts
         "clean-joined",
         &["--mutation-report", &report.display().to_string()],
     );
-    assert_eq!(joined.decision["conclusion"], "success");
+    assert_eq!(joined.decision["conclusion"], "neutral");
     assert_eq!(
         joined.envelope["is_clean"], false,
         "the failed gate makes the comment heading say failed, so the post creates the first comment"
@@ -545,7 +544,8 @@ fn report_renders_mutation_min_coverage_gate_in_comment_check_run_summary_and_an
     );
 }
 
-/// The saved results at `path` with no finding and no gate outcome.
+/// The saved results at `path` as a passing run: no finding, no gate outcome
+/// and exit code 0.
 fn clean_results(path: &Path) -> Value {
     let mut results = read_json(path);
     results["summary"]["by_rule"] = json!({});
@@ -553,6 +553,7 @@ fn clean_results(path: &Path) -> Value {
     let object = results.as_object_mut().expect("results object");
     object.remove("gate_outcomes");
     object.insert("total_findings".to_owned(), json!(0));
+    object.insert("exit_code".to_owned(), json!(0));
     for value in object.values_mut() {
         if value.is_array() {
             *value = json!([]);

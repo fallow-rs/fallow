@@ -23,9 +23,8 @@ use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
-use crate::report;
-use crate::report::plural;
 use crate::report::sink::outln;
+use crate::report::{self, ci::pr_comment::RunEvidence, plural};
 
 use super::keys::{
     annotate_dead_code_json, annotate_domain_demotions_json, annotate_domain_json,
@@ -322,6 +321,7 @@ fn print_audit_pr_comment(
             gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
+            evidence: RunEvidence::of_run(result.changed_files_count == 0, 0),
         },
     )
 }
