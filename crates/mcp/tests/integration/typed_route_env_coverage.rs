@@ -134,6 +134,42 @@ fn analyze_typed_route_reads_cache_dir_from_the_process_environment() {
     );
 }
 
+/// The history cache of `inspect` goes to the folder of `FALLOW_CACHE_DIR` or
+/// `cache.dir`, and `no_cache` stops the write.
+#[test]
+fn inspect_typed_route_keeps_the_history_cache_in_the_configured_folder() {
+    let project = tempfile::tempdir().expect("project dir");
+    let root = project.path();
+    write_large_file_project(root);
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"cache":{"dir":"from-config"}}"#,
+    )
+    .expect("write config");
+    init_git(root);
+    let from_env = root.join("from-env");
+    for (env, folder) in [
+        (None, root.join("from-config")),
+        (Some(from_env.as_path()), from_env.clone()),
+    ] {
+        let mut server = McpServer::start_with_options(false, None, false, None, None, env);
+        for no_cache in [true, false] {
+            let result = server.call_raw(
+                "inspect",
+                &serde_json::json!({
+                    "root": root.display().to_string(),
+                    "target": { "type": "file", "file": "src/index.ts" },
+                    "include_churn": true,
+                    "no_cache": no_cache,
+                }),
+            );
+            assert_ne!(result["isError"], true, "{result}");
+            assert_eq!(folder.join("churn.bin").is_file(), !no_cache, "{folder:?}");
+        }
+    }
+    assert!(!root.join(".fallow").exists());
+}
+
 /// #2799: an unreadable `FALLOW_DIFF_FILE` stands down on the typed `analyze`
 /// route, as it does on the CLI route: the call succeeds, the report is at full
 /// scope, and `request_outcomes` says why. Before, the typed route returned

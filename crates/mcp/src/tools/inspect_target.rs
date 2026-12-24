@@ -31,16 +31,12 @@ pub(super) fn inspect_target_report(
             export_name: export_name.clone(),
         },
     };
-    let cache = api::context::resolve_analysis_root(analysis.root.as_deref())?.join(".fallow");
     let opts = api::InspectOptions {
         analysis,
         target,
         symbol_chain: params.symbol_chain.unwrap_or(false),
         cloud: params.cloud.unwrap_or(false),
-        churn_cache_dir: params
-            .include_churn
-            .unwrap_or(false)
-            .then_some(cache.as_path()),
+        include_churn: params.include_churn.unwrap_or(false),
         analysis_run_id: None,
         max_file_size: None,
     };
