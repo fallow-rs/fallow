@@ -33,7 +33,7 @@ mod hub;
 mod i18n;
 mod import_dirs;
 mod layer_names;
-mod layers;
+pub(super) mod layers;
 mod mcp;
 mod module_files;
 mod module_runtime;

@@ -839,7 +839,19 @@ its base config, gets its own `root` and `dir`, and runs the default include
 when it sets none. A project element `mergeConfig(a, b)` is one inline
 project, also inside parentheses, `as` or `satisfies`. The plugin reads each
 argument that resolves to an object, also through `defineProject(...)` or a
-local variable, and merges the arguments as Vite does:
+local variable, and merges the arguments as Vite does (see the list below).
+
+A project element can also be a call of another config helper, such as
+`await defineVitestProject({ ... })` of `@nuxt/test-utils/config`, or a
+variable that holds one. The plugin reads the config that the helper gets.
+The helper can add settings of its own, so such a scope is never complete.
+`@nuxt/test-utils` before 3.22 resolves a setup file from the Nuxt
+`srcDir`, and later versions resolve it from the project directory. The
+installed version decides which directory goes first. Without an installed
+version, that is the project directory. The other directory counts when the
+first one does not hold the file.
+
+The merge rules are:
 
 - `include` and `exclude` concatenate in argument order.
 - `setupFiles` and `globalSetup` concatenate when one side is a list. A
@@ -853,9 +865,15 @@ a merged project is never complete, and the default include stays. When the
 config exports `mergeConfig(...)`, the `test.projects` lists of all
 arguments concatenate.
 
-A project file with another name, such as
-`vitest.unit.config.ts`, is the root of its project: its includes and setup
-files are relative to its own directory.
+A `test.projects` string entry can name project config files by path or by
+glob, also with a brace group such as `vitest.config.{e2e,unit}.ts`. The entry
+is relative to the Vitest root, which `<rootDir>` also names. A negated glob
+removes matches of the other globs, and no path without a glob. Config
+discovery finds only `vitest.config.<ext>` and `vite.config.<ext>`. The plugin
+reads each other match, such as `vitest.unit.config.ts` or
+`vitest.config.browser.mts`. That file is the root of its project: its
+includes, setup files and module options are relative to its own directory.
+A `vitest.config.browser.mts` that no entry and no script names stays unread.
 
 ## Entries that a source file declares
 

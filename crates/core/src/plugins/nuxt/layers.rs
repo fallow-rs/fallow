@@ -43,6 +43,16 @@ impl LayerFiles {
     }
 }
 
+/// The source directory of the Nuxt project in `root`: the `srcDir` of its
+/// config, or the default of Nuxt.
+pub(in crate::plugins) fn project_src_dir(root: &Path) -> PathBuf {
+    let mut files = LayerFiles::default();
+    let src_dir = NUXT_CONFIG_FILES
+        .iter()
+        .find_map(|file| Some(files.read(root, &root.join(file))?.src_dir.clone()));
+    root.join(src_dir.unwrap_or_else(|| default_nuxt_src_dir(root)))
+}
+
 /// Visit settings in root and layer order, independent of discovery order.
 pub(super) fn visit_settings(root: &Path, mut visit: impl FnMut(&super::AutoImportSettings)) {
     let mut files = LayerFiles {
