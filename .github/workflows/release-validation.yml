@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         build: [minimal, default]
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
     defaults:
       run:
         shell: bash
@@ -147,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
     defaults:
       run:
         shell: bash

@@ -16,7 +16,7 @@ and 44,569,416 bytes on the hosted runner with identical machine code size
 and group totals. Allow one page for that difference. Group growth appears
 in the log and job summary and does not hold a release.
 
-The default branch schedules checks of `main` and `v4` at 05:00 UTC each
+The default branch schedules a check of `main` at 05:00 UTC each
 day. Scheduled runs use `--report-only`. They warn for each stripped file
 above budget and show all group changes in the job summary. Growth does
 not fail a scheduled run. An invalid measurement fails every run. Monday
