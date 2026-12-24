@@ -197,6 +197,7 @@ jobs:
               - 'crates/core/tests/integration_test/workspace_hoisted_package_imports.rs'
               - 'crates/core/tests/integration_test/workspace_cross_imports.rs'
               - 'crates/core/tests/integration_test/workspaces.rs'
+              - 'crates/cli/src/fix/approval.rs'
               - 'crates/cli/src/mutation_test_run.rs'
               - 'crates/cli/src/setup_hooks_render.rs'
               - 'crates/cli/src/setup_hooks_script.rs'
@@ -971,6 +972,28 @@ jobs:
           | (package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root))
           | (package(fallow-similar) & test(discovery_only_accepts_a_sibling_file))
           | (binary_id(fallow-multicall::integration) & test(/^parity::/))'
+      # `shell: powershell` is Windows PowerShell 5.1. Its `>` operator writes
+      # UTF-16 with a byte order mark (#7399).
+      - name: Apply a fix plan that Windows PowerShell 5.1 wrote
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Not Windows PowerShell 5: $($PSVersionTable.PSVersion)" }
+          cargo build -p fallow-cli --bin fallow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fallow = (Resolve-Path target/debug/fallow.exe).Path
+          $dir = Join-Path $env:RUNNER_TEMP 'plan-5.1'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Set-Location $dir
+          Set-Content -Encoding Ascii package.json '{"name":"approval","main":"index.js","dependencies":{"unused-pkg":"1"}}'
+          Set-Content -Encoding Ascii index.js "import { used } from './lib.js'; console.log(used);"
+          Set-Content -Encoding Ascii lib.js "export const used = 1;`r`nexport const spare = 2;"
+          & $fallow fix --dry-run --format json --quiet > plan.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bytes = [IO.File]::ReadAllBytes((Join-Path $dir 'plan.json'))
+          if ($bytes[0] -ne 0xFF -or $bytes[1] -ne 0xFE) { throw 'The plan is not UTF-16 with a byte order mark' }
+          & $fallow fix --plan plan.json --format json --quiet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content -Raw lib.js) -match 'export const spare') { throw 'The plan changed nothing' }
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
