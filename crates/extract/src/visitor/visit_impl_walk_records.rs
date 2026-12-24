@@ -31,6 +31,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_og_image_template_call(expr);
         self.record_framework_callback_param_sources(expr);
         self.react_record_hook_call(expr);
+        self.record_log_transport_call(expr);
 
         if !expr.arguments.is_empty()
             && let Some(test_name) = playwright_test_callee_name(&expr.callee)

@@ -1142,6 +1142,19 @@ error by suppressing a downstream detector.
 - A call with another base resolves from another directory. It credits nothing,
   except that a module-level `const require = createRequire(otherBase)` keeps
   the plain `require` path.
+- A pino transport is a package that the options name as a string
+  (`transport: { target: "pino-pretty" }`). The options are often built away
+  from the logger call
+  (`crates/extract/src/visitor/visit_impl_log_transports.rs`). A `target` in
+  a `transport` property or in a `transport()` call credits its package in a
+  file that imports pino, a wrapper or a framework with pino options. Any
+  other static `target` can be the options object of a constant or a helper.
+  It counts in a file that imports pino or a wrapper, and in a framework file
+  whose `transport` is not an object literal. The data of a log call
+  (`logger.info({ target })`) never counts. A type-only import counts. The
+  credit is a `package_path_references` entry, so it does not make an
+  undeclared target an `unlisted-dependency`. Only a string literal directly
+  in the options of a `pino()` call is a dynamic import and does.
 
 ## Value references and test reach
 

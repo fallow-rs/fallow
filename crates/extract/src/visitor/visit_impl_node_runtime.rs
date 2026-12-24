@@ -21,6 +21,9 @@ mod visit_commands;
 mod visit_esbuild_entries;
 #[path = "visit_impl_kit_resolver.rs"]
 mod visit_kit_resolver;
+#[path = "visit_impl_log_transports.rs"]
+mod visit_log_transports;
+pub(in crate::visitor) use visit_log_transports::LogTransportTargets;
 #[path = "visit_impl_path_references.rs"]
 mod visit_path_references;
 #[path = "visit_impl_vite_config.rs"]

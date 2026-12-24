@@ -88,7 +88,7 @@ mod visit_module_require;
 mod visit_node_runtime;
 pub(in crate::visitor) use visit_node_runtime::{
     BabelCoreBindingKind, EsbuildBindingKind, KitResolverArgumentUse, KitResolverBindingKind,
-    NodeRuntimeBindingCache, ScopedApiBinding, ViteBindingKind,
+    LogTransportTargets, NodeRuntimeBindingCache, ScopedApiBinding, ViteBindingKind,
 };
 #[path = "visit_impl_object_bindings.rs"]
 mod visit_object_bindings;
@@ -1186,6 +1186,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
 
         self.record_angular_entry_component_refs(prop);
+        self.record_log_transport_target(prop);
         self.record_property_function_name(prop);
 
         walk::walk_object_property(self, prop);
