@@ -20,13 +20,24 @@ const ENABLERS: &[&str] = &["oxlint"];
 
 /// Oxlint discovers `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts`
 /// and `oxlint.config.mts` on its own. `oxlint.json` stays for older setups.
+/// A pattern without `**` also finds a file on disk, which proves that the
+/// project uses Oxlint.
 const CONFIG_PATTERNS: &[&str] = &[
     ".oxlintrc.{json,jsonc}",
+    "**/.oxlintrc.{json,jsonc}",
     "oxlint.json",
     "oxlint.config.{ts,mts}",
 ];
 
-const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
+/// Oxlint also reads the config file nearest to each file that it lints, so a
+/// directory of the project can have its own config.
+const ALWAYS_USED: &[&str] = &[
+    ".oxlintrc.{json,jsonc}",
+    "**/.oxlintrc.{json,jsonc}",
+    "oxlint.json",
+    "oxlint.config.{ts,mts}",
+    "**/oxlint.config.{ts,mts}",
+];
 
 /// Module extensions that a local plugin file can have, in probe order.
 const MODULE_EXTENSIONS: &[&str] = &["js", "mjs", "cjs", "ts", "mts", "cts"];

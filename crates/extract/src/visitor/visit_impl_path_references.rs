@@ -19,6 +19,9 @@ use super::super::super::ModuleInfoExtractor;
 use super::super::super::declarations::ModuleRelativePath;
 use super::visit_commands::CommandApi;
 
+#[path = "visit_impl_postcss_mixins.rs"]
+mod postcss_mixins;
+
 /// The extensions of a file that Node or a bundler runs as a script. A path
 /// with another extension, or with none, can name a directory, and a
 /// directory specifier resolves to its index file.

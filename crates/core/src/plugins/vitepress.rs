@@ -9,11 +9,16 @@ use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["vitepress"];
 
+/// `vitepress build <dir>` can name any directory as the site. Each theme file
+/// is an entry, because a Markdown page can use a theme component that no
+/// source file imports.
 const ENTRY_PATTERNS: &[&str] = &[
     ".vitepress/theme/index.{ts,js,mts,mjs}",
     ".vitepress/theme/**/*.{vue,ts,js,mts,mjs}",
     "docs/.vitepress/theme/index.{ts,js,mts,mjs}",
     "docs/.vitepress/theme/**/*.{vue,ts,js,mts,mjs}",
+    "**/.vitepress/theme/index.{ts,js,mts,mjs}",
+    "**/.vitepress/theme/**/*.{vue,ts,js,mts,mjs}",
 ];
 
 const CONFIG_PATTERNS: &[&str] = &[
@@ -21,6 +26,8 @@ const CONFIG_PATTERNS: &[&str] = &[
     "docs/.vitepress/config.{ts,js,mts,mjs}",
     ".vitepress/config/index.{ts,js,mts,mjs}",
     "docs/.vitepress/config/index.{ts,js,mts,mjs}",
+    "**/.vitepress/config.{ts,js,mts,mjs}",
+    "**/.vitepress/config/index.{ts,js,mts,mjs}",
 ];
 
 const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[
@@ -28,6 +35,8 @@ const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[
     ("docs/.vitepress/config.{ts,js,mts,mjs}", &["default"]),
     (".vitepress/config/index.{ts,js,mts,mjs}", &["default"]),
     ("docs/.vitepress/config/index.{ts,js,mts,mjs}", &["default"]),
+    ("**/.vitepress/config.{ts,js,mts,mjs}", &["default"]),
+    ("**/.vitepress/config/index.{ts,js,mts,mjs}", &["default"]),
 ];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["vitepress"];
@@ -48,6 +57,7 @@ define_plugin! {
     used_exports: [
         (".vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
         ("docs/.vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
+        ("**/.vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
     ],
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
