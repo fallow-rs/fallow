@@ -117,43 +117,61 @@ fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: 
     }
 }
 
+/// The options of `bun`, `bun run` and `yarn run` that take no value. Another
+/// option can take `fallow` as its value.
+const RUN_SWITCHES: &[&str] = &[
+    "--binaries-only",
+    "--bun",
+    "--if-present",
+    "--silent",
+    "--smol",
+    "--top-level",
+    "-B",
+    "-T",
+    "-b",
+    "-s",
+];
+
 /// Whether the words before `fallow` start it as a command: nothing, a
 /// variable assignment, a shell word such as `exec` or `if`, or a package
-/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
+/// runner such as `npx`, `pnpm exec`, `yarn dlx`, `yarn run`, `bun`, `bun run`
+/// or `bunx`, with its options.
 pub(super) fn command_position(prefix: &[Token<'_>]) -> bool {
-    let words: Vec<&str> = prefix
-        .iter()
-        .map(|token| token.text)
-        .skip_while(|word| {
-            matches!(
-                *word,
-                "exec"
-                    | "command"
-                    | "time"
-                    | "if"
-                    | "elif"
-                    | "then"
-                    | "else"
-                    | "while"
-                    | "until"
-                    | "do"
-                    | "!"
-                    | "{"
-            ) || word.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            })
+    let words = prefix.iter().map(|token| token.text).skip_while(|word| {
+        matches!(
+            *word,
+            "exec"
+                | "command"
+                | "time"
+                | "if"
+                | "elif"
+                | "then"
+                | "else"
+                | "while"
+                | "until"
+                | "do"
+                | "!"
+                | "{"
+        ) || word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
         })
-        .filter(|word| !word.starts_with('-'))
-        .collect();
-    matches!(
-        words.as_slice(),
-        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
-            | ["pnpm" | "yarn", "exec" | "dlx"]
-            | ["npm" | "bun", "exec" | "x"]
-    )
+    });
+    let (options, words): (Vec<&str>, Vec<&str>) = words.partition(|word| word.starts_with('-'));
+    match words.as_slice() {
+        []
+        | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
+        | ["pnpm" | "yarn", "exec" | "dlx"]
+        | ["npm" | "bun", "exec" | "x"] => true,
+        // Unlike npm and pnpm, these also run the binary of a dependency. In
+        // `bun --filter fallow check`, `fallow` is the value of the option.
+        ["bun"] | ["bun" | "yarn", "run"] => options
+            .iter()
+            .all(|option| option.contains('=') || RUN_SWITCHES.contains(option)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
