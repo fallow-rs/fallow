@@ -294,7 +294,7 @@ jobs:
       - name: Run MCP timeout process-tree lifecycle test
         if: matrix.partition == 3
         run: >
-          cargo test -p fallow-mcp --bin fallow-mcp
+          cargo test -p fallow-mcp --lib
           server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree
           -- --exact
 
