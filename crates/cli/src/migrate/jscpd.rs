@@ -690,7 +690,7 @@ mod tests {
             (
                 serde_json::json!({"threshold": 5, "ignore": ["**/*.test.*", "**/__tests__/**"]}),
                 true,
-                vec![(higher.clone(), Some(some))],
+                vec![(higher, Some(some))],
             ),
             (
                 serde_json::json!({"threshold": 5, "ignore": V3_TEST_PATTERNS}),
