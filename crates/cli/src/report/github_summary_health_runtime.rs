@@ -38,19 +38,11 @@ pub(super) fn render_health_with_runtime(env: &Value, complex: usize) -> String 
         );
     }
     if complex > 0 {
-        let findings: Vec<&Value> = arr(env, "findings").collect();
         let _ = write!(
             out,
             "### Complexity\n\n{COMPLEXITY_TABLE_HEADER}{}",
-            complexity_rows(&findings, 25),
+            complexity_rows(env, 25),
         );
-        if complex > 25 {
-            let _ = write!(
-                out,
-                "\n\n> {} more complexity findings - run `fallow health` locally for the full list",
-                complex - 25,
-            );
-        }
     }
     if prod > 0 {
         if complex > 0 {

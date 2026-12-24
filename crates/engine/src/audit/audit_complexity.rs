@@ -40,7 +40,7 @@ use fallow_output::{
     AuditAnchor, AuditAnchorSource, AuditBudget, AuditFindingAttribution, AuditGateExemption,
     DEFAULT_COGNITIVE_CRITICAL, DEFAULT_COGNITIVE_HIGH, DEFAULT_CYCLOMATIC_CRITICAL,
     DEFAULT_CYCLOMATIC_HIGH, ExceededThreshold, FindingSeverity, WorsenedMetric,
-    WorsenedMetricKind, compute_finding_severity,
+    WorsenedMetricKind, compute_finding_severity, same_function,
 };
 use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -396,19 +396,6 @@ fn line_count_grew(base: u32, head: u32) -> bool {
 /// each list sorted by line.
 pub type ComplexityBaseline = FxHashMap<String, Vec<ComplexityMetrics>>;
 
-/// Thresholds from one function are consecutive report rows. Match the
-/// function once so a changed threshold cannot consume another overload.
-fn same_function(a: &fallow_output::HealthFinding, b: &fallow_output::HealthFinding) -> bool {
-    a.exceeded != b.exceeded
-        && !a.exceeded.is_file_lines()
-        && !b.exceeded.is_file_lines()
-        && a.line == b.line
-        && a.col == b.col
-        && a.path == b.path
-        && a.name == b.name
-        && ComplexityMetrics::of(a).same_values_and_lines(&ComplexityMetrics::of(b))
-}
-
 /// The base complexity findings of a health report, by identity key.
 #[must_use]
 pub fn complexity_baseline(
@@ -710,6 +697,8 @@ fn classify_with_moves(
 ) -> Vec<ComplexityClass> {
     let mut groups: FxHashMap<String, Vec<usize>> = FxHashMap::default();
     let mut representatives = Vec::with_capacity(findings.len());
+    // Match each function once, so a changed threshold cannot consume another
+    // overload.
     for rows in findings.chunk_by(same_function) {
         let index = representatives.len();
         representatives.extend(std::iter::repeat_n(index, rows.len()));

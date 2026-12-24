@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/health_tests.rs
-assertion_line: 3925
 expression: redacted
 ---
 ■ Metrics: 21 LOC · dead files 33.3% · dead exports 0.0% · avg cyclomatic 7.0 · p90 cyclomatic 13 · maintainability 85.8 (good)
@@ -11,9 +10,6 @@ expression: redacted
   src/complex.ts
     :1 classify CRITICAL
           13 ! cyclomatic   13   cognitive   15 lines
-         182.0   CRAP  (estimated coverage)
-    :1 classify CRITICAL
-          13   cyclomatic   13   cognitive   15 lines
          182.0 ! CRAP  (estimated coverage)
   Functions exceeding cyclomatic, cognitive, or CRAP thresholds; ! marks the
   dimension that breached

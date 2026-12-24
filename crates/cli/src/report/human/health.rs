@@ -1542,12 +1542,11 @@ fn template_finding_extension(finding: &fallow_output::ComplexityViolation) -> O
 /// Generic function findings get the catch-all hint above a `>=3` noise
 /// threshold. Extracted from `render_findings` to keep that function under the
 /// SIG unit-size threshold.
-fn append_suppression_hints(lines: &mut Vec<String>, report: &fallow_output::HealthReport) {
-    let has_html_template = report.findings.iter().any(|finding| {
+fn append_suppression_hints(lines: &mut Vec<String>, rows: &[fallow_output::HealthFinding]) {
+    let has_html_template = rows.iter().any(|finding| {
         template_finding_extension(finding).is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
     });
-    let has_sfc_template = report
-        .findings
+    let has_sfc_template = rows
         .iter()
         .any(|finding| template_finding_extension(finding).is_some_and(is_sfc_template_extension));
     // Exact complement of the `above-angular-decorator` fallthrough in
@@ -1557,7 +1556,7 @@ fn append_suppression_hints(lines: &mut Vec<String>, report: &fallow_output::Hea
     // silent while JSON still advertises the action. Keep the family guard
     // explicit rather than routing through `template_finding_extension`,
     // whose `None` also covers ordinary function findings.
-    let has_inline_template = report.findings.iter().any(|finding| {
+    let has_inline_template = rows.iter().any(|finding| {
         fallow_types::extract::is_synthetic_template_unit(&finding.name)
             && finding
                 .path
@@ -1567,22 +1566,16 @@ fn append_suppression_hints(lines: &mut Vec<String>, report: &fallow_output::Hea
                     !ext.eq_ignore_ascii_case("html") && !is_sfc_template_extension(ext)
                 })
     });
-    let has_component_rollup = report
-        .findings
-        .iter()
-        .any(|finding| finding.name == "<component>");
+    let has_component_rollup = rows.iter().any(|finding| finding.name == "<component>");
     // Snippet units are template-family, so a snippet-only report must not
     // print the generic `//` function suppression hint (rendered text in
     // Svelte markup).
-    let has_function_finding = report.findings.iter().any(|finding| {
+    let has_function_finding = rows.iter().any(|finding| {
         !fallow_types::extract::is_synthetic_template_unit(&finding.name)
             && finding.name != "<component>"
             && !finding.exceeded.is_file_lines()
     });
-    let has_file_lines = report
-        .findings
-        .iter()
-        .any(|finding| finding.exceeded.is_file_lines());
+    let has_file_lines = rows.iter().any(|finding| finding.exceeded.is_file_lines());
     if has_html_template {
         lines.push(format!(
             "  {}",
@@ -1606,7 +1599,7 @@ fn append_suppression_hints(lines: &mut Vec<String>, report: &fallow_output::Hea
                 .dimmed()
         ));
     }
-    if has_function_finding && report.findings.len() >= 3 {
+    if has_function_finding && rows.len() >= 3 {
         lines.push(format!(
             "  {}",
             "To suppress: // fallow-ignore-next-line complexity".dimmed()
@@ -1660,7 +1653,8 @@ fn render_findings(lines: &mut Vec<String>, report: &fallow_output::HealthReport
         return;
     }
 
-    push_findings_header(lines, report);
+    let rows = fallow_output::function_rows(&report.findings);
+    push_findings_header(lines, report, rows.len());
     if let Some(note) = crap_coverage_note(report) {
         lines.push(format!("  {}", note.dimmed()));
     }
@@ -1672,7 +1666,7 @@ fn render_findings(lines: &mut Vec<String>, report: &fallow_output::HealthReport
     }
 
     let mut last_file = String::new();
-    for finding in &report.findings {
+    for finding in &rows {
         push_finding_file_header(lines, finding, root, &mut last_file);
         push_finding_metric_rows(lines, finding, report, root);
     }
@@ -1693,9 +1687,9 @@ fn render_findings(lines: &mut Vec<String>, report: &fallow_output::HealthReport
         ),
         &format!("{DOCS_HEALTH}#complexity-metrics"),
     );
-    append_suppression_hints(lines, report);
+    append_suppression_hints(lines, &rows);
     let (total, _) = functions_above_after_baseline(&report.summary);
-    if report.findings.len() < total {
+    if rows.len() < total {
         lines.push(format!(
             "  {}",
             format!("use --top {total} to see all").dimmed()
@@ -1704,15 +1698,19 @@ fn render_findings(lines: &mut Vec<String>, report: &fallow_output::HealthReport
     lines.push(String::new());
 }
 
-fn push_findings_header(lines: &mut Vec<String>, report: &fallow_output::HealthReport) {
+fn push_findings_header(
+    lines: &mut Vec<String>,
+    report: &fallow_output::HealthReport,
+    shown: usize,
+) {
     let subject = if has_synthetic_complexity_entries(report) {
         "High complexity findings"
     } else {
         "High complexity functions"
     };
     let (total, _) = functions_above_after_baseline(&report.summary);
-    let title = if report.findings.len() < total {
-        format!("{subject} ({} shown, {total} total)", report.findings.len())
+    let title = if shown < total {
+        format!("{subject} ({shown} shown, {total} total)")
     } else {
         format!("{subject} ({total})")
     };

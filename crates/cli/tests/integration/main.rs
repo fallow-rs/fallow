@@ -194,6 +194,7 @@ mod health_css_template_markup_tests;
 mod health_cyclomatic_policy_tests;
 mod health_decorator_metadata_tests;
 mod health_diagnostic_tests;
+mod health_function_rows_tests;
 mod health_gate_scope_tests;
 mod health_group_trend_tests;
 mod health_mocked_seams_tests;

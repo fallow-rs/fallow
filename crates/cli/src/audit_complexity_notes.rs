@@ -8,7 +8,7 @@ use crate::report::sink::outln;
 
 use super::AuditResult;
 
-/// One row for each complexity finding whose measured values grew against
+/// One row for each complex function whose measured values grew against
 /// the matched base finding, with the base and head values. Prints nothing
 /// without a base snapshot or when no value grew. Compact and markdown get
 /// their own row shape.
@@ -57,8 +57,14 @@ fn audit_worsened_lines(result: &AuditResult, health: &crate::health::HealthResu
     health
         .report
         .findings
-        .iter()
-        .filter(|finding| !finding.worsened_metrics.is_empty())
+        .chunk_by(fallow_output::same_function)
+        .filter_map(|limits| {
+            // An introduced finding says more than a worsened one.
+            limits
+                .iter()
+                .filter(|finding| !finding.worsened_metrics.is_empty())
+                .min_by_key(|finding| is_worsened(finding))
+        })
         .map(|finding| {
             let row = WorsenedRow {
                 path: finding
@@ -70,8 +76,7 @@ fn audit_worsened_lines(result: &AuditResult, health: &crate::health::HealthResu
                     .replace('\\', "/"),
                 line: finding.line,
                 name: &finding.name,
-                worsened: finding.attribution
-                    == Some(fallow_output::AuditFindingAttribution::Worsened),
+                worsened: is_worsened(finding),
                 exempt: finding.gate_exemption.is_some(),
                 metrics: &finding.worsened_metrics,
                 budget: finding.audit_budget,
@@ -79,6 +84,10 @@ fn audit_worsened_lines(result: &AuditResult, health: &crate::health::HealthResu
             render_worsened_row(&row, result.output, result.attribution.worsened)
         })
         .collect()
+}
+
+fn is_worsened(finding: &fallow_output::HealthFinding) -> bool {
+    finding.attribution == Some(fallow_output::AuditFindingAttribution::Worsened)
 }
 
 /// Compact token of a grown metric, the same spelling as its JSON value.
@@ -152,10 +161,9 @@ fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditW
 /// a test file can be exempt from the gate.
 pub(super) fn worsened_note_label(result: &AuditResult) -> String {
     let exempt = result.health.as_ref().map_or(0, |health| {
-        let worsened = Some(fallow_output::AuditFindingAttribution::Worsened);
         let findings = health.report.findings.iter();
         findings
-            .filter(|finding| finding.attribution == worsened && finding.gate_exemption.is_some())
+            .filter(|finding| is_worsened(finding) && finding.gate_exemption.is_some())
             .count()
     });
     let label = worsened_class_label(result.attribution.worsened);
@@ -177,7 +185,7 @@ const fn worsened_class_label(mode: AuditWorsened) -> &'static str {
     }
 }
 
-/// One row for each complexity finding in a test file that would otherwise
+/// One row for each complex function in a test file that would otherwise
 /// take part in the gate: every such finding under `--gate all`, and the
 /// introduced and worsened ones under `--gate new-only`. The JSON field
 /// `gate_exemption` marks every finding in a test file.
@@ -191,13 +199,12 @@ pub(super) fn print_audit_test_file_section(
     let lines: Vec<String> = health
         .report
         .findings
-        .iter()
-        .filter(|finding| {
-            finding.gate_exemption.is_some()
-                && (!new_only
-                    || finding.introduced == Some(true)
-                    || finding.attribution
-                        == Some(fallow_output::AuditFindingAttribution::Worsened))
+        .chunk_by(fallow_output::same_function)
+        .filter_map(|limits| {
+            limits.iter().find(|finding| {
+                finding.gate_exemption.is_some()
+                    && (!new_only || finding.introduced == Some(true) || is_worsened(finding))
+            })
         })
         .filter_map(|finding| {
             let exemption = finding.gate_exemption?;

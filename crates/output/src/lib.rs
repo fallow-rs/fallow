@@ -105,6 +105,7 @@ mod health_coverage_intelligence;
 mod health_css;
 mod health_diagnostics;
 mod health_findings;
+mod health_function_rows;
 mod health_grouped;
 mod health_groups_markdown;
 mod health_inline_thresholds;
@@ -428,6 +429,7 @@ pub use health_findings::{
     HealthActionContext, HealthActionOptions, HealthFinding, HotspotFinding,
     RefactoringTargetFinding, SFC_TEMPLATE_SUPPRESS_COMMENT, build_health_finding_actions,
 };
+pub use health_function_rows::{function_rows, json_function_rows, same_function};
 pub use health_grouped::{
     GroupTrendStatus, HealthGroup, HealthGrouping, group_score_delta_label,
     health_groups_in_display_order,

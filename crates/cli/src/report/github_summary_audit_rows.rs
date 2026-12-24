@@ -2,17 +2,35 @@
 
 use super::*;
 
+/// The complex functions of the audit in display order.
+///
+/// Two findings of one function can have another status and rule severity. The
+/// row has the status that matters most to the gate, and the severity of the
+/// finding with that status. A new finding goes before an equal worsened one.
+fn ranked_audit_functions(env: &Value, complexity: &Value) -> Vec<Value> {
+    let priority =
+        |it: &Value| audit_priority(env, audit_rule_severity(it), complexity_status_label(it));
+    let mut findings = sorted_audit_findings(env, complexity, "findings");
+    findings.sort_by_key(|it| {
+        let (severity, status) = priority(it);
+        (status, severity, complexity_status_label(it) != "new")
+    });
+    let mut functions = fallow_output::json_function_rows(findings);
+    functions.sort_by_key(priority);
+    functions
+}
+
 pub(super) fn audit_complexity_section(env: &Value) -> String {
     let complexity = env.get("complexity").cloned().unwrap_or(Value::Null);
-    let findings = sorted_audit_findings(env, &complexity, "findings");
-    if findings.is_empty() {
+    let functions = ranked_audit_functions(env, &complexity);
+    if functions.is_empty() {
         return String::new();
     }
-    let budgets = findings
+    let budgets = functions
         .iter()
         .take(15)
         .any(|it| it.get("anchor_source").is_some());
-    let rows = findings
+    let rows = functions
         .iter()
         .take(15)
         .map(|it| {
@@ -23,12 +41,10 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
                 complexity_status_label(it),
                 audit_rule_severity(it),
                 markdown_table_text(str_or(it, "severity", "moderate")),
-                num(it, "cyclomatic"),
-                num(it, "cognitive"),
+                metric_cell(it, "cyclomatic", &["cyclomatic", "both", "all"]),
+                metric_cell(it, "cognitive", &["cognitive", "both", "all"]),
                 markdown_table_text(str_or(it, "coverage_tier", "-")),
-                it.get("crap")
-                    .filter(|crap| !crap.is_null())
-                    .map_or_else(|| "-".to_owned(), fmt_num),
+                crap_cell(it),
                 if budgets {
                     format!(
                         " | {}",
@@ -41,10 +57,10 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let tail = if findings.len() > 15 {
+    let tail = if functions.len() > 15 {
         format!(
-            "\n\n> {} more complexity findings in the full audit report",
-            findings.len() - 15,
+            "\n\n> {} more complex functions in the full audit report",
+            functions.len() - 15,
         )
     } else {
         String::new()
@@ -55,7 +71,7 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
         ("", "")
     };
     format!(
-        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |{heading}\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|{divider}\n{rows}{tail}{}\n\n",
+        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |{heading}\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|{divider}\n{rows}{tail}\n\nA bold value exceeds its threshold.{}\n\n",
         audit_coverage_model_note(&complexity),
     )
 }

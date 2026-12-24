@@ -2112,8 +2112,9 @@ The security identifiers `sec1` and `secg1` keep their hash inputs.
 A function over two thresholds produces two findings with separate IDs,
 severity levels and suppressions. Both rows count in `summary.total_findings`
 and `summary.by_rule`. Ranking, `--top`, `functions_above_threshold` and
-saved health baselines count the function once. Use the `complexity` group
-for all thresholds. The combined `high-complexity` code is retired.
+saved health baselines count the function once. The human, Markdown and
+GitHub job summary tables show the function one time and mark each exceeded
+threshold. Use the `complexity` group for all thresholds. The combined `high-complexity` code is retired.
 The `coverage-gaps` group contains `untested-file` and `untested-export`.
 The migration removes a top-level v3 coverage setting of `off` so that
 `--coverage-gaps` can still enable both rules. In v4 an explicit `off`
