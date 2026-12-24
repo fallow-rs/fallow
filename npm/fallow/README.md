@@ -95,7 +95,7 @@ The bundled `fallow-mcp` server lives in `node_modules/.bin/` when installed as 
 
 Run `npx fallow setup agent install --dry-run` to preview the changes for each detected harness. Fallow supports Claude Code, Codex, Grok Build, OpenCode, Gemini CLI and GitHub Copilot.
 
-Run `npx fallow setup agent install` to write the `AGENTS.md` guide, install both skills and register the MCP server. For a verified project-local install, Fallow uses `npx --no fallow-mcp`. Fallow also adds a gate for commits and pushes where the harness supports it.
+Run `npx fallow setup agent install` to write the `AGENTS.md` guide, install both skills and register the MCP server. For a verified project-local install, Fallow uses `npx --no -- fallow-mcp`. Fallow also adds a gate for commits and pushes where the harness supports it.
 
 The package also ships two version-matched agent skills: `skills/fallow` for analysis and `skills/fallow-setup` for setting up code-quality tooling. `fallow/capabilities.json` mirrors `fallow schema` for tools that need CLI and finding metadata without spawning the binary. TanStack Intent discovers the skills and the metadata from `node_modules`:
 

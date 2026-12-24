@@ -745,7 +745,7 @@ fn skill_embedded_copy_resolves_every_relative_link() {
 fn mcp_command_prefers_node_modules_then_path_then_self() {
     let node = mcp::resolve_command_with(true, || None, || None).unwrap();
     assert_eq!(node.command, "npx");
-    assert_eq!(node.args, vec!["--no", "fallow-mcp"]);
+    assert_eq!(node.args, vec!["--no", "--", "fallow-mcp"]);
     let path =
         mcp::resolve_command_with(false, || Some("/usr/local/bin/fallow-mcp".into()), || None)
             .unwrap();
@@ -988,6 +988,7 @@ fn mcp_json_edit_does_not_copy_a_very_wide_indent() {
 #[test]
 fn mcp_command_shapes_are_recognized_as_fallow_owned() {
     let owned = [
+        ("npx", vec!["--no", "--", "fallow-mcp"]),
         ("npx", vec!["--no", "fallow-mcp"]),
         ("fallow-mcp", vec![]),
         ("/opt/homebrew/bin/fallow-mcp", vec![]),
