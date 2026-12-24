@@ -117,7 +117,31 @@ impl BaselineSettings {
         }
     }
 
+    /// Settings of a run that applies a baseline with each `crap_coverage`.
+    pub(crate) fn with_any_crap_coverage(mut self) -> Self {
+        if let Some(thresholds) = self.thresholds.as_object_mut() {
+            thresholds.remove("crap_coverage");
+        }
+        self
+    }
+
+    /// These settings, with the saved `crap_coverage` when the run accepts each
+    /// value.
+    fn aligned_with(&self, saved: &Self) -> Self {
+        let mut run = self.clone();
+        if let (Some(thresholds), Some(coverage)) = (
+            run.thresholds.as_object_mut(),
+            saved.thresholds.get("crap_coverage"),
+        ) {
+            thresholds
+                .entry("crap_coverage")
+                .or_insert_with(|| coverage.clone());
+        }
+        run
+    }
+
     pub(crate) fn check(&self, run: &Self) -> Result<(), String> {
+        let run = &run.aligned_with(self);
         let mut fields = Vec::new();
         if self.mode != run.mode {
             fields.push("mode");
@@ -125,7 +149,9 @@ impl BaselineSettings {
         if self.production != run.production {
             fields.push("production");
         }
-        if self.type_aware != run.type_aware {
+        // Type-aware analysis changes no complexity finding, so a health baseline
+        // applies with and without it.
+        if self.type_aware != run.type_aware && self.mode != "identity" {
             fields.push("type_aware");
         }
         if self.thresholds != run.thresholds {

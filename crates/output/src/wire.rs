@@ -9,7 +9,7 @@ use crate::exit_code::EXIT_OK;
 use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::identity::fnv1a64_parts;
 use fallow_types::rules::Rule;
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -648,6 +648,35 @@ impl DiagnosticIndex {
     }
 }
 
+/// Drop each prop-drilling chain of `health` that `dead_code` also reports.
+/// Both sections read the same analysis, and `dead_code` owns the gate. A chain
+/// that only `health` reports stays.
+fn drop_shared_prop_drilling(root: &mut Object) {
+    let Some(shared) = root
+        .get("dead_code")
+        .and_then(|check| check.get("prop_drilling_chains"))
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty())
+    else {
+        return;
+    };
+    let ids: FxHashSet<String> = shared
+        .iter()
+        .filter_map(|row| row["finding_id"].as_str().map(str::to_owned))
+        .collect();
+    if let Some(rows) = root
+        .get_mut("health")
+        .and_then(|health| health.get_mut("prop_drilling_chains"))
+        .and_then(Value::as_array_mut)
+    {
+        rows.retain(|row| {
+            row["finding_id"]
+                .as_str()
+                .is_none_or(|id| !ids.contains(id))
+        });
+    }
+}
+
 fn project_sections(root: &mut Object) {
     rename(root, "check", "dead_code");
     rename(root, "complexity", "health");
@@ -655,6 +684,7 @@ fn project_sections(root: &mut Object) {
         rename(meta, "check", "dead_code");
     }
     split_architecture(root);
+    drop_shared_prop_drilling(root);
     let mut totals = Counts::new();
     let mut seen = None;
     for &(key, kind) in SECTIONS {
@@ -1025,7 +1055,9 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
             return Err("invalid finding details".into());
         };
         details = fields;
-        if !matches!(kind, "duplication" | "health") {
+        // The analysis sets the id of a prop-drilling chain, also in a health
+        // report. The other ids of these two reports come from the row.
+        if !matches!(kind, "duplication" | "health") || key == "prop_drilling_chains" {
             details.insert("finding_id".into(), Value::String(finding_id));
         }
         details.insert("actions".into(), Value::Array(actions));

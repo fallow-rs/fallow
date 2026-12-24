@@ -273,7 +273,7 @@ fn set_threshold_summary<R>(
     let measured_only = opts
         .coverage_inputs
         .crap_coverage
-        .unwrap_or(build.config.health.crap_coverage)
+        .resolve(build.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
     report.summary.crap_coverage = (measured_only && build.has_istanbul_coverage)
         .then_some(fallow_config::CrapCoverage::Measured);

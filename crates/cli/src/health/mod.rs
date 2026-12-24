@@ -966,7 +966,7 @@ fn warn_measured_crap_coverage_without_map(result: &HealthResult, opts: &HealthO
     let measured = opts
         .coverage_inputs
         .crap_coverage
-        .unwrap_or(result.config.health.crap_coverage)
+        .resolve(result.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
     // The engine sets `summary.crap_coverage` only when a map is loaded.
     if !measured

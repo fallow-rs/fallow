@@ -391,3 +391,85 @@ fn migrate_v4_reads_the_container_and_regression_file_from_the_v3_migrator() {
         serde_json::json!([])
     );
 }
+
+/// A committed project with one complex function and a change that calls it.
+fn complex_project(config: &str) -> TempDir {
+    use std::fmt::Write as _;
+    let dir = project(config);
+    let mut lib = String::from("export function used(n) {\n  let r = 0;\n");
+    for i in 0..25 {
+        writeln!(lib, "  if (n === {i}) r += {i};").unwrap();
+    }
+    lib.push_str("  return r;\n}\n");
+    std::fs::write(dir.path().join("src/lib.js"), lib).unwrap();
+    dir
+}
+
+fn commit_and_change(dir: &TempDir) {
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit_all(dir.path(), "base");
+    let changed = "import { used } from './lib.js';\nconsole.log(used(2));\n";
+    std::fs::write(dir.path().join("src/index.js"), changed).unwrap();
+}
+
+/// The audit always uses the estimate and has no option to change that, so a
+/// saved `measured` cannot make the baseline unusable.
+#[test]
+fn an_audit_accepts_a_health_baseline_with_each_crap_coverage() {
+    for config in ["measured", "estimate"] {
+        for saved in ["measured", "estimate"] {
+            let dir = complex_project(&format!(
+                r#"{{"health":{{"crapCoverage":"{config}"}},"baselines":{{"health":"health.json"}}}}"#
+            ));
+            let path = dir.path().join("health.json");
+            let path = path.to_str().unwrap();
+            let save = ["health", "--crap-coverage", saved, "--save-baseline", path];
+            assert!(run(&dir, &save).code <= 1);
+            commit_and_change(&dir);
+
+            let audit = run(&dir, &["audit", "--base", "HEAD"]);
+            assert_eq!(audit.code, 0, "{config}, {saved}: {}", audit.stdout);
+            assert_eq!(parse_json(&audit)["verdict"], "pass");
+            // `fallow health` has the option, so it still compares the value.
+            let health = run(&dir, &["health"]);
+            let expected = if config == saved { 0 } else { 2 };
+            assert_eq!(
+                health.code, expected,
+                "{config}, {saved}: {}",
+                health.stdout
+            );
+        }
+    }
+}
+
+/// `migrate v4` writes `type_aware: true` when the config enables it, but the
+/// audit and a run without the companion compare `false`.
+#[test]
+fn a_health_baseline_applies_with_and_without_type_aware_analysis() {
+    let dir = complex_project(r#"{"baselines":{"health":"health.json"}}"#);
+    save(&dir, "health", "health.json");
+    let path = dir.path().join("health.json");
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["health"]["settings"]["type_aware"], false);
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit_all(dir.path(), "syntactic baseline");
+    file["health"]["settings"]["type_aware"] = true.into();
+    std::fs::write(&path, file.to_string()).unwrap();
+    commit_and_change(&dir);
+
+    for command in [
+        &["audit", "--base", "HEAD"][..],
+        &["health"],
+        &["config", "baselines", "prune", "--check"],
+        &[
+            "health",
+            "--fail-on-baseline-growth",
+            "--baseline-base",
+            "HEAD~1",
+        ],
+    ] {
+        let output = run(&dir, command);
+        assert_eq!(output.code, 0, "{command:?}: {}", output.stdout);
+    }
+}
