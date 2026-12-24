@@ -2,17 +2,16 @@
 //! programmatic API read the config file through [`load_config_file`], so the
 //! trust policy and the error detail are the same on each surface.
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
 use fallow_types::MIGRATE_V4_HINT;
-use fallow_types::display_text::shell_word;
 
 use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
+use crate::shell_quote::shell_path_arg;
 
 /// The options of [`load_config_file`].
 ///
@@ -202,14 +201,9 @@ fn migrate_command(root: &Path, config: Option<&Path>) -> String {
     command
 }
 
-/// `path` as the value of an option in a shell command. A path that starts
-/// with a dash gets `./`, because the CLI reads it as an option.
+/// `path` as the value of an option in a shell command.
 fn path_arg(path: &Path) -> String {
-    let mut shown = path.display().to_string();
-    if shown.starts_with('-') {
-        shown.insert_str(0, "./");
-    }
-    shell_word(&shown).map_or_else(|| "<path>".to_owned(), Cow::into_owned)
+    shell_path_arg(&path.display().to_string()).unwrap_or_else(|| "<path>".to_owned())
 }
 
 impl From<ConfigLoadError> for EngineError {
