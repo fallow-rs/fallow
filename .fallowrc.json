@@ -44,7 +44,8 @@
       "npm/fallow/scripts/**",
       "scripts/check-contract-surfaces.mjs",
       "scripts/public-smoke-conformance.mjs",
-      "scripts/styling-corpus-smoke.mjs"
+      "scripts/styling-corpus-smoke.mjs",
+      "tools/instrument/index.js"
     ]
   },
   "duplication": {

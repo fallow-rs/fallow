@@ -1,0 +1,169 @@
+[workspace]
+members = ["crates/wall-time"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The Oxc crates below need this version.
+rust-version = "1.98"
+license = "MIT"
+repository = "https://github.com/fallow-rs/fallow"
+keywords = ["oxc", "istanbul", "coverage", "javascript", "typescript"]
+categories = ["development-tools::testing"]
+
+# `oxc_coverage_instrument` selects the Oxc version, so the Oxc crates move
+# together with it. The npm development dependency `oxc-coverage-instrument` in
+# package.json has the same version, because the parity test compares the two.
+[workspace.dependencies]
+oxc_coverage_instrument = { version = "=0.24.0", features = ["ast-api"] }
+oxc_coverage_transform = "=0.24.0"
+oxc_allocator = "=0.164.0"
+oxc_ast = "=0.164.0"
+oxc_ast_visit = "=0.164.0"
+oxc_codegen = "=0.164.0"
+oxc_parser = "=0.164.0"
+oxc_semantic = "=0.164.0"
+oxc_span = "=0.164.0"
+oxc_syntax = "=0.164.0"
+oxc_traverse = "=0.164.0"
+oxc_sourcemap = "=11.0.0"
+serde_json = "=1.0.157"
+
+# The lint levels of the root workspace. Cargo cannot inherit them across
+# workspaces.
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+clone_on_ref_ptr = "warn"
+empty_drop = "warn"
+empty_structs_with_brackets = "warn"
+exit = "warn"
+get_unwrap = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+unused_result_ok = "warn"
+infinite_loop = "warn"
+self_named_module_files = "warn"
+pathbuf_init_then_push = "warn"
+excessive_nesting = "warn"
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+unimplemented = "warn"
+filetype_is_file = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+pub_underscore_fields = "warn"
+non_zero_suggestions = "warn"
+precedence_bits = "warn"
+map_with_unused_argument_over_ranges = "warn"
+iter_on_single_items = "warn"
+redundant_clone = "warn"
+significant_drop_in_scrutinee = "warn"
+suspicious_operation_groupings = "warn"
+unused_peekable = "warn"
+mem_forget = "warn"
+lossy_float_literal = "warn"
+mixed_read_write_in_expression = "warn"
+try_err = "warn"
+fn_to_numeric_cast_any = "warn"
+float_cmp_const = "warn"
+string_lit_chars_any = "warn"
+format_push_string = "warn"
+mutex_atomic = "warn"
+suspicious_xor_used_as_pow = "warn"
+empty_enum_variants_with_brackets = "warn"
+multiple_unsafe_ops_per_block = "warn"
+unwrap_in_result = "warn"
+string_add = "warn"
+redundant_type_annotations = "warn"
+deref_by_slicing = "warn"
+disallowed_methods = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+too_many_lines = "warn"
+items_after_statements = "allow"
+single_match_else = "allow"
+redundant_closure_for_method_calls = "allow"
+similar_names = "allow"
+wildcard_imports = "allow"
+doc_markdown = "allow"
+too_long_first_doc_paragraph = "allow"
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
+option_if_let_else = "allow"
+missing_const_for_fn = "allow"
+fallible_impl_from = "allow"
+use_self = "allow"
+unused_async_trait_impl = "allow"
+assert_is_empty = "allow"
+multiple_crate_versions = "allow"
+
+[workspace.lints.rust]
+absolute_paths_not_starting_with_crate = "warn"
+unsafe_code = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_unsafe = "warn"
+non_ascii_idents = "warn"
+unit_bindings = "warn"
+tail_expr_drop_order = "warn"
+
+[package]
+name = "fallow-instrument-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+description = "Node.js bindings for coverage instrumentation with wall-time sampling"
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+# `rlib` next to `cdylib` lets `cargo test` link the option mapping without a
+# Node.js host.
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+fallow_wall_time = { version = "0.1.0", path = "crates/wall-time" }
+oxc_coverage_instrument = { workspace = true }
+napi = { version = "=3.17.0", features = ["serde-json"] }
+napi-derive = "=3.8.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { workspace = true }
+
+[build-dependencies]
+napi-build = "=2.7.0"
+
+[profile.dev]
+debug = false
+
+[profile.test]
+debug = false
+
+# A panic must unwind, so that napi-rs turns it into a JavaScript error. With
+# `abort`, a panic stops the Node.js process.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+opt-level = 3
+panic = "unwind"
