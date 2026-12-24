@@ -468,3 +468,81 @@ fn fix_keeps_an_export_whose_unread_import_it_cannot_remove() {
         "export const A = 1;\nconst C = 3;\n"
     );
 }
+
+/// A barrel imports a binding only to export it again. When the fixer cannot
+/// remove the import of the unused export, it keeps the export list and the
+/// export in the source file. Without this rule, the kept import names an
+/// export that is gone: TypeScript reports TS2459, and Node.js stops at start.
+#[test]
+fn fix_keeps_an_export_list_whose_import_cannot_go() {
+    let index = "import { create, type Options } from './create.ts';\nimport { format, legacyFormat } from './format.ts';\nimport { type Extra } from './extra.ts';\nconst options: Options = { a: 1 };\nconsole.log(format(options.a));\nexport { create };\nexport type { Extra };\n";
+    let create = "export interface Options { a: number }\nexport function create(o: Options) { return o; }\n";
+    let extra = "export interface Extra { a: number }\n";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            ("src/index.ts", "import './app.ts';\n"),
+            ("src/app.ts", index),
+            ("src/create.ts", create),
+            ("src/extra.ts", extra),
+            (
+                "src/format.ts",
+                "export const format = String;\nexport const legacyFormat = Number;\n",
+            ),
+        ],
+    );
+
+    let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let envelope = parse_json(&output);
+    let kept: Vec<&str> = envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fix| fix["path"] == "src/app.ts" && fix["skip_reason"] == "kept_import")
+        .filter_map(|fix| fix["name"].as_str())
+        .collect();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/app.ts"),
+        index.replace("format, legacyFormat", "format")
+    );
+    assert_eq!(read(root, "src/create.ts"), create);
+    assert_eq!(read(root, "src/extra.ts"), extra);
+    assert_eq!(
+        read(root, "src/format.ts"),
+        "export const format = String;\nconst legacyFormat = Number;\n"
+    );
+}
+
+/// `lib.ts` has a type and a value with one name, and only the type is in use.
+/// The check before the write drops the edit of `index.ts`, so the edit of
+/// `app.ts` and its value import stay too. The value export must then stay,
+/// or Node.js stops with a missing export.
+#[test]
+fn fix_keeps_a_value_export_when_the_removal_of_its_import_is_dropped() {
+    let app = "import { A } from './lib.ts';\nimport type { A as Used } from './lib.ts';\nconst used: Used = 1;\nconsole.log(used);\nexport { A };\nexport type T = 1;\n";
+    let lib = "export type A = 1;\nexport const A = 1;\n";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import type { T } from './app.ts';\ndeclare const g: number;\n",
+            ),
+            ("src/app.ts", app),
+            ("src/lib.ts", lib),
+        ],
+    );
+
+    apply(root);
+    let kept_import = read(root, "src/app.ts").contains("import { A }");
+    let kept_export = read(root, "src/lib.ts").contains("export const A");
+    assert_eq!(kept_import, kept_export, "{}", read(root, "src/lib.ts"));
+}

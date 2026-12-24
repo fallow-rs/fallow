@@ -39,7 +39,7 @@ impl SkipReason {
                 "Preserved because a test, story, fixture or other file that production mode excludes imports this export. Change or remove that import first, then run `fallow fix --production --dry-run` and review the new preview."
             }
             Self::KeptImport => {
-                "Preserved because a file imports this export without using it, and fix cannot safely remove that import. Removing an import in TypeScript can drop module side effects depending on `tsconfig` (`verbatimModuleSyntax`), so convert it to a bare side-effect import (`import '...'`) if side effects are needed or remove it if the target has no side effects, then run `fallow fix --dry-run` and review the new preview."
+                "Preserved because an import that nothing else uses belongs to this export, and fix cannot safely remove that import. Removing an import in TypeScript can drop module side effects depending on `tsconfig` (`verbatimModuleSyntax`), so convert it to a bare side-effect import (`import '...'`) if side effects are needed or remove it if the target has no side effects, then run `fallow fix --dry-run` and review the new preview. When an `export { }` list uses the import, remove its entry too."
             }
         }
     }

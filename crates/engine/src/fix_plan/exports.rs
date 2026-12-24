@@ -372,8 +372,10 @@ use crate::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex}
 pub(super) use importers::ImportRemoval;
 
 use importers::{
-    KeptImports, plan_file_import_removals, preview_removals, push_import_removals,
-    queue_import_removals, queue_importer_removals, unremovable_imports,
+    CheckedImporters, KeptImports, plan_file_import_removals, preview_removals,
+    push_import_removals, queue_import_removals, queue_importer_removals,
+    unread_imports_of_planned_files, unremovable_imports_of_planned_files,
+    unremovable_imports_of_unplanned_files,
 };
 
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
@@ -577,18 +579,21 @@ struct FileExportPlan<'a> {
 ///
 /// The analysis does not count an import binding that its file never reads
 /// as a use, so the export that it names can be unused. The removal of the
-/// export then also removes each such binding. A removal is withheld while
-/// one of these bindings cannot go, for example because its declaration
-/// shares a line with other code (issue #5822).
+/// export then also removes each such binding. The removal of an export list
+/// specifier also removes the import that only this specifier read. A removal
+/// is withheld while one of these bindings cannot go, for example because its
+/// declaration shares a line with other code (issue #5822).
 pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_, '_>) {
     let mut file_plans = plan_export_fixes(input);
-    let mut kept_imports = unremovable_imports(input, &file_plans);
-    withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
-    let (mut unread_by_file, unqueued) = queue_importer_removals(input, &file_plans);
+    let mut kept_imports = KeptImports::default();
+    let mut checked = CheckedImporters::default();
+    settle_kept_exports(input, &mut file_plans, &mut kept_imports, &mut checked);
+    let unqueued = queue_importer_removals(input, &file_plans);
     if !unqueued.is_empty() {
         kept_imports.extend(unqueued);
-        withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
+        settle_kept_exports(input, &mut file_plans, &mut kept_imports, &mut checked);
     }
+    let mut unread_by_file = unread_imports_of_planned_files(input.imports, &file_plans);
 
     for mut file_plan in file_plans {
         file_plan
@@ -726,6 +731,42 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExpo
         });
     }
     file_plans
+}
+
+/// Withhold planned removals until each removal that stays planned can also
+/// remove the imports that depend on it.
+///
+/// A withheld removal keeps its export list specifier, so an import that the
+/// run planned to remove can become one that stays, and the reverse. The loop
+/// runs until `kept_imports` has no new entry.
+///
+/// The files without removals of their own go first. A specifier that such a
+/// file keeps can be the use that keeps an import, so the other specifiers of
+/// that import can still go.
+fn settle_kept_exports(
+    input: &mut ExportFixInput<'_, '_, '_>,
+    file_plans: &mut [FileExportPlan<'_>],
+    kept_imports: &mut KeptImports,
+    checked: &mut CheckedImporters,
+) {
+    loop {
+        withhold_removals_of_kept_exports(file_plans, input.re_exports, kept_imports);
+        let known = kept_imports.len();
+        kept_imports.extend(unremovable_imports_of_unplanned_files(
+            input, file_plans, checked,
+        ));
+        if kept_imports.len() > known {
+            continue;
+        }
+        kept_imports.extend(unremovable_imports_of_planned_files(
+            input.imports,
+            file_plans,
+            checked,
+        ));
+        if kept_imports.len() == known {
+            return;
+        }
+    }
 }
 
 /// Withhold each planned removal whose export the run must keep.
@@ -924,7 +965,7 @@ fn push_withheld_export_entry(
             SkipReason::SharedDeclarationInUse => {
                 "this export shares its export status with a declaration that is in use"
             }
-            SkipReason::KeptImport => "a file imports it, and fix cannot safely remove that import",
+            SkipReason::KeptImport => "fix cannot safely remove an import that belongs to it",
             _ => "a re-export that this run keeps still names it",
         };
         let text = format!(
