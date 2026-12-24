@@ -158,15 +158,11 @@ impl Wrapper {
         at: usize,
         inputs: &Inputs,
     ) -> Self {
-        let names_file = |key: &&str| {
+        let get = |key: &str| {
             [map, shared]
                 .into_iter()
                 .find_map(|map| map?.get(key))
                 .and_then(|value| value.as_str())
-                .is_some_and(|value| !value.is_empty())
-        };
-        let get = |key| {
-            map.and_then(|map| map.get(key)?.as_str())
                 .filter(|value| !value.is_empty())
         };
         let mut text = format!("fallow {}", get(inputs.command).unwrap_or_default());
@@ -179,7 +175,9 @@ impl Wrapper {
         text.push(' ');
         text.push_str(get(inputs.args).unwrap_or_default());
         let mut advice = inputs.advice.to_owned();
-        if text.contains("regression-baseline") || inputs.regression.iter().any(names_file) {
+        if text.contains("regression-baseline")
+            || inputs.regression.iter().any(|key| get(key).is_some())
+        {
             advice.push_str(" and its own regression file. ");
             advice.push_str(SAVE_REPLACES);
         }
@@ -456,7 +454,8 @@ const SAVE_REPLACES: &str = "A save replaces all finding counts in a regression 
 /// The regression file of `architecture` next to the file of `dead-code`. A
 /// variable can hold a directory, so it does not give a name.
 fn own_regression_file(value: Option<&str>) -> String {
-    let Some(value) = value.filter(|value| !value.is_empty() && !expands(value)) else {
+    let is_name = |value: &&str| !value.trim_matches(['"', '\'']).is_empty() && !expands(value);
+    let Some(value) = value.filter(is_name) else {
         return "architecture-fallow-regression.json".to_owned();
     };
     let name = value
@@ -596,6 +595,10 @@ mod tests {
                 "`fallow architecture --save-regression-baseline architecture-fallow-regression.json --quiet`",
             ),
             (
+                "fallow dead-code --root \"$ROOT\" --save-regression-baseline \"\"",
+                "--save-regression-baseline architecture-fallow-regression.json`",
+            ),
+            (
                 "fallow dead-code --save-regression-baseline 2>&1",
                 "`fallow architecture --save-regression-baseline architecture-fallow-regression.json` with its own report file",
             ),
@@ -719,6 +722,10 @@ flow:
         let document = parse_with_locations(source).unwrap();
         assert_eq!(lines(gitlab_notes(source, document.root())), [3, 10, 12]);
         let shared = format!("variables:\n  FALLOW_REGRESSION_BASELINE: a.json\n{source}");
+        let document = parse_with_locations(&shared).unwrap();
+        let notes = gitlab_notes(&shared, document.root());
+        assert!(notes[1].1.contains("its own regression file"), "{notes:?}");
+        let shared = format!("variables:\n  FALLOW_ARGS: --regression-baseline a.json\n{source}");
         let document = parse_with_locations(&shared).unwrap();
         let notes = gitlab_notes(&shared, document.root());
         assert!(notes[1].1.contains("its own regression file"), "{notes:?}");
