@@ -1887,6 +1887,20 @@ jobs:
       - name: Bun smoke test
         run: npm run test:bun
 
+      # Only the host addon is real. `release-instrument.yml` builds and tests
+      # all eight addons.
+      - name: Pack and test the tarballs
+        run: |
+          addons="$(mktemp -d)"
+          tarballs="$(mktemp -d)"
+          for platform in darwin-{arm64,x64} linux-{arm64,x64}-{gnu,musl} win32-{arm64,x64}-msvc; do
+            echo placeholder > "$addons/instrument.$platform.node"
+          done
+          cp instrument.linux-x64-gnu.node "$addons/"
+          version="$(node -p 'require("./package.json").version')-rc.0"
+          node scripts/pack.mjs --version "$version" --addons "$addons" --out "$tarballs"
+          node scripts/test-tarballs.mjs --tarballs "$tarballs" --platform linux-x64-gnu
+
   linux-keychain:
     name: Linux keychain
     needs: changes
