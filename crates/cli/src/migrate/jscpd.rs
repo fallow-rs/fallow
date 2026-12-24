@@ -287,7 +287,8 @@ fn insert_jscpd_threshold(
     duplication: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
 ) {
-    let Some(value) = obj.get("threshold") else {
+    // `null` is the jscpd default: no gate.
+    let Some(value) = obj.get("threshold").filter(|value| !value.is_null()) else {
         return;
     };
     let mut warn = |message: String, suggestion: Option<String>| {
@@ -667,46 +668,57 @@ mod tests {
             "to skip the same test files as Fallow 3, add {} to duplication.ignore",
             patterns.join(", ")
         );
+        let counts = "The migrated gate counts test files, as jscpd does.";
+        let higher = format!(
+            "{counts} The percentage can be higher than in Fallow 3, which skipped some test files."
+        );
+        let rejected =
+            |value: &str| format!("expected a number from 0 to 100, got `{value}`; not migrated");
         let some = "to skip the same test files as Fallow 3, add \"**/*.spec.*\", \"**/__mocks__/**\" to duplication.ignore";
         let invalid = "set duplication.threshold to keep a duplication gate";
-        for (jscpd, keeps, suggestions) in [
+        for (jscpd, keeps, notes) in [
             (
                 serde_json::json!({"threshold": 5}),
                 true,
-                vec![Some(all.as_str())],
+                vec![(higher.clone(), Some(all.as_str()))],
             ),
             (
                 serde_json::json!({"threshold": 0}),
                 true,
-                vec![Some(all.as_str())],
+                vec![(higher.clone(), Some(all.as_str()))],
             ),
             (
                 serde_json::json!({"threshold": 5, "ignore": ["**/*.test.*", "**/__tests__/**"]}),
                 true,
-                vec![Some(some)],
+                vec![(higher.clone(), Some(some))],
             ),
             (
                 serde_json::json!({"threshold": 5, "ignore": V3_TEST_PATTERNS}),
                 true,
-                vec![None],
+                vec![(counts.to_string(), None)],
             ),
             // Without a gate, the new default applies.
             (serde_json::json!({"minTokens": 50}), false, vec![]),
+            (
+                serde_json::json!({"threshold": null, "minTokens": 50}),
+                false,
+                vec![],
+            ),
             // Fallow does not load a config with these limits.
             (
                 serde_json::json!({"threshold": -1, "minTokens": 50}),
                 false,
-                vec![Some(invalid)],
+                vec![(rejected("-1"), Some(invalid))],
             ),
             (
                 serde_json::json!({"threshold": 101, "minTokens": 50}),
                 false,
-                vec![Some(invalid)],
+                vec![(rejected("101"), Some(invalid))],
             ),
             (
                 serde_json::json!({"threshold": "5", "minTokens": 50}),
                 false,
-                vec![Some(invalid)],
+                vec![(rejected("\"5\""), Some(invalid))],
             ),
         ] {
             let mut config = empty_config();
@@ -717,8 +729,15 @@ mod tests {
             let tests = keeps.then(|| serde_json::json!({"ignore": false}));
             assert_eq!(duplication.get("tests"), tests.as_ref(), "{jscpd}");
             assert_eq!(duplication.get("threshold").is_some(), keeps, "{jscpd}");
-            let found: Vec<_> = warnings.iter().map(|w| w.suggestion.as_deref()).collect();
-            assert_eq!(found, suggestions, "{jscpd}");
+            let found: Vec<_> = warnings
+                .into_iter()
+                .map(|w| (w.message, w.suggestion))
+                .collect();
+            let notes: Vec<_> = notes
+                .into_iter()
+                .map(|(message, suggestion)| (message, suggestion.map(str::to_string)))
+                .collect();
+            assert_eq!(found, notes, "{jscpd}");
         }
     }
 
