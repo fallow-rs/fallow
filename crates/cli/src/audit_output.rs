@@ -32,7 +32,7 @@ use super::keys::{
     annotate_duplication_json, annotate_health_json, annotate_stale_suppressions_json,
 };
 use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
-use complexity_notes::worsened_class_label;
+use complexity_notes::worsened_note_label;
 use inherited_count::{gate_excluded_inherited, pass_finding_noun};
 
 #[path = "audit_output_codeclimate.rs"]
@@ -1177,7 +1177,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
                     "{worsened} inherited complexity finding{} got worse since {} ({})",
                     plural(worsened),
                     short_base_ref(&result.base_ref),
-                    worsened_class_label(result.attribution.worsened),
+                    worsened_note_label(result),
                 )
                 .yellow()
             );

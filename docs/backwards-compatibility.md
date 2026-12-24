@@ -584,7 +584,8 @@ exit 2. Use `--no-fail-on-findings` in place of `--no-fail-on-warnings`
 to override the config for one run. Use `failOnFindings` in Node and
 `fail_on_findings` in MCP. An explicit `false` overrides the config.
 The audit verdict changes from `warn` to `fail` only for warnings that
-the active gate counts. Each finding keeps its severity. The JSON
+the active gate counts. Each finding keeps its severity. A finding with a
+`gate_exemption` does not count. The JSON
 `policy_changes` records use the key `audit.failOnFindings`.
 With `--no-findings-gate`, a failed verdict has `enforced: false`.
 
@@ -2234,6 +2235,7 @@ gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
 ## Notable behavior changes within v4
 
+- **`fallow audit --ci` does not fail on a complexity finding in a test file** (2026-12-24): a finding with `gate_exemption: "test-file"` no longer counts for `--fail-on-findings`, `--ci` and `audit.failOnFindings`. v4.0.0 exited 1 for a change with only such a finding. The verdict stays `warn`. To gate these findings, pass `--gate-test-files` or set `audit.gateTestFiles`.
 - **A request read behind optional chaining gives a candidate** (2026-12-23, [#7334](https://github.com/fallow-rs/fallow/issues/7334)): `fallow security` reads `req.query?.cmd` and `req?.query.cmd` as it reads `req.query.cmd`. v4.0.0-rc.1 did not know this source, so its default report had no candidate for such a sink. This applies to `query`, `params` and `body` of `req`, `request`, `ctx`, `context` and `event`, and to `url`, `originalUrl` and `headers` of `req` and `request`. A CI run with `--gate new` can report the new candidates. No field, category id or `schema_version` changes.
 - **`full_run_reasons[].reason` of `fallow project info --affected-tests` has the new value `test-alias`** (2026-12-22, [#7122](https://github.com/fallow-rs/fallow/issues/7122)): a changed file that only a test alias of the runner config names had the reason `setup-file`. It now has `test-alias`. The full run stays required, and a file that is also a setup file keeps `setup-file`. A script that compares the reason with `setup-file` must also accept `test-alias`.
 - **A code lens of `fallow-lsp` carries a VS Code command only for a client that lists it** (2026-12-22, [#7120](https://github.com/fallow-rs/fallow/issues/7120)): the client lists `fallow.showReferences` and `fallow.noop` in `capabilities.experimental.commands.commands` of `initialize`. Other clients get the same lens title with an empty command. An older VS Code extension with a newer server shows the lens without its click action. Update the extension to restore the action.
