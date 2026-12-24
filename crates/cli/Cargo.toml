@@ -83,7 +83,7 @@ notify = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
 rustc-hash = { workspace = true }
-fallow-viz = { version = "4.0.0", path = "../viz", default-features = false }
+fallow-viz = { version = "4.0.1", path = "../viz", default-features = false }
 xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
 

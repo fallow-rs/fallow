@@ -48,9 +48,9 @@ fallow-config.workspace = true
 fallow-output = { workspace = true, features = ["host-color"] }
 fallow-process = { workspace = true, features = ["extension"] }
 fallow-types.workspace = true
-fallow-v8-coverage = { version = "4.0.0", path = "../v8-coverage" }
+fallow-v8-coverage = { version = "4.0.1", path = "../v8-coverage" }
 fallow-cov-protocol = "0.9"
-fallow-license = { version = "4.0.0", path = "../license" }
+fallow-license = { version = "4.0.1", path = "../license" }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 oxc_coverage_instrument.workspace = true
 srcmap-sourcemap = "0.6.0"

@@ -1,3 +1,0 @@
-### Fixed
-
-- **The MCP tools `fix_preview`, `fix_apply` and `security` apply `FALLOW_DIFF_FILE` again.** In 4.0.0, these tools ignored the variable: `fix_apply` edited files outside the diff, `security` returned candidates of the whole project, and `gate: "new"` failed because it found no diff. The tools now use the diff as the CLI does. The JSON report of `fix` has a new optional `request_outcomes` object, on the CLI and on the MCP server. It says whether the diff applied, and why not when `fix` could not read it. When the diff does not apply, `security` with `gate: "new"` gives the reason in its error. (Closes [#7510](https://github.com/fallow-rs/fallow/issues/7510))
