@@ -75,6 +75,13 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
     let mut value = normalize_saved_envelope(report)?.envelope;
     let scope = ChangeScope::changed_files(&files);
     match value["kind"].as_str() {
+        // The audit already limited its findings to the change. A finding outside
+        // `files` can fail the audit: code that the change made unused, or a
+        // problem in an uncommitted file.
+        Some("audit") => {
+            value["exit_code"] = exit_code;
+            return Ok(fallow_output::wire::into_report(value));
+        }
         Some("dead-code" | "architecture") => filter_results(&mut value, &files)?,
         Some("security") => {
             let mut results = AnalysisResults {
@@ -87,7 +94,7 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
         }
         Some("duplication") => filter_duplication(&mut value, &files, root)?,
         Some("health") => filter_health(&mut value, &scope),
-        Some("combined" | "audit") => {
+        Some("combined") => {
             for key in ["check", "dead_code"] {
                 if value[key].is_object() {
                     filter_results(&mut value[key], &files)?;
@@ -469,6 +476,42 @@ mod tests {
                 .collect::<Vec<_>>()),
             Some(vec!["src/changed.ts"])
         );
+    }
+
+    #[test]
+    fn scope_of_an_audit_keeps_each_finding() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let changed_file = dir.path().join("changed.json");
+        std::fs::write(&changed_file, r#"["src/index.ts"]"#).expect("write changed list");
+        let mut audit = sample_saved_combined_report();
+        audit["kind"] = json!("audit");
+        audit["dead_code"] = json!({
+            "schema_version": 1,
+            "findings": [{
+                "rule": "unused-export",
+                "finding_id": "f1:unused-export:0000000000000004",
+                "severity": "error",
+                "location": { "path": "src/lib.ts", "line": 2, "col": 13 },
+                "actions": [],
+                "details": {
+                    "path": "src/lib.ts", "export_name": "helper", "is_type_only": false,
+                    "line": 2, "col": 13, "span_start": 42, "is_re_export": false,
+                    "introduced": true
+                }
+            }],
+            "summary": { "by_rule": { "unused-export": 1 }, "total_findings": 1 }
+        });
+        audit["summary"]["by_rule"]["unused-export"] = json!(1);
+        audit["summary"]["total_findings"] = json!(4);
+
+        let scoped = scope(audit, &changed_file, dir.path()).expect("scope succeeds");
+
+        let rows = |section: &str| scoped[section]["findings"].as_array().map(Vec::len);
+        assert_eq!(rows("dead_code"), Some(1), "{scoped}");
+        assert_eq!(rows("duplication"), Some(2), "{scoped}");
+        assert_eq!(rows("health"), Some(1), "{scoped}");
+        assert_eq!(scoped["summary"]["total_findings"], json!(4));
+        assert_eq!(scoped["exit_code"], json!(1));
     }
 
     #[test]
