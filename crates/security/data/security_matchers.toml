@@ -1704,10 +1704,9 @@ evidence_template = "Non-literal script bound to {callee} (runs in the embedded 
 # `const { id } = req.query`) against these patterns; a matching binding marks
 # its local name as source-tainted. A tainted-sink finding whose argument
 # references a source-tainted local is ranked higher and annotated as
-# source-backed. This RAISES precision (ranking), it does NOT gate findings out:
-# a sink whose argument does not trace to a known source is still emitted
-# (prefer false-negatives over false-positives; the association is intra-module
-# and name-based, never a taint proof).
+# source-backed. The default report shows only source-backed findings.
+# `--candidates` shows the others too. The association is intra-module and
+# name-based, never a taint proof.
 #
 # path_patterns are segment-aware (the same engine as callee_patterns): a
 # leading `*.` matches any object prefix, so `*.query` matches `req.query`,
@@ -1786,7 +1785,7 @@ path_patterns = ["framework.request"]
 id = "next-handler-input"
 title = "Next.js handler input"
 enabler = "next"
-path_patterns = ["next.request", "next.form-data"]
+path_patterns = ["next.request", "next.form-data", "next.params"]
 
 [[source]]
 id = "queue-job-input"
@@ -1804,6 +1803,12 @@ path_patterns = ["queue.job"]
 id = "mcp-tool-input"
 title = "MCP tool input"
 enabler = "@modelcontextprotocol/sdk"
+path_patterns = ["mcp.tool-input"]
+
+[[source]]
+id = "mcp-tool-input"
+title = "MCP tool input"
+enabler = "@modelcontextprotocol/server"
 path_patterns = ["mcp.tool-input"]
 
 [[source]]

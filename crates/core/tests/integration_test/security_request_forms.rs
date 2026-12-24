@@ -20,7 +20,7 @@ fn traced(files: &[(&str, &str)]) -> Vec<String> {
     std::fs::write(root.join("src/index.js"), index).expect("index");
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"forms","type":"module","main":"src/index.js","dependencies":{"next":"16.0.0","hono":"4.0.0","@modelcontextprotocol/sdk":"1.20.0","@modelcontextprotocol/server":"2.6.0"}}"#,
+        r#"{"name":"forms","type":"module","main":"src/index.js","dependencies":{"next":"16.0.0","hono":"4.0.0","@modelcontextprotocol/server":"2.6.0"}}"#,
     )
     .expect("package.json");
     let config = create_config_with_rules(root.clone(), |rules| {
@@ -185,6 +185,64 @@ fn a_destructure_of_request_input_is_traced() {
             "app/b-nested/route.js",
             "src/b-express.js",
             "src/b-hono.js",
+        ]
+    );
+}
+
+#[test]
+fn current_handler_forms_are_traced() {
+    let paths = traced(&[
+        (
+            "app/a/route.js",
+            "export const POST = async (request) => { return fetch(request); };",
+        ),
+        (
+            "app/b/route.js",
+            "export const POST = async function (request) { return fetch(request); };",
+        ),
+        (
+            "app/c/route.js",
+            "export async function GET(request, { params }) { const { url } = await params; return fetch(url); }",
+        ),
+        (
+            "app/d/route.js",
+            "export const GET = async (request, { params }) => fetch((await params).url);",
+        ),
+        (
+            "app/actions.js",
+            r#""use server"; export async function save(prevState, formData) { await fetch(formData.get("url")); }"#,
+        ),
+        (
+            "app/arrow-actions.js",
+            r#""use server"; export const save = async (formData) => { await fetch(formData.get("url")); };"#,
+        ),
+        (
+            "src/tool.js",
+            r#"export const add = (server) => server.registerTool("get", {}, async ({ url }) => fetch(url));"#,
+        ),
+        (
+            "app/helper.js",
+            r#"export async function save(formData) { await fetch(formData.get("url")); }"#,
+        ),
+        (
+            "src/post.js",
+            "export const post = async (request) => { return fetch(request); };",
+        ),
+        (
+            "src/params.js",
+            "export async function get(request, { params }) { const { url } = await params; return fetch(url); }",
+        ),
+    ]);
+    assert_eq!(
+        paths,
+        [
+            "app/a/route.js",
+            "app/actions.js",
+            "app/arrow-actions.js",
+            "app/b/route.js",
+            "app/c/route.js",
+            "app/d/route.js",
+            "src/tool.js",
         ]
     );
 }

@@ -942,3 +942,17 @@ fn a_destructure_does_not_taint_the_key_or_a_server_part() {
         assert!(!has_source(code, local, path), "{code}");
     }
 }
+
+#[test]
+fn only_a_module_level_handler_reads_the_route_params() {
+    let handler = "(url, { params }) => fetch(url + params.id);";
+    let export = format!("export const GET = {handler}");
+    assert!(has_source(&export, "params", "next.params"));
+    for nested in [
+        format!("const GET = {handler}"),
+        "function GET(url, { params }) { return fetch(url + params.id); }".to_string(),
+    ] {
+        let code = format!("export function client() {{ {nested} return GET; }}");
+        assert!(!has_source(&code, "params", "next.params"), "{nested}");
+    }
+}

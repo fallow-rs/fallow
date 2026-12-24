@@ -26,6 +26,8 @@ const PINO_TARGETS_KEY: &str = "targets";
 pub(super) const FRAMEWORK_REQUEST_SOURCE: &str = "framework.request";
 pub(super) const NEXT_REQUEST_SOURCE: &str = "next.request";
 pub(super) const NEXT_FORM_DATA_SOURCE: &str = "next.form-data";
+/// `{ params }` in the second parameter of a Next.js route handler.
+pub(super) const NEXT_PARAMS_SOURCE: &str = "next.params";
 pub(super) const QUEUE_JOB_SOURCE: &str = "queue.job";
 pub(super) const MCP_TOOL_INPUT_SOURCE: &str = "mcp.tool-input";
 pub(super) const GRAPHQL_ARGS_SOURCE: &str = "graphql.args";

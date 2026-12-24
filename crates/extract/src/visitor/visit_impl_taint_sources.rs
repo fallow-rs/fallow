@@ -14,8 +14,8 @@ use super::visit_source_paths::value_operands::unwrap_value;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE, apply_source_return_path,
-    binding_source_path_candidates, callback_params, callee_method_name,
+    NEXT_PARAMS_SOURCE, NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE,
+    apply_source_return_path, binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, extract_function_body_final_return_expr,
     extract_object_pattern_bindings, function_body_has_use_server, function_like_params,
     is_framework_route_receiver_path, is_http_route_handler_name, is_route_registration_method,
@@ -343,12 +343,57 @@ impl ModuleInfoExtractor {
         self.record_graphql_type_maps(obj);
     }
 
-    /// Record the handler parameters of an object-literal declarator: the
-    /// handlers of a Worker `ExportedHandler` and the resolvers of a GraphQL
-    /// resolver map.
+    /// Record the handler parameters of a declarator: the handlers of a Worker
+    /// `ExportedHandler`, the resolvers of a GraphQL resolver map, and a Next.js
+    /// route handler.
     pub(super) fn record_handler_object_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
         self.record_exported_handler_declarator(declarator);
         self.record_graphql_resolver_declarator(declarator);
+        self.record_next_route_declarator(declarator);
+    }
+
+    /// Record the request of `export const POST = async (request) => ..`. The
+    /// function itself has no name, so the declarator gives it.
+    fn record_next_route_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+            return;
+        };
+        // Next.js reads only the exports of the module.
+        if !self.is_module_scope() || !is_http_route_handler_name(id.name.as_str()) {
+            return;
+        }
+        if let Some(params) = declarator.init.as_ref().and_then(function_like_params) {
+            self.record_first_param_source(params, NEXT_REQUEST_SOURCE);
+            self.record_route_params_source(params);
+        }
+    }
+
+    /// Record `{ params }` in the second parameter of a Next.js route handler. A
+    /// parameter with a name (`context`) needs no record: `context.params` has a
+    /// path.
+    fn record_route_params_source(&mut self, params: &FormalParameters<'_>) {
+        let Some(context) = params.items.get(1) else {
+            return;
+        };
+        let BindingPattern::ObjectPattern(pattern) = &context.pattern else {
+            return;
+        };
+        for (local, key) in extract_object_pattern_bindings(pattern) {
+            if key == "params" || key.starts_with("params.") {
+                self.record_tainted_param_binding(&local, NEXT_PARAMS_SOURCE);
+            }
+        }
+    }
+
+    /// Whether a function is a server action: its body has the directive, or it
+    /// is a top-level function of a file that has it.
+    fn is_server_action(&self, body: Option<&FunctionBody<'_>>) -> bool {
+        function_body_has_use_server(body)
+            || (self.function_depth == 0
+                && self
+                    .directives
+                    .iter()
+                    .any(|directive| directive == "use server"))
     }
 
     /// Record the resolver args of a declarator that holds a split part of a
@@ -448,14 +493,17 @@ impl ModuleInfoExtractor {
             .is_some_and(|id| is_http_route_handler_name(id.name.as_str()))
         {
             self.record_first_param_source(&func.params, NEXT_REQUEST_SOURCE);
+            if self.is_module_scope() {
+                self.record_route_params_source(&func.params);
+            }
         }
-        if function_body_has_use_server(func.body.as_deref()) {
+        if self.is_server_action(func.body.as_deref()) {
             self.record_named_param_source(&func.params, &["formData"], NEXT_FORM_DATA_SOURCE);
         }
     }
 
     pub(super) fn record_next_arrow_param_sources(&mut self, expr: &ArrowFunctionExpression<'_>) {
-        if function_body_has_use_server(expr.body.as_function_body()) {
+        if self.is_server_action(expr.body.as_function_body()) {
             self.record_named_param_source(&expr.params, &["formData"], NEXT_FORM_DATA_SOURCE);
         }
     }
@@ -485,7 +533,7 @@ impl ModuleInfoExtractor {
             self.record_first_param_source(params, QUEUE_JOB_SOURCE);
             return;
         }
-        if method == "tool"
+        if matches!(method, "tool" | "registerTool")
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_first_param_source(params, MCP_TOOL_INPUT_SOURCE);
