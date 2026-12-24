@@ -353,46 +353,47 @@ fn script_source_type(script_type: ScriptTypeAttr<'_>) -> Option<SourceType> {
         .then(SourceType::script)
 }
 
+/// Return `true` when the `type` attribute of a `<script>` opening tag
+/// selects an executable JavaScript or Partytown script instead of a data
+/// block such as `application/ld+json`, `application/json`, `importmap`, or
+/// `speculationrules`.
+fn is_executable_script_attrs(attrs: &str) -> bool {
+    let parsed = parse_script_attrs(attrs, 0, true);
+    script_source_type(parsed.script_type).is_some()
+        || matches!(
+            parsed.script_type,
+            ScriptTypeAttr::Present(value) if value.trim().eq_ignore_ascii_case(PARTYTOWN_SCRIPT_TYPE)
+        )
+}
+
 /// Return `true` when the `type` attribute of a `<script>` block in a Vue or
-/// Svelte component names data or markup instead of code.
+/// Svelte component selects code.
 ///
 /// The Vue and Svelte compilers compile a component script for each `type`,
 /// so components use values that no browser runs, such as `text/ecmascript-6`
-/// or `text/babel`. A list of the known code types would drop the imports of
-/// those components.
-pub fn is_component_data_script_attrs(attrs: &str) -> bool {
-    let Some(AttrValue::Complete(value)) = HtmlAttrIter::new(attrs, 0, true)
-        .find(|attr| attr.name.eq_ignore_ascii_case("type"))
-        .map(|attr| attr.value)
-    else {
-        return false;
-    };
-    let script_type = if value.text.starts_with('{') {
-        svelte_string_expression(&attrs[value.span.start..])
-    } else {
-        // A `<script>` tag inside a string literal has escaped quotes.
-        value.text.trim_matches(['\\', '"', '\''])
-    };
+/// or `text/babel`. Thus only the known data types are not code. A list of the
+/// known code types would drop the imports of those components.
+///
+/// A Svelte expression such as `type={ "application/ld+json" }` occurs in
+/// `<svelte:head>` markup, which often holds data. It is code only when its
+/// type is a known code type.
+pub fn is_component_code_script_attrs(attrs: &str) -> bool {
+    match parse_script_attrs(attrs, 0, true).script_type {
+        ScriptTypeAttr::Present(value) if !value.contains('{') => !is_data_script_type(value),
+        _ => is_executable_script_attrs(attrs),
+    }
+}
+
+/// `true` when the text of a `type` attribute names data or markup.
+fn is_data_script_type(script_type: &str) -> bool {
     let essence = script_type
         .split(';')
         .next()
         .unwrap_or("")
-        .trim()
+        // A `<script>` tag inside a string literal has escaped quotes.
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '\\' | '"' | '\''))
         .to_ascii_lowercase();
     essence.ends_with("+json") || COMPONENT_DATA_SCRIPT_TYPES.contains(&essence.as_str())
-}
-
-/// The text of the string literal in a Svelte attribute expression such as
-/// `{ "application/ld+json" }`. Empty when the expression is not one literal.
-fn svelte_string_expression(expression: &str) -> &str {
-    let Some((inner, _)) = expression[1..].split_once('}') else {
-        return "";
-    };
-    let inner = inner.trim();
-    ['"', '\'', '`']
-        .into_iter()
-        .find_map(|quote| inner.strip_prefix(quote)?.strip_suffix(quote))
-        .unwrap_or("")
 }
 
 /// `true` when the page has an inline script with a body. A module script can
