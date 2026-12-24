@@ -25,7 +25,7 @@ enum ExpectedTargetState {
     },
 }
 
-/// Outcome of [`CommitBatch::commit`].
+/// Outcome of [`CommitBatch::commit_when`].
 pub(super) struct CommitOutcome {
     /// Absolute paths whose new content landed on disk.
     pub written: FxHashSet<PathBuf>,
