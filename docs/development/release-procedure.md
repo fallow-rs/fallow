@@ -169,6 +169,9 @@ The steps below publish a stable release. A release candidate
    test suite and the NAPI smoke test natively on Linux arm64 and Apple
    Silicon (`arm64-verify`). The release cross-compiles the Linux arm64
    binaries and never runs them, and no other job tests on Apple Silicon.
+   The Windows checks are five jobs: `Windows tests (1/3)` to
+   `Windows tests (3/3)`, `Windows NAPI package` and
+   `Windows lint and contracts`.
 
 ## Prepare
 
