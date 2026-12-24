@@ -11,8 +11,10 @@ use std::io::Write;
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
 use fallow_types::finding_meta::result_finding_metas;
+use fallow_types::output_dead_code::PropDrillingChainFinding;
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnosticKind;
+use rustc_hash::FxHashSet;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -398,7 +400,32 @@ fn count_duplication_payload_rules<M: CloneMetadata>(
     counts
 }
 
-fn count_health_rules(report: &HealthReport) -> Counts {
+/// The prop-drilling chains of `health` that `dead_code` does not report, with
+/// their index in the health report. Both sections read the same analysis, and
+/// `dead_code` owns the gate.
+fn health_only_prop_drilling<'a>(
+    report: &'a HealthReport,
+    dead_code: Option<&AnalysisResults>,
+) -> Vec<(usize, &'a PropDrillingChainFinding)> {
+    let shared: FxHashSet<&str> = dead_code
+        .into_iter()
+        .flat_map(|results| &results.prop_drilling_chains)
+        .filter_map(|finding| finding.finding_id.as_deref())
+        .collect();
+    report
+        .prop_drilling_chains
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| {
+            finding
+                .finding_id
+                .as_deref()
+                .is_none_or(|id| !shared.contains(id))
+        })
+        .collect()
+}
+
+fn count_health_rules(report: &HealthReport, prop_drilling: usize) -> Counts {
     let mut counts = Counts::new();
     for row in &report.findings {
         let exceeded = serde_json::to_value(row.violation.exceeded)
@@ -419,8 +446,8 @@ fn count_health_rules(report: &HealthReport) -> Counts {
         let rule = styling_rule_code(&row.code).unwrap_or("styling");
         *counts.entry(rule.to_owned()).or_default() += 1;
     }
-    if !report.prop_drilling_chains.is_empty() {
-        *counts.entry("prop-drilling".to_owned()).or_default() += report.prop_drilling_chains.len();
+    if prop_drilling > 0 {
+        *counts.entry("prop-drilling".to_owned()).or_default() += prop_drilling;
     }
     if let Some(gaps) = &report.coverage_gaps {
         if !gaps.files.is_empty() {
@@ -886,7 +913,20 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
     let dup_counts = duplication_report
         .map(count_duplication_rules)
         .or_else(|| input.duplication.map(count_duplication_payload_rules));
-    let health_counts = input.health.map(count_health_rules);
+    let shared_reports = SharedReports::from_skipped(&input.skipped);
+    // Without a `dead_code` section, `health` is the only section with chains.
+    let dead_code = input
+        .check
+        .as_ref()
+        .filter(|_| shared_reports != SharedReports::Architecture)
+        .map(|c| c.results);
+    let health_chains = input
+        .health
+        .map(|health| health_only_prop_drilling(health, dead_code))
+        .unwrap_or_default();
+    let health_counts = input
+        .health
+        .map(|health| count_health_rules(health, health_chains.len()));
 
     for section in [
         check_counts.as_ref(),
@@ -966,6 +1006,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
             &prefix,
             &harmonized,
             health_counts.as_ref().unwrap_or(&Counts::new()),
+            &health_chains,
         )?;
     }
     if !input.workspace_diagnostics.is_empty() {
@@ -989,7 +1030,6 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
         .check
         .as_ref()
         .and_then(|c| c.extras.baseline_staleness.as_ref());
-    let shared_reports = SharedReports::from_skipped(&input.skipped);
     if let Some(section) = &input.check {
         let (slice, counts) = if shared_reports == SharedReports::Architecture {
             (CheckSlice::ArchitectureOnly, &arch_counts)
@@ -1464,6 +1504,7 @@ fn write_combined_health_section(
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
     counts: &Counts,
+    prop_drilling: &[(usize, &PropDrillingChainFinding)],
 ) -> Result<(), serde_json::Error> {
     let mut summary = serde_json::to_value(relative(&report.summary, prefix))?;
     let total_findings: usize = counts.values().sum();
@@ -1521,18 +1562,15 @@ fn write_combined_health_section(
             None,
         )?;
     }
-    for (idx, item) in report.prop_drilling_chains.iter().enumerate() {
+    for (idx, item) in prop_drilling {
         emit_projected_item(
             &mut arr,
             "health",
             "prop_drilling_chains",
             "prop-drilling",
-            item,
+            *item,
             prefix,
-            harmonized
-                .health_prop_drilling
-                .get(&idx)
-                .map(String::as_str),
+            harmonized.health_prop_drilling.get(idx).map(String::as_str),
             false,
             None,
         )?;

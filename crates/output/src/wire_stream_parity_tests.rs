@@ -407,11 +407,18 @@ fn f1_stream_check_abstain_and_baseline_match_value_oracle() {
 #[test]
 fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
     let root = Path::new("/project");
-    let results = sample_results_with_f1_tail(root);
+    let mut results = sample_results_with_f1_tail(root);
     let dup_report = sample_duplication_report(root);
     let dup_payload = DuplicationReportPayload::<TestMetadata>::from_report(&dup_report);
     let dup_baseline = sample_staleness();
-    let health = sample_health_report(root);
+    // The health report repeats the chain of the dead-code results. The second
+    // chain is only in the health report.
+    results.prop_drilling_chains[0].finding_id = Some("dc1:shared".to_owned());
+    let shared = results.prop_drilling_chains[0].clone();
+    let mut health_only = shared.clone();
+    health_only.finding_id = Some("dc1:health-only".to_owned());
+    let mut health = sample_health_report(root);
+    health.prop_drilling_chains = vec![shared, health_only];
 
     let mut compact_out = String::new();
     let mut pretty_out = String::new();
@@ -461,6 +468,21 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
         }
     }
     assert_compact_pretty_same_order(&compact_out, &pretty_out);
+
+    let report: serde_json::Value = serde_json::from_str(&compact_out).expect("json");
+    let chains = |section: &str| -> Vec<&str> {
+        report[section]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|row| row["rule"] == "prop-drilling")
+            .filter_map(|row| row["finding_id"].as_str())
+            .collect()
+    };
+    assert_eq!(chains("dead_code"), ["dc1:shared"]);
+    assert_eq!(chains("health"), ["dc1:health-only"]);
+    assert_eq!(report["health"]["summary"]["by_rule"]["prop-drilling"], 1);
+    assert_eq!(report["summary"]["by_rule"]["prop-drilling"], 2);
 }
 
 #[test]
