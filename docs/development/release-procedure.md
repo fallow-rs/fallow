@@ -585,6 +585,10 @@ The steps below publish a stable release. A release candidate
     public until the GitHub Release exists, an extension that updates cannot
     fetch its binary.
 
+    The push of the tag starts the pre-push hook. Its `file-length` step needs
+    `target/debug/fallow`, or an installed `fallow` with the major version of
+    this release. Without one of them, the step prints a note and skips.
+
     ```bash
     ASSET_DIR="$(mktemp -d)"
     gh run download "$RUN_ID" \
