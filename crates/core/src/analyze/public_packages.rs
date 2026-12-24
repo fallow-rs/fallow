@@ -79,27 +79,29 @@ impl PublicSurface<'_> {
     }
 }
 
-/// Builds the [`PublicSurface`] of a set of packages.
-struct SurfaceBuilder<'a> {
+/// Finds the entry points of packages, and builds their [`PublicSurface`].
+pub(super) struct SurfaceBuilder<'a> {
     graph: &'a ModuleGraph,
     path_to_file_id: FxHashMap<&'a Path, FileId>,
+    index_modules: Vec<&'a crate::graph::ModuleNode>,
     canonical_project_root: std::path::PathBuf,
 }
 
 impl<'a> SurfaceBuilder<'a> {
-    fn new(graph: &'a ModuleGraph, config: &ResolvedConfig) -> Self {
+    pub(super) fn new(graph: &'a ModuleGraph, config: &ResolvedConfig) -> Self {
         Self {
             graph,
             path_to_file_id: graph_file_ids_by_path(graph),
+            index_modules: super::index_modules(graph),
             canonical_project_root: dunce::canonicalize(&config.root)
                 .unwrap_or_else(|_| config.root.clone()),
         }
     }
 
     /// Add the entry points of the package at `root` to `entry_points`.
-    /// `pkg.private` must be unset: the caller decides whether a private
-    /// package has a surface.
-    fn add_entry_points(
+    /// A package with `private: true` has no entry points. A caller that wants
+    /// the surface of a private package passes a manifest without the flag.
+    pub(super) fn add_entry_points(
         &self,
         entry_points: &mut FxHashSet<FileId>,
         root: &Path,
@@ -113,7 +115,7 @@ impl<'a> SurfaceBuilder<'a> {
             pkg,
             &self.canonical_project_root,
         );
-        add_exportless_package_source_indexes(entry_points, self.graph, root, pkg);
+        add_exportless_package_source_indexes(entry_points, &self.index_modules, root, pkg);
     }
 
     fn surface(&self, entry_points: FxHashSet<FileId>) -> PublicSurface<'_> {

@@ -315,13 +315,19 @@ fn add_package_public_api_entry_points(
     }
 }
 
-fn is_source_index_under_package(path: &std::path::Path, package_root: &std::path::Path) -> bool {
-    // The stem check is cheaper than the component walk of `strip_prefix`,
-    // and it rejects almost every module, so it runs first.
-    if path.file_stem().and_then(|stem| stem.to_str()) != Some("index") {
-        return false;
-    }
+/// The modules with the file stem `index`.
+///
+/// The package loop reads only these modules. A test of each module for each
+/// package costs packages times modules.
+fn index_modules(graph: &ModuleGraph) -> Vec<&crate::graph::ModuleNode> {
+    graph
+        .modules()
+        .iter()
+        .filter(|module| module.path.file_stem().is_some_and(|stem| stem == "index"))
+        .collect()
+}
 
+fn is_below_package_src(path: &std::path::Path, package_root: &std::path::Path) -> bool {
     let Ok(relative) = path.strip_prefix(package_root) else {
         return false;
     };
@@ -334,7 +340,7 @@ fn is_source_index_under_package(path: &std::path::Path, package_root: &std::pat
 
 fn add_exportless_package_source_indexes(
     public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
+    index_modules: &[&crate::graph::ModuleNode],
     package_root: &std::path::Path,
     package_json: &PackageJson,
 ) {
@@ -343,14 +349,16 @@ fn add_exportless_package_source_indexes(
     }
 
     let mut roots = vec![package_root.to_path_buf()];
-    if let Ok(canonical) = dunce::canonicalize(package_root) {
+    if let Ok(canonical) = dunce::canonicalize(package_root)
+        && canonical != package_root
+    {
         roots.push(canonical);
     }
 
-    for module in graph.modules() {
+    for module in index_modules {
         if roots
             .iter()
-            .any(|root| is_source_index_under_package(&module.path, root))
+            .any(|root| is_below_package_src(&module.path, root))
         {
             public_api_entry_points.insert(module.file_id);
         }
@@ -366,82 +374,19 @@ fn public_api_package_entry_points(
     root_pkg: Option<&PackageJson>,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> FxHashSet<FileId> {
+    let packages = public_packages::SurfaceBuilder::new(graph, config);
     let mut public_api_entry_points = FxHashSet::default();
-    let path_to_file_id = graph_file_ids_by_path(graph);
-    let canonical_project_root =
-        dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
-
-    add_root_public_api_entry_points(
-        &mut public_api_entry_points,
-        graph,
-        &path_to_file_id,
-        config,
-        root_pkg,
-        &canonical_project_root,
-    );
-    add_workspace_public_api_entry_points(
-        &mut public_api_entry_points,
-        graph,
-        &path_to_file_id,
-        workspaces,
-        &config.public_packages,
-        &canonical_project_root,
-    );
-
-    public_api_entry_points
-}
-
-fn add_root_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
-    path_to_file_id: &FxHashMap<&std::path::Path, FileId>,
-    config: &ResolvedConfig,
-    root_pkg: Option<&PackageJson>,
-    canonical_project_root: &std::path::Path,
-) {
     if let Some(pkg) = root_pkg {
-        add_package_public_api_entry_points(
-            public_api_entry_points,
-            graph,
-            path_to_file_id,
-            &config.root,
-            pkg,
-            canonical_project_root,
-        );
-        add_exportless_package_source_indexes(public_api_entry_points, graph, &config.root, pkg);
+        packages.add_entry_points(&mut public_api_entry_points, &config.root, pkg);
     }
-}
-
-fn add_workspace_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
-    path_to_file_id: &FxHashMap<&std::path::Path, FileId>,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    public_packages: &[String],
-    canonical_project_root: &std::path::Path,
-) {
-    for workspace in workspaces
-        .iter()
-        .filter(|workspace| fallow_config::workspace_is_public(&workspace.name, public_packages))
-    {
-        let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) else {
-            continue;
-        };
-        add_package_public_api_entry_points(
-            public_api_entry_points,
-            graph,
-            path_to_file_id,
-            &workspace.root,
-            &pkg,
-            canonical_project_root,
-        );
-        add_exportless_package_source_indexes(
-            public_api_entry_points,
-            graph,
-            &workspace.root,
-            &pkg,
-        );
+    for workspace in workspaces.iter().filter(|workspace| {
+        fallow_config::workspace_is_public(&workspace.name, &config.public_packages)
+    }) {
+        if let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) {
+            packages.add_entry_points(&mut public_api_entry_points, &workspace.root, &pkg);
+        }
     }
+    public_api_entry_points
 }
 
 /// The cycles of `graph`, without the cycles that
