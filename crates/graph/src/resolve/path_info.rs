@@ -36,6 +36,30 @@ pub fn is_bare_specifier(specifier: &str) -> bool {
         && !specifier.starts_with("data:")
 }
 
+/// Whether a specifier starts with a URL scheme such as `cloudflare:` or
+/// `node:`. One letter before a slash is a Windows drive, not a scheme.
+#[must_use]
+pub fn has_url_scheme(specifier: &str) -> bool {
+    let Some((scheme, rest)) = specifier.split_once(':') else {
+        return false;
+    };
+    let is_drive = scheme.len() == 1 && (rest.is_empty() || rest.starts_with(['/', '\\']));
+    !is_drive
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// Whether a specifier has a scheme that a bundler plugin or a loader defines,
+/// such as `directcss:./index.directcss`. An npm package name cannot contain a
+/// colon, so no install satisfies the import. Node.js owns the `node:` scheme,
+/// so an unknown `node:` module is an error in the source and does not count.
+#[must_use]
+pub fn has_custom_scheme(specifier: &str) -> bool {
+    has_url_scheme(specifier) && !specifier.starts_with("node:")
+}
+
 /// Check if a string looks like a valid npm package name.
 ///
 /// Rejects strings that are clearly not packages: shell variables (`$X`),
@@ -125,6 +149,17 @@ mod tests {
         assert_eq!(extract_package_name("@scope/pkg/foo"), "@scope/pkg");
         assert_eq!(extract_package_name("React"), "React");
         assert_eq!(extract_package_name("@Scope/Package"), "@Scope/Package");
+    }
+
+    #[test]
+    fn a_drive_and_a_scoped_name_are_not_a_url_scheme() {
+        for specifier in ["directcss:./a b.css", "x:icons", "node:fs", "web+app:x"] {
+            assert!(has_url_scheme(specifier), "{specifier}");
+        }
+        for specifier in ["C:/a.js", "C:\\a.js", "c:", "@icons:a/b", "1x:a", "plain"] {
+            assert!(!has_url_scheme(specifier), "{specifier}");
+        }
+        assert!(!has_custom_scheme("node:nope"));
     }
 
     #[test]

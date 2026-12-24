@@ -37,12 +37,13 @@ use super::package_credit::{
     uninstalled_tsconfig_alias_target_package,
 };
 use super::path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 use super::project_root::{is_inside_project_root, try_project_package_outside_root};
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
+use super::static_dirs::try_static_dir_mapping;
 use super::style_context::{is_style_context, is_style_file, try_scss_fallbacks, uses_sass_lookup};
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -50,7 +51,7 @@ use super::tsconfig_scope::{
     collect_local_tsconfig_chain, resolve_tsconfig_reference_path, tsconfig_applies_to_file,
 };
 use super::types::{CanonicalizeCache, DenoImportMapEntry, ResolveContext, ResolveResult};
-use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
+use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query};
 use super::workspace_alias::{
     resolve_failed_bare_package_specifier, try_aliased_workspace_package_fallback,
 };
@@ -164,62 +165,6 @@ pub(super) fn same_path(cache: &CanonicalizeCache, left: &Path, right: &Path) ->
             .is_some_and(|(a, b)| a == b)
 }
 
-/// Only an HTML document names assets by URL path, so only one can resolve
-/// through a mount.
-fn serves_static_dir_mounts(from_file: &Path) -> bool {
-    from_file.extension().and_then(|ext| ext.to_str()) == Some("html")
-}
-
-/// Storybook serves its `staticDirs` for its own preview documents, so a mount
-/// it declared answers only for those.
-fn is_storybook_preview_html(from_file: &Path) -> bool {
-    matches!(
-        from_file.file_name().and_then(|name| name.to_str()),
-        Some("preview-head.html" | "preview-body.html")
-    ) && from_file
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        == Some(".storybook")
-}
-
-fn static_mount_url_path(specifier: &str) -> Option<String> {
-    let lookup = strip_url_suffix(specifier);
-    if lookup.starts_with("../") {
-        return None;
-    }
-    if lookup.starts_with('/') {
-        return Some(lookup.to_string());
-    }
-    lookup
-        .strip_prefix("./")
-        .map(|rest| format!("/{rest}"))
-        .or_else(|| (!lookup.starts_with('.')).then(|| format!("/{lookup}")))
-}
-
-fn static_dir_relative_path<'a>(url_path: &'a str, mount: &str) -> Option<&'a str> {
-    if mount == "/" {
-        return url_path.strip_prefix('/');
-    }
-    if url_path == mount {
-        return Some("");
-    }
-    url_path
-        .strip_prefix(mount)
-        .and_then(|rest| rest.strip_prefix('/'))
-}
-
-pub(super) fn is_safe_static_dir_relative_path(relative: &str) -> bool {
-    !Path::new(relative).components().any(|component| {
-        matches!(
-            component,
-            std::path::Component::ParentDir
-                | std::path::Component::RootDir
-                | std::path::Component::Prefix(_)
-        )
-    })
-}
-
 pub(super) fn resolve_filesystem_path(
     ctx: &ResolveContext<'_>,
     path: &Path,
@@ -238,49 +183,6 @@ pub(super) fn resolve_filesystem_path(
     }
     path.traced_exists()
         .then_some(ResolveResult::ExternalFile(canonical))
-}
-
-/// Resolve through a directory served at a URL mount, preferring the longest
-/// matching mount. Neither list holds anything unless something declared a
-/// mount, so this never guesses at a directory name.
-fn resolve_through_mounts(
-    ctx: &ResolveContext<'_>,
-    mounts: &[(PathBuf, String)],
-    url_path: &str,
-) -> Option<ResolveResult> {
-    mounts
-        .iter()
-        .filter_map(|(from_dir, mount)| {
-            let relative = static_dir_relative_path(url_path, mount)?;
-            if !is_safe_static_dir_relative_path(relative) {
-                return None;
-            }
-            Some((mount.len(), from_dir.join(relative)))
-        })
-        .max_by_key(|(mount_len, _)| *mount_len)
-        .and_then(|(_, path)| resolve_filesystem_path(ctx, &path))
-}
-
-/// Resolve a root-absolute reference in an HTML document through a declared
-/// mount. The two lists differ in reach, not in mechanism: a framework
-/// convention describes how the whole project is served, so any HTML document
-/// reaches it, while a tool's config describes how that tool serves its own
-/// documents, so it stays scoped to them. Merging the two would let a
-/// Storybook `staticDirs` entry answer for an application's own entry HTML.
-fn try_static_dir_mapping(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-) -> Option<ResolveResult> {
-    if !serves_static_dir_mounts(from_file) {
-        return None;
-    }
-    let url_path = static_mount_url_path(specifier)?;
-    resolve_through_mounts(ctx, ctx.framework_static_dir_mappings, &url_path).or_else(|| {
-        is_storybook_preview_html(from_file)
-            .then(|| resolve_through_mounts(ctx, ctx.static_dir_mappings, &url_path))
-            .flatten()
-    })
 }
 
 fn read_tsconfig_json(path: &Path) -> Option<Value> {
@@ -1371,6 +1273,11 @@ fn resolve_failed_regular_specifier(
     if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
         return result;
     }
+    // A scheme module needs no valid package name, and a stylesheet can import
+    // one too. A tsconfig alias with a colon keeps its missing target.
+    if is_bare && !matches_tsconfig_path_alias && has_custom_scheme(specifier) {
+        return ResolveResult::NpmPackage(extract_package_name(specifier));
+    }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
         return resolve_failed_css_style_subpath(
             ctx,
@@ -1538,11 +1445,10 @@ mod tests {
     use super::super::package_credit::package_usage_name_for_resolved_package;
     use super::super::tsconfig_scope::glob_values_match;
     use super::{
-        SpecifierNormalization, is_js_ts_extension, is_node_modules_path,
-        is_safe_static_dir_relative_path, is_style_file, matches_nearest_tsconfig_path_alias,
-        normalize_resolve_specifier, package_usage_name_for_external_bare_specifier,
-        path_alias_pattern_matches, resolve_tsconfig_reference_path, serves_static_dir_mounts,
-        should_preserve_node_modules_style_file, static_dir_relative_path, static_mount_url_path,
+        SpecifierNormalization, is_js_ts_extension, is_node_modules_path, is_style_file,
+        matches_nearest_tsconfig_path_alias, normalize_resolve_specifier,
+        package_usage_name_for_external_bare_specifier, path_alias_pattern_matches,
+        resolve_tsconfig_reference_path, should_preserve_node_modules_style_file,
         with_appended_extension, with_exact_extension,
     };
 
@@ -1606,20 +1512,6 @@ mod tests {
     #[test]
     fn wildcard_only_tsconfig_path_alias_pattern_does_not_match_everything() {
         assert!(!path_alias_pattern_matches("*", "@gen/foo"));
-    }
-
-    #[test]
-    fn static_dir_relative_path_safety_rejects_escape_paths() {
-        assert!(is_safe_static_dir_relative_path("js/app.js"));
-        assert!(is_safe_static_dir_relative_path("style/index.css"));
-        assert!(!is_safe_static_dir_relative_path("../secret.js"));
-        assert!(!is_safe_static_dir_relative_path("/absolute.js"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn static_dir_relative_path_safety_rejects_windows_prefix() {
-        assert!(!is_safe_static_dir_relative_path("C:/secret.js"));
     }
 
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
@@ -1808,73 +1700,6 @@ mod tests {
             !specifier_matches_alias_prefix("~utils", "~"),
             "'~' prefix must NOT match '~utils' (no slash)"
         );
-    }
-
-    // ---- static_mount_url_path ----
-
-    #[test]
-    fn static_mount_url_path_root_relative_returns_unchanged() {
-        assert_eq!(
-            static_mount_url_path("/js/app.js"),
-            Some("/js/app.js".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_dot_slash_prepends_root() {
-        assert_eq!(
-            static_mount_url_path("./icons/logo.svg"),
-            Some("/icons/logo.svg".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_bare_prepends_root() {
-        assert_eq!(
-            static_mount_url_path("fonts/inter.woff2"),
-            Some("/fonts/inter.woff2".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_parent_relative_returns_none() {
-        assert_eq!(static_mount_url_path("../escape.js"), None);
-    }
-
-    #[test]
-    fn static_mount_url_path_strips_query_before_prefix() {
-        assert_eq!(
-            static_mount_url_path("/js/app.js?v=1"),
-            Some("/js/app.js".to_string())
-        );
-    }
-
-    // ---- static_dir_relative_path (lines 439-449) ----
-
-    #[test]
-    fn static_dir_relative_path_root_mount_strips_leading_slash() {
-        assert_eq!(
-            static_dir_relative_path("/icons/logo.svg", "/"),
-            Some("icons/logo.svg")
-        );
-    }
-
-    #[test]
-    fn static_dir_relative_path_exact_mount_returns_empty() {
-        assert_eq!(static_dir_relative_path("/assets", "/assets"), Some(""));
-    }
-
-    #[test]
-    fn static_dir_relative_path_subdirectory_strips_mount_and_slash() {
-        assert_eq!(
-            static_dir_relative_path("/assets/logo.png", "/assets"),
-            Some("logo.png")
-        );
-    }
-
-    #[test]
-    fn static_dir_relative_path_non_matching_mount_returns_none() {
-        assert_eq!(static_dir_relative_path("/other/file.js", "/assets"), None);
     }
 
     // ---- is_node_modules_path (lines 1011-1016) ----
@@ -2073,26 +1898,6 @@ mod tests {
         );
     }
 
-    // ---- serves_static_dir_mounts ----
-
-    #[test]
-    fn serves_static_dir_mounts_accepts_any_html_document() {
-        for path in [
-            ".storybook/preview-head.html",
-            "src/app.html",
-            "public/index.html",
-        ] {
-            assert!(serves_static_dir_mounts(Path::new(path)), "{path}");
-        }
-    }
-
-    #[test]
-    fn serves_static_dir_mounts_rejects_non_html_importers() {
-        for path in ["src/main.ts", "src/App.svelte", "styles/app.css"] {
-            assert!(!serves_static_dir_mounts(Path::new(path)), "{path}");
-        }
-    }
-
     // ---- package_usage_name_for_resolved_package with path alias specifier ----
 
     #[test]
@@ -2101,16 +1906,6 @@ mod tests {
         let resolved = Path::new("/project/node_modules/some-pkg/utils/index.js");
         let name = package_usage_name_for_resolved_package(specifier, resolved, |_| false);
         assert_eq!(name, Some("some-pkg".to_string()));
-    }
-
-    // ---- static_dir_relative_path: mount without trailing slash subdir (line 447) ----
-
-    #[test]
-    fn static_dir_relative_path_prefix_collision_does_not_match() {
-        assert_eq!(
-            static_dir_relative_path("/assetsExtra/file.js", "/assets"),
-            None
-        );
     }
 
     // ---- glob_values_match: a stray bracket is literal text ----
