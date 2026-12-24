@@ -46,6 +46,7 @@ mod style_context;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
+mod type_declarations;
 mod types;
 pub(crate) use types::multiline_statement_spans;
 mod upgrades;
@@ -67,6 +68,7 @@ pub use path_info::{
     normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
+pub use type_declarations::resolve_type_declaration;
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
     ResolvedModule, ResolvedProject, ResolvedReExport, ResolvedReplacedModuleTarget,

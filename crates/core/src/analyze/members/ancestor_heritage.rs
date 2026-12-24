@@ -86,6 +86,20 @@ pub(super) fn build_ancestor_heritage(
         .collect()
 }
 
+/// The project base classes of each class. See [`invert_parent_edges`].
+pub(super) fn project_parents(
+    graph: &ModuleGraph,
+    modules: &[ModuleInfo],
+    indexes: &MemberPassIndexes<'_>,
+    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
+) -> FxHashMap<ExportKey, Vec<ExportKey>> {
+    let root_parents = extends_root_parents(graph, modules, indexes);
+    invert_parent_edges(parent_to_children, &root_parents)
+        .into_iter()
+        .map(|(child, parents)| (child.clone(), parents.into_iter().cloned().collect()))
+        .collect()
+}
+
 type HeritageByKey<'a> = FxHashMap<ExportKey, &'a fallow_types::extract::ClassHeritageInfo>;
 
 /// The resolved parent classes of each class: the `parent_to_children` edges

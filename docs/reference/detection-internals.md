@@ -335,6 +335,42 @@ error by suppressing a downstream detector.
   follows these edges, in the same module and through imports, so a class also
   keeps the required members that the interface inherits (issue #5299). A
   qualified parent name (`extends NS.Y`) is not followed.
+- A class member that a type of an installed package requires is used, because
+  code in the package calls it (issue #7231). `members/package_contracts.rs`
+  follows `implements` and `extends` from the class to the package import,
+  also through a project interface, a project base class and a re-export.
+  `members/package_declarations.rs` then reads the declaration file, which
+  `resolve_type_declaration` finds. This runs only for a member that is about
+  to be reported, so a project without such a member reads no declaration file.
+  - The class keeps the members that the type names, optional members included.
+    It keeps no `static` member. Each other member is still reported.
+  - The walk follows type aliases, intersections, `Partial`, `Required` and
+    `Readonly`. `Pick` and `Omit` with literal keys limit the members, in the
+    package and in the project. A type parameter stands for an unknown type,
+    except in a project alias such as `type Local<T> = T` in the same file.
+  - A `declare module` block of the project adds members to the package type. In
+    a file without an import or an export, the block replaces the package.
+  - `resolve_type_declaration` uses the lookup of TypeScript: `exports`
+    conditions, `typesVersions`, the `types` and `main` fields and the `@types`
+    packages. It tries the `import` condition before `require`, and the other
+    way around in a `.cts` file. It accepts the `node` condition. It does not
+    read `moduleResolution`, `customConditions` or `typeRoots`.
+  - The pass reads a declaration file only inside the project root or in a
+    `node_modules` directory.
+  - When a package interface is not readable, the class keeps each instance
+    member that is not `protected`. Examples are a package that is not
+    installed, a mapped type and an index signature. A key that `Omit` removes
+    is still reported.
+  - An interface that a scoped `usedClassMembers` rule names, in the config or
+    in a plugin, does not count as not readable. A rule that also names a base
+    class applies only to a class with that base. The interfaces of
+    `@angular/*` and `@ionic/*` do not count either, because their hook names
+    are built in.
+  - A global type in an `implements` clause gives no credit. When a package type
+    extends a global type such as `Error`, `global_type_members` gives the
+    members. A global type that is not in that list makes the type not readable.
+  - A base class that is not readable gives no credit here. The rule for
+    `override` members of an external base still applies.
 - A static key of the annotation object in `makeObservable(this, {...})` or
   `makeAutoObservable(this, {...})` is a read of `this.<key>`, because MobX
   reads each named member when the constructor runs (issue #5297). The callee
