@@ -22,6 +22,8 @@ mod v4_support;
 use std::path::Path;
 use std::process::ExitCode;
 
+pub use baseline::convert_dead_code_baseline;
+
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::{check_refusal_message, refusal_message};
 use jscpd::migrate_jscpd;

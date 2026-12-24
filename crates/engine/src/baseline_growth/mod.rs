@@ -23,6 +23,10 @@ use crate::baseline::{
     GrowthHealthCategory, GrowthHealthDimension, match_severity_slots,
 };
 
+mod v3_base;
+
+pub use v3_base::{compare_v3_duplication, compare_v3_health, v3_base_error};
+
 /// The keys that a baseline has and its version at the base ref does not have.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BaselineGrowth {
@@ -40,6 +44,16 @@ pub struct GrownCategory {
 }
 
 impl BaselineGrowth {
+    fn from_map(grown: BTreeMap<String, Vec<String>>) -> Self {
+        Self {
+            categories: grown
+                .into_iter()
+                .filter(|(_, keys)| !keys.is_empty())
+                .map(|(category, keys)| GrownCategory { category, keys })
+                .collect(),
+        }
+    }
+
     /// The number of new keys in all categories.
     #[must_use]
     pub fn added_entries(&self) -> usize {
@@ -85,9 +99,7 @@ pub fn compare_files(kind: BaselineKind, base: &str, head: &str) -> Result<Basel
 }
 
 pub(crate) fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) -> BaselineGrowth {
-    let empty = Map::new();
-    let base = base.as_object().unwrap_or(&empty);
-    let head = head.as_object().unwrap_or(&empty);
+    let (base, head) = (object(base), object(head));
     let mut grown: BTreeMap<String, Vec<String>> = BTreeMap::new();
     match kind {
         BaselineKind::DeadCode => {
@@ -109,13 +121,13 @@ pub(crate) fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) ->
             add_grown_counts(&mut grown, "identity_finding_counts", base, head);
         }
     }
-    BaselineGrowth {
-        categories: grown
-            .into_iter()
-            .filter(|(_, keys)| !keys.is_empty())
-            .map(|(category, keys)| GrownCategory { category, keys })
-            .collect(),
-    }
+    BaselineGrowth::from_map(grown)
+}
+
+/// The fields of a JSON object, or no fields for another value.
+fn object(value: &Value) -> &Map<String, Value> {
+    static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
+    value.as_object().unwrap_or(&EMPTY)
 }
 
 /// The string members of the array `category`, with the number of times each

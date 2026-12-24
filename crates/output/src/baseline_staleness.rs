@@ -2,8 +2,8 @@
 //!
 //! One shape for every command that accepts `--baseline`, so a consumer reads
 //! the same member names whether the envelope came from `dead-code`, `duplication` or
-//! `health`. Carried as `baseline_staleness` at the dead-code and duplication
-//! roots and inside `summary` on health, absent whenever no baseline was loaded.
+//! `health`. Carried as `baseline_staleness` at the root of each report, absent
+//! whenever no baseline was loaded. Combined and audit reports key it by section.
 //!
 //! Every member is a projection of the run's
 //! `fallow_engine::baseline::BaselineStaleness`, so nothing here restates a rule
@@ -442,15 +442,14 @@ pub struct BaselineStaleness {
     /// distinction the stderr warning makes instead of inferring it from the
     /// counts. `none` whenever `stale` is false.
     pub warning: BaselineStalenessAdvisory,
-    /// True exactly when `unrecognised_format` is true, or
+    /// True when the run can judge the file and
     /// `!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.
     /// That is the rule `--fail-on-stale-baseline` applies. Deliberately
-    /// stricter than `stale`: any unmatched or tightenable entry counts, and so
-    /// does a file this command could not read as its own, which protects
-    /// nothing at all.
-    /// The second half is suppressed by `change_scoped` and the first is not:
-    /// which command wrote a file does not depend on how much of the project
-    /// the run looked at.
+    /// stricter than `stale`: any unmatched or tightenable entry counts. In a
+    /// saved v3 report this is also true when `unrecognised_format` is true.
+    ///
+    /// A type-aware run that is less complete than the run that saved the file
+    /// cannot judge the file, so the value is false.
     ///
     /// A report can show `gate_trips: true` even with `--report-only`.
     /// A change-scoped audit cannot check a whole-project baseline.
@@ -461,30 +460,16 @@ pub struct BaselineStaleness {
     /// entries by fingerprint and never classify one as moved, so they report
     /// `0`. Always `0` in health's count mode too.
     pub moved_entries: usize,
-    /// True when the loaded file is not a baseline of the command that read it:
-    /// it names another command in its top-level `kind`, or it names none and
-    /// carries no key this command's own format writes. Read this, not
-    /// `baseline_entries == 0`, before telling anyone their baseline is the
-    /// wrong file: a baseline saved from a project that had nothing to record
-    /// is legitimately empty and is not a mistake.
-    ///
-    /// Present only when true, so an envelope from a run that loaded its own
-    /// baseline is unchanged. All three commands set it, including `dead-code`,
-    /// which classifies the file before its required fields could reject it.
-    /// A file with no `kind` is the reading a baseline saved before that member
-    /// existed gets, which is why the keys remain the fallback.
+    /// Only in a saved v3 report: true when the loaded file was not a baseline
+    /// of the command that read it, so the file suppressed nothing. A v4 run
+    /// exits 2 for such a file and never writes this field.
+    /// `fallow report --from` still reads it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unrecognised_format: bool,
-    /// The command that saved the loaded file, when `unrecognised_format` is
-    /// true and the file names a writer this version knows: `dead-code`,
-    /// `duplication` or `health`, the token the file carries in its top-level `kind`.
-    ///
-    /// Absent, never null, for this command's own baseline, for a file that
-    /// names no writer (an empty file, or a baseline saved before `kind`
-    /// existed) and for a `kind` token this version does not know. The value
-    /// set is open: a later release can add a writer, so treat an unknown value
-    /// as "another command". The CLI computes it once per loaded baseline and
-    /// uses the same value for its stderr note.
+    /// Only in a saved v3 report: the command that saved the loaded file, when
+    /// `unrecognised_format` is true and the file names a known command. A v4
+    /// run never writes this field. `fallow report --from` still reads it.
+    /// Treat an unknown value as "another command".
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -492,12 +477,8 @@ pub struct BaselineStaleness {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub saved_by: Option<crate::static_str::StaticStr>,
-    /// `legacy` when the loaded baseline uses an old key form. For dead-code,
-    /// the file has no `identity`, so some entries hold a line. For `duplication`,
-    /// some entries use the clone key that older versions shared between
-    /// unrelated groups whose code did not parse on its own. The run still
-    /// applies the file. `--save-baseline` rewrites it with current keys.
-    /// Absent for a current baseline and on `health`. The value set is open.
+    /// Only in a saved v3 report: `legacy` when the loaded baseline used an old
+    /// key form. A v4 run exits 2 for such a file and never writes this field.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

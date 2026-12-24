@@ -82,9 +82,6 @@ pub(super) fn apply_duplication_baseline(
         staleness: applied.staleness,
         path: path.to_path_buf(),
         scope_reasons,
-        unrecognised_format: false,
-        saved_by: None,
-        legacy_keys: false,
         install_state: None,
         source: crate::config_baselines::recorded_source(BaselineKind::Duplication),
     }))

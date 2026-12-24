@@ -77,9 +77,6 @@ pub(super) fn load_and_compare_baseline(
         scope_reasons: comparison.reasons,
         saved_mode: comparison.saved_mode,
         uncovered_categories: comparison.uncovered_categories,
-        unrecognised_format: false,
-        saved_by: None,
-        legacy_keys: false,
         install_state,
         source: crate::config_baselines::recorded_source(
             fallow_engine::baseline::BaselineKind::DeadCode,

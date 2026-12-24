@@ -6,7 +6,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_config::{FallowConfig, OutputFormat};
+use fallow_config::{CommandKind, EnvSnapshot, FallowConfig, OutputFormat, TypeAwareInputs};
+use fallow_engine::resolved_run::{TypeAwareConfigInput, decide_type_aware};
 
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
@@ -44,6 +45,7 @@ fn run_config(
         quiet,
         json_style: crate::json_style::JsonStyle::Compact,
         options: fallow_engine::project_config::ConfigFileOptions::default(),
+        env: &EnvSnapshot::none(),
         explain: false,
     })
 }
@@ -58,6 +60,31 @@ pub struct RunConfigInput<'a> {
     pub(crate) quiet: bool,
     pub(crate) json_style: crate::json_style::JsonStyle,
     pub(crate) options: fallow_engine::project_config::ConfigFileOptions,
+    pub(crate) env: &'a EnvSnapshot,
+}
+
+/// Shown when a type-aware run can give a finding a higher severity than the
+/// one that the JSON shows for its rule.
+const CONFIRMED_CLASS_MEMBER_NOTE: &str = "note: when type-aware analysis confirms an `unused-class-member` finding, its severity can be `error`, not `warn`. To keep `warn`, set `rules.unused-class-member` to `warn`. A matching `overrides` entry has priority.";
+
+/// Whether type-aware analysis is on for an analysis run or for an audit, and
+/// the config leaves the severity of `unused-class-member` to Fallow. The
+/// type-aware flags give no input, because `fallow config show` accepts them
+/// only with `--resolved`.
+fn can_promote_class_members(input: RunConfigInput<'_>, config: &FallowConfig) -> bool {
+    let section = TypeAwareConfigInput {
+        section: &config.type_aware,
+        audit: config.audit.type_aware,
+        file: None,
+        root: None,
+    };
+    !config.rules.unused_class_members_configured
+        && [CommandKind::DeadCode, CommandKind::Audit]
+            .into_iter()
+            .filter_map(|command| {
+                decide_type_aware(command, &TypeAwareInputs::default(), input.env, section).ok()
+            })
+            .any(|settings| *settings.enabled.value())
 }
 
 pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
@@ -90,24 +117,13 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
             if input.path_only {
                 // Machine payload for `--path`: the config file path on stdout.
                 crate::report::sink::outln!("{}", path.display());
-            } else {
-                // The resolved config JSON is the machine payload on stdout; the
-                // provenance line is chrome and goes to stderr so `fallow config show
-                // | jq` (any format) gets clean, parseable JSON.
-                if !input.quiet {
-                    eprintln!("loaded config: {}", path.display());
-                }
-                match input.json_style.serialize(&config) {
-                    Ok(json) => crate::report::sink::stdoutln!("{json}"),
-                    Err(e) => {
-                        return emit_input_error(
-                            &format!("failed to serialize config: {e}"),
-                            output,
-                        );
-                    }
-                }
+                return ExitCode::SUCCESS;
             }
-            ExitCode::SUCCESS
+            print_config(
+                input,
+                &config,
+                &format!("loaded config: {}", path.display()),
+            )
         }
         Ok(None) => {
             if input.path_only {
@@ -120,18 +136,32 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
             // the command succeeds: exit 0 with the defaults on stdout so
             // `fallow config show | jq` works and an agent does not read a non-zero
             // code as an error. The provenance line stays stderr chrome.
-            if !input.quiet {
-                eprintln!("no config file found, using defaults");
-            }
-            match input.json_style.serialize(&FallowConfig::default()) {
-                Ok(json) => {
-                    crate::report::sink::stdoutln!("{json}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => emit_input_error(&format!("failed to serialize config: {e}"), output),
-            }
+            print_config(
+                input,
+                &FallowConfig::default(),
+                "no config file found, using defaults",
+            )
         }
         Err(e) => emit_input_error(&e, output),
+    }
+}
+
+/// Print the config JSON on stdout. The provenance line and the note go to
+/// stderr, so `fallow config show | jq` gets clean, parseable JSON with each
+/// format.
+fn print_config(input: RunConfigInput<'_>, config: &FallowConfig, provenance: &str) -> ExitCode {
+    if !input.quiet {
+        eprintln!("{provenance}");
+        if can_promote_class_members(input, config) {
+            eprintln!("{CONFIRMED_CLASS_MEMBER_NOTE}");
+        }
+    }
+    match input.json_style.serialize(config) {
+        Ok(json) => {
+            crate::report::sink::stdoutln!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => emit_input_error(&format!("failed to serialize config: {e}"), input.output),
     }
 }
 
@@ -144,6 +174,7 @@ pub fn run_config_command(
     if args.resolved {
         return run_resolved_view(dispatch, args);
     }
+    let env = EnvSnapshot::capture();
     run_config_with_options(RunConfigInput {
         root: dispatch.root,
         explain: dispatch.cli.explain,
@@ -154,8 +185,9 @@ pub fn run_config_command(
         json_style: dispatch.json_style,
         options: fallow_engine::project_config::ConfigFileOptions::new(
             dispatch.cli.allow_remote_extends,
-            &fallow_config::EnvSnapshot::capture(),
+            &env,
         ),
+        env: &env,
     })
 }
 

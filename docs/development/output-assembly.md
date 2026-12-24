@@ -44,8 +44,10 @@ duplication reports. The formatters take this information through the
 `crates/output/src/wire.rs` sets `summary.total_findings` to the sum of
 `summary.by_rule`. The combined and audit roots sum the section counts.
 `--changed-files` reads a JSON array of paths relative to the project root,
-applies the engine scope and records it in `_meta.scope`. The CLI rebuilds
-the counts and keeps the exit code of the analysis. It renders a saved
+applies the engine scope and records it in `_meta.scope`. It keeps each finding
+of an audit report, because the audit already limited its findings to the
+change, and adds no `_meta.scope`. The CLI rebuilds the counts and keeps the
+exit code of the analysis. It renders a saved
 `fix` report with the same summary renderer as a live preview.
 
 | Site | What it builds | Verdict |

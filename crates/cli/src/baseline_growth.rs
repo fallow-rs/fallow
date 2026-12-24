@@ -26,12 +26,16 @@
     reason = "the gate explains a non-zero exit on stderr, like the other CLI gates"
 )]
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
 
-use fallow_engine::baseline::BaselineKind;
-use fallow_engine::baseline_growth::{BaseBaselineError, BaselineGrowth, compare_files};
+use fallow_engine::baseline::{BaselineFile, BaselineKind};
+use fallow_engine::baseline_growth::{
+    BaseBaselineError, BaselineGrowth, compare_files, compare_v3_duplication, compare_v3_health,
+    v3_base_error,
+};
 use fallow_output::GateOutcome;
 
 /// The command that armed the gate, so only its envelope carries the entry.
@@ -296,7 +300,7 @@ fn judge(
     for target in targets {
         baselines.push(JudgedBaseline {
             path: target.path.to_path_buf(),
-            verdict: judge_one(target, &base.git_ref)?,
+            verdict: judge_one(root, target, &base.git_ref)?,
         });
     }
     Ok(GrowthGate { base, baselines })
@@ -331,7 +335,7 @@ fn resolve_base(root: &Path, flags: GrowthFlags<'_>) -> Result<ResolvedBase, Str
     })
 }
 
-fn judge_one(target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String> {
+fn judge_one(root: &Path, target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String> {
     let path = target.path;
     let head_text = fallow_engine::saved_file::read_saved_file_in_cwd(path).map_err(|error| {
         format!(
@@ -339,18 +343,66 @@ fn judge_one(target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String
             path.display()
         )
     })?;
+    if v3_kind(&head_text) == Some(target.kind) {
+        let mut advice =
+            BaselineFile::with_migration_path(fallow_types::MIGRATE_V4_HINT, path, root, None);
+        // A new save can accept new findings, so it is the step only for the
+        // health files that the migration cannot convert.
+        if target.kind == BaselineKind::Health {
+            let _ = write!(
+                advice,
+                " If the migration leaves the file unchanged, run `fallow health \
+                 --save-baseline {}`.",
+                path.display()
+            );
+        }
+        return Err(format!(
+            "--fail-on-baseline-growth needs a v4 baseline, and {} is a Fallow 3 baseline. {advice}",
+            path.display()
+        ));
+    }
     let base_text = fallow_engine::baseline_growth::read_baseline_at_ref(path, git_ref)
         .map_err(|error| base_error_message(&error, path, git_ref))?;
     let Some(base_text) = base_text else {
         return Ok(Verdict::New);
     };
-    let growth = compare_files(target.kind, &base_text, &head_text).map_err(|error| {
+    let growth = compare_with_base(target.kind, &base_text, &head_text).map_err(|error| {
         format!(
             "--fail-on-baseline-growth could not compare {} at {git_ref}: {error}",
             path.display()
         )
     })?;
     Ok(Verdict::Compared(growth))
+}
+
+/// The analysis of a v3 baseline file, or `None` for another file.
+fn v3_kind(text: &str) -> Option<BaselineKind> {
+    BaselineFile::legacy_kind(&serde_json::from_str(text).ok()?)
+}
+
+/// Compare the current baseline with the base file, which can still have the v3
+/// format in the pull request that migrates the project.
+fn compare_with_base(
+    kind: BaselineKind,
+    base_text: &str,
+    head_text: &str,
+) -> Result<BaselineGrowth, String> {
+    let Some(base_kind) = v3_kind(base_text) else {
+        return compare_files(kind, base_text, head_text);
+    };
+    if base_kind != kind {
+        return Err(v3_base_error("it is a baseline of another analysis"));
+    }
+    let base = serde_json::from_str(base_text).map_err(|error| error.to_string())?;
+    match kind {
+        BaselineKind::DeadCode => {
+            let base = crate::migrate::convert_dead_code_baseline(base)
+                .map_err(|reason| v3_base_error(&reason))?;
+            compare_files(kind, &base, head_text)
+        }
+        BaselineKind::Duplication => compare_v3_duplication(&base, head_text),
+        BaselineKind::Health => compare_v3_health(&base, head_text),
+    }
 }
 
 fn base_error_message(error: &BaseBaselineError, path: &Path, git_ref: &str) -> String {

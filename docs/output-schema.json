@@ -32489,7 +32489,7 @@
         },
         "gate_trips": {
           "type": "boolean",
-          "description": "True exactly when `unrecognised_format` is true, or\n`!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched or tightenable entry counts, and so\ndoes a file this command could not read as its own, which protects\nnothing at all.\nThe second half is suppressed by `change_scoped` and the first is not:\nwhich command wrote a file does not depend on how much of the project\nthe run looked at.\n\nA report can show `gate_trips: true` even with `--report-only`.\nA change-scoped audit cannot check a whole-project baseline.\nIf the caller requires that check, the command exits 2."
+          "description": "True when the run can judge the file and\n`!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched or tightenable entry counts. In a\nsaved v3 report this is also true when `unrecognised_format` is true.\n\nA type-aware run that is less complete than the run that saved the file\ncannot judge the file, so the value is false.\n\nA report can show `gate_trips: true` even with `--report-only`.\nA change-scoped audit cannot check a whole-project baseline.\nIf the caller requires that check, the command exits 2."
         },
         "moved_entries": {
           "type": "integer",
@@ -32497,15 +32497,15 @@
         },
         "unrecognised_format": {
           "type": "boolean",
-          "description": "True when the loaded file is not a baseline of the command that read it:\nit names another command in its top-level `kind`, or it names none and\ncarries no key this command's own format writes. Read this, not\n`baseline_entries == 0`, before telling anyone their baseline is the\nwrong file: a baseline saved from a project that had nothing to record\nis legitimately empty and is not a mistake.\n\nPresent only when true, so an envelope from a run that loaded its own\nbaseline is unchanged. All three commands set it, including `dead-code`,\nwhich classifies the file before its required fields could reject it.\nA file with no `kind` is the reading a baseline saved before that member\nexisted gets, which is why the keys remain the fallback."
+          "description": "Only in a saved v3 report: true when the loaded file was not a baseline\nof the command that read it, so the file suppressed nothing. A v4 run\nexits 2 for such a file and never writes this field.\n`fallow report --from` still reads it."
         },
         "saved_by": {
           "type": "string",
-          "description": "The command that saved the loaded file, when `unrecognised_format` is\ntrue and the file names a writer this version knows: `dead-code`,\n`duplication` or `health`, the token the file carries in its top-level `kind`.\n\nAbsent, never null, for this command's own baseline, for a file that\nnames no writer (an empty file, or a baseline saved before `kind`\nexisted) and for a `kind` token this version does not know. The value\nset is open: a later release can add a writer, so treat an unknown value\nas \"another command\". The CLI computes it once per loaded baseline and\nuses the same value for its stderr note."
+          "description": "Only in a saved v3 report: the command that saved the loaded file, when\n`unrecognised_format` is true and the file names a known command. A v4\nrun never writes this field. `fallow report --from` still reads it.\nTreat an unknown value as \"another command\"."
         },
         "format": {
           "type": "string",
-          "description": "`legacy` when the loaded baseline uses an old key form. For dead-code,\nthe file has no `identity`, so some entries hold a line. For `duplication`,\nsome entries use the clone key that older versions shared between\nunrelated groups whose code did not parse on its own. The run still\napplies the file. `--save-baseline` rewrites it with current keys.\nAbsent for a current baseline and on `health`. The value set is open."
+          "description": "Only in a saved v3 report: `legacy` when the loaded baseline used an old\nkey form. A v4 run exits 2 for such a file and never writes this field."
         },
         "scope_reasons": {
           "type": "array",
