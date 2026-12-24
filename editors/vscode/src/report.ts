@@ -109,6 +109,17 @@ function expand({ details, actions, finding_id }: Row) {
   return { ...details, actions, finding_id };
 }
 
+// A function over several limits has one row for each limit. The rows have the
+// same metrics and contributions, so the editor shows the first one.
+function oneRowPerFunction(rows: Wire.HealthFinding[]): Wire.HealthFinding[] {
+  const byFunction = new Map<string, Wire.HealthFinding>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.path, row.line, row.col, row.name]);
+    if (!byFunction.has(key)) byFunction.set(key, row);
+  }
+  return [...byFunction.values()];
+}
+
 // The tree groups check results by category and displays only complexity
 // rows in the health view.
 export function parseReport(text: string): unknown {
@@ -155,6 +166,7 @@ export function parseReport(text: string): unknown {
         ].includes(row.rule),
       )
       .map(expand);
+    report.findings = oneRowPerFunction(report.findings);
   }
   if (report.kind === "security" && report.findings)
     report.security_findings = report.findings.map(expand);
