@@ -255,6 +255,12 @@ impl SourceFacts {
         &self.type_exports
     }
 
+    /// The local names of the top-level import bindings, with the type-only
+    /// bindings.
+    pub(crate) fn import_locals(&self) -> impl Iterator<Item = &String> {
+        self.import_uses.keys()
+    }
+
     /// Check `after`, the edited text of the file at `path`. `deleted` holds
     /// the byte ranges of the deletions in the text before the edit. A member
     /// or a declaration inside one of these ranges may go; each other member
@@ -751,7 +757,9 @@ fn collect_module_facts(program: &Program<'_>, is_declaration_file: bool, facts:
     let root = scoping.root_scope_id();
     for symbol in scoping.symbol_ids() {
         if scoping.symbol_scope_id(symbol) != root
-            || !scoping.symbol_flags(symbol).contains(SymbolFlags::Import)
+            || !scoping
+                .symbol_flags(symbol)
+                .intersects(SymbolFlags::Import | SymbolFlags::TypeImport)
         {
             continue;
         }

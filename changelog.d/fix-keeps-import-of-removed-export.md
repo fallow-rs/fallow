@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow fix` keeps an export while an import that it cannot remove still names it.** In 4.0.0, `fix` could remove an export and keep its import when a file imported the name only to export it again, as in `import { type A } from './a'; export type { A };`. The fixed code then failed the type check with TS2459 or TS2305, and Node.js could stop at start. `fix` now keeps the export and the export list, and reports each of them with `skip_reason: "kept_import"` or `"kept_re_export"`. The check before the write also keeps an export when it rejects the removal of an import that names it. (Closes [#7496](https://github.com/fallow-rs/fallow/issues/7496))
