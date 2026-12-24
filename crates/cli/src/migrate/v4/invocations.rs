@@ -1941,7 +1941,13 @@ mod tests {
             assert_eq!(result.text.as_deref(), Some(after), "{before}");
             assert!(result.skipped.is_empty(), "{before}: {:?}", result.skipped);
         }
-        for skipped in ["npm run fallow dupes", "pnpm run fallow dupes"] {
+        for skipped in [
+            "npm run fallow dupes",
+            "pnpm run fallow dupes",
+            "bun --filter fallow check",
+            "bun run --cwd fallow check",
+            "yarn run --cwd fallow check",
+        ] {
             let result = rewrite_command(skipped);
             assert_eq!(result.text, None, "{skipped}");
             assert_eq!(result.skipped.len(), 1, "{skipped}");
