@@ -33,7 +33,9 @@ pub mod hooks;
 mod manager_prefix;
 pub mod node_test;
 pub mod nx_targets;
+mod path_tokens;
 use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
+pub use path_tokens::could_be_file_path;
 mod pnpm_flags;
 use pnpm_flags::skip_pnpm_flags;
 mod resolve;
@@ -2514,36 +2516,6 @@ fn is_env_assignment(token: &str) -> bool {
         let name = &token[..eq_pos];
         !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     })
-}
-
-/// Reject tokens whose syntax precludes a Unix path (GHA expressions,
-/// backslash escapes, malformed `[...]`). Used as a pre-filter before
-/// globset compilation and as a shared single-source-of-truth negative
-/// guard for sibling script extractors. Lenient: passes bare names
-/// without extensions (e.g. `deploy.log`, `Makefile`).
-pub fn could_be_file_path(token: &str) -> bool {
-    if token.contains("${{") || (token.contains("}}") && !token.contains("{{")) {
-        return false;
-    }
-
-    if token.contains('\\') {
-        return false;
-    }
-
-    if let Some(open) = token.find('[') {
-        let after_open = &token[open + 1..];
-        let close_offset = after_open.find(']');
-        if !matches!(close_offset, Some(offset) if offset > 0) {
-            return false;
-        }
-        // A path separator inside one bracket group is a JS array literal
-        // (`['a/b']` after quote stripping), not a route segment like `[id]`.
-        if close_offset.is_some_and(|offset| after_open[..offset].contains('/')) {
-            return false;
-        }
-    }
-
-    true
 }
 
 /// Check if a token looks like a file path (has a known extension or path separator).
