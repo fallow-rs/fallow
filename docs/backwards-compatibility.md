@@ -653,6 +653,14 @@ lists edits in `fixes` and reports zero findings.
 | `type-aware-projects` | `typeAware.projects` in `.fallowrc` |
 | `type-aware-require` | `typeAware.require` in `.fallowrc` |
 
+With `sarif: true`, the v4 Action uploads these code scanning categories:
+
+- Combined run (no `command`): `fallow/dead-code/`, `fallow/duplication/`, and `fallow/health/`.
+- `command: audit`: `fallow/audit/dead-code/`, `fallow/audit/duplication/`, `fallow/audit/health/`, and `fallow/audit/diff-risk/`.
+- Single-command run (`dead-code`, `duplication`, `health`, `architecture`, `security`): `fallow`.
+
+Older v3 runs uploaded `fallow` (for a combined run with the default `format: sarif`), `fallow/dupes/` (for a combined run with `sarif: true` and another `format`), and `fallow/audit/dupes/` (for `audit`). Because v4 no longer uploads to those old categories, their existing alerts stay open next to the new ones until you remove the old configuration. After the first v4 upload on the default branch, open **Security > Code scanning > Tool status** (or open a stale alert and click the default branch under **Affected branches**), select the stale configuration, and click **Delete configuration**. Keep the `fallow` configuration if another job still runs a single command, because that job still uploads to `fallow`.
+
 ### GitLab CI
 
 Use the v4 template with fallow 4. `FALLOW_VERSION` defaults to `^4`.

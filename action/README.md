@@ -175,6 +175,14 @@ SARIF upload uses GitHub Code Scanning. Code Scanning is available for public re
 
 The upload requires the job to grant `permissions: security-events: write`. Without it, `github/codeql-action/upload-sarif` fails the step. On public repositories, a missing permission fails the job. Add the permission alongside `sarif: true`.
 
+With `sarif: true`, the v4 Action uploads these categories:
+
+- Combined run (no `command`): `fallow/dead-code/`, `fallow/duplication/`, and `fallow/health/`.
+- `command: audit`: `fallow/audit/dead-code/`, `fallow/audit/duplication/`, `fallow/audit/health/`, and `fallow/audit/diff-risk/`.
+- Single-command run (`dead-code`, `duplication`, `health`, `architecture`, `security`): `fallow`.
+
+When you upgrade from v3 with `sarif: true`, run v4 once on the default branch and then delete the old code scanning configuration (`fallow`, `fallow/dupes/`, or `fallow/audit/dupes/`) under **Security > Code scanning > Tool status** so stale alerts do not remain open. Keep `fallow` if another job runs a single command, because that job still uses it.
+
 Inline review comments target the current PR file state (`side: RIGHT`). Findings on deleted lines are not modeled yet. fallow's diagnostics are current-state oriented in normal use.
 
 Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, retry, create/update, and clean-run skip policy live in Rust instead of the shell wrapper.
