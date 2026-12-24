@@ -8,8 +8,7 @@ use oxc_ast::ast::ImportPhase;
 /// can expose properties it does not name: a rest element captures every remaining
 /// property, and a computed key names one that cannot be read from source.
 ///
-/// Contrast `extract_destructured_names`, which silently drops a computed key. Here a
-/// single unnameable key makes the WHOLE pattern opaque, because a caller crediting
+/// A single unnameable key makes the WHOLE pattern opaque, because a caller crediting
 /// class members or module exports off it must abstain rather than credit only the
 /// keys it can see.
 ///
@@ -24,24 +23,6 @@ pub(super) fn destructured_static_keys(obj_pat: &ObjectPattern<'_>) -> Option<Ve
         .properties
         .iter()
         .map(|prop| prop.key.static_name().map(|name| name.text().into_owned()))
-        .collect()
-}
-
-/// The statically named keys of a destructuring pattern, SKIPPING any it cannot name.
-///
-/// Deliberately not `destructured_static_keys`: this one drops a computed key and
-/// keeps the rest, which is what callers tracking local bindings want. A caller that
-/// must know the pattern could expose an unnamed property has to abstain instead, and
-/// wants that function. An empty list can mean a rest element, so a caller that
-/// credits module exports wants that function too.
-pub(super) fn extract_destructured_names(obj_pat: &ObjectPattern<'_>) -> Vec<String> {
-    if obj_pat.rest.is_some() {
-        return Vec::new();
-    }
-    obj_pat
-        .properties
-        .iter()
-        .filter_map(|prop| prop.key.static_name().map(|n| n.text().into_owned()))
         .collect()
 }
 

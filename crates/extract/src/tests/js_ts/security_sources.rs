@@ -867,3 +867,78 @@ fn a_check_a_setting_and_an_own_address_give_no_source() {
         assert!(!has_source(&code, "next", path), "{init}");
     }
 }
+
+#[test]
+fn a_destructure_taints_the_local_name() {
+    for (code, local, path) in [
+        (
+            "async function h() { const { cmd } = await request.json(); }",
+            "cmd",
+            "request.body",
+        ),
+        (
+            "async function h() { const { data: { cmd } } = await request.json(); }",
+            "cmd",
+            "request.body",
+        ),
+        (
+            "async function h() { const { cmd } = await c.req.json().catch(() => ({})); }",
+            "cmd",
+            "c.req.body",
+        ),
+        (
+            "const { cmd } = JSON.parse(event.body);",
+            "cmd",
+            "event.body",
+        ),
+        ("const { cmd: command } = req.body;", "command", "req.body"),
+        ("const { cmd, ...others } = req.body;", "cmd", "req.body"),
+        ("const { cmd, ...others } = req.body;", "others", "req.body"),
+        (
+            "const { cmd, ...others } = req.body.user;",
+            "others",
+            "req.body",
+        ),
+        ("const { body: { cmd } } = req;", "cmd", "req.body"),
+        ("const { body } = req;", "body", "req.body"),
+        ("const { cmd } = req.body || {};", "cmd", "req.body"),
+        ("const { cmd } = req.body as Body;", "cmd", "req.body"),
+        (
+            "const { searchParams } = new URL(req.url);",
+            "searchParams",
+            "req.url",
+        ),
+        (
+            "const raw = req.body; const { cmd: command } = raw;",
+            "command",
+            "req.body",
+        ),
+        (
+            "app.post('/run', ({ body: input }) => {});",
+            "input",
+            "framework.request",
+        ),
+    ] {
+        assert!(has_source(code, local, path), "{code}");
+    }
+}
+
+#[test]
+fn a_destructure_does_not_taint_the_key_or_a_server_part() {
+    for (code, local, path) in [
+        ("const { cmd: command } = req.body;", "cmd", "req.body"),
+        ("const { origin } = new URL(req.url);", "origin", "req.url"),
+        (
+            "const { NEXT_PUBLIC_URL } = process.env;",
+            "NEXT_PUBLIC_URL",
+            "process.env",
+        ),
+        (
+            "async function h() { const { url } = await res.json(); }",
+            "url",
+            "res.body",
+        ),
+    ] {
+        assert!(!has_source(code, local, path), "{code}");
+    }
+}

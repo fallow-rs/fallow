@@ -7,14 +7,16 @@ use fallow_types::extract::TaintedBinding;
 #[path = "visit_impl_env_reads.rs"]
 mod visit_env_reads;
 
-use super::super::{ModuleInfoExtractor, extract_destructured_names};
+use super::super::ModuleInfoExtractor;
 use super::visit_security_sinks::canonical_call::CallForm;
+use super::visit_source_paths::destructured_source_paths;
+use super::visit_source_paths::value_operands::unwrap_value;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
     NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE, apply_source_return_path,
     binding_source_path_candidates, callback_params, callee_method_name,
-    collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
+    collect_chained_taint_idents, extract_function_body_final_return_expr,
     extract_object_pattern_bindings, function_body_has_use_server, function_like_params,
     is_framework_route_receiver_path, is_http_route_handler_name, is_route_registration_method,
     is_trpc_procedure_callee, is_trpc_procedure_method, last_callback_params,
@@ -43,6 +45,21 @@ fn type_reference_last_name<'a>(ty: &'a TSType<'_>) -> Option<&'a str> {
         TSTypeName::QualifiedName(name) => Some(name.right.name.as_str()),
         TSTypeName::ThisExpression(_) => None,
     }
+}
+
+/// The locals of an object pattern, each with the key path that it reads. A
+/// rest element has an empty path.
+fn destructured_locals(pattern: &ObjectPattern<'_>) -> Vec<(String, String)> {
+    let mut locals: Vec<(String, String)> = extract_object_pattern_bindings(pattern)
+        .into_iter()
+        .collect();
+    locals.sort_unstable();
+    if let Some(rest) = &pattern.rest
+        && let BindingPattern::BindingIdentifier(id) = &rest.argument
+    {
+        locals.push((id.name.to_string(), String::new()));
+    }
+    locals
 }
 
 impl ModuleInfoExtractor {
@@ -233,12 +250,12 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        let Expression::Identifier(ident) = unwrap_parens(init) else {
+        let Expression::Identifier(ident) = unwrap_value(init) else {
             return;
         };
         let idents = vec![ident.name.to_string()];
         let mut chained = Vec::new();
-        for local in extract_destructured_names(obj_pat) {
+        for (local, _) in destructured_locals(obj_pat) {
             chained.extend(self.chained_bindings_for_idents(&local, &idents));
         }
         for (binding, hop) in chained {
@@ -268,7 +285,7 @@ impl ModuleInfoExtractor {
                 self.record_tainted_param_binding(id.name.as_str(), source_path);
             }
             BindingPattern::ObjectPattern(obj_pat) => {
-                for local in extract_destructured_names(obj_pat) {
+                for (local, _) in destructured_locals(obj_pat) {
                     self.record_tainted_param_binding(&local, source_path);
                 }
             }
@@ -576,12 +593,10 @@ impl ModuleInfoExtractor {
         self.record_source_returning_function_helper(id.name.as_str(), &function.params, body);
     }
 
-    /// Record tainted-source bindings for `const { a, b } = <object>.<prop>`,
-    /// where the destructured initializer is a member-access chain (or bare
-    /// identifier root). Each bound local maps to the FULL flattened init path:
-    /// `const { id } = req.query` records `{ local: "id", source_path:
-    /// "req.query" }`. Rest patterns are skipped (whole-object capture is out of
-    /// the cheap scope). Nested patterns are not destructured.
+    /// Record tainted-source bindings for `const { a, b } = <source>`. Each local
+    /// name gets the path of the initializer: `const { id } = req.query` records
+    /// `{ local: "id", source_path: "req.query" }`. A renamed key, a nested pattern
+    /// and a rest element count too.
     pub(super) fn record_tainted_destructure_bindings(
         &mut self,
         obj_pat: &ObjectPattern<'_>,
@@ -593,17 +608,13 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        let Some(source_path) = destructure_source_path(expr) else {
-            return;
-        };
-        for local in extract_destructured_names(obj_pat) {
+        for (local, source_path) in destructured_source_paths(expr, &destructured_locals(obj_pat)) {
             self.push_tainted_binding(
                 TaintedBinding {
                     local,
-                    source_path: source_path.clone(),
-                    // The destructured initializer read (`req.query` in
-                    // `const { id } = req.query`); anchors the source node at the
-                    // real read line.
+                    source_path,
+                    // The initializer read (`req.query` in `const { id } = req.query`)
+                    // anchors the source node at the real read line.
                     source_span_start: expr.span().start,
                 },
                 DIRECT_TAINT_HOP,

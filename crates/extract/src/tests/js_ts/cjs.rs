@@ -24,7 +24,7 @@ fn require_destructured_with_rest_returns_empty() {
     assert_eq!(info.require_calls.len(), 1);
     assert!(
         info.require_calls[0].destructured_names.is_empty(),
-        "Rest element should cause extract_destructured_names to return empty vec"
+        "a rest element can read each name of the module"
     );
 }
 

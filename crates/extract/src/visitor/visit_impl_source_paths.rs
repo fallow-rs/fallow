@@ -9,7 +9,9 @@ use super::unwrap_static_expr;
 #[path = "visit_impl_value_operands.rs"]
 pub(super) mod value_operands;
 
-use value_operands::{request_reader_path, unwrap_value, value_operands};
+use value_operands::{
+    is_address_input_part, request_address, request_reader_path, unwrap_value, value_operands,
+};
 
 /// The most links a recorded receiver name holds (`a` plus 64 `.b`).
 ///
@@ -311,6 +313,78 @@ fn collect_binding_source_path_candidates(
     let value = value_operands(expr);
     for operand in value.operands {
         collect_binding_source_path_candidates(operand, selected || value.selects, out);
+    }
+}
+
+/// The most reads of one initializer that a destructure follows.
+const MAX_DESTRUCTURE_READS: usize = 8;
+
+/// The `(local, source path)` pairs of `const { <key>: <local> } = init`.
+/// Each local gets the path of the initializer first, then the path of its
+/// key: `const { body } = req` gives `req` and `req.body`. An empty key is a
+/// rest element.
+pub(super) fn destructured_source_paths(
+    init: &Expression<'_>,
+    locals: &[(String, String)],
+) -> Vec<(String, String)> {
+    let init = unwrap_value(init);
+    let address = request_address(init);
+    let mut bases = Vec::new();
+    collect_read_paths(address.unwrap_or(init), false, &mut bases);
+    let mut out = Vec::new();
+    for (local, key) in locals {
+        let first_key = key.split('.').next().unwrap_or_default();
+        if address.is_some() && !is_address_input_part(first_key) {
+            continue;
+        }
+        let mut paths = UniquePaths::default();
+        for base in &bases {
+            if address.is_some() {
+                paths.push(base.clone());
+                continue;
+            }
+            if key.is_empty() {
+                let prefix = request_read_prefix(base).map(str::to_string);
+                for path in std::iter::once(base.clone()).chain(prefix) {
+                    paths.push(path);
+                }
+                continue;
+            }
+            let full = format!("{base}.{key}");
+            if fallow_types::extract::is_public_env_path(&full) {
+                continue;
+            }
+            let prefix = request_read_prefix(&full).map(str::to_string);
+            for path in [base.clone(), full].into_iter().chain(prefix) {
+                paths.push(path);
+            }
+        }
+        out.extend(paths.paths.into_iter().map(|path| (local.clone(), path)));
+    }
+    out
+}
+
+/// The full path of each read that gives `expr` its value. A template or an
+/// object has no keys of the source, so only the selecting forms count.
+fn collect_read_paths(expr: &Expression<'_>, selected: bool, out: &mut Vec<String>) {
+    if out.len() >= MAX_DESTRUCTURE_READS {
+        return;
+    }
+    let expr = unwrap_value(expr);
+    let path = match expr {
+        Expression::CallExpression(call) => request_reader_path(call),
+        _ => flatten_member_path(expr),
+    };
+    if let Some(path) = path
+        && !(selected && is_env_path(&path))
+    {
+        out.push(path);
+    }
+    let value = value_operands(expr);
+    if value.selects {
+        for operand in value.operands {
+            collect_read_paths(operand, true, out);
+        }
     }
 }
 

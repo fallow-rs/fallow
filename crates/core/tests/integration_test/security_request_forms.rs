@@ -153,3 +153,38 @@ fn a_check_clears_only_the_address_that_it_reads() {
     ]);
     assert_eq!(paths, ["src/a-base.js", "src/a-fields.js"]);
 }
+
+#[test]
+fn a_destructure_of_request_input_is_traced() {
+    let paths = traced(&[
+        (
+            "app/b-body/route.js",
+            "export async function POST(request) { const { url } = await request.json(); return fetch(url); }",
+        ),
+        (
+            "app/b-nested/route.js",
+            "export async function POST(request) { const { data: { url } } = await request.json(); return fetch(url); }",
+        ),
+        (
+            "src/b-express.js",
+            "export function h(req, res) { const { next: target } = req.body; res.redirect(target); }",
+        ),
+        (
+            "src/b-hono.js",
+            r#"import { Hono } from "hono"; const app = new Hono(); app.post("/", async (c) => { const { url } = await c.req.json(); return fetch(url); });"#,
+        ),
+        (
+            "src/z-response.js",
+            r#"export async function h() { const res = await fetch("https://api.test/x"); const { next } = await res.json(); return fetch(next); }"#,
+        ),
+    ]);
+    assert_eq!(
+        paths,
+        [
+            "app/b-body/route.js",
+            "app/b-nested/route.js",
+            "src/b-express.js",
+            "src/b-hono.js",
+        ]
+    );
+}
