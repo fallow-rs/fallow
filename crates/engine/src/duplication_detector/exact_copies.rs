@@ -8,16 +8,18 @@
 //! In that mode the run thus also compares the corpus as `mode: exact` does,
 //! and the report gets the groups that no structural group covers.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fallow_config::{DetectionMode, DuplicationConfig, ResolvedNormalization};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::deepdive::{assign_handles, assign_handles_after, handle_counts, release_handles};
 use super::near::instances_cover;
 use super::normalize::NormalizationPlan;
 use super::tokenize::TypeStripping;
-use super::types::CloneGroup;
+use super::types::{CloneGroup, DuplicationReport};
+use super::{PreparedCorpus, apply_line_suppressions, detect_clones_in_mode, location, range_mask};
+use crate::suppress::Suppression;
 
 /// The config of the exact comparison that completes a run with `config`, or
 /// `None` when the run needs no second comparison.
@@ -39,6 +41,96 @@ pub(super) fn exact_copies_config(config: &DuplicationConfig) -> Option<Duplicat
     let same_tokens = plan(config) == plan(&exact)
         && TypeStripping::for_config(config) == TypeStripping::for_config(&exact);
     (!same_tokens).then_some(exact)
+}
+
+/// The clones of one comparison, before the filters of the report.
+pub(super) struct DetectedClones {
+    /// The counted groups, the statistics and the stale markers.
+    pub(super) report: DuplicationReport,
+    pub(super) near_groups: Vec<CloneGroup>,
+    pub(super) suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>>,
+    pub(super) ranges_by_file: FxHashMap<PathBuf, Vec<(usize, usize)>>,
+}
+
+impl DetectedClones {
+    /// Drop the clones that a marker hides, and give each group that is left
+    /// its location.
+    fn apply_markers(&mut self, root: &Path, config: &DuplicationConfig) {
+        apply_markers(
+            &mut self.report,
+            &self.ranges_by_file,
+            &self.suppressions_by_file,
+            root,
+            config,
+        );
+    }
+
+    /// Complete a structural comparison with the clones of the exact one.
+    /// Both went through [`Self::apply_markers`].
+    fn add_exact_copies(&mut self, exact: Self, config: &DuplicationConfig) {
+        let groups = &mut self.report.clone_groups;
+        add_uncovered_groups(groups, exact.report.clone_groups, |group| {
+            group.instances.len() >= config.min_occurrences
+                && location::meets_test_minimums(group, config)
+        });
+        remove_covered_groups(&mut self.near_groups, groups, |_, _| true);
+        // The exact comparison reads each token and each file that the
+        // structural one reads, so its totals are the size of the corpus.
+        let near_candidates_skipped = self.report.stats.near_candidates_skipped;
+        self.report.stats = exact.report.stats;
+        self.report.stats.near_candidates_skipped = near_candidates_skipped;
+        self.report.stats = crate::duplication::recompute_stats(&self.report);
+        // One comparison that uses a marker proves it.
+        self.report.stale_suppressions.retain(|stale| {
+            exact
+                .report
+                .stale_suppressions
+                .iter()
+                .any(|other| other.path == stale.path && other.line == stale.line)
+        });
+        self.suppressions_by_file.extend(exact.suppressions_by_file);
+        self.ranges_by_file.extend(exact.ranges_by_file);
+    }
+}
+
+/// Drop the clones that a suppression marker hides, and give each group that
+/// is left its location.
+pub(super) fn apply_markers(
+    report: &mut DuplicationReport,
+    ranges_by_file: &FxHashMap<PathBuf, Vec<(usize, usize)>>,
+    suppressions_by_file: &FxHashMap<PathBuf, Vec<Suppression>>,
+    root: &Path,
+    config: &DuplicationConfig,
+) {
+    if !ranges_by_file.is_empty() {
+        range_mask::drop_instances_in_ranges(report, ranges_by_file);
+    }
+    if !suppressions_by_file.is_empty() {
+        apply_line_suppressions(report, suppressions_by_file);
+    }
+    location::tag_locations(report, root, config);
+}
+
+/// Find the clones of the prepared corpus that no marker hides, in the mode of
+/// `config`.
+pub(super) fn detect_clones(
+    root: &Path,
+    config: &DuplicationConfig,
+    mut corpus: PreparedCorpus,
+    focus_files: Option<&FxHashSet<PathBuf>>,
+) -> DetectedClones {
+    let detect = |config: &DuplicationConfig, corpus| {
+        let mut clones = detect_clones_in_mode(config, corpus, focus_files);
+        clones.apply_markers(root, config);
+        clones
+    };
+    let Some((exact, exact_config)) = corpus.exact.take().zip(exact_copies_config(config)) else {
+        return detect(config, corpus);
+    };
+    let (mut clones, exact) =
+        rayon::join(|| detect(config, corpus), || detect(&exact_config, *exact));
+    clones.add_exact_copies(exact, config);
+    clones
 }
 
 /// Add the groups of `exact` that no group of `groups` covers. An added group
