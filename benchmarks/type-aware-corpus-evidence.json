@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-22T12:57:44.141Z",
+      "generated_at": "2026-12-24T15:40:52.015Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 3.59.1",
-        "sha256": "82c597db3efab98689772cc3ea174c0bfc416b053231aa1c2b085e62333b3b4a"
+        "version": "fallow 4.0.0",
+        "sha256": "0c4cce8c897ce44dfcd58559fb0188afa890c160f31f23e0f9d67ad8828a9de3"
       },
       "sidecar": {
-        "sha256": "df93bd834471169afe553b3dfeab90263c3077433374ec4b4d7ea7daba752f98"
+        "sha256": "615ca35abdffaee8ae2bd41ad036d505e623ed5ca254a044fb815a1451ffbfbe"
       },
       "runtime": {
         "platform": "darwin",
@@ -163,13 +163,13 @@
     },
     "evidence_producer": {
       "protocol_version": 21,
-      "sidecar_sha256": "df93bd834471169afe553b3dfeab90263c3077433374ec4b4d7ea7daba752f98",
-      "request_set_sha256": "7da6e00d04c1334bdcf42b8280269aeea0c129245e831f15d656a59fa1afd441",
-      "response_set_sha256": "4f835c48bf217d9064e41652124508f35e0d327a04ee5ddd12784c4b27735e4f"
+      "sidecar_sha256": "615ca35abdffaee8ae2bd41ad036d505e623ed5ca254a044fb815a1451ffbfbe",
+      "request_set_sha256": "7ad2e0d79e25a4109a9b67bee5f65aacfad12df0d7124b0348eed21ce04030d9",
+      "response_set_sha256": "ea83c0dc47b2c9102f143ecdf07dac23b9326b0a1b8dec312c569456bfddef14"
     },
     "adjudication": {
-      "decisions_sha256": "8506b7072b37c33af5621007474fcb833e01fa5fc1e75c033d796e82047306a1",
-      "reviewed_on": "2026-12-22",
+      "decisions_sha256": "756d105283dbac8950ff30330004c332fc5a5801e6ec5f0ada389b3376394ede",
+      "reviewed_on": "2026-12-24",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -204,9 +204,9 @@
           },
           {
             "project_id": "next.js",
-            "candidate_count": 63,
-            "candidate_set_sha256": "2fb305aad8c34007a288a35702c84a911e91d4b3b8cf52b4979ecf8607257212",
-            "evidence_sha256": "e85df9724f6a9bf49ed6ec9cd7e1fba16a2b88d2d8b7ea24b2010c2d2ec5f2ab",
+            "candidate_count": 29,
+            "candidate_set_sha256": "13f934da46da19a83e99214549db13852aee648ebc4fd6eedfc4e3c8e88b1c8f",
+            "evidence_sha256": "0c4c24f3332d65e926971b5ec81d368aaf8e31453d7c759d9fa5f8d13cefb684",
             "reviewer": "independent-source-review-next.js",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -222,9 +222,9 @@
           },
           {
             "project_id": "vite",
-            "candidate_count": 17,
-            "candidate_set_sha256": "b0c83b5e124dcde4ab48fda940e93547bb8f439dd2c3fb65915322ef1effbad2",
-            "evidence_sha256": "7d49ec33aa76506158fdbe471c42a2ad00b401f9dfce6dd052b8e788c5329db6",
+            "candidate_count": 16,
+            "candidate_set_sha256": "5a881668dde3105010c6af81570f65ef5f9594e1d649d23b80a839ae92d55c2e",
+            "evidence_sha256": "584e936ddebf91a986c8d4fb9dfea59b50902fb5bc311843ebb3566199ad3206",
             "reviewer": "independent-source-review-vite",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -268,29 +268,29 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 417,
+      "candidate_count": 376,
       "confirmed_used_count": 164,
-      "contract_preserved_count": 72,
-      "retained_count": 181,
+      "contract_preserved_count": 37,
+      "retained_count": 175,
       "truth_counts": {
         "used": 164,
-        "preserved": 72,
+        "preserved": 37,
         "unused": 2,
-        "indeterminate": 179
+        "indeterminate": 173
       },
       "confirmation_precision": 1,
       "correct_confirmed_count": 164,
-      "confirmation_yield": 0.393285,
-      "checked_candidate_count": 407,
-      "checked_confirmation_yield": 0.402948,
-      "blocking_diagnostics_count": 10,
-      "blocking_diagnostics_share": 0.023981,
-      "no_type_evidence_count": 181,
-      "no_type_evidence_share": 0.434053,
+      "confirmation_yield": 0.43617,
+      "checked_candidate_count": 370,
+      "checked_confirmation_yield": 0.443243,
+      "blocking_diagnostics_count": 6,
+      "blocking_diagnostics_share": 0.015957,
+      "no_type_evidence_count": 175,
+      "no_type_evidence_share": 0.465426,
       "blocked_projects": [
         {
           "project_id": "astro",
-          "blocked_candidate_count": 5,
+          "blocked_candidate_count": 1,
           "programs": [
             {
               "config": "packages/astro/e2e/fixtures/actions-blog/tsconfig.json",
@@ -419,15 +419,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.565947,
-      "adjudicated_truth_count": 238,
-      "adjudicated_truth_coverage": 0.570743,
+      "safe_resolution_yield": 0.534574,
+      "adjudicated_truth_count": 203,
+      "adjudicated_truth_coverage": 0.539894,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
-      "abstained_count": 108,
-      "abstention": 0.258993,
-      "unresolved_count": 73,
-      "unresolved": 0.17506
+      "abstained_count": 106,
+      "abstention": 0.281915,
+      "unresolved_count": 69,
+      "unresolved": 0.183511
     },
     "ignored_paths": [
       {
@@ -465,31 +465,32 @@
       "confirmed_feature_buckets": [
         "callback-inference",
         "exact-cross-file-symbol-use",
+        "framework-runtime",
         "generics",
         "plugin-api"
       ]
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 651.657,
-        "p95": 3132.495
+        "median": 301.29,
+        "p95": 1557.518
       },
       "refined_wall_ms": {
-        "median": 3097.399,
-        "p95": 14098.078
+        "median": 2020.125,
+        "p95": 6132.335
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 3235,
-        "p95": 10287.5
+        "median": 2895,
+        "p95": 7822.5
       },
       "marginal_wall_overhead_ms": {
-        "median": 2525.429,
-        "p95": 12014.14
+        "median": 1628.016,
+        "p95": 4427.476
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 525688,
-        "refined_p95": 2018246.4
+        "baseline_p95": 535481.6,
+        "refined_p95": 2212350.4
       },
       "program_counts": [
         2,
@@ -1353,27 +1354,27 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 206.5,
-          "p95": 1059.85
+          "median": 116.5,
+          "p95": 350.45
         },
         "project_setup": {
-          "median": 318.5,
-          "p95": 3347.2
+          "median": 166,
+          "p95": 1410.7
         },
         "symbol_scan": {
-          "median": 1743,
-          "p95": 7787.5
+          "median": 881,
+          "p95": 2633.4
         }
       },
       "reason_counts": {
         "abstract_declaration": 0,
         "accessor_pair": 16,
         "ambiguous_project": 0,
-        "blocking_diagnostics": 40,
+        "blocking_diagnostics": 24,
         "capacity": 0,
         "decorated_declaration": 0,
         "dynamic_behavior": 0,
-        "dynamic_member_access": 356,
+        "dynamic_member_access": 348,
         "evidence_limit": 0,
         "framework_contract_provenance": 0,
         "incomplete_project_coverage": 252,
@@ -1534,7 +1535,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1610,7 +1611,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1653,7 +1654,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1672,7 +1673,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1720,7 +1721,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1788,7 +1789,6 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference",
         "plugin-api"
       ]
     },
@@ -1813,7 +1813,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1851,7 +1851,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1899,7 +1899,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1985,7 +1985,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2053,7 +2053,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -2187,7 +2187,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2230,7 +2230,7 @@
         }
       ],
       "feature_buckets": [
-        "generics"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2254,7 +2254,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2365,7 +2365,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2499,7 +2499,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -2637,7 +2637,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2681,7 +2681,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2719,7 +2719,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2776,7 +2776,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2795,8 +2795,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference",
-        "generics"
+        "callback-inference"
       ]
     },
     {
@@ -2815,7 +2814,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2878,7 +2877,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2965,7 +2964,6 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference",
         "plugin-api"
       ]
     },
@@ -3038,7 +3036,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3095,7 +3093,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3114,7 +3112,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3138,7 +3136,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3311,7 +3309,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3330,7 +3328,7 @@
         }
       ],
       "feature_buckets": [
-        "generics"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3359,7 +3357,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3378,7 +3376,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3416,7 +3414,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3454,7 +3452,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3540,8 +3538,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference",
-        "generics"
+        "callback-inference"
       ]
     },
     {
@@ -3883,7 +3880,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3902,7 +3899,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3921,7 +3918,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4003,7 +4000,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4022,7 +4019,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4117,7 +4114,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4136,7 +4133,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4386,7 +4383,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4424,7 +4421,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4708,7 +4705,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4727,7 +4724,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4785,7 +4782,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4823,7 +4820,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4882,7 +4879,7 @@
         }
       ],
       "feature_buckets": [
-        "generics"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4901,7 +4898,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4939,7 +4936,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5002,7 +4999,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5118,7 +5115,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5175,7 +5172,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5294,7 +5291,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5349,25 +5346,6 @@
   ],
   "contract_preservations": [
     {
-      "key": "tac_013903889bbd99a0c977",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 33,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1238,
-          "col": 8,
-          "excerpt": "httpVersion: string;"
-        }
-      }
-    },
-    {
       "key": "tac_0466d9cd7cee435a883e",
       "project_id": "astro",
       "declaration": {
@@ -5383,82 +5361,6 @@
           "line": 312,
           "col": 1,
           "excerpt": "public devMatch(pathname?: string): Promise<DevMatch | undefined> | undefined {"
-        }
-      }
-    },
-    {
-      "key": "tac_06321d52f6aabde3b117",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 373,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 681,
-          "col": 8,
-          "excerpt": "getHeaderNames(): string[];"
-        }
-      }
-    },
-    {
-      "key": "tac_0b4c783bf7c9cee45c62",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 447,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 555,
-          "col": 8,
-          "excerpt": "useChunkedEncodingByDefault: boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_0f212a0dc03b8c04d15d",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 399,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 736,
-          "col": 8,
-          "excerpt": "flushHeaders(): void;"
-        }
-      }
-    },
-    {
-      "key": "tac_170e41f13879dead3891",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 237,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 571,
-          "col": 8,
-          "excerpt": "readonly connection: net.Socket | null;"
         }
       }
     },
@@ -5482,25 +5384,6 @@
       }
     },
     {
-      "key": "tac_1e91adf4f7bb023612a9",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 34,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1239,
-          "col": 8,
-          "excerpt": "httpVersionMajor: number;"
-        }
-      }
-    },
-    {
       "key": "tac_1fae592879239098c531",
       "project_id": "next.js",
       "declaration": {
@@ -5516,25 +5399,6 @@
           "line": 26,
           "col": 2,
           "excerpt": "respondWith(response: Response | Promise<Response>): void {"
-        }
-      }
-    },
-    {
-      "key": "tac_24ea9988a49988cb65e5",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 463,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 630,
-          "col": 8,
-          "excerpt": "setHeaders(headers: Headers | Map<string, number | string | readonly string[]>): this;"
         }
       }
     },
@@ -5573,25 +5437,6 @@
           "line": 247,
           "col": 1,
           "excerpt": "abstract getName(): string;"
-        }
-      }
-    },
-    {
-      "key": "tac_34793ae5331bb305da1b",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 115,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1264,
-          "col": 8,
-          "excerpt": "complete: boolean;"
         }
       }
     },
@@ -5653,44 +5498,6 @@
       }
     },
     {
-      "key": "tac_4099bcbb6f67abda2936",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 119,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1355,
-          "col": 8,
-          "excerpt": "trailers: NodeJS.Dict<string>;"
-        }
-      }
-    },
-    {
-      "key": "tac_411dec8ac4c99c53e7a5",
-      "project_id": "vite",
-      "declaration": {
-        "path": "packages/vite/src/node/server/pluginContainer.ts",
-        "line": 1156,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/rolldown/dist/shared/define-config-8qWQAt7e.d.mts",
-          "line": 2530,
-          "col": 2,
-          "excerpt": "getCombinedSourcemap(): SourceMap;"
-        }
-      }
-    },
-    {
       "key": "tac_42c1a7177f9378d63930",
       "project_id": "svelte",
       "declaration": {
@@ -5706,25 +5513,6 @@
           "line": 44951,
           "col": 4,
           "excerpt": "values(): URLSearchParamsIterator<string>;"
-        }
-      }
-    },
-    {
-      "key": "tac_450b4464cb3fc6dee379",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 427,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 843,
-          "col": 8,
-          "excerpt": "writeContinue(callback?: () => void): void;"
         }
       }
     },
@@ -5748,25 +5536,6 @@
       }
     },
     {
-      "key": "tac_4b80eb4c1453eedf8b25",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 431,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 976,
-          "col": 8,
-          "excerpt": "writeProcessing(callback?: () => void): void;"
-        }
-      }
-    },
-    {
       "key": "tac_4cb0db123952a439e74f",
       "project_id": "next.js",
       "declaration": {
@@ -5782,25 +5551,6 @@
           "line": 74,
           "col": 2,
           "excerpt": "abstract hasHeader(name: string): boolean"
-        }
-      }
-    },
-    {
-      "key": "tac_50b24578ce241826828f",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 135,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1373,
-          "col": 8,
-          "excerpt": "setTimeout(msecs: number, callback?: () => void): this;"
         }
       }
     },
@@ -5843,25 +5593,6 @@
       }
     },
     {
-      "key": "tac_6160b66f59131a415cc7",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 423,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 837,
-          "col": 8,
-          "excerpt": "detachSocket(socket: net.Socket): void;"
-        }
-      }
-    },
-    {
       "key": "tac_636bd9484a64e6c9d56e",
       "project_id": "next.js",
       "declaration": {
@@ -5877,44 +5608,6 @@
           "line": 62,
           "col": 2,
           "excerpt": "abstract removeHeader(name: string): this"
-        }
-      }
-    },
-    {
-      "key": "tac_64be55f3485fe60143a7",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 131,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1350,
-          "col": 8,
-          "excerpt": "rawHeaders: string[];"
-        }
-      }
-    },
-    {
-      "key": "tac_65c2977010442fd05dab",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 415,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 552,
-          "col": 8,
-          "excerpt": "readonly req: Request;"
         }
       }
     },
@@ -5976,25 +5669,6 @@
       }
     },
     {
-      "key": "tac_8007285dad0390b87006",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 395,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 701,
-          "col": 8,
-          "excerpt": "removeHeader(name: string): void;"
-        }
-      }
-    },
-    {
       "key": "tac_80c071d6b900ab414590",
       "project_id": "astro",
       "declaration": {
@@ -6010,63 +5684,6 @@
           "line": 197,
           "col": 1,
           "excerpt": "public abstract isDev(): boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_80deab523f7d9186466e",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 79,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1325,
-          "col": 8,
-          "excerpt": "headersDistinct: NodeJS.Dict<string[]>;"
-        }
-      }
-    },
-    {
-      "key": "tac_8363aec4651ab664d2f2",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 104,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1270,
-          "col": 8,
-          "excerpt": "connection: net.Socket;"
-        }
-      }
-    },
-    {
-      "key": "tac_885a0d1fb86652aba6d0",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 281,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/stream.d.ts",
-          "line": 852,
-          "col": 12,
-          "excerpt": "_write(chunk: any, encoding: BufferEncoding, callback: (error?: Error | null) => void): void;"
         }
       }
     },
@@ -6242,63 +5859,6 @@
       }
     },
     {
-      "key": "tac_aa45d110220f46b148f1",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 419,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 836,
-          "col": 8,
-          "excerpt": "assignSocket(socket: net.Socket): void;"
-        }
-      }
-    },
-    {
-      "key": "tac_ab336dbb931dc06fdf58",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 407,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 834,
-          "col": 8,
-          "excerpt": "strictContentLength: boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_b41ef33bbaf74e46c389",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 361,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 691,
-          "col": 8,
-          "excerpt": "hasHeader(name: string): boolean;"
-        }
-      }
-    },
-    {
       "key": "tac_bb1ae2ee5245c0c9d89a",
       "project_id": "svelte",
       "declaration": {
@@ -6314,63 +5874,6 @@
           "line": 37332,
           "col": 4,
           "excerpt": "hostname: string;"
-        }
-      }
-    },
-    {
-      "key": "tac_bc0e8493f8ac67aebcef",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 214,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 646,
-          "col": 8,
-          "excerpt": "appendHeader(name: string, value: string | readonly string[]): this;"
-        }
-      }
-    },
-    {
-      "key": "tac_c1fc3c56b426e1248ba7",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 439,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 553,
-          "col": 8,
-          "excerpt": "chunkedEncoding: boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_c2bf3bf4f1896e7585c9",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 111,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1229,
-          "col": 8,
-          "excerpt": "aborted: boolean;"
         }
       }
     },
@@ -6394,25 +5897,6 @@
       }
     },
     {
-      "key": "tac_cf0be0753a905c2437a2",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 411,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 877,
-          "col": 8,
-          "excerpt": "writeEarlyHints(hints: Record<string, string | string[]>, callback?: () => void): void;"
-        }
-      }
-    },
-    {
       "key": "tac_cffd22bb5e664bcc7eb7",
       "project_id": "svelte",
       "declaration": {
@@ -6428,25 +5912,6 @@
           "line": 37387,
           "col": 4,
           "excerpt": "username: string;"
-        }
-      }
-    },
-    {
-      "key": "tac_d0b9a08fc10e8b60b337",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 459,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 723,
-          "col": 8,
-          "excerpt": "addTrailers(headers: OutgoingHttpHeaders | ReadonlyArray<[string, string]>): void;"
         }
       }
     },
@@ -6489,25 +5954,6 @@
       }
     },
     {
-      "key": "tac_d52d79bbbfede9c8bc7b",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 90,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/stream.d.ts",
-          "line": 175,
-          "col": 12,
-          "excerpt": "_read(size: number): void;"
-        }
-      }
-    },
-    {
       "key": "tac_d91308d5519ee421c2bb",
       "project_id": "next.js",
       "declaration": {
@@ -6523,44 +5969,6 @@
           "line": 72,
           "col": 2,
           "excerpt": "abstract getHeaderValues(name: string): string[] | undefined"
-        }
-      }
-    },
-    {
-      "key": "tac_dd34fe3408b226eb2b48",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 443,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 554,
-          "col": 8,
-          "excerpt": "shouldKeepAlive: boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_df5f506f91cbad8362f6",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 123,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1362,
-          "col": 8,
-          "excerpt": "trailersDistinct: NodeJS.Dict<string[]>;"
         }
       }
     },
@@ -6622,63 +6030,6 @@
       }
     },
     {
-      "key": "tac_e7ec9a12795e0d4cb9c7",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 35,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1240,
-          "col": 8,
-          "excerpt": "httpVersionMinor: number;"
-        }
-      }
-    },
-    {
-      "key": "tac_ec9013d96c25a38766a0",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 127,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 1368,
-          "col": 8,
-          "excerpt": "rawTrailers: string[];"
-        }
-      }
-    },
-    {
-      "key": "tac_f60dde147dcda2fb1f31",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 451,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 556,
-          "col": 8,
-          "excerpt": "sendDate: boolean;"
-        }
-      }
-    },
-    {
       "key": "tac_f735a5286d5833fb4ba3",
       "project_id": "next.js",
       "declaration": {
@@ -6694,25 +6045,6 @@
           "line": 37555,
           "col": 4,
           "excerpt": "set(name: string, value: string): void;"
-        }
-      }
-    },
-    {
-      "key": "tac_ff86b49e4054121b76fe",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/lib/mock-request.ts",
-        "line": 455,
-        "col": 2
-      },
-      "contract": {
-        "relation": "interface-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@types/node/http.d.ts",
-          "line": 585,
-          "col": 8,
-          "excerpt": "setTimeout(msecs: number, callback?: () => void): this;"
         }
       }
     }
