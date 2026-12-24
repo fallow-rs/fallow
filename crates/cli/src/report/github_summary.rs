@@ -8,19 +8,28 @@
 #[path = "github_summary_check_sections.rs"]
 mod check_sections;
 use check_sections::check_sections_core;
+#[path = "github_summary_comments.rs"]
+mod comment_sections;
 #[path = "github_summary_component_health.rs"]
 mod component_health;
 #[path = "github_summary_fix.rs"]
 mod fix_summary;
 #[path = "github_summary_frameworks.rs"]
 mod frameworks;
+#[path = "github_summary_health_runtime.rs"]
+mod health_runtime;
 #[path = "github_summary_runtime_footer.rs"]
 mod runtime_footer;
 use frameworks::check_sections_frameworks_and_hygiene;
 
 pub use fix_summary::render_fix_summary;
 
+use comment_sections::{
+    duplication_comment_sections, gate_failed_on_unlisted_finding, health_comment_sections,
+    remaining_functions_above,
+};
 use component_health::{component_shape_sections, prop_drilling_section};
+use health_runtime::{has_runtime_rows, render_health_with_runtime};
 use runtime_footer::health_runtime_footer;
 
 use std::fmt::Write as _;
@@ -909,6 +918,16 @@ fn duplication_details(env: &Value) -> String {
 
 #[must_use]
 fn render_duplication_summary(env: &Value) -> String {
+    let body = render_clone_summary(env);
+    let comments = duplication_comment_sections(env);
+    if comments.is_empty() {
+        body
+    } else {
+        format!("{body}\n{}", comments.trim_end())
+    }
+}
+
+fn render_clone_summary(env: &Value) -> String {
     let stats = env.get("stats").cloned().unwrap_or(Value::Null);
     if u(&stats, "clone_groups") == 0 {
         return format!(
@@ -1260,98 +1279,21 @@ fn prod_phrase(complex: usize, prod: usize) -> String {
     }
 }
 
-fn render_health_with_runtime(env: &Value, complex: usize) -> String {
-    let runtime = env.get("runtime_coverage").cloned().unwrap_or(Value::Null);
-    let prod_findings: Vec<&Value> = arr(&runtime, "findings").collect();
-    let hot_paths: Vec<&Value> = arr(&runtime, "hot_paths").collect();
-    let prod = prod_findings.len();
-    let hot = hot_paths.len();
-    let mut out = String::from("## Fallow health report\n\n");
-    if complex == 0 && prod == 0 {
-        let _ = write!(out, "> [!NOTE]\n> **No failing health findings**\n\n");
-    } else {
-        let _ = write!(
-            out,
-            "> [!WARNING]\n> **{}**\n\n",
-            prod_phrase(complex, prod),
-        );
-    }
-    if complex > 0 {
-        let findings: Vec<&Value> = arr(env, "findings").collect();
-        let _ = write!(
-            out,
-            "### Complexity\n\n{COMPLEXITY_TABLE_HEADER}{}",
-            complexity_rows(&findings, 25),
-        );
-        if complex > 25 {
-            let _ = write!(
-                out,
-                "\n\n> {} more complexity findings - run `fallow health` locally for the full list",
-                complex - 25,
-            );
-        }
-    }
-    if prod > 0 {
-        if complex > 0 {
-            out.push_str("\n\n");
-        }
-        out.push_str("### Runtime Coverage\n\n| File | Function | Verdict | Invocations | Confidence |\n|:-----|:---------|:--------|------------:|:-----------|\n");
-        out.push_str(
-            &prod_findings
-                .iter()
-                .take(25)
-                .map(|finding| runtime_finding_row(finding))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        if prod > 25 {
-            let _ = write!(
-                out,
-                "\n\n> {} more runtime coverage findings - run `fallow health` locally for the full list",
-                prod - 25,
-            );
-        }
-    }
-    if hot > 0 {
-        if complex > 0 || prod > 0 {
-            out.push_str("\n\n");
-        }
-        out.push_str("### Hot Paths\n\n| File | Function | Invocations | Percentile |\n|:-----|:---------|------------:|-----------:|\n");
-        out.push_str(
-            &hot_paths
-                .iter()
-                .take(10)
-                .map(|path| {
-                    format!(
-                        "| {} | {} | {} | {} |",
-                        path_line_cell(path),
-                        code_cell(path, "function"),
-                        num(path, "invocations"),
-                        num(path, "percentile"),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        if hot > 10 {
-            let _ = write!(out, "\n\n> {} more hot paths in the full report", hot - 10);
-        }
-    }
-    out.push_str(&health_runtime_footer(env, complex, prod, hot, &runtime));
-    out
-}
-
 #[must_use]
 fn render_health_summary(env: &Value) -> String {
     let complex = arr(env, "findings").count();
-    let runtime = env.get("runtime_coverage").cloned().unwrap_or(Value::Null);
-    let prod = arr(&runtime, "findings").count();
-    let hot = arr(&runtime, "hot_paths").count();
-    let body = if prod == 0 && hot == 0 {
-        render_health_complexity_only(env, complex)
-    } else {
+    let mut body = if has_runtime_rows(&env["runtime_coverage"]) {
         render_health_with_runtime(env, complex)
+    } else {
+        render_health_complexity_only(env, complex)
     };
+    let comments = health_comment_sections(env);
+    if !comments.is_empty() {
+        let _ = write!(body, "\n{}", comments.trim_end());
+    }
+    if gate_failed_on_unlisted_finding(env) {
+        body.push_str("\n\n> [!WARNING]\n> The `health-findings` gate failed on a finding that this summary does not list. Run `fallow health --complexity` to see complexity findings and invalid threshold override comments, or `fallow health --css` to see styling findings.");
+    }
     let groups = fallow_output::build_health_groups_markdown(env, "");
     if groups.is_empty() {
         format!("{}{body}", health_score_header(env))

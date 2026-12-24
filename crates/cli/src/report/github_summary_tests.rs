@@ -4,7 +4,8 @@ use fallow_types::finding_meta::counted_result_finding_metas;
 
 use super::{
     DEAD_CODE_CATEGORIES, LinkContext, display_summary_path, render_audit_summary,
-    render_check_summary, render_combined_summary, render_health_summary,
+    render_check_summary, render_combined_summary, render_duplication_summary,
+    render_health_summary,
 };
 
 /// One listed complexity finding.
@@ -675,6 +676,79 @@ fn combined_summary_counts_broader_health_categories() {
     assert!(out.contains("| Prop drilling | 1 |"), "{out}");
     assert!(out.contains("| Untested files | 1 |"), "{out}");
     assert!(out.contains("| Untested exports | 1 |"), "{out}");
+}
+
+/// A comment finding can fail the gate of a run that has no clone and no
+/// complex function, so each summary must show it.
+#[test]
+fn summaries_show_the_comment_findings() {
+    let duplication = serde_json::json!({
+        "clone_groups": [],
+        "stats": { "clone_groups": 0, "total_files": 3 },
+        "range_marker_problems": [{
+            "path": "src/a.ts", "line": 4, "problem": "unsupported_kind",
+            "token": "unused-export", "effective_severity": "error"
+        }],
+        "stale_suppressions": [{
+            "path": "src/b.ts", "line": 9, "col": 0, "effective_severity": "error",
+            "origin": { "type": "comment", "finding_kind": "code-duplication" }
+        }]
+    });
+    let health = serde_json::json!({
+        "summary": { "functions_analyzed": 2, "functions_above_threshold": 0 },
+        "findings": [],
+        "threshold_findings": [{
+            "path": "src/c.ts", "line": 5, "problem": "invalid_key",
+            "token": "complexity", "effective_severity": "error"
+        }]
+    });
+
+    let out = render_duplication_summary(&duplication);
+    assert!(out.contains("Invalid suppression markers (1)"), "{out}");
+    assert!(
+        out.contains("| `src/a.ts:4` | range markers support only"),
+        "{out}"
+    );
+    assert!(out.contains("(`unused-export`) |"), "{out}");
+    assert!(
+        out.contains("| `src/b.ts` | 9 | `code-duplication` |"),
+        "{out}"
+    );
+
+    let out = render_health_summary(&health);
+    assert!(out.contains("Invalid threshold overrides (1)"), "{out}");
+    assert!(out.contains("| `src/c.ts:5` |"), "{out}");
+    assert!(out.contains("(`complexity`) |"), "{out}");
+
+    // `--score` counts the comment in the gate and does not list it.
+    let mut score = serde_json::json!({
+        "summary": { "functions_analyzed": 2, "functions_above_threshold": 0 },
+        "gate_outcomes": { "health-findings": { "status": "fail" } }
+    });
+    let note = "failed on a finding that this summary does not list";
+    let out = render_health_summary(&score);
+    assert!(out.contains(note), "{out}");
+    // A narrowed report keeps the gate of the original run.
+    score["_meta"] = serde_json::json!({ "scope": { "kind": "changed-files" } });
+    let out = render_health_summary(&score);
+    assert!(!out.contains(note), "{out}");
+    score["_meta"] = serde_json::json!({});
+    score["gate_outcomes"]["health-findings"]["status"] = "pass".into();
+    let out = render_health_summary(&score);
+    assert!(!out.contains(note), "{out}");
+
+    let out = render_combined_summary(
+        &serde_json::json!({
+            "check": { "total_findings": 0 },
+            "duplication": duplication,
+            "health": { "summary": {}, "findings": [] }
+        }),
+        &no_links(),
+    );
+    assert!(!out.contains("Quality gate passed"), "{out}");
+    assert!(out.contains("2 duplication comment findings."), "{out}");
+    assert!(out.contains("| Invalid suppression markers | 1 |"), "{out}");
+    assert!(out.contains("| Stale suppressions | 1 |"), "{out}");
 }
 
 /// Legacy v3 combined envelopes without `sections` or `remaining_findings`

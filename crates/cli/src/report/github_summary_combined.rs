@@ -12,6 +12,9 @@ const COMBINED_TITLE: &str = "## Fallow combined report\n\n";
 struct CombinedCounts {
     check: usize,
     duplication: usize,
+    /// Invalid suppression markers and stale suppressions of the duplication
+    /// section.
+    duplication_comments: usize,
     /// Distinct complexity units (functions or files) above threshold after
     /// the baseline, when known.
     complex_units: usize,
@@ -46,7 +49,11 @@ impl CombinedCounts {
     }
 
     fn total(&self) -> usize {
-        self.check + self.duplication + self.health() + self.unlisted_complex_units
+        self.check
+            + self.duplication
+            + self.duplication_comments
+            + self.health()
+            + self.unlisted_complex_units
     }
 }
 
@@ -106,6 +113,20 @@ fn other_health_categories(env: &Value, health: &Value) -> [(&'static str, usize
     ]
 }
 
+fn duplication_comment_categories(env: &Value) -> [(&'static str, usize); 2] {
+    let count = |key| {
+        env.get("duplication")
+            .map_or(0, |duplication| arr(duplication, key).count())
+    };
+    [
+        (
+            "Invalid suppression markers",
+            count("range_marker_problems"),
+        ),
+        ("Stale suppressions", count("stale_suppressions")),
+    ]
+}
+
 fn complexity_unit_key(row: &Value) -> (&str, u64, u64, &str) {
     (
         s(row, "path"),
@@ -133,6 +154,10 @@ fn combined_counts(env: &Value) -> CombinedCounts {
             .count()
             .saturating_add(u(duplication, "clone_groups_omitted") as usize)
     });
+    let duplication_comments = duplication_comment_categories(env)
+        .into_iter()
+        .map(|(_, count)| count)
+        .sum();
     let health = env.get("health").cloned().unwrap_or(Value::Null);
     let summary = health.get("summary").cloned().unwrap_or(Value::Null);
     let listed_rows: Vec<&Value> = arr(&health, "findings").collect();
@@ -188,6 +213,7 @@ fn combined_counts(env: &Value) -> CombinedCounts {
     CombinedCounts {
         check,
         duplication,
+        duplication_comments,
         complex_units,
         complex_findings,
         unlisted_complex_units,
@@ -287,6 +313,13 @@ fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     }
     if counts.duplication > 0 {
         parts.push(noun(counts.duplication, "clone group", "clone groups"));
+    }
+    if counts.duplication_comments > 0 {
+        parts.push(noun(
+            counts.duplication_comments,
+            "duplication comment finding",
+            "duplication comment findings",
+        ));
     }
     if counts.unlisted_complex_units > 0 {
         parts.push(noun(
@@ -428,6 +461,28 @@ fn combined_duplication_breakdown(
     )
 }
 
+fn combined_duplication_comments_breakdown(env: &Value, counts: &CombinedCounts) -> String {
+    if counts.duplication_comments == 0 {
+        return String::new();
+    }
+    format!(
+        "<details>\n<summary><strong><a href=\"{SUPPRESSION_DOCS}\">Duplication comments</a> ({})</strong></summary>\n\n{}\n\n</details>\n\n",
+        counts.duplication_comments,
+        category_table(&duplication_comment_categories(env)),
+    )
+}
+
+/// The categories that have a finding, with their counts.
+fn category_table(categories: &[(&str, usize)]) -> String {
+    let rows = categories
+        .iter()
+        .filter(|&&(_, count)| count > 0)
+        .map(|(label, count)| format!("| {label} | {count} |"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("| Category | Count |\n|:---------|------:|\n{rows}")
+}
+
 fn complexity_breakdown_label(summary: &Value, counts: &CombinedCounts) -> String {
     let accepted = baselined_complexity(summary)
         .filter(|&(_, accepted)| accepted > 0)
@@ -556,15 +611,10 @@ fn combined_other_health_breakdown(env: &Value, counts: &CombinedCounts) -> Stri
         return String::new();
     }
     let health = env.get("health").cloned().unwrap_or(Value::Null);
-    let rows = other_health_categories(env, &health)
-        .into_iter()
-        .filter(|&(_, count)| count > 0)
-        .map(|(label, count)| format!("| {label} | {count} |"))
-        .collect::<Vec<_>>()
-        .join("\n");
     format!(
-        "<details>\n<summary><strong><a href=\"{HEALTH_DOCS}\">Health categories</a> ({})</strong></summary>\n\n| Category | Count |\n|:---------|------:|\n{rows}\n\n</details>\n\n",
+        "<details>\n<summary><strong><a href=\"{HEALTH_DOCS}\">Health categories</a> ({})</strong></summary>\n\n{}\n\n</details>\n\n",
         counts.other_health,
+        category_table(&other_health_categories(env, &health)),
     )
 }
 
@@ -751,10 +801,11 @@ pub(super) fn render_combined_summary(env: &Value, links: &LinkContext) -> Strin
             ("WARNING", "Review needed")
         };
         format!(
-            "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}{}",
+            "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}{}{}",
             combined_status_line(env, &counts),
             combined_check_breakdown(env, &counts),
             combined_duplication_breakdown(env, &counts, links),
+            combined_duplication_comments_breakdown(env, &counts),
             combined_complexity_breakdown(env, &counts),
             combined_other_health_breakdown(env, &counts),
             combined_runtime_breakdown(env, &counts),
