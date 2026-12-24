@@ -42,12 +42,16 @@ fn fix_report(call: &FixCall, token: super::embedded::Token) -> super::embedded:
         approval,
         write_gate,
     } = call;
-    let options = analysis(
+    let mut options = analysis(
         super::api_runtime::shared_params!(params),
         params.production,
         params.workspace.as_deref(),
         token,
     );
+    options.ambient_diff_file = options
+        .host
+        .as_ref()
+        .and_then(|host| super::api_runtime::env_diff_file(&host.env));
     let context = api::analysis_context::resolve_programmatic_analysis_context(&options)?;
     let reload = || {
         let run = api::run::resolve_programmatic_run(&options, &ProgrammaticEntry::DeadCode)?;
@@ -99,10 +103,10 @@ fn fix_report(call: &FixCall, token: super::embedded::Token) -> super::embedded:
         no_create_config: params.no_create_config.unwrap_or(false),
         scope: &scope,
         workspace,
-        diff: None,
+        diff: context.diff_with_text(),
         changed_since: |root, base| fallow_engine::changed_files::changed_files(root, base).ok(),
         report_baselines: |_| {},
-        baselines: &fallow_engine::change_scope::PackageBaselineCache::new(),
+        baselines: context.package_baselines(),
         seed: |root| {
             use api::runtime::config_seed;
             config_seed::build_json_config(&config_seed::detect_project(root))
@@ -115,7 +119,9 @@ fn fix_report(call: &FixCall, token: super::embedded::Token) -> super::embedded:
         },
     };
     let output = api::fix::run(&request)?;
-    let mut report = output.report().into_envelope().map_err(serialization)?;
+    let mut report = output.report();
+    report.request_outcomes = context.request_outcomes();
+    let mut report = report.into_envelope().map_err(serialization)?;
     if output.exit_code != 0 {
         report["exit_code"] = output.exit_code.into();
     }

@@ -53,6 +53,8 @@ pub struct ProgrammaticAnalysisContext {
     pub(crate) threads: usize,
     pub(crate) pool: rayon::ThreadPool,
     pub(crate) diff: Option<DiffIndex>,
+    /// The text that `diff` came from.
+    pub(crate) diff_text: Option<String>,
     /// What became of the diff request, for the envelope's `request_outcomes`.
     pub(crate) diff_request: Option<RequestOutcome>,
     pub(crate) production_override: Option<bool>,
@@ -95,6 +97,7 @@ pub fn resolve_programmatic_analysis_context(
         root,
         pool,
         diff,
+        diff_text,
         diff_request,
         ..
     } = resolve_context(options)?;
@@ -117,6 +120,7 @@ pub fn resolve_programmatic_analysis_context(
         threads,
         pool,
         diff,
+        diff_text,
         diff_request,
         production_override: options
             .production_override
@@ -186,6 +190,19 @@ impl ProgrammaticAnalysisContext {
     #[must_use]
     pub const fn diff_index(&self) -> Option<&DiffIndex> {
         self.diff.as_ref()
+    }
+
+    /// The diff of this call and the text that it came from, if one applied.
+    #[must_use]
+    pub fn diff_with_text(&self) -> Option<(&DiffIndex, &str)> {
+        self.diff.as_ref().zip(self.diff_text.as_deref())
+    }
+
+    /// The package baselines that the analyses of this call share. Their
+    /// outcome is part of [`Self::request_outcomes`].
+    #[must_use]
+    pub const fn package_baselines(&self) -> &PackageBaselineCache {
+        &self.package_baselines
     }
 
     /// The call's `request_outcomes`, or `None` when it was asked for nothing.
