@@ -186,8 +186,8 @@ impl ModuleInfoExtractor {
                 self.extract_enum_declaration_export(enumd);
             }
             Declaration::TSNamespaceDeclaration(namespace) => {
-                let structurally_type_only =
-                    !namespace.declare && !namespace_is_instantiated(namespace);
+                let is_type_only = namespace_is_type_only(namespace);
+                let structurally_type_only = is_type_only && !namespace.declare;
                 if structurally_type_only {
                     self.structural_type_only_namespace_spans
                         .push(namespace.id.span);
@@ -195,7 +195,7 @@ impl ModuleInfoExtractor {
                 self.extract_module_declaration_export(
                     namespace.id.name.to_string(),
                     namespace.id.span,
-                    namespace.declare || structurally_type_only,
+                    is_type_only,
                 );
             }
             Declaration::TSExternalModuleDeclaration(module) => {
@@ -792,6 +792,13 @@ impl ModuleInfoExtractor {
         );
         self.handled_import_spans.insert(import_expr.span);
     }
+}
+
+/// Whether the export of `namespace` counts as a type: the namespace is
+/// ambient, or it has no statement that creates a runtime object.
+#[must_use]
+pub fn namespace_is_type_only(namespace: &TSNamespaceDeclaration<'_>) -> bool {
+    namespace.declare || !namespace_is_instantiated(namespace)
 }
 
 /// Whether a TypeScript namespace emits JavaScript, following the TypeScript

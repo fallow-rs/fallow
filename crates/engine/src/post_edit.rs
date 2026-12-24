@@ -23,9 +23,10 @@ use std::path::Path;
 
 use oxc_ast::ast::{
     BinaryExpression, BinaryOperator, Class, ClassElement, Declaration,
-    ExportDefaultDeclarationKind, Expression, MethodDefinitionKind, Program, PropertyKey,
-    Statement, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
-    TSGlobalDeclaration, TSModuleReference, TSNamespaceDeclaration, UnaryOperator,
+    ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier, MethodDefinitionKind,
+    Program, PropertyKey, Statement, TSEnumDeclaration, TSEnumMemberName,
+    TSExternalModuleDeclaration, TSGlobalDeclaration, TSModuleReference, TSNamespaceDeclaration,
+    UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
@@ -163,9 +164,10 @@ pub struct SourceFacts {
     /// The classes and enums of each kind and name, in source order.
     containers: FxHashMap<ContainerKey, Vec<Container>>,
     exports: FxHashSet<String>,
-    /// Exported names that provide a runtime value or namespace binding.
+    /// Exported names that provide a value, such as a namespace with values.
     value_exports: FxHashSet<String>,
-    /// Exported names that provide a type-only declaration (interface or type alias).
+    /// Exported names that provide only a type, such as an interface or an
+    /// ambient namespace.
     type_exports: FxHashSet<String>,
     unresolved: FxHashSet<String>,
     /// The number of references of each top-level import binding.
@@ -243,13 +245,14 @@ impl SourceFacts {
         &self.exports
     }
 
-    /// Exported names that provide a runtime value or namespace binding.
+    /// Exported names that provide a value, such as a namespace with values.
     #[must_use]
     pub(crate) fn value_exports(&self) -> &FxHashSet<String> {
         &self.value_exports
     }
 
-    /// Exported names that provide a type-only declaration (interface or type alias).
+    /// Exported names that provide only a type, such as an interface or an
+    /// ambient namespace.
     #[must_use]
     pub(crate) fn type_exports(&self) -> &FxHashSet<String> {
         &self.type_exports
@@ -636,6 +639,16 @@ fn declaration_is_type_only(declaration: &Declaration<'_>) -> bool {
     )
 }
 
+/// The name of a namespace that has only types and is not ambient.
+/// TypeScript merges it into a value of the same name.
+fn mergeable_type_namespace<'a>(declaration: &'a Declaration<'_>) -> Option<&'a str> {
+    let Declaration::TSNamespaceDeclaration(namespace) = declaration else {
+        return None;
+    };
+    (!namespace.declare && fallow_extract::visitor::namespace_is_type_only(namespace))
+        .then_some(namespace.id.name.as_str())
+}
+
 fn record_export_name(facts: &mut SourceFacts, name: String, is_type_only: bool) {
     if is_type_only {
         facts.type_exports.insert(name.clone());
@@ -645,21 +658,84 @@ fn record_export_name(facts: &mut SourceFacts, name: String, is_type_only: bool)
     facts.exports.insert(name);
 }
 
+/// The top-level names that are only a type: a local interface or type alias
+/// without a value of the same name, and an import with the `type` modifier.
+/// `export { Shape }` of such a name exports a type without the `type` keyword.
+fn type_only_locals(program: &Program<'_>) -> FxHashSet<String> {
+    let mut types: FxHashSet<String> = FxHashSet::default();
+    let mut values: FxHashSet<String> = FxHashSet::default();
+    for statement in &program.body {
+        let declaration = match statement {
+            Statement::ImportDeclaration(import) => {
+                for specifier in import.specifiers.iter().flatten() {
+                    let is_type_only = import.import_kind.is_type()
+                        || matches!(specifier, ImportDeclarationSpecifier::ImportSpecifier(named) if named.import_kind.is_type());
+                    let names = if is_type_only {
+                        &mut types
+                    } else {
+                        &mut values
+                    };
+                    names.insert(specifier.local().name.to_string());
+                }
+                None
+            }
+            Statement::ExportDefaultDeclaration(export) => {
+                values.extend(named_default(&export.declaration).map(|(name, _)| name.to_owned()));
+                None
+            }
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            other => other.as_declaration(),
+        };
+        if let Some(declaration) = declaration
+            && let Some((_, names)) = declaration_names(declaration)
+        {
+            if declaration_is_type_only(declaration) {
+                types.extend(names);
+            } else {
+                values.extend(names);
+            }
+        }
+    }
+    types.retain(|name| !values.contains(name));
+    types
+}
+
+/// Record `export <declaration>`. [`collect_module_facts`] records the name of
+/// a mergeable namespace, because that needs the value exports of the file.
+fn record_exported_declaration(declaration: &Declaration<'_>, facts: &mut SourceFacts) {
+    let Some((_, names)) = declaration_names(declaration) else {
+        return;
+    };
+    if let Some(kind) = MergeKind::of(declaration) {
+        for name in &names {
+            add_merge(&mut facts.exported_declarations, name, kind);
+        }
+    }
+    if mergeable_type_namespace(declaration).is_some() {
+        return;
+    }
+    let is_type_only = declaration_is_type_only(declaration)
+        || matches!(declaration, Declaration::TSNamespaceDeclaration(namespace) if namespace.declare);
+    for name in names {
+        // The extractor turns an earlier type export into the value export of
+        // a function with the same name, so there is no finding for the type.
+        if matches!(declaration, Declaration::FunctionDeclaration(_)) {
+            facts.type_exports.remove(&name);
+        }
+        record_export_name(facts, name, is_type_only);
+    }
+}
+
 /// Record the exports and the merge kinds of one top-level statement.
-fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts: &mut SourceFacts) {
+fn record_statement(
+    statement: &Statement<'_>,
+    is_declaration_file: bool,
+    type_only_locals: &FxHashSet<String>,
+    facts: &mut SourceFacts,
+) {
     match statement {
         Statement::ExportDeclaration(export) => {
-            if let Some((_, names)) = declaration_names(&export.declaration) {
-                if let Some(kind) = MergeKind::of(&export.declaration) {
-                    for name in &names {
-                        add_merge(&mut facts.exported_declarations, name, kind);
-                    }
-                }
-                let is_type_only = declaration_is_type_only(&export.declaration);
-                for name in names {
-                    record_export_name(facts, name, is_type_only);
-                }
-            }
+            record_exported_declaration(&export.declaration, facts);
         }
         Statement::ExportDefaultDeclaration(export) => {
             let is_type_only = matches!(
@@ -673,7 +749,9 @@ fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts:
         }
         Statement::ExportNamedDeclaration(export) => {
             for specifier in &export.specifiers {
-                let is_type_only = export.export_kind.is_type() || specifier.export_kind.is_type();
+                let is_type_only = export.export_kind.is_type()
+                    || specifier.export_kind.is_type()
+                    || type_only_locals.contains(specifier.local.name().as_str());
                 record_export_name(facts, specifier.exported.name().to_string(), is_type_only);
                 facts
                     .listed_locals
@@ -742,9 +820,18 @@ fn named_default<'a>(
 /// Collect the exports, the unresolved references and the import uses of one
 /// parsed block.
 fn collect_module_facts(program: &Program<'_>, is_declaration_file: bool, facts: &mut SourceFacts) {
+    let type_only_locals = type_only_locals(program);
     for statement in &program.body {
         facts.is_module |= statement_is_module_syntax(statement);
-        record_statement(statement, is_declaration_file, facts);
+        record_statement(statement, is_declaration_file, &type_only_locals, facts);
+    }
+    let exported = program.body.iter().filter_map(|statement| match statement {
+        Statement::ExportDeclaration(export) => Some(&export.declaration),
+        _ => None,
+    });
+    for name in exported.filter_map(mergeable_type_namespace) {
+        let is_type_only = !facts.value_exports.contains(name);
+        record_export_name(facts, name.to_owned(), is_type_only);
     }
     let semantic = oxc_semantic::SemanticBuilder::new().build(program);
     let scoping = semantic.semantic.scoping();
@@ -1094,6 +1181,64 @@ mod namespace_tests {
                 )
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_name_is_a_type_only_without_a_value_of_that_name() {
+        let unused_type = |source: &str| {
+            let path = Path::new("lib.ts");
+            let facts = SourceFacts::collect(path, source).expect("parses");
+            let edits: Vec<SpanEdit> = source
+                .match_indices("export ")
+                .map(|(start, keyword)| {
+                    let end = if source[start..].starts_with("export {") {
+                        source.len()
+                    } else {
+                        start + keyword.len()
+                    };
+                    SpanEdit {
+                        start: u32::try_from(start).expect("small source"),
+                        end: u32::try_from(end).expect("small source"),
+                        replacement: String::new(),
+                    }
+                })
+                .collect();
+            facts
+                .check_edits_keeping_module_for_namespaces(
+                    path,
+                    source,
+                    &edits,
+                    |_| false,
+                    |name| name == "A",
+                )
+                .is_ok()
+        };
+        for (source, expected) in [
+            ("interface A {}\nexport { A };\n", true),
+            ("interface A {}\nconst A = 1;\nexport { A };\n", false),
+            ("export namespace A { export interface B {} }\n", true),
+            (
+                "export declare namespace A { const b: number; }\nexport{};\n",
+                true,
+            ),
+            ("export namespace A { export const b = 1; }\n", false),
+        ] {
+            assert_eq!(unused_type(source), expected, "{source}");
+        }
+    }
+
+    /// The extractor reports only a value export for these merged pairs.
+    #[test]
+    fn a_function_makes_its_merged_namespace_a_value() {
+        for source in [
+            "export namespace A { export interface B {} }\nexport function A() {}\n",
+            "export function A() {}\nexport namespace A { export interface B {} }\n",
+            "export declare namespace A { export interface B {} }\nexport function A() {}\n",
+        ] {
+            let facts = SourceFacts::collect(Path::new("lib.ts"), source).expect("parses");
+            assert!(facts.value_exports().contains("A"), "{source}");
+            assert!(!facts.type_exports().contains("A"), "{source}");
+        }
     }
 
     #[test]

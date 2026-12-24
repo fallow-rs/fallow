@@ -146,3 +146,44 @@ fn fix_keeps_an_import_that_other_code_uses() {
         "import { b } from './a';\nimport './polyfill';\n\nconst twice = () => b() + b();\nexport { b as used };\n"
     );
 }
+
+/// The check before the write compares the namespace of each removed export
+/// with the findings. An interface in an unmarked `export { }` list is a type,
+/// and `effect.schemaExportsAsTypes` reports a schema value as an unused type.
+/// A wrong namespace rejects every export removal of the file.
+#[test]
+fn fix_removes_an_export_whose_section_or_list_hides_its_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                ".fallowrc.json",
+                r#"{ "effect": { "schemaExportsAsTypes": true } }"#,
+            ),
+            (
+                "src/index.ts",
+                "import { live } from './shape';\nimport { used } from './schema';\n\nconsole.log(live, used);\n",
+            ),
+            (
+                "src/shape.ts",
+                "interface Shape { w: number }\nexport { Shape };\nexport const spare = 2;\nexport const live = 1;\n",
+            ),
+            (
+                "src/schema.ts",
+                "import { Schema } from 'effect';\nexport const Payload = Schema.Struct({});\nexport const used = 1;\n",
+            ),
+        ],
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/shape.ts"),
+        "interface Shape { w: number }\nconst spare = 2;\nexport const live = 1;\n"
+    );
+    assert_eq!(
+        read(root, "src/schema.ts"),
+        "import { Schema } from 'effect';\nconst Payload = Schema.Struct({});\nexport const used = 1;\n"
+    );
+}
