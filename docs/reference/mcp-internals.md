@@ -727,11 +727,17 @@ the MCP surface and the snapshot (`AnalysisOptions::host`). A tool sets only
 its own fields on top.
 
 `audit` and `audit` with `kind = decision-surface` get no `changed_since` from the environment
-(`EnvScope::AuditBase`). The API resolves their base ref from the run inputs
+(`EnvScope::DiffOnly`). The API resolves their base ref from the run inputs
 with `decide_audit_base` in `crates/engine/src/resolved_run/audit_base.rs`:
 the `base` parameter, then `FALLOW_AUDIT_BASE`, then the detected base. The
 CLI route uses the same order. Only when the audit detects no base does the
 typed route use `FALLOW_CHANGED_SINCE`; the CLI route then fails.
+
+`security` has the same scope: it takes a git ref only from its
+`changed_since` parameter. The fix tools do not start from `typed_call`, so
+`tools/fix.rs` places `FALLOW_DIFF_FILE` itself. It gives the parsed diff and
+its text to the engine, because the approval of a preview contains a hash of
+the text.
 
 The `production` parameter goes into `production_override` as it is. The
 resolver of `fallow-engine` decides the production mode of each analysis: the

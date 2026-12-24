@@ -517,6 +517,28 @@ fn security_params_reach_the_options() {
     assert!(changed.gate.is_none());
 }
 
+/// `security` takes a ref only from its parameter. The inherited
+/// `FALLOW_CHANGED_SINCE` must not narrow a security scan.
+#[test]
+fn security_takes_the_diff_but_no_ref_from_the_environment() {
+    let options = security::security_options_from_params(
+        &parse(json!({})),
+        None,
+        EnvSnapshot::from_pairs(
+            &[
+                ("FALLOW_DIFF_FILE", "pr.diff"),
+                ("FALLOW_CHANGED_SINCE", "origin/main"),
+            ],
+            None,
+        ),
+    )
+    .expect("security options");
+    let analysis = &options.analysis;
+    assert_eq!(analysis.ambient_diff_file, Some(path("pr.diff")));
+    assert_eq!(analysis.changed_since, None);
+    assert_eq!(analysis.ambient_changed_since, None);
+}
+
 #[test]
 fn security_refuses_invalid_params() {
     for (params, expected) in [

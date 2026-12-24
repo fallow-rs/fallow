@@ -17,7 +17,7 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 
 `--force` is an alias for `--yes`.
 
-`fix` plans only the findings that `dead-code` reports with the same scope: the positional path, `--workspace`, `--changed-workspaces`, `--changed-since`, the package baselines of `workspaces.changedSince`, and a diff from `--diff-file`, `--diff-stdin` or `FALLOW_DIFF_FILE`. An unknown workspace or a `--changed-workspaces` ref that does not resolve exits with code 2.
+`fix` plans only the findings that `dead-code` reports with the same scope: the positional path, `--workspace`, `--changed-workspaces`, `--changed-since`, the package baselines of `workspaces.changedSince`, and a diff from `--diff-file`, `--diff-stdin` or `FALLOW_DIFF_FILE`. An unknown workspace or a `--changed-workspaces` ref that does not resolve exits with code 2. When `fix` receives a diff, a `--changed-since` ref or package baselines, the JSON report has `request_outcomes`. An entry with `status: "not-applied"` means that `fixes` covers more than the request, so read it before you approve the preview. The MCP fix tools read the diff from `FALLOW_DIFF_FILE` only.
 
 ## What gets fixed
 

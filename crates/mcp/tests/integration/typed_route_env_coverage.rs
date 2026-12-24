@@ -183,6 +183,99 @@ fn analyze_typed_route_states_the_scope_of_an_applied_ambient_diff() {
     assert_eq!(entry["scope_size"], 1, "{entry}");
 }
 
+/// `FALLOW_DIFF_FILE` scopes the fix tools and `security` to the changed
+/// lines, as it scopes the CLI. Without the scope, `fix_apply` edits files that
+/// the change does not touch.
+#[test]
+fn fix_and_security_apply_the_ambient_diff() {
+    let project = tempfile::tempdir().expect("project dir");
+    let root = project.path();
+    let source = "export const leftover = 1;\nexport function show(node: HTMLElement, text: string) {\n  node.innerHTML = text;\n}\nconsole.log(leftover);\n";
+    write_diff_scope_project(root, source);
+    let diff = root.join("pr.diff");
+    std::fs::write(
+        &diff,
+        "diff --git a/src/a.ts b/src/a.ts\n\
+         --- a/src/a.ts\n\
+         +++ b/src/a.ts\n\
+         @@ -0,0 +1,3 @@\n\
+         +export const leftover = 1;\n\
+         +export function show(node: HTMLElement, text: string) {\n\
+         +  node.innerHTML = text;\n",
+    )
+    .expect("write diff");
+    let options = serde_json::json!({"root": root, "no_cache": true, "no_create_config": true});
+    let mut server = McpServer::start_with_diff_file(&diff);
+
+    let security = server.call_tool(
+        "security",
+        &serde_json::json!({"root": root, "no_cache": true, "candidates": true, "gate": "new"}),
+    );
+    let findings = security["findings"].as_array().expect("findings");
+    assert!(!findings.is_empty(), "{security}");
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding["location"]["path"] == "src/a.ts"),
+        "{security}"
+    );
+    assert_eq!(
+        security["request_outcomes"]["diff-filter"]["status"], "applied",
+        "{security}"
+    );
+
+    let preview = server.call_tool("fix_preview", &options);
+    let files = preview["plan"]["files"].as_array().expect("plan files");
+    assert_eq!(files.len(), 1, "{preview}");
+    assert_eq!(files[0]["path"], "src/a.ts", "{preview}");
+    assert_eq!(
+        preview["request_outcomes"]["diff-filter"]["status"], "applied",
+        "{preview}"
+    );
+
+    let mut apply = options;
+    apply["plan"] = preview;
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("read source");
+
+    let approved_diff = std::fs::read_to_string(&diff).expect("read diff");
+    std::fs::write(&diff, approved_diff.replace("+1,3 @@", "+1,3 @@ other"))
+        .expect("change the diff");
+    let refused = server.call_tool("fix_apply", &apply);
+    assert_eq!(refused["error"], true, "{refused}");
+    assert_eq!(read("src/a.ts"), source);
+
+    std::fs::write(&diff, approved_diff).expect("restore the diff");
+    server.call_tool("fix_apply", &apply);
+    assert!(read("src/a.ts").starts_with("const leftover"));
+    assert_eq!(read("src/b.ts"), source);
+}
+
+/// A diff that cannot be read leaves the fix scope wider than the caller asked
+/// for, so the preview must say so before an approval.
+#[test]
+fn fix_preview_reports_an_unreadable_ambient_diff() {
+    let project = tempfile::tempdir().expect("project dir");
+    write_diff_scope_project(project.path(), "export const leftover = 1;\n");
+    let mut server = McpServer::start_with_diff_file(&project.path().join("missing.diff"));
+    let preview = server.call_tool(
+        "fix_preview",
+        &serde_json::json!({"root": project.path(), "no_cache": true}),
+    );
+    let entry = &preview["request_outcomes"]["diff-filter"];
+    assert_eq!(entry["status"], "not-applied", "{preview}");
+    assert_eq!(entry["reason"], "unreadable", "{entry}");
+
+    // A gate without its diff fails, so it has no report with the outcome.
+    let error = server.call_tool(
+        "security",
+        &serde_json::json!({"root": project.path(), "candidates": true, "gate": "new"}),
+    );
+    assert_eq!(error["error"], true, "{error}");
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("missing.diff (unreadable)"), "{message}");
+    assert!(!message.contains("all findings"), "{message}");
+}
+
 /// #2799: a `FALLOW_CHANGED_SINCE` ref that does not resolve stands down on
 /// the typed `analyze` route, as a bad `--changed-since` does on the CLI, and a
 /// ref that resolves publishes `changed-since` with its scope. A README-only
@@ -405,6 +498,24 @@ fn write_project(root: &Path) {
     .expect("write coverage");
 }
 
+/// Two modules with the same `source`, which the entry file only imports.
+fn write_diff_scope_project(root: &Path, source: &str) {
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"mcp-diff-scope","type":"module","main":"src/index.ts"}"#,
+    )
+    .expect("write package");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './a.ts';\nimport './b.ts';\n",
+    )
+    .expect("write entry");
+    for path in ["src/a.ts", "src/b.ts"] {
+        std::fs::write(root.join(path), source).expect("write source");
+    }
+}
+
 fn write_large_file_project(root: &Path) {
     std::fs::create_dir_all(root.join("src")).expect("create src");
     std::fs::write(
@@ -615,6 +726,23 @@ impl McpServer {
             .as_str()
             .unwrap_or_else(|| panic!("text content: {response}"));
         serde_json::from_str(text).expect("health payload")
+    }
+
+    /// Call `tool` and return the JSON of its text content. A failed gate also
+    /// returns a report, so the caller checks the content.
+    fn call_tool(&mut self, tool: &str, arguments: &serde_json::Value) -> serde_json::Value {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments}
+        });
+        self.send(&serde_json::to_string(&request).expect("serialize request"));
+        let response = self.response(2);
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| panic!("JSON text content: {response}"))
     }
 
     fn analyze(&mut self, root: &Path) -> serde_json::Value {

@@ -232,7 +232,8 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
 }
 
 fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), ExitCode> {
-    let report = result.report();
+    let mut report = result.report();
+    report.request_outcomes = crate::requests::request_outcomes();
     if matches!(
         opts.output,
         OutputFormat::Json | OutputFormat::GithubSummary

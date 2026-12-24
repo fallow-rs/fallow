@@ -190,7 +190,7 @@ where
 /// from the environment the server inherited, so a bad file stands down with a
 /// `not-applied` outcome, as it does on the CLI route, instead of failing the
 /// call (issue #2799). An empty value counts as unset.
-fn env_diff_file(env: &EnvSnapshot) -> Option<PathBuf> {
+pub(super) fn env_diff_file(env: &EnvSnapshot) -> Option<PathBuf> {
     env.get(EnvVar::DiffFile)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -302,8 +302,8 @@ pub(super) enum EnvScope {
     /// `FALLOW_DIFF_FILE` only: `FALLOW_CHANGED_SINCE` is not a scope of
     /// the tool. The audit base reads it from the environment snapshot of
     /// the call, after the `base` parameter, `FALLOW_AUDIT_BASE` and the
-    /// detected base.
-    AuditBase,
+    /// detected base. `security` takes a ref only from its parameter.
+    DiffOnly,
     /// Neither variable: the tool sets its own scope from its params.
     Own,
 }
@@ -321,7 +321,7 @@ pub(super) fn shared_analysis_options(
     let (changed_since, ambient_changed_since, ambient_diff_file) = match scope {
         EnvScope::Ambient => (None, env_changed_since(env), env_diff_file(env)),
         EnvScope::HardRef => (env_changed_since(env), None, env_diff_file(env)),
-        EnvScope::AuditBase => (None, None, env_diff_file(env)),
+        EnvScope::DiffOnly => (None, None, env_diff_file(env)),
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
