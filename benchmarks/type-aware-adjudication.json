@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-22",
+  "reviewed_on": "2026-12-24",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,42 +10,167 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
-    "tac_e412c90f6a524fce6e7e": [
-      "generics"
+    "tac_04ef7fe280650856d2cf": [
+      "framework-runtime"
     ],
-    "tac_9bc83d5e63dc5e3f0a1f": [
-      "generics"
+    "tac_11c4b12dfaaa5ddf82a3": [
+      "framework-runtime"
     ],
-    "tac_3fdf71b546318dce31a5": [
-      "generics"
+    "tac_1928713288df165f48d7": [
+      "framework-runtime"
+    ],
+    "tac_1a12236302c2c8904871": [
+      "framework-runtime"
+    ],
+    "tac_29ab70bab39550cfb2da": [
+      "framework-runtime"
+    ],
+    "tac_4651b1722a4797ad6e16": [
+      "framework-runtime"
+    ],
+    "tac_494135ca79c02cfe9d9f": [
+      "framework-runtime"
+    ],
+    "tac_68655cdfbd1232f019f3": [
+      "framework-runtime"
+    ],
+    "tac_729c11804cd71d323eff": [
+      "framework-runtime"
+    ],
+    "tac_75cc9dac99b031ade44e": [
+      "framework-runtime"
+    ],
+    "tac_9c09d95414a8908981df": [
+      "framework-runtime"
+    ],
+    "tac_a38df3b1db8b6f1d97cd": [
+      "framework-runtime"
+    ],
+    "tac_b81983255d2ecc7a1b9b": [
+      "framework-runtime"
+    ],
+    "tac_b8a4df8033956ab30209": [
+      "framework-runtime"
+    ],
+    "tac_b95cde9433a7421c9ad4": [
+      "framework-runtime"
+    ],
+    "tac_bf66f0e5a8e4bee6c82f": [
+      "framework-runtime"
+    ],
+    "tac_db0a3bf2d1aa4601fdcd": [
+      "framework-runtime"
+    ],
+    "tac_dcfef9d14c1f3c6238fd": [
+      "framework-runtime"
+    ],
+    "tac_dfcc0fe422eb1a1c3c49": [
+      "framework-runtime"
+    ],
+    "tac_e16d0ebc32709e861dba": [
+      "framework-runtime"
+    ],
+    "tac_ff0b1c03fe968ca01c6e": [
+      "framework-runtime"
+    ],
+    "tac_160e41f6096e48ffe23e": [
+      "framework-runtime"
+    ],
+    "tac_3ef2b2da0bdf367d478b": [
+      "framework-runtime"
+    ],
+    "tac_85f23b82821c3c60a378": [
+      "framework-runtime"
+    ],
+    "tac_9d71cd8de8a8b2291f9f": [
+      "framework-runtime"
+    ],
+    "tac_a22d1b4537f317511aad": [
+      "framework-runtime"
+    ],
+    "tac_cc2f9611311ba2ae4148": [
+      "framework-runtime"
+    ],
+    "tac_e5d103076e116424d256": [
+      "framework-runtime"
+    ],
+    "tac_e747ecd127e9cb23ffbd": [
+      "framework-runtime"
+    ],
+    "tac_0ddcf52f16aec7dc6155": [
+      "framework-runtime"
+    ],
+    "tac_183164dfe6776f1108b8": [
+      "framework-runtime"
+    ],
+    "tac_1e14dd6de378d2762631": [
+      "framework-runtime"
+    ],
+    "tac_6630c7957ed99738660d": [
+      "framework-runtime"
+    ],
+    "tac_664a873a06ea6c377f74": [
+      "framework-runtime"
+    ],
+    "tac_6f66c791819ba29dacaa": [
+      "framework-runtime"
+    ],
+    "tac_8068f043d2061407fae3": [
+      "framework-runtime"
+    ],
+    "tac_85ce40576e33bb0c5140": [
+      "framework-runtime"
+    ],
+    "tac_85f4091233673a50e54b": [
+      "framework-runtime"
+    ],
+    "tac_9b024cd635310ec9c2ea": [
+      "framework-runtime"
+    ],
+    "tac_bee37139de7f50472834": [
+      "framework-runtime"
+    ],
+    "tac_c334441bc5fc5fe0fb78": [
+      "framework-runtime"
+    ],
+    "tac_cf68b16fd788c7c1c2f7": [
+      "framework-runtime"
+    ],
+    "tac_e97d3e83c690604051a5": [
+      "framework-runtime"
+    ],
+    "tac_efdc3f0d4f4f4a850973": [
+      "framework-runtime"
+    ],
+    "tac_f59eeba39378ec667b77": [
+      "framework-runtime"
     ],
     "tac_71d52168787dffda875a": [
-      "callback-inference",
-      "generics"
+      "callback-inference"
     ],
     "tac_a58570150901b3248410": [
-      "callback-inference",
-      "generics"
+      "callback-inference"
     ],
     "tac_c4399132fb54506ebf8d": [
       "callback-inference",
       "generics"
     ],
     "tac_18e2dacb242082000600": [
-      "callback-inference",
+      "plugin-api"
+    ],
+    "tac_322bc4e69dcc33869f36": [
+      "plugin-api"
+    ],
+    "tac_54b62c1fb19f1c36621e": [
       "plugin-api"
     ],
     "tac_7a1f86ad7f82aa7bccdf": [
-      "callback-inference",
       "plugin-api"
     ],
     "tac_b0978104a1568709a4db": [
       "callback-inference"
     ],
     "tac_b98088a6e1cd144871eb": [
-      "callback-inference"
-    ],
-    "tac_c228c46686939fbf7dc5": [
       "callback-inference"
     ],
     "tac_cb573da83a058bd610e6": [
@@ -85,9 +210,9 @@
     },
     {
       "project_id": "next.js",
-      "candidate_count": 63,
-      "candidate_set_sha256": "2fb305aad8c34007a288a35702c84a911e91d4b3b8cf52b4979ecf8607257212",
-      "evidence_sha256": "e85df9724f6a9bf49ed6ec9cd7e1fba16a2b88d2d8b7ea24b2010c2d2ec5f2ab",
+      "candidate_count": 29,
+      "candidate_set_sha256": "13f934da46da19a83e99214549db13852aee648ebc4fd6eedfc4e3c8e88b1c8f",
+      "evidence_sha256": "0c4c24f3332d65e926971b5ec81d368aaf8e31453d7c759d9fa5f8d13cefb684",
       "reviewer": "independent-source-review-next.js",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
@@ -103,9 +228,9 @@
     },
     {
       "project_id": "vite",
-      "candidate_count": 17,
-      "candidate_set_sha256": "b0c83b5e124dcde4ab48fda940e93547bb8f439dd2c3fb65915322ef1effbad2",
-      "evidence_sha256": "7d49ec33aa76506158fdbe471c42a2ad00b401f9dfce6dd052b8e788c5329db6",
+      "candidate_count": 16,
+      "candidate_set_sha256": "5a881668dde3105010c6af81570f65ef5f9594e1d649d23b80a839ae92d55c2e",
+      "evidence_sha256": "584e936ddebf91a986c8d4fb9dfea59b50902fb5bc311843ebb3566199ad3206",
       "reviewer": "independent-source-review-vite",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
@@ -195,13 +320,5 @@
       "method": "Every removed declaration and at least one exact type-resolved use were checked against the pinned public Vitest source.",
       "verdict": "approved"
     }
-  ],
-  "overruled_rejections": {
-    "tac_322bc4e69dcc33869f36": {
-      "reason": "The Environment type in packages/vite/src/node/environment.ts is a union that includes UnknownEnvironment. Each listed read of environment.mode type-checks only because UnknownEnvironment declares mode, so the read uses this member. A missing construction site does not remove the type-level use.",
-      "rejected_by": [
-        "reviewer-b"
-      ]
-    }
-  }
+  ]
 }
