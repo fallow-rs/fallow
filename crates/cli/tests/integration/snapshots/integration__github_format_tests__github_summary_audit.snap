@@ -26,7 +26,9 @@ expression: rendered
 
 | File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |
 |:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|
-| `src/gnarly.ts:88` | `bigSwitch` | new | unknown | high | 24 | 18 | partial | 42.5 |
+| `src/gnarly.ts:88` | `bigSwitch` | new | unknown | high | 24 | **18** | partial | 42.5 |
+
+A bold value exceeds its threshold.
 
 *Coverage model: istanbul. Matched 12/40 functions.*
 

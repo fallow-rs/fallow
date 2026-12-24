@@ -559,6 +559,8 @@ fn combined_summary_counts_split_multi_rule_complexity_findings() {
         out.contains("(3 findings across 1 function above threshold)"),
         "{out}"
     );
+    assert_eq!(out.matches("| `heavy` |").count(), 1, "{out}");
+    assert!(out.contains("| **25** | **30** | **650** | 40 |"), "{out}");
 }
 
 /// Multi-rule complexity findings with a loaded baseline count the actual
@@ -1331,4 +1333,37 @@ fn combined_blob_links_render_plain_text_when_path_escapes_repo_root() {
                 .contains("](https://github.com/acme/monorepo/blob/deadbeef/src/../../escape.ts"),
         "nested .. that climbs above repo root must render plain text: {root_out}"
     );
+}
+
+/// An inherited or a worsened finding must not hide the new finding of the same
+/// function.
+#[test]
+fn audit_complexity_row_shows_the_new_finding_of_a_function() {
+    let finding = |exceeded: &str, severity: &str, introduced: bool| {
+        serde_json::json!({
+            "path": "src/a.ts", "name": "heavy", "line": 1, "col": 0,
+            "cyclomatic": 25, "cognitive": 30, "crap": 12.0, "line_count": 40,
+            "exceeded": exceeded, "severity": "high", "coverage_tier": "none",
+            "effective_severity": severity, "introduced": introduced
+        })
+    };
+    let env = serde_json::json!({
+        "attribution": { "gate": "new-only" },
+        "complexity": { "findings": [
+            finding("cyclomatic", "error", false),
+            finding("cognitive", "warn", true)
+        ] }
+    });
+    let mut worsened = finding("cyclomatic", "error", false);
+    worsened["attribution"] = "worsened".into();
+    let gated = serde_json::json!({
+        "attribution": { "gate": "new-only", "worsened": "error" },
+        "complexity": { "findings": [worsened, finding("cognitive", "error", true)] }
+    });
+    for (env, severity) in [(env, "warn"), (gated, "error")] {
+        let out = super::github_summary_audit_rows::audit_complexity_section(&env);
+        assert_eq!(out.matches("| `heavy` |").count(), 1, "{out}");
+        let row = format!("| `heavy` | new | {severity} | high | **25** | **30** | none | 12 |");
+        assert!(out.contains(&row), "{out}");
+    }
 }

@@ -296,6 +296,10 @@ fn every_output_format_marks_the_test_file_finding() {
         "{}",
         compact.stdout
     );
+    assert_eq!(compact.stdout.matches("gate-exemption:").count(), 1);
+    let row = format!("| `{TEST_FILE}:1` | `testHotspot` | warn only: test file |");
+    assert_eq!(markdown.stdout.matches(&row).count(), 1);
+    assert_eq!(text.matches("(test file: warn only").count(), 1);
 
     let sarif = run_audit(tmp.path(), "new-only", "sarif");
     let sarif: Value = serde_json::from_str(&sarif.stdout).expect("sarif json");

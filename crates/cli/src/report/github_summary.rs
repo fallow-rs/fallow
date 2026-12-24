@@ -1120,13 +1120,23 @@ fn threshold_or(summary: &Value, key: &str, default: &str) -> String {
         .map_or_else(|| default.to_owned(), fmt_num)
 }
 
-fn complexity_rows(findings: &[&Value], cap: usize) -> String {
-    findings
+/// The rows of the complexity table and the note for the rows above `cap`.
+fn complexity_rows(env: &Value, cap: usize) -> String {
+    let rows = fallow_output::json_function_rows(arr(env, "findings"));
+    let mut table = rows
         .iter()
         .take(cap)
-        .map(|finding| complexity_table_row(finding))
+        .map(complexity_table_row)
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    if rows.len() > cap {
+        let _ = write!(
+            table,
+            "\n\n> {} more - run `fallow health` locally for the full list",
+            rows.len() - cap,
+        );
+    }
+    table
 }
 
 fn runtime_finding_row(it: &Value) -> String {
@@ -1189,24 +1199,15 @@ fn render_health_complexity_only(env: &Value, complex: usize) -> String {
             threshold_or(&summary, "max_crap_threshold", "30"),
         );
     }
-    let findings: Vec<&Value> = arr(env, "findings").collect();
-    let tail = if complex > 25 {
-        format!(
-            "\n\n> {} more - run `fallow health` locally for the full list",
-            complex - 25
-        )
-    } else {
-        String::new()
-    };
     let (shown, new, baseline_note) = baselined
         .map_or((above, "", String::new()), |(remaining, accepted)| {
             (remaining, "new ", format!(" ({accepted} in the baseline)"))
         });
     format!(
-        "## Fallow health report\n\n> [!WARNING]\n> **{shown} {new}function{} exceed{} thresholds{baseline_note}**\n\n{COMPLEXITY_TABLE_HEADER}{}{tail}{}",
+        "## Fallow health report\n\n> [!WARNING]\n> **{shown} {new}function{} exceed{} thresholds{baseline_note}**\n\n{COMPLEXITY_TABLE_HEADER}{}{}",
         if shown == 1 { "" } else { "s" },
         if shown == 1 { "s" } else { "" },
-        complexity_rows(&findings, 25),
+        complexity_rows(env, 25),
         health_thresholds_footer(env),
     )
 }
@@ -2075,24 +2076,6 @@ fn severity_priority(it: &Value) -> u8 {
         "moderate" => 1,
         _ => 0,
     }
-}
-
-/// Sort findings by the priority tuple in ascending order,
-/// then reverse the list. This reverses the order of equal entries.
-fn ranked_health_findings(health: &Value) -> Vec<&Value> {
-    let mut findings: Vec<&Value> = arr(health, "findings").collect();
-    findings.sort_by_key(|it| {
-        (
-            exceeded_priority(it),
-            severity_priority(it),
-            it.get("crap").is_some_and(|crap| !crap.is_null()),
-            u(it, "cyclomatic"),
-            u(it, "cognitive"),
-            u(it, "line_count"),
-        )
-    });
-    findings.reverse();
-    findings
 }
 
 #[path = "github_summary_audit_rows.rs"]

@@ -532,6 +532,24 @@ fn complexity_breakdown_label(summary: &Value, counts: &CombinedCounts) -> Strin
     )
 }
 
+/// Sort the complex functions by the priority tuple in ascending order,
+/// then reverse the list. This reverses the order of equal entries.
+fn ranked_health_findings(health: &Value) -> Vec<Value> {
+    let mut findings = fallow_output::json_function_rows(arr(health, "findings"));
+    findings.sort_by_key(|it| {
+        (
+            exceeded_priority(it),
+            severity_priority(it),
+            it.get("crap").is_some_and(|crap| !crap.is_null()),
+            u(it, "cyclomatic"),
+            u(it, "cognitive"),
+            u(it, "line_count"),
+        )
+    });
+    findings.reverse();
+    findings
+}
+
 fn combined_complexity_breakdown(env: &Value, counts: &CombinedCounts) -> String {
     if !counts.has_complexity() {
         return String::new();

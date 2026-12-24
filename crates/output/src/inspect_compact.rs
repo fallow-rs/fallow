@@ -165,9 +165,8 @@ fn complexity_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String>
     else {
         return Vec::new();
     };
-    findings
+    crate::json_function_rows(findings.iter().filter(|item| item_in_file(item, file)))
         .iter()
-        .filter(|item| item_in_file(item, file))
         .map(|item| {
             let name = item.get("name").and_then(Value::as_str).unwrap_or("?");
             let mut text = name.to_owned();
