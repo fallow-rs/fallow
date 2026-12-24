@@ -27,7 +27,7 @@ pub(super) struct Client {
 }
 
 impl Client {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         Self::start_with_timeout(CONFIRM_TIMEOUT)
     }
 

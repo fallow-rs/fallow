@@ -135,7 +135,10 @@ impl CodeModeTool {
         )
     }
 
-    pub(super) fn resolve(name: &str, params: &serde_json::Value) -> Result<Self, String> {
+    /// Find the tool of a host call and check its params. Blank scopes leave
+    /// `params` here, so the root check, the memo key and the analysis read
+    /// the same call.
+    pub(super) fn resolve(name: &str, params: &mut serde_json::Value) -> Result<Self, String> {
         match name {
             "fix_apply" | "fix_preview" => {
                 return Err("Code Mode does not expose fix tools.".into());
@@ -163,10 +166,11 @@ impl CodeModeTool {
             );
         };
         let group = crate::routes::group(wire).ok_or("Unknown tool")?;
-        let args = params.as_object().ok_or("Expected an object.")?;
+        let args = params.as_object_mut().ok_or("Expected an object.")?;
         let kind = group
             .validate(args)
             .map_err(|error| format!("invalid tool params: {error}"))?;
+        crate::routes::drop_blank_scopes(args);
         let tool = Self::OPERATIONS
             .iter()
             .find(|(tool, op)| *op == kind && tool.name() == *wire)
@@ -233,7 +237,7 @@ impl CodeModeTool {
     }
     #[cfg(test)]
     pub(super) fn from_name(name: &str) -> Result<Self, String> {
-        Self::resolve(name, &serde_json::json!({}))
+        Self::resolve(name, &mut serde_json::json!({}))
     }
     /// Which of Code Mode's two execution paths this host call takes.
     pub(super) fn backing(self) -> CodeModeBacking {
@@ -543,7 +547,9 @@ pub(super) fn merge_default_root(
         return Err("fallow host call params must be an object".to_string());
     }
     if let Some(root) = default_root
-        && params.get("root").is_none()
+        && params
+            .get("root")
+            .is_none_or(|root| root.is_null() || crate::routes::is_blank(root))
         && let Some(object) = params.as_object_mut()
     {
         object.insert(
@@ -1144,7 +1150,7 @@ mod tests {
 
     #[test]
     fn code_mode_rejects_empty_guard_files_before_and_during_execution() {
-        let err = CodeModeTool::resolve("guard", &serde_json::json!({ "files": [] }))
+        let err = CodeModeTool::resolve("guard", &mut serde_json::json!({ "files": [] }))
             .expect_err("Code Mode must reject empty guard.files at resolve");
         assert!(err.contains("at least 1 item"), "{err}");
 
@@ -1194,5 +1200,32 @@ mod merge_default_root_tests {
     fn merge_default_root_invalid_json_returns_error() {
         let err = merge_default_root("{invalid", Some("/tmp/p")).unwrap_err();
         assert!(err.contains("invalid params JSON"), "error was: {err}");
+    }
+
+    #[test]
+    fn a_root_that_is_not_set_becomes_the_default_root() {
+        for params in [
+            "{}",
+            r#"{"root":""}"#,
+            r#"{"root":" "}"#,
+            r#"{"root":null}"#,
+        ] {
+            let merged = merge_default_root(params, Some("/tmp/project")).unwrap();
+            assert_eq!(merged["root"], "/tmp/project", "{params}");
+        }
+    }
+
+    #[test]
+    fn a_blank_scope_leaves_the_params_of_a_host_call() {
+        for blank in ["", " "] {
+            let mut params = serde_json::json!({
+                "kind": "dead-code", "root": blank, "config": blank, "changed_since": blank,
+            });
+            let tool = CodeModeTool::resolve("analyze", &mut params).unwrap();
+            assert_eq!(tool, CodeModeTool::Analyze);
+            assert_eq!(params, serde_json::json!({ "kind": "dead-code" }));
+        }
+        let mut unknown = serde_json::json!({ "files": ["a.ts"], "workspace": "" });
+        assert!(CodeModeTool::resolve("guard", &mut unknown).is_err());
     }
 }

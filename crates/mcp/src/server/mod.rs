@@ -969,7 +969,7 @@ impl ServerHandler for FallowMcp {
     /// the typed route sets the analysis cancellation flag.
     async fn call_tool(
         &self,
-        request: CallToolRequestParams,
+        mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         if let Some(message) = crate::nearest::removed_tool(&request.name) {
@@ -1016,6 +1016,9 @@ impl ServerHandler for FallowMcp {
                 )),
             )
             .await;
+        }
+        if let Some(args) = request.arguments.as_mut() {
+            crate::routes::drop_blank_scopes(args);
         }
         let operation = operation(&request);
         let scope = match self.check_project_paths(&request, &context).await {
