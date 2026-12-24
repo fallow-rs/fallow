@@ -110,6 +110,9 @@ the same workflow on one commit are fine.
   commit that has a run, usually the last nightly run. The comparison then
   also holds the changes merged after that run. For a precise result, start a
   run on `main` first with `gh workflow run bench.yml`.
+  The last line of the CodSpeed comment names the measured commit and the
+  `main` commit that it compares with. A footnote there says when the base is
+  not the newest `main` commit. Read that line before you act on a regression.
 - When a pull request from a branch of this repository gets the
   `ci:walltime` label, one run measures its head commit with the walltime
   jobs only. The run does not need `ci:perf`,
@@ -459,6 +462,9 @@ measures what a user waits for on the first run in a repository: cold
   stored, so it can reward a change to the cache content.
 - The default thread count makes the result depend on the CPU count. Compare
   results from one machine only.
+- The CodSpeed comment on a pull request does not show this suite. It shows
+  the simulation shards and the CLI instruction counts, compared with the
+  latest measured `main` commit (see [When CodSpeed runs](#when-codspeed-runs)).
 
 ```bash
 cargo build --release -p fallow-cli
