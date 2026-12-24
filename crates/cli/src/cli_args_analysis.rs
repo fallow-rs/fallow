@@ -516,8 +516,8 @@ pub struct SecurityArgs {
     ///
     /// `new` needs a diff source (`--changed-since`, `--diff-file`, or
     /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
-    /// compares with the base tree of `--changed-since <ref>`; a diff-only
-    /// input exits with code 2.
+    /// compares with the merge base of `HEAD` and `--changed-since <ref>`; a
+    /// diff-only input exits with code 2.
     ///
     /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
     /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and

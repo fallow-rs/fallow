@@ -63,7 +63,7 @@ impl ResolvedAuditBase {
 ///
 /// Returns `None` when git finds no merge base, for example in a shallow clone
 /// or for a branch with an unrelated history.
-fn compare_commit(root: &Path, git_ref: &str) -> Option<String> {
+pub fn compare_commit(root: &Path, git_ref: &str) -> Option<String> {
     let merge_heads = pending_merge_heads(root);
     let mut args = vec!["merge-base", "--end-of-options", git_ref, "HEAD"];
     args.extend(merge_heads.split_whitespace());
