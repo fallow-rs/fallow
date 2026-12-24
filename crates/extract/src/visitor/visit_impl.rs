@@ -53,7 +53,7 @@ pub(super) mod visit_constant_bindings;
 #[path = "visit_impl_constructor_alternatives.rs"]
 mod visit_constructor_alternatives;
 #[path = "visit_impl_di.rs"]
-mod visit_di;
+pub(super) mod visit_di;
 #[path = "visit_impl_dynamic_imports.rs"]
 pub(super) mod visit_dynamic_imports;
 #[path = "visit_impl_factory_properties.rs"]
@@ -211,6 +211,11 @@ const ROUTE_LOADER_DATA_SOURCES: &[&str] =
 /// config knob: real hand-written modules stay far below it.
 const MAX_FACTORY_RETURN_CANDIDATES: usize = 4096;
 
+/// The most locals of one module that can hold the value of a context read,
+/// such as `const c = Ctx.get()`. The type of the receiver is not known then, so
+/// a read of another `get` method also counts.
+const MAX_CONTEXT_READ_CANDIDATES: usize = 1024;
+
 fn is_css_module_import_source(source: &str) -> bool {
     let path = source.split(['?', '#']).next().unwrap_or(source);
     let Some(file_name) = path.rsplit('/').next() else {
@@ -252,6 +257,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_module_require_names(program);
         self.record_program_spy_api_locals(program);
         self.record_program_type_aliases(program);
+        self.record_program_runed_contexts(program);
         self.record_react_router_href_bindings(program);
         self.record_program_prologue(program);
         self.record_program_function_facts(program);
@@ -876,7 +882,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                     },
                 );
                 (
-                    extract_class_members(class, is_angular, self.heritage_objects()),
+                    self.class_members(class, is_angular),
                     extract_super_class_name(class),
                     extract_implemented_interface_names(class),
                     bindings,

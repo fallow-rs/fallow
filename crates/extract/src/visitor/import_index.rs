@@ -13,6 +13,7 @@ fallow_types::flag_set! {
         HAS_VUE_REACTIVITY,
         HAS_VUE_RUNTIME_CORE,
         HAS_SVELTE,
+        HAS_RUNED,
         HAS_ANGULAR,
         HAS_GRAPHQL_REGISTER_ENUM,
         HAS_ORM,
@@ -59,6 +60,19 @@ pub(super) struct ImportIndex {
     by_local_name: FxHashMap<String, ImportIndices>,
 }
 
+/// The flag of a UI framework package, or no flag for another source.
+fn ui_framework_flag(source: &str) -> ImportPresenceFlags {
+    match source {
+        "vue" => ImportPresenceFlags::HAS_VUE,
+        "@vue/reactivity" => ImportPresenceFlags::HAS_VUE_REACTIVITY,
+        "@vue/runtime-core" => ImportPresenceFlags::HAS_VUE_RUNTIME_CORE,
+        "svelte" => ImportPresenceFlags::HAS_SVELTE,
+        "runed" => ImportPresenceFlags::HAS_RUNED,
+        "@angular/core" => ImportPresenceFlags::HAS_ANGULAR,
+        _ => ImportPresenceFlags::empty(),
+    }
+}
+
 impl ImportIndex {
     fn record(&mut self, index: usize, import: &ImportInfo) {
         let source = import.source.as_str();
@@ -82,11 +96,6 @@ impl ImportIndex {
 
     fn record_source_flags(&mut self, source: &str, is_type_only: bool) {
         match source {
-            "vue" => self.flags.insert(ImportPresenceFlags::HAS_VUE),
-            "@vue/reactivity" => self.flags.insert(ImportPresenceFlags::HAS_VUE_REACTIVITY),
-            "@vue/runtime-core" => self.flags.insert(ImportPresenceFlags::HAS_VUE_RUNTIME_CORE),
-            "svelte" => self.flags.insert(ImportPresenceFlags::HAS_SVELTE),
-            "@angular/core" => self.flags.insert(ImportPresenceFlags::HAS_ANGULAR),
             "@nestjs/graphql" | "type-graphql" if !is_type_only => {
                 self.flags
                     .insert(ImportPresenceFlags::HAS_GRAPHQL_REGISTER_ENUM);
@@ -117,7 +126,7 @@ impl ImportIndex {
                 self.flags
                     .insert(ImportPresenceFlags::HAS_ROUTE_LOADER_DATA);
             }
-            _ => {}
+            _ => self.flags.insert(ui_framework_flag(source)),
         }
         if source.starts_with("@mikro-orm/") {
             self.flags.insert(ImportPresenceFlags::HAS_ORM);

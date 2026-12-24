@@ -352,6 +352,11 @@ impl ModuleInfoExtractor {
         let Some((root, first_method)) = root else {
             return;
         };
+        if let ChainRoot::Factory(object) = root
+            && self.static_call_root_is_shadowed(object)
+        {
+            return;
+        }
         let mut seen = FxHashSet::default();
         let steps = methods_outermost_first
             .iter()

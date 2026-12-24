@@ -1107,6 +1107,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// `(callee, property_path, member, awaited)` captured in lexical scope for a
     /// property of a factory local (`const ui = ns.createUi(); ui.orders.member`).
     factory_scoped_object_property_accesses: Vec<(String, String, String, bool)>,
+    /// The top-level locals that hold `new Context()` from `runed`.
+    runed_context_locals: FxHashSet<String>,
+    /// The count of factory candidates that can be a context read.
+    context_read_candidates: usize,
     factory_return_candidates: Vec<FactoryReturnCandidate>,
     /// Module-scope factory locals (`const s = callee()`).
     module_factory_return_locals: FxHashMap<String, ScopedFactoryLocal>,
