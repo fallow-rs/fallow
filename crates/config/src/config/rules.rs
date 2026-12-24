@@ -804,6 +804,18 @@ macro_rules! rule_severities {
                 }
             }
         }
+
+        impl PartialRulesConfig {
+            /// The severity that these rules set, or `None` when they do not
+            /// name the rule.
+            pub(super) const fn severity_for_kind(&self, rule: Rule) -> Option<Severity> {
+                match rule {
+                    Rule::SharedState => None,
+                    $($rule => self.$field,)*
+                    _ => self.security.get(rule),
+                }
+            }
+        }
     };
 }
 
