@@ -104,7 +104,7 @@ pub(super) fn resolve_with_extension_policy(
     }
     super::work::note_oxc_resolve(specifier);
     let resolved = ctx.resolver.resolve(directory, specifier)?;
-    if lookup.accepts(resolved.path()) {
+    if lookup.accepts_for_specifier(resolved.path(), specifier) {
         Ok(resolved)
     } else {
         Err(ResolveError::NotFound(specifier.to_string()))

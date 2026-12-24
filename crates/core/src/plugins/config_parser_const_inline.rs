@@ -28,6 +28,31 @@ use literals::{Literals, unwrap_boolean_filter};
 /// as in `const A = {...}; const B = [A]; export default { x: B }`.
 const MAX_INLINE_NESTING: usize = 4;
 
+/// Config keys whose list replaces built-in defaults or removes files.
+/// A partial or conditional list (`.filter(Boolean)`, `push`/`unshift`, or a
+/// function call) stays un-inlined here so plugins keep their defaults and do
+/// not apply conditional excludes unconditionally.
+const REPLACE_INCLUDE_KEYS: &[&str] = &["include", "testMatch", "testRegex", "spec_files"];
+const EXCLUDE_KEYS: &[&str] = &["exclude", "testIgnore", "testPathIgnorePatterns", "ignore"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlineScope {
+    Default,
+    /// Inside an additive object such as Vite `optimizeDeps`, where `include`
+    /// and `exclude` never replace test defaults.
+    AdditiveObject,
+    /// Inside a test-pattern include list that replaces runner defaults.
+    ReplaceInclude,
+    /// Inside an exclude list where conditional branches must not apply to all runs.
+    Exclude,
+}
+
+impl InlineScope {
+    fn is_complete_list(self) -> bool {
+        matches!(self, Self::ReplaceInclude | Self::Exclude)
+    }
+}
+
 /// Replace each identifier and each call in a property value or an array
 /// element that [`Literals`] knows with the literal value, and replace each
 /// object spread and array spread of one with its properties or elements.
@@ -65,6 +90,8 @@ pub(super) struct Inliner<'a, 'v> {
     /// The node count of each value or object that was copied, by address.
     /// The values do not change during a pass, so each count is computed once.
     node_counts: FxHashMap<usize, usize>,
+    /// Active property scope controlling partial-list and conditional-spread inlining.
+    scope: InlineScope,
 }
 
 impl<'a, 'v> Inliner<'a, 'v> {
@@ -77,6 +104,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
             budget,
             list_budget: budget,
             node_counts: FxHashMap::default(),
+            scope: InlineScope::Default,
         }
     }
 
@@ -220,7 +248,26 @@ impl<'a, 'v> Inliner<'a, 'v> {
         copies: usize,
         out: &mut Vec<(ArrayExpressionElement<'a>, usize)>,
     ) -> Option<Expression<'a>> {
-        unwrap_boolean_filter(self.allocator, &mut argument);
+        match self.scope {
+            InlineScope::Exclude => {
+                if self.literals.is_partial(&argument)
+                    || matches!(
+                        argument.get_inner_expression(),
+                        Expression::ConditionalExpression(_) | Expression::LogicalExpression(_)
+                    )
+                {
+                    return Some(argument);
+                }
+            }
+            InlineScope::ReplaceInclude => {
+                if self.literals.is_partial(&argument) {
+                    return Some(argument);
+                }
+            }
+            InlineScope::Default | InlineScope::AdditiveObject => {
+                unwrap_boolean_filter(self.allocator, &mut argument);
+            }
+        }
         match argument.get_inner_expression_mut() {
             Expression::ArrayExpression(array) => {
                 let elements = std::mem::replace(
@@ -289,6 +336,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
             spread.argument = rest;
         } else if let Some(values) = element
             .as_expression()
+            .filter(|expr| !self.scope.is_complete_list() || !self.literals.is_partial(expr))
             .and_then(|expr| self.literals.alternatives(expr))
             && let Some(Expression::ArrayExpression(values)) = self.copy_for_list(values, copies)
         {
@@ -422,8 +470,13 @@ fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<b
 
 impl<'a> VisitMut<'a> for Inliner<'a, '_> {
     fn visit_object_expression(&mut self, obj: &mut ObjectExpression<'a>) {
+        let saved_scope = self.scope;
+        if self.scope.is_complete_list() {
+            self.scope = InlineScope::Default;
+        }
         let Some(copied) = self.splice_spreads(obj) else {
             walk_mut::walk_object_expression(self, obj);
+            self.scope = saved_scope;
             return;
         };
         for (prop, is_copy) in obj.properties.iter_mut().zip(copied) {
@@ -435,19 +488,48 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
                 self.visit_object_property_kind(prop);
             }
         }
+        self.scope = saved_scope;
     }
 
     fn visit_object_property(&mut self, prop: &mut ObjectProperty<'a>) {
-        unwrap_boolean_filter(self.allocator, &mut prop.value);
-        let Some(value) = self.copy_for(&prop.value) else {
-            walk_mut::walk_object_property(self, prop);
-            return;
+        let key_name = prop.key.static_name();
+        let key_str = key_name.as_ref().and_then(|name| name.as_str());
+        let saved_scope = self.scope;
+        self.scope = match (self.scope, key_str) {
+            (_, Some("optimizeDeps")) | (InlineScope::AdditiveObject, _) => {
+                InlineScope::AdditiveObject
+            }
+            (_, Some(key)) if REPLACE_INCLUDE_KEYS.contains(&key) => InlineScope::ReplaceInclude,
+            (_, Some(key)) if EXCLUDE_KEYS.contains(&key) => InlineScope::Exclude,
+            _ => InlineScope::Default,
         };
-        prop.value = value;
-        prop.shorthand = false;
-        self.nesting += 1;
-        walk_mut::walk_object_property(self, prop);
-        self.nesting -= 1;
+        if self.scope.is_complete_list() {
+            if !self.literals.is_partial(&prop.value)
+                && let Some(value) = self.copy_for(&prop.value)
+            {
+                prop.value = value;
+                prop.shorthand = false;
+                self.nesting += 1;
+                walk_mut::walk_object_property(self, prop);
+                self.nesting -= 1;
+                self.scope = saved_scope;
+                return;
+            }
+            walk_mut::walk_object_property(self, prop);
+            self.scope = saved_scope;
+            return;
+        }
+        unwrap_boolean_filter(self.allocator, &mut prop.value);
+        if let Some(value) = self.copy_for(&prop.value) {
+            prop.value = value;
+            prop.shorthand = false;
+            self.nesting += 1;
+            walk_mut::walk_object_property(self, prop);
+            self.nesting -= 1;
+        } else {
+            walk_mut::walk_object_property(self, prop);
+        }
+        self.scope = saved_scope;
     }
 
     fn visit_array_expression(&mut self, array: &mut ArrayExpression<'a>) {
@@ -482,7 +564,10 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
 
     fn visit_array_expression_element(&mut self, element: &mut ArrayExpressionElement<'a>) {
         unwrap_define_helper_call(element);
-        let copy = element.as_expression().and_then(|expr| self.copy_for(expr));
+        let copy = element
+            .as_expression()
+            .filter(|expr| !self.scope.is_complete_list() || !self.literals.is_partial(expr))
+            .and_then(|expr| self.copy_for(expr));
         let Some(value) = copy else {
             walk_mut::walk_array_expression_element(self, element);
             return;
@@ -1052,6 +1137,69 @@ mod tests {
             crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| ast
                 .string_or_array(&["c"])),
             vec!["./d.ts"]
+        );
+    }
+
+    #[test]
+    fn partial_lists_do_not_inline_into_complete_list_keys() {
+        let source = r#"
+            const inc = ["src/**/*.test.js"];
+            if (process.env.SUITE) { inc.push("extra/**/*.test.js"); }
+            const all = [...inc];
+            const CHECKS = "checks/**/*.check.js";
+            function getInclude() { return ["src/**/*.test.js"]; }
+            const testIgnore = [];
+            if (!process.env.NIGHTLY) { testIgnore.push("**/nightly/**"); }
+            export default {
+                test: {
+                    include: ["src/**/*.test.js", process.env.E2E && "e2e/**/*.test.js"].filter(Boolean),
+                    testMatch: all,
+                    exclude: [...(process.env.Q ? inc : [])],
+                    testIgnore,
+                },
+                vitestConditional: {
+                    include: [...(process.env.Q ? inc : [])],
+                    exclude: [...(process.env.CI ? ["e2e/**"] : [])],
+                },
+                jest: {
+                    testMatch: ["src/**/*.test.js", CHECKS, path.join("x", "*.js")],
+                },
+                optimizeDeps: {
+                    include: inc,
+                },
+                presets: getInclude(),
+            };
+        "#;
+        for key in ["include", "testMatch", "exclude", "testIgnore"] {
+            assert!(
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                    .string_array(&["test", key]))
+                .is_empty(),
+                "expected {key} to stay un-inlined"
+            );
+        }
+        for key in ["include", "exclude"] {
+            assert!(
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                    .string_array(&["vitestConditional", key]))
+                .is_empty(),
+                "expected vitestConditional.{key} to stay un-inlined"
+            );
+        }
+        assert_eq!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_array(&["jest", "testMatch"])),
+            vec!["src/**/*.test.js", "checks/**/*.check.js"]
+        );
+        assert_eq!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_array(&["optimizeDeps", "include"])),
+            vec!["src/**/*.test.js", "extra/**/*.test.js"]
+        );
+        assert_eq!(
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js_path(), |ast| ast
+                .string_array(&["presets"])),
+            vec!["src/**/*.test.js"]
         );
     }
 }
