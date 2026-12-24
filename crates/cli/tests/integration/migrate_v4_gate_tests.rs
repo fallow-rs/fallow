@@ -773,3 +773,63 @@ fn each_gate_that_counted_near_matches_gets_a_step() {
     let off = json!({"duplicates": {"threshold": 5}});
     assert_eq!(near_step(&off, "fallow dupes", ""), None);
 }
+
+/// The save commands for the baselines whose settings differ from the options
+/// of a command.
+fn save_steps(output: &CommandOutput) -> Vec<String> {
+    notes(output)
+        .into_iter()
+        .filter(|note| note.contains("other settings than its options"))
+        .filter_map(|note| {
+            let (_, rest) = note.split_once("run `fallow ")?;
+            Some(rest.split_once('`')?.0.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_printed_save_repairs_the_baseline_of_a_command_with_options() {
+    for (script, config_path) in [
+        (
+            "fallow duplication --min-tokens 20 --baseline base.json",
+            None,
+        ),
+        ("fallow duplication --min-tokens 20", Some("base.json")),
+        (
+            "fallow health --crap-coverage measured --baseline base.json",
+            None,
+        ),
+    ] {
+        let mut config = json!({});
+        if let Some(path) = config_path {
+            config["baselines"] = json!({"duplication": path});
+        }
+        let dir = project(Some(&config), script);
+        let root = dir.path().to_str().unwrap().to_owned();
+        fs::write(dir.path().join("index.js"), "console.log(1);\n").unwrap();
+        let run = |command: &str| {
+            let words = command.split(' ').map(str::to_owned);
+            let args: Vec<String> = words.chain(["--root".into(), root.clone()]).collect();
+            run_fallow_raw(&args.iter().map(String::as_str).collect::<Vec<_>>()).code
+        };
+        let gate = script.strip_prefix("fallow ").unwrap();
+        let analysis = gate.split(' ').next().unwrap();
+        let base = dir.path().join("base.json");
+        let save = format!(
+            "{analysis} --no-baseline --save-baseline {}",
+            base.display()
+        );
+        assert_eq!(run(&save), 0, "{save}");
+        let steps = save_steps(&migrate(&dir));
+        assert_eq!(steps.len(), 1, "{script}: {steps:?}");
+        let path = base.display().to_string();
+        assert_eq!(run(&steps[0].replace("base.json", &path)), 0, "{steps:?}");
+        assert_eq!(run(&gate.replace("base.json", &path)), 0, "{gate}");
+
+        // The next migration has no step, and it keeps the saved options.
+        let saved = fs::read_to_string(&base).unwrap();
+        assert_eq!(save_steps(&migrate(&dir)), Vec::<String>::new(), "{script}");
+        assert_eq!(run("migrate v4 --write --baseline base.json"), 0);
+        assert_eq!(fs::read_to_string(&base).unwrap(), saved, "{script}");
+    }
+}

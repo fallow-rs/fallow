@@ -105,6 +105,8 @@ pub(in crate::migrate) struct Plan {
     pub config_option: String,
     /// The settings of the parent configs that name the duplication baseline.
     pub baseline_owners: Vec<super::bridge_baseline::OwnerSettings>,
+    /// The baselines that the config names, relative to the root.
+    pub config_baselines: Vec<(super::support::BaselineKind, PathBuf)>,
     edits: Vec<Edit>,
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     regression_source: Option<PathBuf>,
@@ -124,6 +126,7 @@ impl Plan {
             commands: Vec::new(),
             config_option: String::new(),
             baseline_owners: Vec::new(),
+            config_baselines: Vec::new(),
             edits: Vec::new(),
             noted_baselines: rustc_hash::FxHashSet::default(),
             regression_source: None,

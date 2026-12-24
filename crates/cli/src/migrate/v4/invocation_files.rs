@@ -172,10 +172,11 @@ pub(super) fn add(
     if changed {
         plan.notes.push(super::baseline_files::version_note(plan));
     }
+    let other_options = super::baseline_options::steps(plan);
     super::gate_configs::add_steps(plan, gates, health_gates.duplication)?;
     // The conversion records the settings of the config, so it comes after the
     // steps that change them.
-    for step in conversions {
+    for step in conversions.into_iter().chain(other_options) {
         plan.require(step);
     }
     Ok(())
