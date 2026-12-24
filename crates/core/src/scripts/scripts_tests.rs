@@ -2112,7 +2112,9 @@ mod proptests {
             bins in prop::collection::vec("[a-z][a-z0-9]{0,10}", 2..5),
         ) {
             let reserved = ["npm", "npx", "yarn", "pnpm", "pnpx", "bun", "bunx",
-                "node", "env", "cross", "sh", "bash", "exec", "sudo", "nohup",
+                "node", "env", "dotenv", "cross", "sh", "bash", "exec", "sudo", "nohup",
+                // `run <name>` is a script call of the Yarn 2+ shell.
+                "run",
                 // Shell reserved words start or end a compound command, not a binary.
                 "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for",
                 "select", "case", "esac", "in", "function"];
