@@ -734,6 +734,29 @@ export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pn
  * different install state can say that its results can differ.
  */
 export type NodeModulesState = ("present" | "missing")
+/**
+ * What became of one request on this run.
+ *
+ * Two-valued today. The value set is open so a later `partial` needs no bump,
+ * and it is deliberately not added now: nothing emits it, and a permanently
+ * unused value reads as a measurement nobody takes.
+ */
+export type RequestStatus = ("applied" | "not-applied")
+/**
+ * What a request governs, and therefore what its failure means.
+ *
+ * Published on every entry so a consumer selects on the class rather than on
+ * a name list. Without it the one sentence a consumer can write for the whole
+ * object ("the report is wider than requested") is false for any request that
+ * does not narrow, which is how a failed `--sarif-file` write came to be
+ * reported as an unscoped run. A request name added later carries its own
+ * class, so a consumer written today keeps saying the right thing about it.
+ *
+ * The value set is open, like the names and the statuses: read a class this
+ * build does not recognise as "some request", not as an error, and do not read
+ * it as `scope`.
+ */
+export type RequestEffect = ("scope" | "artifact")
 export type AuditSchemaVersion = 1
 /**
  * Fallow CLI version that produced this envelope. Renders to the JSON wire as
@@ -896,29 +919,6 @@ export type RegressionStatus = ("pass" | "exceeded" | "skipped")
  * Interpretation of [`RegressionResult::tolerance`].
  */
 export type RegressionToleranceKind = ("absolute" | "percentage")
-/**
- * What became of one request on this run.
- *
- * Two-valued today. The value set is open so a later `partial` needs no bump,
- * and it is deliberately not added now: nothing emits it, and a permanently
- * unused value reads as a measurement nobody takes.
- */
-export type RequestStatus = ("applied" | "not-applied")
-/**
- * What a request governs, and therefore what its failure means.
- *
- * Published on every entry so a consumer selects on the class rather than on
- * a name list. Without it the one sentence a consumer can write for the whole
- * object ("the report is wider than requested") is false for any request that
- * does not narrow, which is how a failed `--sarif-file` write came to be
- * reported as an unscoped run. A request name added later carries its own
- * class, so a consumer written today keeps saying the right thing about it.
- *
- * The value set is open, like the names and the statuses: read a class this
- * build does not recognise as "some request", not as an error, and do not read
- * it as `scope`.
- */
-export type RequestEffect = ("scope" | "artifact")
 /**
  * A diagnostic about a workspace-discovery candidate.
  *
@@ -4403,6 +4403,13 @@ skipped_kept_imports: number
  */
 incomplete_analysis_diagnostics?: IncompleteAnalysisDiagnostic[]
 /**
+ * Every narrowing request this run received, keyed by name, absent when
+ * it was asked for nothing. An entry whose `status` is not `applied`
+ * means that `fixes` covers a wider scope than the request. See
+ * [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
  * Output discriminator. The root envelope always has the value `fix`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "fix"
@@ -4498,6 +4505,118 @@ hidden: string[]
  * Absent even under the original policy.
  */
 absent: string[]
+}
+/**
+ * Every narrowing or shaping request a run received, keyed by name.
+ *
+ * Received, not failed: a request the run honoured is published with
+ * `status: "applied"`, so a consumer can say "scoped to the change"
+ * positively. Read an absent object as "nothing was asked for", never as
+ * "nothing failed".
+ *
+ * Absent from an envelope whenever it is empty, so a run that was asked for
+ * nothing is byte-identical to one produced before this object existed. An
+ * empty object is never emitted: it would assert that something was asked and
+ * all of it applied, which is a different and false claim.
+ *
+ * The names this build can emit are `changed-since`, `diff-filter`,
+ * `package-baselines`, `sarif-file` and `group-filter`. The reasons are `git-missing`,
+ * `not-a-repository`, `git-failed` and `invalid-ref` for `changed-since`,
+ * `unknown-workspace`, `git-missing`, `not-a-repository` and `git-failed`
+ * for `package-baselines`, `oversize`,
+ * `unreadable`, `not-utf8`, `foreign-namespace` and `ambiguous-base` for
+ * `diff-filter`, and `directory-create-failed`, `write-failed` and
+ * `serialize-failed` for `sarif-file`. Every set is open: a name a consumer
+ * does not recognise means "some request", not an error.
+ *
+ * `sarif-file` reports a secondary artifact rather than the scope of the
+ * report it travels in, and it is in the same object for the same reason the
+ * others are: the run was asked to do something and did something else, and
+ * nothing in the primary report says so. Which of the two an entry is, every
+ * entry says for itself: `affects` is `scope` for the narrowing requests and
+ * `artifact` for this one. Select on it. A consumer that instead assumes the
+ * whole object narrows the report tells its reader an unwritten SARIF file
+ * widened the analysis, which is what `affects` exists to prevent.
+ *
+ * `scope_size` is emitted for `diff-filter`, in added lines plus touched
+ * files that add no line, for `changed-since`, in changed files that the run
+ * analyzed, and for `group-filter`, in groups that the run kept.
+ * `package-baselines` and `sarif-file` measure no scope; the applied package refs travel in
+ * `package_baselines`. A consumer reads the unit off the name, so a name that
+ * starts to measure its own scope in a later release needs no change here.
+ *
+ * `invalid-ref` is reachable only through the programmatic API. The
+ * `--changed-since` flag validates its value before a run starts and fails
+ * with exit 2 and an error document, which is the right side to err on: a
+ * malformed ref is invalid input rather than a report of the wrong scope.
+ */
+export interface RequestOutcomes {
+[k: string]: RequestOutcome
+}
+/**
+ * One request's fate on one run.
+ *
+ * `reason` and `message` are present exactly when `status` is not `applied`,
+ * and absent otherwise, so a consumer that only wants to know whether a
+ * report is scoped reads `status` alone.
+ */
+export interface RequestOutcome {
+status: RequestStatus
+affects: RequestEffect
+/**
+ * What was asked, as the user spelled it: the git ref for
+ * `changed-since`, the diff source label (`--diff-file pr.diff`,
+ * `--diff-stdin`, `$FALLOW_DIFF_FILE build/pr.diff`, or
+ * `diffFile pr.diff` for the programmatic option) for `diff-filter`,
+ * `workspaces.changedSince` for `package-baselines`, the target path for
+ * `sarif-file`, the comma-joined selector patterns for `group-filter`.
+ * Echoed rather than normalised, so a
+ * consumer must not join it to the project root the way it joins every
+ * other path-shaped field.
+ */
+requested: string
+/**
+ * How much this request left in scope, in the request's own unit, when the
+ * run applied it AND measured that scope. Absent otherwise, including on
+ * every unapplied entry: a request that stood down narrowed nothing, so a
+ * number there would describe a scope nobody applied.
+ *
+ * The unit belongs to the name. `diff-filter` counts added lines, plus one
+ * for each touched file that adds no line (a pure rename), because its
+ * filter keeps a finding on an added line or on a whole touched file.
+ * `changed-since` counts changed files that the run analyzed: a changed
+ * file that discovery or an ignore rule dropped does not count, so a
+ * change to a README only gives `0`. A combined run counts a file that
+ * any of its analyses kept, because a per-analysis `production` setting
+ * can give its analyses different files. `group-filter` counts the groups
+ * that the run kept.
+ * Read the unit off the name the entry is keyed under, never across names,
+ * and read an absent member as "not measured" rather than as zero.
+ *
+ * The count is what the run indexed rather than the true total:
+ * `diff-filter` indexes at most one million added lines and reports that
+ * cap for a larger diff, so read any non-zero value as a lower bound.
+ *
+ * `0` is the case this member exists for: a request that applied over an
+ * empty scope. Every source-anchored finding then filters out and the
+ * report reads clean, so a consumer that sees no findings beside
+ * `scope_size: 0` learns that nothing was analyzable rather than that
+ * the code is clean.
+ */
+scope_size?: (number | null)
+/**
+ * Why the request was not applied, as a kebab-case token. Present exactly
+ * when `status` is not `applied`. The set is open per request name; the
+ * names this build can emit are listed on [`RequestOutcomes`].
+ */
+reason?: (string | null)
+/**
+ * One sentence naming what was asked, what happened instead, and the next
+ * step. Byte-identical to the stderr line for the same case, so a
+ * consumer that renders this never contradicts a log a human read.
+ * Present exactly when `status` is not `applied`.
+ */
+message?: (string | null)
 }
 export interface RuleSummary {
 by_rule: {
@@ -6903,118 +7022,6 @@ exceeded: boolean
  * Only present when status is `skipped`.
  */
 reason?: (string | null)
-}
-/**
- * Every narrowing or shaping request a run received, keyed by name.
- *
- * Received, not failed: a request the run honoured is published with
- * `status: "applied"`, so a consumer can say "scoped to the change"
- * positively. Read an absent object as "nothing was asked for", never as
- * "nothing failed".
- *
- * Absent from an envelope whenever it is empty, so a run that was asked for
- * nothing is byte-identical to one produced before this object existed. An
- * empty object is never emitted: it would assert that something was asked and
- * all of it applied, which is a different and false claim.
- *
- * The names this build can emit are `changed-since`, `diff-filter`,
- * `package-baselines`, `sarif-file` and `group-filter`. The reasons are `git-missing`,
- * `not-a-repository`, `git-failed` and `invalid-ref` for `changed-since`,
- * `unknown-workspace`, `git-missing`, `not-a-repository` and `git-failed`
- * for `package-baselines`, `oversize`,
- * `unreadable`, `not-utf8`, `foreign-namespace` and `ambiguous-base` for
- * `diff-filter`, and `directory-create-failed`, `write-failed` and
- * `serialize-failed` for `sarif-file`. Every set is open: a name a consumer
- * does not recognise means "some request", not an error.
- *
- * `sarif-file` reports a secondary artifact rather than the scope of the
- * report it travels in, and it is in the same object for the same reason the
- * others are: the run was asked to do something and did something else, and
- * nothing in the primary report says so. Which of the two an entry is, every
- * entry says for itself: `affects` is `scope` for the narrowing requests and
- * `artifact` for this one. Select on it. A consumer that instead assumes the
- * whole object narrows the report tells its reader an unwritten SARIF file
- * widened the analysis, which is what `affects` exists to prevent.
- *
- * `scope_size` is emitted for `diff-filter`, in added lines plus touched
- * files that add no line, for `changed-since`, in changed files that the run
- * analyzed, and for `group-filter`, in groups that the run kept.
- * `package-baselines` and `sarif-file` measure no scope; the applied package refs travel in
- * `package_baselines`. A consumer reads the unit off the name, so a name that
- * starts to measure its own scope in a later release needs no change here.
- *
- * `invalid-ref` is reachable only through the programmatic API. The
- * `--changed-since` flag validates its value before a run starts and fails
- * with exit 2 and an error document, which is the right side to err on: a
- * malformed ref is invalid input rather than a report of the wrong scope.
- */
-export interface RequestOutcomes {
-[k: string]: RequestOutcome
-}
-/**
- * One request's fate on one run.
- *
- * `reason` and `message` are present exactly when `status` is not `applied`,
- * and absent otherwise, so a consumer that only wants to know whether a
- * report is scoped reads `status` alone.
- */
-export interface RequestOutcome {
-status: RequestStatus
-affects: RequestEffect
-/**
- * What was asked, as the user spelled it: the git ref for
- * `changed-since`, the diff source label (`--diff-file pr.diff`,
- * `--diff-stdin`, `$FALLOW_DIFF_FILE build/pr.diff`, or
- * `diffFile pr.diff` for the programmatic option) for `diff-filter`,
- * `workspaces.changedSince` for `package-baselines`, the target path for
- * `sarif-file`, the comma-joined selector patterns for `group-filter`.
- * Echoed rather than normalised, so a
- * consumer must not join it to the project root the way it joins every
- * other path-shaped field.
- */
-requested: string
-/**
- * How much this request left in scope, in the request's own unit, when the
- * run applied it AND measured that scope. Absent otherwise, including on
- * every unapplied entry: a request that stood down narrowed nothing, so a
- * number there would describe a scope nobody applied.
- *
- * The unit belongs to the name. `diff-filter` counts added lines, plus one
- * for each touched file that adds no line (a pure rename), because its
- * filter keeps a finding on an added line or on a whole touched file.
- * `changed-since` counts changed files that the run analyzed: a changed
- * file that discovery or an ignore rule dropped does not count, so a
- * change to a README only gives `0`. A combined run counts a file that
- * any of its analyses kept, because a per-analysis `production` setting
- * can give its analyses different files. `group-filter` counts the groups
- * that the run kept.
- * Read the unit off the name the entry is keyed under, never across names,
- * and read an absent member as "not measured" rather than as zero.
- *
- * The count is what the run indexed rather than the true total:
- * `diff-filter` indexes at most one million added lines and reports that
- * cap for a larger diff, so read any non-zero value as a lower bound.
- *
- * `0` is the case this member exists for: a request that applied over an
- * empty scope. Every source-anchored finding then filters out and the
- * report reads clean, so a consumer that sees no findings beside
- * `scope_size: 0` learns that nothing was analyzable rather than that
- * the code is clean.
- */
-scope_size?: (number | null)
-/**
- * Why the request was not applied, as a kebab-case token. Present exactly
- * when `status` is not `applied`. The set is open per request name; the
- * names this build can emit are listed on [`RequestOutcomes`].
- */
-reason?: (string | null)
-/**
- * One sentence naming what was asked, what happened instead, and the next
- * step. Byte-identical to the stderr line for the same case, so a
- * consumer that renders this never contradicts a log a human read.
- * Present exactly when `status` is not `applied`.
- */
-message?: (string | null)
 }
 /**
  * One applied baseline for an exact, project-relative workspace root.

@@ -480,6 +480,7 @@ fn check_source_edits(
     let dropped = plan.sources_mut().check_edits(&PostEditInput {
         unused_exports: &unused_exports,
         re_exports: &graph_facts.re_exports,
+        imports: &graph_facts.imports,
     });
     withdraw_dropped_fixes((opts.root, plan), fixes, &dropped, opts.output);
     snapshot_input::mark_module_markers(opts, plan, fixes);
@@ -708,6 +709,7 @@ mod tests {
                     .check_edits(&PostEditInput {
                         unused_exports: &unused_export_names(&results),
                         re_exports: &[],
+                        imports: &[],
                     })
                     .is_empty()
             );

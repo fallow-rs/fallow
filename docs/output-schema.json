@@ -48063,6 +48063,17 @@
           },
           "description": "The diagnostics that can withhold the entries of `fixes` with\n`skip_reason: \"low_confidence_incomplete_analysis\"`: each source file\nor hidden folder that the run did not fully analyze, with the step\nthat unblocks the fix. Files that the run never read come first, then\nparse failures, each group sorted by path. A diagnostic that degrades\nthe analysis but can withhold no fix (for example\n`undeclared-workspace`) is not listed. Omitted when no fix is withheld\nfor this reason."
         },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing request this run received, keyed by name, absent when\nit was asked for nothing. An entry whose `status` is not `applied`\nmeans that `fixes` covers a wider scope than the request. See\n[`crate::RequestOutcomes`]."
+        },
         "kind": {
           "type": "string",
           "const": "fix",
