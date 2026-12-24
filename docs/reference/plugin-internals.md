@@ -1263,6 +1263,15 @@ defaults. A call whose options argument is not an object literal, or whose
 each page directory, and an excluded file is not an entry point. The plugin
 also marks `vite.config.*` as always used. The entries have the runtime role.
 
+## Wrangler config location
+
+A folder can hold only a Wrangler config, such as `workers/og/wrangler.jsonc`
+with the `main` `../../src/workers/og.ts`. `wrangler::plugin_file_paths` adds
+each discovered Wrangler config to the paths that the plugins match, also in
+production mode. These paths add no config search root. A search root applies to
+the configs of every plugin, and an example config in a fixture folder must not
+change the result of another plugin.
+
 ## vite-plugin-pwa service worker
 
 The `vite-plugin-pwa` plugin activates on a `vite-plugin-pwa` dependency and

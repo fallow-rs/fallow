@@ -1901,6 +1901,6 @@ mod vscode;
 mod waku;
 mod webdriverio;
 mod webpack;
-mod wrangler;
+pub(crate) mod wrangler;
 mod wuchale;
 mod wxt;
