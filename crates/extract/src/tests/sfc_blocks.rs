@@ -237,3 +237,58 @@ fn executable_script_type_variants_are_preserved() {
     assert_eq!(scripts[2].body, "const c = 3;");
     assert_eq!(scripts[3].body, "const d = 4;");
 }
+
+/// The Vue and Svelte compilers compile a component script for each `type`. If
+/// extraction skips an unknown `type`, the files and exports that the
+/// component imports are reported as unused.
+#[test]
+fn component_scripts_with_a_non_standard_type_are_code() {
+    for script_type in [
+        "text/ecmascript-6",
+        "ecmascript-6",
+        "text/babel",
+        "text/jsx",
+        "text/typescript",
+        "custom/json",
+    ] {
+        let source = format!("<script type=\"{script_type}\">import {{ a }} from './a';</script>");
+        let scripts = extract_sfc_scripts(&source);
+        assert_eq!(scripts.len(), 1, "{script_type} holds code");
+        assert_eq!(scripts[0].body, "import { a } from './a';");
+    }
+}
+
+/// Each form that Svelte accepts for a data type. A data block that extraction
+/// reads as code gives a parse error.
+#[test]
+fn component_data_script_types_match_in_each_written_form() {
+    for data_type in [
+        "application/ld+json",
+        "Application/JSON; charset=utf-8",
+        "importmap",
+        "text/x-template",
+    ] {
+        let mut values = vec![
+            format!("\"{data_type}\""),
+            format!("'{data_type}'"),
+            format!("\\\"{data_type}\\\""),
+        ];
+        if !data_type.contains(' ') {
+            values.push(data_type.to_string());
+        }
+        for inner in ['"', '\'', '`'] {
+            for space in ["", " ", "\n"] {
+                let expression = format!("{{{space}{inner}{data_type}{inner}{space}}}");
+                for outer in ["", "\"", "'"] {
+                    if !outer.contains(inner) {
+                        values.push(format!("{outer}{expression}{outer}"));
+                    }
+                }
+            }
+        }
+        for value in values {
+            let source = format!("<script type={value}>{{\"a\":1}}</script>");
+            assert!(extract_sfc_scripts(&source).is_empty(), "{source} is data");
+        }
+    }
+}

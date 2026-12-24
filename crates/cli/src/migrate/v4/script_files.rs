@@ -25,6 +25,10 @@ const SKIPPED_DIRS: &[&str] = &[
     ".turbo",
 ];
 
+/// The lockfiles of npm. They name the `fallow` package and its binary, and
+/// their extension does not tell them apart from a file with commands.
+const NPM_LOCKFILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json"];
+
 /// The lines of other project files that run Fallow with a v3 selection
 /// flag. The migration lists them and changes none.
 pub(super) fn other_files(
@@ -150,7 +154,9 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         .build()
         .filter_map(Result::ok)
         .filter(|entry| {
-            !entry.path_is_symlink() && entry.metadata().is_ok_and(|meta| meta.is_file())
+            !NPM_LOCKFILES.iter().any(|name| entry.file_name() == *name)
+                && !entry.path_is_symlink()
+                && entry.metadata().is_ok_and(|meta| meta.is_file())
         })
         .map(ignore::DirEntry::into_path)
         .collect();
