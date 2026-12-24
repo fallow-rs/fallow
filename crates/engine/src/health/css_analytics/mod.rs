@@ -21,6 +21,8 @@ mod markup_scan;
 mod near_duplicates;
 mod preprocessor;
 mod reference_surface;
+mod tailwind_config;
+mod tailwind_directives;
 mod tailwind_utilities;
 mod theme_tokens;
 mod token_consumers;
@@ -36,6 +38,7 @@ use markup_scan::*;
 use near_duplicates::*;
 use preprocessor::*;
 use reference_surface::*;
+use tailwind_directives::TailwindDirectives;
 use theme_tokens::*;
 use token_consumers::*;
 
@@ -195,11 +198,12 @@ struct CssTokenSets {
     css_var_reads_located: Vec<(String, String, u32)>,
     /// Located class-shaped tokens inside `@apply` bodies: `(token, path, line)`.
     apply_uses_located: Vec<(String, String, u32)>,
-    /// `true` when any analyzed stylesheet declares a Tailwind `@plugin`
-    /// directive: a plugin can consume theme tokens via `theme()` / `addUtilities`
-    /// invisibly to the markup / CSS / `var()` scan, so the unused-theme-token
-    /// candidate hard-abstains on plugin projects (the DI blind spot).
-    any_plugin_directive: bool,
+    /// `true` when a stylesheet has a Tailwind `@plugin`, or an `@config` file
+    /// that can read any token. The scan does not see these reads, so the
+    /// unused-theme-token candidate hard-abstains.
+    has_opaque_theme_reader: bool,
+    /// The Tailwind `@config` at-rules: the stylesheet and the path.
+    tailwind_configs: rustc_hash::FxHashSet<(String, String)>,
     /// Located raw CSS declaration values from authored structural stylesheets.
     /// The project vocabulary reads them from every scanned file.
     raw_style_values: Vec<fallow_output::RawStyleValue>,
@@ -460,7 +464,7 @@ impl CssTokenSets {
                 .into_iter()
                 .map(|(name, line)| (name, rel.to_owned(), line)),
         );
-        self.any_plugin_directive |= tokens.has_plugin_directive;
+        self.has_opaque_theme_reader |= tokens.has_plugin_directive;
     }
 
     /// Group unused CSS at-rule entities: `@property` registrations never read
@@ -1046,11 +1050,13 @@ struct ParsedCssItem {
     from_preprocessor: bool,
 }
 
+#[derive(Default)]
 struct ParsedCssFile {
     rel: String,
     reported: bool,
     scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
     keyframe_hints: Option<KeyframeHints>,
+    tailwind_directives: TailwindDirectives,
     items: Vec<ParsedCssItem>,
     class_inventory: Option<FileClassInventory>,
 }
@@ -1080,12 +1086,8 @@ fn parse_css_file(
 
     let (Some((relative, kind)), Some(source)) = (css_target, source) else {
         return class_inventory.map(|inv| ParsedCssFile {
-            rel: String::new(),
-            reported: false,
-            scoped_unused: None,
-            keyframe_hints: None,
-            items: Vec::new(),
             class_inventory: Some(inv),
+            ..ParsedCssFile::default()
         });
     };
 
@@ -1126,6 +1128,7 @@ fn parse_css_file(
         reported,
         scoped_unused,
         keyframe_hints,
+        tailwind_directives: TailwindDirectives::of_file(&source, kind),
         items,
         class_inventory,
     })
@@ -1153,6 +1156,9 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
     if let Some(hints) = parsed.keyframe_hints {
         accum.tokens.record_keyframe_hints(hints);
     }
+    accum
+        .tokens
+        .record_tailwind_directives(parsed.tailwind_directives, &parsed.rel);
     let mut file_had_sheet = false;
     for mut item in parsed.items {
         file_had_sheet = true;
@@ -1259,6 +1265,7 @@ fn walk_css_files_with_overrides(
         }
         fold_parsed_css_file(parsed, &mut accum);
     }
+    accum.tokens.record_tailwind_configs(&ctx.config.root);
     (accum, class_inventory)
 }
 
@@ -1392,7 +1399,7 @@ fn build_theme_usage_plan(
         && ctx.ws_roots.is_none()
         && !tokens.theme_token_definers.is_empty()
         && uses_tailwind
-        && !project_uses_tailwind_plugin(tokens.any_plugin_directive, &ctx.config.root))
+        && !project_uses_tailwind_plugin(tokens.has_opaque_theme_reader, &ctx.config.root))
     .then(|| {
         let published = published.get_or_init(|| published_css_paths(ctx.config));
         ThemeUsageScanPlan::new(tokens, ctx.config, published, ctx.output_changed_files)

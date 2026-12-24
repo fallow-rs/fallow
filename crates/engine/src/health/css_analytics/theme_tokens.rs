@@ -94,7 +94,8 @@ fn collect_class_shaped_tokens_located(
 /// - **v4 gate**: emit only when the project declares a `tailwindcss` dependency
 ///   AND at least one `@theme` token was found.
 /// - **Tailwind plugin** (`@plugin` / config `plugins[]`): abstain. A plugin can
-///   consume tokens invisibly to the scan (the DI blind spot).
+///   consume tokens invisibly to the scan (the DI blind spot). The same applies
+///   to an `@config` file that is not a literal object.
 /// - **Published library**: a token defined in a stylesheet that is a published
 ///   package surface is a public design-token API consumed downstream; skip it.
 /// - **Variant namespaces** (`--breakpoint-*` / `--container-*`): excluded from
