@@ -1,0 +1,411 @@
+# Releases the npm package `@fallow-cli/instrument` from `tools/instrument`.
+# It is separate from release.yml, because the package has its own version and
+# a failure here must not stop a Fallow release. See "Instrument package" in
+# docs/development/release-procedure.md.
+#
+# With `publish: false` the run builds, packs and tests the packages. It needs
+# no approval, uses no credential and can run on each branch.
+name: Release Instrument
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in tools/instrument/package.json, or a release candidate of it, for example 0.1.0-rc.0
+        required: true
+        type: string
+      publish:
+        description: Publish the packages to npm
+        required: false
+        default: false
+        type: boolean
+
+run-name: ${{ inputs.publish && 'Release' || 'Dry run of' }} @fallow-cli/instrument ${{ inputs.version }} from ${{ github.sha }}
+
+concurrency:
+  group: release-instrument-${{ inputs.publish && 'publish' || github.run_id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  # A background git repack after a fixture commit races the next git add.
+  # See scripts/workflow-policy.test.mjs.
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: maintenance.auto
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: gc.auto
+  GIT_CONFIG_VALUE_1: '0'
+
+jobs:
+  # The one maintainer review of a run that publishes. The job holds no
+  # credential and runs no code from the repository.
+  release-approval:
+    name: Approve release run
+    if: ${{ inputs.publish }}
+    environment: release-approval
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          {
+            echo "Approved commit: ${GITHUB_SHA}"
+            echo "Version input: ${VERSION}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  context:
+    name: Check the version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      npm_tag: ${{ steps.version.outputs.npm_tag }}
+    steps:
+      - name: Require main for a release
+        if: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Dispatch a run that publishes from main"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Resolve the version and the dist-tag
+        id: version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          node tools/instrument/scripts/release-version.mjs "$VERSION" | tee -a "$GITHUB_OUTPUT"
+
+  # `main` can be ahead of the last CI run of this package, and an advisory can
+  # be newer than that run. So the release does its own source checks and does
+  # not read the result of another workflow.
+  validate:
+    name: Validate the source
+    needs: context
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: tools/instrument
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: instrument
+          save-if: 'false'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-deny
+
+      - name: Rust tests
+        run: cargo test --locked -p fallow-instrument-node -p fallow_wall_time
+
+      - name: Dependency policy
+        run: cargo deny --config ../../deny.toml check
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: context
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            target: aarch64-apple-darwin
+            os: macos-latest
+          - platform: darwin-x64
+            target: x86_64-apple-darwin
+            os: macos-latest
+          - platform: linux-arm64-gnu
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-26.04
+          - platform: linux-arm64-musl
+            target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04
+          - platform: linux-x64-gnu
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-26.04
+          - platform: linux-x64-musl
+            target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - platform: win32-arm64-msvc
+            target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+          - platform: win32-x64-msvc
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: instrument-${{ matrix.target }}
+          save-if: 'false'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      # zig links all Linux targets. It gives the gnu addons an old glibc
+      # floor on the current runner image and needs no cross compiler package.
+      - name: Install cargo-zigbuild
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m pip install --user --break-system-packages --require-hashes --only-binary=:all: -r .github/requirements/cargo-zigbuild.txt
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install npm dependencies
+        working-directory: tools/instrument
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the addon
+        working-directory: tools/instrument
+        run: npx napi build --release --platform --binary-only --target ${{ matrix.target }} ${{ runner.os == 'Linux' && '--cross-compile' || '' }} -- --locked
+
+      - name: Check the glibc floor
+        if: endsWith(matrix.platform, '-gnu')
+        shell: bash
+        env:
+          ADDON: tools/instrument/instrument.${{ matrix.platform }}.node
+          # Debian 11, the floor of the other Fallow packages.
+          MAX_GLIBC: '2.31'
+        run: |
+          set -euo pipefail
+          required="$(readelf --version-info "$ADDON" | sed -n 's/.*Name: GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu | tail -n1)"
+          echo "$ADDON requires glibc $required"
+          test -n "$required"
+          test "$(printf '%s\n' "$required" "$MAX_GLIBC" | sort -V | tail -n1)" = "$MAX_GLIBC"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: instrument-addon-${{ matrix.platform }}
+          path: tools/instrument/instrument.${{ matrix.platform }}.node
+          if-no-files-found: error
+          retention-days: 7
+
+  pack:
+    name: Pack
+    needs: [context, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: instrument-addon-*
+          path: addons
+          merge-multiple: true
+
+      - name: Install npm dependencies
+        working-directory: tools/instrument
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Pack the nine packages
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+        run: node tools/instrument/scripts/pack.mjs --version "$VERSION" --addons addons --out tarballs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: instrument-tarballs
+          path: tarballs/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Installs the packed files as a user does and runs the package tests on each
+  # platform. The Linux legs use the oldest supported Node.js and libc.
+  smoke:
+    name: Test the tarballs (${{ matrix.platform }}${{ matrix.bun && ', Bun' || '' }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-latest
+          - platform: darwin-x64
+            os: macos-15-intel
+          - platform: win32-arm64-msvc
+            os: windows-11-arm
+          - platform: win32-x64-msvc
+            os: windows-latest
+          - platform: linux-x64-gnu
+            os: ubuntu-26.04
+            bun: true
+          # node:22-bullseye-slim, Debian 11 with glibc 2.31.
+          - platform: linux-x64-gnu
+            os: ubuntu-26.04
+            image: node@sha256:5736e7ef1f3f2109be7ef8aea0cbdf931804aee9a18c6760507b8ded078b25a9
+          - platform: linux-arm64-gnu
+            os: ubuntu-24.04-arm
+            image: node@sha256:5736e7ef1f3f2109be7ef8aea0cbdf931804aee9a18c6760507b8ded078b25a9
+          # node:22-alpine
+          - platform: linux-x64-musl
+            os: ubuntu-26.04
+            image: node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+          - platform: linux-arm64-musl
+            os: ubuntu-24.04-arm
+            image: node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !matrix.image }}
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.bun
+        with:
+          bun-version: '1.5.0'
+          no-cache: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: instrument-tarballs
+          path: tarballs
+
+      - name: Test on the runner
+        if: ${{ !matrix.image }}
+        run: node tools/instrument/scripts/test-tarballs.mjs --tarballs tarballs --platform ${{ matrix.platform }} ${{ matrix.bun && '--bun' || '' }}
+
+      - name: Test in a container
+        if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$IMAGE" \
+            node tools/instrument/scripts/test-tarballs.mjs --tarballs tarballs --platform "$PLATFORM"
+
+  # Privileged job. It installs no dependency and reads only two scripts of the
+  # repository. The npm trusted publishers name this workflow file and the
+  # `release` environment, so a rename of either one stops the publication.
+  publish:
+    name: Publish to npm
+    if: ${{ inputs.publish }}
+    needs: [release-approval, context, validate, pack, smoke]
+    environment: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NODE_AUTH_TOKEN: ''
+    steps:
+      # The checkout empties the workspace, so it runs before the download.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/instrument/scripts/packages.mjs
+            tools/instrument/scripts/publish.mjs
+          sparse-checkout-cone-mode: false
+
+      # This Node.js version bundles the npm version that the next step
+      # requires, so the job installs no npm.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Check the bundled npm version (required for trusted publishing)
+        run: test "$(npm --version)" = 11.21.3
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: instrument-tarballs
+          path: tarballs
+
+      - name: Publish the packages
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+          NPM_TAG: ${{ needs.context.outputs.npm_tag }}
+        run: node tools/instrument/scripts/publish.mjs --tarballs tarballs --version "$VERSION" --tag "$NPM_TAG"
+
+  # The tag records the released commit. It is a job of its own, so the job
+  # with the npm identity cannot write to the repository.
+  tag:
+    name: Tag the release
+    if: ${{ inputs.publish }}
+    needs: [context, publish]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: instrument-v${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          # `matching-refs` gives an empty list for an absent tag, so an API
+          # error does not read as an absent tag.
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${TAG}" --jq ".[] | select(.ref == \"refs/tags/${TAG}\") | .object.sha")"
+          if [ "$existing" = "$GITHUB_SHA" ]; then
+            echo "$TAG exists on this commit"
+          elif [ -n "$existing" ]; then
+            echo "::error::$TAG exists on $existing"
+            exit 1
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" --silent
+            echo "Created $TAG on $GITHUB_SHA"
+          fi
