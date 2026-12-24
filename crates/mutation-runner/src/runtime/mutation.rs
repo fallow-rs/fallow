@@ -254,16 +254,15 @@ fn kill_matrix_mode<'a>(
 
 /// Loads the analysis session of a mutation run. `operators` is the
 /// operator list of the options, `None` when the options name none.
-fn load_session(
-    analysis: &crate::AnalysisOptions,
-    operators: Option<&[fallow_engine::mutation::Operator]>,
-) -> ProgrammaticResult<AnalysisSession> {
-    let run =
-        crate::run::resolve_programmatic_run(analysis, &crate::run::ProgrammaticEntry::Mutation)?;
+fn load_session(options: &MutationRunOptions) -> ProgrammaticResult<AnalysisSession> {
+    let run = crate::run::resolve_programmatic_run(
+        &options.analysis,
+        &crate::run::ProgrammaticEntry::Mutation,
+    )?;
     let dead_code = crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?;
     let config = dead_code.config();
     // The constant-parameter hint needs findings for negate-condition survivors.
-    let negates = match operators {
+    let negates = match &options.operators {
         Some(operators) => operators.contains(&fallow_engine::mutation::Operator::NegateCondition),
         None => config.mutation.operators.as_ref().is_none_or(|names| {
             names.iter().any(|name| {
@@ -281,8 +280,13 @@ fn load_session(
     Ok(
         dead_code.open_session_adjusted(crate::run::SessionAdjustments {
             // The plan excludes mutants in top-level side-effect sinks.
-            flags: SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED,
+            flags: SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED
+                .with(SessionAdjustmentsFlags::DEFAULT_TEST_FILES),
             rules,
+            runner_config: options
+                .runner_config
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
             ..Default::default()
         }),
     )
@@ -375,7 +379,7 @@ pub(super) fn plan_with_wraps(
 ) -> ProgrammaticResult<Planned> {
     validate(options)?;
     let resolved = resolve_context(&options.analysis)?;
-    let session = load_session(&options.analysis, options.operators.as_deref())?;
+    let session = load_session(options)?;
     let cache_dir = session.config().cache_dir.clone();
     let workspace_patterns = session.config().workspace_patterns.clone();
     let configured = session.config().mutation.runner;

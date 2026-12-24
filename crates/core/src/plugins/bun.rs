@@ -80,6 +80,22 @@ pub(super) fn preload_files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The test file patterns of a `bun test` run at `root`: the Bun defaults
+/// inside the `[test] root` directory of `bunfig.toml`.
+#[must_use]
+pub(super) fn default_test_patterns(root: &Path) -> Vec<String> {
+    let config_path = root.join(CONFIG_PATTERNS[0]);
+    let test_root = crate::discover::project_read::read_project_file(root, &config_path)
+        .and_then(|source| fallow_config::toml_input::from_str::<toml::Table>(&source).ok())
+        .and_then(|value| extract_test_root(&value, &config_path, root))
+        .unwrap_or_default();
+    let dir = match test_root.trim_matches('/') {
+        "." => "",
+        dir => dir,
+    };
+    crate::scripts::node_test::bun_default_test_patterns(&globset::escape(dir))
+}
+
 /// One `preload` value of `bunfig.toml`.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Preload {

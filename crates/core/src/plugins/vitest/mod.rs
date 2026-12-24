@@ -83,7 +83,7 @@ const BUILTIN_REPORTERS: &[&str] = &[
 /// Vitest config filenames for file-based activation.
 /// In monorepos, `vitest` may only be in some workspaces, but shared vite configs
 /// embed vitest test configuration. Activate when these files exist.
-const VITEST_CONFIG_FILES: &[&str] = &[
+pub(super) const VITEST_CONFIG_FILES: &[&str] = &[
     "vitest.config.ts",
     "vitest.config.js",
     "vitest.config.mts",
@@ -589,7 +589,7 @@ fn push_vitest_include_entries<S: AsRef<str>>(
 
 /// The Vitest default `test.include`, `**/*.{test,spec}.?(c|m)[jt]s?(x)`, as
 /// brace groups that the glob matcher supports.
-const VITEST_DEFAULT_INCLUDE: &str = "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
+pub(super) const VITEST_DEFAULT_INCLUDE: &str = "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
 
 /// The Vitest default `test.benchmark.include`,
 /// `**/*.{bench,benchmark}.?(c|m)[jt]s?(x)`, as brace groups.

@@ -18,6 +18,7 @@ use super::{PathRule, Plugin, PluginResult, PluginUsedExportRule, ProvidedDepend
 pub(crate) mod builtin;
 mod config_files;
 mod config_scope;
+pub(crate) mod default_test_files;
 use config_files::{ConfigMode, matching_files, resolve_files};
 mod helpers;
 mod merge;

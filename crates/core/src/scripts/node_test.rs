@@ -204,6 +204,19 @@ enum TestRunner {
     Deno,
 }
 
+/// The default test file patterns of `node --test` in the working directory.
+#[must_use]
+pub fn node_default_test_patterns() -> Vec<String> {
+    TestRunner::Node.patterns_in("")
+}
+
+/// The default test file patterns of `bun test` inside `dir`. An empty `dir`
+/// is the working directory.
+#[must_use]
+pub fn bun_default_test_patterns(dir: &str) -> Vec<String> {
+    TestRunner::Bun.patterns_in(dir)
+}
+
 impl TestRunner {
     /// Return the runner when `binary` with `args` runs tests.
     fn of(binary: &str, args: &[&str]) -> Option<Self> {
