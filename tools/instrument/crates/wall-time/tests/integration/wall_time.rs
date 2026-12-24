@@ -752,12 +752,12 @@ fn falls_back_to_date_now_when_performance_is_unavailable() {
     let data = run_node(
         "",
         &format!(
-            "const g = {{}}; const fn = new Function('globalThis', 'performance', {code_json} + '\\nreturn work(21);'); const ret = fn(g, undefined); if (ret !== 42) throw new Error('ret'); console.log(JSON.stringify(g.__fallow_wall_time__['wall_time.js']));",
+            "let clock = 0; const g = {{ Date: {{ now: () => (clock += 2) }} }}; const fn = new Function('globalThis', 'performance', {code_json} + '\\nreturn work(21);'); const ret = fn(g, undefined); if (ret !== 42) throw new Error('ret'); console.log(JSON.stringify(g.__fallow_wall_time__['wall_time.js']));",
             code_json = serde_json::to_string(&code).unwrap()
         ),
     );
     assert_eq!(data["f"][&id]["samples"], 1);
-    assert!(data["f"][&id]["totalMs"].as_f64().unwrap() >= 0.0);
+    assert_eq!(data["f"][&id]["totalMs"], 2);
 }
 
 #[test]

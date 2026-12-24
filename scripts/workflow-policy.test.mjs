@@ -2647,7 +2647,7 @@ test("CI builds and tests the instrument package", () => {
     "cargo test --locked -p fallow-instrument-node -p fallow_wall_time",
     "cargo deny --config ../../deny.toml check",
     "npm run build:debug -- -- --locked",
-    "git diff --exit-code -- index.js index.d.ts",
+    "git add --intent-to-add index.js index.d.ts && git diff --exit-code -- index.js index.d.ts",
     "npm test",
     "npm run test:bun",
   ]) {

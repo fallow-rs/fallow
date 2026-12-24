@@ -1854,7 +1854,7 @@ jobs:
         run: npm run build:debug -- -- --locked
 
       - name: Generated loader and types are current
-        run: git diff --exit-code -- index.js index.d.ts
+        run: git add --intent-to-add index.js index.d.ts && git diff --exit-code -- index.js index.d.ts
 
       - name: Node tests
         run: npm test

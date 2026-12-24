@@ -28,7 +28,8 @@ const { code, coverageMap, sourceMap } = instrument(source, "/repo/src/cart.ts",
 ```
 
 `coverageMap` and `sourceMap` are JSON strings. `index.d.ts` describes each
-option. An unknown option is an error.
+option. An unknown option is an error. A property with the value `undefined`
+counts as absent.
 
 ### Differences from `oxc-coverage-instrument`
 
@@ -84,7 +85,8 @@ globalThis.__fallow_wall_time__["/repo/src/cart.ts"] = {
 ```
 
 - `totalMs` is the time from the start of the function body to the return or the
-  throw. For an `async` function it continues until settlement.
+  throw. For an `async` function it continues until settlement, except for a
+  `return` in a `finally` block and for a returned value whose `then` is a getter.
 - `selfMs` excludes nested sampled calls, also in other files, and the time that
   the function waits in an `await`. An `async` function with `for await` or
   `await using` records `0`.
@@ -99,14 +101,16 @@ globalThis.__fallow_wall_time__["/repo/src/cart.ts"] = {
 
 ### Effects on the program
 
-Sampling does not change return values, rejection reasons or thrown errors. These
-effects are visible:
+Sampling keeps thrown errors and rejection reasons. An unsampled call returns the
+original value. These effects of a sampled call are visible:
 
 - A sampled `async` function can settle later, so the order of callbacks can
   change.
 - A sampled call of a non-async function that returns a plain `Promise` returns a
-  new promise with the same result. An identity comparison with a cached promise
-  then fails.
+  new promise. An identity comparison with a cached promise then fails.
+- The new promise reads the `then` property of the resolved value again. If the
+  value got a `then` method after the original promise fulfilled, the new promise
+  follows it and the result is different.
 - The original promise counts as handled, and the new promise needs its own
   rejection handler. If the program ignores the return value and handles only the
   original promise, the runtime reports an unhandled rejection. By default,
