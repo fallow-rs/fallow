@@ -56,8 +56,8 @@ importers:
         specifier: 11.8.0
         version: 11.8.0
       ovsx:
-        specifier: 1.4.0
-        version: 1.4.0(@types/node@26.6.12)(supports-color@8.1.1)
+        specifier: 1.5.0
+        version: 1.5.0(@types/node@26.6.12)(supports-color@8.1.1)
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -1565,8 +1565,8 @@ packages:
     resolution: {integrity: sha512-weP+BZ8MVNnlCm8c0Qdc1WSWq4Qn7I+9CJGm7Qali6g44e/PUzbjNqJX5NJ9ljlNMosfJvg1fKEGILklK9cwnw==}
     engines: {node: '>=18'}
 
-  ovsx@1.4.0:
-    resolution: {integrity: sha512-QrbKEXh9EEaDfZ8kojxtsRkJTXXdhX4zH3gweANSbonDlMF69vDjLm0cYQFQOExlVAQ+0A0F5CATawTG/iN4iw==}
+  ovsx@1.5.0:
+    resolution: {integrity: sha512-ohEnUIrsZEGpbGs3yCIKo8ltMDOLZNy+P8SOV+g4IZzpBFojm1xA3X/TMnNb/sYULOLXFraYSTY2nflat0fgmQ==}
     engines: {node: '>=22.0.0'}
     hasBin: true
 
@@ -3230,7 +3230,7 @@ snapshots:
       string-width: 7.2.0
       strip-ansi: 7.2.0
 
-  ovsx@1.4.0(@types/node@26.6.12)(supports-color@8.1.1):
+  ovsx@1.5.0(@types/node@26.6.12)(supports-color@8.1.1):
     dependencies:
       '@inquirer/prompts': 7.10.1(@types/node@26.6.12)
       '@vscode/vsce': 4.1.1(supports-color@8.1.1)
