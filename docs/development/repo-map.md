@@ -46,7 +46,8 @@ Use this file for a fast architectural map before editing or reviewing.
   for opt-in semantic similar-code discovery.
 - `tools/instrument/`: the Node.js package `@fallow-cli/instrument`, coverage
   instrumentation with wall-time sampling. It is a separate Cargo workspace,
-  because its Oxc version follows `oxc_coverage_instrument`. It is not published.
+  because its Oxc version follows `oxc_coverage_instrument`. It has its own
+  version, and `release-instrument.yml` publishes it.
 - `npm/fallow-similar-code*/`: exact-version companion and platform packages.
 - `crates/benchmarks/`: internal Rust benchmark support.
 - `editors/vscode/`: VS Code extension and LSP client.
