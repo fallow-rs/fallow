@@ -2,6 +2,8 @@
 //! arguments of a binary, of a Vite+ subcommand, and of the command that a
 //! command wrapper runs.
 
+use std::path::Path;
+
 use super::{
     NODE_RUNNERS, PackageManagerTarget, RunLocation, ScriptCatalog, SegmentTokens,
     argument_entries, invoked_command, is_task_runner, looks_like_file_path, node_test, shell,
@@ -35,7 +37,8 @@ const TEST_DIRECTORY_SEGMENTS: &[&str] = &["test", "tests", "__tests__"];
 
 /// Return the program files that a script runs with a node runner:
 /// `build.mjs` in `node build.mjs`, `scripts/build.ts` in
-/// `npx tsx scripts/build.ts`, or `build.ts` in `bun run build.ts`.
+/// `npx tsx scripts/build.ts`, or `build.ts` in `bun run build.ts`. A path is
+/// relative to the directory in which the script starts.
 ///
 /// The program file is the first positional argument of the runner. A runner
 /// in test mode (`node --test`, `bun test`) runs test files, not a program,
@@ -44,15 +47,25 @@ const TEST_DIRECTORY_SEGMENTS: &[&str] = &["test", "tests", "__tests__"];
 /// commands give no file: a test runner such as `vitest run test/a.test.ts`
 /// names test files, not a program.
 #[must_use]
-pub fn script_program_files(script: &str) -> Vec<String> {
-    shell::split_shell_operators(script)
-        .into_iter()
-        .filter_map(|segment| {
-            let words = shell::split_words(segment);
-            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
-            command_program_file(&tokens)
-        })
-        .collect()
+pub fn script_program_files(script: &str, package_dir: &Path) -> Vec<String> {
+    let program_file = |text: &str| {
+        let words = shell::split_words(text);
+        let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+        command_program_file(&tokens)
+    };
+    match super::working_dir::locate_in_package(script, package_dir) {
+        Some(commands) => commands
+            .iter()
+            .filter_map(|command| {
+                let file = program_file(command.text)?;
+                Some(super::rebase_path(&command.dir, &file))
+            })
+            .collect(),
+        None => shell::split_shell_operators(script)
+            .into_iter()
+            .filter_map(program_file)
+            .collect(),
+    }
 }
 
 /// Whether a program file looks like a test: `.test.` or `.spec.` in the file
@@ -899,3 +912,6 @@ mod production_output_guard_tests {
         assert!(!package_has_server_start_script(&framework_out, true));
     }
 }
+
+#[cfg(test)]
+mod tests;

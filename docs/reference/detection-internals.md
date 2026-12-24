@@ -1413,6 +1413,25 @@ records where the command runs as a `RunLocation` in
   directory that holds a workspace package selects that package
   (`ScriptCatalog::script_call_location`), so the call forwards its arguments
   to the script of that package.
+- A `cd` in a `package.json` script moves the commands after it only in a plain
+  list: commands that `&&` joins, and nothing else
+  (`crates/core/src/scripts/working_dir.rs`). There, a command runs only when
+  each `cd` before it succeeded. The target must be a literal directory that
+  exists in the project, with no symbolic link on the way.
+- Any other form in the script (`;`, a pipe, a group, a subshell, `||`, `&`, a
+  substitution, `cd "$DIR"`, a nested command with a `cd`) makes each command
+  resolve in the directory in which the script starts. Fallow does not simulate
+  the shell, because a wrong directory reports a used file as unused.
+- A `cd` in a CI command does not move the commands after it, and Fallow reads
+  no shell helper that a script with a `cd` names.
+- `ScriptCatalog::read_plain_list` gives each command of a plain list with the
+  catalog for its directory. That catalog keeps two directories apart.
+  `base_dir` is the directory of the commands, and paths are relative to it.
+  `scripts_dir` leads to the nearest package at or above it, because a package
+  manager runs a script in the directory of its package. A reader of file
+  arguments must use this function, and `ScriptCatalog::within` for a script
+  that is not a plain list. Then `cd app && node x.js` and `node app/x.js` give
+  the same result.
 
 `yarn node <file>` is the yarn command that runs Node.js, so the file is a
 runner argument, also after a directory flag or a package selection. The

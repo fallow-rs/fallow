@@ -470,7 +470,7 @@ fn glob_matches(pattern: &str, value: &str, literal_separator: bool) -> bool {
 
 /// Join `path` to `base` and normalize `.` and `..` segments. Return `None`
 /// for a path above the project root.
-fn join_dir(base: &str, path: &str) -> Option<String> {
+pub fn join_dir(base: &str, path: &str) -> Option<String> {
     if base.is_empty() {
         normalize_dir(path)
     } else {

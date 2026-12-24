@@ -28,9 +28,9 @@ use std::sync::{Arc, Mutex};
 use rustc_hash::FxHashMap;
 
 use super::{
-    MAX_SCRIPT_INDIRECTION_DEPTH, ScriptAnalysis, ScriptCommand, ScriptCommandContext,
-    accumulate_parsed_commands, bin_paths, could_be_file_path, parse_script_with_context,
-    rebase_path, shell,
+    MAX_SCRIPT_INDIRECTION_DEPTH, ParsedScript, ScriptAnalysis, ScriptCommand,
+    ScriptCommandContext, accumulate_parsed_commands, bin_paths, could_be_file_path,
+    parse_script_with_context, rebase_path, shell,
 };
 
 /// Shells whose first file argument is a script file (`bash scripts/a.sh`).
@@ -93,6 +93,11 @@ impl ShellHelperFiles {
             project_root: project_root.canonicalize().ok(),
             ..Self::default()
         }
+    }
+
+    /// The canonical project root, when it is known.
+    pub(super) fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
     }
 
     /// Count one helper analysis. `false` once the analysis budget is spent.
@@ -158,21 +163,23 @@ fn accumulate_command_and_helpers(
         .as_deref()
         .map_or(&local_files, |workspaces| workspaces.shell_helpers());
     let walk = roots.map(|roots| HelperWalk::new(root, bin_map, context, files, roots));
-    let helpers: Vec<PathBuf> = match &walk {
-        Some(walk) if !changes_directory(command) => parsed
-            .commands
-            .iter()
-            .filter_map(|cmd| walk.helper_file(cmd, &walk.base))
-            .collect(),
+    let helpers: Vec<HelperCall> = match &walk {
+        Some(walk) if !changes_directory(command) => walk.helper_calls(&parsed, &walk.base),
         _ => Vec::new(),
     };
     accumulate_parsed_commands(command, root, bin_map, parsed, context.ignored, result);
     if let Some(mut walk) = walk {
-        let base = walk.base.clone();
-        for helper in helpers {
-            walk.accumulate_helper(&helper, &base, result);
+        for call in helpers {
+            walk.accumulate_helper(&call.helper, &call.cwd, result);
         }
     }
+}
+
+/// A shell helper that a command runs, and the directory in which it runs.
+/// Both paths are canonical.
+struct HelperCall {
+    helper: PathBuf,
+    cwd: PathBuf,
 }
 
 /// The state of the helper walk of one top-level command.
@@ -212,7 +219,7 @@ fn helper_roots(root: &Path, context: &ScriptCommandContext<'_>) -> Option<Helpe
         .and_then(|workspaces| workspaces.shell_helpers().project_root.clone())
         .or_else(|| crate::discover::project_read::canonicalize_cached(root))?;
     let dir = match &context.scripts.helper_base {
-        HelperBase::Package => context.scripts.package_dir.as_str(),
+        HelperBase::Package => context.scripts.base_dir.as_str(),
         HelperBase::Directory(dir) => dir.as_str(),
         HelperBase::Unknown => return None,
     };
@@ -293,7 +300,15 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         cwd: Option<&Path>,
         result: &mut ScriptAnalysis,
     ) {
-        let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, self.context);
+        // The catalog holds the scripts of the base directory. In another
+        // directory, a called script can be a different one.
+        let in_other_dir = cwd != Some(self.base.as_path());
+        let other_scripts = in_other_dir.then(|| self.context.scripts.clone().without_cd());
+        let context = ScriptCommandContext {
+            scripts: other_scripts.as_ref().unwrap_or(self.context.scripts),
+            ..*self.context
+        };
+        let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, &context);
         let known = cwd.and_then(|cwd| {
             let prefix = cwd.strip_prefix(&self.base).ok()?;
             Some((cwd, prefix.to_string_lossy().replace('\\', "/")))
@@ -311,11 +326,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             result.used_packages.extend(packages_only.used_packages);
             return;
         };
-        let helpers: Vec<PathBuf> = parsed
-            .commands
-            .iter()
-            .filter_map(|cmd| self.helper_file(cmd, cwd))
-            .collect();
+        let helpers = self.helper_calls(&parsed, cwd);
         if !prefix.is_empty() {
             for cmd in &mut parsed.commands {
                 cmd.map_paths(|paths| {
@@ -343,8 +354,8 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             self.context.ignored,
             result,
         );
-        for helper in helpers {
-            self.accumulate_helper(&helper, cwd, result);
+        for call in helpers {
+            self.accumulate_helper(&call.helper, &call.cwd, result);
         }
     }
 
@@ -400,17 +411,47 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         dir.is_dir().then_some(dir)
     }
 
-    /// Return the project-local shell helper that `cmd` runs from `cwd`, as
-    /// a canonical path.
-    fn helper_file(&self, cmd: &ScriptCommand, cwd: &Path) -> Option<PathBuf> {
+    /// The project-local shell helpers that the commands of `parsed` run. The
+    /// paths of the commands are relative to `base`.
+    fn helper_calls(&self, parsed: &ParsedScript, base: &Path) -> Vec<HelperCall> {
+        parsed
+            .commands
+            .iter()
+            .flat_map(|cmd| {
+                let files = cmd.file_args.len() / cmd.run_dirs.len().max(1);
+                let run_dirs = cmd.run_dirs.iter().enumerate();
+                run_dirs.map(move |(idx, dir)| (cmd, dir, cmd.file_args.get(idx * files)))
+            })
+            .filter_map(|(cmd, dir, first_file)| {
+                // The result paths are relative to the directory of the walk,
+                // so a run directory outside it has no file paths. Such a
+                // helper resolves in the directory of its caller.
+                let cwd = canonical_inside(&self.base, &base.join(dir))
+                    .unwrap_or_else(|| base.to_path_buf());
+                let helper = self.helper_file(cmd, first_file, base, &cwd)?;
+                Some(HelperCall { helper, cwd })
+            })
+            .collect()
+    }
+
+    /// Return the project-local shell helper that `cmd` runs in `cwd`, as a
+    /// canonical path. `first_file` is the first file argument for that
+    /// directory, relative to `base`. The command name is relative to `cwd`.
+    fn helper_file(
+        &self,
+        cmd: &ScriptCommand,
+        first_file: Option<&String>,
+        base: &Path,
+        cwd: &Path,
+    ) -> Option<PathBuf> {
         let (candidate, direct) = if SHELLS.contains(&cmd.binary.as_str()) {
-            (cmd.file_args.first()?.as_str(), false)
+            (base.join(first_file?), false)
         } else if cmd.binary.contains('/') && could_be_file_path(&cmd.binary) {
-            (cmd.binary.as_str(), true)
+            (cwd.join(&cmd.binary), true)
         } else {
             return None;
         };
-        let path = canonical_inside(&self.project_root, &cwd.join(candidate))?;
+        let path = canonical_inside(&self.project_root, &candidate)?;
         let in_dependency = path
             .strip_prefix(&self.project_root)
             .ok()?

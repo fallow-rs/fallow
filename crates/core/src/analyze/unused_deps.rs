@@ -241,11 +241,11 @@ impl WorkspaceManifest<'_> {
 
 /// The program file arguments that the scripts of `pkg` run with a node
 /// runner outside test mode.
-fn script_program_args(pkg: &PackageJson) -> Vec<String> {
+fn script_program_args(pkg: &PackageJson, package_dir: &Path) -> Vec<String> {
     pkg.scripts
         .iter()
         .flat_map(|scripts| scripts.values())
-        .flat_map(|script| crate::scripts::script_program_files(script))
+        .flat_map(|script| crate::scripts::script_program_files(script, package_dir))
         .collect()
 }
 
@@ -349,7 +349,7 @@ fn read_workspace_manifests<'a>(
                     .collect(),
                 shipped: shipped_dependency_names(&pkg),
                 bundle_mode: workspace_bundle_mode(&pkg),
-                script_programs: script_program_args(&pkg),
+                script_programs: script_program_args(&pkg, &workspace.root),
                 runtime_hosts: crate::scripts::production_runtime_hosts(&pkg),
             })
         })
