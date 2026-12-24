@@ -764,9 +764,10 @@ This is the line-count tolerance of `fallow audit`. A comment line and a blank
 line count as lines.
 
 `scripts/hook-file-length.sh` runs the audit. It uses
-`target/debug/fallow` when it exists, else a `fallow` on the `PATH`. When it
-finds no binary or no base ref, it prints a note and passes, because CI still
-runs the check:
+`target/debug/fallow` when it exists, else a `fallow` on the `PATH`. It uses
+the `fallow` on the `PATH` only when its major version is the major version in
+`Cargo.toml`. When it finds no usable binary or no base ref, it prints a note
+and passes, because CI still runs the check:
 
 ```bash
 fallow audit --config scripts/fallow-file-length.json --base <merge-base> --no-css --quiet
