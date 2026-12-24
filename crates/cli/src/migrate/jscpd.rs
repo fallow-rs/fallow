@@ -272,6 +272,14 @@ fn insert_jscpd_numeric_options(
     }
 }
 
+/// The test files that Fallow 3 left out of the duplication analysis.
+const V3_TEST_PATTERNS: [&str; 4] = [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/__mocks__/**",
+];
+
 /// jscpd counts test files, and fallow leaves them out by default. The gate
 /// must count the same files, or it can pass without a warning.
 fn insert_jscpd_threshold(
@@ -279,27 +287,49 @@ fn insert_jscpd_threshold(
     duplication: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
 ) {
-    let Some(threshold) = obj
-        .get("threshold")
-        .and_then(serde_json::Value::as_f64)
-        .and_then(serde_json::Number::from_f64)
+    let Some(value) = obj.get("threshold") else {
+        return;
+    };
+    let mut warn = |message: String, suggestion: Option<String>| {
+        warnings.push(MigrationWarning {
+            source: "jscpd",
+            field: "threshold".to_string(),
+            message,
+            suggestion,
+        });
+    };
+    let Some(threshold) = value
+        .as_f64()
+        .filter(|threshold| (0.0..=100.0).contains(threshold))
     else {
+        warn(
+            format!("expected a number from 0 to 100, got `{value}`; not migrated"),
+            Some("set duplication.threshold to keep a duplication gate".to_string()),
+        );
         return;
     };
     duplication.insert("threshold".to_string(), threshold.into());
     duplication.insert("tests".to_string(), serde_json::json!({"ignore": false}));
-    warnings.push(MigrationWarning {
-        source: "jscpd",
-        field: "threshold".to_string(),
-        message: "The migrated gate counts test files, as jscpd does. The percentage can be \
-                  higher than in Fallow 3, which skipped some test files."
-            .to_string(),
-        suggestion: Some(
-            "to skip the same files as Fallow 3, add \"**/*.test.*\", \"**/*.spec.*\", \
-             \"**/__tests__/**\" and \"**/__mocks__/**\" to duplication.ignore"
-                .to_string(),
-        ),
-    });
+    let ignored = obj.get("ignore").map(string_or_array).unwrap_or_default();
+    let missing: Vec<String> = V3_TEST_PATTERNS
+        .iter()
+        .filter(|pattern| !ignored.iter().any(|known| known == *pattern))
+        .map(|pattern| format!("\"{pattern}\""))
+        .collect();
+    let counts = "The migrated gate counts test files, as jscpd does.";
+    if missing.is_empty() {
+        warn(counts.to_string(), None);
+    } else {
+        warn(
+            format!(
+                "{counts} The percentage can be higher than in Fallow 3, which skipped some test files."
+            ),
+            Some(format!(
+                "to skip the same test files as Fallow 3, add {} to duplication.ignore",
+                missing.join(", ")
+            )),
+        );
+    }
 }
 
 fn insert_jscpd_mode(
@@ -632,30 +662,63 @@ mod tests {
 
     #[test]
     fn migrate_jscpd_threshold_keeps_test_files() {
-        let keeps = Some(serde_json::json!({"ignore": false}));
-        for (jscpd, tests) in [
-            (serde_json::json!({"threshold": 5}), &keeps),
-            (serde_json::json!({"threshold": 0}), &keeps),
+        let patterns = V3_TEST_PATTERNS.map(|pattern| format!("\"{pattern}\""));
+        let all = format!(
+            "to skip the same test files as Fallow 3, add {} to duplication.ignore",
+            patterns.join(", ")
+        );
+        let some = "to skip the same test files as Fallow 3, add \"**/*.spec.*\", \"**/__mocks__/**\" to duplication.ignore";
+        let invalid = "set duplication.threshold to keep a duplication gate";
+        for (jscpd, keeps, suggestions) in [
+            (
+                serde_json::json!({"threshold": 5}),
+                true,
+                vec![Some(all.as_str())],
+            ),
+            (
+                serde_json::json!({"threshold": 0}),
+                true,
+                vec![Some(all.as_str())],
+            ),
+            (
+                serde_json::json!({"threshold": 5, "ignore": ["**/*.test.*", "**/__tests__/**"]}),
+                true,
+                vec![Some(some)],
+            ),
+            (
+                serde_json::json!({"threshold": 5, "ignore": V3_TEST_PATTERNS}),
+                true,
+                vec![None],
+            ),
             // Without a gate, the new default applies.
-            (serde_json::json!({"minTokens": 50}), &None),
+            (serde_json::json!({"minTokens": 50}), false, vec![]),
+            // Fallow does not load a config with these limits.
+            (
+                serde_json::json!({"threshold": -1, "minTokens": 50}),
+                false,
+                vec![Some(invalid)],
+            ),
+            (
+                serde_json::json!({"threshold": 101, "minTokens": 50}),
+                false,
+                vec![Some(invalid)],
+            ),
             (
                 serde_json::json!({"threshold": "5", "minTokens": 50}),
-                &None,
+                false,
+                vec![Some(invalid)],
             ),
         ] {
             let mut config = empty_config();
             let mut warnings = Vec::new();
             migrate_jscpd(&jscpd, &mut config, &mut warnings);
 
-            assert_eq!(
-                config["duplication"].get("tests"),
-                tests.as_ref(),
-                "{jscpd}"
-            );
-            let has_note = warnings
-                .iter()
-                .any(|warning| warning.message.contains("counts test files"));
-            assert_eq!(has_note, tests.is_some(), "{jscpd}");
+            let duplication = &config["duplication"];
+            let tests = keeps.then(|| serde_json::json!({"ignore": false}));
+            assert_eq!(duplication.get("tests"), tests.as_ref(), "{jscpd}");
+            assert_eq!(duplication.get("threshold").is_some(), keeps, "{jscpd}");
+            let found: Vec<_> = warnings.iter().map(|w| w.suggestion.as_deref()).collect();
+            assert_eq!(found, suggestions, "{jscpd}");
         }
     }
 

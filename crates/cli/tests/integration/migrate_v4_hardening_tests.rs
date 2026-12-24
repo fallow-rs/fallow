@@ -523,7 +523,19 @@ fn jscpd_threshold_still_counts_copies_in_test_files() {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, text).unwrap();
             }
-            let migrated = run_fallow_raw(&[&["migrate", "--root", root][..], format].concat());
+            let migrate = ["migrate", "--root", root];
+            let preview =
+                run_fallow_raw(&[&migrate[..], &["--dry-run", "--format", "json"]].concat());
+            assert_eq!(
+                parse_json(&preview)["duplication"]["tests"]["ignore"],
+                false
+            );
+            assert!(
+                preview.stderr.contains("counts test files"),
+                "{}",
+                preview.stderr
+            );
+            let migrated = run_fallow_raw(&[&migrate[..], format].concat());
             assert_eq!(migrated.code, 0, "{format:?}: {}", migrated.stderr);
             let gate = run_fallow_raw(&["duplication", "--root", root, "--quiet"]);
             assert_eq!(gate.code, code, "{ignore} {format:?}: {}", gate.stderr);
