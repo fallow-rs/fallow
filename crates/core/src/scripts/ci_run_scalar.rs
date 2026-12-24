@@ -349,8 +349,7 @@ fn strip_node_properties(value: &str) -> &str {
 ///
 /// Accepts the literal (`|`) and folded (`>`) styles with any combination of a
 /// chomping indicator (`-`, `+`) and an explicit indentation indicator (`1`-`9`),
-/// in either order, matching the YAML block header grammar. A header carrying a
-/// trailing comment is still not recognized.
+/// in either order. A space or tab must separate a trailing comment from the header.
 pub(super) fn is_multiline_run_marker(value: &str) -> bool {
     let mut chars = value.chars();
     if !matches!(chars.next(), Some('|' | '>')) {
@@ -359,8 +358,14 @@ pub(super) fn is_multiline_run_marker(value: &str) -> bool {
 
     let mut chomping = false;
     let mut indentation = false;
-    for ch in chars {
+    while let Some(ch) = chars.next() {
         match ch {
+            ' ' | '\t' => {
+                return chars
+                    .as_str()
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('#');
+            }
             '-' | '+' if !chomping => chomping = true,
             '1'..='9' if !indentation => indentation = true,
             _ => return false,

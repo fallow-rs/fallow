@@ -1558,6 +1558,10 @@ jobs:
     /// fallow's own release-validation workflow uses it.
     #[test]
     fn folded_run_scalar_is_a_block_marker() {
+        assert!(is_multiline_run_marker("| # note"));
+        assert!(is_multiline_run_marker(">-2\t# note"));
+        assert!(!is_multiline_run_marker("|#note"));
+        assert!(!is_multiline_run_marker("> cmd # note"));
         for marker in ["|", "|-", "|+", ">", ">-", ">+", "|2", ">2-", ">-2"] {
             assert!(
                 is_multiline_run_marker(marker),
