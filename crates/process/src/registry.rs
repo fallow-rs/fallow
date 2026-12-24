@@ -255,10 +255,13 @@ pub fn pid_is_alive(pid: u32) -> bool {
 pub fn pid_is_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
+    // Without `PROCESS_SYNCHRONIZE` the wait always fails, and an exited
+    // process looks alive while another handle to it is open.
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
     // SAFETY: OpenProcess takes plain values and returns null on failure.
-    let handle: HANDLE = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    let handle: HANDLE = unsafe { OpenProcess(access, FALSE, pid) };
     if handle.is_null() {
         return false;
     }
@@ -291,7 +294,7 @@ const fn drain_budget() -> Duration {
 
 #[cfg(test)]
 #[cfg_attr(
-    unix,
+    any(unix, windows),
     expect(
         clippy::expect_used,
         reason = "test setup failures should fail at the exact setup operation"
@@ -309,6 +312,20 @@ mod tests {
         assert!(!is_registered(id));
         deregister(id);
         assert!(!is_registered(id));
+    }
+
+    /// `Child` keeps its handle after `wait`, so the process object still
+    /// exists when the check runs.
+    #[cfg(windows)]
+    #[test]
+    fn an_exited_process_with_an_open_handle_is_not_alive() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .expect("spawn cmd");
+        child.wait().expect("wait for cmd");
+        assert!(!pid_is_alive(child.id()));
+        assert!(pid_is_alive(std::process::id()));
     }
 
     /// A panic on a thread that holds the registry lock must not deadlock
