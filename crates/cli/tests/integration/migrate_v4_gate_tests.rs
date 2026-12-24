@@ -357,6 +357,35 @@ fn the_steps_name_the_commands_of_each_project_file() {
         ),
         ("Makefile", "gate:\n\t@npx fallow audit\n"),
         ("docs/gate.md", "Run `npx fallow audit`.\n"),
+        (
+            ".vscode/launch.json",
+            "{\n  // tool: gate\n  \"runtimeExecutable\": \"npx\",\n  \"runtimeArgs\": [\"fallow\", \"audit\"]\n}\n",
+        ),
+        (
+            "deno.json",
+            "{\n  \"tasks\": {\n    \"include\": \"./node_modules/.bin/fallow\",\n    \"help\": \"fallow audit\"\n  }\n}\n",
+        ),
+        (
+            "lint.json",
+            "{\n  \"*.ts\": [\"./node_modules/.bin/fallow\"],\n  \".ignore\": \"fallow audit\"\n}\n",
+        ),
+        (
+            "nx.json",
+            "{\n  \"inputs\": [\n    { \"runtime\": \"fallow audit\" }\n  ]\n}\n",
+        ),
+        (
+            "renovate.json",
+            "{\n  \"extends\": [\"github>acme/fallow\"]\n}\n",
+        ),
+        (
+            "turbo.json",
+            "{\n  \"tasks\": {\n    \"build\": {\n      \"dependsOn\": [\"fallow\", \"audit\"],\n      \"inputs\": [\"./docs/fallow audit\"]\n    }\n  }\n}\n",
+        ),
+        (
+            "reports/health.json",
+            "{\n  \"kind\": \"health\",\n  \"schema_version\": 1,\n  \"elapsed_ms\": 5,\n  \"next_steps\": [\n    { \"command\": \"fallow audit\" }\n  ]\n}\n",
+        ),
+        ("CODEOWNERS", "/docs/fallow @acme/docs\n"),
         ("package-lock.json", NPM_LOCKFILE),
         ("npm-shrinkwrap.json", NPM_LOCKFILE),
     ] {
@@ -377,14 +406,28 @@ fn the_steps_name_the_commands_of_each_project_file() {
         "scripts/gate.mjs:7",
         "scripts/gate.mjs:8",
         "scripts/gate.sh:3",
+        ".vscode/launch.json:4",
+        "deno.json:3",
+        "deno.json:4",
+        "lint.json:2",
+        "lint.json:3",
+        "nx.json:3",
     ] {
         assert!(severity.contains(place), "{place}: {severity}");
     }
     assert!(!severity.contains("gate.mjs:1"), "{severity}");
     assert!(!severity.contains("gate.mjs:9"), "{severity}");
     assert!(!severity.contains("gate.md"), "{severity}");
-    assert!(!severity.contains("package-lock.json"), "{severity}");
-    assert!(!severity.contains("npm-shrinkwrap.json"), "{severity}");
+    for data in [
+        "CODEOWNERS",
+        "npm-shrinkwrap.json",
+        "package-lock.json",
+        "renovate.json",
+        "reports/health.json",
+        "turbo.json",
+    ] {
+        assert!(!severity.contains(data), "{data}: {severity}");
+    }
     let security = step("gate on security candidates");
     assert!(
         security.contains(".github/workflows/ci.yml:10"),

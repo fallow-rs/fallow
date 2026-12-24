@@ -5,6 +5,7 @@ use super::super::health_gates::HealthGateOptions;
 use super::super::invocations::{
     bare_duplication_override_notes, command_notes, quoted_commands, rewrite_command_for_migration,
 };
+use super::gate_calls::DataValues;
 use super::threshold_notes::script_threshold;
 use super::{
     Disabled, Requests, manual_note, manual_replacements, path_replacements, removed_inputs,
@@ -25,9 +26,9 @@ const SKIPPED_DIRS: &[&str] = &[
     ".turbo",
 ];
 
-/// The lockfiles of npm. They name the `fallow` package and its binary, and
-/// their extension does not tell them apart from a file with commands.
-const NPM_LOCKFILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json"];
+/// Files that name the `fallow` package or a path and never run a command.
+/// Their names and extensions do not tell them apart from a file with commands.
+const DATA_FILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json", "CODEOWNERS"];
 
 /// The lines of other project files that run Fallow with a v3 selection
 /// flag. The migration lists them and changes none.
@@ -56,6 +57,9 @@ pub(super) fn other_files(
             managed.push(path);
             continue;
         }
+        if is_saved_report(&path, &source) {
+            continue;
+        }
         if disabled.needs_check() {
             let mut requests = Requests::default();
             requests.script(&source);
@@ -80,6 +84,24 @@ pub(super) fn other_files(
         found.push((first, 1, MANAGED_FILES_NOTE.to_owned()));
     }
     Ok(found)
+}
+
+/// Whether a file is the saved JSON output of a Fallow command. Its
+/// `next_steps` and descriptions name commands that nothing runs.
+fn is_saved_report(path: &std::path::Path, source: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Report {
+        #[serde(rename = "kind")]
+        _kind: String,
+        schema_version: serde_json::Value,
+        elapsed_ms: Option<u64>,
+        protocol_version: Option<u64>,
+    }
+    path.extension().is_some_and(|ext| ext == "json")
+        && serde_json::from_str::<Report>(source).is_ok_and(|report| {
+            (report.schema_version.is_u64() || report.schema_version.is_string())
+                && (report.elapsed_ms.is_some() || report.protocol_version.is_some())
+        })
 }
 
 /// The notes for the commands and the inputs in one file.
@@ -154,7 +176,7 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         .build()
         .filter_map(Result::ok)
         .filter(|entry| {
-            !NPM_LOCKFILES.iter().any(|name| entry.file_name() == *name)
+            !DATA_FILES.iter().any(|name| entry.file_name() == *name)
                 && !entry.path_is_symlink()
                 && entry.metadata().is_ok_and(|meta| meta.is_file())
         })
@@ -590,6 +612,42 @@ fn json_notices(line: &str, gates: HealthGateOptions) -> Vec<String> {
     notices
 }
 
+/// The JSON keys with a text for a person.
+const TEXT_KEYS: &[&str] = &["\"description\"", "\"message\"", "\"title\""];
+
+/// A line of a JSON file without the texts for a person. A task can have the
+/// name of such a text, so `is_command` tells whether a command starts at a
+/// position of the line.
+fn without_texts(line: &str, is_command: impl Fn(usize) -> bool) -> std::borrow::Cow<'_, str> {
+    if !TEXT_KEYS.iter().any(|key| line.contains(key)) {
+        return line.into();
+    }
+    let bytes = line.as_bytes();
+    let mut kept = String::with_capacity(line.len());
+    let (mut index, mut from) = (0, 0);
+    let mut is_text = false;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            // The text comes directly after its key.
+            is_text &= bytes[index] == b':' || bytes[index].is_ascii_whitespace();
+            index += 1;
+            continue;
+        }
+        let end = string_end(bytes, index).min(bytes.len());
+        if is_text && !is_command(index) {
+            kept.push_str(&line[from..index]);
+            kept.push_str("\"\"");
+            from = end;
+        }
+        is_text = !is_text
+            && TEXT_KEYS.contains(&&line[index..end])
+            && line[end..].trim_start().starts_with(':');
+        index = end;
+    }
+    kept.push_str(&line[from..]);
+    kept.into()
+}
+
 fn old_selection_lines_for_path(
     path: &std::path::Path,
     source: &str,
@@ -617,6 +675,7 @@ fn old_selection_lines_for_path(
     let json = path
         .extension()
         .is_some_and(|ext| ext == "json" || ext == "jsonc" || ext == "json5");
+    let values = json.then(|| DataValues::parse(source)).flatten();
     let lines: Vec<&str> = source.lines().collect();
     lines
         .iter()
@@ -625,15 +684,25 @@ fn old_selection_lines_for_path(
             if !line.contains("fallow") {
                 return None;
             }
-            let end = lines[index..]
-                .iter()
-                .position(|line| !line.trim_end().ends_with('\\'))
-                .map_or(lines.len(), |count| index + count + 1);
-            let continuation = lines[index..end].join("\n");
-            let notices = json
-                .then(|| json_notices(line, gates))
-                .filter(|notices| !notices.is_empty())
-                .unwrap_or_else(|| line_notices(line, &continuation, gates));
+            let notices = if json {
+                let line = without_texts(line, |column| {
+                    values
+                        .as_ref()
+                        .is_some_and(|values| values.is_command(index, column))
+                });
+                let notices = json_notices(&line, gates);
+                if notices.is_empty() && line.contains("fallow") {
+                    line_notices(&line, &line, gates)
+                } else {
+                    notices
+                }
+            } else {
+                let end = lines[index..]
+                    .iter()
+                    .position(|line| !line.trim_end().ends_with('\\'))
+                    .map_or(lines.len(), |count| index + count + 1);
+                line_notices(line, &lines[index..end].join("\n"), gates)
+            };
             (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })
         .collect()
@@ -760,12 +829,51 @@ mod tests {
     fn a_json_message_about_fallow_gets_no_note() {
         for line in [
             r#"  "statusMessage": "Checking fallow agent command guard...","#,
+            r#"  "description": "Add \"fallow\" to ignoreDependencies in fallow config""#,
             r#"  "note": "Add \"react\" to ignoreDependencies in fallow config""#,
+            r#"  "title": "Run `fallow check --unused-files`""#,
         ] {
             assert!(
-                json_notices(line, HealthGateOptions::default()).is_empty(),
+                old_selection_lines_for_path(
+                    std::path::Path::new("report.json"),
+                    line,
+                    HealthGateOptions::default()
+                )
+                .is_empty(),
                 "{line}"
             );
+        }
+    }
+
+    #[test]
+    fn a_task_with_the_name_of_a_text_keeps_its_note() {
+        let source = r#"{
+  "tasks": {
+    "title": "fallow dupes",
+    "lint": { "description": "fallow dupes" }
+  }
+}"#;
+        let path = std::path::Path::new("deno.json");
+        let notes = old_selection_lines_for_path(path, source, HealthGateOptions::default());
+        assert!(matches!(notes.as_slice(), [(3, _)]), "{notes:?}");
+    }
+
+    #[test]
+    fn only_the_values_of_a_fallow_report_identify_it() {
+        for (fields, expected) in [
+            (r#""schema_version": 1, "protocol_version": 1"#, true),
+            (r#""schema_version": "2", "elapsed_ms": 5"#, true),
+            (r#""schema_version": 1"#, false),
+            (
+                r#""schema_version": 1, "protocol_version": "http/1.1""#,
+                false,
+            ),
+            (r#""schema_version": {}, "protocol_version": 1"#, false),
+            (r#""schema_version": 1, "elapsed_ms": false"#, false),
+        ] {
+            let source = format!(r#"{{"kind": "audit", {fields}}}"#);
+            let path = std::path::Path::new("report.json");
+            assert_eq!(is_saved_report(path, &source), expected, "{source}");
         }
     }
 

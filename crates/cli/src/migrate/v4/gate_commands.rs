@@ -6,7 +6,7 @@
 use super::super::baseline_options::CI_BASELINE;
 use super::super::gates::{Command, Origin};
 use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher, quoted};
-use super::gate_calls::{Place, Use, can_start_commands, changes_directory};
+use super::gate_calls::{DataValues, Place, Use, can_start_commands, changes_directory};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
 use std::path::Path;
@@ -84,6 +84,9 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     scan.start_unit(source);
     scan.is_dir_known = shell || !changes_directory(source);
     let starts_commands = can_start_commands(file, extension, source);
+    let data = matches!(extension, "json" | "jsonc" | "json5")
+        .then(|| DataValues::parse(source))
+        .flatten();
     for (index, line) in lines.iter().enumerate() {
         let changes_dir = shell && line.trim_start().starts_with("cd ");
         if (!line.contains("fallow") && !changes_dir) || is_comment(line) {
@@ -102,7 +105,7 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
             scan.code(
                 index + 1,
                 &text,
-                Place::new(&lines, index),
+                Place::new(&lines, index).without(data.as_ref()),
                 !starts_commands,
             );
         }
@@ -275,7 +278,7 @@ impl<'a> Scan<'a> {
         let runs = place.calls(started);
         let runs = runs.into_iter().map(|run| run.start_in(dir.as_deref()));
         self.push(line, runs.collect(), Origin::Script);
-        if self.found.len() == before && !started && place.literals().is_empty() {
+        if self.found.len() == before && !started && !place.has_quoted_text() {
             self.text(line, continued);
         }
     }
