@@ -6,7 +6,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::super::action_outputs::old_pin;
+use super::super::action_outputs::{old_pin, step_version};
 use super::{Note, dynamic_value, key_line, line_of, support::yaml::YamlNode};
 
 #[derive(Clone, Copy)]
@@ -202,7 +202,7 @@ pub(super) fn find(source: &str, root: YamlNode<'_>, wrapper: Wrapper) -> Vec<Fo
             Wrapper::GitLab => Some(node),
             Wrapper::Action => map
                 .get("uses")
-                .and_then(|uses| uses.as_str()?.strip_prefix("fallow-rs/fallow@"))
+                .and_then(|uses| step_version(source, uses))
                 .filter(|pin| !old_pin(pin))
                 .and_then(|_| node.get("with")),
         };

@@ -371,6 +371,9 @@ struct CommandMode {
     gitlab_include: bool,
     pipeline: wrapper_args::Pipeline,
     notices: Vec<Note>,
+    /// A workflow after the edits and the changes that the user does by hand.
+    /// The checks of the gates read it.
+    final_workflow: Option<String>,
 }
 
 #[path = "wrapper_args.rs"]
@@ -809,6 +812,9 @@ struct CiLines {
     /// The positions of the command values in the source.
     commands: Vec<std::ops::Range<usize>>,
     inputs: Vec<Vec<usize>>,
+    /// The inputs of an Action with an unknown version. They get notes and no
+    /// edits.
+    unknown_inputs: Vec<Vec<usize>>,
     clone_steps: Vec<CloneStep>,
     shared_health_command: Option<(usize, &'static str)>,
 }
@@ -821,11 +827,12 @@ impl CiLines {
         notes: &mut Vec<Note>,
     ) {
         wrapper_args::note_anchored_mode(lines, &self.inputs, shared, notes);
+        wrapper_args::note_anchored_mode(lines, &self.unknown_inputs, shared, notes);
         self.headers.retain(|line| !shared.contains(line));
         let source = lines.concat();
         self.commands
             .retain(|span| !shared.contains(&(line_of(&source, span.start) - 1)));
-        for group in &mut self.inputs {
+        for group in self.inputs.iter_mut().chain(&mut self.unknown_inputs) {
             group.retain(|line| !shared.contains(line));
         }
     }
@@ -1491,7 +1498,7 @@ jobs:
 
     #[test]
     fn pinned_steps_keep_their_inputs_and_outputs() {
-        for pin in ["v3.58.0", "0123456789abcdef"] {
+        for (pin, lines) in [("v3.58.0", &[4][..]), ("0123456789abcdef", &[7, 8])] {
             let source = format!(
                 "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@{pin}\n        id: report\n        with:\n          command: dupes\n      - if: steps.report.outputs.issues == '1'\n        run: exit 1\n"
             );
@@ -1500,9 +1507,54 @@ jobs:
                 workflow(&source, &mut notes, &mut CommandMode::default()),
                 source
             );
-            assert_eq!(notes.len(), 1);
-            assert_eq!(notes[0].0, 4);
-            assert!(notes[0].1.contains(pin));
+            let mut noted: Vec<_> = notes.iter().map(|(line, _)| *line).collect();
+            noted.sort_unstable();
+            assert_eq!(noted, lines, "{notes:?}");
+        }
+
+        for (inputs, expected) in [
+            (
+                "command: check\n          issue-types: circular-deps",
+                "Replace `command: check` with `command: architecture`",
+            ),
+            (
+                "only-analyses: dead-code",
+                "with `only-analyses: dead-code,architecture`",
+            ),
+            ("command: health", "In v4, `command: health` fails only on"),
+        ] {
+            let source = format!(
+                "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@0123456789abcdef\n        with:\n          {inputs}\n"
+            );
+            let mut notes = Vec::new();
+            let after = workflow(&source, &mut notes, &mut CommandMode::default());
+            assert_eq!(after, source);
+            assert!(
+                notes.iter().any(|(_, note)| note.contains(expected)),
+                "{notes:?}"
+            );
+        }
+
+        let source = "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@0123456789abcdef\n        with:\n          command: audit\n          only: dead-code\n          args: --brief --fail-on-findings\n      - run: npx fallow audit\n";
+        let mut mode = CommandMode::default();
+        assert_eq!(workflow(source, &mut Vec::new(), &mut mode), source);
+        assert_eq!(
+            mode.final_workflow,
+            Some(source.replace("          only: dead-code\n", "\n"))
+        );
+
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for (comment, expected) in [
+            ("v3.59.1", true),
+            ("v3.58.0", false),
+            ("v3", false),
+            ("v3.59.x", false),
+        ] {
+            let source = format!(
+                "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@{commit} # {comment}\n        with:\n          command: dupes\n"
+            );
+            let after = workflow(&source, &mut Vec::new(), &mut CommandMode::default());
+            assert_eq!(after.contains("command: duplication"), expected, "{after}");
         }
     }
 

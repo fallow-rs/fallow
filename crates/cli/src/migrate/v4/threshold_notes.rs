@@ -89,7 +89,7 @@ impl CommandMode {
 }
 
 /// The value of a key, or the lines of its block scalar.
-fn block_text(lines: &[String], at: usize, value: &str) -> String {
+pub(super) fn block_text(lines: &[String], at: usize, value: &str) -> String {
     if !value.starts_with(['>', '|']) {
         return value.to_owned();
     }

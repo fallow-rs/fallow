@@ -3,6 +3,7 @@
 //! The scan reads each file after the edits of the migration. A command that
 //! the rewrite left unchanged is thus in the scan with its v3 spelling.
 
+use super::super::action_outputs::step_version;
 use super::super::baseline_options::CI_BASELINE;
 use super::super::gates::{Command, Origin};
 use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher, quoted};
@@ -444,7 +445,7 @@ impl<'a> Scan<'a> {
         let line = uses
             .byte_range()
             .map_or(1, |range| line_of(source, range.start));
-        self.wrapper(line, get, !is_v4(pin));
+        self.wrapper(line, get, !is_v4(step_version(source, uses).unwrap_or(pin)));
     }
 
     /// The run of a GitLab job that extends the Fallow template or sets its

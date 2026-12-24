@@ -4,9 +4,46 @@ use super::invocation_files::{Note, line_of};
 use super::support;
 use support::yaml::YamlNode;
 
+/// Whether an Action or template ref is a commit. Its name does not tell its
+/// version.
+pub(super) fn is_commit(reference: &str) -> bool {
+    reference.len() >= 7 && reference.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// The version ref of a Fallow step. For a commit with a comment such as
+/// `# v3.59.1`, this is the version of the comment. Dependabot and Renovate
+/// keep that comment in step with the commit.
+pub(super) fn step_version<'a>(source: &'a str, uses: YamlNode<'a>) -> Option<&'a str> {
+    let pin = uses.as_str()?.strip_prefix("fallow-rs/fallow@")?;
+    if !is_commit(pin) {
+        return Some(pin);
+    }
+    let comment = uses
+        .byte_range()
+        .and_then(|span| source[span.end..].lines().next())
+        .and_then(|rest| rest.trim_start().strip_prefix('#'))
+        .and_then(|comment| comment.split_whitespace().next())
+        .filter(|word| is_full_version(word));
+    Some(comment.unwrap_or(pin))
+}
+
+/// Whether the text is a complete version, such as `v3.59.1`. A commit with
+/// the comment `# v3` can be older than 3.59.
+fn is_full_version(text: &str) -> bool {
+    let version = text.strip_prefix('v').unwrap_or(text);
+    let numbers = version
+        .split_once('-')
+        .map_or(version, |(numbers, _)| numbers);
+    let mut parts = numbers.split('.');
+    (0..3).all(|_| parts.next().is_some_and(|part| part.parse::<u32>().is_ok()))
+        && parts.next().is_none()
+}
+
+/// Whether the version is older than 3.59, which is the first version with the
+/// v4 names. The version of a commit is not known, so its step gets notes.
 pub(super) fn old_pin(reference: &str) -> bool {
-    if reference.len() >= 7 && reference.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return true;
+    if is_commit(reference) {
+        return false;
     }
     let mut parts = reference.trim_start_matches('v').split('.');
     match parts.next().and_then(|part| part.parse::<u32>().ok()) {
@@ -56,7 +93,17 @@ pub(super) fn version_notes(source: &str, root: YamlNode<'_>) -> Vec<Note> {
             let uses_line = uses
                 .byte_range()
                 .map_or(1, |span| line_of(source, span.start));
-            if !old_pin(pin) && is_v3_action_ref(pin) {
+            let version = step_version(source, uses).unwrap_or(pin);
+            if is_commit(version) {
+                notes.push((
+                    uses_line,
+                    format!(
+                        "The Action is pinned to the commit `{pin}`, and its version is not known. The migration did not change this step. Do the notes for the step and set the ref to `fallow-rs/fallow@v4` or to the commit of a v4 release. For automatic changes, add the version as a comment after the commit, such as `# v3.59.1`, then repeat the migration."
+                    ),
+                ));
+            } else if !old_pin(version)
+                && (is_v3_action_ref(version) || (is_commit(pin) && is_v3_version_pin(version)))
+            {
                 notes.push((
                     uses_line,
                     format!(

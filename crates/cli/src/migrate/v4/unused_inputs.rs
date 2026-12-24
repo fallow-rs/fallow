@@ -6,7 +6,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::super::action_outputs::old_pin;
+use super::super::action_outputs::{old_pin, step_version};
 use super::gitlab_jobs::{Jobs, Run, Setting};
 use super::support::{ci_input_rules, yaml::YamlNode};
 use super::{Note, dynamic_value, line_of};
@@ -167,7 +167,7 @@ pub(super) fn action_notes(source: &str, root: YamlNode<'_>) -> Vec<Note> {
         pending.extend(map.values());
         let current = map
             .get("uses")
-            .and_then(|uses| uses.as_str()?.strip_prefix("fallow-rs/fallow@"))
+            .and_then(|uses| step_version(source, uses))
             .is_some_and(|pin| !old_pin(pin));
         if current && let Some(inputs) = node.get("with") {
             notes.extend(step_notes(&rules, source, inputs));

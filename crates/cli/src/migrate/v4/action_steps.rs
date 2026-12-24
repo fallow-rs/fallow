@@ -8,11 +8,20 @@ use super::super::{
 };
 use super::{
     CiLines, CommandMode, KeyLine, Note, anchored_lines, clone_gates::CloneStep, command_lines,
-    dynamic_value, key_line, line_of, mapping_lines, removed_inputs, render,
-    selects_private_leak_in_inputs, split_names, support, unused_inputs, wrapper_args,
-    yaml_document,
+    dynamic_value, key_line, line_of, manual_replacements, mapping_lines, removed_inputs, render,
+    selects_private_leak_in_inputs, split_names, support, threshold_notes, unused_inputs,
+    wrapper_args, yaml_document,
 };
 use rustc_hash::FxHashSet;
+
+/// The ids of the Fallow steps in one job.
+#[derive(Default)]
+struct StepIds<'a> {
+    /// The migration changes the references to the outputs of these steps.
+    edited: Vec<&'a str>,
+    /// The user changes these references. They get notes and no edits.
+    by_hand: Vec<&'a str>,
+}
 
 pub(super) fn action_inputs(
     source: &str,
@@ -22,13 +31,14 @@ pub(super) fn action_inputs(
 ) -> (CiLines, String) {
     let mut groups = CiLines::default();
     let mut edits = Vec::new();
+    let mut by_hand = Vec::new();
     for job in root
         .get("jobs")
         .and_then(|jobs| jobs.as_mapping())
         .into_iter()
         .flat_map(|jobs| jobs.values())
     {
-        let mut ids = Vec::new();
+        let mut ids = StepIds::default();
         for step in job
             .get("steps")
             .and_then(|steps| steps.as_sequence())
@@ -40,49 +50,82 @@ pub(super) fn action_inputs(
             if let Some(run) = step.get("run") {
                 scalars(run, &mut groups.commands);
             }
-            let Some(uses) = step.get("uses") else {
-                continue;
-            };
-            let Some(pin) = uses
-                .as_str()
-                .and_then(|name| name.strip_prefix("fallow-rs/fallow@"))
-            else {
-                continue;
-            };
-            let line = uses
-                .byte_range()
-                .map_or(1, |span| line_of(source, span.start));
-            if shared.contains(&(line - 1)) {
-                // Keep only the anchored inputs. They get notes and no edits.
-                let mut inputs = step
-                    .get("with")
-                    .map_or_else(Vec::new, |inputs| mapping_lines(source, inputs));
-                inputs.retain(|line| shared.contains(line));
-                groups.inputs.push(inputs);
-                continue;
-            }
-            groups.requests.private_leak |= step.get("with").is_some_and(|inputs| {
-                selects_private_leak_in_inputs(inputs, ["issue-types", "only-rules"])
-            });
-            if action_outputs::old_pin(pin) {
-                notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
-                continue;
-            }
-            groups
-                .clone_steps
-                .extend(CloneStep::action(source, step.get("with"), line, pin));
-            if let Some(inputs) = step.get("with") {
-                groups.inputs.push(mapping_lines(source, inputs));
-            }
-            if let Some(id) = step.get("id").and_then(|id| id.as_str()) {
-                ids.push(id);
-            }
+            action_step(source, step, shared, &mut groups, &mut ids, notes);
         }
-        action_outputs::collect(source, job, &ids, &mut edits);
+        action_outputs::collect(source, job, &ids.edited, &mut edits);
+        action_outputs::collect(source, job, &ids.by_hand, &mut by_hand);
+    }
+    by_hand.sort_unstable();
+    by_hand.dedup();
+    for at in by_hand {
+        notes.push((
+            line_of(source, at),
+            "V4 renamed the Action output `issues`. Use `outputs.findings`".to_owned(),
+        ));
     }
     edits.retain(|&at| !shared.contains(&(line_of(source, at) - 1)));
     let after = rename_outputs(source, edits, &mut groups.commands);
     (groups, after)
+}
+
+/// Collect the inputs, the clone gate and the id of a step that uses the
+/// Fallow Action.
+fn action_step<'a>(
+    source: &'a str,
+    step: support::yaml::YamlNode<'a>,
+    shared: &FxHashSet<usize>,
+    groups: &mut CiLines,
+    ids: &mut StepIds<'a>,
+    notes: &mut Vec<Note>,
+) {
+    let Some(uses) = step.get("uses") else {
+        return;
+    };
+    let Some(pin) = uses
+        .as_str()
+        .and_then(|name| name.strip_prefix("fallow-rs/fallow@"))
+    else {
+        return;
+    };
+    let line = uses
+        .byte_range()
+        .map_or(1, |span| line_of(source, span.start));
+    let version = action_outputs::step_version(source, uses).unwrap_or(pin);
+    let is_old = action_outputs::old_pin(version);
+    let clone_step = CloneStep::action(source, step.get("with"), line, version);
+    let id = step.get("id").and_then(|id| id.as_str());
+    let inputs = step
+        .get("with")
+        .map(|inputs| mapping_lines(source, inputs))
+        .unwrap_or_default();
+    if shared.contains(&(line - 1)) {
+        if !is_old {
+            groups
+                .clone_steps
+                .extend(clone_step.map(CloneStep::without_edit));
+            ids.by_hand.extend(id);
+        }
+        // Keep only the anchored inputs. They get notes and no edits.
+        let anchored = inputs.into_iter().filter(|line| shared.contains(line));
+        groups.inputs.push(anchored.collect());
+        return;
+    }
+    groups.requests.private_leak |= step.get("with").is_some_and(|inputs| {
+        selects_private_leak_in_inputs(inputs, ["issue-types", "only-rules"])
+    });
+    if is_old {
+        notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
+    } else if action_outputs::is_commit(version) {
+        groups
+            .clone_steps
+            .extend(clone_step.map(CloneStep::without_edit));
+        groups.unknown_inputs.push(inputs);
+        ids.by_hand.extend(id);
+    } else {
+        groups.clone_steps.extend(clone_step);
+        groups.inputs.push(inputs);
+        ids.edited.extend(id);
+    }
 }
 
 /// Rename the `issues` output at each position, and move the commands after it.
@@ -125,14 +168,82 @@ pub(super) fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMo
     groups.exclude_anchors(&shared, &lines, notes);
     command_lines(&mut lines, &["run"], &groups, notes, mode);
     for step in groups.inputs {
-        mode.note_wrapper_threshold(&lines, &step, ["command", "args", "threshold"]);
-        mode.wrapper_args(&mut lines, &step, ["command", "args"], false, notes);
-        mode.audit_args(&mut lines, &step, ["command", "args"], None, notes);
-        rewrite_step(&mut lines, &step, notes, mode);
+        migrate_step(&mut lines, &step, notes, mode);
+    }
+    let mut by_hand = Vec::new();
+    for step in groups.unknown_inputs {
+        by_hand.extend(note_step_changes(&lines, &step, notes, mode));
     }
     mode.apply_clone_gates(&mut lines, groups.clone_steps);
     removed_inputs::note_remaining(removed, source, &lines, notes);
-    lines.concat()
+    let after = lines.concat();
+    if !by_hand.is_empty() {
+        for (index, line) in by_hand {
+            lines[index] = line;
+        }
+        mode.final_workflow = Some(lines.concat());
+    }
+    after
+}
+
+fn migrate_step(
+    lines: &mut [String],
+    step: &[usize],
+    notes: &mut Vec<Note>,
+    mode: &mut CommandMode,
+) {
+    mode.note_wrapper_threshold(lines, step, ["command", "args", "threshold"]);
+    mode.wrapper_args(lines, step, ["command", "args"], false, notes);
+    mode.audit_args(lines, step, ["command", "args"], None, notes);
+    rewrite_step(lines, step, notes, mode);
+}
+
+/// Write each change of a step as a note, and do not change the step. The
+/// result has each line that keeps its number after the change.
+fn note_step_changes(
+    lines: &[String],
+    step: &[usize],
+    notes: &mut Vec<Note>,
+    mode: &mut CommandMode,
+) -> Vec<(usize, String)> {
+    let mut by_hand = Vec::new();
+    let mut changed = lines.to_vec();
+    let first_notice = mode.notices.len();
+    migrate_step(&mut changed, step, notes, mode);
+    // The notices tell what the migration did. Here the user does it.
+    for (_, notice) in &mut mode.notices[first_notice..] {
+        for (done, to_do) in [("Added ", "Add "), ("Removed ", "Remove ")] {
+            if let Some(rest) = notice.strip_prefix(done) {
+                *notice = format!("{to_do}{rest}");
+            }
+        }
+        *notice = notice.replace("The migrated command", "The changed command");
+    }
+    for &index in step {
+        let (old, new) = (&lines[index], &changed[index]);
+        let note = if old == new {
+            let Some(key) = key_line(old).filter(|key| key.key == "args") else {
+                continue;
+            };
+            let hints =
+                manual_replacements(&threshold_notes::block_text(lines, index, key.value), false);
+            if hints.is_empty() {
+                continue;
+            }
+            format!("Check the extra arguments. {hints}")
+        } else if new.is_empty() {
+            // An empty line keeps the numbers of the next lines.
+            by_hand.push((index, "\n".to_owned()));
+            format!("Remove `{}`", old.trim())
+        } else if let Some(added) = new.strip_prefix(old.as_str()) {
+            format!("Add `{}` to the inputs of the step", added.trim())
+        } else {
+            by_hand.push((index, new.clone()));
+            format!("Replace `{}` with `{}`", old.trim(), new.trim())
+        };
+        notes.push((index + 1, note));
+    }
+    by_hand
 }
 
 /// Append a new YAML mapping entry after `after_index` without shifting line
