@@ -225,6 +225,14 @@ pub(super) fn application_roots<'p>(
     }
 }
 
+/// Whether `source_dir` is in an application or a package below `outer`.
+pub(super) fn is_in_nested_app(ctx: &ResolveContext<'_>, outer: &Path, source_dir: &Path) -> bool {
+    source_dir
+        .ancestors()
+        .take_while(|dir| *dir != outer && dir.starts_with(outer))
+        .any(|dir| ctx.package_manifests.application_dirs.marks(dir).role != DirectoryRole::Plain)
+}
+
 fn declares_workspaces(ctx: &ResolveContext<'_>) -> bool {
     let in_manifest = ctx.package_manifests.iter().any(|manifest| {
         manifest.root == ctx.root && !manifest.package_json.workspace_patterns().is_empty()

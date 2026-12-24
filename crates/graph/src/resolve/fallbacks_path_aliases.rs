@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::application_root::is_in_nested_app;
 use super::super::package_aliases::is_package_alias_replacement;
 use super::super::style_context::StyleLookup;
-use super::super::types::{ResolveContext, ResolveResult};
+use super::super::types::{ResolveContext, ResolveResult, ScopedPathAlias};
 use super::{
     extract_package_name_from_node_modules_path, try_pnpm_workspace_fallback, try_source_fallback,
 };
@@ -60,7 +61,7 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
         .filter(|alias| {
             !is_package_alias_replacement(&alias.replacement)
                 && alias_match_remainder(specifier, &alias.prefix).is_some()
-                && from_file.starts_with(ctx.root.join(&alias.scope))
+                && scope_owns_file(ctx, alias, from_file)
         })
         .map(|alias| alias.scope.as_str())
         .max_by_key(|scope| Path::new(scope).components().count());
@@ -69,7 +70,9 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
             .scoped_path_aliases
             .iter()
             .filter(|alias| {
-                alias.scope == owner && !is_package_alias_replacement(&alias.replacement)
+                alias.scope == owner
+                    && !is_package_alias_replacement(&alias.replacement)
+                    && scope_owns_file(ctx, alias, from_file)
             })
             .map(|alias| (alias.prefix.as_str(), alias.replacement.as_str()))
             .collect(),
@@ -86,6 +89,17 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
     aliases
 }
 
+/// Whether `alias` applies to `from_file`. A `/` alias names the root directory
+/// of one site. A package or an app below that site has a root of its own.
+fn scope_owns_file(ctx: &ResolveContext<'_>, alias: &ScopedPathAlias, from_file: &Path) -> bool {
+    let scope = ctx.root.join(&alias.scope);
+    from_file.starts_with(&scope)
+        && (alias.prefix != "/"
+            || !from_file
+                .parent()
+                .is_some_and(|dir| is_in_nested_app(ctx, &scope, dir)))
+}
+
 /// Whether a plugin path alias that applies to `from_file` matches `specifier`.
 pub(in crate::resolve) fn matches_plugin_path_alias(
     ctx: &ResolveContext<'_>,
@@ -97,7 +111,7 @@ pub(in crate::resolve) fn matches_plugin_path_alias(
     ctx.scoped_path_aliases.iter().any(|alias| {
         !is_package_alias_replacement(&alias.replacement)
             && alias_match_remainder(specifier, &alias.prefix).is_some()
-            && from_file.starts_with(ctx.root.join(&alias.scope))
+            && scope_owns_file(ctx, alias, from_file)
     }) || ctx.path_aliases.iter().any(|(prefix, replacement)| {
         !replacement.starts_with("../")
             && !is_package_alias_replacement(replacement)

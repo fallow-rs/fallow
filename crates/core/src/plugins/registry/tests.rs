@@ -617,6 +617,7 @@ fn process_config_result_merges_all_fields() {
         required_dependencies: vec![],
         always_used_files: vec!["setup.ts".to_string()],
         path_aliases: vec![],
+        scoped_path_aliases: vec![],
         wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],

@@ -1,13 +1,15 @@
 //! Resolve a specifier that starts with `/` against a project directory.
 //!
 //! Vite, Docusaurus and similar tools read such a specifier from a root
-//! directory, not from the filesystem root.
+//! directory, not from the filesystem root. A plugin that knows the root
+//! directory of a site gives the site folder an alias with the prefix `/`.
 
 use std::path::{Path, PathBuf};
 
-use super::application_root::application_roots;
+use super::application_root::{application_roots, is_in_nested_app};
 use super::fallbacks::{lookup_internal_file_id, matches_plugin_path_alias};
 use super::literal_question_mark::with_appended_extension;
+use super::package_aliases::is_package_alias_replacement;
 use super::project_root::is_inside_project_root;
 use super::specifier::{resolve_filesystem_path, resolve_with_extension_policy};
 use super::static_dirs::is_safe_static_dir_relative_path;
@@ -90,7 +92,11 @@ pub(super) fn try_root_relative_specifier(
         }
         importer => importer,
     };
-    let base_dirs = root_relative_base_dirs(ctx.root, importer, source_dir);
+    let site_dir = site_dir(ctx, from_file, source_dir);
+    let base_dirs = match &site_dir {
+        Some(site) => [Some(site.as_path()), None, None],
+        None => root_relative_base_dirs(ctx.root, importer, source_dir),
+    };
     if let Some(result) = base_dirs
         .iter()
         .flatten()
@@ -115,6 +121,27 @@ pub(super) fn try_root_relative_specifier(
         return Some(result);
     }
     Some(ResolveResult::Unresolvable(specifier.to_string()))
+}
+
+/// The target of the `/` alias of the deepest folder that contains
+/// `from_file`, a page or a component of a site. It is the only base directory
+/// of such an import. A package or an app below the site folder does not use it.
+fn site_dir(ctx: &ResolveContext<'_>, from_file: &Path, source_dir: &Path) -> Option<PathBuf> {
+    let extension = from_file.extension()?.to_str()?;
+    if !matches!(extension, "mdx" | "jsx" | "tsx") {
+        return None;
+    }
+    let site = ctx
+        .scoped_path_aliases
+        .iter()
+        .filter(|alias| {
+            alias.prefix == "/"
+                && !is_package_alias_replacement(&alias.replacement)
+                && from_file.starts_with(ctx.root.join(&alias.scope))
+        })
+        .max_by_key(|alias| Path::new(&alias.scope).components().count())
+        .map(|alias| ctx.root.join(&alias.replacement))?;
+    (!is_in_nested_app(ctx, &site, source_dir)).then_some(site)
 }
 
 /// Resolve a root-relative import of a stylesheet or a component file as Vite
@@ -361,11 +388,14 @@ mod tests {
     use super::super::package_manifests::PackageManifests;
     use super::super::react_native;
     use super::super::specifier;
-    use super::super::types::{CanonicalizeCache, ResolveContext, ResolveResult, TsconfigCache};
+    use super::super::types::{
+        CanonicalizeCache, ResolveContext, ResolveResult, ScopedPathAlias, TsconfigCache,
+    };
 
     fn with_indexed_ctx<F: FnOnce(&ResolveContext<'_>)>(
         root: &Path,
         indexed: &[(&Path, FileId)],
+        scoped_path_aliases: &[ScopedPathAlias],
         f: F,
     ) {
         let resolver = specifier::create_resolver(root, &[], &[]);
@@ -402,7 +432,7 @@ mod tests {
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],
-            scoped_path_aliases: &[],
+            scoped_path_aliases,
             scss_include_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
@@ -484,7 +514,7 @@ mod tests {
             .zip((1..).map(FileId))
             .collect();
 
-        with_indexed_ctx(root, &indexed, |ctx| {
+        with_indexed_ctx(root, &indexed, &[], |ctx| {
             for (importer, style, specifier, expected) in [
                 ("a.css", StyleImport::None, "/src/theme.css", Some(1)),
                 ("a.css", StyleImport::None, "/src/theme", Some(1)),
@@ -552,7 +582,7 @@ mod tests {
         let playground = root.join("playground/app/only.css");
         let indexed: &[(&Path, FileId)] = &[(&app, APP), (&outer, ROOT), (&playground, PLAYGROUND)];
 
-        with_indexed_ctx(root, indexed, |ctx| {
+        with_indexed_ctx(root, indexed, &[], |ctx| {
             for (source_dir, expected) in [("app", APP), ("", ROOT)] {
                 let aliases = [("~/".to_owned(), source_dir.to_owned())];
                 let ctx = &ResolveContext {
@@ -606,7 +636,7 @@ mod tests {
             (root_only.as_path(), FileId(2)),
             (root_theme.as_path(), FileId(3)),
         ];
-        with_indexed_ctx(root, &indexed, |ctx| {
+        with_indexed_ctx(root, &indexed, &[], |ctx| {
             assert!(
                 matches!(
                     specifier::resolve_specifier(
@@ -670,6 +700,81 @@ mod tests {
                     ),
                     "invalid or missing path {bad} must stay Unresolvable"
                 );
+            }
+        });
+    }
+
+    /// Issue #7216: a page of a site folder without a `package.json` resolves a
+    /// snippet import only from that folder. A nested package and a file outside
+    /// the site do not use the site folder.
+    #[test]
+    fn site_alias_resolves_root_relative_imports_of_its_own_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for file in [
+            "docs/guides/page.mdx",
+            "docs/snippets/note.mdx",
+            "docs/demo/package.json",
+            "docs/demo/src/boot.jsx",
+            "docs/kit/vite.config.ts",
+            "docs/kit/src/boot.jsx",
+            "docs/src/boot.jsx",
+            "docs/ui/button.jsx",
+            "src/app.jsx",
+            "other/page.mdx",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+        }
+        let note = root.join("docs/snippets/note.mdx");
+        let alias = ScopedPathAlias {
+            scope: "docs".to_string(),
+            prefix: "/".to_string(),
+            replacement: "docs".to_string(),
+        };
+        // A second alias of the site folder that also matches `/ui/...`.
+        let ui_alias = ScopedPathAlias {
+            scope: "docs".to_string(),
+            prefix: "/ui/".to_string(),
+            replacement: "docs/ui-kit".to_string(),
+        };
+        let button = root.join("docs/ui/button.jsx");
+        let demo = root.join("docs/demo/src/boot.jsx");
+        let kit = root.join("docs/kit/src/boot.jsx");
+        let app = root.join("src/app.jsx");
+        let indexed = [
+            (note.as_path(), FileId(1)),
+            (demo.as_path(), FileId(2)),
+            (app.as_path(), FileId(3)),
+            (kit.as_path(), FileId(4)),
+            (button.as_path(), FileId(5)),
+        ];
+        with_indexed_ctx(root, &indexed, &[alias, ui_alias], |ctx| {
+            for (from, specifier, expected) in [
+                ("docs/index.mdx", "/snippets/note.mdx", Some(1)),
+                ("docs/guides/page.mdx", "/snippets/note.mdx", Some(1)),
+                ("docs/guides/page.mdx", "/src/app.jsx", None),
+                ("docs/demo/index.jsx", "/src/boot.jsx", Some(2)),
+                ("docs/demo/App.vue", "/src/boot.jsx", Some(2)),
+                ("docs/kit/App.vue", "/src/boot.jsx", Some(4)),
+                ("docs/kit/index.jsx", "/src/boot.jsx", Some(4)),
+                ("docs/guides/Card.vue", "/ui/button.jsx", Some(5)),
+                ("docs/demo/App.vue", "/ui/button.jsx", None),
+                ("other/page.mdx", "/snippets/note.mdx", None),
+                ("other/page.mdx", "/src/app.jsx", Some(3)),
+            ] {
+                let result = specifier::resolve_specifier(
+                    ctx,
+                    &root.join(from),
+                    specifier,
+                    StyleImport::None,
+                );
+                let file = match result {
+                    ResolveResult::InternalModule(FileId(id)) => Some(id),
+                    _ => None,
+                };
+                assert_eq!(file, expected, "{specifier} in {from}");
             }
         });
     }
