@@ -292,6 +292,32 @@ pub struct HealthThresholdOverrides {
     pub max_file_lines: Option<u32>,
 }
 
+/// Where a run reads which coverage evidence can raise a CRAP finding.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CrapCoverageChoice {
+    /// `health.crapCoverage`.
+    #[default]
+    Config,
+    /// The `--crap-coverage` option.
+    Option(fallow_config::CrapCoverage),
+    /// `fallow audit` always uses the estimate, because its base pass loads a
+    /// relocated map that matches fewer functions. No option or config key
+    /// changes this, so a health baseline with either value applies.
+    Audit,
+}
+
+impl CrapCoverageChoice {
+    /// The evidence that this run uses with `config` as `health.crapCoverage`.
+    #[must_use]
+    pub const fn resolve(self, config: fallow_config::CrapCoverage) -> fallow_config::CrapCoverage {
+        match self {
+            Self::Config => config,
+            Self::Option(coverage) => coverage,
+            Self::Audit => fallow_config::CrapCoverage::Estimate,
+        }
+    }
+}
+
 /// Command-neutral Istanbul coverage inputs for health CRAP scoring.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HealthCoverageInputs<'a> {
@@ -306,10 +332,8 @@ pub struct HealthCoverageInputs<'a> {
     /// match in the Istanbul lookup; keep `false` for same-checkout coverage,
     /// where the bounded fuzz protects against stale data (#2347).
     pub coverage_relocated: bool,
-    /// Which coverage evidence can raise a CRAP finding. `None` reads
-    /// `health.crapCoverage`. `fallow audit` passes the default, because its
-    /// base pass loads a relocated map that matches fewer functions.
-    pub crap_coverage: Option<fallow_config::CrapCoverage>,
+    /// Which coverage evidence can raise a CRAP finding.
+    pub crap_coverage: CrapCoverageChoice,
 }
 
 /// Validate that a coverage-data root is absolute under Unix or Windows path

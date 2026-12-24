@@ -186,7 +186,7 @@ fn build_audit_health_options<'a>(
             // The base pass loads a relocated map that matches fewer
             // functions, so `measured` would drop base findings and report
             // head findings as introduced.
-            crap_coverage: Some(fallow_config::CrapCoverage::Estimate),
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Audit,
         },
         runtime_coverage,
         churn_file: None,

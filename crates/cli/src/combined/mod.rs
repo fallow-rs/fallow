@@ -782,7 +782,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated: false,
-            crap_coverage: None,
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Config,
         },
         runtime_coverage: None,
         churn_file: None,

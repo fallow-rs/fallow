@@ -464,6 +464,8 @@ run, `fallow config baselines prune` reports `settings-mismatch` in the file's J
 `reason_code`. Earlier v4 builds reported `parse-error` for this case. The
 command leaves that section unchanged and exits with code 2. Restore the
 saved settings to prune it, or review the findings and save a new baseline.
+A health baseline applies with and without type-aware analysis. `fallow audit`
+also accepts each saved `crap_coverage`, because it always uses the estimate.
 
 ## GitHub Action and GitLab CI in v4 (2026-12-15)
 

@@ -55,6 +55,9 @@ pub(super) fn health_coverage_inputs<'a>(
         coverage: coverage_inputs.coverage.as_deref(),
         coverage_root: coverage_inputs.coverage_root.as_deref(),
         coverage_relocated: false,
-        crap_coverage: args.crap_coverage,
+        crap_coverage: args.crap_coverage.map_or(
+            fallow_engine::health::CrapCoverageChoice::Config,
+            fallow_engine::health::CrapCoverageChoice::Option,
+        ),
     }
 }

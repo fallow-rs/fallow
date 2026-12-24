@@ -361,7 +361,7 @@ fn viz_health_options<'a>(
             coverage,
             coverage_root,
             coverage_relocated: false,
-            crap_coverage: None,
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Config,
         },
         runtime_coverage: None,
         churn_file: None,

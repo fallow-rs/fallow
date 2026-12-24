@@ -87,8 +87,14 @@ pub fn compare_files(kind: BaselineKind, base: &str, head: &str) -> Result<Basel
             ));
         }
     }
-    let base = base.section(kind)?;
-    let head = head.section(kind)?;
+    let mut base = base.section(kind)?;
+    let mut head = head.section(kind)?;
+    if kind == BaselineKind::Health {
+        // Type-aware analysis changes no complexity finding.
+        for section in [&mut base, &mut head] {
+            section["settings"]["type_aware"] = false.into();
+        }
+    }
     if base["settings"] != head["settings"] {
         return Err(format!(
             "incompatible baseline settings at the base and head. Compare files with the same options. {}",
