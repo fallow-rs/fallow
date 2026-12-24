@@ -3,6 +3,13 @@
 
 use crate::tests::{parse_ts, parse_tsx};
 
+fn has_source(code: &str, local: &str, path: &str) -> bool {
+    parse_ts(code)
+        .tainted_bindings()
+        .iter()
+        .any(|binding| binding.local == local && binding.source_path == path)
+}
+
 #[test]
 fn sink_captures_arg_idents_for_bare_identifier() {
     // `eval(userInput)` -> the sink argument references `userInput`.
@@ -275,10 +282,10 @@ fn destructure_binding_records_full_init_path_as_source() {
 }
 
 #[test]
-fn await_init_unwraps_to_member_object_path() {
-    // `const body = await ctx.req.json()` is a call result (no member-object to
-    // drop), so it records nothing: a conservative miss, never a wrong link.
-    let info = parse_ts("async function h() { const body = await ctx.req.json(); }");
+fn await_of_a_request_method_has_the_path_of_the_body() {
+    let request = "async function h() { const body = await ctx.req.json(); }";
+    assert!(has_source(request, "body", "ctx.req.body"));
+    let info = parse_ts("async function h() { const body = await res.json(); }");
     assert!(info.tainted_bindings().iter().all(|b| b.local != "body"));
 }
 
@@ -753,5 +760,110 @@ fn optional_chaining_gives_a_source_only_for_a_request_read() {
             assert_eq!(sink.arg_source_paths, Vec::<String>::new(), "{body}");
         }
         assert!(info.tainted_bindings().is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn a_default_or_a_conversion_keeps_the_source_of_a_const() {
+    for (init, path) in [
+        ("await request.json()", "request.body"),
+        ("(await request.json()).next", "request.body"),
+        ("(await request.json()) as Body", "request.body"),
+        ("await request.json().catch(() => ({}))", "request.body"),
+        ("await request.formData()", "request.body"),
+        (r#"(await request.formData()).get("next")"#, "request.body"),
+        (
+            "Object.fromEntries(await request.formData())",
+            "request.body",
+        ),
+        ("JSON.parse(await request.text())", "request.body"),
+        (r#"JSON.parse(event.body ?? "{}")"#, "event.body"),
+        ("await c.req.json()", "c.req.body"),
+        ("await c.req.parseBody()", "c.req.body"),
+        (r#"c.req.param("next")"#, "c.req.params"),
+        (r#"c.req.header("x-next")"#, "c.req.headers"),
+        (r#"req.query.next || "/""#, "req.query"),
+        (r#"req.query.next ?? "/""#, "req.query"),
+        (r#"req.query.next ? req.query.next : "/""#, "req.query"),
+        (
+            r#"typeof req.query.next === "string" ? req.query.next : "/""#,
+            "req.query",
+        ),
+        (
+            "Array.isArray(req.query.next) ? req.query.next[0] : req.query.next",
+            "req.query",
+        ),
+        ("admin && req.query.next", "req.query"),
+        (r#"req.headers["x-next"]"#, "req.headers"),
+        (r#"req.headers.get("x-next")"#, "req.headers"),
+        (
+            r#"req.headers.get("x-next") ? req.headers.get("x-next") : "/""#,
+            "req.headers",
+        ),
+        ("process.argv[2]", "process.argv"),
+        ("String(req.query.next)", "req.query"),
+        ("req.query.next.trim().toLowerCase()", "req.query"),
+        ("req.query.next?.trim()", "req.query"),
+        ("req.body.user.next", "req.body"),
+        ("(req.body as Body).next", "req.body"),
+        (r#"new URL(req.url).searchParams.get("next")"#, "req.url"),
+        (
+            r#"new URL(req.url, "http://localhost").pathname"#,
+            "req.url",
+        ),
+        (r#"url.searchParams.get("next")"#, "url.searchParams"),
+        (
+            r#"new URLSearchParams(location.search).get("next")"#,
+            "location.search",
+        ),
+        (r#"c.req.query("next")"#, "c.req.query"),
+        ("new URL(req.query.url)", "req.query"),
+    ] {
+        let code = format!("async function h() {{ const next = {init}; }}");
+        assert!(has_source(&code, "next", path), "{init}");
+    }
+}
+
+#[test]
+fn a_check_a_setting_and_an_own_address_give_no_source() {
+    for (init, path) in [
+        ("await res.json()", "res.body"),
+        ("await response.formData()", "response.body"),
+        ("request.json", "request.body"),
+        ("schema.parse(await request.json())", "request.body"),
+        (r#"req.query.next ? "/a" : "/b""#, "req.query"),
+        (
+            r#"isSafe(req.query.next) ? req.query.next : "/""#,
+            "req.query",
+        ),
+        (
+            r#"req.query.dir === "asc" ? req.query.dir : "desc""#,
+            "req.query",
+        ),
+        (r#"ALLOWED[req.query.next] || "/""#, "req.query"),
+        (
+            r#"ALLOWED[req.query.next] ? req.query.next : "/""#,
+            "req.query",
+        ),
+        (
+            r#"ALLOWED.get(req.query.next) ? req.query.next : "/""#,
+            "req.query",
+        ),
+        ("lookup(req.query.next)", "req.query"),
+        (r#"req.query.next.startsWith("/")"#, "req.query"),
+        (r#"req.query.next.replace(/[^a-z]/g, "")"#, "req.query"),
+        ("req.query.count > 2", "req.query"),
+        ("req.body.items.length", "req.body"),
+        ("process.env.PORT || 3000", "process.env"),
+        ("new URL(req.url)", "req.url"),
+        ("new URL(req.url).origin", "req.url"),
+        (r#"new URL("/login", req.url)"#, "req.url"),
+        (
+            "new URL(`/login?next=${req.query.next}`, req.url)",
+            "req.query",
+        ),
+    ] {
+        let code = format!("async function h() {{ const next = {init}; }}");
+        assert!(!has_source(&code, "next", path), "{init}");
     }
 }

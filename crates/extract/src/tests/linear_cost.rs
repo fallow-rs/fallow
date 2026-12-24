@@ -206,6 +206,26 @@ fn shapes() -> Vec<Shape> {
             "export async function f(req) {{ const x = {}req.query.id; eval(x); }}\n",
             "await ".repeat(n)
         )),
+        shape!("default chain", "a.ts", |n| format!(
+            "export function f(req) {{ const x = req.query.id{}; eval(x); }}\n",
+            " || b".repeat(n)
+        )),
+        shape!("ternary chain", "a.ts", |n| format!(
+            "export function f(req) {{ const x = {}req.query.id; eval(x); }}\n",
+            "c ? a : ".repeat(n)
+        )),
+        shape!("text method chain", "a.ts", |n| format!(
+            "export function f(req) {{ const x = req.query.id{}; eval(x); }}\n",
+            ".trim()".repeat(n)
+        )),
+        shape!("request method chain", "a.ts", |n| format!(
+            "export function f(req) {{ const x = req.json(){}; eval(x); }}\n",
+            ".catch(b)".repeat(n)
+        )),
+        shape!("cast member chain", "a.ts", |n| format!(
+            "export function f(req) {{ const x = (req.body as T){}; eval(x); }}\n",
+            ".b".repeat(n)
+        )),
         shape!("fluent chain", "a.ts", |n| format!(
             "import {{ a }} from './a';\nexport const x = a{};\n",
             ".b()".repeat(n)

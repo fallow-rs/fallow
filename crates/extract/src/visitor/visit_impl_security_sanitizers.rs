@@ -6,6 +6,7 @@ use fallow_types::extract::{
 };
 
 use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
+use super::visit_source_paths::value_operands::same_address;
 use super::{
     extract_arrow_return_expr, extract_function_body_final_return_expr, flatten_callee_path,
     has_literal_same_origin_path_prefix, is_dompurify_source, static_string_literal_value,
@@ -405,7 +406,17 @@ impl ModuleInfoExtractor {
         if self.is_same_origin_path_expr(expr) {
             return Some(SanitizerScope::Url);
         }
-        match unwrap_parens(expr) {
+        let inner = unwrap_parens(expr);
+        // `same_address` strips each `await`. A call of it at each layer of
+        // `await await ... x` is quadratic.
+        if !matches!(inner, Expression::AwaitExpression(_))
+            && let Some(address) = same_address(inner)
+        {
+            return self.sanitizer_scope_for_expr(address).filter(|scope| {
+                matches!(scope, SanitizerScope::Url | SanitizerScope::SameOriginPath)
+            });
+        }
+        match inner {
             Expression::Identifier(ident) => self.sanitizer_scope_for_identifier(&ident.name),
             Expression::AwaitExpression(await_expr) => {
                 self.sanitizer_scope_for_expr(&await_expr.argument)
@@ -595,10 +606,25 @@ impl ModuleInfoExtractor {
         if !self.literal_allowlist_binding(&allowlist.name) {
             return None;
         }
-        let Some(Argument::Identifier(target)) = call.arguments.first() else {
-            return None;
-        };
-        Some(target.name.to_string())
+        match unwrap_parens(call.arguments.first()?.as_expression()?) {
+            Expression::Identifier(target) => Some(target.name.to_string()),
+            // The host decides the address only for a parsed URL. In
+            // `payload.host`, the client sets each field on its own.
+            Expression::StaticMemberExpression(member)
+                if matches!(
+                    member.property.name.as_str(),
+                    "host" | "hostname" | "origin"
+                ) =>
+            {
+                match unwrap_parens(&member.object) {
+                    Expression::Identifier(url) if self.is_parsed_url(&url.name) => {
+                        Some(url.name.to_string())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     fn path_containment_guard_target(&self, expr: &Expression<'_>) -> Option<String> {

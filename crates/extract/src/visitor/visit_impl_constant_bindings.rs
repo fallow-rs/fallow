@@ -25,7 +25,8 @@ use crate::template_usage::StaticSinkValue;
 use super::super::ModuleInfoExtractor;
 use super::unwrap_static_expr;
 
-/// The value of a function-scope `const` that cannot carry caller input.
+/// What is known about the value of a function-scope `const`. Only `ParsedUrl`
+/// can carry caller input.
 #[derive(Debug, Clone)]
 pub(in crate::visitor) enum LocalConstValue {
     /// A value with a known text, or a static string too long to keep.
@@ -34,6 +35,9 @@ pub(in crate::visitor) enum LocalConstValue {
     /// `path.join(process.cwd(), "logo.png")`. `trusted_base` is `true` when
     /// the value starts from a trusted path base.
     Fixed { trusted_base: bool },
+    /// A `new URL(..)` that can carry caller input. A check of its host covers
+    /// the whole address.
+    ParsedUrl,
 }
 
 /// How the innermost declaration of a name relates to the constant frames.
@@ -130,6 +134,14 @@ impl<'a> Visit<'a> for WrittenNames<'_> {
     }
 }
 
+fn is_url_construction(init: &Expression<'_>) -> bool {
+    matches!(
+        unwrap_static_expr(init),
+        Expression::NewExpression(new)
+            if matches!(&new.callee, Expression::Identifier(callee) if callee.name == "URL")
+    )
+}
+
 impl ModuleInfoExtractor {
     /// Record the names that `program` writes. An SFC visits several
     /// programs with one extractor, so the set keeps the names of each.
@@ -194,6 +206,15 @@ impl ModuleInfoExtractor {
         }
         self.fixed_value_trust(init)
             .map(|trusted_base| LocalConstValue::Fixed { trusted_base })
+            .or_else(|| is_url_construction(init).then_some(LocalConstValue::ParsedUrl))
+    }
+
+    /// Whether `name` is a local `const` with a `new URL(..)`.
+    pub(in crate::visitor) fn is_parsed_url(&self, name: &str) -> bool {
+        matches!(
+            self.local_const_binding(name),
+            LocalBinding::Local(Some(LocalConstValue::ParsedUrl))
+        )
     }
 
     /// The constant value of the innermost function or block declaration of

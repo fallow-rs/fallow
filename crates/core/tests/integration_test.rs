@@ -454,6 +454,8 @@ mod security_react_router_client_roots;
 mod security_react_router_open_redirect;
 #[path = "integration_test/security_remix_open_redirect.rs"]
 mod security_remix_open_redirect;
+#[path = "integration_test/security_request_forms.rs"]
+mod security_request_forms;
 #[path = "integration_test/security_request_receivers.rs"]
 mod security_request_receivers;
 #[path = "integration_test/security_scope_local_bindings.rs"]

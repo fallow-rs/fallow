@@ -3,6 +3,9 @@
 use oxc_ast::ast::*;
 
 use super::super::flatten_member_path;
+use super::super::visit_source_paths::value_operands::{
+    address_part, request_reader_path, unwrap_value, url_text,
+};
 use super::super::visit_source_paths::{push_member_source_paths, request_chain_operands};
 
 /// Collect the bare identifier names referenced anywhere inside a sink argument
@@ -41,6 +44,9 @@ fn collect_static_member_source_path(
     member: &StaticMemberExpression<'_>,
     out: &mut Vec<String>,
 ) {
+    if let Some(address) = address_part(member) {
+        collect_source_paths_into(address, out);
+    }
     if let Some(path) = flatten_member_path(expr) {
         if fallow_types::extract::is_public_env_path(&path) {
             return;
@@ -51,19 +57,8 @@ fn collect_static_member_source_path(
 }
 
 pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<String>) {
+    let expr = unwrap_value(expr);
     match expr {
-        Expression::ParenthesizedExpression(paren) => {
-            collect_source_paths_into(&paren.expression, out);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            collect_source_paths_into(&ts_as.expression, out);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            collect_source_paths_into(&ts_sat.expression, out);
-        }
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_source_paths_into(&ts_non_null.expression, out);
-        }
         Expression::StaticMemberExpression(member) => {
             collect_static_member_source_path(expr, member, out);
         }
@@ -76,11 +71,13 @@ pub(super) fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<Str
         Expression::ConditionalExpression(cond) => collect_conditional_source_paths(cond, out),
         Expression::SequenceExpression(seq) => collect_sequence_source_paths(seq, out),
         Expression::TemplateLiteral(tpl) => collect_template_source_paths(tpl, out),
-        Expression::AwaitExpression(await_expr) => {
-            collect_source_paths_into(&await_expr.argument, out);
-        }
         Expression::UnaryExpression(unary) => collect_source_paths_into(&unary.argument, out),
         Expression::CallExpression(call) => collect_call_source_paths(call, out),
+        Expression::NewExpression(new) => {
+            if let Some(text) = url_text(new) {
+                collect_source_paths_into(text, out);
+            }
+        }
         Expression::ObjectExpression(obj) => collect_object_source_paths(obj, out),
         Expression::ArrayExpression(array) => collect_array_source_paths(array, out),
         Expression::ChainExpression(chain) => {
@@ -124,6 +121,9 @@ fn collect_template_source_paths(tpl: &TemplateLiteral<'_>, out: &mut Vec<String
 }
 
 fn collect_call_source_paths(call: &CallExpression<'_>, out: &mut Vec<String>) {
+    if let Some(path) = request_reader_path(call) {
+        push_member_source_paths(&path, out);
+    }
     collect_source_paths_into(&call.callee, out);
     for arg in &call.arguments {
         if let Some(arg_expr) = arg.as_expression() {
@@ -149,15 +149,12 @@ fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut Vec<String>
 }
 
 pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
+    match unwrap_value(expr) {
         Expression::Identifier(ident) => push_ident(&ident.name, out),
-        Expression::ParenthesizedExpression(paren) => collect_idents_into(&paren.expression, out),
-        Expression::TSAsExpression(ts_as) => collect_idents_into(&ts_as.expression, out),
-        Expression::TSSatisfiesExpression(ts_sat) => collect_idents_into(&ts_sat.expression, out),
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_idents_into(&ts_non_null.expression, out);
-        }
         Expression::StaticMemberExpression(member) => {
+            if let Some(address) = address_part(member) {
+                collect_idents_into(address, out);
+            }
             // The leading object root carries the taint (`id` in `id.value`,
             // `req` in `req.query.id`); the property name is a static key.
             collect_idents_into(&member.object, out);
@@ -171,9 +168,13 @@ pub(super) fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) 
         Expression::ConditionalExpression(cond) => collect_conditional_idents(cond, out),
         Expression::SequenceExpression(seq) => collect_sequence_idents(seq, out),
         Expression::TemplateLiteral(tpl) => collect_template_idents(tpl, out),
-        Expression::AwaitExpression(await_expr) => collect_idents_into(&await_expr.argument, out),
         Expression::UnaryExpression(unary) => collect_idents_into(&unary.argument, out),
         Expression::CallExpression(call) => collect_call_idents(call, out),
+        Expression::NewExpression(new) => {
+            if let Some(text) = url_text(new) {
+                collect_idents_into(text, out);
+            }
+        }
         Expression::ObjectExpression(obj) => collect_object_idents(obj, out),
         Expression::ArrayExpression(array) => collect_array_idents(array, out),
         Expression::ChainExpression(chain) => {

@@ -1714,9 +1714,11 @@ evidence_template = "Non-literal script bound to {callee} (runs in the embedded 
 # `ctx.req.query` (Hono), and `request.query` (Fastify). Bare paths match
 # exactly. Synthetic handler-parameter paths are emitted by the extract layer
 # for recognizable framework callback positions and are dependency-gated below.
-# This is OUT of scope: inter-procedural flow, fetch()/response-body call
-# results (a call result is not a member-access binding), decorator-injected
-# params such as NestJS `@Body()`, and aliasing.
+# A request method has the path of the property with the same data:
+# `request.json()` counts as `request.body` (`REQUEST_READERS` in the extract
+# crate). Each other call result is out of scope, also the body of a `fetch()`
+# response. Inter-procedural flow, decorator-injected params such as NestJS
+# `@Body()`, and aliasing are out of scope too.
 
 [[source]]
 id = "http-request-input"

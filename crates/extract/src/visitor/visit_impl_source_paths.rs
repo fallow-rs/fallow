@@ -6,6 +6,11 @@ use rustc_hash::FxHashSet;
 
 use super::unwrap_static_expr;
 
+#[path = "visit_impl_value_operands.rs"]
+pub(super) mod value_operands;
+
+use value_operands::{request_reader_path, unwrap_value, value_operands};
+
 /// The most links a recorded receiver name holds (`a` plus 64 `.b`).
 ///
 /// No real receiver path is this deep, and factory credit reads only the start
@@ -79,13 +84,44 @@ fn is_request_read(root: &str, properties_outermost_first: &[&str]) -> bool {
     properties_outermost_first
         .iter()
         .zip(receivers.chain([root]))
-        .any(|(property, receiver)| match *property {
-            "query" | "params" | "body" => {
-                matches!(receiver, "req" | "request" | "ctx" | "context" | "event")
-            }
-            "url" | "originalUrl" | "headers" => matches!(receiver, "req" | "request"),
-            _ => false,
-        })
+        .any(|(property, receiver)| is_request_accessor(property, receiver))
+}
+
+fn is_request_accessor(property: &str, receiver: &str) -> bool {
+    match property {
+        "query" | "params" | "body" => {
+            matches!(receiver, "req" | "request" | "ctx" | "context" | "event")
+        }
+        "url" | "originalUrl" | "headers" => matches!(receiver, "req" | "request"),
+        _ => false,
+    }
+}
+
+/// The request read at the start of a longer path: `req.body` in
+/// `req.body.user.name`. `None` for the length of a value.
+fn request_read_prefix(path: &str) -> Option<&str> {
+    if matches!(path.rsplit_once('.'), Some((_, "length" | "size"))) {
+        return None;
+    }
+    let mut segments = path.split('.');
+    let mut receiver = segments.next()?;
+    let mut end = receiver.len();
+    for segment in segments {
+        end += 1 + segment.len();
+        if is_request_accessor(segment, receiver) {
+            return Some(&path[..end]);
+        }
+        receiver = segment;
+    }
+    None
+}
+
+/// Whether a path reads an environment value.
+pub(super) fn is_env_path(path: &str) -> bool {
+    ["process.env", "import.meta.env"].iter().any(|object| {
+        path.strip_prefix(object)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    })
 }
 
 /// The operands of a chain with `?.` that reads a request, as the walk of the
@@ -229,7 +265,7 @@ pub(super) fn source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
 
 pub(super) fn binding_source_path_candidates(expr: &Expression<'_>) -> Vec<String> {
     let mut out = UniquePaths::default();
-    collect_binding_source_path_candidates(expr, &mut out);
+    collect_binding_source_path_candidates(expr, false, &mut out);
     out.paths
 }
 
@@ -249,47 +285,32 @@ impl UniquePaths {
     }
 }
 
-fn collect_binding_source_path_candidates(expr: &Expression<'_>, out: &mut UniquePaths) {
-    // Unwrap the wrappers first. Their own candidates are those of the inner
-    // expression (parens, `await`) or none (TS wrappers), and a candidate scan at
-    // each layer of `await await ... x` is quadratic.
-    let mut expr = expr;
-    loop {
-        crate::cost::walk_step();
-        expr = match expr {
-            Expression::ParenthesizedExpression(paren) => &paren.expression,
-            Expression::TSAsExpression(ts_as) => &ts_as.expression,
-            Expression::TSSatisfiesExpression(ts_sat) => &ts_sat.expression,
-            Expression::TSNonNullExpression(ts_non_null) => &ts_non_null.expression,
-            Expression::AwaitExpression(await_expr) => &await_expr.argument,
-            _ => break,
-        };
+/// `selected` is true below a form that selects or converts a value. An
+/// environment value does not count there.
+fn collect_binding_source_path_candidates(
+    expr: &Expression<'_>,
+    selected: bool,
+    out: &mut UniquePaths,
+) {
+    // Unwrap first: a candidate scan at each layer of `await await ... x` is
+    // quadratic.
+    let expr = unwrap_value(expr);
+    let mut paths = source_path_candidates(expr);
+    if let Expression::CallExpression(call) = expr {
+        paths.extend(request_reader_path(call));
     }
-    for path in source_path_candidates(expr) {
-        out.push(path);
+    if !selected || !paths.iter().any(|path| is_env_path(path)) {
+        let prefix = paths
+            .first()
+            .and_then(|path| request_read_prefix(path))
+            .map(str::to_string);
+        for path in paths.into_iter().chain(prefix) {
+            out.push(path);
+        }
     }
-
-    match expr {
-        Expression::TemplateLiteral(template) => {
-            for expression in &template.expressions {
-                collect_binding_source_path_candidates(expression, out);
-            }
-        }
-        Expression::BinaryExpression(binary)
-            if binary.operator == oxc_ast::ast::BinaryOperator::Addition =>
-        {
-            collect_binding_source_path_candidates(&binary.left, out);
-            collect_binding_source_path_candidates(&binary.right, out);
-        }
-        Expression::ObjectExpression(object) => {
-            for property in &object.properties {
-                let ObjectPropertyKind::ObjectProperty(property) = property else {
-                    continue;
-                };
-                collect_binding_source_path_candidates(&property.value, out);
-            }
-        }
-        _ => {}
+    let value = value_operands(expr);
+    for operand in value.operands {
+        collect_binding_source_path_candidates(operand, selected || value.selects, out);
     }
 }
 

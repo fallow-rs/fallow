@@ -735,7 +735,9 @@ fn apply_security_gate(
 /// run read.
 /// Version 4003 adds the request reads behind `?.` (#7334). A snapshot of the
 /// default report can miss their candidates, so each one would count as new.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
+/// Version 4004 traces more forms of request input. A snapshot of the default
+/// report can miss their candidates, so each one would count as new.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {
