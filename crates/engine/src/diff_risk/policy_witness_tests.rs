@@ -137,7 +137,7 @@ fn a_changed_opaque_source_makes_a_set_policy_unknown() {
     let head = root(r#"{"extends": "npm:@acme/b", "bannedDependencies": {"x": "y"}}"#);
     let plan = plan_of(&base, &head).expect("plan");
     assert_eq!(plan.changes.len(), 3);
-    assert!(plan.opaque_changed);
+    assert!(plan.opaque_changed.is_some());
     // The copy of the base config cannot read the base content of the
     // package, so no evaluation runs.
     let records = evaluate(&plan, None);
@@ -183,7 +183,7 @@ fn changed(keys: &[&'static str]) -> PolicyPlan {
         git_root: PathBuf::from("/r"),
         root: PathBuf::from("/r"),
         base_config: Some(PathBuf::from("/r/.fallowrc.json")),
-        opaque_changed: false,
+        opaque_changed: None,
     }
 }
 

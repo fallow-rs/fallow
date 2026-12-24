@@ -1002,7 +1002,7 @@ fn config_identity(
             opts.output,
         )
     })?;
-    let rule_packs = rule_pack_fingerprints(opts.root, &config.rule_packs);
+    let rule_packs = rule_pack_fingerprints(config.config_base(opts.root), &config.rule_packs);
     Ok((
         AuditConfigFingerprint {
             path: Some(normalize_config_path(opts.root, &path)),
@@ -1029,13 +1029,15 @@ fn normalize_config_path(root: &Path, path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn rule_pack_fingerprints(root: &Path, rule_packs: &[String]) -> Vec<AuditRulePackFingerprint> {
+/// The content of each rule pack. `base` is the directory that the config
+/// paths are relative to, which can be above the analysis root.
+fn rule_pack_fingerprints(base: &Path, rule_packs: &[String]) -> Vec<AuditRulePackFingerprint> {
     rule_packs
         .iter()
         .map(|pack_path| {
-            let full_path = root.join(pack_path);
+            let full_path = base.join(pack_path);
             let content_hash = fallow_io::read_guard::read_bytes_inside(
-                root,
+                base,
                 &full_path,
                 fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )

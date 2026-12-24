@@ -1184,11 +1184,13 @@ impl FallowConfig {
         let config_json = detection_config_json(&self);
 
         let base = self.config_base(&root).to_owned();
+        let pack_root = rule_pack_root.unwrap_or(&root);
+        let pack_base = self.rule_pack_base(&root, pack_root).to_owned();
         let production_rules = resolve_production_rules(&self.production, self.rules);
 
         let plugins = resolve_plugin_settings(
             &base,
-            rule_pack_root.filter(|path| *path != root).unwrap_or(&base),
+            &pack_base,
             &self.plugins,
             self.framework,
             &self.rule_packs,

@@ -165,7 +165,7 @@ impl ConfigSides {
 
 /// The path of `file` relative to `root`. The loader also reads a config
 /// file in a parent directory of the root, which gets a `../` path.
-pub(super) fn rel_path(file: &Path, root: &Path) -> String {
+pub fn rel_path(file: &Path, root: &Path) -> String {
     if file.starts_with(root) {
         return crate::module_graph::relative_key_path(file, root);
     }

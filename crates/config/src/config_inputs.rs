@@ -99,7 +99,7 @@ impl ConfigInputs {
     pub fn with_rule_pack_root(root: &Path, rule_pack_root: &Path, config: &FallowConfig) -> Self {
         Self {
             root: config.config_base(root).to_path_buf(),
-            rule_pack_root: config.config_base(rule_pack_root).to_path_buf(),
+            rule_pack_root: config.rule_pack_base(root, rule_pack_root).to_path_buf(),
             plugin_paths: config.plugins.clone(),
             rule_pack_paths: config.rule_packs.clone(),
             auto_discover_dirs: config.boundaries.auto_discover_dirs(root),

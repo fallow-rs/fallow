@@ -288,7 +288,8 @@ fn resolve_base_side(
 /// head config.
 pub struct PolicySource<'a> {
     /// The config that gives `boundaries`, `bannedDependencies`,
-    /// `rulePacks`, `rules` and `overrides`.
+    /// `rulePacks`, `rules` and `overrides`, with the directory that the
+    /// globs of the packs are relative to.
     pub config: &'a FallowConfig,
     /// The root from which the pass reads the `rulePacks` files.
     pub rule_pack_root: &'a Path,
@@ -317,6 +318,9 @@ pub fn resolve_policy_run(
         file.rule_packs.clone_from(&policy.config.rule_packs);
         file.rules.clone_from(&policy.config.rules);
         file.overrides.clone_from(&policy.config.overrides);
+        file.paths
+            .config_root
+            .clone_from(&policy.config.paths.config_root);
         policy.rule_pack_root
     });
     let origin = Origin::Flag("--base");

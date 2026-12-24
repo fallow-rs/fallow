@@ -260,21 +260,21 @@ fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<Polic
 }
 
 /// The value of one key on one side.
-struct KeySide {
+pub(super) struct KeySide {
     /// `false` when a source that Fallow cannot read can set the key.
     known: bool,
     /// The value merged over the readable sources, for a severity key only
     /// the parts that set a policy severity. `None` when no readable source
     /// sets the key.
-    value: Option<Value>,
+    pub(super) value: Option<Value>,
     /// The last readable source that sets the key.
-    file: Option<PathBuf>,
+    pub(super) file: Option<PathBuf>,
     /// The value as that source spells it, for the record.
     written: Option<Value>,
 }
 
 impl KeySide {
-    fn of(chain: &ConfigChain, key: &str) -> Self {
+    pub(super) fn of(chain: &ConfigChain, key: &str) -> Self {
         let last = chain
             .local_sources()
             .rev()
@@ -361,6 +361,16 @@ fn read_inside(root: &Path, abs: &Path) -> Option<String> {
     .ok()
 }
 
+/// The directory that the `rulePacks` entries of `chain` are relative to:
+/// the directory of its config file when that contains `root`, else `root`.
+pub(super) fn pack_base<'a>(chain: &'a ConfigChain, root: &'a Path) -> &'a Path {
+    chain
+        .root()
+        .and_then(Path::parent)
+        .filter(|dir| root.starts_with(dir))
+        .unwrap_or(root)
+}
+
 /// The policy severities of a `rules` object.
 fn policy_rules(rules: &Value) -> Option<Value> {
     let kept: Map<String, Value> = rules
@@ -418,7 +428,7 @@ pub struct PolicyPlan {
     /// sides, or the change can give it other content. The copy of the base
     /// config would then read the head content of that source, so the plan
     /// gives `unknown` records without an evaluation.
-    opaque_changed: bool,
+    opaque_changed: Option<String>,
 }
 
 /// The inputs of [`plan`].
@@ -449,17 +459,25 @@ pub(super) fn plan(
         changed_files,
         packages_changed,
     } = *input;
-    let same_opaque = !packages_changed && base.opaque_entries() == head.opaque_entries();
+    // The paths of a policy are relative to the config directory, so an equal
+    // value in another directory is another policy.
+    let same_dir = pack_base(base, root) == pack_base(head, root);
+    let same_opaque = !packages_changed
+        && base.opaque_entries() == head.opaque_entries()
+        && (same_dir || base.opaque_entries().is_empty());
+    let opaque_reason = opaque_reason(base, head, root);
     let mut changes = Vec::new();
     let mut base_packs = BasePacks::default();
     for key in POLICY_KEYS {
         let base_side = KeySide::of(base, key);
         let head_side = KeySide::of(head, key);
-        let mut parts = value_changes(key, base_side.value.as_ref(), head_side.value.as_ref());
+        let mut parts = path_value_changes(key, &base_side, &head_side, same_dir);
         if key == "rulePacks" {
             let packs = changed_packs(PackScan {
-                lists: [&base_side, &head_side],
-                root,
+                lists: [
+                    (&base_side, pack_base(base, root)),
+                    (&head_side, pack_base(head, root)),
+                ],
                 git_root,
                 changed_files,
                 read_base: &mut *read_base,
@@ -470,7 +488,7 @@ pub(super) fn plan(
             }
         }
         if !same_opaque && (!base_side.known || !head_side.known) {
-            parts.push("an `extends` source that Fallow cannot read changed".to_owned());
+            parts.push(opaque_reason.clone());
         }
         if parts.is_empty() || (!base_side.can_be_set() && !head_side.can_be_set()) {
             continue;
@@ -483,26 +501,7 @@ pub(super) fn plan(
             head: head_side,
         });
     }
-    let base_has_policy = POLICY_KEYS
-        .iter()
-        .any(|key| KeySide::of(base, key).can_be_set());
-    if base_has_policy {
-        for key in SEVERITY_KEYS {
-            let base_side = KeySide::of(base, key);
-            let head_side = KeySide::of(head, key);
-            let parts = value_changes(key, base_side.value.as_ref(), head_side.value.as_ref());
-            if parts.is_empty() {
-                continue;
-            }
-            changes.push(KeyChange {
-                key,
-                evidence: format!("{key}: {}", parts.join(", ")),
-                added: false,
-                base: base_side,
-                head: head_side,
-            });
-        }
-    }
+    changes.extend(severity_changes(base, head, same_dir));
     if changes.is_empty() {
         return None;
     }
@@ -517,16 +516,82 @@ pub(super) fn plan(
         git_root: git_root.to_path_buf(),
         root: root.to_path_buf(),
         base_config: base.root().map(Path::to_path_buf),
-        opaque_changed: !same_opaque
-            && (!base.opaque_entries().is_empty() || !head.opaque_entries().is_empty()),
+        opaque_changed: (!same_opaque
+            && (!base.opaque_entries().is_empty() || !head.opaque_entries().is_empty()))
+        .then_some(opaque_reason),
     })
+}
+
+/// The changed parts of a value with paths. `same_dir` tells whether both
+/// sides have the same config directory.
+fn path_value_changes(key: &str, base: &KeySide, head: &KeySide, same_dir: bool) -> Vec<String> {
+    let parts = value_changes(key, base.value.as_ref(), head.value.as_ref());
+    if !same_dir && parts.is_empty() && base.value.is_some() && head.value.is_some() {
+        return vec!["the config directory changed".to_owned()];
+    }
+    parts
+}
+
+/// The changes of the policy severities, when the base has a policy.
+fn severity_changes(base: &ConfigChain, head: &ConfigChain, same_dir: bool) -> Vec<KeyChange> {
+    let base_has_policy = POLICY_KEYS
+        .iter()
+        .any(|key| KeySide::of(base, key).can_be_set());
+    if !base_has_policy {
+        return Vec::new();
+    }
+    SEVERITY_KEYS
+        .into_iter()
+        .filter_map(|key| {
+            let base = KeySide::of(base, key);
+            let head = KeySide::of(head, key);
+            // `rules` has no path.
+            let parts = path_value_changes(key, &base, &head, same_dir || key == "rules");
+            (!parts.is_empty()).then(|| KeyChange {
+                key,
+                evidence: format!("{key}: {}", parts.join(", ")),
+                added: false,
+                base,
+                head,
+            })
+        })
+        .collect()
+}
+
+/// The reason of a change that a source without a readable text can cause,
+/// with the sources of one side only, else with every source.
+fn opaque_reason(base: &ConfigChain, head: &ConfigChain, root: &Path) -> String {
+    let (base, head) = (base.opaque_entries(), head.opaque_entries());
+    let all = || base.iter().chain(head);
+    let one_side = |entry: &&String| base.contains(*entry) != head.contains(*entry);
+    let mut names: Vec<&String> = all().filter(one_side).collect();
+    if names.is_empty() {
+        names = all().collect();
+    }
+    names.sort_unstable();
+    names.dedup();
+    let names: Vec<String> = names
+        .into_iter()
+        .map(|name| {
+            let path = Path::new(name);
+            if path.is_absolute() {
+                format!("`{}`", rel_path(path, root))
+            } else {
+                format!("`{name}`")
+            }
+        })
+        .collect();
+    format!(
+        "an `extends` source that Fallow cannot read changed: {}",
+        names.join(", ")
+    )
 }
 
 /// The inputs of [`changed_packs`].
 struct PackScan<'a, 'r> {
-    /// The `rulePacks` sides of the base and the head.
-    lists: [&'a KeySide; 2],
-    root: &'a Path,
+    /// The `rulePacks` sides of the base and the head, each with the
+    /// directory that its entries are relative to.
+    lists: [(&'a KeySide, &'a Path); 2],
     git_root: &'a Path,
     changed_files: &'a FxHashSet<PathBuf>,
     read_base: &'r mut dyn FnMut(&Path) -> Option<String>,
@@ -541,17 +606,24 @@ fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
     let mut listed: Vec<PathBuf> = scan
         .lists
         .iter()
-        .filter_map(|side| side.value.as_ref()?.as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|pack| normalize(&scan.root.join(pack)))
+        .filter_map(|(side, base)| Some((side.value.as_ref()?.as_array()?, base)))
+        .flat_map(|(packs, base)| packs.iter().map(move |pack| (pack, base)))
+        .filter_map(|(pack, base)| Some(normalize(&base.join(pack.as_str()?))))
         .collect();
-    let lists_unknown = scan.lists.iter().any(|side| !side.known);
+    // Each base is the analysis root or a directory above it, so the
+    // shorter path contains the other one.
+    let [(_, base_dir), (_, head_dir)] = scan.lists;
+    let packs_dir = if head_dir.starts_with(base_dir) {
+        base_dir
+    } else {
+        head_dir
+    };
+    let lists_unknown = scan.lists.iter().any(|(side, _)| !side.known);
     if lists_unknown {
         let mut extra: Vec<PathBuf> = scan
             .changed_files
             .iter()
-            .filter(|file| file.starts_with(scan.root) && has_pack_extension(file))
+            .filter(|file| file.starts_with(packs_dir) && has_pack_extension(file))
             .cloned()
             .collect();
         extra.sort_unstable();
@@ -576,7 +648,7 @@ fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
         {
             continue;
         }
-        let head_text = read_inside(scan.root, &abs);
+        let head_text = read_inside(packs_dir, &abs);
         let base_text = read_base(source);
         let is_pack = |text: &Option<String>| {
             text.as_deref()
@@ -650,7 +722,7 @@ fn value_changes(key: &str, base: Option<&Value>, head: Option<&Value>) -> Vec<S
 }
 
 /// Remove `.` and `..` components without a file system access.
-fn normalize(path: &Path) -> PathBuf {
+pub(super) fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -673,8 +745,8 @@ pub(crate) fn evaluate(
     let needs_evaluation = plan.changes.iter().any(|change| !change.added);
     let outcome = if !needs_evaluation {
         Ok((Vec::new(), Vec::new()))
-    } else if plan.opaque_changed {
-        Err("an `extends` source that Fallow cannot read changed".to_owned())
+    } else if let Some(reason) = &plan.opaque_changed {
+        Err(reason.clone())
     } else {
         evaluator
             .ok_or_else(|| "the surface does not evaluate the policy".to_owned())
@@ -743,15 +815,13 @@ fn sites_of_both(
     for (abs, text) in &plan.base_configs {
         write(abs, text)?;
     }
-    let root = scratch.path().join(mirror(&plan.root)?);
+    let copy = dunce::canonicalize(scratch.path()).unwrap_or_else(|_| scratch.path().to_path_buf());
+    let root = copy.join(mirror(&plan.root)?);
     std::fs::create_dir_all(&root).map_err(|err| err.to_string())?;
-    let config_path = scratch.path().join(mirror(base_config)?);
+    let config_path = copy.join(mirror(base_config)?);
     // A message names the files of the copy by their paths in the
     // repository, so the record holds no temporary path.
-    let copies = [
-        scratch.path().to_path_buf(),
-        dunce::canonicalize(scratch.path()).unwrap_or_else(|_| scratch.path().to_path_buf()),
-    ];
+    let copies = [copy.as_path(), scratch.path()];
     let in_repo = |message: &str| {
         let repo = plan.git_root.display().to_string();
         copies.iter().fold(message.to_owned(), |text, copy| {
@@ -760,24 +830,39 @@ fn sites_of_both(
     };
     let loaded = load_config_file(&root, Some(&config_path), ConfigFileOptions::default())
         .map_err(|err| format!("the base config does not load: {}", in_repo(err.message())))?;
-    let base: FallowConfig = loaded.config;
+    let mut base: FallowConfig = loaded.config;
+    let in_repo_path = |path: &Path| {
+        path.strip_prefix(&copy)
+            .map_or_else(|_| path.to_path_buf(), |rel| plan.git_root.join(rel))
+    };
+    // The loader gives an absolute path in the copy to each pack of a config
+    // above the analysis root. The globs of the packs apply to the head
+    // files, so their base is the config directory in the repository.
+    let pack_dir = base.paths.config_root.clone().unwrap_or(root);
+    let pack_dir_in_repo = in_repo_path(&pack_dir);
+    if let Some(config_root) = &mut base.paths.config_root {
+        config_root.clone_from(&pack_dir_in_repo);
+    }
     // The packs of the base list: a changed pack gets its base text, and an
     // unchanged pack has the same text in the head tree. A pack that the
     // base does not have stays out, so the base pass reports it as missing.
-    for pack in &base.rule_packs {
-        let abs = normalize(&plan.root.join(pack));
+    for pack in &mut base.rule_packs {
+        let abs = in_repo_path(&normalize(&pack_dir.join(&*pack)));
         let text = match plan.base_packs.get(&abs) {
             Some(text) => text.clone(),
-            None => read_inside(&plan.root, &abs),
+            None => read_inside(&pack_dir_in_repo, &abs),
         };
         if let Some(text) = text {
             write(&abs, &text)?;
+        }
+        if let Ok(rel) = abs.strip_prefix(&plan.git_root) {
+            *pack = copy.join(rel).to_string_lossy().replace('\\', "/");
         }
     }
     let base_sites = evaluator
         .policy_sites(Some(&PolicySource {
             config: &base,
-            rule_pack_root: &root,
+            rule_pack_root: &pack_dir,
         }))
         .map_err(|err| format!("the base policy does not evaluate: {}", in_repo(&err)))?;
     let head_sites = evaluator
@@ -922,29 +1007,45 @@ fn record(
     }
 }
 
-/// The `unknown` record of each policy key that the head sets, when the base
-/// chain does not resolve.
-pub(super) fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
+/// The `unknown` records when the config of one side does not resolve. `file`
+/// is the config file of that side. The other side is `known`, and a policy
+/// key that it sets gets a record. `rulePacks` always gets one, because the
+/// side that does not resolve can set it.
+pub(super) fn unresolved(
+    known: Option<&ConfigChain>,
+    side: &str,
+    file: &Path,
+    root: &Path,
+) -> Vec<PolicyChange> {
+    let file = rel_path(file, root);
     POLICY_KEYS
         .iter()
         .filter(|key| {
-            !matches!(
-                head.lookup(|map: &Map<String, Value>| map.get(**key)),
-                Lookup::Unset
-            )
+            **key == "rulePacks"
+                || known.is_some_and(|head| {
+                    !matches!(
+                        head.lookup(|map: &Map<String, Value>| map.get(**key)),
+                        Lookup::Unset
+                    )
+                })
         })
         .map(|key| {
-            let head_side = KeySide::of(head, key);
+            let head_side = known.map(|head| KeySide::of(head, key));
             PolicyChange {
                 key: (*key).to_owned(),
-                base_path: None,
-                head_path: head_side.file.as_deref().map(|file| rel_path(file, root)),
+                base_path: (side == "base").then(|| file.clone()),
+                head_path: match &head_side {
+                    Some(head) => head.file.as_deref().map(|file| rel_path(file, root)),
+                    None => Some(file.clone()),
+                },
                 before: Value::Null,
-                after: head_side.written.unwrap_or(Value::Null),
+                head_known: head_side.as_ref().is_some_and(|head| head.known),
+                after: head_side
+                    .and_then(|head| head.written)
+                    .unwrap_or(Value::Null),
                 base_known: false,
-                head_known: head_side.known,
                 classification: PolicyChangeClassification::Unknown,
-                evidence: format!("{key}: the base config does not resolve"),
+                evidence: format!("{key}: the {side} config `{file}` does not resolve"),
                 witness: None,
             }
         })

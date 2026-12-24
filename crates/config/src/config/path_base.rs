@@ -245,6 +245,18 @@ impl FallowConfig {
         })
     }
 
+    /// The directory that the `rulePacks` entries of a run at `root` are
+    /// relative to. A caller that reads the packs from another tree gives the
+    /// directory in that tree as `rule_pack_root`.
+    #[must_use]
+    pub fn rule_pack_base<'a>(&'a self, root: &'a Path, rule_pack_root: &'a Path) -> &'a Path {
+        if rule_pack_root == root {
+            self.config_base(root)
+        } else {
+            rule_pack_root
+        }
+    }
+
     /// The base for file reads that must stay in the project.
     #[must_use]
     pub fn config_base<'a>(&'a self, root: &'a Path) -> &'a Path {

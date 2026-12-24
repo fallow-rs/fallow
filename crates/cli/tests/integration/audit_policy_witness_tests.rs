@@ -268,6 +268,53 @@ fn issue_6708_audit_uses_the_same_ancestor_glob_and_rule_pack_on_both_sides() {
     assert_eq!(json["attribution"]["dead_code_introduced"], 0);
 }
 
+/// The rule scopes the package by its path from the config directory, so the
+/// base policy and the head policy must both use that directory.
+#[test]
+fn a_package_audit_evaluates_a_changed_pack_of_the_repository_config() {
+    let pack = |rule: &str| format!(r#"{{"version":1,"name":"team","rules":[{rule}]}}"#);
+    let ban = |module: &str| {
+        format!(
+            r#"{{"id":"no-{module}","kind":"banned-import","specifiers":["{module}"],"files":["packages/app/src/**"],"severity":"error"}}"#
+        )
+    };
+    let tmp = fixture(
+        r#"{"rulePacks":["rules/pack.json"]}"#,
+        &[
+            (
+                "packages/app/package.json",
+                r#"{"name":"app","main":"src/index.ts"}"#,
+            ),
+            (
+                "packages/app/src/index.ts",
+                "import { readFile } from \"fs\";\nconsole.log(readFile);\n",
+            ),
+            ("rules/pack.json", &pack(&ban("fs"))),
+        ],
+    );
+    let app = tmp.path().join("packages/app");
+
+    write(
+        tmp.path(),
+        "rules/pack.json",
+        &pack(&[ban("fs"), ban("net")].join(",")),
+    );
+    let (code, json) = audit_json(&app);
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(
+        records(&json, "rulePacks")[0]["classification"],
+        "edited",
+        "{json}"
+    );
+
+    write(tmp.path(), "rules/pack.json", &pack(&ban("net")));
+    let (code, json) = audit_json(&app);
+    assert_eq!(code, 1, "{json}");
+    let change = records(&json, "rulePacks")[0];
+    assert_eq!(change["classification"], "relaxed", "{json}");
+    assert_eq!(change["witness"]["path"], "src/index.ts", "{json}");
+}
+
 fn pack_fixture(pack_text: &str) -> TempDir {
     let mut files = CONSOLE.to_vec();
     files.push(("policy.json", pack_text));

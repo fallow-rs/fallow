@@ -1139,6 +1139,7 @@ mod tests {
                 suppression: None,
             }],
             policy_changes: Vec::new(),
+            lost_proof_rule: None,
         };
         let sarif = build_audit_sarif(AuditSarifOutputInput {
             dead_code: None,

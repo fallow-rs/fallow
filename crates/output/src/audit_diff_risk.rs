@@ -233,6 +233,10 @@ pub struct DiffRiskReport {
     /// `policy_changes` array, not in this section.
     #[serde(skip)]
     pub policy_changes: Vec<PolicyChange>,
+    /// The signal of a config change that ends a proof producer rule. It is
+    /// not a finding: the weakening gate and the review brief report it.
+    #[serde(skip)]
+    pub lost_proof_rule: Option<crate::WeakeningSignal>,
 }
 
 /// A JSON value of any type.
@@ -343,6 +347,7 @@ impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
         Self {
             findings,
             policy_changes: Vec::new(),
+            lost_proof_rule: None,
         }
     }
 }

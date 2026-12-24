@@ -364,7 +364,7 @@ fn validate_snapshot_boundaries_and_rule_packs(
     config
         .validate_snapshot_boundaries(root, snapshot)
         .map_err(|errors| joined_config_errors("invalid boundary configuration", &errors))?;
-    let rule_pack_root = config.config_base(rule_pack_root);
+    let rule_pack_root = config.rule_pack_base(root, rule_pack_root);
     let packs = fallow_config::load_rule_packs(rule_pack_root, &config.rule_packs)
         .map_err(|errors| joined_config_errors("invalid rule pack", &errors))?;
     // The base revision of `audit --base` evaluates the rule packs of the
