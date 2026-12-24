@@ -1354,6 +1354,32 @@ project. Each `mcp({ dir })` call in the Nitro `modules` selects a directory,
 and the default is `server/mcp/`. The default patterns stay when the config
 shows no call or when `dir` is not static.
 
+## Iconify icon sets by name
+
+An icon name uses `@iconify-json/<set>` without an import. The extractor reads
+these forms, and `analyze/iconify.rs` credits the set when a manifest declares
+it:
+
+- An `icon` or `name` attribute with `<set>:<name>`, also as a template literal
+  in a binding, such as `` :name="`jam:${icon}`" ``.
+- An icon class `i-<set>-<name>` or `i-<set>:<name>` in any source file, as
+  Nuxt UI, UnoCSS and the Tailwind icon plugins use it. A class name with a
+  dynamic icon part, such as `` `i-circle-flags-${code}` ``, counts too.
+
+A hyphen does not show where the set name ends, so the longest declared set
+name wins. In a script, only string and template literals count, so a comment
+gives no credit. The value of a text key such as `label` or `title` does not
+count. In markup and stylesheets, the scan leaves out the comments.
+
+The config readers credit the names that a config holds:
+
+- A use of `presetIcons` of UnoCSS credits `@iconify/json`. The UnoCSS, Vite,
+  Astro and Nuxt configs share `unocss::credit_icon_collection`. The
+  `unocss.icons` option of a Nuxt config credits it too. An import without a
+  use gives no credit.
+- `icon.clientBundle.icons` and `icon.serverBundle.collections` of a Nuxt
+  config credit `@iconify-json/<set>`.
+
 ## vite-plugin-pages routes
 
 The `vite-plugin-pages` plugin activates on a `vite-plugin-pages` dependency

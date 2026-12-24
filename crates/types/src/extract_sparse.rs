@@ -283,10 +283,11 @@ pub struct TemplateFacts {
     /// Hyphenated tag names from HTML pages and tagged templates. The check combines
     /// the names across the project.
     pub used_custom_element_tags: Vec<String>,
-    /// Unique Iconify collection prefixes from static icon props.
+    /// Unique Iconify collection prefixes from static icon props and from icon
+    /// classes that match `i-<collection>:<icon>`.
     pub iconify_prefixes: Vec<String>,
-    /// Unique Nuxt UI class suffixes from static icon properties that match
-    /// `i-<collection>-<icon>`.
+    /// Unique icon classes that match `i-<collection>-<icon>`, without the
+    /// leading `i-`. A class with a dynamic icon part ends with a hyphen.
     pub iconify_icon_names: Vec<String>,
 }
 

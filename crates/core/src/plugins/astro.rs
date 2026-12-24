@@ -167,6 +167,7 @@ impl Plugin for AstroPlugin {
         let source = ast.source;
         let mut result = PluginResult::default();
         crate::plugins::add_import_referenced_dependencies(&mut result, ast);
+        super::unocss::credit_icon_collection(&mut result, ast);
         if !source.contains(PASSTHROUGH_IMAGE_SERVICE) {
             result
                 .referenced_dependencies

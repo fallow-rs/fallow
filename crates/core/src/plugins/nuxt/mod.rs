@@ -31,6 +31,7 @@ use crate::discover::project_read;
 mod dirs;
 mod hub;
 mod i18n;
+mod icons;
 mod import_dirs;
 mod layer_names;
 pub(super) mod layers;
@@ -42,6 +43,7 @@ mod server;
 
 use layer_names::{LayerConfig, add_root_layer_alias};
 pub use layers::extended_layers;
+use layers::has_layer_config;
 
 use super::nitro::ImportDirs;
 use import_dirs::add_nuxt_import_dirs;
@@ -399,6 +401,7 @@ fn resolve_nuxt_main_config(
     let imports = ast.imports();
     add_referenced_packages(result, &imports);
     ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
+    icons::credit_icon_sets(result, ast);
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
@@ -520,13 +523,6 @@ fn add_content_component_entries(
     {
         result.push_entry_pattern(prefix_with_src_dir(src_dir, CONTENT_COMPONENT_PATTERNS[0]));
     }
-}
-
-/// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
-fn has_layer_config(root: &Path, dir: &Path) -> bool {
-    LAYER_CONFIG_FILES
-        .iter()
-        .any(|file| project_read::is_probed_project_file(root, &dir.join(file)))
 }
 
 /// Resolve the local directories named in `extends` to root-relative paths.

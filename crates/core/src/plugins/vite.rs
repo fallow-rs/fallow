@@ -328,6 +328,7 @@ fn resolve_vite(
         let dep = crate::resolve::extract_package_name(imp);
         result.referenced_dependencies.push(dep);
     }
+    super::unocss::credit_icon_collection(&mut result, ast);
     result
         .referenced_dependencies
         .extend(ast.vite_plugin_option_dependencies());

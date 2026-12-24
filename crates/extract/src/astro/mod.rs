@@ -621,6 +621,7 @@ pub(crate) fn is_astro_file(path: &Path) -> bool {
 }
 
 struct AstroFrontmatterAnalysis {
+    icon_classes: crate::iconify::IconClassNames,
     degradation: crate::parse_degradation::ParseDegradation,
     extractor: ModuleInfoExtractor,
     semantic_usage: crate::parse::SemanticUsage,
@@ -711,6 +712,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
     let frontmatter_offset = frontmatter.as_ref().map_or(0, |script| script.byte_offset);
 
     let AstroFrontmatterAnalysis {
+        icon_classes,
         mut degradation,
         mut extractor,
         mut semantic_usage,
@@ -743,6 +745,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
     let mut html_template_assets = extractor.take_html_template_assets();
 
     let mut info = extractor.into_module_info(file_id, content_hash, parsed_suppressions);
+    icon_classes.add_to(&mut info);
     // An Astro component compiles to a module with template output, so its
     // frontmatter never makes the host file a global ambient TS script.
     info.declaration_scope = fallow_types::extract::DeclarationScope::Module;
@@ -849,6 +852,7 @@ fn analyze_astro_frontmatter(
         Vec::new()
     };
     AstroFrontmatterAnalysis {
+        icon_classes: crate::iconify::IconClassNames::of_script(&parser_return.program),
         degradation: crate::parse_degradation::ParseDegradation::from_parser(&parser_return),
         extractor,
         semantic_usage,
@@ -859,6 +863,7 @@ fn analyze_astro_frontmatter(
 
 fn empty_astro_frontmatter_analysis() -> AstroFrontmatterAnalysis {
     AstroFrontmatterAnalysis {
+        icon_classes: crate::iconify::IconClassNames::default(),
         degradation: crate::parse_degradation::ParseDegradation::default(),
         extractor: ModuleInfoExtractor::new(),
         semantic_usage: crate::parse::SemanticUsage::default(),
