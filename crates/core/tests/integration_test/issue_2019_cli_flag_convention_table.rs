@@ -42,17 +42,20 @@ fn issue_2019_convention_table_credits_flag_named_packages() {
             "private": true,
             "main": "src/index.ts",
             "scripts": {
+                "changelog": "conventional-changelog -p angular -i CHANGELOG.md -s",
                 "test": "mocha --reporter mochawesome",
                 "test:unit": "jest --testEnvironment jsdom",
                 "start": "node -r dotenv/config src/index.js"
             },
             "devDependencies": {
+                "conventional-changelog": "^8.1.3",
+                "conventional-changelog-angular": "^9.4.1",
                 "mocha": "^10.0.0",
                 "jest": "^29.0.0",
                 "mochawesome": "^7.1.3",
                 "jest-environment-jsdom": "^29.0.0",
                 "dotenv": "^16.4.5",
-                "left-pad": "^1.3.0"
+                "conventional-changelog-atom": "^5.1.0"
             }
         }"#,
     );
@@ -60,15 +63,20 @@ fn issue_2019_convention_table_credits_flag_named_packages() {
     let results = analyze(dir.path());
 
     let unused = unused_dev_dependencies(&results);
-    for credited in ["mochawesome", "jest-environment-jsdom", "dotenv"] {
+    for credited in [
+        "conventional-changelog-angular",
+        "mochawesome",
+        "jest-environment-jsdom",
+        "dotenv",
+    ] {
         assert!(
             !unused.contains(&credited),
             "{credited} is named by a flag value and must be credited, got {unused:?}"
         );
     }
     assert!(
-        unused.contains(&"left-pad"),
-        "an unrelated unused devDependency must still be reported, got {unused:?}"
+        unused.contains(&"conventional-changelog-atom"),
+        "an unselected preset must still be reported, got {unused:?}"
     );
 }
 
