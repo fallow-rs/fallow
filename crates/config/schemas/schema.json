@@ -1090,7 +1090,7 @@
               "const": "exact"
             },
             {
-              "description": "Allow consistent local renames and strip annotations in functions with bodies.",
+              "description": "Allow consistent local renames and strip annotations in functions with bodies. Also report each copy that `exact` reports.",
               "const": "structural"
             },
             {

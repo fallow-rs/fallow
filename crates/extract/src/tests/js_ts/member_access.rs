@@ -1363,6 +1363,108 @@ fn factory_result_passed_on_under_the_same_name_credits_the_reads() {
 }
 
 #[test]
+fn a_typed_factory_result_credits_its_property_class_when_the_name_repeats() {
+    // `ctx` has two bindings, so its reads resolve in lexical scope. The type
+    // of the factory result still gives the class of `ctx.admin` (issue #7489).
+    const NONE: (bool, bool) = (false, false);
+    const HIT: (bool, bool) = (true, false);
+    const WHOLE: (bool, bool) = (false, true);
+    let credit = |factory: &str, read: &str| {
+        let info = parse_source(&format!(
+            "import {{ Admin, Other }} from './admin';\n\
+             interface Ctx {{ admin: Admin }}\n\
+             class Box {{ admin = new Admin(); }}\n\
+             interface Port {{ hit(): void }}\n\
+             interface Ports {{ admin: Port }}\n\
+             {factory}\n\
+             async function run() {{ {read} }}\n\
+             function other(source: any) {{ const ctx = source.load(); return ctx; }}\n"
+        ));
+        let hit = info
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Admin" && access.member == "hit");
+        (
+            hit,
+            info.whole_object_uses.iter().any(|name| name == "Admin"),
+        )
+    };
+    let typed = "function make(): Ctx { return load(); }";
+    let promise = "async function make(): Promise<Ctx> { return load(); }";
+    let read = "const ctx = make(); ctx.admin.hit();";
+    let destructure = "const ctx = make(); const { hit } = ctx.admin;";
+    let opaque = "const ctx = make(); Object.keys(ctx.admin);";
+    for (factory, read, expected) in [
+        (typed, read, HIT),
+        (typed, destructure, HIT),
+        (typed, opaque, WHOLE),
+        (promise, "const ctx = await make(); ctx.admin.hit();", HIT),
+        ("function make() { return new Box(); }", read, HIT),
+        // A closure reads the local before its declaration.
+        (
+            typed,
+            "const go = () => ctx.admin.hit(); const ctx = make();",
+            HIT,
+        ),
+        // The function passes the result on under the same name.
+        (
+            typed,
+            "const ctx = make(); return { ctx }; }\n\
+             async function reader() { const { ctx } = await run(); ctx.admin.hit();",
+            HIT,
+        ),
+        // The object literal gives the class, and the type can differ from it.
+        (
+            "function make(): Ports { return { admin: new Admin() }; }",
+            read,
+            HIT,
+        ),
+        (
+            "function make(): Ctx { return { admin: new Other() }; }",
+            read,
+            NONE,
+        ),
+        // The literal does not give the final value, so the type also counts.
+        (
+            "function make(): Ctx { return { admin: new Other(), ...load() }; }",
+            read,
+            HIT,
+        ),
+        (
+            "function make(): Ctx { return { admin: new Other(), ...load() }; }",
+            opaque,
+            WHOLE,
+        ),
+        (
+            "function make(): Ctx {\n\
+             const r: Ctx = { admin: new Other() };\n\
+             if (x) r.admin = load().admin;\n\
+             return r;\n\
+             }",
+            read,
+            HIT,
+        ),
+        // The value is a promise or an iterator, not the result.
+        (promise, read, NONE),
+        (promise, opaque, NONE),
+        (
+            "async function make() { return { admin: new Admin() }; }",
+            destructure,
+            NONE,
+        ),
+        ("function* make() { return new Box(); }", read, NONE),
+        // The inner `ctx` is not the result.
+        (
+            typed,
+            "const ctx = make(); { const ctx = local(); const { hit } = ctx.admin; }",
+            NONE,
+        ),
+    ] {
+        assert_eq!(credit(factory, read), expected, "{factory} {read}");
+    }
+}
+
+#[test]
 fn catch_parameter_shadowing_namespace_import_does_not_emit_factory_fact() {
     let info = parse_source(
         "import * as z from './zod';\n\

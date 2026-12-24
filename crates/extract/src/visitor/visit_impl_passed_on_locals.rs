@@ -46,17 +46,32 @@ impl ModuleInfoExtractor {
             return;
         }
         if let Some(&ScopedFactoryLocal::Call { candidate, .. }) = self.lexical_factory_local(name)
-            && let Some(candidate) = self.factory_return_candidates.get_mut(candidate)
+            && let Some(candidate) =
+                candidate.and_then(|index| self.factory_return_candidates.get_mut(index))
         {
             candidate.is_passed_on = true;
         }
     }
 
-    /// Record the locals of `declaration` with an unknown value before the walk
-    /// of the scope, because a function can read a local that follows it.
+    /// Record the locals of `declaration` with a factory result or an unknown
+    /// value before the walk of the scope, because a function can read a local
+    /// that follows it.
     pub(super) fn record_passed_on_declaration(&mut self, declaration: &Declaration<'_>) {
         if let Declaration::VariableDeclaration(declaration) = declaration {
             for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                    && let Some(init) = &declarator.init
+                    && let Some((callee_name, awaited)) = self.factory_call(init)
+                {
+                    self.record_scoped_factory_local(
+                        id.name.to_string(),
+                        ScopedFactoryLocal::Call {
+                            callee_name,
+                            awaited,
+                            candidate: None,
+                        },
+                    );
+                }
                 self.record_passed_on_declarator(declarator);
             }
         }

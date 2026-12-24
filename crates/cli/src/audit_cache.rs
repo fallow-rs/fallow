@@ -127,7 +127,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// in place could reuse a stale base snapshot.
 /// Version 4005 stores per-class scoped unused keys and canonical near-duplicate
 /// token pair keys in `styling`.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
+/// Version 4007 adds the exact copies to the clone keys of `structural` mode
+/// (#7390).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4007;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

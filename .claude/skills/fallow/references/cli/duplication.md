@@ -40,7 +40,7 @@ With `--group-by`, each clone group goes to its **largest owner** (the most inst
 | Mode | Behavior |
 |------|----------|
 | `exact` | Match AST tokens, including identifiers and literals (default) |
-| `structural` | Allow consistent local renames and strip annotations inside functions with bodies |
+| `structural` | Allow consistent local renames and strip annotations inside functions with bodies. Also reports each copy that `exact` reports |
 | `loose` | Normalize all names and literal values |
 
 V4 rejects the v3 mode names `strict`, `mild`, `weak`, and `semantic` with exact replacements (`exact`, `exact` with `ignoreStringValues: true`, and `loose` with `consistentIdentifiers: false` to keep v3 matches). Run `fallow migrate v4 --write` to upgrade v3 configs.

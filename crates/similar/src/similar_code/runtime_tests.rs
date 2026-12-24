@@ -779,6 +779,7 @@ fn similar_code_clone_coverage_counts_unique_exact_lines_only() {
     let near = fallow_engine::duplication::CloneGroup {
         instances: vec![clone_instance("/repo/src/a.ts", 7, 9)],
         similarity: Some(0.9),
+        handle: None,
         ..exact
     };
     let report = fallow_engine::duplication::DuplicationReport {

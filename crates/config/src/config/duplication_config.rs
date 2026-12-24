@@ -535,7 +535,7 @@ fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars
     schemars::json_schema!({
         "oneOf": [
             {"const": "exact", "description": "Compare AST tokens, names and literals."},
-            {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies."},
+            {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies. Also report each copy that `exact` reports."},
             {"const": "loose", "description": "Normalize all identifiers and literal values."}
         ]
     })

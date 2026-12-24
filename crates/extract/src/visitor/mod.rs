@@ -497,8 +497,9 @@ enum ScopedFactoryLocal {
     Call {
         callee_name: String,
         awaited: bool,
-        /// Position of the binding in `factory_return_candidates`.
-        candidate: usize,
+        /// Position of the binding in `factory_return_candidates`. `None` until
+        /// the walk reaches the declaration.
+        candidate: Option<usize>,
     },
     /// The declaration does not show the value, for example an untyped
     /// parameter or `const { s } = setup()`.
@@ -1095,12 +1096,15 @@ pub(crate) struct ModuleInfoExtractor {
     /// Callees of a factory call destructured opaquely (`const { a, ...rest } = f()`,
     /// a computed key). The returned class must be credited wholesale.
     factory_whole_object_candidates: Vec<String>,
+    /// `(callee, property_path, awaited)` captured in lexical scope for an opaque
+    /// use of a factory local or its property (`Object.keys(s)`, `{ ...s.orders }`).
+    factory_scoped_whole_object_uses: Vec<(String, Option<String>, bool)>,
     /// `(callee, member, awaited)` for a factory result read without being named:
     /// `f().member`, `const { member } = await f()`.
     factory_unnamed_result_accesses: Vec<(String, String, bool)>,
-    /// `(callee, property_path, member)` captured in lexical scope for object-factory
-    /// locals (`const ui = ns.createUi(); ui.orders.member`).
-    factory_scoped_object_property_accesses: Vec<(String, String, String)>,
+    /// `(callee, property_path, member, awaited)` captured in lexical scope for a
+    /// property of a factory local (`const ui = ns.createUi(); ui.orders.member`).
+    factory_scoped_object_property_accesses: Vec<(String, String, String, bool)>,
     factory_return_candidates: Vec<FactoryReturnCandidate>,
     /// Module-scope factory locals (`const s = callee()`).
     module_factory_return_locals: FxHashMap<String, ScopedFactoryLocal>,
@@ -1147,12 +1151,15 @@ pub(crate) struct ModuleInfoExtractor {
     /// Module-scope `async` (non-generator) functions. Their plain call result is
     /// a promise, so only an awaited result binds the class they resolve to.
     promise_factory_functions: FxHashSet<String>,
-    /// Module-scope generator functions. Awaiting the call gives the iterator,
-    /// so an awaited result never binds a class.
+    /// Module-scope generator functions. The call gives an iterator, also when it
+    /// is awaited, so the result never binds a class.
     generator_factory_functions: FxHashSet<String>,
     /// Factory functions returning an object literal, captured at visit time and
     /// resolved at finalize (`resolve_factory_return_object_shapes`). See #1858.
     factory_return_object_candidates: Vec<FactoryReturnObjectCandidate>,
+    /// The functions of `factory_return_object_candidates` whose object literal
+    /// does not give the final value of each property.
+    changeable_factory_object_shapes: FxHashSet<String>,
     /// Resolved object-literal factory-return shapes, LOOSE (same-file) form:
     /// `fn_name -> [(property_path, class_local_name)]`. Feeds the same-file
     /// consumer arm in `resolve_factory_return_candidates`. See issue #1858.

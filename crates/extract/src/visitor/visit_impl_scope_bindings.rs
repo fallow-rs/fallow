@@ -1249,29 +1249,45 @@ impl ModuleInfoExtractor {
     /// Resolve a member read (`s.member` or `s.orders.member`) against the
     /// innermost unshadowed lexical factory binding of `s`.
     pub(super) fn record_scoped_factory_member_access(&mut self, object_name: &str, member: &str) {
-        let (root, property_path) = match object_name.split_once('.') {
-            Some((root, path)) => (root, Some(path)),
-            None => (object_name, None),
-        };
-        let Some(ScopedFactoryLocal::Call {
-            callee_name,
-            awaited,
-            ..
-        }) = self.lexical_factory_local(root)
+        let Some((callee_name, property_path, awaited)) = self.scoped_factory_result(object_name)
         else {
             return;
         };
-        let callee_name = callee_name.clone();
-        let awaited = *awaited;
         if let Some(path) = property_path {
             self.factory_scoped_object_property_accesses.push((
                 callee_name,
-                path.to_string(),
+                path,
                 member.to_string(),
+                awaited,
             ));
         } else {
             self.factory_unnamed_result_accesses
                 .push((callee_name, member.to_string(), awaited));
+        }
+    }
+
+    /// Resolve an opaque use (`Object.keys(s)`, `{ ...s.orders }`) against the
+    /// innermost unshadowed lexical factory binding of `s`.
+    pub(super) fn record_scoped_factory_whole_object_use(&mut self, object_name: &str) {
+        if let Some(result) = self.scoped_factory_result(object_name) {
+            self.factory_scoped_whole_object_uses.push(result);
+        }
+    }
+
+    /// The callee, the property path and the `await` state of the factory call
+    /// that gives `object_name` (`s` or `s.orders`) its value in lexical scope.
+    fn scoped_factory_result(&self, object_name: &str) -> Option<(String, Option<String>, bool)> {
+        let (root, property_path) = match object_name.split_once('.') {
+            Some((root, path)) => (root, Some(path.to_string())),
+            None => (object_name, None),
+        };
+        match self.lexical_factory_local(root)? {
+            ScopedFactoryLocal::Call {
+                callee_name,
+                awaited,
+                ..
+            } => Some((callee_name.clone(), property_path, *awaited)),
+            ScopedFactoryLocal::PassedOn => None,
         }
     }
 }

@@ -39,7 +39,7 @@ inside each project root. An absolute `FALLOW_CACHE_DIR` outside the root is
 one directory for every project. A `cache.dir` in a config file must stay
 inside the project, because the config file can come from the analyzed
 repository: fallow ignores a value outside the root with a warning. The hosts
-use an absolute `FALLOW_CACHE_DIR` in two ways:
+use an absolute `FALLOW_CACHE_DIR` in these ways:
 
 - The CLI, the MCP server and the Node bindings write `cache.bin` and
   `graph-cache.bin` directly into the directory. The parse cache keys on paths
@@ -48,6 +48,12 @@ use an absolute `FALLOW_CACHE_DIR` in two ways:
   built again after a path change. One directory holds the cache of one
   project. When two projects use the same directory, each run replaces the
   cache of the other project.
+- The duplication detector writes its token cache into the subdirectory
+  `cache/duplication-tokens-v<N>`, where `<N>` is the version of the format.
+  `cache.bin` holds the tokens of the selected mode. `exact-copies.bin` holds
+  the tokens of the exact comparison and exists only for `structural` mode.
+  A project below `duplication.minCorpusSizeForTokenCache` files has no token
+  cache. `FALLOW_CACHE_MAX_SIZE` applies only to the parse cache.
 - The language server writes into one subdirectory for each project root. The
   subdirectory name is the folder name of the root and a hash of the full
   root path, for example `web-3f2a9c1d8e7b6a50`. Two editor windows on two

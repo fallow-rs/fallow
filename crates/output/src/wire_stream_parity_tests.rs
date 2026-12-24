@@ -118,6 +118,7 @@ fn sample_results_with_f1_tail(root: &Path) -> AnalysisResults {
 
 fn sample_duplication_report(root: &Path) -> DuplicationReport {
     let group = CloneGroup {
+        handle: None,
         instances: vec![
             CloneInstance {
                 file: root.join("src/a.ts"),

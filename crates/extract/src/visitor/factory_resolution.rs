@@ -366,10 +366,13 @@ impl ModuleInfoExtractor {
         for (callee, _, _) in &mut self.factory_unnamed_result_accesses {
             target_of(callee);
         }
-        for (callee, _, _) in &mut self.factory_scoped_object_property_accesses {
+        for (callee, _, _, _) in &mut self.factory_scoped_object_property_accesses {
             target_of(callee);
         }
         for callee in &mut self.factory_whole_object_candidates {
+            target_of(callee);
+        }
+        for (callee, _, _) in &mut self.factory_scoped_whole_object_uses {
             target_of(callee);
         }
     }
@@ -543,9 +546,7 @@ impl ModuleInfoExtractor {
     fn resolves_to_factory(&self, callee_name: &str) -> bool {
         let target = self.pass_through_target(callee_name);
         let callee_name = target.as_deref().unwrap_or(callee_name);
-        self.factory_return_functions.contains_key(callee_name)
-            || self.factory_return_object_shapes.contains_key(callee_name)
-            || self.is_imported_factory_callee(callee_name)
+        self.is_same_file_factory(callee_name) || self.is_imported_factory_callee(callee_name)
     }
 
     /// Credit `reads`, which are on a local that holds the result of
@@ -613,7 +614,9 @@ impl ModuleInfoExtractor {
                 .entry(local_name)
                 .or_insert(BindingTarget::Class(class_name));
         }
-        self.member_accesses.extend(credits.member_accesses);
+        for access in credits.member_accesses {
+            self.credit_class_path_member(access.object, access.member);
+        }
         for (callee_name, member, awaited) in credits.factory_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
         }
@@ -756,7 +759,9 @@ impl ModuleInfoExtractor {
     /// an imported factory is treated as that factory. It can only ADD credit, so the
     /// worst case is a member that stays unreported.
     pub(super) fn resolve_factory_unnamed_result_accesses(&mut self) {
-        if self.factory_unnamed_result_accesses.is_empty() {
+        if self.factory_unnamed_result_accesses.is_empty()
+            && self.factory_scoped_object_property_accesses.is_empty()
+        {
             return;
         }
         let inline_accesses = std::mem::take(&mut self.factory_unnamed_result_accesses);
@@ -777,23 +782,30 @@ impl ModuleInfoExtractor {
         for (callee_name, member, awaited) in deferred_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
         }
-        let scoped_object_accesses =
+        let mut scoped_object_accesses =
             std::mem::take(&mut self.factory_scoped_object_property_accesses);
+        let mut seen = FxHashSet::default();
+        scoped_object_accesses.retain(|access| seen.insert(access.clone()));
         let mut deferred_object_members = Vec::new();
         let mut deferred_object_facts = Vec::new();
-        for (callee_name, property_path, member) in scoped_object_accesses {
-            if let Some(shape) = self.factory_return_object_shapes.get(&callee_name) {
-                if let Some(property) = shape.iter().find(|p| p.property_path == property_path) {
-                    deferred_object_members.push(MemberAccess {
-                        object: property.class_local_name.clone(),
-                        member,
-                    });
+        for (callee_name, property_path, member, awaited) in scoped_object_accesses {
+            if self.is_same_file_factory(&callee_name) {
+                if self.call_result_is_returned_value(&callee_name, awaited) {
+                    let classes = self.result_property_classes(&callee_name, &property_path);
+                    deferred_object_members.extend(classes.into_iter().map(|object| {
+                        MemberAccess {
+                            object,
+                            member: member.clone(),
+                        }
+                    }));
                 }
             } else if self.is_imported_factory_callee(&callee_name) {
                 deferred_object_facts.push((callee_name, property_path, member));
             }
         }
-        self.member_accesses.extend(deferred_object_members);
+        for access in deferred_object_members {
+            self.credit_class_path_member(access.object, access.member);
+        }
         for (callee_name, property_path, member) in deferred_object_facts {
             self.semantic_facts
                 .push(SemanticFact::FactoryReturnObjectPropertyAccess(
@@ -806,11 +818,60 @@ impl ModuleInfoExtractor {
         }
     }
 
+    fn is_same_file_factory(&self, callee_name: &str) -> bool {
+        self.factory_return_functions.contains_key(callee_name)
+            || self.factory_return_object_shapes.contains_key(callee_name)
+    }
+
+    /// The classes that the property `path` of a same-file factory result can
+    /// have. A final object literal gives the class of the value. Otherwise the
+    /// path through the type of the result, such as `Ctx.admin`, also counts.
+    fn result_property_classes(&self, callee_name: &str, path: &str) -> Vec<String> {
+        let shape = self.factory_return_object_shapes.get(callee_name);
+        let property = shape.and_then(|shape| shape.iter().find(|p| p.property_path == path));
+        let mut classes: Vec<String> = property
+            .map(|property| property.class_local_name.clone())
+            .into_iter()
+            .collect();
+        if (classes.is_empty() || self.changeable_factory_object_shapes.contains(callee_name))
+            && let Some(type_name) = self.factory_return_functions.get(callee_name)
+        {
+            classes.push(join_dot(type_name, path));
+        }
+        classes
+    }
+
+    /// Credit the class of a same-file factory result, or the class of its
+    /// property, wholesale for each opaque use of the local that holds it.
+    fn resolve_factory_scoped_whole_object_uses(&mut self) {
+        let mut uses = std::mem::take(&mut self.factory_scoped_whole_object_uses);
+        let mut seen = FxHashSet::default();
+        uses.retain(|result| seen.insert(result.clone()));
+        for (callee_name, property_path, awaited) in uses {
+            if !self.call_result_is_returned_value(&callee_name, awaited) {
+                continue;
+            }
+            let class_names = match property_path {
+                None => Vec::from_iter(self.factory_return_functions.get(&callee_name).cloned()),
+                Some(path) => self.result_property_classes(&callee_name, &path),
+            };
+            for class_name in class_names {
+                let class_name = match self.expand_typed_property_compound(&class_name, None) {
+                    TypedPropertyExpansion::Resolved(terminal, _, _) => terminal,
+                    _ if class_name.contains('.') => continue,
+                    _ => class_name,
+                };
+                self.push_whole_object_use(class_name);
+            }
+        }
+    }
+
     /// `const { a, ...rest } = f()` and `const { [k]: v } = f()` can read ANY property
     /// of the factory result, so no set of visible keys describes what is used.
     /// Credit the returned class wholesale rather than credit the keys we happen to
     /// see: crediting only `a` would leave every other live member reported as dead.
     pub(super) fn resolve_factory_whole_object_candidates(&mut self) {
+        self.resolve_factory_scoped_whole_object_uses();
         if self.factory_whole_object_candidates.is_empty() {
             return;
         }
