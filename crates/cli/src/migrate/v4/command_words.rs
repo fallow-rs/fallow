@@ -117,6 +117,45 @@ fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: 
     }
 }
 
+/// Whether the words before `fallow` start it as a command: nothing, a
+/// variable assignment, a shell word such as `exec` or `if`, or a package
+/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
+pub(super) fn command_position(prefix: &[Token<'_>]) -> bool {
+    let words: Vec<&str> = prefix
+        .iter()
+        .map(|token| token.text)
+        .skip_while(|word| {
+            matches!(
+                *word,
+                "exec"
+                    | "command"
+                    | "time"
+                    | "if"
+                    | "elif"
+                    | "then"
+                    | "else"
+                    | "while"
+                    | "until"
+                    | "do"
+                    | "!"
+                    | "{"
+            ) || word.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+        })
+        .filter(|word| !word.starts_with('-'))
+        .collect();
+    matches!(
+        words.as_slice(),
+        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
+            | ["pnpm" | "yarn", "exec" | "dlx"]
+            | ["npm" | "bun", "exec" | "x"]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::rewrite_command;
