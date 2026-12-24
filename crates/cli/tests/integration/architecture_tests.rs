@@ -786,42 +786,55 @@ fn a_saved_bare_report_renders_without_the_absent_section() {
     }
 }
 
+/// A mixed baseline has the counts of both commands. Each command compares only
+/// its own part, so the other part does not hide a new finding.
 #[test]
-fn mixed_regression_counts_do_not_hide_new_dead_code() {
-    let dir = architecture_project(r#""unused-export": "warn""#);
-    let baseline = dir.path().join("counts.json");
-    let path = baseline.to_str().unwrap();
-    let save = run_bare(
-        dir.path(),
-        &[
-            "--save-regression-baseline",
-            path,
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert!(baseline.exists(), "{}", save.stderr);
-    write(
-        dir.path(),
-        "src/shared/utils.ts",
-        "export const helper = () => 'help';\nexport const neverUsed = 1;\nexport const another = 2;\n",
-    );
-    let args = [
-        "--fail-on-regression",
-        "--regression-baseline",
-        path,
-        "--format",
-        "json",
-        "--quiet",
+fn mixed_regression_counts_do_not_hide_new_findings() {
+    const UTILS: &str = "export const helper = () => 'help';\nexport const neverUsed = 1;\n";
+    let cases = [
+        (
+            "dead-code",
+            "architecture",
+            format!("{UTILS}export const another = 2;\n"),
+        ),
+        (
+            "architecture",
+            "dead-code",
+            format!("import '../db/query';\n{UTILS}"),
+        ),
     ];
-    let output = run("dead-code", dir.path(), &args);
-    assert_eq!(output.code, 1, "{}", output.stdout);
-    let bare = run_bare(
-        dir.path(),
-        &[&["--only-analyses", "dead-code"][..], &args].concat(),
-    );
-    assert_eq!(bare.code, 1, "{}", bare.stdout);
+    for (command, other, source) in cases {
+        let dir = architecture_project(r#""unused-export": "warn""#);
+        let baseline = dir.path().join("counts.json");
+        let path = baseline.to_str().unwrap();
+        let machine = ["--format", "json", "--quiet"];
+        let save = run_bare(
+            dir.path(),
+            &[&["--save-regression-baseline", path][..], &machine].concat(),
+        );
+        assert!(baseline.exists(), "{}", save.stderr);
+        write(dir.path(), "src/shared/utils.ts", &source);
+        let args = [
+            &[
+                "--no-findings-gate",
+                "--fail-on-regression",
+                "--regression-baseline",
+                path,
+            ][..],
+            &machine,
+        ]
+        .concat();
+        for (name, code) in [(command, 1), (other, 0)] {
+            let output = run(name, dir.path(), &args);
+            assert_eq!(output.code, code, "{command}: {name}: {}", output.stdout);
+        }
+        let bare = run_bare(
+            dir.path(),
+            &[&["--only-analyses", "dead-code"][..], &args].concat(),
+        );
+        let code = i32::from(command == "dead-code");
+        assert_eq!(bare.code, code, "{command}: {}", bare.stdout);
+    }
 }
 
 #[test]

@@ -980,10 +980,12 @@ steps of the same job.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
-the selected report. A dead-code run subtracts the architecture counts from
-a mixed regression baseline. Save a separate regression baseline with
-`fallow architecture --save-regression-baseline architecture.json` for the
-architecture gate.
+the selected report, so one mixed regression baseline works for both commands.
+A dead-code run ignores the architecture counts of the file. An architecture
+run compares only these counts. The tolerance applies to each of the two
+comparisons. A save replaces all finding counts in the file. Save the new
+counts of the two commands in separate files, for example with
+`fallow architecture --save-regression-baseline architecture.json`.
 
 ## What is stable
 
