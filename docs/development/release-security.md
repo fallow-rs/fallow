@@ -5,9 +5,6 @@ Use this reference when editing `.github/workflows/release.yml` or
 release commit while the version tag is still absent. The workflow never
 creates, moves, or publishes Git tags or GitHub Releases.
 
-`@fallow-cli/instrument` has a separate workflow. See
-[Instrument package workflow](#instrument-package-workflow).
-
 ## Job boundaries
 
 | Job | Responsibility | Credentials |
@@ -238,8 +235,8 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   admits `main` only, and holds no secret or variable. The `release` and
   `windows-signing` environments have no required reviewer. Thus every job
   in them must need the `release-approval` job of its workflow, in
-  `release.yml`, `release-instrument.yml`, `signing-migration.yml` and
-  `verify-marketplace-identity.yml`. A policy test checks this for each workflow file. The approval job has
+  `release.yml`, `signing-migration.yml` and `verify-marketplace-identity.yml`.
+  A policy test checks this for each workflow file. The approval job has
   `permissions: {}`, uses no action and runs no repository code.
   The build and training jobs do not need it, so they run while the review
   is pending. A rejected review fails the approval job, and no credential job
@@ -590,32 +587,3 @@ a verification step changes, treat those runbooks as companions that must be
 resynchronized in the same pass. A runbook left on the previous order does not
 fail loudly: it can push a tag that no longer triggers anything and publish an
 immutable release with no assets.
-
-## Instrument package workflow
-
-`release-instrument.yml` publishes `@fallow-cli/instrument` and its eight
-platform packages. It has only a `workflow_dispatch` trigger. A run with
-`publish: false` skips the three jobs that need an approval, a credential or
-write access.
-
-| Job | Responsibility | Credentials |
-|---|---|---|
-| `release-approval` | Hold the maintainer review of a run that publishes | None |
-| `context` | Check the version input and select the dist-tag. Bind a run that publishes to `main` | Read only |
-| `validate` | Run the Rust tests and the dependency policy | Read only |
-| `build` | Build one addon for each of the eight targets | Read only |
-| `pack` | Pack the nine tarballs and record their integrity | Read only |
-| `smoke` | Install the packed files in an empty project and test them on each platform | Read only |
-| `publish` | Check the names, version and bytes of the tarballs, then publish them with the root package last | npm OIDC in `release` |
-| `tag` | Create `instrument-v<version>` on the commit of the run. It never moves a tag | `contents: write` |
-
-- The `publish` job runs two scripts of the repository and installs no
-  dependency. It is the only job with `id-token: write`.
-- Each npm trusted publisher names `release-instrument.yml` and the `release`
-  environment. No other workflow can publish these nine packages, and this
-  workflow can publish no other package.
-- The `tag` job is separate, so the job with the npm identity cannot write to
-  the repository. The tag starts no workflow.
-- The Windows addons have no Authenticode signature.
-- `verify-release-ci.mjs` ignores runs of this workflow, so a failed run does
-  not block a Fallow release.

@@ -58,7 +58,7 @@
   "scripts": {
     "build": "napi build --release --platform",
     "build:debug": "napi build --platform",
-    "test": "node --test test/*.test.mjs scripts/*.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "test:bun": "bun --preload ./test/bun/preload.mjs ./test/bun/main.mjs"
   },
   "devDependencies": {
