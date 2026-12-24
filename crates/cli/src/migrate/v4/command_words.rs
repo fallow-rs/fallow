@@ -119,7 +119,8 @@ fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: 
 
 /// Whether the words before `fallow` start it as a command: nothing, a
 /// variable assignment, a shell word such as `exec` or `if`, or a package
-/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
+/// runner such as `npx`, `pnpm exec`, `yarn dlx`, `yarn run`, `bun`, `bun run`
+/// or `bunx`, with its options.
 pub(super) fn command_position(prefix: &[Token<'_>]) -> bool {
     let words: Vec<&str> = prefix
         .iter()
@@ -150,8 +151,9 @@ pub(super) fn command_position(prefix: &[Token<'_>]) -> bool {
         .collect();
     matches!(
         words.as_slice(),
-        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
+        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn" | "bun"]
             | ["pnpm" | "yarn", "exec" | "dlx"]
+            | ["yarn" | "bun", "run"]
             | ["npm" | "bun", "exec" | "x"]
     )
 }

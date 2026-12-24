@@ -1926,6 +1926,29 @@ mod tests {
     }
 
     #[test]
+    fn bun_and_yarn_run_runners_rewrite_fallow_commands() {
+        for (before, after) in [
+            ("bun run fallow dupes", "bun run fallow duplication"),
+            ("bun --bun fallow dupes", "bun --bun fallow duplication"),
+            (
+                "bun run --bun fallow dupes",
+                "bun run --bun fallow duplication",
+            ),
+            ("bun fallow dupes", "bun fallow duplication"),
+            ("yarn run fallow dupes", "yarn run fallow duplication"),
+        ] {
+            let result = rewrite_command(before);
+            assert_eq!(result.text.as_deref(), Some(after), "{before}");
+            assert!(result.skipped.is_empty(), "{before}: {:?}", result.skipped);
+        }
+        for skipped in ["npm run fallow dupes", "pnpm run fallow dupes"] {
+            let result = rewrite_command(skipped);
+            assert_eq!(result.text, None, "{skipped}");
+            assert_eq!(result.skipped.len(), 1, "{skipped}");
+        }
+    }
+
+    #[test]
     fn each_segment_of_a_chain_is_rewritten() {
         assert_eq!(
             rewrite("fallow dead-code --unused-files; fallow architecture --cycles|tee out"),
