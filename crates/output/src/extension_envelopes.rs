@@ -136,7 +136,7 @@ pub struct RulePackTestOutput<'a> {
 }
 
 /// One entry pattern that a manifest gives.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PluginCheckSeededEntry {
     /// The entry pattern, relative to the project root.
@@ -146,7 +146,7 @@ pub struct PluginCheckSeededEntry {
 }
 
 /// One manifest that a plugin rule matched.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PluginCheckManifest {
     /// The manifest, relative to the project root.
@@ -158,7 +158,7 @@ pub struct PluginCheckManifest {
 }
 
 /// One problem of a plugin rule. `kind` decides which other field is present.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PluginCheckWarning {
     /// The stable code of the problem.
@@ -181,7 +181,7 @@ pub struct PluginCheckWarning {
 }
 
 /// The result of one `manifestEntries` rule in one package.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PluginCheckRule {
     /// The `manifests` glob of the rule.

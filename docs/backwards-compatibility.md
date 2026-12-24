@@ -1048,6 +1048,11 @@ These interfaces are covered by semver. Breaking changes require a major version
   and `fallow-plugin-*` files. A package run reports one `plugin-files-ignored`
   warning for package plugins that the config does not load. To keep them,
   list their paths in `plugins` relative to the config directory.
+- Globs in `framework[]` have the folder of each active package as their
+  base, like the globs of a plugin file. The glob `src/routes/**/*.ts`
+  matches the routes of the package from either root. A glob that starts
+  with the path of the package, such as `packages/app/src/routes/**/*.ts`,
+  matches the same files.
 - Each run stores its own state. The paths in `baselines.deadCode`,
   `baselines.health`, `baselines.duplication` and `cache.dir` stay relative
   to the analysis root. A package and its repository use separate files.

@@ -1405,7 +1405,7 @@ impl FallowConfig {
         config.outside_keys = original.outside_keys;
         config.type_aware.require_explicit = original.type_aware.require_explicit;
         config.production_sources = original.production_sources;
-        config.paths = paths;
+        config.set_paths(paths);
         config.check_merged_values()?;
         Ok(config)
     }

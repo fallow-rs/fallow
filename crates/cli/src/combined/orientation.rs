@@ -145,22 +145,19 @@ impl OrientationHeader<'_> {
         }
 
         let config = self.check.map_or(&self.health.config, |c| &c.config);
-        let plugin_count = config.external_plugins.len();
+        let plugins: Vec<&str> = fallow_config::plugin_groups(&config.external_plugins)
+            .map(|copies| copies[0].name.as_str())
+            .collect();
+        let plugin_count = plugins.len();
         use std::fmt::Write as _;
         let mut scope = format!("  {files} files analyzed");
         if plugin_count > 0 {
-            let names: Vec<&str> = config
-                .external_plugins
-                .iter()
-                .take(5)
-                .map(|p| p.name.as_str())
-                .collect();
             let _ = write!(
                 scope,
                 ", {plugin_count} plugin{}",
                 if plugin_count == 1 { "" } else { "s" }
             );
-            let _ = write!(scope, " ({})", names.join(", "));
+            let _ = write!(scope, " ({})", plugins[..plugin_count.min(5)].join(", "));
             if plugin_count > 5 {
                 let _ = write!(scope, " +{}", plugin_count - 5);
             }

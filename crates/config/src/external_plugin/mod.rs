@@ -163,7 +163,7 @@ pub enum PluginDetection {
 ///   ]
 /// }
 /// ```
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalPluginDef {
@@ -171,6 +171,13 @@ pub struct ExternalPluginDef {
     #[serde(rename = "$schema", default, skip_serializing)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub schema: Option<String>,
+
+    /// Whether this is a second copy of the plugin before it. A run with a
+    /// config above its root has a copy of an inline plugin for each place
+    /// that can activate it.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub is_copy: bool,
 
     /// Unique name for this plugin.
     pub name: String,
@@ -593,6 +600,14 @@ fn default_external_entry_point_role() -> EntryPointRole {
 )]
 fn schema_default_entry_point_role() -> Option<EntryPointRole> {
     Some(default_external_entry_point_role())
+}
+
+/// The plugins with the copies of one plugin as one group, so a report can
+/// show each plugin one time.
+pub fn plugin_groups(plugins: &[ExternalPluginDef]) -> impl Iterator<Item = &[ExternalPluginDef]> {
+    // The load drops a plugin with an invalid glob, so the entry before a
+    // copy can be another plugin.
+    plugins.chunk_by(|first, next| next.is_copy && first.name == next.name)
 }
 
 impl ExternalPluginDef {

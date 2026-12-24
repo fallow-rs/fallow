@@ -93,9 +93,13 @@ fn build_plugin_check_doc(
 
     let packages = plugin_packages(root, dead_code.config())?;
     let ignore_workspaces = dead_code.config().ignore_workspaces.snapshot_for(root);
-    let mut plugins: Vec<PluginCheckPlugin> = external
-        .iter()
-        .map(|ext| plugin_value(ext, &packages, root, &ignore_workspaces))
+    let mut plugins: Vec<PluginCheckPlugin> = fallow_config::plugin_groups(&external)
+        .filter_map(|copies| {
+            copies
+                .iter()
+                .map(|ext| plugin_value(ext, &packages, root, &ignore_workspaces))
+                .reduce(merge_copies)
+        })
         .collect();
     plugins.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -235,6 +239,28 @@ fn plugin_value(
         active_in: Some(active.iter().map(|package| package.label.clone()).collect()),
         manifest_rules: Some(rules),
     }
+}
+
+/// Merge the reports of two copies of one plugin. The plugin is active when a
+/// copy is active, and each package and each rule result appears one time.
+fn merge_copies(mut first: PluginCheckPlugin, second: PluginCheckPlugin) -> PluginCheckPlugin {
+    if !second.active {
+        return first;
+    }
+    if !first.active {
+        return second;
+    }
+    fn add_missing<T: PartialEq>(to: &mut Option<Vec<T>>, from: Option<Vec<T>>) {
+        let to = to.get_or_insert_default();
+        for item in from.into_iter().flatten() {
+            if !to.contains(&item) {
+                to.push(item);
+            }
+        }
+    }
+    add_missing(&mut first.active_in, second.active_in);
+    add_missing(&mut first.manifest_rules, second.manifest_rules);
+    first
 }
 
 /// Build the report of one `manifestEntries` rule, enriching each seeded

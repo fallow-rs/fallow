@@ -163,7 +163,8 @@ fn merged_paths_use_the_top_file_and_preserve_local_scopes() {
         "baselines":{"health":"packages/app/health.json"},
         "boundaries":{"zones":[{"name":"app","root":"packages/app/src","patterns":["lib/**"]}]},
         "workspaces":{"settings":{"packages/app/sub":{"includeEntryExports":true},"other":{}}},
-        "circularDependencies":{"allow":[["packages/app/a.ts","packages/app/b.ts"],["packages/app/a.ts","other/a.ts"]]}
+        "circularDependencies":{"allow":[["packages/app/a.ts","packages/app/b.ts"],["packages/app/a.ts","other/a.ts"]]},
+        "framework":[{"name":"routes","enablers":["routes"],"entryPoints":["/src/routes/*.ts","packages/app/src/pages/*.ts","packages/app-two/src/*.ts"],"usedExports":[{"pattern":"src/routes/*.ts","exports":["loader"]}]},{"name":"root-only","detection":{"type":"fileExists","pattern":"packages/app/routes.json"},"entryPoints":["src/routes/*.ts","packages/app/src/pages/*.ts"]}]
     }"#).unwrap();
     let (config, _) = FallowConfig::find_and_load(&app).unwrap().unwrap();
     assert_eq!(config.entry, ["**/*.test.ts", "index.ts"]);
@@ -181,6 +182,16 @@ fn merged_paths_use_the_top_file_and_preserve_local_scopes() {
     );
     assert_eq!(config.boundaries.zones[0].root.as_deref(), Some("src"));
     assert_eq!(config.boundaries.zones[0].patterns, ["lib/**"]);
+    assert_eq!(
+        config.framework[0].entry_points,
+        ["src/routes/*.ts", "src/pages/*.ts"]
+    );
+    assert_eq!(
+        config.framework[0].used_exports[0].pattern,
+        "src/routes/*.ts"
+    );
+    assert_eq!(config.framework[1].entry_points, ["src/pages/*.ts"]);
+    assert_eq!(config.framework.len(), 2);
     assert_eq!(
         config
             .workspaces
@@ -219,4 +230,53 @@ fn glob_projection_preserves_the_unconsumed_suffix() {
             "{pattern}"
         );
     }
+}
+
+/// A repository run looks for a detection file in the package and in the
+/// config directory, and the globs have the place that matches as their base.
+#[test]
+fn a_plugin_keeps_the_base_of_the_place_that_detects_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("package.json"), "{}").unwrap();
+    let project = |detection: &str| {
+        let text = format!(
+            r#"{{"framework":[{{"name":"f","detection":{detection},"entryPoints":["src/*.ts","app/lib/*.ts"]}}]}}"#
+        );
+        std::fs::write(dir.path().join(".fallowrc.json"), text).unwrap();
+        let (config, _) = FallowConfig::find_and_load(&app).unwrap().unwrap();
+        config
+            .framework
+            .into_iter()
+            .map(|plugin| {
+                (
+                    serde_json::to_value(plugin.detection).unwrap(),
+                    plugin.entry_points,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let file = |pattern: &str| serde_json::json!({"type": "fileExists", "pattern": pattern});
+    let any =
+        |a: &str, b: &str| serde_json::json!({"type": "any", "conditions": [file(a), file(b)]});
+    let globs = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let in_package = globs(&["src/*.ts", "lib/*.ts"]);
+    let in_config_dir = globs(&["lib/*.ts"]);
+
+    let own = file("app.config.ts");
+    assert_eq!(project(&own.to_string()), [(own, in_package.clone())]);
+    for written in ["app/x.json", "./app/x.json"] {
+        let projected = project(&file(written).to_string());
+        assert_eq!(
+            projected.last(),
+            Some(&(file("x.json"), in_config_dir.clone()))
+        );
+    }
+    let mixed = any("app/x.json", "y.json");
+    assert_eq!(
+        project(&mixed.to_string()),
+        [(mixed, in_package), (any("x.json", "[.]"), in_config_dir)]
+    );
 }

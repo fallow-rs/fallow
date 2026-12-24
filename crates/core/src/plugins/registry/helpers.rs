@@ -398,7 +398,9 @@ pub fn process_external_plugins(
     for ext in external_plugins {
         let is_active = is_external_plugin_active(ext, all_deps, root, discovered_files);
         if is_active {
-            result.active_plugins.push(ext.name.clone());
+            if !(ext.is_copy && result.active_plugins.contains(&ext.name)) {
+                result.active_plugins.push(ext.name.clone());
+            }
             result
                 .entry_point_roles
                 .insert(ext.name.clone(), ext.effective_entry_point_role());

@@ -98,7 +98,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     .map_err(|err| err.command_line_message(input.root, None));
 
     match result {
-        Ok(Some((config, path))) => {
+        Ok(Some((mut config, path))) => {
             if let Err(errors) = config.validate_resolved_boundaries(input.root) {
                 let joined = errors
                     .iter()
@@ -119,6 +119,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 crate::report::sink::outln!("{}", path.display());
                 return ExitCode::SUCCESS;
             }
+            config.framework.retain(|plugin| !plugin.is_copy);
             print_config(
                 input,
                 &config,

@@ -436,6 +436,56 @@ fn report_from_a_saved_file_fetches_remote_extends_only_with_the_flag() {
     );
 }
 
+/// A package run has one copy of an inline plugin for each place that can
+/// activate it. Each report shows the plugin one time.
+#[test]
+fn a_package_run_reports_an_inline_plugin_one_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = canonical_root(&dir);
+    let app = root.join("packages/app");
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"framework":[{"name":"routes","detection":{"type":"any","conditions":[
+            {"type":"fileExists","pattern":"packages/app/a.json"},
+            {"type":"fileExists","pattern":"b.json"}]},"entryPoints":["src/*.ts"]}]}"#,
+    )
+    .unwrap();
+
+    // The first file activates one copy, and the second file the other copy.
+    for file in ["a.json", "b.json"] {
+        std::fs::write(app.join(file), "{}").unwrap();
+        let plugins = parse_json(&run(&app, &["config", "plugins", "--format", "json"], &[]));
+        assert_eq!(plugins["plugins"].as_array().unwrap().len(), 1, "{plugins}");
+        assert_eq!(plugins["plugins"][0]["active"], true, "{plugins}");
+        assert_eq!(plugins["plugins"][0]["active_in"], serde_json::json!(["."]));
+
+        let doctor = run(&app, &["doctor", "--format", "json"], &[]).stdout;
+        assert!(doctor.contains("(1 active of 1 configured)"), "{doctor}");
+    }
+    let active = parse_json(&run(
+        &app,
+        &["project", "info", "--plugins", "--format", "json"],
+        &[],
+    ));
+    let names = active["plugins"].to_string();
+    assert_eq!(names.matches("routes").count(), 1, "{active}");
+    let shown = parse_json(&run(&app, &["config", "show"], &[]));
+    assert_eq!(shown["framework"].as_array().unwrap().len(), 1, "{shown}");
+
+    // A plugin file with the same name is another plugin.
+    std::fs::create_dir_all(root.join(".fallow/plugins")).unwrap();
+    std::fs::write(
+        root.join(".fallow/plugins/routes.json"),
+        r#"{"name":"routes","enablers":["absent"]}"#,
+    )
+    .unwrap();
+    let plugins = parse_json(&run(&app, &["config", "plugins", "--format", "json"], &[]));
+    assert_eq!(plugins["plugins"].as_array().unwrap().len(), 2, "{plugins}");
+}
+
 /// `plugin-check` reads the external plugins of the `--config` file.
 #[test]
 fn plugin_check_reads_the_explicit_config() {
