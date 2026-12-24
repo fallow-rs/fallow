@@ -88,8 +88,10 @@ const MODULE_SCRIPT_TYPE: &str = "module";
 const PARTYTOWN_SCRIPT_TYPE: &str = "text/partytown";
 
 /// `<script>` types in a Vue or Svelte component that hold data or markup, in
-/// addition to the JSON types.
+/// addition to the `+json` types.
 const COMPONENT_DATA_SCRIPT_TYPES: &[&str] = &[
+    "application/json",
+    "text/json",
     "importmap",
     "speculationrules",
     "text/template",
@@ -354,25 +356,43 @@ fn script_source_type(script_type: ScriptTypeAttr<'_>) -> Option<SourceType> {
 /// Return `true` when the `type` attribute of a `<script>` block in a Vue or
 /// Svelte component names data or markup instead of code.
 ///
-/// The compilers of Vue and Svelte read a component script without a check of
-/// its `type`, so components use values that no browser runs, such as
-/// `text/ecmascript-6` or `text/babel`. A list of the known code types would
-/// drop the imports of those components. A `type` in `<svelte:head>` markup can
-/// be an expression (`type={"application/ld+json"}`), so the comparison ignores
-/// the punctuation around the value.
+/// The Vue and Svelte compilers compile a component script for each `type`,
+/// so components use values that no browser runs, such as `text/ecmascript-6`
+/// or `text/babel`. A list of the known code types would drop the imports of
+/// those components.
 pub fn is_component_data_script_attrs(attrs: &str) -> bool {
-    let ScriptTypeAttr::Present(value) = parse_script_attrs(attrs, 0, true).script_type else {
+    let Some(AttrValue::Complete(value)) = HtmlAttrIter::new(attrs, 0, true)
+        .find(|attr| attr.name.eq_ignore_ascii_case("type"))
+        .map(|attr| attr.value)
+    else {
         return false;
     };
-    let essence = value
+    let script_type = if value.text.starts_with('{') {
+        svelte_string_expression(&attrs[value.span.start..])
+    } else {
+        // A `<script>` tag inside a string literal has escaped quotes.
+        value.text.trim_matches(['\\', '"', '\''])
+    };
+    let essence = script_type
         .split(';')
         .next()
         .unwrap_or("")
-        .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+        .trim()
         .to_ascii_lowercase();
-    essence.ends_with("/json")
-        || essence.ends_with("+json")
-        || COMPONENT_DATA_SCRIPT_TYPES.contains(&essence.as_str())
+    essence.ends_with("+json") || COMPONENT_DATA_SCRIPT_TYPES.contains(&essence.as_str())
+}
+
+/// The text of the string literal in a Svelte attribute expression such as
+/// `{ "application/ld+json" }`. Empty when the expression is not one literal.
+fn svelte_string_expression(expression: &str) -> &str {
+    let Some((inner, _)) = expression[1..].split_once('}') else {
+        return "";
+    };
+    let inner = inner.trim();
+    ['"', '\'', '`']
+        .into_iter()
+        .find_map(|quote| inner.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or("")
 }
 
 /// `true` when the page has an inline script with a body. A module script can

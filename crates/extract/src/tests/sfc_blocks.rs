@@ -238,7 +238,7 @@ fn executable_script_type_variants_are_preserved() {
     assert_eq!(scripts[3].body, "const d = 4;");
 }
 
-/// The Vue and Svelte compilers ignore the `type` of a component script. When
+/// The Vue and Svelte compilers compile a component script for each `type`. If
 /// extraction skips an unknown `type`, the files and exports that the
 /// component imports are reported as unused.
 #[test]
@@ -249,6 +249,8 @@ fn component_scripts_with_a_non_standard_type_are_code() {
         "text/babel",
         "text/jsx",
         "text/typescript",
+        "custom/json",
+        "{importmap}",
     ] {
         let source = format!("<script type=\"{script_type}\">import {{ a }} from './a';</script>");
         let scripts = extract_sfc_scripts(&source);
@@ -264,6 +266,7 @@ fn component_data_script_types_match_in_each_written_form() {
         "type='Application/LD+JSON; charset=utf-8'",
         "type=application/json",
         "type={\"application/ld+json\"}",
+        "type={ 'application/ld+json' }",
         "type=\\\"application/ld+json\\\"",
         "type=\"text/x-template\"",
         "type=\"text/template\"",
