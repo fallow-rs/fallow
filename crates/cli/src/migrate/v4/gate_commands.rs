@@ -481,6 +481,9 @@ impl<'a> Scan<'a> {
             (&["only-rules", "issue-types"], "--only-rules"),
             (&["config"], "--config"),
             (&["root"], "--root"),
+            (&["baseline"], "--baseline"),
+            (&["save-baseline"], "--save-baseline"),
+            (&["threshold"], "--threshold"),
             (&["min-score"], "--min-score"),
             (&["min-severity"], "--min-severity"),
             (&["security-gate"], "--gate"),
@@ -495,8 +498,19 @@ impl<'a> Scan<'a> {
         if is_true(&["fail-on-findings"]) {
             words.push("--fail-on-findings".to_owned());
         }
-        if is_true(&["report-only"]) || !gate {
+        if is_true(&["production"]) {
+            words.push("--production".to_owned());
+        }
+        match get(&["type-aware"]).as_deref() {
+            Some("true") => words.push("--type-aware".to_owned()),
+            Some("false") => words.push("--no-type-aware".to_owned()),
+            _ => {}
+        }
+        if is_true(&["report-only"]) {
             words.push("--report-only".to_owned());
+        } else if !gate {
+            // The gates with an input of their own stay.
+            words.push("--no-findings-gate".to_owned());
         }
         words.extend(get(&["args"]));
         let origin = Origin::Wrapper {
@@ -532,9 +546,7 @@ fn working_directory(node: YamlNode<'_>) -> Option<String> {
 
 /// The text of a scalar. An input can be a boolean or a number.
 fn text(node: YamlNode<'_>) -> Option<String> {
-    node.as_str()
-        .map(str::to_owned)
-        .or_else(|| node.as_bool().map(|value| value.to_string()))
+    node.scalar_text().map(str::to_owned)
 }
 
 fn is_v4(pin: &str) -> bool {
