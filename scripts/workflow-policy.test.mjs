@@ -2706,7 +2706,7 @@ test("the instrument release publishes only an approved run", () => {
 
   // A tag or push trigger publishes without a dispatch by a maintainer.
   assert.deepEqual(
-    Array.from(indentedBlock(workflow, "on", 0).matchAll(/^ {2}(\w+):$/gmu), (match) => match[1]),
+    Array.from(indentedBlock(workflow, "on", 0).matchAll(/^ {2}(\w+):/gmu), (match) => match[1]),
     ["workflow_dispatch"],
   );
   assert.match(workflow, /^permissions: \{\}$/mu);
@@ -2760,8 +2760,19 @@ test("the instrument release builds and tests each platform package", async () =
   assert.deepEqual(matrixOf("build", "platform").toSorted(), expected.toSorted());
   assert.deepEqual(matrixOf("build", "target").toSorted(), napi.targets.toSorted());
   assert.deepEqual([...new Set(matrixOf("smoke", "platform"))].toSorted(), expected.toSorted());
+  const smoke = indentedBlock(workflow, "smoke", 2);
   // The floor of `engines.node`.
-  assert.match(indentedBlock(workflow, "smoke", 2), /node-version: '22'/u);
+  assert.match(smoke, /node-version: '22'/u);
+  assert.match(smoke, /- platform: linux-x64-gnu\n +os: \S+\n +bun: true\n/u);
+  assert.match(smoke, /run: node \S+test-tarballs\.mjs .*matrix\.bun && '--bun'/u);
+  // A musl addon loads only in a musl container.
+  for (const cpu of ["arm64", "x64"]) {
+    const leg = new RegExp(
+      `- platform: linux-${cpu}-musl\\n +os: \\S+\\n +image: node@sha256:`,
+      "u",
+    );
+    assert.match(smoke, leg);
+  }
 });
 
 test("CI runs clippy on the similar-code sidecar workspace", () => {

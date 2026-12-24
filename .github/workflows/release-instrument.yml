@@ -398,8 +398,12 @@ jobs:
         run: |
           set -euo pipefail
           # `matching-refs` gives an empty list for an absent tag, so an API
-          # error does not read as an absent tag.
+          # error does not read as an absent tag. The ref of a signed tag names
+          # a tag object, and the commits endpoint gives the commit of it.
           existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${TAG}" --jq ".[] | select(.ref == \"refs/tags/${TAG}\") | .object.sha")"
+          if [ -n "$existing" ]; then
+            existing="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"
+          fi
           if [ "$existing" = "$GITHUB_SHA" ]; then
             echo "$TAG exists on this commit"
           elif [ -n "$existing" ]; then

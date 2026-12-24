@@ -6,8 +6,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { pack } from "./pack.mjs";
-import { PACKAGES, PACKAGE_ROOT, PLATFORM_PACKAGES } from "./packages.mjs";
-import { publish, publishedIntegrity } from "./publish.mjs";
+import {
+  PACKAGES,
+  PACKAGE_ROOT,
+  PLATFORM_PACKAGES,
+  ROOT_PACKAGE,
+  TARBALL_MANIFEST,
+} from "./packages.mjs";
+import { compareVersions, npmField, publish } from "./publish.mjs";
 import { VERSION, writeAddons } from "./test-support/addons.mjs";
 
 const SCRIPT = join(PACKAGE_ROOT, "scripts", "publish.mjs");
@@ -23,14 +29,14 @@ before(() => {
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-/** An npm stand-in with the given versions on the registry. */
+/** An npm stand-in. The registry maps a package to its dist-tags, a version to its integrity. */
 const fakeNpm = (registry = {}, failOn = null) => {
   const published = [];
   const npm = (args) => {
     if (args[0] === "view") {
-      const integrity = registry[args[1]];
-      return integrity
-        ? { status: 0, stdout: `${JSON.stringify(integrity)}\n`, stderr: "" }
+      const value = registry[args[1]];
+      return value
+        ? { status: 0, stdout: `${JSON.stringify(value)}\n`, stderr: "" }
         : { status: 1, stdout: "", stderr: "npm error code E404\n" };
     }
     if (args[1].includes(`${failOn}-0.1.0`)) return { status: 1 };
@@ -89,9 +95,41 @@ test("publish refuses a wrong dist-tag, a wrong version and changed bytes", () =
   assert.equal(published.length, 0);
 });
 
+test("publish refuses a tarball whose own manifest has another version", () => {
+  const relabeled = join(dir, "relabeled");
+  cpSync(out, relabeled, { recursive: true });
+  const list = tarballs.map((tarball) => ({ ...tarball, version: "0.1.0" }));
+  writeFileSync(join(relabeled, TARBALL_MANIFEST), JSON.stringify(list));
+  const { npm, published } = fakeNpm();
+  assert.throws(
+    () => publish({ ...release, dir: relabeled, version: "0.1.0", tag: "latest", npm }),
+    /contains @fallow-cli\/instrument-darwin-arm64@0\.1\.0-rc\.3/u,
+  );
+  assert.equal(published.length, 0);
+});
+
+test("a second run of an old release does not move the dist-tag back", () => {
+  const newer = fakeNpm({ [ROOT_PACKAGE]: { latest: "0.0.9", next: "0.1.0-rc.10" } });
+  assert.throws(
+    () => publish({ ...release, dir: out, npm: newer.npm }),
+    /dist-tag next of @fallow-cli\/instrument is on 0\.1\.0-rc\.10/u,
+  );
+  assert.equal(newer.published.length, 0);
+  const older = fakeNpm({ [ROOT_PACKAGE]: { latest: "0.2.0", next: "0.1.0-rc.2" } });
+  publish({ ...release, dir: out, npm: older.npm });
+  assert.equal(older.published.length, PACKAGES.length);
+});
+
+test("versions have the order of a release sequence", () => {
+  const sequence = ["0.0.9", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "0.1.1-rc.0", "0.10.0", "1.0.0"];
+  assert.deepEqual(sequence.toReversed().toSorted(compareVersions), sequence);
+  assert.equal(compareVersions("0.1.0", "0.1.0"), 0);
+  assert.throws(() => compareVersions("0.1.0-beta.1", "0.1.0"), /cannot compare/u);
+});
+
 test("a registry failure does not read as an unpublished version", () => {
   const npm = () => ({ status: 1, stdout: "", stderr: "npm error code E503\n" });
-  assert.throws(() => publishedIntegrity("a@1.0.0", npm), /E503/u);
+  assert.throws(() => npmField("a@1.0.0", "dist.integrity", npm), /E503/u);
 });
 
 test("the command refuses a wrong dist-tag before it calls npm", () => {

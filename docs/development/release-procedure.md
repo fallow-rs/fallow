@@ -1346,12 +1346,14 @@ publish to the `@fallow-cli` scope.
 | 4. Disallow tokens | An interactive login with 2FA. A token that bypasses 2FA is not verified for this step |
 | 5. Publish the release | A person who can approve `release-approval`. No npm credential |
 
-1. Run the dry run above with `0.1.0-rc.0`. Require a green run, then download
-   its tarballs:
+1. Start the dry run, require a green run, and download its tarballs. Use
+   `gh` 2.108.0 or later, because an older version can omit the URL of the run:
 
    ```bash
-   run_id="$(gh run list --repo fallow-rs/fallow --workflow release-instrument.yml \
-     --branch main --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')"
+   run_url="$(gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+     -f version=0.1.0-rc.0 -f publish=false)"
+   run_id="${run_url##*/}"
+   gh run view "$run_id" --repo fallow-rs/fallow --json url,headSha,displayTitle
    gh run watch "$run_id" --repo fallow-rs/fallow --exit-status
    gh run download "$run_id" --repo fallow-rs/fallow \
      --name instrument-tarballs --dir /tmp/instrument-tarballs
@@ -1421,14 +1423,25 @@ publish to the `@fallow-cli` scope.
 
    ```bash
    cd tools/instrument
+   npm ci --ignore-scripts
    npm version --no-git-tag-version <version>
-   # Set the same version in [workspace.package] of Cargo.toml.
+   # In Cargo.toml, set the same version in [workspace.package] and in the
+   # `fallow_wall_time` dependency.
    npm run build:debug
    npm test
    ```
 
-2. Do step 5 and step 6 of the first publication with the new version. A new
-   platform package first needs steps 2 to 4 for its own name.
+2. Do step 5 and step 6 of the first publication with the new version.
+
+A new platform package needs a first publication of its own. Before step 2, do
+step 1 and step 2 of the first publication with a release candidate of the new
+version. That publishes the candidate of all packages. Then do the
+`npm trust github` and `npm access` loops of step 3 and step 4 for the new name
+only:
+
+```bash
+packages="@fallow-cli/instrument-<platform>"
+```
 
 When the run fails after a part of the packages is public, run the failed jobs
 again. The `publish` job skips each package that npm has with the same bytes.
@@ -1458,7 +1471,8 @@ request moves these pins together, and Dependabot ignores each of them:
 
 ```bash
 cd tools/instrument
-# First set the versions in Cargo.toml.
+npm ci --ignore-scripts
+# Set the versions in Cargo.toml before the next command.
 cargo update -p oxc_coverage_instrument -p oxc_coverage_transform
 cargo tree -i oxc_ast
 npm install --save-dev --save-exact --ignore-scripts oxc-coverage-instrument@<version>
@@ -1471,6 +1485,6 @@ version and the source tag in `README.md`. Set a new package version in the
 same pull request, run the dry run on its branch, and release after the merge.
 
 The parity test compares the package with `oxc-coverage-instrument`, also with
-`wallTime`. That option is absent from version 0.25.0 and later. The pull
-request that moves past 0.24.0 must compare without `wallTime` only, and must
-keep the tests of the wall-time code that do not need the other package.
+`wallTime`. Version 0.24.0 is the last one with that option. In the pull
+request that moves past 0.24.0, remove the `wallTime` cases from the parity
+test. Keep the wall-time tests that do not need the other package.
