@@ -94,15 +94,29 @@ pub struct AuditComparisonRun<A> {
 fn run_typed_audit(
     options: &AuditOptions,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
+    run_typed_audit_with_base(options).map(|(output, _)| output)
+}
+
+/// Run the typed audit and also return the base that it resolved, with its
+/// inherited commits. The output holds only the ref.
+pub(super) fn run_typed_audit_with_base(
+    options: &AuditOptions,
+) -> ProgrammaticResult<(
+    AuditProgrammaticOutput<EngineCloneMetadata>,
+    crate::repo_refs::ResolvedAuditBase,
+)> {
     validate_audit_api_options(options)?;
     let start = Instant::now();
     let resolved_base = resolve_audit_base_ref(options)?;
+    let base = resolved_base.clone();
     let mut analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
     let resolved = audit_section_context(&analysis)?;
     // A global worker can start another audit while it waits for a join.
     // Two nested head passes and a base pass exhausted 1 MiB in a debug
     // build (#6519). Keep all joins on this call's 16 MiB workers.
-    resolved.install(|| audit_in_context(options, &mut analysis, &resolved, resolved_base, start))
+    let output = resolved
+        .install(|| audit_in_context(options, &mut analysis, &resolved, resolved_base, start))?;
+    Ok((output, base))
 }
 
 fn audit_in_context(

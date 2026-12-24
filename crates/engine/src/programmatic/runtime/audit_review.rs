@@ -21,15 +21,15 @@ pub fn run_audit_brief(mut options: AuditOptions) -> Result<serde_json::Value, P
     options.analysis.gates.only_analyses.clear();
     options.analysis.gates.skip_analyses.clear();
     options.analysis.gates.architecture = api::ArchitectureSelection::All;
-    let output = api::run_audit(&options)?;
+    let (output, base) = super::super::audit::run_typed_audit_with_base(&options)?;
     let decisions = DecisionSurfaceOptions {
         analysis: options.analysis,
-        base: Some(output.base_ref.clone()),
+        base: options.base,
         max_decisions: None,
     };
-    let brief = match compare(&decisions, true)? {
+    let brief = match compare(&decisions, &base, true)? {
         Compared::Changes(comparison) => build(*comparison, &output),
-        Compared::NoChanges => brief::assemble(
+        Compared::NoChanges | Compared::NoBase => brief::assemble(
             ReviewInput {
                 review_deltas: Some(fallow_output::ReviewDeltas {
                     contract_deltas: Some(fallow_output::ContractDeltas::default()),
@@ -39,7 +39,6 @@ pub fn run_audit_brief(mut options: AuditOptions) -> Result<serde_json::Value, P
             },
             None,
         ),
-        Compared::NoBase => brief::assemble(ReviewInput::default(), None),
     };
     api::runtime_json::render_brief(output, brief)
 }

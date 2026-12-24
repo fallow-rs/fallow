@@ -32,7 +32,10 @@ pub fn run_decision_surface(
     options: &DecisionSurfaceOptions,
 ) -> ProgrammaticResult<DecisionSurfaceProgrammaticOutput> {
     let start = Instant::now();
-    let (surface, exit_code) = match compare(options, false)? {
+    let base = super::audit_base_ref::resolve_audit_base_ref(&audit_options_for_decision_surface(
+        options,
+    ))?;
+    let (surface, exit_code) = match compare(options, &base, false)? {
         Compared::Changes(comparison) => (comparison.surface, EXIT_OK),
         Compared::NoChanges => (fallow_output::DecisionSurface::default(), EXIT_OK),
         Compared::NoBase => (
@@ -65,9 +68,11 @@ struct Comparison {
     base: AuditKeySnapshot,
 }
 
-fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<Compared> {
-    let audit_options = audit_options_for_decision_surface(options);
-    let resolved_base = super::audit_base_ref::resolve_audit_base_ref(&audit_options)?;
+fn compare(
+    options: &DecisionSurfaceOptions,
+    resolved_base: &repo_refs::ResolvedAuditBase,
+    brief: bool,
+) -> ProgrammaticResult<Compared> {
     let analysis = AnalysisOptions {
         changed_since: Some(resolved_base.git_ref.clone()),
         ..options.analysis.clone()
@@ -902,6 +907,28 @@ mod tests {
             inherited.is_empty() && emitted.is_empty(),
             "the inherited base must absorb the default-branch work: {inherited:?}"
         );
+    }
+
+    #[test]
+    fn audit_brief_treats_the_changes_of_an_inherited_base_as_inherited() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        branch_that_merged_the_default_branch(root);
+        let brief = super::super::run_audit_brief(crate::programmatic::AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            ..crate::programmatic::AuditOptions::default()
+        })
+        .expect("brief should run");
+        // The change set is not empty, so the empty deltas come from the compare.
+        assert_eq!(brief["changed_files_count"], 1, "{brief}");
+        for key in ["public_api_added", "public_api_removed"] {
+            let rows = brief["deltas"][key].as_array();
+            assert!(rows.is_none_or(Vec::is_empty), "{key}: {brief}");
+        }
     }
 
     fn commit(root: &Path, message: &str) {
