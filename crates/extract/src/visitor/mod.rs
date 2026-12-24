@@ -6,6 +6,7 @@ mod factory_resolution;
 mod member_access_records;
 mod module_info_assembly;
 mod proof_sites;
+pub use declarations::namespace_is_type_only;
 pub use dynamic_import_shapes::extract_import_from_callable;
 use dynamic_import_shapes::*;
 mod bound_member_accesses;

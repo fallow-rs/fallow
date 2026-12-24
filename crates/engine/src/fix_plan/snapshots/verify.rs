@@ -670,7 +670,9 @@ fn group_lines(snapshot: &SourceSnapshot, line_starts: &[usize], group: usize) -
 }
 
 /// The names of the value and type exports that the analysis found unused,
-/// separated by namespace and keyed by absolute path.
+/// separated by namespace and keyed by absolute path. The namespace comes from
+/// the declaration, not from the report section: `effect.schemaExportsAsTypes`
+/// reports a schema value as an unused type.
 pub fn unused_export_names(results: &fallow_types::results::AnalysisResults) -> UnusedExportNames {
     let mut names = UnusedExportNames::default();
     for finding in &results.unused_exports {
@@ -681,8 +683,12 @@ pub fn unused_export_names(results: &fallow_types::results::AnalysisResults) -> 
             .insert(finding.export.export_name.clone());
     }
     for finding in &results.unused_types {
-        names
-            .types
+        let namespace = if finding.export.is_type_only {
+            &mut names.types
+        } else {
+            &mut names.values
+        };
+        namespace
             .entry(finding.export.path.clone())
             .or_default()
             .insert(finding.export.export_name.clone());

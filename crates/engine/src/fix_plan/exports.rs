@@ -223,7 +223,7 @@ pub(super) fn document_edits(
         };
         let removable_value = |name: &str| {
             unused.iter().any(|(finding, finding_kind)| {
-                matches!(finding_kind, ExportKind::Value)
+                (matches!(finding_kind, ExportKind::Value) || !finding.is_type_only)
                     && finding.export_name == name
                     && in_group_lines(finding.line)
             })
@@ -231,6 +231,7 @@ pub(super) fn document_edits(
         let removable_type = |name: &str| {
             unused.iter().any(|(finding, finding_kind)| {
                 matches!(finding_kind, ExportKind::Type)
+                    && finding.is_type_only
                     && finding.export_name == name
                     && in_group_lines(finding.line)
             })
@@ -1293,5 +1294,27 @@ mod merged_export_tests {
         assert_eq!(edits[0].start, 0);
         assert_eq!(edits[0].end, 7);
         assert_eq!(fixes.len(), 1);
+    }
+
+    /// With `effect.schemaExportsAsTypes`, an unused schema is an unused type
+    /// whose declaration is a value.
+    #[test]
+    fn document_edits_unexports_a_schema_that_counts_as_a_type() {
+        let path = Path::new("src/lib.ts");
+        let source = "export const User = Schema.Struct({});\nexport const live = 1;\n";
+        let mut finding = make_unused_type(path, "User", 1, 13);
+        finding.export.is_type_only = false;
+        let mut results = AnalysisResults::default();
+        results.unused_types.push(finding);
+        let request = PlanRequest::document(
+            Path::new("."),
+            &results,
+            &no_read,
+            FixSelection::ExportKeywords,
+        );
+        let mut fixes = Vec::new();
+        let edits = document_edits(&request, path, source, 0..2, &mut fixes);
+        assert_eq!(edits.len(), 1, "{edits:?}");
+        assert_eq!((edits[0].start, edits[0].end), (0, 7));
     }
 }
