@@ -197,7 +197,7 @@ pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
         .into_iter()
         .filter(|block| {
             !in_ranges(&comment_ranges, block.span.start)
-                && crate::html::is_executable_script_attrs(&source[block.attrs.clone()])
+                && !crate::html::is_component_data_script_attrs(&source[block.attrs.clone()])
         })
         .map(|block| {
             let attrs = &source[block.attrs.clone()];

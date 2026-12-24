@@ -833,6 +833,7 @@ The CLI flags and JSON fields stay the same.
   Thanks [@pocroianu](https://github.com/pocroianu) for the report.
 
 - **SFC extraction skips data `<script>` blocks.** Data scripts such as `<script type="application/ld+json">` no longer trigger `source-parse-degraded` in Svelte and Vue components.
+- **A Vue or Svelte script with a non-standard `type` is code again.** Fallow 4.0.0-rc.1 skipped a component script with a type such as `text/ecmascript-6`, `text/babel` or `text/typescript`. It then reported the files, exports and dependencies that the component imports as unused, and `fallow fix` could remove used exports. Fallow now skips only known data and markup types, such as `application/ld+json`. The first run after the upgrade builds the parse, graph and duplication caches again. (Closes [#7511](https://github.com/fallow-rs/fallow/issues/7511))
 - **Merged interface and class exports no longer duplicate `unused-class-member` findings.** When an interface and a class share an exported name, Fallow reports each unused class member once.
 - **Env-read extraction ignores `Object.prototype` method calls on `process.env` and `import.meta.env`.** Direct dot, bracket, and TypeScript-wrapped calls no longer report as `client-server-leak` reads.
 

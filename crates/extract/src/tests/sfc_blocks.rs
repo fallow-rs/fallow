@@ -237,3 +237,38 @@ fn executable_script_type_variants_are_preserved() {
     assert_eq!(scripts[2].body, "const c = 3;");
     assert_eq!(scripts[3].body, "const d = 4;");
 }
+
+/// The Vue and Svelte compilers ignore the `type` of a component script. When
+/// extraction skips an unknown `type`, the files and exports that the
+/// component imports are reported as unused.
+#[test]
+fn component_scripts_with_a_non_standard_type_are_code() {
+    for script_type in [
+        "text/ecmascript-6",
+        "ecmascript-6",
+        "text/babel",
+        "text/jsx",
+        "text/typescript",
+    ] {
+        let source = format!("<script type=\"{script_type}\">import {{ a }} from './a';</script>");
+        let scripts = extract_sfc_scripts(&source);
+        assert_eq!(scripts.len(), 1, "{script_type} holds code");
+        assert_eq!(scripts[0].body, "import { a } from './a';");
+    }
+}
+
+#[test]
+fn component_data_script_types_match_in_each_written_form() {
+    for attrs in [
+        "type=\"application/ld+json\"",
+        "type='Application/LD+JSON; charset=utf-8'",
+        "type=application/json",
+        "type={\"application/ld+json\"}",
+        "type=\\\"application/ld+json\\\"",
+        "type=\"text/x-template\"",
+        "type=\"text/template\"",
+    ] {
+        let source = format!("<script {attrs}>{{\"a\":1}}</script>");
+        assert!(extract_sfc_scripts(&source).is_empty(), "{attrs} is data");
+    }
+}
