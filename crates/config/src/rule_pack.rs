@@ -78,8 +78,8 @@ pub struct RulePackSymbol {
     /// written specifier. A subpath such as `effect/Brand` is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
-    /// Project-root-relative path of the module that exports the symbol,
-    /// such as `src/auth/proofs.ts`. Fallow follows re-exports of this module
+    /// Path of the module that exports the symbol, such as
+    /// `src/auth/proofs.ts`, relative to the directory of the config file. Fallow follows re-exports of this module
     /// to the module that declares the symbol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
@@ -105,7 +105,7 @@ impl RulePackSymbol {
     }
 
     /// The `module` path with `\\` as `/` and without empty or `.`
-    /// segments, as fallow compares it with project-root-relative paths.
+    /// segments, relative to the directory of the config file.
     #[must_use]
     pub fn normalized_module(&self) -> Option<String> {
         let module = self.module.as_deref()?.replace('\\', "/");
@@ -255,7 +255,8 @@ pub struct RulePackRule {
     /// declaring package or module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub factories: Vec<RulePackSymbol>,
-    /// Project-root-relative globs allowed to call the factories
+    /// Globs, relative to the directory of the config file, of the files that
+    /// are allowed to call the factories
     /// (`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`
     /// checks `@gdp-ts/core.defineProof`). At least one pattern is required.
     /// A single `*` stays within one path segment; use `**` to match across directories.
@@ -309,12 +310,13 @@ pub struct RulePackRule {
     /// ignored by `banned-export`. Defaults to `false`: type-only sites are flagged too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_type_only: bool,
-    /// Optional include globs (project-root-relative). Empty or absent means
-    /// the rule applies to every analyzed file.
+    /// Optional include globs, relative to the directory of the config file.
+    /// Empty or absent means the rule applies to every analyzed file.
     /// A single `*` stays within one path segment; use `**` to match across directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    /// Optional exclude globs (project-root-relative), applied after `files`.
+    /// Optional exclude globs, relative to the directory of the config file,
+    /// applied after `files`.
     /// A single `*` stays within one path segment; use `**` to match across directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
@@ -489,7 +491,7 @@ impl std::fmt::Display for RulePackError {
 
 /// Load and validate every rule pack listed in the `rulePacks` config key.
 ///
-/// Paths are project-root-relative. Every failure is collected (missing file,
+/// Paths are relative to `root`. Every failure is collected (missing file,
 /// unsupported extension, parse error, schema violation) so the user sees all
 /// problems in one run. A pack that fails any check fails the whole load:
 /// silently skipping policy would be worse than failing.

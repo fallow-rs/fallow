@@ -1192,11 +1192,13 @@ fn saved_group_resolver(
         .flatten();
     let codeowners = explicit
         .as_ref()
-        .and_then(|config| config.codeowners.as_deref())
-        .or_else(|| {
-            discovered
-                .as_ref()
-                .and_then(|config| config.codeowners.as_deref())
+        .into_iter()
+        .chain(&discovered)
+        .find_map(|config| {
+            Some(crate::codeowners::CodeOwnersPath {
+                path: config.codeowners.as_deref()?,
+                base: config.config_base(root),
+            })
         });
     let workspace_patterns = explicit
         .as_ref()

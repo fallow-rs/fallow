@@ -1474,7 +1474,7 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     let resolver = match crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
-        result.config.codeowners.as_deref(),
+        crate::codeowners::CodeOwnersPath::of(&result.config),
         &result.config.workspace_patterns,
         &result.config.ignore_workspaces,
         opts.output,

@@ -212,7 +212,7 @@ fn analyze_runtime_coverage(
             changed_files: input.changed_files,
             ws_roots: input.ws_roots,
             top: input.opts.top,
-            codeowners_path: input.config.codeowners.as_deref(),
+            codeowners: crate::codeowners::CodeOwnersPath::of(input.config),
             quiet: input
                 .opts
                 .flags

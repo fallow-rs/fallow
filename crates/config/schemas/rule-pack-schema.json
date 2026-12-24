@@ -91,7 +91,7 @@
           }
         },
         "allowedFiles": {
-          "description": "Project-root-relative globs allowed to call the factories\n(`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`\nchecks `@gdp-ts/core.defineProof`). At least one pattern is required.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "description": "Globs, relative to the directory of the config file, of the files that\nare allowed to call the factories\n(`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`\nchecks `@gdp-ts/core.defineProof`). At least one pattern is required.\nA single `*` stays within one path segment; use `**` to match across directories.",
           "type": "array",
           "items": {
             "type": "string"
@@ -141,14 +141,14 @@
           "type": "boolean"
         },
         "files": {
-          "description": "Optional include globs (project-root-relative). Empty or absent means\nthe rule applies to every analyzed file.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "description": "Optional include globs, relative to the directory of the config file.\nEmpty or absent means the rule applies to every analyzed file.\nA single `*` stays within one path segment; use `**` to match across directories.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "exclude": {
-          "description": "Optional exclude globs (project-root-relative), applied after `files`.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "description": "Optional exclude globs, relative to the directory of the config file,\napplied after `files`.\nA single `*` stays within one path segment; use `**` to match across directories.",
           "type": "array",
           "items": {
             "type": "string"
@@ -303,7 +303,7 @@
           ]
         },
         "module": {
-          "description": "Project-root-relative path of the module that exports the symbol,\nsuch as `src/auth/proofs.ts`. Fallow follows re-exports of this module\nto the module that declares the symbol.",
+          "description": "Path of the module that exports the symbol, such as\n`src/auth/proofs.ts`, relative to the directory of the config file. Fallow follows re-exports of this module\nto the module that declares the symbol.",
           "type": [
             "string",
             "null"

@@ -42,14 +42,14 @@ pub(super) fn print_combined_report(
         .map(|r| &r.config)
         .or_else(|| health_result.map(|r| &r.config))
         .or_else(|| duplication_result.map(|r| &r.config));
-    let codeowners_cfg = config.and_then(|c| c.codeowners.as_deref());
+    let codeowners = config.and_then(crate::codeowners::CodeOwnersPath::of);
     let workspace_patterns = config.map_or(&[][..], |c| c.workspace_patterns.as_slice());
     let empty_ignores = fallow_config::IgnoreWorkspacesMatcher::empty();
     let ignore_workspaces = config.map_or(&empty_ignores, |c| &c.ignore_workspaces);
     let resolver = crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
-        codeowners_cfg,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
         opts.output,
