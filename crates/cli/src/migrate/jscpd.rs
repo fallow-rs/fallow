@@ -274,6 +274,9 @@ fn insert_jscpd_numeric_options(
         && let Some(n) = serde_json::Number::from_f64(threshold)
     {
         duplication.insert("threshold".to_string(), serde_json::Value::Number(n));
+        // jscpd counts test files, and fallow leaves them out by default. A
+        // gate must keep its files, or it can pass without a warning.
+        duplication.insert("tests".to_string(), serde_json::json!({"ignore": false}));
     }
 }
 
@@ -602,6 +605,31 @@ mod tests {
         let duplication = config.get("duplication").unwrap().as_object().unwrap();
         assert_eq!(duplication.get("threshold").unwrap(), 10.0);
         assert_eq!(duplication["mode"], "exact");
+    }
+
+    #[test]
+    fn migrate_jscpd_threshold_keeps_test_files() {
+        let keeps = Some(serde_json::json!({"ignore": false}));
+        for (jscpd, tests) in [
+            (serde_json::json!({"threshold": 5}), &keeps),
+            (serde_json::json!({"threshold": 0}), &keeps),
+            // Without a gate, the new default applies.
+            (serde_json::json!({"minTokens": 50}), &None),
+            (
+                serde_json::json!({"threshold": "5", "minTokens": 50}),
+                &None,
+            ),
+        ] {
+            let mut config = empty_config();
+            let mut warnings = Vec::new();
+            migrate_jscpd(&jscpd, &mut config, &mut warnings);
+
+            assert_eq!(
+                config["duplication"].get("tests"),
+                tests.as_ref(),
+                "{jscpd}"
+            );
+        }
     }
 
     #[test]

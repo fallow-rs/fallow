@@ -1933,6 +1933,10 @@ ungated configs without `--preserve-v3-defaults` inherit
 `duplication.tests.ignore: true`. Configs that receive `duplication.tests.ignore`
 require Fallow 4.0 or later because Fallow 3.59 rejects that field.
 
+`fallow migrate` also writes `duplication.tests.ignore: false` when it reads a
+jscpd config with a `threshold`. It does not add the four patterns, because
+jscpd counts these files.
+
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the `duplication.tests.ignore` and
 `duplication.ignore` settings as a manual step with the file and line. It does
