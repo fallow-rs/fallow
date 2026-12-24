@@ -39,8 +39,12 @@ const { code, coverageMap, sourceMap } = instrument(source, "/repo/src/cart.ts",
 });
 ```
 
-The package exports `instrument(source, filename, options?)` and
-`coreVersion()`, and the enums `CompatProfile` and `InstrumentSourceType`.
+The package exports the functions `instrument(source, filename, options?)` and
+`coreVersion()`. It also exports the enums `CompatProfile` and
+`InstrumentSourceType`, and the string `__napiBindingTarget`, which the
+generated loader sets. The interfaces in `index.d.ts`, for example
+`InstrumentOptions` and `InstrumentResult`, exist as types only.
+
 `coverageMap` and `sourceMap` are JSON strings. `index.d.ts` describes each
 option. The `wallTime` option accepts `boolean | { sampleRate?: number }`. An
 unknown option is an error. A property with the value `undefined` counts as
