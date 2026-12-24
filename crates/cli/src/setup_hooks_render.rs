@@ -63,10 +63,88 @@ pub enum GateScope {
     User,
 }
 
+/// Normalized SHA-256 digests of the untouched gate scripts of the releases
+/// before v3.49.0. These releases wrote one script for both install scopes,
+/// and had no gate for `shell_event`.
+const KNOWN_UNSCOPED_GATE_SHA256: &[&str] = &[
+    // v2.46.0 to v2.48.0
+    "96c07d34dc4e86fd8b4273d1556a3d53921dbbd95f1a767355f106322ceade3d",
+    // v2.48.1 to v2.93.0
+    "d8f36cdcdef62b1091831b487d5761d9e4e4e6c69d41d80dd5cdaf224b01b01f",
+    // v2.94.0 to v3.12.0
+    "c05acb68e24fdab8732cb4dd5a5cbf1393e1de05cc4632a88d64933795816032",
+    // v3.13.0 to v3.21.0
+    "61ac304d7c2bbd941cd499bde19993d84297629590df2486cb78c700cdb602ab",
+    // v3.22.0 to v3.31.0
+    "cad0d889dc47ce6d323f43121eeb4b6896f16e9437cdb42d69171f8b4ec3e229",
+    // v3.32.0
+    "15ab529b17c8c2c9b1feb2aec896855de22107b213c8e7d52c39e483362c1dda",
+    // v3.33.0 to v3.33.1
+    "186e1e4550c93c7edf77af3116813c80b9dfe8dc075a8d90d8c33fb4fb3cfae3",
+    // v3.34.0 to v3.35.0
+    "923522f41197bd76f829a7b2c4adf2298d0d1b9087caf0038038a66184cd4249",
+    // v3.36.0 to v3.37.0
+    "7a5cb2f9889402cab6730c88dda4bd7c07c0dd3a90d2f0cac7a78c360ab28152",
+    // v3.38.0 to v3.39.0
+    "f294c7561680268eea0019c5482bc300fd4a2dcc0044e22ce4b4655daff52872",
+    // v3.40.0 to v3.42.0
+    "b778e9378535c165afaf3f1b7de8ceee4f800c88dc05fda5f93f74e94f06a42f",
+    // v3.43.0 to v3.43.2
+    "167952cdcc2923f2bf11b68b710172f40c9a2ef0d3205f9198569cfced225858",
+    // v3.44.0
+    "fd3790200e1a198277e85631a5ec8084cfe3af96239e363ed6321156fed011fb",
+    // v3.45.0 to v3.48.0
+    "c8d23573457b56049a4796a55784657aad3f538fee2b7cd006cf9cca833af960",
+];
+
 /// Normalized SHA-256 digests of untouched historical gate templates, paired
 /// with their expected scope and `shell_event` flag.
 const KNOWN_HISTORICAL_GATE_SHA256: &[(&str, GateScope, bool)] = &[
-    // v3.59.1
+    // v3.49.0
+    (
+        "05f380727f9dd6bd39692fa91d1af3f9b15c1dc9fae916214c2429272ef8684e",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "f5934a2a6cc17023ce3d6d4f580c593160cf1e2179b567751abc43e5d593b8b7",
+        GateScope::User,
+        false,
+    ),
+    // v3.50.0 to v3.51.0
+    (
+        "56b653850ba048db11ec4a6211a0dd0e81b80f14a3446c7f2bbea9e86c852fdc",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "14639d27f6aa3b1df01c19e38d1068fa360938beeccf0facbf70748f66c9f288",
+        GateScope::User,
+        false,
+    ),
+    // v3.52.0
+    (
+        "00b8ec15114153883865f2481bda9e2467ce06eb017298fbdb5091520c238a47",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "1ed8544bc78fb6e1cc094cb8435d13c78dbc1c083175e0d2a73f7c737572181a",
+        GateScope::User,
+        false,
+    ),
+    // v3.53.0
+    (
+        "ac35040090c4b681acd0ce2176e164039bfa8f7ca3e54d57f9b70387d80c57e8",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "e24d06fd565fddaf249fd7a000c3512482d27154d0f2f61c3de94a9f4987ed0d",
+        GateScope::User,
+        false,
+    ),
+    // v3.54.0 to v3.59.1
     (
         "d561c3ced0d5d68ead83517aa2f08596fb6549db17a5216bfedd2b563b2ef2db",
         GateScope::Project,
@@ -153,6 +231,9 @@ pub fn is_unmodified_gate_script(script: &str, scope: GateScope, shell_event: bo
         return true;
     }
     let digest = normalized_gate_sha256(script, user);
+    if !shell_event && KNOWN_UNSCOPED_GATE_SHA256.contains(&digest.as_str()) {
+        return true;
+    }
     KNOWN_HISTORICAL_GATE_SHA256
         .iter()
         .any(|&(known, known_scope, known_event)| {

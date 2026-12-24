@@ -356,7 +356,7 @@ test("resolveTypeAwareCompanion accepts only an exact matching package", (t) => 
 // devDependency only into the project node_modules, where the wrapper package
 // cannot resolve it, so the launcher also resolves from the project root. It
 // accepts that companion only when the running `fallow` package is in the same
-// node_modules tree, so a global install never runs a project's companion.
+// node_modules tree.
 function writeProjectCompanion(t, version) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-type-aware-project-"));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -499,6 +499,77 @@ test("missingPlatformPackageMessage names the detected libc and the reinstall fl
   assert.doesNotMatch(
     missingPlatformPackageMessage("@fallow-cli/darwin-arm64", undefined),
     /--libc/,
+  );
+});
+
+// Bun with `linker = "isolated"` and `globalStore = true`: each project links
+// its packages to separate directories of one shared store (issue #7410).
+function writeBunStoreProjects(t, version) {
+  const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fallow-bun-store-")));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const storePackage = (store, name) => {
+    const dir = path.join(work, store, `${name}@${version}-0a1b2c`, "node_modules", name);
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version }));
+    fs.writeFileSync(path.join(dir, `${name}.mjs`), "#!/usr/bin/env node\n");
+    return dir;
+  };
+  const project = (name, links) => {
+    const nodeModules = path.join(work, name, "node_modules");
+    fs.mkdirSync(nodeModules, { recursive: true });
+    for (const [link, target] of Object.entries(links)) {
+      fs.symlinkSync(target, path.join(nodeModules, link), "junction");
+    }
+    return {
+      root: path.join(work, name),
+      startedPath: path.join(nodeModules, "fallow", "bin", "fallow"),
+    };
+  };
+  const fallow = storePackage("links", "fallow");
+  const companion = storePackage("links", "fallow-type-aware");
+  const foreign = storePackage("other-links", "fallow-type-aware");
+  const command = path.join(work, "bin", "fallow");
+  return {
+    launcherDir: path.join(fallow, "scripts"),
+    companion: path.join(companion, "fallow-type-aware.mjs"),
+    command,
+    linkCommand: (target) => {
+      fs.mkdirSync(path.dirname(command), { recursive: true });
+      fs.rmSync(command, { force: true });
+      fs.symlinkSync(path.join(target.root, "node_modules", "fallow"), command, "junction");
+    },
+    own: project("own", { fallow, "fallow-type-aware": companion }),
+    withoutCompanion: project("without", { fallow }),
+    foreignCompanion: project("foreign", { fallow, "fallow-type-aware": foreign }),
+  };
+}
+
+test("resolveTypeAwareCompanion uses the Bun global store only for the project that started fallow", (t) => {
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  const { launcherDir, companion, command, linkCommand, own, withoutCompanion, foreignCompanion } =
+    writeBunStoreProjects(t, "3.8.0");
+  const resolve = (version, cwd, startedPath) =>
+    resolveTypeAwareCompanion(version, undefined, undefined, cwd.root, launcherDir, startedPath);
+
+  assert.equal(resolve("3.8.0", own, own.startedPath), companion);
+  assert.equal(resolve("3.9.0", own, own.startedPath), undefined, "another version");
+  assert.equal(
+    resolve("3.8.0", own, withoutCompanion.startedPath),
+    undefined,
+    "the fallow of another install, from the same store, in this project",
+  );
+  linkCommand(withoutCompanion);
+  assert.equal(resolve("3.8.0", own, command), undefined, "a global fallow in this project");
+  linkCommand(own);
+  assert.equal(
+    resolve("3.8.0", withoutCompanion, command),
+    companion,
+    "a global fallow with its own companion",
+  );
+  assert.equal(
+    resolve("3.8.0", foreignCompanion, foreignCompanion.startedPath),
+    undefined,
+    "a companion outside the store of the running fallow",
   );
 });
 

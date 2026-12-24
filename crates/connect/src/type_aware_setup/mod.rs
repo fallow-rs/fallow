@@ -66,6 +66,10 @@ fn bundle_keys() -> ReleaseKeys {
     }
 }
 
+/// The host command that reports whether the installed companion is usable.
+/// The host rejects the path `type-aware status` without `setup`.
+pub const HOST_STATUS_COMMAND: [&str; 3] = ["setup", "type-aware", "status"];
+
 /// Inputs of `fallow setup type-aware setup`.
 pub struct SetupInput<'a> {
     pub root: &'a Path,
@@ -182,14 +186,8 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
 fn verify_install(input: &SetupInput<'_>, target: &Path) -> ExitCode {
     let mut command = std::process::Command::new(input.core_path);
     command
-        .args([
-            "type-aware",
-            "status",
-            "--format",
-            "json",
-            "--quiet",
-            "--root",
-        ])
+        .args(HOST_STATUS_COMMAND)
+        .args(["--format", "json", "--quiet", "--root"])
         .arg(input.root)
         .env("FALLOW_TELEMETRY", "off")
         .env_remove("FALLOW_TELEMETRY_DEBUG");

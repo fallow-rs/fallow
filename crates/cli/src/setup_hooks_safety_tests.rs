@@ -382,6 +382,8 @@ fn render_historical_template(template: &str, user: bool, shell_event: bool) -> 
 fn assert_historical_template_round_trip(rev: &str, template: &str, has_event: bool) {
     use super::{GateScope, is_unmodified_gate_script};
 
+    // Releases before v3.49.0 wrote one script for both scopes.
+    let has_scope = template.contains("@@FALLOW_GATE_SCOPE@@");
     let events: &[bool] = if has_event { &[false, true] } else { &[false] };
     for &shell_event in events {
         for (user, scope, opposite) in [
@@ -393,9 +395,10 @@ fn assert_historical_template_round_trip(rev: &str, template: &str, has_event: b
                 is_unmodified_gate_script(&rendered, scope, shell_event),
                 "untouched {rev} (user={user}, shell_event={shell_event}) must be recognized"
             );
-            assert!(
-                !is_unmodified_gate_script(&rendered, opposite, shell_event),
-                "wrong scope for {rev} must be rejected"
+            assert_eq!(
+                is_unmodified_gate_script(&rendered, opposite, shell_event),
+                !has_scope,
+                "only a template with a scope is rejected in the other scope: {rev}"
             );
             let edited = format!("{rendered}\n# local note\n");
             assert!(
@@ -427,8 +430,30 @@ fn assert_historical_template_round_trip(rev: &str, template: &str, has_event: b
 }
 
 #[test]
-fn untouched_historical_v3_and_pre_7124_gate_templates_upgrade_and_uninstall() {
-    for (rev, has_event) in [("v3.59.1", false), ("2bd9b12ed19", true)] {
+fn untouched_historical_gate_templates_upgrade_and_uninstall() {
+    // The first release of each template.
+    for (rev, has_event) in [
+        ("v2.46.0", false),
+        ("v2.48.1", false),
+        ("v2.94.0", false),
+        ("v3.13.0", false),
+        ("v3.22.0", false),
+        ("v3.32.0", false),
+        ("v3.33.0", false),
+        ("v3.34.0", false),
+        ("v3.36.0", false),
+        ("v3.38.0", false),
+        ("v3.40.0", false),
+        ("v3.43.0", false),
+        ("v3.44.0", false),
+        ("v3.45.0", false),
+        ("v3.49.0", false),
+        ("v3.50.0", false),
+        ("v3.52.0", false),
+        ("v3.53.0", false),
+        ("v3.54.0", false),
+        ("2bd9b12ed19", true),
+    ] {
         let Ok(out) = std::process::Command::new("git")
             .args([
                 "show",

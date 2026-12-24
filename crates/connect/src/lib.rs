@@ -36,6 +36,7 @@ pub mod license;
 mod retry_policy;
 mod server_text;
 pub use background::wait_for_background_tls;
+pub use type_aware_setup::HOST_STATUS_COMMAND;
 mod ci;
 mod ci_input_file;
 mod ci_plan;
