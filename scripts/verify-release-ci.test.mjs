@@ -136,7 +136,6 @@ test("ignores pull request runs and the release workflows", () => {
     run("bench.yml", { event: "pull_request", conclusion: "failure" }),
     run("release.yml", { event: "workflow_dispatch", conclusion: "failure" }),
     run("release-published.yml", { event: "release", conclusion: "failure" }),
-    run("release-instrument.yml", { event: "workflow_dispatch", conclusion: "failure" }),
   ];
   assert.equal(evaluateRuns(runs, { required: REQUIRED }).state, "pass");
 });

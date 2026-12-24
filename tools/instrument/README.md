@@ -3,29 +3,17 @@
 Coverage instrumentation for JavaScript and TypeScript, with optional wall-time
 sampling per function. It is a native Node.js package.
 
-Use `@fallow-cli/instrument` when you want wall-time sampling per function, for
-example with `@fallow-cli/beacon`. Use
-[`oxc-coverage-instrument`](https://github.com/fallow-rs/oxc-coverage) when you
-need coverage without wall-time sampling, or when you need its adapters,
-reports, remap functions, or WebAssembly.
+`instrument` is a drop-in replacement for the function of the same name in
+[`oxc-coverage-instrument`](https://github.com/fallow-rs/oxc-coverage) 0.24.0.
+The code, the coverage map and the source map are byte-identical. This package
+adds the `wallTime` option.
 
-`instrument` accepts each option of `instrument` in `oxc-coverage-instrument`
-0.24.0 except `functionIdentityOverlay`. That version is the last one with
-`wallTime`. Without `wallTime`, the code, the coverage map, and the source map are
-byte-identical to the output of `oxc-coverage-instrument` 0.24.0.
-
-## Install
+The package is not published to npm. Build it from this directory:
 
 ```bash
-npm install --save-dev @fallow-cli/instrument
+npm ci --ignore-scripts
+npm run build
 ```
-
-The package needs Node.js 22 or later. It also loads in Bun.
-
-npm installs one prebuilt native binary for your platform through an optional
-dependency. Supported platforms are macOS (`arm64`, `x64`), Linux glibc
-(`arm64`, `x64`), Linux musl (`arm64`, `x64`), and Windows (`arm64`, `x64`).
-There is no WebAssembly build.
 
 ## Usage
 
@@ -39,33 +27,20 @@ const { code, coverageMap, sourceMap } = instrument(source, "/repo/src/cart.ts",
 });
 ```
 
-The package exports `instrument(source, filename, options?)` and
-`coreVersion()`, and the enums `CompatProfile` and `InstrumentSourceType`.
 `coverageMap` and `sourceMap` are JSON strings. `index.d.ts` describes each
-option. The `wallTime` option accepts `boolean | { sampleRate?: number }`. An
-unknown option is an error. A property with the value `undefined` counts as
-absent.
+option. An unknown option is an error. A property with the value `undefined`
+counts as absent.
 
-At runtime, sampled calls write wall-time totals to
-`globalThis.__fallow_wall_time__`. `@fallow-cli/beacon` reads this data when you
-use `withWallTime` from `@fallow-cli/beacon/wall-time`, or when you pass
-`captureWallTime: true` to `createNodeBeacon`.
+### Differences from `oxc-coverage-instrument`
 
-## Migration from `oxc-coverage-instrument`
+- The option `functionIdentityOverlay` does not exist, so it is an error.
+- The package has only `instrument` and `coreVersion`. The adapters for Vitest,
+  Karma and Babel, the reports, and the remap functions stay in
+  `oxc-coverage-instrument`.
+- There is no WebAssembly build. The package supports macOS, Linux (glibc and
+  musl) and Windows, on x64 and arm64.
 
-`oxc-coverage-instrument` 0.25.0 and later do not have the `wallTime` option. If
-you used `wallTime` with `oxc-coverage-instrument` 0.24 or older, change the
-import specifier to `@fallow-cli/instrument`. The options and the shape of the
-result stay the same.
-
-These differences apply:
-
-- The option `functionIdentityOverlay` does not exist in this package, so it is
-  an error.
-- The Vitest, Karma, and Babel adapters, the reports, and the remap functions
-  are not in this package. They stay in `oxc-coverage-instrument`.
-
-## Use together with `oxc-coverage-instrument`
+### Use together with `oxc-coverage-instrument`
 
 Two instrumenters give a function the same name and the same `fnMap` id only when
 they contain the same version. `coreVersion()` returns the version of
@@ -156,17 +131,6 @@ when all these conditions are true:
 
 Each other call measures until the return and returns the original value. A promise
 that never settles gives no sample.
-
-## Build from source
-
-Run these commands in `tools/instrument` in the
-[`fallow-rs/fallow`](https://github.com/fallow-rs/fallow/tree/main/tools/instrument)
-repository:
-
-```bash
-npm ci --ignore-scripts
-npm run build
-```
 
 ## Source of the code
 
