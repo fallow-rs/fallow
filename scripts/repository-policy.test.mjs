@@ -468,7 +468,11 @@ test("NAPI package pins every fallow-owned dependency to its own version", () =>
 });
 
 test("published Node packages and Action smoke tests use Node 22", () => {
-  const packagePaths = ["npm/fallow/package.json", "crates/napi/package.json"];
+  const packagePaths = [
+    "npm/fallow/package.json",
+    "crates/napi/package.json",
+    "tools/instrument/package.json",
+  ];
 
   for (const path of packagePaths) {
     assert.equal(readJson(path).engines.node, ">=22", path);

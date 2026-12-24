@@ -2653,6 +2653,9 @@ test("CI builds and tests the instrument package", () => {
   ]) {
     assert.ok(job.includes(`run: ${command}\n`), command);
   }
+  // A packing error must fail the pull request, not the release run.
+  assert.match(job, /node scripts\/pack\.mjs --version "\$version"/u);
+  assert.match(job, /node scripts\/test-tarballs\.mjs --tarballs "\$tarballs"/u);
   // The parity test needs the platform binary of the reference package, which
   // is an optional dependency.
   assert.doesNotMatch(job, /run: npm ci .*--omit/u);
@@ -2670,10 +2673,95 @@ test("the instrument package has one instrumenter version", () => {
   const pinned = /^oxc_coverage_instrument = \{ version = "=([^"]+)"/mu.exec(cargo)?.[1];
 
   // The parity test is valid only when both sides have the same version.
+  assert.ok(pinned);
   assert.equal(manifest.devDependencies["oxc-coverage-instrument"], pinned);
+  assert.equal(/^oxc_coverage_transform = "=([^"]+)"/mu.exec(cargo)?.[1], pinned);
   assert.equal(/^version = "([^"]+)"/mu.exec(cargo)?.[1], manifest.version);
-  // No workflow publishes the package.
+  // Only the tarballs of scripts/pack.mjs hold the addons, so npm must refuse
+  // a publication from the directory itself.
   assert.equal(manifest.private, true);
+
+  // One pull request moves the pins together, so Dependabot moves none.
+  const blocks = readFileSync(".github/dependabot.yml", "utf8")
+    .split(/^ {2}- package-ecosystem: /mu)
+    .filter((block) => /^ {4}directory: \/tools\/instrument$/mu.test(block));
+  const ignored = Object.fromEntries(
+    blocks.map((block) => [
+      block.split("\n", 1)[0],
+      Array.from(block.matchAll(/dependency-name: ['"]?([^'"\s]+)/gu), (match) => match[1]),
+    ]),
+  );
+  assert.ok(ignored.cargo?.includes("oxc_*"));
+  assert.ok(ignored.npm?.includes("oxc-coverage-instrument"));
+});
+
+test("the instrument release publishes only an approved run", () => {
+  const workflow = readWorkflow(".github/workflows/release-instrument.yml");
+  const names = Array.from(
+    indentedBlock(workflow, "jobs", 0).matchAll(/^ {2}([\w-]+):$/gmu),
+    (match) => match[1],
+  );
+  const jobs = Object.fromEntries(names.map((name) => [name, indentedBlock(workflow, name, 2)]));
+  const having = (pattern) => names.filter((name) => pattern.test(jobs[name]));
+
+  // A tag or push trigger publishes without a dispatch by a maintainer.
+  assert.deepEqual(
+    Array.from(indentedBlock(workflow, "on", 0).matchAll(/^ {2}(\w+):$/gmu), (match) => match[1]),
+    ["workflow_dispatch"],
+  );
+  assert.match(workflow, /^permissions: \{\}$/mu);
+
+  // A dry run skips these jobs, so it needs no person and no credential.
+  const privileged = ["release-approval", "publish", "tag"];
+  assert.deepEqual(having(/^ {4}if: \$\{\{ inputs\.publish \}\}$/mu), privileged);
+  assert.deepEqual(having(/^ {4}environment:/mu), ["release-approval", "publish"]);
+  assert.deepEqual(having(/id-token: write/u), ["publish"]);
+  assert.deepEqual(having(/contents: write/u), ["tag"]);
+  assert.doesNotMatch(workflow, /secrets\.|--allow-stage-publish/u);
+  for (const name of names.filter((job) => !privileged.includes(job))) {
+    assert.match(jobs[name], /^ {4}permissions:\n {6}contents: read\n(?! {6}\S)/mu, name);
+    for (const need of jobNeeds(jobs[name])) {
+      assert.ok(!privileged.includes(need), `${name} must not wait for ${need}`);
+    }
+  }
+
+  // The publish job runs after all tests and installs no dependency.
+  assert.deepEqual(jobNeeds(jobs.publish).toSorted(), [
+    "context",
+    "pack",
+    "release-approval",
+    "smoke",
+    "validate",
+  ]);
+  assert.doesNotMatch(jobs.publish, /npm (?:ci|install)|npx /u);
+  assert.ok(jobNeeds(jobs.tag).includes("publish"));
+  // `inputs.version` is free text, so no shell line may contain it.
+  assert.deepEqual(
+    Array.from(
+      workflow.matchAll(/^.*\$\{\{ inputs\.version \}\}.*$/gmu),
+      ([line]) => line.trim().split(":", 1)[0],
+    ),
+    ["run-name", "VERSION", "VERSION"],
+  );
+});
+
+test("the instrument release builds and tests each platform package", async () => {
+  const { PLATFORM_PACKAGES, ROOT_PACKAGE } =
+    await import("../tools/instrument/scripts/packages.mjs");
+  const workflow = readWorkflow(".github/workflows/release-instrument.yml");
+  const expected = PLATFORM_PACKAGES.map((name) => name.slice(ROOT_PACKAGE.length + 1));
+  const { napi } = JSON.parse(readFileSync("tools/instrument/package.json", "utf8"));
+  const matrixOf = (job, field) =>
+    Array.from(
+      indentedBlock(workflow, job, 2).matchAll(new RegExp(`^ +(?:- )?${field}: (\\S+)$`, "gmu")),
+      (match) => match[1],
+    ).filter((value) => !value.startsWith("$"));
+
+  assert.deepEqual(matrixOf("build", "platform").toSorted(), expected.toSorted());
+  assert.deepEqual(matrixOf("build", "target").toSorted(), napi.targets.toSorted());
+  assert.deepEqual([...new Set(matrixOf("smoke", "platform"))].toSorted(), expected.toSorted());
+  // The floor of `engines.node`.
+  assert.match(indentedBlock(workflow, "smoke", 2), /node-version: '22'/u);
 });
 
 test("CI runs clippy on the similar-code sidecar workspace", () => {

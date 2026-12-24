@@ -1301,3 +1301,176 @@ runs. The gate fails when these conditions occur:
 
 Do not report a release complete while any publication, public release-note,
 registry, companion, deployment, or post-release verification gate is pending.
+
+## Instrument package
+
+`@fallow-cli/instrument` in `tools/instrument` has its own version and its own
+workflow, `release-instrument.yml`. A Fallow release does not include it, and
+it has no GitHub Release. A release publishes nine npm packages with one
+version: the root package and eight platform packages with the native addon.
+
+The workflow accepts the version of `tools/instrument/package.json`, which
+gets the dist-tag `latest`. It also accepts a release candidate of that
+version, for example `0.1.0-rc.0`, which gets the dist-tag `next`. A release
+candidate needs no commit.
+
+`scripts/pack.mjs` writes the version and the `optionalDependencies` into the
+tarballs. The tracked `package.json` keeps `private: true`, because the
+directory holds no addon and a direct `npm publish` would ship a broken
+package.
+
+### Dry run
+
+A run with `publish=false` needs no approval and no credential. It works on
+each branch. It builds the eight addons, packs the nine tarballs and runs the
+package tests against the tarballs on each platform. Use it before each release:
+
+```bash
+gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+  -f version=0.1.0-rc.0 -f publish=false
+gh run list --repo fallow-rs/fallow --workflow release-instrument.yml --limit 3
+```
+
+### First publication
+
+npm accepts a trusted publisher only for a package that exists. So a
+maintainer publishes the release candidate from a terminal, and the workflow
+publishes the release. Use npm 11.15.0 or later, and an npm account that can
+publish to the `@fallow-cli` scope.
+
+| Step | Who can do it |
+|---|---|
+| 1. Dry run and download | A person or a script with write access to the repository. No npm credential |
+| 2. Publish the release candidate | An interactive login with 2FA. A granular access token with "Bypass 2FA" and write access to the scope also works. npm plans to remove direct publication with these tokens in January 2027 |
+| 3. Add the trusted publishers | Only an interactive login with 2FA. npm refuses a token that bypasses 2FA |
+| 4. Disallow tokens | An interactive login with 2FA. A token that bypasses 2FA is not verified for this step |
+| 5. Publish the release | A person who can approve `release-approval`. No npm credential |
+
+1. Run the dry run above with `0.1.0-rc.0`. Require a green run, then download
+   its tarballs:
+
+   ```bash
+   run_id="$(gh run list --repo fallow-rs/fallow --workflow release-instrument.yml \
+     --branch main --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')"
+   gh run watch "$run_id" --repo fallow-rs/fallow --exit-status
+   gh run download "$run_id" --repo fallow-rs/fallow \
+     --name instrument-tarballs --dir /tmp/instrument-tarballs
+   ```
+
+2. Publish the nine tarballs from the root of an updated `main` checkout. The
+   script publishes the root package last. After a failure, run it again: it
+   skips each package that npm has with the same bytes.
+
+   ```bash
+   npm --version
+   npm login
+   node tools/instrument/scripts/publish.mjs \
+     --tarballs /tmp/instrument-tarballs --version 0.1.0-rc.0 --tag next
+   npm view @fallow-cli/instrument dist-tags
+   ```
+
+   Until step 5, `latest` can also name the release candidate.
+
+3. Add the trusted publisher to each package. npm asks for 2FA at the first
+   call. Select the option that skips 2FA for the next five minutes. A new
+   trusted publisher expires when no publication uses it within two days, so
+   do step 5 within two days.
+
+   ```bash
+   cd tools/instrument
+   packages="$(node -e 'import("./scripts/packages.mjs").then((m) => console.log(m.PACKAGES.join("\n")))')"
+   for name in $(echo "$packages"); do
+     npm trust github "$name" --repo fallow-rs/fallow --file release-instrument.yml \
+       --env release --allow-publish --yes
+     sleep 2
+   done
+   for name in $(echo "$packages"); do npm trust list "$name"; done
+   ```
+
+4. Require 2FA and disallow tokens for each package. A trusted publisher still
+   works with this setting. Use the shell of step 3:
+
+   ```bash
+   for name in $(echo "$packages"); do npm access set mfa=publish "$name"; done
+   ```
+
+5. Publish the release, then approve the `release-approval` review of the run:
+
+   ```bash
+   gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+     -f version=0.1.0 -f publish=true
+   ```
+
+   The run publishes the packages and creates the tag `instrument-v0.1.0`.
+
+6. Check the public package in an empty directory:
+
+   ```bash
+   cd "$(mktemp -d)" && npm init -y >/dev/null
+   npm install @fallow-cli/instrument@0.1.0
+   npm audit signatures
+   node -e 'console.log(require("@fallow-cli/instrument").coreVersion())'
+   npm view @fallow-cli/instrument dist-tags
+   ```
+
+### Later releases
+
+1. Merge a pull request that sets the new version in
+   `tools/instrument/package.json`, `package-lock.json`, `Cargo.toml` and
+   `Cargo.lock`, and builds `index.js` again:
+
+   ```bash
+   cd tools/instrument
+   npm version --no-git-tag-version <version>
+   # Set the same version in [workspace.package] of Cargo.toml.
+   npm run build:debug
+   npm test
+   ```
+
+2. Do step 5 and step 6 of the first publication with the new version. A new
+   platform package first needs steps 2 to 4 for its own name.
+
+When the run fails after a part of the packages is public, run the failed jobs
+again. The `publish` job skips each package that npm has with the same bytes.
+Do not start a new run for the same version: a new build can give other bytes,
+and the job refuses them. When the tarball artifact is older than its seven
+days of retention, release the next version.
+
+When only the `tag` job fails and a second attempt does not help, a maintainer
+creates the tag on the commit of the run:
+
+```bash
+git tag -s instrument-v0.1.0 <commit> -m "instrument-v0.1.0"
+git push origin instrument-v0.1.0
+```
+
+### New coverage core version
+
+The core is `oxc_coverage_instrument` from `fallow-rs/oxc-coverage`. One pull
+request moves these pins together, and Dependabot ignores each of them:
+
+- `oxc_coverage_instrument` and `oxc_coverage_transform` in
+  `tools/instrument/Cargo.toml`;
+- the `oxc-coverage-instrument` development dependency in
+  `tools/instrument/package.json`;
+- the `oxc_*` crates in `tools/instrument/Cargo.toml`, when the new core
+  depends on another Oxc version. All must have the version of the core.
+
+```bash
+cd tools/instrument
+# First set the versions in Cargo.toml.
+cargo update -p oxc_coverage_instrument -p oxc_coverage_transform
+cargo tree -i oxc_ast
+npm install --save-dev --save-exact --ignore-scripts oxc-coverage-instrument@<version>
+npm run build:debug
+npm test
+```
+
+`cargo tree` fails when the build has two versions of `oxc_ast`. Change each core
+version and the source tag in `README.md`. Set a new package version in the
+same pull request, run the dry run on its branch, and release after the merge.
+
+The parity test compares the package with `oxc-coverage-instrument`, also with
+`wallTime`. That option is absent from version 0.25.0 and later. The pull
+request that moves past 0.24.0 must compare without `wallTime` only, and must
+keep the tests of the wall-time code that do not need the other package.
