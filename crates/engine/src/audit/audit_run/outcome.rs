@@ -515,6 +515,8 @@ struct VerdictFlags {
 ///
 /// Under `new-only`, an introduced finding gates. A worsened finding gates
 /// under `audit.worsened: error`, and gives at least `warn` under `warn`.
+/// A finding with a `gate_exemption` gives at least `warn` and never fails the
+/// verdict.
 fn complexity_verdict_flags(
     gate: AuditGate,
     worsened: AuditWorsened,
@@ -538,14 +540,16 @@ fn complexity_verdict_flags(
             .get(index)
             .is_some_and(crate::audit::audit_keys::ComplexityClass::is_worsened);
         let counts = !new_only || introduced || (is_worsened && worsened == AuditWorsened::Error);
-        if counts {
+        if counts && finding.gate_exemption.is_none() {
             if finding.blocks() {
                 flags.errors = true;
             } else {
                 flags.counted_warnings = true;
                 flags.warnings = true;
             }
-        } else if is_worsened {
+        } else if counts || is_worsened {
+            // An exempt finding never fails the verdict, also not under
+            // `--fail-on-findings`. It still gives at least `warn`.
             flags.warnings = true;
         }
     }

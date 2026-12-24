@@ -45,6 +45,7 @@ struct WorsenedRow<'a> {
     line: u32,
     name: &'a str,
     worsened: bool,
+    exempt: bool,
     metrics: &'a [fallow_output::WorsenedMetric],
     budget: Option<fallow_output::AuditBudget>,
 }
@@ -71,6 +72,7 @@ fn audit_worsened_lines(result: &AuditResult, health: &crate::health::HealthResu
                 name: &finding.name,
                 worsened: finding.attribution
                     == Some(fallow_output::AuditFindingAttribution::Worsened),
+                exempt: finding.gate_exemption.is_some(),
                 metrics: &finding.worsened_metrics,
                 budget: finding.audit_budget,
             };
@@ -128,7 +130,9 @@ fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditW
             ))
         ),
         _ => {
-            let note = if row.worsened {
+            let note = if row.worsened && row.exempt {
+                "worsened, not gated: test file"
+            } else if row.worsened {
                 worsened_class_label(mode)
             } else {
                 "introduced: a new limit or a higher tier"
@@ -144,8 +148,28 @@ fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditW
     }
 }
 
+/// How the worsened findings of the run take part in the verdict. A finding in
+/// a test file can be exempt from the gate.
+pub(super) fn worsened_note_label(result: &AuditResult) -> String {
+    let exempt = result.health.as_ref().map_or(0, |health| {
+        let worsened = Some(fallow_output::AuditFindingAttribution::Worsened);
+        let findings = health.report.findings.iter();
+        findings
+            .filter(|finding| finding.attribution == worsened && finding.gate_exemption.is_some())
+            .count()
+    });
+    let label = worsened_class_label(result.attribution.worsened);
+    if exempt == 0 {
+        label.to_owned()
+    } else if exempt >= result.attribution.complexity_worsened {
+        "worsened, not gated: test file".to_owned()
+    } else {
+        format!("{label}, {exempt} in test files not gated")
+    }
+}
+
 /// How a worsened finding takes part in the verdict, for human output.
-pub(super) const fn worsened_class_label(mode: AuditWorsened) -> &'static str {
+const fn worsened_class_label(mode: AuditWorsened) -> &'static str {
     match mode {
         AuditWorsened::Warn => "worsened: warn only, --worsened error gates it",
         AuditWorsened::Error => "worsened: gated by --worsened error",
