@@ -628,6 +628,18 @@ variables:
       # --- input rules: end ---
       check_input_rules gitlab "$FALLOW_COMMAND"
 
+      # An argument after `--` is a path, not an option.
+      read -ra CHECKED_ARGS <<< "${FALLOW_ARGS:-}"
+      for checked_arg in ${CHECKED_ARGS[@]+"${CHECKED_ARGS[@]}"}; do
+        case "$checked_arg" in
+          --) break ;;
+          --summary)
+            echo "ERROR: FALLOW_ARGS cannot contain --summary. The JSON report then has counts and no findings, and the template cannot make the MR comment or the Code Quality report. Remove --summary."
+            exit 2
+            ;;
+        esac
+      done
+
       # ── Auto changed-since in MR context ───────────────────────────
       if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$FALLOW_CHANGED_SINCE" ] && [ "$FALLOW_COMMAND" != "fix" ]; then
         if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
