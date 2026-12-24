@@ -437,10 +437,10 @@ impl ServerHost<'_> {
     fn call(
         &mut self,
         tool: &str,
-        params: serde_json::Value,
+        mut params: serde_json::Value,
         max_output_bytes: usize,
     ) -> Result<String, String> {
-        let tool = self.admit(tool, &params)?;
+        let tool = self.admit(tool, &mut params)?;
         self.spend(1)?;
         let config = params.as_object().and_then(ConfigArgument::of);
         dispatch_host_call(
@@ -465,13 +465,11 @@ impl ServerHost<'_> {
     fn batch(&mut self, calls: Vec<WireCall>, element_output_bytes: usize) -> Vec<WireOutcome> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
-        let configs: Vec<Option<ConfigArgument>> = calls
-            .iter()
-            .map(|call| call.params.as_object().and_then(ConfigArgument::of))
-            .collect();
-        for (index, call) in calls.into_iter().enumerate() {
-            match self.admit(&call.tool, &call.params) {
+        let mut configs = Vec::with_capacity(calls.len());
+        for (index, mut call) in calls.into_iter().enumerate() {
+            match self.admit(&call.tool, &mut call.params) {
                 Ok(tool) => {
+                    configs.push(call.params.as_object().and_then(ConfigArgument::of));
                     pending.push(PendingHostCall {
                         key: index.to_string(),
                         tool,
@@ -479,7 +477,10 @@ impl ServerHost<'_> {
                     });
                     outcomes.push(None);
                 }
-                Err(error) => outcomes.push(Some(WireOutcome::failed(error))),
+                Err(error) => {
+                    configs.push(None);
+                    outcomes.push(Some(WireOutcome::failed(error)));
+                }
             }
         }
         if !pending.is_empty()
@@ -515,7 +516,7 @@ impl ServerHost<'_> {
     }
 
     /// Resolve one host call and check that its tool and its root are allowed.
-    fn admit(&self, name: &str, params: &serde_json::Value) -> Result<CodeModeTool, String> {
+    fn admit(&self, name: &str, params: &mut serde_json::Value) -> Result<CodeModeTool, String> {
         let tool = CodeModeTool::resolve(name, params)?;
         if !self.access.tools.allows(tool.name()) {
             return Err(crate::scope::disabled_message(tool.name()));
@@ -897,6 +898,46 @@ mod tests {
             dispatched: MAX_HOST_CALLS,
             access: full_access(),
             cwd: Path::new("."),
+        }
+    }
+
+    /// The root check and the redaction of a config error must read the same
+    /// scope as the analysis.
+    #[test]
+    fn a_blank_scope_leaves_a_host_call_before_the_checks() {
+        let project = tempfile::tempdir().unwrap();
+        let server = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("package.json", r#"{"name":"blank"}"#),
+            (".fallowrc.json", r#"{"entry":5}"#),
+        ] {
+            std::fs::write(project.path().join(file), text).unwrap();
+        }
+        let roots = RootScope::for_listed(Some(&[project.path().to_path_buf()]), server.path());
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.roots = &roots;
+        host.cwd = server.path();
+        let broken = serde_json::json!({ "kind": "dead-code", "root": project.path() });
+        let outside = serde_json::json!({ "kind": "info" });
+        for (tool, plain, scope, text) in [
+            ("analyze", broken, "config", ".fallowrc.json"),
+            ("project", outside, "root", "FALLOW_MCP_ROOT_OUTSIDE_SCOPE"),
+        ] {
+            let mut blank = plain.clone();
+            blank[scope] = serde_json::json!(" ");
+            let expected = host.call(tool, plain, 1_000_000).unwrap_err();
+            assert!(expected.contains(text), "{expected}");
+            assert_eq!(
+                host.call(tool, blank.clone(), 1_000_000),
+                Err(expected.clone())
+            );
+            let call = WireCall {
+                tool: tool.to_string(),
+                params: blank,
+            };
+            let outcome = host.batch(vec![call], 1_000_000).remove(0);
+            assert_eq!(outcome.result, Err(expected));
         }
     }
 

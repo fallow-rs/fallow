@@ -1110,16 +1110,12 @@ pub fn inspect(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
         Target::Symbol { file, export_name } => api::InspectTarget::Symbol { file, export_name },
     };
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        let cache = api::context::resolve_analysis_root(analysis.root.as_deref())?.join(".fallow");
         let opts = api::InspectOptions {
             analysis,
             target,
             symbol_chain: input.symbol_chain.unwrap_or(false),
             cloud: false,
-            churn_cache_dir: input
-                .include_churn
-                .unwrap_or(false)
-                .then_some(cache.as_path()),
+            include_churn: input.include_churn.unwrap_or(false),
             analysis_run_id: None,
             max_file_size: None,
         };

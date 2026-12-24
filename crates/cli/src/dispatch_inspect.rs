@@ -79,15 +79,6 @@ fn dispatch_inspect_command(
         }
     };
 
-    let churn_run = if churn {
-        match dispatch.resolve_run() {
-            Ok(run) => Some(run),
-            Err(code) => return code,
-        }
-    } else {
-        None
-    };
-
     inspect::run_inspect(&inspect::InspectOptions {
         root: dispatch.root,
         config_path: dispatch.cli.config.as_ref(),
@@ -98,6 +89,7 @@ fn dispatch_inspect_command(
             ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
             QUIET: dispatch.quiet,
             SYMBOL_CHAIN: symbol_chain,
+            CHURN: churn,
         }),
         resolve: Some(&|| dispatch.resolve_run()),
         max_file_size: dispatch.cli.max_file_size,
@@ -108,10 +100,6 @@ fn dispatch_inspect_command(
         ),
         workspace: dispatch.cli.workspace.as_ref(),
         target,
-        churn_cache_dir: churn_run
-            .as_ref()
-            .map(|run| run.settings().cache_dir.value().as_path()),
-
         cloud: cloud.then_some(inspect::InspectCloudOptions { repo }),
         type_aware: dispatch.cli.type_aware_override(),
         type_aware_projects: &dispatch.cli.type_aware_project,

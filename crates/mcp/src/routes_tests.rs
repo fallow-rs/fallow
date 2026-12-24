@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::validation::{camel_to_snake, compact, compact_for_discovery};
-use super::{GROUPS, group, unknown_tool_message};
+use super::{GROUPS, drop_blank_scopes, group, unknown_tool_message};
 
 fn validate_err(tool: &str, args: &Value) -> (String, String) {
     let grp = group(tool).unwrap_or_else(|| panic!("missing group {tool}"));
@@ -802,4 +802,20 @@ fn non_negative_domain_bound_values_reach_tool_handlers_for_typed_error_codes() 
                 )
             });
     }
+}
+
+#[test]
+fn only_a_blank_optional_scope_is_dropped() {
+    let mut args = json!({
+        "root": "", "config": " ", "workspace": "\t", "changed_since": "",
+        "changed_workspaces": "", "base": "", "package": "", "coverage": "", "kind": "dead-code",
+    });
+    let args = args.as_object_mut().unwrap();
+    drop_blank_scopes(args);
+    assert_eq!(json!(args), json!({ "coverage": "", "kind": "dead-code" }));
+
+    let mut set = json!({ "root": ".", "base": "main", "workspace": null });
+    let before = set.clone();
+    drop_blank_scopes(set.as_object_mut().unwrap());
+    assert_eq!(set, before);
 }

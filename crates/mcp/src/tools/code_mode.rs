@@ -514,8 +514,8 @@ impl CodeModeState {
         } else {
             self.default_root.as_deref()
         };
-        let params = merge_default_root(params_json, root)?;
-        let tool = CodeModeTool::resolve(tool, &params)?;
+        let mut params = merge_default_root(params_json, root)?;
+        let tool = CodeModeTool::resolve(tool, &mut params)?;
         if let HostDispatch::Server(link) = &self.host
             && !link.allows(tool.name())
         {
@@ -1974,7 +1974,7 @@ mod tests {
         for (alias, name) in fallow_types::mcp_manifest::code_mode_allowlist() {
             let tool = CodeModeTool::resolve(
                 name,
-                &if name == "trace" {
+                &mut if name == "trace" {
                     serde_json::json!({"kind":"error"})
                 } else {
                     serde_json::json!({})

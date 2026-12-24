@@ -74,8 +74,9 @@ pub struct InspectOptions<'a> {
     pub target: InspectTarget,
     /// File size limit in MiB for each analysis.
     pub max_file_size: Option<u32>,
-    /// Cache location for target churn. None skips Git history.
-    pub churn_cache_dir: Option<&'a Path>,
+    /// Include the Git history of the target. The run settings choose the
+    /// cache folder.
+    pub include_churn: bool,
     /// Include callers and callees for a symbol.
     pub symbol_chain: bool,
     /// Request cloud evidence for a file.
@@ -148,6 +149,8 @@ struct Traces {
     file: Value,
     export: Option<InspectEvidenceSection>,
     impact: Result<Value, String>,
+    /// Cache folder of the resolved run. None skips Git history.
+    churn_cache_dir: Option<PathBuf>,
 }
 
 trait EvidenceSource: Sync {
@@ -283,7 +286,7 @@ fn collect_sections(
             Section::Complexity,
             InspectEvidenceScope::ProjectFilteredToFile,
         );
-        let churn = opts.churn_cache_dir.map(|dir| {
+        let churn = source.traces().churn_cache_dir.as_deref().map(|dir| {
             scope.spawn(move || {
                 collect_target_churn_section(root, file, dir, opts.analysis.no_cache)
             })
@@ -955,7 +958,7 @@ mod tests {
                 export_name: "missing".to_owned(),
             },
             max_file_size: None,
-            churn_cache_dir: None,
+            include_churn: false,
             cloud: false,
             symbol_chain: true,
             analysis_run_id: None,

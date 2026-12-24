@@ -1,4 +1,5 @@
 mod args;
+mod blank_scopes;
 #[cfg(unix)]
 mod cancellation;
 mod e2e;

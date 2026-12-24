@@ -104,6 +104,7 @@ pub fn create_inspect_benchmark_corpus(_root: &Path, _threads: usize) -> Inspect
             file,
             export: None,
             impact: Ok(json!({"in_diff":[INSPECT_BENCH_TARGET],"affected_not_shown":imported_by})),
+            churn_cache_dir: None,
         },
         sections,
     }
@@ -173,7 +174,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
             file: INSPECT_BENCH_TARGET.to_owned(),
         },
         max_file_size: None,
-        churn_cache_dir: None,
+        include_churn: false,
         symbol_chain: false,
         cloud: false,
         analysis_run_id: run_id,
