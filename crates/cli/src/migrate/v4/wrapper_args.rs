@@ -7,14 +7,16 @@ use super::{
 };
 use rustc_hash::FxHashSet;
 
+/// `known` is the command when its text is in the file and applies here.
 fn can_rewrite(
-    args: &str,
-    value: &str,
+    key: &KeyLine<'_>,
     selected: Option<&str>,
+    known: Option<&str>,
     unknown: bool,
     line: usize,
     notes: &mut Vec<Note>,
 ) -> bool {
+    let (args, value) = (key.key, key.value);
     let mut words = value.split_whitespace().take_while(|word| *word != "--");
     let summary = words.clone().any(|word| word == "--summary");
     let targeted = matches!(
@@ -32,15 +34,14 @@ fn can_rewrite(
         )
     );
     let dynamic = dynamic_value(value);
+    let hints = invocations::wrapper_hints(known, value).join(" ");
     if !unknown && !dynamic {
-        return summary || targeted;
+        return summary || targeted || !hints.is_empty();
     }
     if summary {
         notes.push((line, invocations::SUMMARY_NOTE.to_owned()));
     }
     let has_include_dupes = words.clone().any(|word| word == "--include-dupes");
-    let command = selected.filter(|_| !unknown);
-    let hints = invocations::wrapper_hints(command, value).join(" ");
     let affected = has_include_dupes
         || !hints.is_empty()
         || words.any(|word| {
@@ -884,7 +885,8 @@ impl CommandMode {
             self.note_inherited(lines, indices, (mode, brief), index + 1, notes);
         }
         if let Some((index, key)) = &extra {
-            if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
+            let known = selected.filter(|command| !shared && !dynamic_value(command));
+            if !can_rewrite(key, selected, known, unknown, index + 1, notes) {
                 return;
             }
         } else if unknown || list.as_deref() == Some("") {
@@ -984,6 +986,26 @@ mod tests {
             notes[0].1.contains("Remove `--baseline-mode count`"),
             "{notes:?}"
         );
+        let run = |command: &str, args: &str| {
+            let mut lines = [format!("command: {command}"), format!("args: {args}")];
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1],
+                ["command", "args"],
+                false,
+                &mut notes,
+            );
+            (lines[1].clone(), notes)
+        };
+        // A variable in the arguments does not hide the command.
+        let (_, notes) = run("fix", "--root $DIR --yes");
+        assert!(
+            notes[0].1.contains("--plan fallow-fix-plan.json"),
+            "{notes:?}"
+        );
+        let (line, _) = run("flags", "--output json --quiet");
+        assert_eq!(line, "args: --quiet");
     }
 
     #[test]

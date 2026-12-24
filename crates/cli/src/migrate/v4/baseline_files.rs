@@ -164,6 +164,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_removed_variable_gets_a_step_in_each_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let script = "# FALLOW_PRODUCTION_DUPES\nexport FALLOW_PRODUCTION_DUPES=true\n";
+        for (path, text) in [
+            ("ci.sh", script),
+            (
+                "package.json",
+                r#"{"scripts":{"a":"FALLOW_PRODUCTION_DUPES=1 fallow"}}"#,
+            ),
+            ("new.sh", "export FALLOW_PRODUCTION_DUPLICATION=true\n"),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let edited = [root.join("package.json")];
+        let candidates = [root.join("ci.sh"), root.join("new.sh")];
+        let steps = removed_variables(&Plan::new(&root), edited.iter(), &candidates);
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        for (step, place) in steps.iter().zip(["ci.sh:2: ", "package.json:1: "]) {
+            assert!(step.starts_with(place), "{step}");
+            assert!(
+                step.contains("Rename it to `FALLOW_PRODUCTION_DUPLICATION`"),
+                "{step}"
+            );
+        }
+    }
+
+    #[test]
     fn a_baseline_that_only_a_command_names_needs_a_note() {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();

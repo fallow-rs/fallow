@@ -299,6 +299,9 @@ pub(in super::super) fn wrapper_hints(command: Option<&str>, args: &str) -> Vec<
     for hint in &mut hints {
         if hint.ends_with("for `--output`.") {
             "Remove `--output`. The wrapper sets the format.".clone_into(hint);
+        } else if *hint == format!("Add `{REGRESSION_FILE}`.") {
+            *hint =
+                format!("If no other input names the regression file, add `{REGRESSION_FILE}`.");
         }
     }
     hints
@@ -414,6 +417,18 @@ mod tests {
         // The wrapper sets the format.
         let args = "--output json --baseline-mode count --score";
         assert_eq!(wrapper_args("health", "", args).unwrap().value, "--score");
+    }
+
+    #[test]
+    fn a_wrapper_hint_names_each_quoted_value() {
+        let args = "--ownership-emails \"hash\" --fail-on-regression";
+        assert_eq!(
+            super::wrapper_hints(Some("dead-code"), args),
+            [
+                "If no other input names the regression file, add `--regression-baseline fallow-regression.json`.",
+                "Use `--ownership-emails anonymized` for `--ownership-emails hash`.",
+            ]
+        );
     }
 
     #[test]
