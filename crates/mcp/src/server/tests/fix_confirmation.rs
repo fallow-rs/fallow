@@ -328,6 +328,23 @@ async fn legacy_accept_for_a_changed_plan_writes_nothing() {
     assert_eq!(library(&root), changed);
 }
 
+/// When the check of the plan after an accept fails, the client gets that
+/// error, not a report that the project changed.
+#[tokio::test]
+async fn legacy_accept_returns_the_error_of_a_failed_plan_check() {
+    let (_dir, root) = project();
+    let mut client = Client::start();
+    let request = legacy_form(&mut client, &root).await;
+    std::fs::write(root.join(".fallowrc.json"), "{").expect("break the config");
+    client
+        .send(json!({ "jsonrpc": "2.0", "id": request["id"], "result": accept() }))
+        .await;
+    let response = client.next(2).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(body(&response)["confirmation"].is_null(), "{response}");
+    assert!(library(&root).contains(UNUSED_EXPORT));
+}
+
 /// A plan with a skip that the dry run reports with exit 2 still reaches the
 /// form, and the form names the skip.
 #[tokio::test]
