@@ -513,13 +513,25 @@ The steps below publish a stable release. A release candidate
     VSIX publishers wait for that approval because the VS Code extension
     downloads its binary from the GitHub Release of its own version, and that
     release is created after the approval. Before approving, prove that the
-    staged bytes are the tarball this exact run built. One command does the
-    check and the approval:
+    staged bytes are the tarball this exact run built. Two modes run the same
+    checks:
 
-    ```bash
-    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
-      --commit "$RELEASE_COMMIT"
-    ```
+    - **Approve on npmjs.com (preferred):** run `--verify-only` (no 2FA) to
+      complete steps 1 to 3, then approve the verified stage on
+      `https://www.npmjs.com/package/fallow?activeTab=versions`:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --verify-only --version "$VERSION" \
+        --run "$RUN_ID" --commit "$RELEASE_COMMIT"
+      ```
+
+    - **Approve in the terminal:** omit `--verify-only` to also run
+      `npm stage approve` (npm asks for 2FA) and verify public provenance:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
+        --commit "$RELEASE_COMMIT"
+      ```
 
     `$RUN_ID` is the run that the dispatch started. Run `npm login` first
     when `npm whoami` fails. Start the script when the `Publish to npm` job

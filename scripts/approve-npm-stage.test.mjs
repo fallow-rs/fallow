@@ -343,3 +343,31 @@ test("approves a release candidate only on next, with latest at a stable release
     assert.equal(approved(calls), wasApproved ?? false, String(error));
   }
 });
+
+test("verify-only checks run, stage, digest and pinned packages without calling npm stage approve", async () => {
+  const workDirs = [];
+  const logs = [];
+  const { run, calls } = fakeRun({ stages: ["[]", stageList(stage())] });
+  const parsed = parseArguments([
+    "--version",
+    VERSION,
+    "--run",
+    RUN_ID,
+    "--commit",
+    COMMIT,
+    "--verify-only",
+  ]);
+  assert.equal(parsed.verifyOnly, true);
+  const result = await approveNpmStage(
+    { ...options, verifyOnly: true },
+    { ...deps(run, { workDirs }), log: (line) => logs.push(line) },
+  );
+  assert.equal(result.stageId, STAGE_ID);
+  assert.equal(result.approved, false);
+  assert.ok(!approved(calls), "verify-only must not call npm stage approve");
+  assert.ok(
+    logs.some((line) => line.includes("https://www.npmjs.com/package/fallow?activeTab=versions")),
+    `expected npmjs.com link in logs: ${logs.join("\n")}`,
+  );
+  assert.ok(workDirs.length > 0 && workDirs.every((dir) => !existsSync(dir)));
+});
