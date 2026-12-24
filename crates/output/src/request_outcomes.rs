@@ -346,6 +346,12 @@ impl RequestOutcomes {
         }
     }
 
+    /// The outcome of the request `name`, if the run received it.
+    #[must_use]
+    pub fn get(&self, name: RequestName) -> Option<&RequestOutcome> {
+        self.0.get(&name)
+    }
+
     /// Collapse an empty set to `None`, which is how the field stays absent on
     /// a run that was asked for nothing.
     #[must_use]

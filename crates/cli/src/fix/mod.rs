@@ -156,6 +156,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         seed: approval::config_seed,
         refine: approval::refine,
         reload: &reload,
+        stop: programmatic::FixStop::default(),
     };
     let result = if approved.is_none() && !opts.flags.contains(FixFlags::DRY_RUN) {
         confirm_and_apply(request)
@@ -231,7 +232,8 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
 }
 
 fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), ExitCode> {
-    let report = result.report();
+    let mut report = result.report();
+    report.request_outcomes = crate::requests::request_outcomes();
     if matches!(
         opts.output,
         OutputFormat::Json | OutputFormat::GithubSummary

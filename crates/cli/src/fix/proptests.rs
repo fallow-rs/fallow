@@ -179,6 +179,7 @@ fn fix(run: Runnable<'_>, mode: FixMode<'_>) -> Result<FixOutput, ProgrammaticEr
         seed: approval::config_seed,
         refine: approval::refine,
         reload: &|| unreachable!(),
+        stop: programmatic::FixStop::default(),
     })
 }
 

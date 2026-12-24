@@ -9,6 +9,7 @@ use crate::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
 use crate::dead_code::DeadCodeScope;
 use crate::fix_plan::content_hash as hash;
 use crate::fix_plan::{CapturedHashes, GraphFacts};
+use crate::programmatic::analysis_context::cancelled_error_message;
 use crate::resolved_run::Runnable;
 use crate::workspace_scope::WorkspaceScope;
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
@@ -285,6 +286,12 @@ pub(super) fn checked_results(
         .unwrap_or_default();
     drop(export_paths);
     if config.type_aware.enabled {
+        // The companion does not see the cancellation and can run for minutes.
+        if opts.stop.is_cancelled() {
+            return Err(cancelled_error_message(
+                "Fix cancelled before the type-aware check.",
+            ));
+        }
         (opts.refine)(config, &mut results, quiet)?;
     }
     crate::dead_code::stamp_missing_finding_ids(&mut results, &config.root);

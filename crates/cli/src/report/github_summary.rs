@@ -142,10 +142,7 @@ pub(crate) fn print_summary_with_mutation(
 /// renderer via [`EnvelopeKind::Fix`] (resolved by field detection), while the
 /// live `fallow fix` command calls this entry point.
 pub(crate) fn print_fix_summary(envelope: &Value, root: &Path) -> ExitCode {
-    let options = resolve_render_options(root);
-    let links = LinkContext::from_env(&options.rebase);
-    outln!("{}", render_summary(EnvelopeKind::Fix, envelope, &links));
-    ExitCode::SUCCESS
+    print_summary(EnvelopeKind::Fix, envelope, root)
 }
 
 /// Pure renderer, dispatching on the envelope family.

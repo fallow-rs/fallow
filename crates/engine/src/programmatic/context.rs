@@ -15,10 +15,18 @@ pub struct AnalysisContext {
     pub pool: rayon::ThreadPool,
     /// Placed patch, if any.
     pub diff: Option<DiffIndex>,
+    /// The text that `diff` came from, as read.
+    pub diff_text: Option<String>,
     /// Disposition of the requested diff.
     pub diff_request: Option<RequestOutcome>,
     /// Whether this call skips cached results.
     pub no_cache: bool,
+}
+
+/// A patch and the text that it came from.
+struct ReadDiff {
+    index: DiffIndex,
+    text: String,
 }
 
 impl AnalysisContext {
@@ -49,11 +57,13 @@ pub fn resolve_context(options: &AnalysisOptions) -> ProgrammaticResult<Analysis
                 .with_code("FALLOW_THREAD_POOL_INIT_FAILED")
                 .with_context("analysis.threads")
         })?;
-    let (diff, diff_request) = resolve_diff(options, &root)?;
+    let (read, diff_request) = resolve_diff(options, &root)?;
+    let (diff, diff_text) = read.map(|read| (read.index, read.text)).unzip();
     Ok(AnalysisContext {
         root,
         pool,
         diff,
+        diff_text,
         diff_request,
         no_cache: options.no_cache,
     })
@@ -163,9 +173,9 @@ fn resolve_programmatic_threads_with_host(
 fn resolve_diff(
     options: &AnalysisOptions,
     root: &Path,
-) -> ProgrammaticResult<(Option<DiffIndex>, Option<RequestOutcome>)> {
+) -> ProgrammaticResult<(Option<ReadDiff>, Option<RequestOutcome>)> {
     if let Some(path) = options.diff_file.as_deref() {
-        let index = load_explicit_diff_file(path, root)?;
+        let ReadDiff { index, text } = load_explicit_diff_file(path, root)?;
         let label = format!("diffFile {}", path.display());
         return Ok(
             match crate::diff_source::place_diff(
@@ -176,7 +186,7 @@ fn resolve_diff(
             ) {
                 Ok(index) => {
                     let request = diff_applied(label, &index);
-                    (Some(index), Some(request))
+                    (Some(ReadDiff { index, text }), Some(request))
                 }
                 Err(stand_down) => {
                     let (reason, message) = stand_down.into_parts();
@@ -199,7 +209,7 @@ fn resolve_diff(
 
 /// Load and place an ambient diff the way the CLI loads `$FALLOW_DIFF_FILE`,
 /// with the same label, so both routes publish the same outcome object.
-fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Option<RequestOutcome>) {
+fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<ReadDiff>, Option<RequestOutcome>) {
     let abs = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -213,11 +223,12 @@ fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Optio
             &crate::diff_source::diff_base_candidates(root),
             &label,
         )
+        .map(|index| ReadDiff { index, text })
     });
     match placed {
-        Ok(index) => {
-            let request = diff_applied(label, &index);
-            (Some(index), Some(request))
+        Ok(diff) => {
+            let request = diff_applied(label, &diff.index);
+            (Some(diff), Some(request))
         }
         Err(stand_down) => {
             let (reason, message) = stand_down.into_parts();
@@ -238,7 +249,8 @@ fn diff_applied(label: String, index: &DiffIndex) -> RequestOutcome {
     )
 }
 
-fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffIndex> {
+/// Read and parse an explicit patch. The caller still places its paths.
+fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<ReadDiff> {
     if path == Path::new("-") {
         return Err(ProgrammaticError::new(
             "`diff_file` does not support stdin; pass a file path",
@@ -304,7 +316,7 @@ fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffI
         .with_help("regenerate the file with plain `git diff`")
         .with_context("analysis.diffFile"));
     }
-    Ok(index)
+    Ok(ReadDiff { index, text })
 }
 
 #[cfg(test)]

@@ -169,7 +169,7 @@ impl TypedTool {
             | Self::CheckHealth
             | Self::FeatureFlags
             | Self::Combined => EnvScope::Ambient,
-            Self::Audit | Self::DecisionSurface => EnvScope::AuditBase,
+            Self::Audit | Self::DecisionSurface | Self::Security => EnvScope::DiffOnly,
             // These envelopes carry no `request_outcomes`, so a ref that
             // stood down would widen the result with nothing to say so: keep
             // the hard error of an explicit ref.
@@ -182,7 +182,7 @@ impl TypedTool {
             | Self::TraceDependency
             | Self::TraceClone => EnvScope::HardRef,
             // These tools take scope only from their own parameters.
-            Self::MutationPlan | Self::Security | Self::ImpactClosure => EnvScope::Own,
+            Self::MutationPlan | Self::ImpactClosure => EnvScope::Own,
         }
     }
 }
