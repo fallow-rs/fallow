@@ -176,6 +176,7 @@ mod tests {
                 "--no-type-aware",
                 "--type-aware-project",
                 "--type-aware-require",
+                "--type-aware-run-external-code",
             ] {
                 let already_invalid = command == "fallow" && flag == "--type-aware-project";
                 assert_eq!(

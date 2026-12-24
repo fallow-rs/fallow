@@ -1153,7 +1153,9 @@ pub(super) fn audit_base_snapshot_cache_key(
         head,
         type_aware,
     } = *request;
-    if opts.flags.contains(AuditFlags::NO_CACHE) {
+    // A content mapper is arbitrary code. No key can name each input that it
+    // reads, so a run that may load mappers does not reuse a base snapshot.
+    if opts.flags.contains(AuditFlags::NO_CACHE) || fallow_type_aware::external_code_permitted() {
         return Ok(None);
     }
     let Some(base_sha) = git_rev_parse(opts.root, base_ref) else {

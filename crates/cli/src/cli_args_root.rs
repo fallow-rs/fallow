@@ -622,6 +622,18 @@ pub struct GlobalArgs {
     )]
     pub type_aware_require: Option<TypeAwareRequireArg>,
 
+    /// Permit type-aware analysis to run the `contentMappers` packages of the
+    /// `tsconfig.json`, for example to load `.vue` files. The packages are code
+    /// that the project selects, so use this flag only for a project that you
+    /// trust. A config file or an environment variable cannot set it.
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        help_heading = "Type-aware"
+    )]
+    pub type_aware_run_external_code: bool,
+
     /// Disable incremental caching.
     #[arg(
         hide_short_help = true,

@@ -140,6 +140,11 @@ const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 /// sets it only for a root inside a base snapshot.
 const BASE_SNAPSHOT_ENV: &str = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
+/// The environment variable that permits the content mappers of the project.
+/// The environment of the companion is cleared first, so a value from the
+/// environment of fallow never reaches the companion.
+const RUN_EXTERNAL_CODE_ENV: &str = "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE";
+
 fn snapshot_pair(link: &fallow_config::SnapshotLink) -> Option<[&str; 2]> {
     Some([link.snapshot.to_str()?, link.checkout.to_str()?])
 }
@@ -184,6 +189,9 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
     command.env(SCOPE_ROOT_ENV, scope_root);
     if let Some(base_snapshot) = base_snapshot {
         command.env(BASE_SNAPSHOT_ENV, base_snapshot);
+    }
+    if super::external_code_permitted() {
+        command.env(RUN_EXTERNAL_CODE_ENV, "1");
     }
     if let Ok(backend) = selected_backend() {
         command.env(BACKEND_ENV, backend.family);

@@ -12,6 +12,7 @@ import {
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
+import { diagnosticText } from "./original-position.mjs";
 
 const { SymbolFlags } = sync;
 const {
@@ -40,7 +41,7 @@ const NAME_ONLY_BINDING_CODES = new Set([1100, 1101, 1102, 1212, 1213, 1214, 121
 // `export const arguments` under `// @ts-ignore` in an ambient file.
 const isSuppressedByDirective = (project, diagnostic) => {
   if (!NAME_ONLY_BINDING_CODES.has(diagnostic.code)) return false;
-  const text = project.program.getSourceFile(diagnostic.fileName)?.text;
+  const text = diagnosticText(project.program.getSourceFile(diagnostic.fileName), diagnostic);
   if (typeof text !== "string" || !Number.isInteger(diagnostic.pos)) return false;
   const lines = text.slice(0, diagnostic.pos).split(/\r?\n/u);
   for (let index = lines.length - 2; index >= 0; index -= 1) {
@@ -172,7 +173,12 @@ const truncateUnicode = (text, maxLength) => {
   return `${text.slice(0, end)}...`;
 };
 
-const formatDiagnosticMessage = (root, text) => {
+const MAPPERS_NOT_PERMITTED_CODE = 18068;
+const MAPPERS_NOT_PERMITTED_MESSAGE =
+  "Pass --type-aware-run-external-code to load the contentMappers of the tsconfig. The flag runs code that the project selects, so use it only for a project that you trust.";
+
+const formatDiagnosticMessage = (root, { code, text }) => {
+  if (code === MAPPERS_NOT_PERMITTED_CODE) return MAPPERS_NOT_PERMITTED_MESSAGE;
   const raw = typeof text === "string" ? text : String(text ?? "");
   let message = raw.replace(
     SINGLE_QUOTED_ABSOLUTE_PATH,
@@ -191,6 +197,9 @@ const diagnosticLine = (project, diagnostic) => {
     return undefined;
   }
   const sourceFile = project.program.getSourceFile(diagnostic.fileName);
+  if (sourceFile?.spanMap) {
+    return diagnosticText(sourceFile, diagnostic)?.slice(0, diagnostic.pos).split("\n").length;
+  }
   if (
     !sourceFile ||
     typeof sourceFile.text !== "string" ||
@@ -208,7 +217,7 @@ const sampleBlockingDiagnostics = (root, project, entries) =>
       const file = formatDiagnosticFile(root, diagnostic.fileName);
       const line = diagnosticLine(project, diagnostic);
       const code = Number.isInteger(diagnostic.code) ? diagnostic.code : 0;
-      const message = formatDiagnosticMessage(root, diagnostic.text);
+      const message = formatDiagnosticMessage(root, diagnostic);
       const pos =
         Number.isInteger(diagnostic.pos) && diagnostic.pos >= 0
           ? diagnostic.pos

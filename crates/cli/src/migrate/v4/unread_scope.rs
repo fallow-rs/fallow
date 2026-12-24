@@ -409,7 +409,10 @@ impl Report {
                     | SetupCoverage
             ),
             "--no-package-baselines" => matches!(self, Analysis | CloneTrace | Fix | Resolved),
-            "--type-aware" | "--no-type-aware" | "--type-aware-require" => {
+            "--type-aware"
+            | "--no-type-aware"
+            | "--type-aware-require"
+            | "--type-aware-run-external-code" => {
                 self.is_audit_mode()
                     || matches!(
                         self,

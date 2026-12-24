@@ -4229,6 +4229,92 @@
       }
     },
     {
+      "name": "--type-aware-run-external-code",
+      "type": "bool",
+      "required": false,
+      "description": "Permit type-aware analysis to run the `contentMappers` packages of the `tsconfig.json`, for example to load `.vue` files. The packages are code that the project selects, so use this flag only for a project that you trust. A config file or an environment variable cannot set it",
+      "possible_values": [
+        "true",
+        "false"
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "--no-cache",
       "type": "bool",
       "required": false,

@@ -35,6 +35,7 @@ export const symbolUseBatchState = (resolvedQueries, evidenceLimit, scopeFileIde
     evidenceByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, []])),
     totalByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, 0])),
     directFilesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
+    mappedUsesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
     aliasHopTotalByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, 0])),
     contractRelationsByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, []])),
     uncertaintiesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),

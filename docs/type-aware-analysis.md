@@ -280,6 +280,68 @@ version. Fallow reads the
 selection once per process and rejects an unknown or non-Unicode value before
 it starts the companion.
 
+### Content mappers and external code
+
+TypeScript 7.1 and tsrs can load a file such as `App.vue` through a content
+mapper. The `contentMappers` list of the `tsconfig.json` names a package, and
+the backend starts the program of that package. The project selects this
+program, so fallow does not run it by default. The backend then reports TS18068,
+and the project result is `unavailable`.
+
+`--type-aware-run-external-code` gives the permission:
+
+```bash
+FALLOW_TYPE_AWARE_BACKEND=tsrs \
+  fallow dead-code --type-aware --type-aware-run-external-code
+```
+
+These rules apply:
+
+- Only the command-line flag gives the permission. A config key, a
+  `package.json` field, a `tsconfig.json` option, a `.env` file and an
+  environment variable cannot give it. A project file can then never turn it
+  on. The MCP server, the language server and the Node bindings have no option
+  for it, so they cannot load content mappers.
+- Pass the flag only for a project that you trust. The mapper has the rights of
+  your user account. The read scope of the companion does not limit it, and it
+  can read the secrets that this account can read. The mapper also decides
+  which text the checker sees, so a hostile mapper can hide findings.
+- Do not pass the flag in a CI job that analyzes a change of a person that you
+  do not trust, for example a pull request from a fork. The `args` input of the
+  GitHub Action and `FALLOW_ARGS` of the GitLab template accept the flag, and
+  the job can hold a token.
+- The CLI tells the companion through the internal variable
+  `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`. The CLI clears the environment of the
+  companion first, so a value from the caller does not reach it.
+- An audit analyzes the base commit with the same permission. With the flag,
+  the mappers that the base commit selects run too. Without the flag, no mapper
+  runs on either side.
+- With the flag, an audit neither reads nor writes the cached base snapshot,
+  because no cache key can name each input of a mapper. A run with
+  `--type-aware` never uses that cache. So this changes only a run that gets the
+  setting from the config or from `FALLOW_TYPE_AWARE`. On two public Vue projects with
+  approximately 100 `.vue` files each, a repeated audit took 0.4 and 1.0 seconds
+  longer (median of 7 pairs, Linux, tsrs 7.1.0).
+- TypeScript 7.0 has no content mappers. With this backend, the flag changes no
+  result. The type-aware summary and `_meta.type_aware.warnings` hold one
+  warning. A trace has no place for a warning, so it does not show it.
+- The mapper is a child process of the backend, so its output cannot get into
+  the companion protocol. `FALLOW_TYPE_AWARE_TIMEOUT_SECS` also limits a mapper
+  that does not answer. Fallow then ends the process tree. A process that the
+  mapper detaches from this tree can continue to run.
+
+The checker reads the TypeScript text that the mapper generates. The companion
+translates each position to the file on disk with the span map of the mapper.
+Some generated text has no source text. A use in that text still counts as a
+use, but it has no line in the file. The companion reports it at the start of
+the file (line 1, column 0), and only when the file has no use with a real
+position. It never reports a line of the generated text. A diagnostic in such
+text has the file name but no line.
+
+A declaration in a mapped file keeps the reason code `unsupported-syntax`. For
+example, fallow keeps the finding for an unused named export of a `.vue` file
+and does not confirm it.
+
 ## Ownership boundary with tsc and Oxlint
 
 Type-aware Fallow does not emit TypeScript compiler diagnostics or general

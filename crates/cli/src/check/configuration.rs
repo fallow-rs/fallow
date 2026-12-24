@@ -170,7 +170,52 @@ pub fn validate_resolved_type_aware_inputs(run: &ResolvedRun) -> Result<(), Stri
         let settings = run.type_aware().map_err(|error| error.message())?;
         validate_settings(Some(run), settings, run.root().value())?;
     }
-    Ok(())
+    validate_external_code(run)
+}
+
+/// Check that the run of the command line reads
+/// `--type-aware-run-external-code`. Internal passes, such as the base side of
+/// an audit, can turn type-aware analysis off, so they must not call this.
+///
+/// # Errors
+///
+/// Returns the message when type-aware analysis is off, and when no selected
+/// analysis reads it.
+pub fn validate_external_code(run: &ResolvedRun) -> Result<(), String> {
+    use fallow_config::{CommandKind, PlannedAnalysis};
+    use fallow_engine::resolved_run::AnalysisSlot;
+    if !fallow_type_aware::external_code_permitted() {
+        return Ok(());
+    }
+    // An invalid setting gets its own error from the command.
+    let Ok(settings) = run.type_aware() else {
+        return Ok(());
+    };
+    if !settings.enabled.value() {
+        return Err(RUN_EXTERNAL_CODE_DISABLED_MESSAGE.to_owned());
+    }
+    let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
+    let reads = match run.command() {
+        CommandKind::Audit => runs(PlannedAnalysis::DeadCode),
+        CommandKind::Combined => runs(PlannedAnalysis::DeadCode) || runs(PlannedAnalysis::Health),
+        CommandKind::Duplication => false,
+        _ => true,
+    };
+    validate_external_code_reader(reads)
+}
+
+/// Reject `--type-aware-run-external-code` when no analysis of the run reads
+/// it. A baseline prune selects its analyses from the baseline files, so it
+/// calls this after that selection.
+///
+/// # Errors
+///
+/// Returns the message when `reads` is false and the flag is given.
+pub fn validate_external_code_reader(reads: bool) -> Result<(), String> {
+    if reads || !fallow_type_aware::external_code_permitted() {
+        return Ok(());
+    }
+    Err("--type-aware-run-external-code has no effect, because this run skips the analyses that read it. Remove the option or include the dead-code analysis.".to_owned())
 }
 
 fn validate_settings(
@@ -238,6 +283,10 @@ fn command_type_aware_settings(
 /// Error message when `--type-aware-require` is passed while effective
 /// type-aware analysis is off.
 const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
+
+/// Error message when `--type-aware-run-external-code` is passed while
+/// effective type-aware analysis is off.
+const RUN_EXTERNAL_CODE_DISABLED_MESSAGE: &str = "--type-aware-run-external-code requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
 
 const fn given<T>(value: T, flag: &'static str) -> fallow_types::sourced::Given<T> {
     fallow_types::sourced::Given {

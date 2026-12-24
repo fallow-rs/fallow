@@ -46,8 +46,8 @@ mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
 use configuration::prepare_check_config;
 pub use configuration::{
-    TypeAwareRequest, apply_type_aware_overrides_from, type_aware_values,
-    validate_resolved_type_aware_inputs,
+    TypeAwareRequest, apply_type_aware_overrides_from, type_aware_values, validate_external_code,
+    validate_external_code_reader, validate_resolved_type_aware_inputs,
 };
 pub use finding_filters::FindingFilters;
 pub use public_signatures::PublicApiSignatures;

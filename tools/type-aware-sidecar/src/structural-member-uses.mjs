@@ -7,6 +7,7 @@ import {
   sourceFileIdentity,
   stableDeclarationKey,
 } from "./semantic-identity.mjs";
+import { isRepeatedUse, moveGeneratedNodesLast } from "./original-position.mjs";
 import { isLiteralMemberName, patternOfKey, patternSourceType } from "./shorthand-references.mjs";
 import {
   CHECKER_FAILED,
@@ -132,15 +133,19 @@ const collectSkippedSharedFileSites = (state, project, projectEntries, skippedFi
   if (projectEntries.size === 0 || !skippedFiles || skippedFiles.length === 0) return;
   const emptyDirect = new Set();
   for (const sourceFile of skippedFiles) {
+    const nodes = [];
     visitAst(sourceFile, (node) => {
       const isName =
         (isIdentifier(node) && state.classMemberEntriesByName.has(node.text)) ||
         (isStringLiteralLikeNode(node) &&
           isLiteralMemberName(node) &&
           state.classMemberEntriesByName.has(node.text));
-      if (!isName) return;
-      collectStructuralAccessSite(state, project, projectEntries, node, emptyDirect);
+      if (isName) nodes.push(node);
     });
+    moveGeneratedNodesLast(nodes, sourceFile);
+    for (const node of nodes) {
+      collectStructuralAccessSite(state, project, projectEntries, node, emptyDirect);
+    }
   }
 };
 
@@ -1320,8 +1325,9 @@ const scanBindingFlowsInFile = (project, sourceFile, indexes, witnesses, context
   });
 };
 
-const recordStructuralUse = (root, state, entry, callNode, witness, locate) => {
+const recordStructuralUse = (root, state, entry, callNode, witness, witnessFile, locate) => {
   const id = entry.query.id;
+  if (isRepeatedUse(state.mappedUsesByQuery.get(id), callNode, witnessFile)) return;
   state.totalByQuery.set(id, state.totalByQuery.get(id) + 1);
   state.directFilesByQuery.get(id).add(sourceFileIdentity(callNode.getSourceFile()));
   recordBoundedUse(
@@ -1562,7 +1568,7 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
         const dedupKey = `${site.entry.query.id}\0${sourceFileIdentity(site.node.getSourceFile())}\0${site.node.pos}\0${witnessFile}`;
         if (!creditedKeys.has(dedupKey)) {
           creditedKeys.add(dedupKey);
-          recordStructuralUse(root, state, site.entry, site.node, witness, locate);
+          recordStructuralUse(root, state, site.entry, site.node, witness, witnessFile, locate);
         }
       }
     } else {

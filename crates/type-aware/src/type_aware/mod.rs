@@ -33,7 +33,8 @@ pub use client::{
 pub use mutant_typecheck::typecheck_mutants;
 pub use transport::{
     TypeAwareError, TypeAwareFileChanges, TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
-    discover_companion, status, terminate_active_type_aware_sidecars,
+    discover_companion, external_code_permitted, permit_external_code, status,
+    terminate_active_type_aware_sidecars,
 };
 
 /// Backend family that the companion uses when no selection is set.

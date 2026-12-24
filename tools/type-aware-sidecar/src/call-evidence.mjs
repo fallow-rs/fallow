@@ -31,6 +31,7 @@ import {
   sync,
 } from "./backend.mjs";
 import { targetDirection } from "./accessor-direction.mjs";
+import { originalLocation } from "./original-position.mjs";
 import { hasToken, isAmbient } from "./declaration-facts.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { declarationsForSymbol } from "./semantic-identity.mjs";
@@ -711,6 +712,7 @@ const defaultsEvidence = (programs, root, defaults) => {
 };
 
 const lineCol = (sourceFile, position) => {
+  if (sourceFile.spanMap) return originalLocation(sourceFile, position);
   const text = sourceFile.text;
   const lineStart = text.lastIndexOf("\n", position - 1) + 1;
   let line = 1;

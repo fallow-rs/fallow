@@ -1021,6 +1021,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     not_read_row("--no-type-aware", SEMANTIC_COMMANDS),
     not_read_row("--type-aware-project", SEMANTIC_COMMANDS),
     not_read_row("--type-aware-require", SEMANTIC_COMMANDS),
+    not_read_row("--type-aware-run-external-code", SEMANTIC_COMMANDS),
     row(
         "--no-cache",
         &[&[ignored("doctor", DOCTOR_NO_CACHE_REASON)]],

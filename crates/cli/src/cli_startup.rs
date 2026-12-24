@@ -1441,12 +1441,20 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
             );
         }
     }
-    if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
-        && !cli.type_aware_project.is_empty()
-    {
-        return Some(
-            "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
-        );
+    let unread_type_aware_option = [
+        (!cli.type_aware_project.is_empty(), "--type-aware-project"),
+        (
+            cli.type_aware_run_external_code,
+            "--type-aware-run-external-code",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(given, option)| given.then_some(option))
+    .filter(|_| !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health));
+    if let Some(option) = unread_type_aware_option {
+        return Some(format!(
+            "This run does not include dead code, architecture or health, which read `{option}`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `{option}`."
+        ));
     }
     None
 }

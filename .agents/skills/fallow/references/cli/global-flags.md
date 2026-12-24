@@ -60,6 +60,7 @@ Available on all commands:
 | `--no-type-aware` | `bool` | `false` | Disable type-aware analysis even if `typeAware.enabled` or `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic |
 | `--type-aware-project` | `string` | - | Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable) |
 | `--type-aware-require` | `best-effort\|complete` | - | Control whether incomplete type-aware analysis is advisory (`best-effort`) or fails the gate (`complete`) |
+| `--type-aware-run-external-code` | `bool` | `false` | Permit type-aware analysis to run the `contentMappers` packages of the `tsconfig.json`, for example to load `.vue` files. The packages are code that the project selects, so use this flag only for a project that you trust. A config file or an environment variable cannot set it |
 | `--no-cache` | `bool` | `false` | Disable incremental caching |
 | `--threads` | `string` | - | Number of worker threads to use |
 | `--performance` | `bool` | `false` | Print per-stage timing breakdown |

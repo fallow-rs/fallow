@@ -85,6 +85,12 @@ fn dispatch_inspect_command(
             Err(code) => return code,
         }
     } else {
+        // The run of the command line checks that it can use the flag.
+        if dispatch.cli.type_aware_run_external_code
+            && let Err(code) = dispatch.resolve_run()
+        {
+            return code;
+        }
         None
     };
 

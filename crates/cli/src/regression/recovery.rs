@@ -221,6 +221,9 @@ fn append_scope(
         {
             let _ = write!(command, " --type-aware-require {}", require.get_name());
         }
+        if cli.type_aware_run_external_code {
+            command.push_str(" --type-aware-run-external-code");
+        }
         for path in &cli.type_aware_project {
             append_path(command, "--type-aware-project", path);
         }

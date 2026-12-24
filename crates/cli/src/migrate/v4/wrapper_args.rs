@@ -60,6 +60,7 @@ fn can_rewrite(
                         | "--type-aware"
                         | "--no-type-aware"
                         | "--type-aware-require"
+                        | "--type-aware-run-external-code"
                         | "--type-aware-project"
                         | "--no-findings-gate"
                         | "--no-package-baselines"

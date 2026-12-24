@@ -210,7 +210,14 @@ impl TypeAwareModes {
     /// the mode to the config.
     fn flags(&self, type_aware: Option<bool>) -> String {
         match type_aware {
-            Some(true) => format!(" --type-aware{}", self.project_flags),
+            Some(true) => {
+                let external_code = if fallow_type_aware::external_code_permitted() {
+                    " --type-aware-run-external-code"
+                } else {
+                    ""
+                };
+                format!(" --type-aware{external_code}{}", self.project_flags)
+            }
             Some(false) => " --no-type-aware".to_owned(),
             None => String::new(),
         }
@@ -246,7 +253,13 @@ enum PruneFailure {
 
 pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
     let filters = saved_finding_filters(opts).unwrap_or_default();
-    let results = match collect_combined_results(&combined_options(opts), &filters) {
+    let options = combined_options(opts);
+    let reads_type_aware = options.flags.contains(CombinedFlags::RUN_CHECK)
+        || options.flags.contains(CombinedFlags::RUN_HEALTH);
+    if let Err(message) = crate::check::validate_external_code_reader(reads_type_aware) {
+        return crate::error::emit_input_error(&message, opts.output);
+    }
+    let results = match collect_combined_results(&options, &filters) {
         Ok(results) => results,
         Err(code) => return code,
     };
@@ -744,6 +757,9 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
     }
     if let Some(require) = replay.type_aware_require.as_deref() {
         let _ = write!(command, " --type-aware-require {require}");
+    }
+    if fallow_type_aware::external_code_permitted() {
+        command.push_str(" --type-aware-run-external-code");
     }
     for project in replay.type_aware_projects {
         append_path(&mut command, "--type-aware-project", project);

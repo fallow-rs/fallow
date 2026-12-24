@@ -84,6 +84,28 @@ fn sidecar_timeout_from(raw: Option<&str>) -> Duration {
         )
 }
 
+/// Whether this process may run the content mappers of the project.
+static EXTERNAL_CODE_PERMITTED: AtomicBool = AtomicBool::new(false);
+
+/// Permit the type-aware companion to run the content mappers that the
+/// tsconfig of the project selects.
+///
+/// A content mapper is code of the project, so only the person who starts
+/// fallow can give this permission. Call this function only for the
+/// `--type-aware-run-external-code` flag. Never call it for a value of a config
+/// file, a project file, a tool parameter or an environment variable. The
+/// permission holds for each project until the process ends, so a host that
+/// analyzes projects of different owners must not call it.
+pub fn permit_external_code() {
+    EXTERNAL_CODE_PERMITTED.store(true, Ordering::Release);
+}
+
+/// Whether [`permit_external_code`] gave the permission.
+#[must_use]
+pub fn external_code_permitted() -> bool {
+    EXTERNAL_CODE_PERMITTED.load(Ordering::Acquire)
+}
+
 /// Terminate every active type-aware sidecar started by this process.
 ///
 /// Editor shutdown uses this targeted registry so an in-flight semantic query

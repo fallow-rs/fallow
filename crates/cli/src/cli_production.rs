@@ -58,6 +58,8 @@ impl crate::DispatchContext<'_> {
         match &pending.result {
             Ok(run) => {
                 if !pending.finished.replace(true) {
+                    crate::check::validate_external_code(run)
+                        .map_err(|message| crate::error::emit_input_error(&message, self.output))?;
                     crate::runtime_support::on_run_resolved(
                         run,
                         self.cli.config.as_deref(),

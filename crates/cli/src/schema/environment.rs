@@ -506,6 +506,7 @@ mod tests {
         const SET_BY_THE_CLI: &[&str] = &[
             "FALLOW_TYPE_AWARE_SCOPE_ROOT",
             "FALLOW_TYPE_AWARE_BASE_SNAPSHOT",
+            "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE",
         ];
         let doc = include_str!("../../../../docs/environment-variables.md");
         let registry: FxHashSet<&str> = ENVIRONMENT_VARIABLES

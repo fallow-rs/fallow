@@ -1,0 +1,3 @@
+### Added
+
+- **Type-aware analysis can load the `contentMappers` of a `tsconfig.json`.** A Vue project that uses `@vue/content-mapper` got no type-aware result, because the backend refused to run the mapper (TS18068). The new flag `--type-aware-run-external-code` permits it, and uses in `.vue` files then count, with the line in the `.vue` file. The flag runs code that the project selects, so use it only for a project that you trust. Fallow accepts the permission only on the command line. It needs the tsrs backend, or TypeScript 7.1. Thanks @Smrtnyk for the report. (Closes [#7543](https://github.com/fallow-rs/fallow/issues/7543))

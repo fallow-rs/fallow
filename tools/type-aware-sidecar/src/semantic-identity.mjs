@@ -9,6 +9,7 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { originalLocation } from "./original-position.mjs";
 
 const { SymbolFlags } = sync;
 const {
@@ -335,9 +336,10 @@ export const stableDeclarationKey = (node, namespace = "value") => {
 };
 
 export const stableSymbolIdentity = (root, declaration, namespace, exportedName) => {
-  const position = positions(declaration)[0];
+  const sourceFile = declaration.getSourceFile();
+  const position = originalLocation(sourceFile, declaration.getStart(sourceFile));
   return {
-    path: relativePath(root, declaration.getSourceFile().fileName),
+    path: relativePath(root, sourceFile.fileName),
     namespace,
     declaration_kind: declarationKind(declaration) ?? "unknown",
     exported_name: exportedName,

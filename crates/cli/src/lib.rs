@@ -544,6 +544,9 @@ fn run_command() -> ExitCode {
         Err(code) => return code,
     };
 
+    if cli.type_aware_run_external_code {
+        fallow_type_aware::permit_external_code();
+    }
     let env = fallow_config::EnvSnapshot::capture();
     if let Some(note) = write_scope::default_cache_dir_note(&cli, &root, &env) {
         eprintln!("{note}");

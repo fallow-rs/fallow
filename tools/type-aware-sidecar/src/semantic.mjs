@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
-import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
+import { ast, createApi as createBackendApi, externalCodeWarnings, sync } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
   optionalContractDeclaration,
@@ -25,6 +25,12 @@ import {
 } from "./project-outcomes.mjs";
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
+import {
+  isRepeatedUse,
+  moveGeneratedNodesLast,
+  originalLocation,
+  originalRange,
+} from "./original-position.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -133,17 +139,16 @@ const DECLARATION_KINDS = new Set([
 ]);
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
-const locationKey = ({ path: filePath, line, col }) => `${filePath}\0${line}\0${col}`;
+const nodeKey = (node) => {
+  const sourceFile = node.getSourceFile();
+  return `${sourceFileIdentity(sourceFile)}\0${node.getStart(sourceFile)}`;
+};
 
 const location = (root, node) => {
   const sourceFile = node.getSourceFile();
-  const start = node.getStart(sourceFile);
-  const { line } = sourceFile.getLineAndCharacterOfPosition(start);
-  const lineStart = sourceFile.getPositionOfLineAndCharacter(line, 0);
   return {
     path: relativePath(root, sourceFile.fileName),
-    line: line + 1,
-    col: Buffer.byteLength(sourceFile.text.slice(lineStart, start), "utf8"),
+    ...originalLocation(sourceFile, node.getStart(sourceFile)),
   };
 };
 
@@ -331,7 +336,7 @@ const addSymbolTarget = (root, state, entry, declaration, namespace, { direct = 
   if (!declarationNamespaces(declaration).has(namespace)) return;
   state.declarationLocationsByQuery
     .get(entry.query.id)
-    .add(locationKey(location(root, declaration.name ?? declaration)));
+    .add(nodeKey(declaration.name ?? declaration));
   state.targetNames.add(targetName(declaration));
   const key = stableDeclarationKey(declaration, namespace);
   if (direct) state.directTargetKeysByQuery.get(entry.query.id).add(key);
@@ -377,7 +382,7 @@ const registerSymbolTargets = (root, state, entry) => {
 
 const isDeclarationReference = (root, state, entry, node) => {
   const locations = state.declarationLocationsByQuery.get(entry.query.id);
-  if (locations.has(locationKey(location(root, node)))) return true;
+  if (locations.has(nodeKey(node))) return true;
   return node === entry.resolved.declaration.name || node.parent === entry.resolved.declaration;
 };
 
@@ -496,6 +501,7 @@ const recordSymbolUse = (root, state, project, entry, node, namespace, viaContra
   if (!isExactExportReference(project, entry, node)) return;
   if (viaContract && (isSuperAccess(node) || isInTypeQuery(node))) return;
   if (!countsAsAccessorUse(entry.resolved.declaration, node, { viaContract })) return;
+  if (isRepeatedUse(state.mappedUsesByQuery.get(entry.query.id), node)) return;
   const evidence = state.evidenceByQuery.get(entry.query.id);
   state.totalByQuery.set(entry.query.id, state.totalByQuery.get(entry.query.id) + 1);
   state.directFilesByQuery.get(entry.query.id).add(sourceFileIdentity(node.getSourceFile()));
@@ -586,6 +592,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
     }
     if (isElementReference(node, state.candidateNames)) nodes.push(node);
   });
+  moveGeneratedNodesLast(nodes, sourceFile);
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
   references.unresolved.forEach((node) =>
@@ -906,13 +913,15 @@ const contractRelationsFor = (root, project, declaration, memberName) => {
 
 const declarationEditGuard = (declaration) => {
   const sourceFile = declaration.getSourceFile();
-  const start = declaration.getStart(sourceFile);
-  const end = declaration.end;
-  const text = sourceFile.text.slice(start, end);
+  const { text, start, end } = originalRange(
+    sourceFile,
+    declaration.getStart(sourceFile),
+    declaration.end,
+  );
   return {
-    start: Buffer.byteLength(sourceFile.text.slice(0, start), "utf8"),
-    end: Buffer.byteLength(sourceFile.text.slice(0, end), "utf8"),
-    declaration_sha256: createHash("sha256").update(text).digest("hex"),
+    start: Buffer.byteLength(text.slice(0, start), "utf8"),
+    end: Buffer.byteLength(text.slice(0, end), "utf8"),
+    declaration_sha256: createHash("sha256").update(text.slice(start, end)).digest("hex"),
   };
 };
 
@@ -1356,6 +1365,8 @@ const scanCheckerType = (root, project, state, exported) => {
 
 const scanPublicExport = (root, project, state, exported) => {
   const nodes = typeReferenceNodes(exported.declaration);
+  const sourceFile = exported.declaration.getSourceFile();
+  moveGeneratedNodesLast(nodes, sourceFile);
   const symbols = project.checker.getSymbolAtLocation(nodes);
   nodes.forEach((node, index) => {
     const target = resolveAlias(project.checker, symbols[index]);
@@ -1836,7 +1847,11 @@ const executeSemanticAnalysis = ({
   setup,
 }) => {
   if (setup.selectedProjects.length === 0) {
-    return emptySemanticAnalysis(root, queries, projects, setup.warnings);
+    const empty = emptySemanticAnalysis(root, queries, projects, setup.warnings);
+    return {
+      ...empty,
+      warnings: [...empty.warnings, ...externalCodeWarnings()],
+    };
   }
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
@@ -1886,7 +1901,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: setup.warnings,
+    warnings: [...setup.warnings, ...externalCodeWarnings()],
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };

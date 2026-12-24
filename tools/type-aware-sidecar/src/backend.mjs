@@ -210,6 +210,26 @@ const resettingScope = (api, scope) =>
     },
   });
 
+/**
+ * The environment variable with which fallow permits the content mappers of
+ * the project. fallow sets it only for `--type-aware-run-external-code`, and
+ * it clears a value from its own environment.
+ */
+const RUN_EXTERNAL_CODE_ENV = "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE";
+
+const runExternalCode = process.env[RUN_EXTERNAL_CODE_ENV] === "1";
+
+/** TypeScript 7.0 has no content mappers. Each supported tsrs version has them. */
+const hasContentMappers = BACKEND.family !== "typescript-go" || !BACKEND.version.startsWith("7.0.");
+
+/** The warnings for a permission that the selected backend cannot use. */
+export const externalCodeWarnings = () =>
+  runExternalCode && !hasContentMappers
+    ? [
+        `--type-aware-run-external-code has no effect, because TypeScript ${BACKEND.version} does not support content mappers. Use the tsrs backend, or TypeScript 7.1 or later.`,
+      ]
+    : [];
+
 /** Time that the backend gets to exit after the end of its input. */
 const BACKEND_EXIT_GRACE_MS = 5_000;
 
@@ -260,7 +280,7 @@ export const createApi = (options = {}) => {
     : null;
   const scoped = scope ? withReadScope(scope, options.fs) : options.fs;
   const fs = scoped ? { ...FS_CALLBACK_DEFAULTS, ...scoped } : undefined;
-  const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}) });
+  const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}), runExternalCode });
   endBackendWithoutSignal(api);
   const linear = typeof api.createSnapshot === "function" ? withLinearSnapshots(api) : api;
   return scope ? resettingScope(linear, scope) : linear;

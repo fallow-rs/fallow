@@ -122,7 +122,8 @@ impl Target {
                 "--type-aware"
                 | "--no-type-aware"
                 | "--type-aware-project"
-                | "--type-aware-require",
+                | "--type-aware-require"
+                | "--type-aware-run-external-code",
             ) => Some(Migration::Remove),
             (Self::Scope(report) | Self::WithoutReader(report), _) => report.classify(option),
             (
@@ -130,7 +131,8 @@ impl Target {
                 "--type-aware"
                 | "--no-type-aware"
                 | "--type-aware-project"
-                | "--type-aware-require",
+                | "--type-aware-require"
+                | "--type-aware-run-external-code",
             ) => Some(Migration::Applied),
             (ImpactClosure, "--baseline" | "--baseline-base" | "--changed-since")
                 if growth_gate =>
@@ -156,9 +158,13 @@ impl Target {
             InspectSymbol, Security,
         };
         match (self, option) {
-            (Duplication, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
-                Some(Remove)
-            }
+            (
+                Duplication,
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-require"
+                | "--type-aware-run-external-code",
+            ) => Some(Remove),
             (Duplication, _) => None,
             (
                 ImpactClosure,
@@ -220,9 +226,13 @@ impl Target {
                 | "--include-entry-exports"
                 | "--show-cascade",
             ) => Some(Unavailable),
-            (_, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
-                (!matches!(self, InspectFile | InspectSymbol)).then_some(Remove)
-            }
+            (
+                _,
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-require"
+                | "--type-aware-run-external-code",
+            ) => (!matches!(self, InspectFile | InspectSymbol)).then_some(Remove),
             (_, "--json-file") => (self != Security).then_some(Unavailable),
             (
                 _,
