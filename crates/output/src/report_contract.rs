@@ -393,6 +393,11 @@ fn security_field_definitions() -> BTreeMap<String, String> {
             "Fixed production-runtime coverage state counts for summary JSON.".to_string(),
         ),
         (
+            "matches_without_source_evidence".to_string(),
+            "Number of matches of enabled rules that the report leaves out, because they have no source evidence. Use `--candidates` to include them."
+                .to_string(),
+        ),
+        (
             "unresolved_edge_files".to_string(),
             "Number of client files whose import cone contains dynamic edges the graph could not follow."
                 .to_string(),

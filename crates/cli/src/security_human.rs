@@ -6,6 +6,7 @@
 
 use super::*;
 use fallow_output::display_text;
+use fallow_output::left_out_matches_line;
 
 /// A project path for a human line: `/` separators, and each control
 /// character as a visible escape.
@@ -68,6 +69,11 @@ pub(super) fn render_human_summary(output: &SecurityOutput) -> String {
         out.push_str(
             "Next: check whether the listed code can run with unsafe input, secrets, or settings, and whether anything blocks the risk.\n",
         );
+    }
+    if let Some(line) =
+        left_out_matches_line(output.matches_without_source_evidence, "--candidates")
+    {
+        let _ = writeln!(out, "{line}");
     }
     if output.unresolved_edge_files > 0 {
         let n = output.unresolved_edge_files;
@@ -298,6 +304,12 @@ fn push_human_next_step(out: &mut String, finding: &SecurityFinding) {
 fn push_human_blind_spots(out: &mut String, output: &SecurityOutput) {
     use crate::report::plural;
     use std::fmt::Write as _;
+
+    if let Some(line) =
+        left_out_matches_line(output.matches_without_source_evidence, "--candidates")
+    {
+        let _ = writeln!(out, "{} {line}", "[I]".blue().bold());
+    }
 
     if output.unresolved_edge_files > 0 {
         let n = output.unresolved_edge_files;

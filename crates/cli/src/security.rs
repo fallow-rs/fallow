@@ -434,6 +434,7 @@ pub fn benchmark_security_blind_spots_json(
         workspace_diagnostics: Vec::new(),
         security_findings: Vec::new(),
         attack_surface: None,
+        matches_without_source_evidence: 0,
         unresolved_edge_files: 0,
         unresolved_callee_sites: diagnostics.len(),
         unresolved_callee_diagnostics: normalized,

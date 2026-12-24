@@ -1,5 +1,7 @@
 //! Step summary of `fallow security`.
 
+use fallow_output::left_out_matches_line;
+
 use super::*;
 
 #[must_use]
@@ -16,14 +18,24 @@ pub(super) fn render_security_summary(env: &Value) -> String {
         |gate| u(gate, "new_count") as usize,
     );
     let mut out = String::from("## Fallow security report\n\n");
-    if count == 0 {
-        out.push_str("> [!NOTE]\n> **No security candidates matched**");
-    } else {
+    let left_out = env
+        .get("matches_without_source_evidence")
+        .or_else(|| env.get("summary")?.get("matches_without_source_evidence"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    if count > 0 {
         let _ = write!(
             out,
             "> [!WARNING]\n> **{} matched**",
             plural_n(count, "security candidate"),
         );
+    } else if left_out > 0 {
+        out.push_str("> [!NOTE]\n> **No security candidate with source evidence**");
+    } else {
+        out.push_str("> [!NOTE]\n> **No security candidates matched**");
+    }
+    if let Some(line) = left_out_matches_line(left_out, "`--candidates`") {
+        let _ = write!(out, "\n\n{line}");
     }
     if let Some(gate) = gate {
         let _ = write!(

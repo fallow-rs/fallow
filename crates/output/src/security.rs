@@ -135,6 +135,13 @@ pub struct SecurityOutput<Config, Gate> {
     /// sinks. Present only when `--surface` was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attack_surface: Option<Vec<SecurityAttackSurfaceEntry>>,
+    /// In-band blind spot: matches of enabled rules that this report leaves
+    /// out, because they have no source evidence. `--candidates` or
+    /// `security.candidates` includes them. A zero finding count with a
+    /// non-zero value here is NOT a clean bill. Fallow 4.0.0 does not write
+    /// this field.
+    #[serde(default)]
+    pub matches_without_source_evidence: usize,
     /// In-band blind spot: number of `"use client"` files whose transitive
     /// import cone contains a dynamic `import()` the reachability BFS could not
     /// follow. A leak hidden behind such an edge would not be reported, so a
@@ -346,6 +353,21 @@ fn parse_saved_security<T: DeserializeOwned>(
     })
 }
 
+/// The line about the matches that the evidence scope of a report leaves
+/// out. `option` is the CLI option as the report writes it.
+#[must_use]
+pub fn left_out_matches_line(count: usize, option: &str) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(format!(
+            "1 match without source evidence is not in this report. Use {option} to list it."
+        )),
+        _ => Some(format!(
+            "{count} matches without source evidence are not in this report. Use {option} to list them."
+        )),
+    }
+}
+
 /// Build the compact aggregate payload for `fallow security --summary --format json`.
 #[must_use]
 pub fn build_security_summary<Config, Gate>(
@@ -363,6 +385,7 @@ pub fn build_security_summary<Config, Gate>(
         by_category: counts.category,
         by_reachability: counts.reachability,
         by_runtime_state: counts.runtime_state,
+        matches_without_source_evidence: output.matches_without_source_evidence,
         unresolved_edge_files: output.unresolved_edge_files,
         unresolved_callee_sites: output.unresolved_callee_sites,
         attack_surface_entries: output.attack_surface.as_ref().map_or(0, Vec::len),
@@ -538,6 +561,10 @@ pub struct SecuritySummary {
     pub by_reachability: SecurityReachabilityCounts,
     /// Fixed runtime coverage counts for runtime-state triage signals.
     pub by_runtime_state: SecurityRuntimeStateCounts,
+    /// Matches of enabled rules that the report leaves out, because they have
+    /// no source evidence.
+    #[serde(default)]
+    pub matches_without_source_evidence: usize,
     /// Number of client files whose dynamic imports could not be followed.
     pub unresolved_edge_files: usize,
     /// Number of sink-shaped callees that could not be statically flattened.
@@ -818,6 +845,7 @@ mod tests {
             )],
             security_findings: Vec::new(),
             attack_surface: None,
+            matches_without_source_evidence: 0,
             unresolved_edge_files: 2,
             unresolved_callee_sites: 3,
             unresolved_callee_diagnostics: None,
@@ -859,12 +887,18 @@ mod tests {
             by_category: BTreeMap::new(),
             by_reachability: SecurityReachabilityCounts::default(),
             by_runtime_state: SecurityRuntimeStateCounts::default(),
+            matches_without_source_evidence: 0,
             unresolved_edge_files: 0,
             unresolved_callee_sites: 0,
             attack_surface_entries: 0,
         })
         .expect("security summary");
         validate_saved_security_envelope(&summary).expect("current summary security envelope");
+        summary["summary"]
+            .as_object_mut()
+            .expect("summary object")
+            .remove("matches_without_source_evidence");
+        validate_saved_security_envelope(&summary).expect("summary of 4.0.0");
     }
 
     #[test]

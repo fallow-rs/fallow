@@ -23,6 +23,7 @@ fn output_with(findings: Vec<SecurityFinding>, unresolved_edge_files: usize) -> 
         workspace_diagnostics: Vec::new(),
         security_findings: findings,
         attack_surface: None,
+        matches_without_source_evidence: 0,
         unresolved_edge_files,
         unresolved_callee_sites: 0,
         unresolved_callee_diagnostics: None,
@@ -46,6 +47,7 @@ fn output_with_gate(verdict: SecurityGateVerdict, new_count: usize) -> SecurityO
         workspace_diagnostics: Vec::new(),
         security_findings: vec![],
         attack_surface: None,
+        matches_without_source_evidence: 0,
         unresolved_edge_files: 0,
         unresolved_callee_sites: 0,
         unresolved_callee_diagnostics: None,
@@ -696,6 +698,18 @@ fn human_render_blind_spots_use_singular_verbs() {
 
     assert!(out.contains("Blind spot: 1 client file uses dynamic imports"));
     assert!(out.contains("Blind spot: 1 call site uses code patterns"));
+}
+
+#[test]
+fn human_render_gives_the_number_of_left_out_matches() {
+    colored::control::set_override(false);
+    let mut output = output_with(vec![], 0);
+    assert!(!render_human(&output).contains("without source evidence"));
+    output.matches_without_source_evidence = 7;
+    let line =
+        "7 matches without source evidence are not in this report. Use --candidates to list them.";
+    assert!(render_human(&output).contains(&format!("[I] {line}")));
+    assert!(render_human_summary(&output).contains(line));
 }
 
 #[test]

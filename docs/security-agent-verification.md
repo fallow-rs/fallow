@@ -41,6 +41,7 @@ The JSON envelope contains:
 - `findings[]`, one row per candidate
 - `attack_surface[]`, present only when `--surface` is passed
 - `unresolved_edge_files` and `unresolved_callee_sites`, the in-band blind-spot counters
+- `matches_without_source_evidence`, the number of matches that a run without `--candidates` leaves out. Fallow 4.0.0 does not write it
 - `unresolved_callee_diagnostics`, when present, a bounded sample plus top files and reason counts for unresolved callee blind spots
 
 See [`docs/output-schema.json`](output-schema.json) for the generated fallow output contract. The verifier packet below is a harness-owned convention, not a field fallow emits. The verdict schema below is a supported CLI input contract for `fallow security survivors`; fallow parses it, validates it, and renders survivors, but still does not produce verifier verdicts.

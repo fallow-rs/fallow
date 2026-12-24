@@ -21244,6 +21244,14 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  */
 attack_surface?: (SecurityAttackSurfaceEntry[] | null)
 /**
+ * In-band blind spot: matches of enabled rules that this report leaves
+ * out, because they have no source evidence. `--candidates` or
+ * `security.candidates` includes them. A zero finding count with a
+ * non-zero value here is NOT a clean bill. Fallow 4.0.0 does not write
+ * this field.
+ */
+matches_without_source_evidence?: number
+/**
  * In-band blind spot: number of `"use client"` files whose transitive
  * import cone contains a dynamic `import()` the reachability BFS could not
  * follow. A leak hidden behind such an edge would not be reported, so a
@@ -21963,6 +21971,11 @@ by_category: {
 }
 by_reachability: SecurityReachabilityCounts
 by_runtime_state: SecurityRuntimeStateCounts
+/**
+ * Matches of enabled rules that the report leaves out, because they have
+ * no source evidence.
+ */
+matches_without_source_evidence?: number
 /**
  * Number of client files whose dynamic imports could not be followed.
  */

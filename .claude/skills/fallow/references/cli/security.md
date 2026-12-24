@@ -4,7 +4,7 @@ Surfaces local security candidates for agent or human verification. The first ru
 
 Findings are not confirmed vulnerabilities. Use the structural trace to verify whether the value can actually reach client-bundled code. Public env conventions (`NODE_ENV`, `NEXT_PUBLIC_*`, `VITE_*`, `NUXT_PUBLIC_*`, `REACT_APP_*`, `PUBLIC_*`, `GATSBY_*`, `EXPO_PUBLIC_*`, `STORYBOOK_*`) are excluded.
 
-The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. List codes or groups in `security.candidates` to include unverified matches. Use `--candidates` for all enabled rules. Neither setting turns a rule on.
+The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. List codes or groups in `security.candidates` to include unverified matches. Use `--candidates` for all enabled rules. Neither setting turns a rule on. The report gives the number of matches that it leaves out: one line in the human text, and `matches_without_source_evidence` in the JSON. Run again with `--candidates` before you call the code clean.
 
 If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or list the affected rules in `security.candidates`.
 
@@ -119,6 +119,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
   },
   "findings": [],
   "summary": { "by_rule": {} },
+  "matches_without_source_evidence": 0,
   "unresolved_edge_files": 0,
   "unresolved_callee_sites": 0,
   "unresolved_callee_diagnostics": null
@@ -174,6 +175,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
       "runtime_unknown": 0,
       "not_collected": 0
     },
+    "matches_without_source_evidence": 0,
     "unresolved_edge_files": 0,
     "unresolved_callee_sites": 0,
     "attack_surface_entries": 0

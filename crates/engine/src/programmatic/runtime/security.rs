@@ -366,7 +366,7 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
 
     let gate_mode = apply_security_gate(opts, &config, &mut analysis.results, gate_new_diff)?;
 
-    selection::select_findings(
+    let matches_without_source_evidence = selection::select_findings(
         opts.options,
         &config,
         &mut analysis.results.security_findings,
@@ -407,6 +407,7 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
         gate_mode,
         findings,
         attack_surface,
+        matches_without_source_evidence,
         unresolved_edge_files,
         unresolved_callee_sites,
         unresolved_callee_diagnostics,
@@ -460,6 +461,7 @@ struct SecurityOutputInput<'a, 'b> {
     gate_mode: Option<SecurityGateMode>,
     findings: Vec<SecurityFinding>,
     attack_surface: Option<Vec<SecurityAttackSurfaceEntry>>,
+    matches_without_source_evidence: usize,
     unresolved_edge_files: usize,
     unresolved_callee_sites: usize,
     unresolved_callee_diagnostics: Option<SecurityUnresolvedCalleeDiagnostics>,
@@ -491,6 +493,7 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
         workspace_diagnostics: input.workspace_diagnostics,
         security_findings: input.findings,
         attack_surface: input.attack_surface,
+        matches_without_source_evidence: input.matches_without_source_evidence,
         unresolved_edge_files: input.unresolved_edge_files,
         unresolved_callee_sites: input.unresolved_callee_sites,
         unresolved_callee_diagnostics: input.unresolved_callee_diagnostics,

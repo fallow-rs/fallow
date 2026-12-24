@@ -848,6 +848,66 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
 }
 
 #[test]
+fn a_default_report_gives_the_number_of_matches_that_it_leaves_out() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"sample","main":"index.js"}"#,
+    )
+    .expect("package");
+    std::fs::write(
+        root.join("index.js"),
+        "export function render(html) {\n  document.body.innerHTML = html;\n}\n",
+    )
+    .expect("source");
+    let run = |args: &[&str]| {
+        let output = run_fallow_in_root("security", root, args);
+        assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+        output
+    };
+    let line = "1 match without source evidence is not in this report.";
+
+    let report = parse_json(&run(&["--format", "json", "--quiet"]));
+    assert_eq!(report["findings"].as_array().expect("findings").len(), 0);
+    assert_eq!(report["matches_without_source_evidence"], 1);
+    let summary = parse_json(&run(&["--summary", "--format", "json", "--quiet"]));
+    assert_eq!(summary["summary"]["matches_without_source_evidence"], 1);
+    let saved = root.join("summary.json");
+    std::fs::write(&saved, summary.to_string()).expect("saved summary");
+    let replay = run_fallow_in_root(
+        "report",
+        root,
+        &[
+            "--from",
+            saved.to_str().expect("UTF-8 path"),
+            "--format",
+            "github-summary",
+            "--quiet",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}{}", replay.stdout, replay.stderr);
+    assert!(replay.stdout.contains(line), "{}", replay.stdout);
+    for args in [&["--quiet"][..], &["--summary", "--quiet"]] {
+        let text = run(args).stdout;
+        assert!(text.contains(line), "{args:?}: {text}");
+        assert!(
+            text.contains("Use --candidates to list it."),
+            "{args:?}: {text}"
+        );
+    }
+    let job = run(&["--format", "github-summary", "--quiet"]).stdout;
+    assert!(job.contains(line), "{job}");
+    assert!(!job.contains("No security candidates matched"), "{job}");
+
+    let all = parse_json(&run(&["--candidates", "--format", "json", "--quiet"]));
+    assert_eq!(all["findings"].as_array().expect("findings").len(), 1);
+    assert_eq!(all["matches_without_source_evidence"], 0);
+    let text = run(&["--candidates", "--quiet"]).stdout;
+    assert!(!text.contains("without source evidence"), "{text}");
+}
+
+#[test]
 fn security_sink_include_keeps_the_client_boundary_gate() {
     let project = crate::common::copy_fixture("security-client-server-leak");
     let config = project.path().join(".fallowrc.json");

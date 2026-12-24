@@ -638,9 +638,9 @@ pub use security::{
     SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
-    serialize_security_blind_spots_json_output, serialize_security_json_output,
-    serialize_security_summary_json_output, serialize_security_survivors_json_output,
-    validate_saved_security_envelope,
+    left_out_matches_line, serialize_security_blind_spots_json_output,
+    serialize_security_json_output, serialize_security_summary_json_output,
+    serialize_security_survivors_json_output, validate_saved_security_envelope,
 };
 pub use security_output::SecurityGateMode;
 pub use similar_code::{
