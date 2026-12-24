@@ -667,15 +667,18 @@ fn command_lines(
     use_scalars(&lines.concat(), &groups.commands, &mut commands);
     for found in commands {
         match found {
-            Found::Continued { line, start, end } => {
-                let command = lines[line..end].concat()[start..].replace(['\r', '\n'], " ");
-                let command = command.trim_end().trim_end_matches(['"', '\'']);
-                mode.note_threshold(command, line + 1);
+            Found::Continued {
+                line,
+                start,
+                end,
+                len,
+            } => {
+                let text = lines[line..end].concat();
+                let command = text[start..start + len].replace(['\r', '\n'], " ");
+                mode.note_threshold(&command, line + 1);
                 if command.contains("fallow") {
-                    notes.push((
-                        line + 1,
-                        manual_note("Check the flags in this command on several lines", command),
-                    ));
+                    let reason = "Check the flags in this command on several lines";
+                    notes.push((line + 1, manual_note(reason, &command)));
                 }
             }
             Found::Flow { line, start, end } => {
@@ -1497,6 +1500,10 @@ fn gitlab_rules(command_name: Option<&str>, value: &str) -> Result<String, Strin
     }
     Ok(list.names)
 }
+
+#[cfg(test)]
+#[path = "ci_command_tests.rs"]
+mod ci_command_tests;
 
 #[cfg(test)]
 mod tests {

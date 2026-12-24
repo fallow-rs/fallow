@@ -23,11 +23,13 @@ pub(super) enum Found {
         start: usize,
         end: usize,
     },
-    /// A plain or quoted value on several lines, up to the line `end`.
+    /// A plain or quoted value on several lines, up to the line `end`. The
+    /// text has `len` bytes from `start` of the first line.
     Continued {
         line: usize,
         start: usize,
         end: usize,
+        len: usize,
     },
     /// A plain value in `[...]` or `{...}`, where a comma ends the value.
     Flow {
@@ -52,8 +54,9 @@ impl Found {
         match self {
             Self::Command { start, .. }
             | Self::Escaped { start, .. }
+            | Self::Continued { start, .. }
             | Self::Flow { start, .. } => *start,
-            _ => 0,
+            Self::Folded { .. } => 0,
         }
     }
 }
@@ -114,10 +117,11 @@ pub(super) fn use_scalars(source: &str, scalars: &[Range<usize>], found: &mut Ve
         let end = range.start - starts[line] + text.len() - usize::from(quote.is_some());
         if last > line {
             found.retain(|item| !(line..=last).contains(&item.line()));
-            found.push(Found::Continued {
+            flow.push(Found::Continued {
                 line,
                 start,
                 end: last + 1,
+                len: end - start,
             });
             continue;
         }
@@ -343,7 +347,15 @@ mod tests {
                 Found::Command { line, start, end } => lines[line][start..end].to_owned(),
                 Found::Folded { line, .. } => format!("folded {line}"),
                 Found::Escaped { line, .. } => format!("escaped {line}"),
-                Found::Continued { line, end, .. } => format!("continued {line} {end}"),
+                Found::Continued {
+                    line,
+                    start,
+                    end,
+                    len,
+                } => {
+                    let text = &lines[line..end].concat()[start..start + len];
+                    format!("continued {}", text.replace('\n', "|"))
+                }
                 Found::Flow { line, start, end } => {
                     format!("flow {}", &lines[line][start..end])
                 }
@@ -390,7 +402,7 @@ steps:
   - script: npx fallow dead-code
       --unused-exports
   - script: \"fallow check
-      --quiet\"
+      --quiet\" # note
   - script: fallow health # note
   - {
       script: fallow check --a --b
@@ -407,8 +419,8 @@ steps:
                 "npx fallow dupes",
                 "escaped 2",
                 "flow npx fallow dupes",
-                "continued 5 7",
-                "continued 7 9",
+                "continued npx fallow dead-code|      --unused-exports",
+                "continued fallow check|      --quiet",
                 "fallow health # note",
                 "flow fallow check --a --b",
                 "flow fallow check",
