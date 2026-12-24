@@ -841,6 +841,53 @@ fn human_harness_names() -> impl FnMut(Harness) -> &'static str {
     }
 }
 
+/// Whether each step was refused, failed or skipped. A blocked gate stops the
+/// run before the first step writes a file.
+fn no_step_ran(report: &AgentSetupOutput) -> bool {
+    report.steps.iter().all(|step| {
+        matches!(
+            step.status,
+            StepStatus::Refused | StepStatus::Failed | StepStatus::Skipped
+        )
+    })
+}
+
+/// The closing line for refused and failed steps, or `None` when there are none.
+fn incomplete_steps_line(report: &AgentSetupOutput) -> Option<String> {
+    let refused = report
+        .steps
+        .iter()
+        .filter(|step| step.status == StepStatus::Refused)
+        .count();
+    let failed = report
+        .steps
+        .iter()
+        .filter(|step| step.status == StepStatus::Failed)
+        .count();
+    if refused + failed == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if refused > 0 {
+        parts.push(format!(
+            "{refused} step{} refused (existing content is not fallow-managed; pass --force to replace it)",
+            if refused == 1 { "" } else { "s" }
+        ));
+    }
+    if failed > 0 {
+        parts.push(format!(
+            "{failed} step{} failed",
+            if failed == 1 { "" } else { "s" }
+        ));
+    }
+    let others = if no_step_ran(report) {
+        "no other step ran"
+    } else {
+        "every other step still ran"
+    };
+    Some(format!("{}; {others}. Exit code 2.", parts.join(", ")))
+}
+
 fn render_human(report: &AgentSetupOutput) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -891,36 +938,9 @@ fn render_human(report: &AgentSetupOutput) -> String {
         }
     }
 
-    let refused = report
-        .steps
-        .iter()
-        .filter(|step| step.status == StepStatus::Refused)
-        .count();
-    let failed = report
-        .steps
-        .iter()
-        .filter(|step| step.status == StepStatus::Failed)
-        .count();
-    if refused + failed > 0 {
+    if let Some(line) = incomplete_steps_line(report) {
         out.push('\n');
-        let mut parts: Vec<String> = Vec::new();
-        if refused > 0 {
-            parts.push(format!(
-                "{refused} step{} refused (existing content is not fallow-managed; pass --force to replace it)",
-                if refused == 1 { "" } else { "s" }
-            ));
-        }
-        if failed > 0 {
-            parts.push(format!(
-                "{failed} step{} failed",
-                if failed == 1 { "" } else { "s" }
-            ));
-        }
-        let _ = writeln!(
-            out,
-            "{}; every other step still ran. Exit code 2.",
-            parts.join(", ")
-        );
+        let _ = writeln!(out, "{line}");
     } else if report.mode == Mode::Uninstall
         && report
             .steps
