@@ -13,7 +13,8 @@ use super::{
 /// outside and package searches can all reach the same file.
 struct LayerFile {
     entries: Vec<String>,
-    src_dir: PathBuf,
+    configured_src_dir: Option<PathBuf>,
+    compatibility_version: Option<f64>,
     settings: Option<super::AutoImportSettings>,
 }
 
@@ -33,8 +34,8 @@ impl LayerFiles {
                 Some(config_parser::ParsedConfigAst::with(&source, path, |ast| {
                     LayerFile {
                         entries: ast.string_array(&["extends"]),
-                        src_dir: extract_nuxt_src_dir(ast, root)
-                            .unwrap_or_else(|| default_nuxt_src_dir(root)),
+                        configured_src_dir: extract_nuxt_src_dir(ast, root),
+                        compatibility_version: ast.number(&["future", "compatibilityVersion"]),
                         settings: read_settings.then(|| super::classify_config(ast)),
                     }
                 }))
@@ -43,13 +44,29 @@ impl LayerFiles {
     }
 }
 
+/// The value of `future.compatibilityVersion` in the Nuxt config of `root`.
+pub(super) fn compatibility_version(root: &Path) -> Option<f64> {
+    let mut files = LayerFiles::default();
+    NUXT_CONFIG_FILES
+        .iter()
+        .find_map(|file| files.read(root, &root.join(file))?.compatibility_version)
+}
+
 /// The source directory of the Nuxt project in `root`: the `srcDir` of its
 /// config, or the default of Nuxt.
 pub(in crate::plugins) fn project_src_dir(root: &Path) -> PathBuf {
     let mut files = LayerFiles::default();
     let src_dir = NUXT_CONFIG_FILES
         .iter()
-        .find_map(|file| Some(files.read(root, &root.join(file))?.src_dir.clone()));
+        .find_map(|file| {
+            Some(
+                files
+                    .read(root, &root.join(file))?
+                    .configured_src_dir
+                    .clone(),
+            )
+        })
+        .flatten();
     root.join(src_dir.unwrap_or_else(|| default_nuxt_src_dir(root)))
 }
 
@@ -100,7 +117,11 @@ fn local_layer_roots(root: &Path, files: &mut LayerFiles) -> Vec<PathBuf> {
                 .filter(|entry| is_local_path(entry))
                 .cloned()
                 .collect();
-            let local = local_layer_dirs(&entries, &config_path, root, &config.src_dir);
+            let src_dir = config
+                .configured_src_dir
+                .clone()
+                .unwrap_or_else(|| default_nuxt_src_dir(root));
+            let local = local_layer_dirs(&entries, &config_path, root, &src_dir);
             for layer in local {
                 if !layers.contains(&layer) {
                     pending.push(root.join(&layer));

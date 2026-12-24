@@ -10,6 +10,7 @@ use serde_json::Value;
 use fallow_config::{MergedTsconfig, SourceLoader, TsconfigOutputMap};
 use fallow_types::discover::FileId;
 
+use super::style_context::{StyleResolvers, StylesheetIds};
 use crate::read_trace::Resolver;
 
 /// Result of resolving an import specifier.
@@ -493,10 +494,11 @@ pub(super) struct ResolveContext<'a> {
     /// Script and JSON extension inference, with explicit asset targets intact.
     /// Shares the broad resolver's filesystem and PnP cache.
     pub script_resolver: &'a Resolver,
-    /// CSS-only resolver with package.json `sass` and `style` conditions enabled.
-    /// Used only for stylesheet package subpaths so JS/TS imports do not
-    /// accidentally prefer CSS export branches.
-    pub style_resolver: &'a Resolver,
+    /// The resolvers of stylesheet imports, with the `style` and `sass`
+    /// conditions of package.json.
+    pub(super) style_resolvers: &'a StyleResolvers,
+    /// The stylesheets of the project.
+    pub(super) stylesheet_ids: &'a StylesheetIds,
     /// Ordered extension list used by the resolver.
     pub extensions: &'a [String],
     /// Canonical path → FileId lookup (raw paths when root is canonical).

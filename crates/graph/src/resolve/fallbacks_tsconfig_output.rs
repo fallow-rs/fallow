@@ -549,7 +549,11 @@ mod tests {
             &[(index_src, FileId(41)), (button_src, FileId(42))],
             |ctx, _, _| {
                 assert!(matches!(
-                    super::super::try_workspace_package_fallback(ctx, "@acme/ui", false),
+                    super::super::try_workspace_package_fallback(
+                        ctx,
+                        "@acme/ui",
+                        crate::resolve::style_context::StyleLookup::Script
+                    ),
                     Some(super::ResolveResult::InternalPackageModule {
                         file_id: FileId(41),
                         ..
@@ -559,7 +563,7 @@ mod tests {
                     super::super::try_workspace_package_fallback(
                         ctx,
                         "@acme/ui/Button.svelte",
-                        false,
+                        crate::resolve::style_context::StyleLookup::Script,
                     ),
                     Some(super::ResolveResult::InternalPackageModule {
                         file_id: FileId(42),
@@ -613,7 +617,12 @@ mod tests {
         let ctx = super::ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &resolver,
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
+                &resolver,
+                &[],
+                &[],
+            ),
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
             raw_path_to_id: &path_to_id,

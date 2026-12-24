@@ -8,7 +8,7 @@ use oxc_resolver::{Resolution, ResolveError};
 
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
 use super::specifier::same_path;
-use super::style_context::is_style_file;
+use super::style_context::{StyleLookup, is_style_file};
 use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
 use super::types::ResolveContext;
 use crate::read_trace::Resolver;
@@ -50,19 +50,38 @@ pub(super) enum ResolveFileAttempt {
 /// tsconfig-loading failure, retry with `resolve(dir, specifier)` which skips
 /// tsconfig entirely. Adds each unique error message to
 /// `ResolveContext::tsconfig_errors`, and the caller of the resolution logs them.
+///
+/// For a stylesheet import, `./theme` means `theme.css`, not a `theme.ts` next to it.
 pub(super) fn resolve_file_with_tsconfig_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    lookup: StyleLookup,
 ) -> ResolveFileAttempt {
-    if from_style || is_style_file(from_file) {
-        return resolve_file_with_resolver_and_tsconfig_fallback(
+    if let Some(resolver) = ctx.style_resolvers.for_extensionless(lookup, specifier) {
+        let attempt =
+            resolve_file_with_resolver_and_tsconfig_fallback(ctx, resolver, from_file, specifier);
+        if let ResolveFileAttempt::Resolved { resolution, .. } = &attempt
+            && is_style_file(resolution.path())
+        {
+            return attempt;
+        }
+    }
+    if lookup != StyleLookup::Script {
+        return match resolve_file_with_resolver_and_tsconfig_fallback(
             ctx,
             ctx.resolver,
             from_file,
             specifier,
-        );
+        ) {
+            ResolveFileAttempt::Resolved {
+                resolution,
+                used_tsconfig_fallback,
+            } if !lookup.accepts(resolution.path()) => ResolveFileAttempt::Failed {
+                used_tsconfig_fallback,
+            },
+            attempt => attempt,
+        };
     }
     // Most Node-protocol requests resolve externally. One broad attempt
     // preserves that path and tsconfig remaps, including implicit assets.

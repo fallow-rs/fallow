@@ -9,6 +9,7 @@ use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
+use super::style_context::{StyleLookup, stylesheet_candidates};
 use super::types::{
     MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS, PackageManifestInfo, ResolveContext, ResolveResult,
     SOURCE_EXTS,
@@ -42,7 +43,7 @@ pub(super) use path_aliases::{
 };
 pub(super) use pnpm_store::{pnpm_workspace_direct_path, try_pnpm_workspace_fallback};
 pub(super) use relative_package_root::try_relative_package_root_source_fallback;
-pub(super) use scss_paths::find_scss_in_workspace_package;
+pub(super) use scss_paths::find_stylesheet_in_workspace_package;
 use scss_paths::{find_scss_through_path_alias, lookup_scss_path};
 pub(super) use tsconfig_output::{
     try_canonical_source_fallbacks, try_relative_output_source_fallbacks,
@@ -72,10 +73,6 @@ pub(super) fn try_scss_partial_fallback(
 
     let spec_path = Path::new(specifier);
     let filename = spec_path.file_name()?.to_str()?;
-
-    if filename.starts_with('_') {
-        return None;
-    }
 
     let partial_filename = format!("_{filename}");
     let partial_specifier = if let Some(parent) = spec_path.parent()
@@ -144,8 +141,12 @@ fn try_resolve_scss(
     specifier: &str,
 ) -> Option<ResolveResult> {
     super::work::note_oxc_resolve(specifier);
-    let resolved = resolve_file_in_root(ctx, ctx.resolver, from_file, specifier).ok()?;
+    let resolver = ctx.style_resolvers.get(StyleLookup::Sass)?;
+    let resolved = resolve_file_in_root(ctx, resolver, from_file, specifier).ok()?;
     let resolved_path = resolved.path();
+    if !super::style_context::is_style_file(resolved_path) {
+        return None;
+    }
 
     if let Some(&file_id) = ctx.raw_path_to_id.get(resolved_path) {
         return Some(ResolveResult::InternalModule(file_id));
@@ -205,57 +206,9 @@ pub(super) fn try_scss_include_path_fallback(
 /// SCSS resolution order: exact file, `_`-prefixed partial, `_index` / `index`
 /// directory conventions. Supports `.scss` and `.sass` extensions.
 fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) -> Option<FileId> {
-    let bare_path = Path::new(bare);
-    let has_scss_ext = matches!(
-        bare_path.extension().and_then(|e| e.to_str()),
-        Some(ext) if ext.eq_ignore_ascii_case("scss") || ext.eq_ignore_ascii_case("sass")
-    );
-
-    let parent = bare_path.parent();
-    let file_name = bare_path.file_name()?.to_str()?;
-
-    let build = |rel: &Path| -> std::path::PathBuf { include_dir.join(rel) };
-    let join_with_parent = |name: &str| -> std::path::PathBuf {
-        parent.map_or_else(|| build(Path::new(name)), |p| build(&p.join(name)))
-    };
-
-    let exts: &[&str] = if has_scss_ext {
-        &[""]
-    } else {
-        &["scss", "sass"]
-    };
-
-    for ext in exts {
-        let suffix = if ext.is_empty() {
-            String::new()
-        } else {
-            format!(".{ext}")
-        };
-        let direct = if ext.is_empty() {
-            build(bare_path)
-        } else {
-            join_with_parent(&format!("{file_name}{suffix}"))
-        };
-        if let Some(fid) = lookup_scss_path(&direct, ctx) {
-            return Some(fid);
-        }
-        let partial = join_with_parent(&format!("_{file_name}{suffix}"));
-        if let Some(fid) = lookup_scss_path(&partial, ctx) {
-            return Some(fid);
-        }
-        if ext.is_empty() {
-            continue;
-        }
-        let idx_partial = build(bare_path).join(format!("_index{suffix}"));
-        if let Some(fid) = lookup_scss_path(&idx_partial, ctx) {
-            return Some(fid);
-        }
-        let idx_plain = build(bare_path).join(format!("index{suffix}"));
-        if let Some(fid) = lookup_scss_path(&idx_plain, ctx) {
-            return Some(fid);
-        }
-    }
-    None
+    stylesheet_candidates(&include_dir.join(bare), StyleLookup::Sass)
+        .iter()
+        .find_map(|candidate| lookup_scss_path(candidate, ctx))
 }
 
 /// Try SCSS `node_modules` fallback: resolve a bare specifier by walking up
@@ -315,46 +268,13 @@ pub(super) fn try_scss_node_modules_fallback(
 /// Probe candidate filesystem paths for a bare SCSS specifier inside a single
 /// `node_modules/` directory, applying Sass resolution conventions.
 ///
-/// Candidate order:
-/// 1. `<bare>.scss` / `<bare>.sass` / `<bare>.css` (extension append)
-/// 2. `<parent>/_<stem>.scss` / `<parent>/_<stem>.sass` (partial convention)
-/// 3. `<bare>/_index.scss` / `<bare>/index.scss` (and `.sass` variants)
-/// 4. `<bare>` (exact, for specifiers that already carry an extension)
+/// The names of [`stylesheet_candidates`] go first, then the exact path.
 fn find_scss_in_node_modules(nm_dir: &Path, bare: &str) -> Option<PathBuf> {
-    let bare_path = Path::new(bare);
-    let file_name = bare_path.file_name()?.to_str()?;
-    let parent = bare_path.parent();
-    let join_with_parent = |name: &str| -> PathBuf {
-        parent.map_or_else(|| nm_dir.join(name), |p| nm_dir.join(p).join(name))
-    };
-
-    for ext in &["scss", "sass", "css"] {
-        let candidate = join_with_parent(&format!("{file_name}.{ext}"));
-        if candidate.traced_is_file() {
-            return Some(candidate);
-        }
-    }
-    for ext in &["scss", "sass"] {
-        let candidate = join_with_parent(&format!("_{file_name}.{ext}"));
-        if candidate.traced_is_file() {
-            return Some(candidate);
-        }
-    }
-    for ext in &["scss", "sass"] {
-        let idx_partial = nm_dir.join(bare).join(format!("_index.{ext}"));
-        if idx_partial.traced_is_file() {
-            return Some(idx_partial);
-        }
-        let idx_plain = nm_dir.join(bare).join(format!("index.{ext}"));
-        if idx_plain.traced_is_file() {
-            return Some(idx_plain);
-        }
-    }
-    let exact = nm_dir.join(bare);
-    if exact.traced_is_file() {
-        return Some(exact);
-    }
-    None
+    let target = nm_dir.join(bare);
+    stylesheet_candidates(&target, StyleLookup::Sass)
+        .into_iter()
+        .chain(std::iter::once(target))
+        .find(|candidate| candidate.traced_is_file())
 }
 
 /// Try to map a resolved output path (e.g., `packages/ui/dist/utils.js`) back to
@@ -830,7 +750,7 @@ pub fn extract_package_name_from_node_modules_path(path: &Path) -> Option<String
 pub(super) fn try_workspace_package_fallback(
     ctx: &ResolveContext<'_>,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if !super::path_info::is_bare_specifier(specifier) {
         return None;
@@ -843,8 +763,7 @@ pub(super) fn try_workspace_package_fallback(
         .unwrap_or("");
     let source_subpath = PathBuf::from(subpath);
 
-    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath, style_context)
-    {
+    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath, lookup) {
         ManifestWorkspaceResolution::Resolved(result) => return Some(result),
         ManifestWorkspaceResolution::Blocked => return None,
         ManifestWorkspaceResolution::Continue => {}
@@ -857,7 +776,7 @@ pub(super) fn try_workspace_package_fallback(
             *ctx.workspace_roots.get(pkg_name.as_str())?
         };
 
-    resolve_workspace_self_reference(ctx, ws_root, subpath, pkg_name, style_context)
+    resolve_workspace_self_reference(ctx, ws_root, subpath, pkg_name, lookup)
 }
 
 /// Try resolving via the package manifest: `exports` map first, then the source
@@ -867,7 +786,7 @@ fn try_manifest_workspace_resolution(
     pkg_name: &str,
     subpath: &str,
     source_subpath: &Path,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> ManifestWorkspaceResolution {
     let Some(manifest) = find_package_manifest(ctx.package_manifests, pkg_name) else {
         return ManifestWorkspaceResolution::Continue;
@@ -880,17 +799,22 @@ fn try_manifest_workspace_resolution(
             pkg_name,
             subpath,
             source_subpath,
-            style_context,
+            lookup,
         );
     }
 
     if !super::style_context::is_style_file(source_subpath)
         && let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath)
     {
-        return ManifestWorkspaceResolution::Resolved(ResolveResult::InternalPackageModule {
+        let target = ResolveResult::InternalPackageModule {
             file_id,
             package_name: pkg_name.to_string(),
-        });
+        };
+        if lookup == StyleLookup::Script
+            || super::style_context::is_project_stylesheet(ctx, &target)
+        {
+            return ManifestWorkspaceResolution::Resolved(target);
+        }
     }
 
     ManifestWorkspaceResolution::Continue
@@ -904,7 +828,7 @@ fn resolve_workspace_self_reference(
     ws_root: &Path,
     subpath: &str,
     package_name: String,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     let rel_spec = if subpath.is_empty() {
         "./".to_string()
@@ -917,10 +841,7 @@ fn resolve_workspace_self_reference(
         resolution: resolved,
         ..
     } = super::file_attempt::resolve_file_with_tsconfig_fallback(
-        ctx,
-        &root_file,
-        &rel_spec,
-        style_context,
+        ctx, &root_file, &rel_spec, lookup,
     )
     else {
         return None;
@@ -1047,7 +968,12 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &resolver,
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
+                &resolver,
+                &[],
+                &[],
+            ),
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
@@ -2016,7 +1942,12 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &resolver,
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
+                &resolver,
+                &[],
+                &[],
+            ),
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
@@ -2057,22 +1988,6 @@ mod tests {
             assert!(
                 result.is_none(),
                 "specifier with ':' should short-circuit to None"
-            );
-        });
-    }
-
-    #[test]
-    fn try_scss_partial_fallback_rejects_already_partial_filename() {
-        // A specifier whose filename already starts with '_' (i.e. it's already a
-        // partial path) must return None immediately.
-        let root = PathBuf::from("/project");
-        let pj = fallow_config::PackageJson::default();
-        with_package_map_ctx(root.clone(), None, pj, &[], |ctx, _manifest, _r| {
-            let from_file = root.join("src/main.scss");
-            let result = try_scss_partial_fallback(ctx, &from_file, "./_variables");
-            assert!(
-                result.is_none(),
-                "already-partial filename should short-circuit to None"
             );
         });
     }

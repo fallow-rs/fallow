@@ -5,7 +5,7 @@ use std::path::Path;
 /// The major of `package` for the project in `dir`. The installed version wins
 /// over the declared range, and a nearer directory wins over its parents, up to
 /// `root`. `None` when neither gives a major.
-pub(super) fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
+pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
     let dirs: Vec<&Path> = dir
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
@@ -145,5 +145,30 @@ mod tests {
         assert_eq!(range_max_major("vitest", "latest"), None);
         assert_eq!(range_max_major("vitest", "catalog:"), None);
         assert_eq!(range_max_major("vitest", "*"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_package_outside_the_project_does_not_decide() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app");
+        let write = |path: &str, text: &str| {
+            let path = temp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "app/package.json",
+            r#"{"dependencies":{"inside":"^3.0.0","outside":"^3.0.0"}}"#,
+        );
+        for package in ["app/node_modules/.store/inside", "store/outside"] {
+            write(&format!("{package}/package.json"), r#"{"version":"4.0.0"}"#);
+            let target = temp.path().join(package);
+            let link = root.join("node_modules").join(target.file_name().unwrap());
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }
+
+        assert_eq!(package_major("inside", &root, &root), Some(4));
+        assert_eq!(package_major("outside", &root, &root), Some(3));
     }
 }

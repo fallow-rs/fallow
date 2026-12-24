@@ -10,7 +10,8 @@ use crate::extract::{ImportInfo, ImportedName, parse_from_content};
 use crate::plugins::AggregatedPluginResult;
 use crate::resolve::{
     ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolvedProject,
-    ResolverSession, extract_package_name_from_node_modules_path, resolve_all_imports_with_session,
+    ResolverSession, extract_package_name, extract_package_name_from_node_modules_path,
+    is_bare_specifier, resolve_all_imports_with_session,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,13 +62,35 @@ fn build_time_span_starts(module: &ResolvedModule) -> FxHashSet<u32> {
         .collect()
 }
 
+/// The packages behind the external stylesheets that a module imports.
+#[derive(Default)]
+struct ExternalStylePackages {
+    /// Each package whose files the build reads, also through nested imports.
+    used: FxHashMap<String, ExternalStylePackageUse>,
+    /// One record for each import that names its package. A package that no
+    /// manifest declares is an `unlisted-dependency` at these imports only.
+    named: Vec<(String, ResolvedImport)>,
+}
+
+/// The package that `source` names, when `path` is a file of that package. A
+/// Sass load path or an alias can lead to a file in `node_modules` under
+/// another name. Such an import names no package.
+fn named_package(source: &str, path: &Path) -> Option<String> {
+    let specifier = source.strip_prefix('~').unwrap_or(source);
+    if !is_bare_specifier(specifier) {
+        return None;
+    }
+    let owner = extract_package_name_from_node_modules_path(path)?;
+    (extract_package_name(specifier) == owner).then_some(owner)
+}
+
 fn collect_external_style_packages(
     module: &ResolvedModule,
     scanner: &mut ExternalStylePackageScanner<'_>,
     static_dir_mappings: &[(PathBuf, String)],
     build_time_spans: &mut Option<FxHashSet<u32>>,
-) -> FxHashMap<String, ExternalStylePackageUse> {
-    let mut synthetic_packages = FxHashMap::default();
+) -> ExternalStylePackages {
+    let mut packages = ExternalStylePackages::default();
     for import in module.all_resolved_imports() {
         let ResolveResult::ExternalFile(path) = &import.target else {
             continue;
@@ -83,15 +106,21 @@ fn collect_external_style_packages(
         } else {
             ExternalStylePackageUse::Runtime
         };
+        if let Some(name) = named_package(&import.info.source, path) {
+            let mut record = synthetic_package_import(name.clone(), edge_kind);
+            record.info.source.clone_from(&import.info.source);
+            record.info.span = import.info.span;
+            packages.named.push((name, record));
+        }
         for (package_name, child_kind) in scanner.scan(path) {
             record_style_package(
-                &mut synthetic_packages,
+                &mut packages.used,
                 package_name,
                 child_kind.through_edge(edge_kind),
             );
         }
     }
-    synthetic_packages
+    packages
 }
 
 fn collect_existing_package_uses(
@@ -138,10 +167,11 @@ pub fn augment_external_style_package_usage(
 ) {
     let mut scanner = ExternalStylePackageScanner::new(config, workspaces, plugin_result);
     let dependency_scopes = collect_declared_dependency_scopes(config, workspaces);
+    let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
 
     for module in &mut project.modules {
         let mut build_time_spans = None;
-        let synthetic_packages = collect_external_style_packages(
+        let packages = collect_external_style_packages(
             module,
             &mut scanner,
             &plugin_result.static_dir_mappings,
@@ -149,20 +179,26 @@ pub fn augment_external_style_package_usage(
         );
         // Most modules import no external stylesheet. The scope lookup below
         // tests the module path against each workspace root.
-        if synthetic_packages.is_empty() {
+        if packages.used.is_empty() {
             continue;
         }
 
         let spans = build_time_spans.get_or_insert_with(|| build_time_span_starts(module));
         let declared_packages = declared_packages_for_module(&module.path, &dependency_scopes);
+        let is_declared =
+            |name: &str| declared_packages.is_some_and(|declared| declared.contains(name));
         let existing_packages = collect_existing_package_uses(module, spans);
-        for (package_name, kind) in synthetic_packages {
-            if package_use_already_covered(&existing_packages, &package_name, kind) {
-                continue;
-            }
-            let is_declared =
-                declared_packages.is_some_and(|packages| packages.contains(package_name.as_str()));
-            if !is_declared {
+        module.resolved_imports.extend(
+            packages
+                .named
+                .into_iter()
+                .filter(|(name, _)| !is_declared(name) && !workspace_names.contains(name.as_str()))
+                .map(|(_, record)| record),
+        );
+        for (package_name, kind) in packages.used {
+            if !is_declared(&package_name)
+                || package_use_already_covered(&existing_packages, &package_name, kind)
+            {
                 continue;
             }
             module

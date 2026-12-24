@@ -1829,7 +1829,7 @@ mod opennext_cloudflare;
 mod opentelemetry;
 mod oxfmt;
 mod oxlint;
-mod package_major;
+pub(crate) mod package_major;
 mod pandacss;
 mod paraglide;
 mod parcel;

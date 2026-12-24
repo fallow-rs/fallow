@@ -211,7 +211,8 @@ error by suppressing a downstream detector.
   `strictFunctionTypes`, each defaulting to `strict`
   (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). An unset
   `strict` is on for TypeScript 6 and later. The installed `typescript`
-  package or the nearest `package.json` range gives the version; with no
+  package or the nearest `package.json` range gives the version. A package
+  that resolves outside the project read scope counts as missing. With no
   version, the check counts `strict` as on. The check reads the nearest
   `tsconfig.json` of each TypeScript file in the rule scope, up to the
   project root, and stops at a Deno config. A solution-style config
@@ -2189,9 +2190,34 @@ dependency credit (`package_credit.rs`). A target that is a declaration file
 keeps the credit on the specifier, because that mapping is for types only.
 Without an install, an alias target in a package directory that does not exist
 credits that package.
+An import that loads a stylesheet in `node_modules` resolves to the file and
+not to a package name. `external_style_usage.rs` reads that file and its nested
+imports, and it credits each declared package. An undeclared package is an
+`unlisted-dependency` only at an import that names it. A nested import of a
+package stylesheet gives no finding.
 Web-root-relative asset resolution must preserve the importer/workspace context
-before considering the analysis root. A workspace package subpath that names a
-non-source file on disk, such as `<pkg>/package.json`, credits the package
+before considering the analysis root. `RootImporter` in
+`crates/graph/src/resolve/root_relative.rs` gives each importer its root
+directories. A stylesheet or a component file resolves `/src/theme.css` as Vite
+does: a plain CSS import reads the `public` directory first, a bundler alias
+goes next, and the application root goes last. An import of a `.css` file in
+Sass or Less is a plain CSS import too. `application_roots` in
+`crates/graph/src/resolve/application_root.rs` infers the root, because
+resolution does not know the working directory or the `root` option of the
+bundler. It is the nearest directory with a bundler configuration file, or with
+a `package.json` that has scripts or dependencies. A `package.json` that only
+names a directory counts when the directory has an `index.html`. Nuxt reads
+from its source directory only, for each importer of the project. The Nuxt
+plugin owns that directory (`default_nuxt_src_dir` and the `srcDir` option), and
+the resolver takes it from the `~/` alias. Nuxt 3 uses the project directory by
+default, and Nuxt 4 uses `app/`. An Nx application counts when it has a
+`project.json` and an `index.html`. The Laravel plugin of Vite turns the
+`public` lookup off. A directory with an `index.html` below the root is the last
+candidate, because the `root` option can name it. When the project declares workspaces, the search
+stays inside the workspace package. There is no fallback to the repository
+root, because the build has none. CSS, Sass and Less imports leave out
+different extensions (`BundledSyntax`). A workspace package subpath that names
+a non-source file on disk, such as `<pkg>/package.json`, credits the package
 without `node_modules` (`workspace_package_asset`). An `exports` map that does
 not list the subpath still blocks the import. A relative package root import
 (`require('..')`, `require('.')`) uses the package source entry when `main`
@@ -2225,8 +2251,23 @@ Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
 paths and installed-package fallback. `ImportInfo::style` is part of that
 routing contract. It separates a Sass `<style>` block of an SFC from a plain CSS
-block and from an `@plugin`. Only a Sass import uses the Sass file names, and an
-`@plugin` loads a script. React Native platform variants must remain
+block and from an `@plugin`. `style_lookup` in
+`crates/graph/src/resolve/style_context.rs` gives each import one lookup:
+script, CSS or Sass. The importer decides when the import has no syntax of its
+own. Each resolver step reads that lookup, also behind a tsconfig alias, a
+bundler alias or a dependency alias. Only a Sass import uses the Sass file
+names, and an `@plugin` loads a script. A stylesheet import never resolves to a
+script or a component file (`StyleLookup::accepts`), also when a package names
+one. The `sass` and `style` fields of a package without an `exports` map go
+before `main`. The
+extractor writes the bare Sass specifier `styles/theme` as `./styles/theme`.
+The alias lookups remove the prefix again, and they accept only an existing
+stylesheet, because the source can also name a missing relative file.
+`stylesheet_candidates` gives the file names of a target in lookup order. A CSS
+import tries `.css` first and reads the `style` condition. A Sass import tries
+`.scss` first and reads the `sass` and `style` conditions. It also uses a
+workspace package as a load path, so the `exports` map does not hide a
+stylesheet from it. React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform
