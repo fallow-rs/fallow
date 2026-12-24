@@ -1246,14 +1246,14 @@
       "type": "object",
       "properties": {
         "ignoreIdentifiers": {
-          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `loose` mode.",
+          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `structural` mode for local names, and\nin `loose` mode for all names.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "ignoreStringValues": {
-          "description": "Treat all string literal values as identical. Enabled by default in\n`weak` and `loose` modes.",
+          "description": "Treat all string literal values as identical. Enabled by default in\n`loose` mode.",
           "type": [
             "boolean",
             "null"

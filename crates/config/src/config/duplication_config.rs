@@ -463,12 +463,13 @@ impl DuplicationTestsConfig {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NormalizationConfig {
     /// Treat all identifiers (variable, function, and member names) as
-    /// identical. Enabled by default in `loose` mode.
+    /// identical. Enabled by default in `structural` mode for local names, and
+    /// in `loose` mode for all names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_identifiers: Option<bool>,
 
     /// Treat all string literal values as identical. Enabled by default in
-    /// `weak` and `loose` modes.
+    /// `loose` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_string_values: Option<bool>,
 
