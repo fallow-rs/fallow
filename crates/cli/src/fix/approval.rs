@@ -1,4 +1,5 @@
 //! CLI config and semantic companion adapters for the fix runner.
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::ExitCode;
@@ -22,7 +23,34 @@ pub(super) fn read(path: &Path) -> io::Result<FixApproval> {
     } else {
         fallow_io::read_guard::read_bytes_bounded(path, MAX_PLAN_BYTES).map_err(io::Error::other)?
     };
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(serde_json::from_slice(&decode(&bytes)?)?)
+}
+
+/// The plan as UTF-8 without a byte order mark. In Windows PowerShell 5.1, the
+/// `>` operator writes UTF-16 with a byte order mark (issue #7399).
+fn decode(bytes: &[u8]) -> io::Result<Cow<'_, [u8]>> {
+    let (units, little_endian) = match bytes {
+        [0xEF, 0xBB, 0xBF, text @ ..] => return Ok(Cow::Borrowed(text)),
+        [0xFF, 0xFE, units @ ..] => (units, true),
+        [0xFE, 0xFF, units @ ..] => (units, false),
+        _ => return Ok(Cow::Borrowed(bytes)),
+    };
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "The file is not valid UTF-16");
+    let (pairs, rest) = units.as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(invalid());
+    }
+    let units = pairs.iter().map(|pair| {
+        if little_endian {
+            u16::from_le_bytes(*pair)
+        } else {
+            u16::from_be_bytes(*pair)
+        }
+    });
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .map(|text| Cow::Owned(text.into_bytes()))
+        .map_err(|_| invalid())
 }
 
 pub(super) fn error(opts: &FixOptions<'_>, reason: &dyn std::fmt::Display) -> ExitCode {
