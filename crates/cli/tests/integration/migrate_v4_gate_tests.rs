@@ -884,29 +884,48 @@ fn the_save_step_reads_the_inputs_of_a_wrapper_and_the_path_of_the_config() {
         save(&dir, "duplication", "base.json");
         assert_eq!(save_steps(&migrate(&dir)).len(), count, "{path}");
     }
-    for (inputs, command) in [
-        ("baseline: my base.json", "dead-code --production"),
-        (
-            "command: audit\n          baseline: my base.json",
-            "dead-code --production",
-        ),
-        (
-            "command: dead-code\n          baseline: my base.json",
-            "dead-code --production",
-        ),
-    ] {
-        let dir = project(Some(&json!({})), "echo ok");
-        save(&dir, "dead-code", "my base.json");
+    let workflow = |dir: &TempDir, inputs: &str| {
         let workflows = dir.path().join(".github/workflows");
         fs::create_dir_all(&workflows).unwrap();
         let step = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v4\n        with:\n          production: true\n";
-        fs::write(
-            workflows.join("ci.yml"),
-            format!("{step}          {inputs}\n"),
-        )
-        .unwrap();
+        let text = format!("{step}          {inputs}\n");
+        fs::write(workflows.join("ci.yml"), text).unwrap();
+    };
+    for (inputs, analysis) in [
+        ("baseline: my base.json", "dead-code"),
+        ("baseline: my base.json", "duplication"),
+        (
+            "command: audit\n          baseline: my base.json",
+            "dead-code",
+        ),
+        (
+            "command: dead-code\n          baseline: my base.json",
+            "dead-code",
+        ),
+    ] {
+        let dir = project(Some(&json!({})), "echo ok");
+        save(&dir, analysis, "my base.json");
+        workflow(&dir, inputs);
         let steps = save_steps(&migrate(&dir));
-        let expected = format!("{command} --save-baseline 'my base.json' --report-only");
+        let expected =
+            format!("{analysis} --production --save-baseline 'my base.json' --report-only");
         assert_eq!(steps, [expected], "{inputs}");
+    }
+
+    // The file of the wrapper has no duplication section, so this analysis
+    // reads the baseline of the config.
+    for inputs in [
+        "baseline: ci.json",
+        "command: audit\n          baseline: ci.json",
+    ] {
+        let dir = project(Some(&config), "echo ok");
+        save(&dir, "duplication", "base.json");
+        save(&dir, "dead-code", "ci.json");
+        workflow(&dir, inputs);
+        let expected = [
+            "dead-code --production --save-baseline ci.json --report-only",
+            "duplication --production --save-baseline base.json --report-only",
+        ];
+        assert_eq!(save_steps(&migrate(&dir)), expected, "{inputs}");
     }
 }

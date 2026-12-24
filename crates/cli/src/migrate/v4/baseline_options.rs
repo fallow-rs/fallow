@@ -198,31 +198,50 @@ pub(super) fn steps(plan: &Plan) -> Vec<String> {
     steps
 }
 
+/// The baseline that the run compares with this analysis: its text in the
+/// command or in the config, and its path.
+fn baseline(
+    plan: &Plan,
+    analysis: &Analysis,
+    run: &FallowRun,
+    dir: &str,
+) -> Option<(String, PathBuf)> {
+    if let Some(value) = run.value(analysis.option(run)?) {
+        return Some((value.to_owned(), find(plan, dir, value)?));
+    }
+    if let Some(value) = run.value(&[CI_BASELINE]) {
+        let path = find(plan, dir, value)?;
+        // An analysis without a section in this file reads the baseline of the
+        // config.
+        if !content(plan, &path)?[analysis.section].is_null() {
+            return Some((value.to_owned(), path));
+        }
+    }
+    // Another directory or config can name another baseline.
+    if !dir.is_empty() || run.has_any(ROOT) || !uses_config(plan, run) {
+        return None;
+    }
+    let (_, path) = plan
+        .config_baselines
+        .iter()
+        .find(|(kind, _)| *kind == analysis.kind)?;
+    Some((path.to_string_lossy().replace('\\', "/"), path.clone()))
+}
+
+/// The baseline after this plan.
+fn content(plan: &Plan, path: &Path) -> Option<Value> {
+    if let Some(text) = plan.planned(path) {
+        return serde_json::from_str(text).ok();
+    }
+    let edit = Edit::read(&plan.root, &plan.root.join(path)).ok()?;
+    serde_json::from_str(edit.before()).ok()
+}
+
 fn save_command(plan: &Plan, analysis: &Analysis, run: &FallowRun) -> Option<String> {
     let dir = run.dir()?;
-    let option = analysis.option(run)?;
-    let named = run.value(option).or_else(|| run.value(&[CI_BASELINE]));
-    let (shown, path) = match named {
-        Some(value) => (value.to_owned(), find(plan, dir, value)?),
-        // Another directory or config can name another baseline.
-        None if dir.is_empty() && !run.has_any(ROOT) && uses_config(plan, run) => {
-            let (_, path) = plan
-                .config_baselines
-                .iter()
-                .find(|(kind, _)| *kind == analysis.kind)?;
-            (path.to_string_lossy().replace('\\', "/"), path.clone())
-        }
-        None => return None,
-    };
+    let (shown, path) = baseline(plan, analysis, run, dir)?;
     let edited = plan.planned(&path);
-    let content = match edited {
-        Some(text) => text.to_owned(),
-        None => Edit::read(&plan.root, &plan.root.join(&path))
-            .ok()?
-            .before()
-            .to_owned(),
-    };
-    let source: Value = serde_json::from_str(&content).ok()?;
+    let source = content(plan, &path)?;
     let saved = source.get(analysis.section)?.get("settings")?;
     let mut command = format!("fallow {}", analysis.name);
     for names in [ROOT, CONFIG] {

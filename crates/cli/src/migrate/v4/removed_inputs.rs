@@ -381,4 +381,26 @@ jobs:
                 .to_vec()
         );
     }
+
+    #[test]
+    fn extra_arguments_in_a_flow_mapping_get_a_note() {
+        let action = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v4\n        with: { command: dead-code, args: \"--output json\" }\n";
+        let variables =
+            "a:\n  variables: { FALLOW_COMMAND: dead-code, FALLOW_ARGS: \"--output json\" }\n";
+        for (source, name, line, migrate) in [
+            (action, "args", 5, workflow as Migrate),
+            (variables, "FALLOW_ARGS", 2, gitlab),
+        ] {
+            let mut notes = Vec::new();
+            let after = migrate(source, &mut notes, &mut CommandMode::default());
+            assert_eq!(after, source);
+            let start = format!("Check `{name}` by hand. ");
+            assert!(
+                notes.iter().any(|(at, note)| *at == line
+                    && note.starts_with(&start)
+                    && note.contains("--output")),
+                "{notes:?}"
+            );
+        }
+    }
 }
