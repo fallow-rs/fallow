@@ -10,7 +10,12 @@ use serde_json::{Value, json};
 
 use super::files::{Edit, Plan};
 use super::invocations::gate_runs::{CONFIG, FallowRun, ROOT, quoted};
-use super::support::{BaselineKind, DuplicationConfig, shell_path_arg};
+use super::support::{BaselineKind, DuplicationConfig};
+
+/// The baseline input of a CI wrapper for a combined run or an audit. The
+/// wrapper sets `FALLOW_CI_BASELINE`, and each selected analysis reads its own
+/// section of the file. No command accepts this name.
+pub(super) const CI_BASELINE: &str = "--ci-baseline";
 
 /// The place of a setting in a v4 baseline, and the value that a command
 /// option gives to it.
@@ -196,7 +201,8 @@ pub(super) fn steps(plan: &Plan) -> Vec<String> {
 fn save_command(plan: &Plan, analysis: &Analysis, run: &FallowRun) -> Option<String> {
     let dir = run.dir()?;
     let option = analysis.option(run)?;
-    let (shown, path) = match run.value(option) {
+    let named = run.value(option).or_else(|| run.value(&[CI_BASELINE]));
+    let (shown, path) = match named {
         Some(value) => (value.to_owned(), find(plan, dir, value)?),
         // Another directory or config can name another baseline.
         None if dir.is_empty() && !run.has_any(ROOT) && uses_config(plan, run) => {
@@ -257,13 +263,15 @@ fn save_command(plan: &Plan, analysis: &Analysis, run: &FallowRun) -> Option<Str
     })
 }
 
-/// Whether the run loads the config of this plan.
+/// Whether the run loads the config of this plan. A path with a variable does
+/// not show its config.
 fn uses_config(plan: &Plan, run: &FallowRun) -> bool {
-    let option = run.value(CONFIG).map_or_else(String::new, |path| {
-        let path = path.trim_start_matches("./");
-        shell_path_arg(path).map_or_else(String::new, |path| format!("--config {path} "))
-    });
-    option == plan.config_option
+    let Some(path) = run.value(CONFIG) else {
+        return plan.config_option.is_empty();
+    };
+    let real = |path: &Path| dunce::canonicalize(plan.root.join(path)).ok();
+    real(Path::new(path))
+        .is_some_and(|path| plan.config_path.as_deref().and_then(real) == Some(path))
 }
 
 impl Recorded {

@@ -815,21 +815,30 @@ fn save_steps(output: &CommandOutput) -> Vec<String> {
 
 #[test]
 fn the_printed_save_repairs_the_baseline_of_a_command_with_options() {
-    for (script, config_path) in [
+    // A migration of Fallow 3.59 also records these two settings.
+    let files = json!({"duplication": {"ignoreSymlinks": false, "tests": {"ignore": false}}});
+    for (script, config) in [
         (
             "fallow duplication --min-tokens 20 --baseline base.json",
-            None,
+            json!({}),
         ),
-        ("fallow duplication --min-tokens 20", Some("base.json")),
+        (
+            "fallow duplication --min-tokens 20",
+            json!({"baselines": {"duplication": "base.json"}}),
+        ),
         (
             "fallow health --crap-coverage measured --baseline base.json",
-            None,
+            json!({}),
+        ),
+        (
+            "fallow duplication --min-tokens 20 --baseline base.json",
+            files,
+        ),
+        (
+            "fallow duplication --no-ignore-symlinks --baseline base.json",
+            json!({"duplication": {"tests": {"ignore": false}}}),
         ),
     ] {
-        let mut config = json!({});
-        if let Some(path) = config_path {
-            config["baselines"] = json!({"duplication": path});
-        }
         let dir = project(Some(&config), script);
         let root = dir.path().to_str().unwrap().to_owned();
         fs::write(dir.path().join("index.js"), "console.log(1);\n").unwrap();
@@ -857,5 +866,47 @@ fn the_printed_save_repairs_the_baseline_of_a_command_with_options() {
         assert_eq!(save_steps(&migrate(&dir)), Vec::<String>::new(), "{script}");
         assert_eq!(run("migrate v4 --write --baseline base.json"), 0);
         assert_eq!(fs::read_to_string(&base).unwrap(), saved, "{script}");
+    }
+}
+
+#[test]
+fn the_save_step_reads_the_inputs_of_a_wrapper_and_the_path_of_the_config() {
+    let config = json!({"baselines": {"duplication": "base.json"}});
+    let save = |dir: &TempDir, command: &str, file: &str| {
+        let path = dir.path().join(file).display().to_string();
+        let root = dir.path().to_str().unwrap();
+        let args = [command, "--no-baseline", "--save-baseline", &path, "--root"];
+        assert_eq!(run_fallow_raw(&[&args[..], &[root]].concat()).code, 0);
+    };
+    for (path, count) in [(".fallowrc.json", 1), ("./.fallowrc.json", 1), ("$C", 0)] {
+        let script = format!("fallow duplication --config {path} --min-tokens 20");
+        let dir = project(Some(&config), &script);
+        save(&dir, "duplication", "base.json");
+        assert_eq!(save_steps(&migrate(&dir)).len(), count, "{path}");
+    }
+    for (inputs, command) in [
+        ("baseline: my base.json", "dead-code --production"),
+        (
+            "command: audit\n          baseline: my base.json",
+            "dead-code --production",
+        ),
+        (
+            "command: dead-code\n          baseline: my base.json",
+            "dead-code --production",
+        ),
+    ] {
+        let dir = project(Some(&json!({})), "echo ok");
+        save(&dir, "dead-code", "my base.json");
+        let workflows = dir.path().join(".github/workflows");
+        fs::create_dir_all(&workflows).unwrap();
+        let step = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v4\n        with:\n          production: true\n";
+        fs::write(
+            workflows.join("ci.yml"),
+            format!("{step}          {inputs}\n"),
+        )
+        .unwrap();
+        let steps = save_steps(&migrate(&dir));
+        let expected = format!("{command} --save-baseline 'my base.json' --report-only");
+        assert_eq!(steps, [expected], "{inputs}");
     }
 }

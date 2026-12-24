@@ -372,9 +372,13 @@ pub(super) fn align_named(
     // Only a migration, or a config with both keys, records this file set. A
     // save by a command with options also records the values of the options.
     let thresholds = camel_case_keys(&settings["thresholds"]);
+    // `--no-ignore-symlinks` explains the only difference in the file set.
+    let has_symlink_option =
+        config.duplication.ignore_symlinks && same_file_set(settings, &config.duplication);
     let migrated = support::is_v3_baseline(edit.before())
         || (thresholds["ignoreSymlinks"] == false
             && thresholds["tests"]["ignore"] == false
+            && !has_symlink_option
             && same_options(settings, &config.duplication));
     if same_detection(settings, &config.duplication) {
         if content == edit.before() {
