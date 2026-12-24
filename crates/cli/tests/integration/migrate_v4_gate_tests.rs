@@ -770,11 +770,12 @@ fn each_gate_that_counted_near_matches_gets_a_step() {
     ] {
         assert_eq!(near_step(&near, script, ""), None, "{script}");
     }
+    let inputs = "          command: dupes\n          fail-on-issues: False\n";
+    assert_eq!(near_step(&near, "echo ok", &step(inputs)), None);
     let off = json!({"duplicates": {"threshold": 5}});
     assert_eq!(near_step(&off, "fallow dupes", ""), None);
 }
-    let inputs = "          command: dupes\n          fail-on-issues: False\n";
-    assert_eq!(near_step(&near, "echo ok", &step(inputs)), None);
+
 #[test]
 fn the_check_for_near_matches_names_the_config_of_the_gate() {
     let script = "fallow dupes --config fallow.ci.json --near --threshold 5";
@@ -799,3 +800,150 @@ fn the_check_for_near_matches_names_the_config_of_the_gate() {
     assert!(output.stdout.contains(command), "{}", output.stdout);
 }
 
+/// The save commands for the baselines whose settings differ from the options
+/// of a command.
+fn save_steps(output: &CommandOutput) -> Vec<String> {
+    notes(output)
+        .into_iter()
+        .filter(|note| note.contains("other settings than its options"))
+        .filter_map(|note| {
+            let (_, rest) = note.split_once("run `fallow ")?;
+            Some(rest.split_once('`')?.0.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_printed_save_repairs_the_baseline_of_a_command_with_options() {
+    // A migration of Fallow 3.59 also records these two settings.
+    let files = json!({"duplication": {"ignoreSymlinks": false, "tests": {"ignore": false}}});
+    for (script, config) in [
+        (
+            "fallow duplication --min-tokens 20 --baseline base.json",
+            json!({}),
+        ),
+        (
+            "fallow duplication --min-tokens 20",
+            json!({"baselines": {"duplication": "base.json"}}),
+        ),
+        (
+            "fallow health --crap-coverage measured --baseline base.json",
+            json!({}),
+        ),
+        (
+            "fallow duplication --min-tokens 20 --baseline base.json",
+            files,
+        ),
+        (
+            "fallow duplication --no-ignore-symlinks --baseline base.json",
+            json!({"duplication": {"tests": {"ignore": false}}}),
+        ),
+    ] {
+        let dir = project(Some(&config), script);
+        let root = dir.path().to_str().unwrap().to_owned();
+        fs::write(dir.path().join("index.js"), "console.log(1);\n").unwrap();
+        let run = |command: &str| {
+            let words = command.split(' ').map(str::to_owned);
+            let args: Vec<String> = words.chain(["--root".into(), root.clone()]).collect();
+            run_fallow_raw(&args.iter().map(String::as_str).collect::<Vec<_>>()).code
+        };
+        let gate = script.strip_prefix("fallow ").unwrap();
+        let analysis = gate.split(' ').next().unwrap();
+        let base = dir.path().join("base.json");
+        let save = format!(
+            "{analysis} --no-baseline --save-baseline {}",
+            base.display()
+        );
+        assert_eq!(run(&save), 0, "{save}");
+        let steps = save_steps(&migrate(&dir));
+        assert_eq!(steps.len(), 1, "{script}: {steps:?}");
+        let path = base.display().to_string();
+        assert_eq!(run(&steps[0].replace("base.json", &path)), 0, "{steps:?}");
+        assert_eq!(run(&gate.replace("base.json", &path)), 0, "{gate}");
+
+        // The next migration has no step, and it keeps the saved options.
+        let saved = fs::read_to_string(&base).unwrap();
+        assert_eq!(save_steps(&migrate(&dir)), Vec::<String>::new(), "{script}");
+        assert_eq!(run("migrate v4 --write --baseline base.json"), 0);
+        assert_eq!(fs::read_to_string(&base).unwrap(), saved, "{script}");
+    }
+}
+
+#[test]
+fn the_save_step_reads_the_inputs_of_a_wrapper_and_the_path_of_the_config() {
+    let config = json!({"baselines": {"duplication": "base.json"}});
+    let save = |dir: &TempDir, command: &str, file: &str| {
+        let path = dir.path().join(file).display().to_string();
+        let root = dir.path().to_str().unwrap();
+        let args = [command, "--no-baseline", "--save-baseline", &path, "--root"];
+        assert_eq!(run_fallow_raw(&[&args[..], &[root]].concat()).code, 0);
+    };
+    for (path, count) in [(".fallowrc.json", 1), ("./.fallowrc.json", 1), ("$C", 0)] {
+        let script = format!("fallow duplication --config {path} --min-tokens 20");
+        let dir = project(Some(&config), &script);
+        save(&dir, "duplication", "base.json");
+        assert_eq!(save_steps(&migrate(&dir)).len(), count, "{path}");
+    }
+    let workflow = |dir: &TempDir, inputs: &str| {
+        let workflows = dir.path().join(".github/workflows");
+        fs::create_dir_all(&workflows).unwrap();
+        let step = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v4\n        with:\n          production: true\n";
+        let text = format!("{step}          {inputs}\n");
+        fs::write(workflows.join("ci.yml"), text).unwrap();
+    };
+    for (inputs, analysis) in [
+        ("baseline: my base.json", "dead-code"),
+        ("baseline: my base.json", "duplication"),
+        (
+            "command: audit\n          baseline: my base.json",
+            "dead-code",
+        ),
+        (
+            "command: dead-code\n          baseline: my base.json",
+            "dead-code",
+        ),
+    ] {
+        let dir = project(Some(&json!({})), "echo ok");
+        save(&dir, analysis, "my base.json");
+        workflow(&dir, inputs);
+        let steps = save_steps(&migrate(&dir));
+        let expected =
+            format!("{analysis} --production --save-baseline 'my base.json' --report-only");
+        assert_eq!(steps, [expected], "{inputs}");
+    }
+
+    // The file of the wrapper has no duplication section, so this analysis
+    // reads the baseline of the config.
+    for inputs in [
+        "baseline: ci.json",
+        "command: audit\n          baseline: ci.json",
+    ] {
+        let dir = project(Some(&config), "echo ok");
+        save(&dir, "duplication", "base.json");
+        save(&dir, "dead-code", "ci.json");
+        workflow(&dir, inputs);
+        let expected = [
+            "dead-code --production --save-baseline ci.json --report-only",
+            "duplication --production --save-baseline base.json --report-only",
+        ];
+        assert_eq!(save_steps(&migrate(&dir)), expected, "{inputs}");
+    }
+
+    // V4 stops at a file without a section for the run, so it does not read
+    // the baseline of the config.
+    for (inputs, steps) in [
+        ("baseline: v3.json", 0),
+        ("only-analyses: duplication\n          baseline: ci.json", 0),
+        (
+            "only-analyses: architecture,duplication\n          baseline: ci.json",
+            1,
+        ),
+    ] {
+        let dir = project(Some(&config), "echo ok");
+        save(&dir, "duplication", "base.json");
+        save(&dir, "dead-code", "ci.json");
+        fs::write(dir.path().join("v3.json"), r#"{"unused_files":[]}"#).unwrap();
+        workflow(&dir, inputs);
+        assert_eq!(save_steps(&migrate(&dir)).len(), steps, "{inputs}");
+    }
+}

@@ -316,6 +316,8 @@ pub(super) fn add_baselines(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        plan.config_baselines
+            .push((kind, PathBuf::from(display_path.as_str())));
         add_baseline(plan, config, clones, kind, &path, &mut saved)
             .map_err(|error| baseline_error(kind, &display_path, &error))?;
     }

@@ -273,11 +273,37 @@ fn same_file_set(settings: &Value, config: &DuplicationConfig) -> bool {
         .all(|key| saved[key] == current[key])
 }
 
-/// True when a baseline has the duplication settings of the config.
+/// True when a baseline has the duplication settings of the config. The gate
+/// limit does not change the clones, and a command option can replace it.
 fn same_detection(settings: &Value, config: &DuplicationConfig) -> bool {
+    let detection = |settings: &Value| {
+        let mut thresholds = camel_case_keys(&settings["thresholds"]);
+        if let Some(fields) = thresholds.as_object_mut() {
+            fields.remove("threshold");
+        }
+        thresholds
+    };
     let current = json!(BaselineSettings::duplication(config, false));
+    settings["mode"] == current["mode"] && detection(settings) == detection(&current)
+}
+
+/// Whether the saved settings and the config agree on each setting that a
+/// command option can change.
+fn same_options(settings: &Value, config: &DuplicationConfig) -> bool {
+    let current = json!(BaselineSettings::duplication(config, false));
+    let saved = camel_case_keys(&settings["thresholds"]);
+    let expected = camel_case_keys(&current["thresholds"]);
     settings["mode"] == current["mode"]
-        && camel_case_keys(&settings["thresholds"]) == camel_case_keys(&current["thresholds"])
+        && [
+            "minTokens",
+            "minLines",
+            "minOccurrences",
+            "skipLocal",
+            "crossLanguage",
+            "ignoreImports",
+        ]
+        .iter()
+        .all(|key| saved[*key] == expected[*key])
 }
 
 fn record_settings(source: &mut Value, config: &DuplicationConfig) {
@@ -343,10 +369,17 @@ pub(super) fn align_named(
     let align = support::align_duplication_note(plan, &shown);
     plan.required.retain(|step| *step != align);
     let settings = &duplication_section(&source)["settings"];
-    // Only a migration, or a config with both keys, records this file set.
+    // Only a migration, or a config with both keys, records this file set. A
+    // save by a command with options also records the values of the options.
     let thresholds = camel_case_keys(&settings["thresholds"]);
+    // `--no-ignore-symlinks` explains the only difference in the file set.
+    let has_symlink_option =
+        config.duplication.ignore_symlinks && same_file_set(settings, &config.duplication);
     let migrated = support::is_v3_baseline(edit.before())
-        || (thresholds["ignoreSymlinks"] == false && thresholds["tests"]["ignore"] == false);
+        || (thresholds["ignoreSymlinks"] == false
+            && thresholds["tests"]["ignore"] == false
+            && !has_symlink_option
+            && same_options(settings, &config.duplication));
     if same_detection(settings, &config.duplication) {
         if content == edit.before() {
             plan.notes.push(support::same_settings_note(&shown));

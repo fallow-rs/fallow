@@ -128,7 +128,7 @@ impl BaselineSettings {
         if self.type_aware != run.type_aware {
             fields.push("type_aware");
         }
-        if self.thresholds != run.thresholds {
+        if self.detection_thresholds() != run.detection_thresholds() {
             fields.push("thresholds");
         }
         if fields.is_empty() {
@@ -150,6 +150,17 @@ impl BaselineSettings {
             "incompatible baseline settings ({}). Use the saved options, or save the baseline again from the project root with the options of this run: `fallow {command} --save-baseline <path>`.{migration}",
             fields.join(", ")
         ))
+    }
+
+    /// The settings that change the findings. `threshold` is the gate limit of
+    /// the duplication percentage. A baseline contains it, but it selects no
+    /// clones, so a run with another limit can use the same baseline.
+    fn detection_thresholds(&self) -> Value {
+        let mut thresholds = self.thresholds.clone();
+        if let Some(fields) = thresholds.as_object_mut() {
+            fields.remove("threshold");
+        }
+        thresholds
     }
 
     /// True for settings that `migrate v4` can align with the config: the old

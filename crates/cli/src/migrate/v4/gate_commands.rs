@@ -3,8 +3,9 @@
 //! The scan reads each file after the edits of the migration. A command that
 //! the rewrite left unchanged is thus in the scan with its v3 spelling.
 
+use super::super::baseline_options::CI_BASELINE;
 use super::super::gates::{Command, Origin};
-use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher};
+use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher, quoted};
 use super::gate_calls::{Place, Use, can_start_commands, changes_directory};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
@@ -474,15 +475,16 @@ impl<'a> Scan<'a> {
         let is_true = |names: &[&str]| get(names).as_deref() == Some("true");
         let gate = get(&["findings-gate", "fail-on-issues"]).as_deref() != Some("false");
         let mut words = vec!["fallow".to_owned()];
-        words.extend(get(&["command"]));
+        let command = get(&["command"]);
+        let baseline = match command.as_deref() {
+            None | Some("audit") => CI_BASELINE,
+            Some(_) => "--baseline",
+        };
+        words.extend(command);
         for (inputs, option) in [
             (&["only-analyses", "only"][..], "--only-analyses"),
             (&["skip-analyses", "skip"], "--skip-analyses"),
             (&["only-rules", "issue-types"], "--only-rules"),
-            (&["config"], "--config"),
-            (&["root"], "--root"),
-            (&["baseline"], "--baseline"),
-            (&["save-baseline"], "--save-baseline"),
             (&["threshold"], "--threshold"),
             (&["min-score"], "--min-score"),
             (&["min-severity"], "--min-severity"),
@@ -493,6 +495,16 @@ impl<'a> Scan<'a> {
                     "{option}={}",
                     value.replace(char::is_whitespace, "")
                 ));
+            }
+        }
+        for (input, option) in [
+            ("config", "--config"),
+            ("root", "--root"),
+            ("baseline", baseline),
+            ("save-baseline", "--save-baseline"),
+        ] {
+            if let Some(path) = get(&[input]) {
+                words.push(format!("{option}={}", quoted(&path)));
             }
         }
         if is_true(&["fail-on-findings"]) {
