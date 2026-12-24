@@ -197,6 +197,7 @@ The project needs `fallow` in `devDependencies` (the version of the CLI) and `pl
 fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
 ```
 
+- When `errors[]` has the code `unreliable-baseline`, tests that passed in the dry run and in a later run also failed with no active mutant, for example because the host had no free network port. A run with a minimum then exits `2` with `FALLOW_MUTATION_UNRELIABLE_BASELINE`, and its gate entries are `skipped`. The completion is `partial`. Do not use the results. Run again, for example with a lower `--concurrency`. A report without this code is not proof of a reliable run.
 - `--min-score <0-100>` (or `mutation.minScore`) compares `summary.score * 100` against the minimum and emits `gate_outcomes["mutation-min-score"]`. `no_coverage` mutants stay out of `summary.score`.
 - `--min-coverage <0-100>` (or `mutation.minCoverage`) compares `summary.coverage * 100` against the minimum and emits `gate_outcomes["mutation-min-coverage"]`. Because `summary.coverage` measures the full plan, this gate works on both capped (`--max-mutants`) and uncapped runs.
 - Each CLI flag overrides its config key. Either failing gate exits with code `1`. When the measured value is `null`, that gate reports `status: "skipped"` and exits `0`. `--recheck` conflicts with both flags and ignores both config keys.

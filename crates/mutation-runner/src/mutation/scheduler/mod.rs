@@ -57,6 +57,7 @@ pub mod modes;
 mod retry_set;
 mod split;
 pub mod targets;
+mod unreliable;
 mod verdict;
 mod window;
 mod worker_checks;
@@ -72,6 +73,7 @@ use jobs::build_jobs;
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
 use targets::{TargetFiles, check_targets, config_targets, retries_unique_kill};
+pub use unreliable::LostCoverage;
 use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
@@ -80,10 +82,9 @@ pub use stored::overlay_entry_id;
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
 
 use control::{
-    CONFIRMATION_RUN_FAILURE, CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome,
-    ControlVerdict, FailedTest, RESTARTED_DRY_RUN_FAILURE, control_fault, control_outcome,
-    first_line, note_control_failures, note_restarted_baseline_failure, parallel_state_hint,
-    sorted_tests,
+    CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome, ControlVerdict, FailedTest,
+    RESTARTED_DRY_RUN_FAILURE, control_fault, first_line, note_control_failures,
+    note_restarted_baseline_failure, parallel_state_hint, sorted_tests,
 };
 
 /// The extra wait of the watchdog after `timeout_ms` (section 8).
@@ -337,13 +338,17 @@ pub struct ScheduleOutcome {
     /// The test ids that the dry run reports more than one time, sorted.
     pub duplicate_test_ids: Vec<String>,
     pub baseline_failures: Vec<BaselineFailure>,
+    /// The mutants that ran without one of their covering tests. Empty after
+    /// the schedule ends.
+    pub lost_coverage: LostCoverage,
     pub unloaded_paths: Vec<String>,
     /// The static test files that the runner does not list, in plan order. Their
     /// tests never ran, so the result of their mutants is not conclusive.
     pub undiscovered_test_files: Vec<String>,
     pub findings: Vec<ScheduleFinding>,
-    /// The survivors and timeouts that kept their first status without a
-    /// retry because the time budget ended, sorted.
+    /// The mutants whose retries the time budget cut short, sorted: a survivor
+    /// or a timeout that keeps its first status, and a `flaky` mutant whose
+    /// two `error` kills got no deciding run.
     pub unretried: Vec<String>,
     /// The mutants that `--mutant-time-cap` left `pending` (issue #5501).
     pub capped: BTreeMap<String, CappedMutant>,
@@ -389,6 +394,7 @@ impl ScheduleOutcome {
             test_files: FxHashMap::default(),
             duplicate_test_ids: Vec::new(),
             baseline_failures: Vec::new(),
+            lost_coverage: LostCoverage::default(),
             unloaded_paths: Vec::new(),
             undiscovered_test_files: Vec::new(),
             findings: Vec::new(),
@@ -483,6 +489,9 @@ fallow_types::flag_set! {
         /// The job is the confirmation retry of a load-era non-assertion error
         /// kill (issue #6127).
         ERROR_KILL_RETRY,
+        /// Each `error` kill of the job needs a passing control run, also on a
+        /// quiet host (issue #7301).
+        CONTROLS_ERROR_KILL,
         /// True when `--mutant-time-cap` stopped this job before all covering
         /// tests ran, so its `tests` are a strict subset of its covering tests.
         PARTIAL_STAGES,
@@ -701,7 +710,7 @@ struct Worker<'a> {
     memo: &'a ControlMemo,
     /// The test index of the first dry run, when the runner can take it.
     index: Option<&'a TestIndex>,
-    /// The dry-run facts of the mutant phases. `None` in the setup checks.
+    /// The facts of the dry run.
     facts: Option<&'a DryRunFacts>,
     /// The taken tests that did not yet pass in this companion, with the
     /// test file of each.
@@ -1077,97 +1086,6 @@ impl<'a> Worker<'a> {
         caps: Capabilities,
     ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
         self.control_run_in(tests, job, caps, true)
-    }
-
-    /// [`Self::control_run`]. With `mark_failed`, each test that fails in
-    /// the run becomes a baseline failure of the run, and each later mutant
-    /// run leaves it out. Without it, the failure stays a fact about this
-    /// test set only.
-    fn control_run_in(
-        &mut self,
-        tests: &[String],
-        job: &Job,
-        caps: Capabilities,
-        mark_failed: bool,
-    ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
-        if !caps.hot_switch && self.link.is_some() {
-            self.reload();
-        }
-        // The control tests are a subset of the tests of `job`.
-        match self.ensure_for(job, caps) {
-            Ok(_) => {}
-            Err(EnsureError::Fatal(error)) => return Err(error),
-            Err(EnsureError::Fault(message, _)) => {
-                self.reset();
-                return Ok((ControlOutcome::Fault(message), Vec::new()));
-            }
-        }
-        let tests: Vec<String> = tests
-            .iter()
-            .filter(|test| self.known_tests.contains(*test) && !self.memo.is_failed(test))
-            .cloned()
-            .collect();
-        if tests.is_empty() {
-            return Ok((
-                ControlOutcome::Fault(
-                    "no covering test passed in the dry run of the companion".to_owned(),
-                ),
-                tests,
-            ));
-        }
-        let setup_ms = u64::try_from(self.config.runner_timeout.as_millis()).unwrap_or(u64::MAX);
-        let timeout_ms = job.timeout_ms.max(setup_ms);
-        // No bail: the run must name each covering test that fails without a
-        // mutant, so that each later mutant run leaves it out.
-        let request = Request::Run(RunRequest {
-            mutant_id: None,
-            test_ids: tests.clone(),
-            timeout_ms,
-            loop_budget_ms: None,
-            bail: false,
-            worker_mode: None,
-            confirm_reused_kills: false,
-            shared_pass: SharedPass::Unconfirmed,
-        });
-        let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);
-        let Some(link) = self.link.as_mut() else {
-            return Ok((
-                ControlOutcome::Fault("the companion is gone".to_owned()),
-                tests,
-            ));
-        };
-        let outcome = match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) => control_outcome(&tests, &result, timeout_ms),
-            Ok(_) => ControlOutcome::Fault("run gave no run_result".to_owned()),
-            Err(LinkFault::Timeout) => ControlOutcome::TimedOut(format!(
-                "the companion gave no result within {} ms",
-                watchdog.as_millis()
-            )),
-            Err(fault) => ControlOutcome::Fault(fault.to_string()),
-        };
-        match &outcome {
-            ControlOutcome::Passed => {
-                for test in &tests {
-                    self.unproven.remove(test);
-                }
-            }
-            // Failed tests are a fact about the tests. The companion stays.
-            ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {
-                if !mark_failed {
-                    return Ok((outcome, tests));
-                }
-                let message = if job.first_tests.is_empty() {
-                    CONTROL_RUN_FAILURE
-                } else {
-                    CONFIRMATION_RUN_FAILURE
-                };
-                self.memo.mark_failed(&fault.failed_tests, message);
-            }
-            ControlOutcome::Failed(_) | ControlOutcome::Fault(_) | ControlOutcome::TimedOut(_) => {
-                self.reset();
-            }
-        }
-        Ok((outcome, tests))
     }
 
     /// Sends `reload`. A restart request or a fault replaces the companion.
@@ -1693,6 +1611,7 @@ fn record_first_runs(
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
     for (job, mut attempt) in attempts {
+        outcome.lost_coverage.note_run(&job, &attempt);
         let mut suspect = match retry_of(
             config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             &job,
@@ -1725,12 +1644,16 @@ fn record_first_runs(
             suspect.flags = suspect.flags.without(JobFlags::SHARE_PROCESS);
         }
         if let Some(suspect) = &mut suspect
-            && attempt.status == MutantStatus::Timeout
+            && matches!(
+                attempt.status,
+                MutantStatus::Timeout | MutantStatus::Survived
+            )
             && (!attempt.dropped_tests.is_empty()
                 || attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS))
         {
             // The first pass ran without every covering test, so a timed-out
-            // retry does not confirm the full test set for the cache.
+            // retry does not confirm the full test set for the cache or the
+            // journal.
             suspect.cache_key = None;
         }
         if let Some(suspect) = suspect {
@@ -1969,6 +1892,7 @@ pub fn run_schedule_with_progress(
     }
     start.restore_covering(&mut outcome);
     overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
+    unreliable::mark_unreliable_run(plan, &facts, &mut outcome, &memo);
     finish_outcome(&mut outcome, &memo);
     outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)

@@ -26,7 +26,7 @@ use std::time::Duration;
 use fallow_output::MutantStatus;
 
 use super::super::protocol::{Request, Response, RunRequest, RunStatus, SharedPass};
-use super::control::control_fault;
+use super::control::{CONTROL_RUN_FAILURE, ControlOutcome, control_fault, control_outcome};
 use super::{
     Attempt, Capabilities, Job, Phase, ScheduleError, Worker, loop_budget_ms, reserve, round_ms,
     timeout_ms,
@@ -254,7 +254,13 @@ impl Worker<'_> {
             {
                 round_ms(result.duration_ms)
             }
-            Ok(Response::Run(_)) => None,
+            Ok(Response::Run(result)) => {
+                if let ControlOutcome::Failed(_) = control_outcome(&tests, &result, job.timeout_ms)
+                {
+                    self.note_control_contradictions(CONTROL_RUN_FAILURE, &result);
+                }
+                None
+            }
             Ok(_) | Err(_) => {
                 self.reset();
                 None

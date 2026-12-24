@@ -231,7 +231,7 @@ pub(super) fn run_overlay_pass(
 
 /// Static test files reaching `file` for overlay runs. Uses
 /// `overlay_file_test_files` when present and falls back to `file_test_files`.
-fn static_test_files_for<'a>(plan: &'a SchedulePlan, file: &str) -> &'a [String] {
+pub(super) fn static_test_files_for<'a>(plan: &'a SchedulePlan, file: &str) -> &'a [String] {
     plan.overlay_file_test_files
         .get(file)
         .or_else(|| plan.file_test_files.get(file))

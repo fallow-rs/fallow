@@ -453,6 +453,33 @@ fn a_timeout_retry_with_unconfirmed_error_kill_confirms_before_accepting() {
     assert_eq!(spawner.runs().len(), 3);
 }
 
+/// The confirmation of a timeout survivor adds tests, and the first error of an
+/// added test needs its own repeat.
+#[test]
+fn a_new_error_kill_in_the_confirmation_of_a_timeout_survivor_must_repeat() {
+    for (repeats, expected) in [(true, MutantStatus::Killed), (false, MutantStatus::Flaky)] {
+        let journal = Arc::new(FakeJournal::default());
+        let spawner = FakeSpawner::new(script(
+            |_| standard_dry(),
+            move |index, run| match index {
+                0 => Err(LinkFault::Timeout),
+                1 => Ok(run_result(run, RunStatus::Survived, None)),
+                2 => Ok(error_kill(run, &tid("t2"), 1_000_000.0)),
+                _ if repeats => Ok(error_kill(run, &tid("t2"), 1_000_000.0)),
+                _ => Ok(run_result(run, RunStatus::Survived, None)),
+            },
+        ));
+        let mut cfg = config(1);
+        cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+        assert_eq!(status(&outcome, "m1"), expected);
+        assert_eq!(spawner.runs().len(), 4, "{expected:?}");
+        assert_eq!(outcome.results["m1"].attempts.len(), 4, "{expected:?}");
+        assert_eq!(journal.ids().is_empty(), !repeats);
+    }
+}
+
 #[test]
 fn an_assertion_kill_under_load_pays_no_extra_cost() {
     let spawner = FakeSpawner::new(script(
@@ -571,7 +598,8 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
     let m2_runs = Arc::new(AtomicUsize::new(0));
     let m2_runs_script = Arc::clone(&m2_runs);
     // m2 is covered by [t1, t2]. First pass throws an error in t1; retry throws
-    // an unrelated error in t2. Neither repeated -> Flaky, never cached/journaled.
+    // an unrelated error in t2. The run of these two tests passes, so neither
+    // error repeats -> Flaky, never cached/journaled.
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),
         move |index, run| {
@@ -582,12 +610,11 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
                     Ok(run_result(run, RunStatus::Timeout, None))
                 };
             }
-            let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
-            if n == 0 {
-                Ok(error_kill(run, &tid("t1"), 12.0))
-            } else {
-                Ok(error_kill(run, &tid("t2"), 12.0))
-            }
+            Ok(match m2_runs_script.fetch_add(1, Ordering::SeqCst) {
+                0 => error_kill(run, &tid("t1"), 12.0),
+                1 => error_kill(run, &tid("t2"), 12.0),
+                _ => run_result(run, RunStatus::Survived, None),
+            })
         },
     ));
     let mut cfg = config(1);
@@ -595,12 +622,212 @@ fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(m2_runs.load(Ordering::SeqCst), 3);
     assert!(
         outcome.results["m2"]
             .flags
             .contains(MutantOutcomeFlags::RETRIED)
     );
     assert!(!journal.ids().contains(&"m2".to_owned()));
+}
+
+/// The first killing test can differ between two runs of one mutant, because
+/// the test files of a run finish in a different order. An assertion failure
+/// is a detection without a repeat, so it confirms the error kill (#7301).
+#[test]
+fn an_assertion_kill_by_another_test_confirms_an_error_kill() {
+    let journal = Arc::new(FakeJournal::default());
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            if m2_runs_script.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(error_kill(run, &tid("t1"), 12.0))
+            } else {
+                Ok(run_result(run, RunStatus::Killed, Some(&tid("t2"))))
+            }
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(m2_runs.load(Ordering::SeqCst), 2, "no added run");
+    assert!(journal.ids().contains(&"m2".to_owned()));
+}
+
+/// Two `error` kills by different tests get one run of only these two tests. A
+/// kill by one of them repeats, also when it is not the test that failed last
+/// (#7301). The report keeps each covering test.
+#[test]
+fn a_repeated_error_of_one_of_two_killers_confirms_the_kill() {
+    for repeated in ["t1", "t2"] {
+        let journal = Arc::new(FakeJournal::default());
+        let m2_runs = Arc::new(Mutex::new(Vec::new()));
+        let m2_runs_script = Arc::clone(&m2_runs);
+        let spawner = FakeSpawner::new(script(
+            |_| {
+                let mut dry = standard_dry();
+                dry.tests.push(test("t3", 50.0, TestStatus::Pass));
+                dry.hits.insert(tid("t3"), vec!["m2".to_owned()]);
+                dry
+            },
+            move |index, run| {
+                if run.mutant_id.as_deref() == Some("m1") {
+                    return if index == 0 {
+                        Err(LinkFault::Timeout)
+                    } else {
+                        Ok(run_result(run, RunStatus::Timeout, None))
+                    };
+                }
+                let earlier_runs = {
+                    let mut runs = m2_runs_script.lock().expect("runs");
+                    runs.push(run.test_ids.clone());
+                    runs.len() - 1
+                };
+                let killer = ["t1", "t2", repeated][earlier_runs];
+                Ok(error_kill(run, &tid(killer), 12.0))
+            },
+        ));
+        let mut cfg = config(1);
+        cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+        let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+        let result = &outcome.results["m2"];
+        assert_eq!(result.status, MutantStatus::Killed, "{repeated}");
+        assert_eq!(result.killed_by, Some(tid(repeated)));
+        assert_eq!(result.covering_tests, [tid("t1"), tid("t2"), tid("t3")]);
+        assert_eq!(result.attempts.len(), 3);
+        let last_run = m2_runs.lock().expect("runs").pop();
+        assert_eq!(last_run, Some(vec![tid("t1"), tid("t2")]));
+        assert!(journal.ids().contains(&"m2".to_owned()));
+    }
+}
+
+/// The retry of an `error` kill runs no control. Thus the run of the two
+/// killers checks each `error` kill, also when the load is no longer recent.
+#[test]
+fn a_second_killer_that_fails_without_the_mutant_does_not_confirm_the_kill() {
+    let clock = FakeClock::new();
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        clock: Arc::clone(&clock) as Arc<dyn Clock>,
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..config(1)
+    };
+    let spawner = FakeSpawner::new(script(
+        move |index| {
+            if index == 2 {
+                clock.advance(Duration::from_secs(61));
+            }
+            standard_dry()
+        },
+        |index, run| {
+            Ok(if index == 0 {
+                error_kill(run, &tid("t1"), 3000.0)
+            } else if run.test_ids.contains(&tid("t2")) {
+                error_kill(run, &tid("t2"), 15.0)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ))
+    .with_control(|index, run| {
+        Ok(if index > 0 && run.test_ids.contains(&tid("t2")) {
+            error_kill(run, &tid("t2"), 15.0)
+        } else {
+            default_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(outcome.results["m2"].attempts.len(), 3);
+    let failed: Vec<_> = outcome
+        .baseline_failures
+        .iter()
+        .map(|failure| failure.test_id.clone())
+        .collect();
+    assert_eq!(failed, [Some(tid("t2"))]);
+    assert!(journal.ids().is_empty());
+}
+
+/// A killer can need an earlier test of its file, and a runner without a test
+/// filter runs whole files. The run of the two killers then has more tests.
+#[test]
+fn the_run_of_two_killers_keeps_the_tests_that_they_need() {
+    for (test_filter, expected) in [
+        (true, vec![tid("setup"), tid("t1"), tid("t2")]),
+        (
+            false,
+            vec![tid("after"), tid("setup"), tid("t1"), tid("t2")],
+        ),
+    ] {
+        let spawner = FakeSpawner::new(move |index, request| match request {
+            Request::Init(_) => Ok(ready(
+                Capabilities {
+                    test_filter,
+                    ..VITEST_CAPS
+                },
+                "5.0.4",
+            )),
+            Request::DryRun { .. } => {
+                let mut dry = standard_dry();
+                dry.tests.insert(0, test("setup", 1.0, TestStatus::Pass));
+                dry.tests.push(test("after", 1.0, TestStatus::Pass));
+                Ok(Response::DryRun(dry))
+            }
+            Request::Run(run) => Ok(match index {
+                0 => error_kill(run, &tid("t2"), 3000.0),
+                1 => error_kill(run, &tid("t1"), 15.0),
+                _ => error_kill(run, &tid("t2"), 20.0),
+            }),
+            _ => Err(LinkFault::Protocol("unexpected request".to_owned())),
+        });
+        let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+
+        assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+        let runs = spawner.runs();
+        let mut last = runs.last().expect("a run").1.test_ids.clone();
+        if !test_filter {
+            last.sort();
+        }
+        assert_eq!(last, expected, "test filter: {test_filter}");
+    }
+}
+
+/// The budget can end before the run of the two killers. The mutant is then
+/// `flaky`, the report keeps both runs, and the run is not complete.
+#[test]
+fn two_error_killers_without_a_deciding_run_keep_both_runs() {
+    let clock = FakeClock::new();
+    let cfg = budgeted_config(&clock, Duration::from_millis(3015));
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            let (killer, ms) = if index == 0 { ("t1", 3000) } else { ("t2", 15) };
+            clock.advance(Duration::from_millis(ms));
+            Ok(error_kill(run, &tid(killer), ms as f64))
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
+
+    let result = &outcome.results["m2"];
+    assert_eq!(result.status, MutantStatus::Flaky);
+    assert_eq!(result.duration_ms, Some(3000));
+    assert_eq!(result.attempts.len(), 2);
+    assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
+    assert_eq!(outcome.unretried, ["m2"]);
 }
 
 #[test]
@@ -867,4 +1094,59 @@ fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_o
     let key = &outcome_ok.cache_keys["m1"];
     let cached = reloaded_ok.get("m1", key).expect("cached survivor");
     assert_eq!(cached.status, MutantStatus::Survived);
+}
+
+/// A request lists the fast test `t2` before the slow test `t1`, and the runner
+/// runs the file in its own order. The control run of a kill by `t2` thus needs
+/// `t1`, which gives `t2` its state.
+#[test]
+fn the_control_run_of_an_error_kill_has_the_earlier_tests_of_its_file() {
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            dry.tests[0].duration_ms = Some(11_000.0);
+            dry
+        },
+        |_, run| Ok(error_kill(run, &tid("t2"), 120_000.0)),
+    ))
+    .with_control(|_, run| {
+        Ok(if run.test_ids.contains(&tid("t1")) {
+            default_control(run)
+        } else {
+            error_kill(run, &tid("t2"), 5.0)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(outcome.baseline_failures, []);
+}
+
+/// The request is `t3`, `t2`, `t1` and the file order is `t1`, `t2`, `t3`. The
+/// killer `t2` ends the run, so `t3` did not run. A control run with `t3` can
+/// fail it for another reason, and Fallow then drops a valid test.
+#[test]
+fn the_control_run_of_an_error_kill_has_no_later_test_of_its_file() {
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            dry.tests = [("t1", 11_000.0), ("t2", 2.0), ("t3", 1.0)]
+                .map(|(name, ms)| test(name, ms, TestStatus::Pass))
+                .to_vec();
+            dry.hits = dry
+                .tests
+                .iter()
+                .map(|test| (test.test_id.clone(), vec!["m1".to_owned()]))
+                .collect();
+            dry
+        },
+        |_, run| Ok(error_kill(run, &tid("t2"), 120_000.0)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(spawner.runs()[0].1.test_ids, ["t3", "t2", "t1"].map(tid));
+    let controls = spawner.controls();
+    let (_, control) = controls.last().expect("a control run");
+    assert_eq!(control.test_ids, ["t2", "t1"].map(tid));
 }

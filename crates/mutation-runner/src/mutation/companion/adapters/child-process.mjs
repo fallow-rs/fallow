@@ -196,9 +196,22 @@ const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
 const escapeSurrogate = (surrogate) =>
   `\\u${surrogate.charCodeAt(0).toString(16).padStart(4, "0")}`;
 
-/** The source of the name pattern that selects the tests of `entries`. */
-export const namePatternSource = (entries) =>
-  `^(?:${[...new Set(entries.map((entry) => namePatternText(entry.parts)))].join("|")})$`;
+/**
+ * The source of the name pattern that selects the tests of `entries`. A parent
+ * test registers its subtests when its body runs, so the pattern selects each
+ * parent test too.
+ */
+export const namePatternSource = (entries) => {
+  const texts = entries.flatMap(({ parts, parents }) => [...parents, parts].map(namePatternText));
+  return `^(?:${[...new Set(texts)].join("|")})$`;
+};
+
+/**
+ * Gives the index entry of each test of a file: its id, its name parts and the
+ * name parts of each parent test. An adapter without subtests gives no parents.
+ */
+const indexEntries = (tests) =>
+  tests.map(({ testId, parts, parents = [] }) => ({ testId, parts, parents }));
 
 /**
  * The failure fields of a failed test: its failure kind, and its first error
@@ -351,7 +364,7 @@ const emptySummary = () => ({
  * requested test with no result timed out. `signalled` is true when a signal
  * ended the file process, so the run is a runtime error. The options are
  * `mutantId` (null in a dry run), `timeoutMs`, `loopBudgetMs`, `pattern` (the
- * source of a name pattern) and `bail`.
+ * source of a name pattern), `wanted` (the requested test ids) and `bail`.
  *
  * `planBatches(groups, { wanted, fileTests, shareProcess })` gives the batches
  * as an iterable, which can be async. A run that stops asks for no further
@@ -388,11 +401,10 @@ const createChildProcessRunner = ({
       );
       if (lost) summary.incomplete.add(file);
       onDryRunFile?.(file, result);
-      fileTests.set(
-        file,
-        result.tests.map((test) => ({ testId: test.testId, parts: test.parts })),
-      );
-      for (const test of result.tests) testIndex.set(test.testId, { file, parts: test.parts });
+      const entries = indexEntries(result.tests);
+      fileTests.set(file, entries);
+      for (const { testId, parts, parents } of entries)
+        testIndex.set(testId, { file, parts, parents });
       recordDryRunFile(file, result, summary, directories);
       completed += 1;
       await reportProgress?.({ file, completed, total });
@@ -461,6 +473,7 @@ const createChildProcessRunner = ({
         timeoutMs: request.timeout_ms,
         loopBudgetMs: request.loop_budget_ms ?? null,
         pattern: namePatternSource(group.entries),
+        wanted,
         bail: request.bail,
       });
       recordRunResult(result, group.entries, state, wanted);
@@ -546,6 +559,7 @@ const createChildProcessRunner = ({
           timeoutMs: request.timeout_ms,
           loopBudgetMs: request.loop_budget_ms ?? null,
           pattern: namePatternSource(entries),
+          wanted,
           bail: request.bail,
         });
         const context = { request, state, wanted, runSingle };

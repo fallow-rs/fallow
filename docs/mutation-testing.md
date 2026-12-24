@@ -684,8 +684,17 @@ or relational mutant, so it adds little test-strength signal for its run time.
 |---|---|
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
 | `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. |
-| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
+| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run with a minimum whose tests lost a resource of the host (`FALLOW_MUTATION_UNRELIABLE_BASELINE`, see Baseline failures), a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
+
+The `exit_code` of the JSON report is the exit code of the process, also when
+a run that fails with code `2` or that a signal stops writes a report. The
+report on stdout, the `-o` file and `last-report.json` have the same value.
+When the `-o` file cannot be written, the command exits `2`, and
+`last-report.json` has that code. A signal that arrives after the command
+decided the exit code does not change it: the command writes the rest of its
+report and ends with that code. A second signal, or 10 seconds without the end
+of the write, ends the process with the code of the signal.
 
 Each flag wins over its config key, and both minimums use percent (0 to 100).
 A run with a minimum writes the results into the report as
@@ -1402,8 +1411,9 @@ exception (see [Timeouts](#timeouts)).
 | `timeout` | `timeout` | `timeout` |
 | `timeout` | `killed` | `killed` (after confirmation when an error kill occurs under load) |
 | `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
-| `survived` | `killed` by a test that the first run did not execute | `killed` |
-| `killed` (non-assertion error under load) | `killed` | `killed` |
+| `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
+| `killed` (non-assertion error under load) | `killed` by the same test, or by an assertion failure | `killed` |
+| `killed` (non-assertion error under load) | `killed` by an error of another test | one more run with the two killing tests: `killed` when one of them fails again, else `flaky` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1421,7 +1431,8 @@ exception (see [Timeouts](#timeouts)).
   confirmation pass widens to those tests and keeps the timeout and loop
   budget at least doubled. A second clean survival confirms `survived` and
   lets the cache and journal store it. A kill by a new confirmation test is
-  `killed` after its control check. A timeout or a kill by a covering test
+  `killed` after its control check. A non-assertion `error` kill under load
+  must also repeat in one more run. A timeout or a kill by a covering test
   that passed in the retry gives `flaky`. If the `--time-budget` deadline
   ends before the confirmation pass runs, the mutant keeps `survived` as an
   unretried result so the cache does not store it. A staged mutant that
@@ -1501,10 +1512,42 @@ exception (see [Timeouts](#timeouts)).
   non-assertion `error` kill runs a fresh control check on the failing test
   (issue #6127). If the control run reproduces the failure, the scheduler
   marks that test as a baseline failure and reruns the remaining covering
-  tests (or reports `no_coverage` when none remain). If the control run
+  tests (or reports `no_coverage` when none remain). The control run also
+  has each earlier test of the file of the failing test that the mutant run
+  had, because the test can depend on it. If the control run
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
-  `killed` verdict.
+  `killed` verdict. The same rule applies to such a kill in the retry of a
+  timeout or a survivor, also after a pass in a shared process. When the
+  `--time-budget` deadline ends before the repeat of a retry kill, the kill
+  does not count. The mutant keeps the status that it had before that kill.
+- The test files of a run do not always finish in the same order. Thus two
+  runs of one detected mutant can name different first killing tests (issue
+  #7301). These rules decide the repeat of a non-assertion `error` kill:
+  - A kill by the same first killing test is `killed`.
+  - An assertion failure of another test is also `killed`, because an
+    assertion kill needs no repeat.
+  - For an `error` of another test, the mutant runs one more time with the
+    two killing tests. A test can need an earlier test of its file, so the
+    run also has each earlier test of these files. A runner without
+    `test_filter` runs the whole files. The mutant is `killed` when one of
+    the two tests fails again, or when a test fails with an assertion. An
+    `error` kill in this run always gets a control run. Two unrelated
+    transient errors do not repeat, so that mutant is `flaky`.
+  - When the `--time-budget` deadline or a signal ends the retries before
+    this run is complete, the mutant is `flaky`. The report keeps the two
+    earlier runs in `attempts`, and the completion is `partial`.
+  - In kill-matrix mode, the two runs must have the same killing tests, or
+    the second run must be a kill by an assertion failure. Otherwise the
+    mutant is `flaky`.
+  - A target run of `--kill-matrix-for` must have the same killing tests.
+
+  The added time is one confirmation pass for the mutants with two `error`
+  kills by different tests. For each such mutant, the pass usually has one run
+  of at most two test files, and one control run when that run ends in an
+  `error` kill. When the control run fails, the mutant runs again without the
+  failed test. The pass also starts its companions, and they dry-run these test
+  files. A run without such a mutant has no added time.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active
@@ -1961,6 +2004,48 @@ mutant. Their results decide no mutant status.
   by `dry_run_progress`. The time budget does not stop a dry run in progress,
   so a companion that hangs in its dry run can extend the run past the budget.
 - A baseline failure makes the completion `partial` (`baseline-failure`).
+- A run can lose a resource of the host while the mutants run (issue #7302).
+  For example, tests that open many short network connections can use each
+  free port of the host. Linux keeps the port of a closed connection for 60
+  seconds, and the default range has 28,232 ports. Tests then fail with no
+  active mutant.
+  - A test contradicts the dry run when it fails with no active mutant,
+    although it ran after the same tests of its file as in the dry run. A
+    test that a control run lost for the same cause can be absent. A test
+    that depends on the test order does not contradict the dry run: it fails
+    only without an earlier test. A test whose ID more than one test has does
+    not count.
+  - A test counts only when it also passed a second time in one process of the
+    runner, with or without a mutant. A test that never does this fails in
+    each run of the project. For example, it creates a file and fails when the
+    file exists. It stays a baseline failure only, so it does not stop a gate.
+  - When 5 or more such tests contradict the dry run, the run is not reliable.
+    The count is for the full run, not for one moment. The report then has an
+    `errors[]` entry with the code `unreliable-baseline`, which gives the count
+    and one example.
+  - In such a run, a mutant that lost a covering test and that no other test
+    detects is `runtime_error`, not `no_coverage`, `survived`,
+    `not_killed_by_target` or `pruned`. Its `covering_tests` list the tests of
+    the dry run. A mutant past a limit stays `pending`. A mutant stays
+    `survived` when each covering test passed in one of its runs, also when a
+    later retry lost a test.
+  - `baseline_failures[]` names each test that contradicts the dry run. The
+    completion is thus `partial`, and `--compare` does not accept the report.
+  - A run with a minimum score or a minimum coverage then exits `2` with
+    `FALLOW_MUTATION_UNRELIABLE_BASELINE`. The `runtime_error` mutants are in
+    neither value, so the values can be higher than the minimum without a
+    reason. Each gate entry is `skipped`.
+  - Without a minimum, or with `--report-only`, the run gets no error for the
+    entry alone. When no mutant has a test result, the run exits `2` with
+    `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
+  - **A run without this entry is not proof of a reliable run.** Fallow sees
+    the problem only when control runs fail. When the tests lose the resource
+    before 5 of them pass a second time, the run has only baseline failures.
+    A `killed` mutant can also come from this cause, with or without the entry
+    (issue #7324).
+  - Run again with a lower `--concurrency`. The tests then use fewer ports at
+    the same time. This makes the problem less probable, but it does not
+    exclude it. A single test file can also use all ports.
 - A run in which baseline failures leave each mutant without a test
   result exits `2` (see Exit codes).
 
@@ -1995,7 +2080,8 @@ at least `--setup-timeout`. The scheduler uses control runs in two places:
    - When tests ran and some of them failed, the run continues. Each failed
      test is a baseline failure, the same as a test that fails in the dry
      run: it covers no mutant. A mutant with no covering test left is
-     `no_coverage`. A failed test that ran without a test that passed
+     `no_coverage`, or `runtime_error` when the run is not reliable (see
+     Baseline failures). A failed test that ran without a test that passed
      before it in the dry run of its file is no baseline failure (issue
      #6262). It can depend on the state of that earlier test, so it stays
      a covering test, and the check of a kill in a run of part of a test
@@ -2605,7 +2691,12 @@ itself, so the next mutant run gets the same process.
 - A run selects the requested tests with a name pattern. Each whitespace
   run in the pattern matches any whitespace, because a Node test process
   matches a name without its trailing whitespace.
-- With `bail`, a run stops the test process at the first failure. Node 22
+- The pattern also selects each parent test of a requested `node:test`
+  subtest, because a parent test registers its subtests when its body runs.
+  `node:test` then runs each subtest of that parent. The run reads only the
+  results of the requested tests.
+- With `bail`, a run stops the test process at the first failure of a
+  requested test. Node 22
   applies the run timeout to the whole test file process. A requested test
   with no result after that timeout counts as a timeout.
 - The `node:test` preload adds `--require` of a start file to
@@ -6070,6 +6161,8 @@ for a partial run.
   `summary.coverage` is null. Because `summary.coverage` covers the full plan,
   this gate works on both capped (`--max-mutants`) and uncapped runs. A
   `skipped` entry has `observed: null` and keeps the `threshold`.
+- Both entries are `skipped` when the report has an `unreliable-baseline`
+  error. The run then exits `2`, so a gate does not pass on such a run.
 - `enforced` is always `true`. The exit code 1 of `fallow mutation` and any
   `fail` entry are one rule.
 - A `--recheck` run drops both configured minimums, so its report has no entry.

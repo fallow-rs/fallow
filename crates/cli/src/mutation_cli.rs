@@ -18,7 +18,8 @@ use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::mutation::run_exit_code;
 use fallow_mutation_runner::mutation::complete_file_digests;
 use fallow_mutation_runner::mutation::{
-    MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error,
+    MAX_VERDICT_INPUT_BYTES, Operator, baseline_blocked_run_error, gate_measurements,
+    unreliable_gate_error,
 };
 use fallow_mutation_runner::{
     MutationReportOptions, MutationRunOptions, MutationRunScope, WitnessValues,
@@ -243,7 +244,9 @@ fn run_with_progress(
 mod diff;
 
 /// The JSON document of the report, with the exit code of the process. The
-/// serializer reads the gates only, and a failed run is not a gate.
+/// serializer reads the gates only. A failed run exits 2, and a run that a
+/// signal stops exits with the code of the signal. A signal after this call
+/// does not change the exit code.
 fn report_document(
     report: &MutationReport,
     exit: u8,
@@ -254,8 +257,36 @@ fn report_document(
             2,
         )
     })?;
-    value["exit_code"] = exit.into();
+    value["exit_code"] = crate::signal::commit_exit_code(exit).into();
     Ok(value)
+}
+
+/// The exit code of a run that cannot write its `--output-file`.
+const OUTPUT_FAILURE: u8 = 2;
+
+/// Writes the report to stdout or to the `--output-file`. The error is the
+/// exit code of a failed write, after its message.
+fn write_report(
+    input: &MutationCliInput<'_>,
+    report: &MutationReport,
+    value: &serde_json::Value,
+    thresholds: MutationThresholds,
+    saved: bool,
+) -> Result<(), ExitCode> {
+    if let Some(path) = input.output_file {
+        crate::redirect_report_to_file(path, input.output)?;
+    }
+    if matches!(input.output, OutputFormat::Json) {
+        emit_json(value.clone(), input.json_style).map_err(|error| {
+            crate::error::emit_programmatic_error(&error, input.output, input.json_style)
+        })?;
+    } else {
+        emit_human(input, report, thresholds, saved);
+    }
+    if let Some(path) = input.output_file {
+        crate::finalize_report_file(path, input.quiet, input.output)?;
+    }
+    Ok(())
 }
 
 fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError> {
@@ -307,18 +338,23 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     }
     // After the verdicts: an equivalent mutant is no lost detection.
     let compare_blocked = compare::apply(baseline.as_ref(), &mut report)?;
-    let blocked = blocked.or(compare_blocked);
+    let (score, coverage) = gate_measurements(&report);
     report.gate_outcomes = crate::gates::mutation_gate_outcomes(
-        report.summary.score,
+        score,
         thresholds.min_score,
-        report.summary.coverage,
+        coverage,
         thresholds.min_coverage,
     );
+    // First: a run with no test result can have the same cause, and the other
+    // errors then name a wrong repair.
+    let blocked = unreliable_gate_error(&report)
+        .or(blocked)
+        .or(compare_blocked);
     let exit = blocked
         .as_ref()
         .map_or_else(|| run_exit_code(&report), |error| error.exit_code);
     crate::run_facts::observe(|facts| facts.note_result_count(report.summary.counts.survived));
-    let value = report_document(&report, exit)?;
+    let mut value = report_document(&report, exit)?;
     let saved_path = save_reports(input, &options.analysis, &value);
     let saved = saved_path.is_some();
     if saved {
@@ -331,22 +367,10 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     let envelope_only = blocked.is_some() && json && input.output_file.is_none() && saved;
     let blocked = blocked
         .map(|error| with_report_locations(error, saved_path.as_deref(), input.output_file, json));
-    if !envelope_only {
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::redirect_report_to_file(path, input.output)
-        {
-            return Ok(code);
-        }
-        if json {
-            emit_json(value, input.json_style)?;
-        } else {
-            emit_human(input, &report, thresholds, saved);
-        }
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::finalize_report_file(path, input.quiet, input.output)
-        {
-            return Ok(code);
-        }
+    if !envelope_only && let Err(code) = write_report(input, &report, &value, thresholds, saved) {
+        value["exit_code"] = crate::signal::commit_exit_code(OUTPUT_FAILURE).into();
+        save_reports(input, &options.analysis, &value);
+        return Ok(code);
     }
     if let Some(error) = &blocked {
         // A JSON report on stdout keeps stdout one document, so the error

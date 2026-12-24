@@ -4,11 +4,11 @@ use std::time::Duration;
 use fallow_config::{MutationConfig, MutationOperatorName, OutputFormat};
 use fallow_mutation_runner::MutationRunScope;
 use fallow_output::{
-    MutantLocation, MutantResult, MutantStatus, MutantTestReach, MutationBaselineFailure,
-    MutationCompletion, MutationFunctionResult, MutationIncompleteReason, MutationPlanCountsOutput,
-    MutationPlanDisposition, MutationPlanFile, MutationPlanMutant, MutationPlanOutput,
-    MutationPlanSchemaVersion, MutationReport, MutationSchemaVersion, MutationScopeKind,
-    MutationScopeOutput, MutationStatusCounts, MutationSummary, MutationTimings,
+    GateName, GateStatus, MutantLocation, MutantResult, MutantStatus, MutantTestReach,
+    MutationBaselineFailure, MutationCompletion, MutationFunctionResult, MutationIncompleteReason,
+    MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile, MutationPlanMutant,
+    MutationPlanOutput, MutationPlanSchemaVersion, MutationReport, MutationSchemaVersion,
+    MutationScopeKind, MutationScopeOutput, MutationStatusCounts, MutationSummary, MutationTimings,
     MutationWorktreeCheck, TestReachClass,
 };
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
@@ -738,6 +738,64 @@ fn a_baseline_failure_does_not_fail_a_run_that_left_mutants_pending() {
         "the time budget or --max-mutants stopped the run, not the baseline failure"
     );
     assert_eq!(run_exit_code(&stopped), 0);
+}
+
+/// The one survivor of this run lost its test and is `runtime_error`, so the
+/// score is 100%. The gate must not pass because the mutant left the score.
+#[test]
+fn a_gate_does_not_pass_on_a_run_with_an_unreliable_baseline() {
+    let gated_run = |min_score, min_coverage| {
+        let mut unreliable = report(
+            vec![
+                mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+                mutant("m2", "src/a.ts", 2, MutantStatus::RuntimeError),
+            ],
+            vec![MutationIncompleteReason::BaselineFailure],
+        );
+        unreliable.errors = vec![fallow_output::MutationRunFinding {
+            code: fallow_output::UNRELIABLE_BASELINE_CODE.to_owned(),
+            message: "this run is not reliable".to_owned(),
+            mutant_id: None,
+            stderr_tail: None,
+        }];
+        assert_eq!(unreliable.summary.score, Some(1.0));
+        assert_eq!(unreliable.summary.coverage, Some(1.0));
+        let (score, coverage) = gate_measurements(&unreliable);
+        unreliable.gate_outcomes =
+            crate::gates::mutation_gate_outcomes(score, min_score, coverage, min_coverage);
+        unreliable
+    };
+    for (name, minimums) in [
+        (GateName::MutationMinScore, (Some(80.0), None)),
+        (GateName::MutationMinCoverage, (None, Some(80.0))),
+    ] {
+        let mut unreliable = gated_run(minimums.0, minimums.1);
+        let gates = unreliable.gate_outcomes.as_ref().expect("a gate entry");
+        assert_eq!(
+            gates.get(&name).map(|gate| gate.status),
+            Some(GateStatus::Skipped)
+        );
+        let error = unreliable_gate_error(&unreliable).expect("no gate verdict");
+        assert_eq!(error.exit_code, 2);
+        assert_eq!(
+            error.code.as_deref(),
+            Some("FALLOW_MUTATION_UNRELIABLE_BASELINE")
+        );
+        let text = run_text(
+            &unreliable,
+            &RunReportOptions {
+                min_score: minimums.0,
+                min_coverage: minimums.1,
+                ..OPTIONS
+            },
+        );
+        assert!(text.contains("80%: not measured"), "{text}");
+        if let Some(gates) = &mut unreliable.gate_outcomes {
+            gates.make_advisory();
+        }
+        assert!(unreliable_gate_error(&unreliable).is_none(), "report only");
+    }
+    assert!(unreliable_gate_error(&gated_run(None, None)).is_none());
 }
 
 #[test]

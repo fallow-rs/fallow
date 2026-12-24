@@ -1796,6 +1796,26 @@ mod end_to_end {
             "{}",
             human.stderr
         );
+
+        // The project passes here, so only the failed write gives code 2.
+        fs::write(
+            root.join("test/math.test.ts"),
+            "import { test } from \"vitest\";\nimport { add } from \"../src/math\";\n\ntest(\"adds\", () => {\n  if (add(1, 1) !== 2) throw new Error(\"sum\");\n});\n",
+        )
+        .expect("test file");
+        let mut to_directory = args.to_vec();
+        to_directory.extend([
+            "--allow-dirty",
+            "-o",
+            reports.path().to_str().expect("path"),
+        ]);
+        let (output, _) = json_mutation(&root, &to_directory);
+        assert_eq!(output.code, 2, "{}", output.stderr);
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&saved_path).expect("saved report"))
+                .expect("json");
+        assert_eq!(saved["exit_code"], 2, "{saved}");
+        assert_eq!(saved["baseline_failures"], serde_json::json!([]), "{saved}");
     }
 
     /// The test file of an order-dependent suite: `adds after prepares`
@@ -2095,6 +2115,7 @@ mod interrupt {
         // `pending`, never a `runtime_error` from the killed companion.
         let partial: serde_json::Value =
             serde_json::from_slice(&output.stdout).expect("the partial report");
+        assert_eq!(partial["exit_code"], 130, "{partial}");
         assert_eq!(partial["completion"]["status"], "partial", "{partial}");
         let reasons = partial["completion"]["reasons"]
             .as_array()

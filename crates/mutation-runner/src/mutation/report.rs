@@ -6,12 +6,14 @@ use std::fmt::Write as _;
 
 use fallow_engine::module_graph::ExportTestReach;
 use fallow_engine::mutation::{MutantDisposition, MutationPlan, PlannedMutant, PruneReason};
+use fallow_output::GateName;
 use fallow_output::{
     MUTANT_TIME_CAP_REASON, MutantEquivalenceHint, MutantLocation, MutantResult, MutantStatus,
     MutantTestReach, MutationBaselineFailure, MutationCompletion, MutationFunctionResult,
     MutationIncompleteReason, MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile,
     MutationPlanMutant, MutationReport, MutationRunFinding, MutationSkippedFile,
     MutationStatusCounts, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
+    UNRELIABLE_BASELINE_CODE,
 };
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashSet;
@@ -290,12 +292,13 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             static_mutant: result.flags.contains(MutantOutcomeFlags::STATIC_MUTANT),
             duration_ms: result.duration_ms,
             retried: result.flags.contains(MutantOutcomeFlags::RETRIED),
-            unretried: outcome.is_some_and(|outcome| {
-                outcome
-                    .unretried
-                    .binary_search_by(|id| id.as_str().cmp(mutant.mutant.id.as_str()))
-                    .is_ok()
-            }),
+            unretried: !result.flags.contains(MutantOutcomeFlags::RETRIED)
+                && outcome.is_some_and(|outcome| {
+                    outcome
+                        .unretried
+                        .binary_search_by(|id| id.as_str().cmp(mutant.mutant.id.as_str()))
+                        .is_ok()
+                }),
             attempts: result.attempts.clone(),
             cached: result.flags.contains(MutantOutcomeFlags::CACHED),
             resumed: result.flags.contains(MutantOutcomeFlags::RESUMED),
@@ -618,6 +621,49 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
     )
 }
 
+/// The score and the coverage that the mutation gates compare. Both are `None`
+/// for a run with an `unreliable-baseline` error. Such a run has `runtime_error`
+/// mutants that are in neither value, so a value over the minimum proves
+/// nothing.
+#[must_use]
+pub fn gate_measurements(report: &MutationReport) -> (Option<f64>, Option<f64>) {
+    if has_unreliable_baseline(report) {
+        return (None, None);
+    }
+    (report.summary.score, report.summary.coverage)
+}
+
+/// The error of a run with an enforced gate and an `unreliable-baseline`
+/// error. The gate entry is `skipped` (see [`gate_measurements`]), and a
+/// `skipped` entry does not fail a run, so this error gives exit code 2.
+#[must_use]
+pub fn unreliable_gate_error(report: &MutationReport) -> Option<ProgrammaticError> {
+    let gates = report.gate_outcomes.as_ref()?;
+    let is_enforced = [GateName::MutationMinScore, GateName::MutationMinCoverage]
+        .iter()
+        .any(|name| gates.get(name).is_some_and(|gate| gate.enforced));
+    if !is_enforced || !has_unreliable_baseline(report) {
+        return None;
+    }
+    Some(
+        ProgrammaticError::new(
+            "the mutation gates have no result, because tests that passed in the dry run failed with no active mutant",
+            2,
+        )
+        .with_code("FALLOW_MUTATION_UNRELIABLE_BASELINE")
+        .with_help(
+            "read the `unreliable-baseline` entry in `errors[]` of the JSON report, then run fallow mutation again, for example with a lower --concurrency",
+        ),
+    )
+}
+
+fn has_unreliable_baseline(report: &MutationReport) -> bool {
+    report
+        .errors
+        .iter()
+        .any(|error| error.code == UNRELIABLE_BASELINE_CODE)
+}
+
 /// True when a mutant got a test result: `killed`, `timeout`, `survived`,
 /// `flaky` or `not_killed_by_target`.
 const fn has_test_result(counts: &MutationStatusCounts) -> bool {
@@ -857,6 +903,7 @@ mod tests {
                 })
                 .collect::<FxHashMap<_, _>>(),
             baseline_failures: Vec::new(),
+            lost_coverage: crate::mutation::scheduler::LostCoverage::default(),
             unloaded_paths: Vec::new(),
             undiscovered_test_files: Vec::new(),
             findings: Vec::new(),

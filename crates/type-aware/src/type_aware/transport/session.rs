@@ -30,6 +30,22 @@ struct SessionRequest<'a, Request: ?Sized> {
     file_changes: Option<&'a TypeAwareFileChanges>,
 }
 
+impl<Request: Serialize + ?Sized> SessionRequest<'_, Request> {
+    /// The request as one line, without its line feed. The sidecar reads the
+    /// session with `node:readline`, which also ends a line at U+2028 and
+    /// U+2029. Both are legal in a JSON string, for example in a file path, so
+    /// the line has their JSON escapes.
+    fn to_line(&self) -> serde_json::Result<String> {
+        let line = serde_json::to_string(self)?;
+        Ok(if line.contains(['\u{2028}', '\u{2029}']) {
+            line.replace('\u{2028}', "\\u2028")
+                .replace('\u{2029}', "\\u2029")
+        } else {
+            line
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionResponse<Response> {
@@ -237,13 +253,11 @@ impl TypeAwareSession {
                 request,
                 file_changes,
             };
-            serde_json::to_vec(&envelope)
-                .map(|bytes| bytes.len())
-                .map_err(|error| {
-                    TypeAwareError::from(format!(
-                        "failed to serialize persistent type-aware request: {error}"
-                    ))
-                })
+            envelope.to_line().map(|line| line.len()).map_err(|error| {
+                TypeAwareError::from(format!(
+                    "failed to serialize persistent type-aware request: {error}"
+                ))
+            })
         };
         let primary_len = serialize_len(changes)?;
         let invalidate_all = TypeAwareFileChanges {
@@ -272,23 +286,23 @@ impl TypeAwareSession {
             request,
             file_changes: changes,
         };
-        let mut bytes = serde_json::to_vec(&envelope).map_err(|error| {
+        let mut line = envelope.to_line().map_err(|error| {
             TypeAwareError::from(format!(
                 "failed to serialize persistent type-aware request: {error}"
             ))
         })?;
-        if bytes.len() > MAX_REQUEST_BYTES {
+        if line.len() > MAX_REQUEST_BYTES {
             return Err(TypeAwareError::from(format!(
                 "persistent type-aware request exceeded the {MAX_REQUEST_BYTES} byte limit"
             )));
         }
-        bytes.push(b'\n');
+        line.push('\n');
         let process = self.process.as_mut().ok_or_else(|| {
             TypeAwareError::from("persistent type-aware process is closed".to_string())
         })?;
         if let Err(error) = process
             .stdin
-            .write_all(&bytes)
+            .write_all(line.as_bytes())
             .and_then(|()| process.stdin.flush())
         {
             // A sidecar that exits at startup breaks the pipe. Its stderr
@@ -379,5 +393,28 @@ impl Drop for TypeAwareSession {
             let _ = process.stdin.flush();
             process.terminate();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_separator_in_a_path_does_not_end_the_request_line() {
+        let path = "src/a\u{2028}b\u{2029}c.ts";
+        let line = SessionRequest {
+            r#type: SESSION_ENVELOPE_TYPES[0],
+            request_id: 1,
+            revision: 1,
+            request: path,
+            file_changes: None,
+        }
+        .to_line()
+        .expect("line");
+
+        assert!(!line.contains(['\n', '\u{2028}', '\u{2029}']), "{line}");
+        let sent: serde_json::Value = serde_json::from_str(&line).expect("json");
+        assert_eq!(sent["request"], path);
     }
 }
