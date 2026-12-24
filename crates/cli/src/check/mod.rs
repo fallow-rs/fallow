@@ -622,13 +622,19 @@ fn resolve_check_regression(
         regression_opts.args.production = Some(true);
     }
     regression_opts.args.syntactic_fallback = syntactic_fallback;
+    // `fallow architecture` selects its rules one by one, so its filters do
+    // not name the analysis.
+    let architecture = match opts.surface {
+        CheckSurface::Architecture(_) => ArchitectureSelection::Only,
+        CheckSurface::DeadCode => opts.filters.architecture_selection,
+    };
     regression::compare_check_regression_with_identity(
         results,
         &regression_opts,
         config_baseline,
         analysis_identity,
         opts.surface.command(),
-        opts.filters.architecture_selection == ArchitectureSelection::Exclude,
+        architecture,
     )
 }
 

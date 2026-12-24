@@ -6,8 +6,9 @@
 
 use super::super::support::yaml::YamlNode;
 use super::{
-    DEAD_CODE_FLAGS, Token, architecture_accepts, command_position, commands, first_subcommand,
-    first_word, is_fallow, options_part, output_format, requests, rewrite_command,
+    DEAD_CODE_FLAGS, Token, architecture_accepts, command_position, commands, expands,
+    first_subcommand, first_word, is_fallow, options_part, output_format, requests,
+    rewrite_command,
 };
 
 /// A 1-based line and its text.
@@ -72,7 +73,7 @@ pub(in super::super) fn workflow_notes(source: &str, root: YamlNode<'_>) -> Vec<
                     let uses = step.get("uses")?;
                     uses.as_str()?.strip_prefix("fallow-rs/fallow@")?;
                     let at = uses.byte_range()?.start;
-                    Some(Wrapper::new(step.get("with"), at, &ACTION))
+                    Some(Wrapper::new(step.get("with"), None, at, &ACTION))
                 })
                 .collect()
         })
@@ -82,6 +83,7 @@ pub(in super::super) fn workflow_notes(source: &str, root: YamlNode<'_>) -> Vec<
 /// The notes for a GitLab CI file.
 pub(in super::super) fn gitlab_notes(source: &str, root: YamlNode<'_>) -> Vec<Line> {
     let keys = ["script", "before_script", "after_script"];
+    let shared = root.get("variables");
     job_notes(source, root, &keys, |name, job| {
         let variables = if name == "variables" {
             Some(job)
@@ -90,7 +92,7 @@ pub(in super::super) fn gitlab_notes(source: &str, root: YamlNode<'_>) -> Vec<Li
         };
         variables
             .and_then(|map| Some((map, map.get("FALLOW_COMMAND")?.byte_range()?.start)))
-            .map(|(map, at)| Wrapper::new(Some(map), at, &GITLAB))
+            .map(|(map, at)| Wrapper::new(Some(map), shared, at, &GITLAB))
             .into_iter()
             .collect()
     })
@@ -102,6 +104,8 @@ struct Inputs {
     args: &'static str,
     /// Each input and the option that has the same effect.
     selections: [(&'static str, &'static str); 6],
+    /// The inputs that name a file with regression counts.
+    regression: &'static [&'static str],
     advice: &'static str,
 }
 
@@ -116,6 +120,7 @@ const ACTION: Inputs = Inputs {
         ("issue-types", "--only-rules"),
         ("only-rules", "--only-rules"),
     ],
+    regression: &["regression-baseline", "save-regression-baseline"],
     advice: "add a step with `command: architecture`",
 };
 
@@ -130,6 +135,10 @@ const GITLAB: Inputs = Inputs {
         ("FALLOW_ISSUE_TYPES", "--only-rules"),
         ("FALLOW_ONLY_RULES", "--only-rules"),
     ],
+    regression: &[
+        "FALLOW_REGRESSION_BASELINE",
+        "FALLOW_SAVE_REGRESSION_BASELINE",
+    ],
     advice: "add a job with `FALLOW_COMMAND: architecture`",
 };
 
@@ -137,13 +146,22 @@ const GITLAB: Inputs = Inputs {
 struct Wrapper {
     at: usize,
     text: String,
-    advice: &'static str,
+    advice: String,
 }
 
 impl Wrapper {
-    fn new(map: Option<YamlNode<'_>>, at: usize, inputs: &Inputs) -> Self {
-        let get = |key| {
-            map.and_then(|map| map.get(key)?.as_str())
+    /// `shared` has the values that `map` inherits.
+    fn new(
+        map: Option<YamlNode<'_>>,
+        shared: Option<YamlNode<'_>>,
+        at: usize,
+        inputs: &Inputs,
+    ) -> Self {
+        let get = |key: &str| {
+            [map, shared]
+                .into_iter()
+                .find_map(|map| map?.get(key))
+                .and_then(|value| value.as_str())
                 .filter(|value| !value.is_empty())
         };
         let mut text = format!("fallow {}", get(inputs.command).unwrap_or_default());
@@ -155,11 +173,14 @@ impl Wrapper {
         }
         text.push(' ');
         text.push_str(get(inputs.args).unwrap_or_default());
-        Self {
-            at,
-            text,
-            advice: inputs.advice,
+        let mut advice = inputs.advice.to_owned();
+        if text.contains("regression-baseline")
+            || inputs.regression.iter().any(|key| get(key).is_some())
+        {
+            advice.push_str(" and its own regression file. ");
+            advice.push_str(SAVE_REPLACES);
         }
+        Self { at, text, advice }
     }
 }
 
@@ -205,7 +226,7 @@ fn job_notes(
         found.extend(wrappers.iter().filter_map(|step| {
             let tokens = commands(&step.text).into_iter().next()?;
             architecture_command(&step.text, &tokens, 0)?;
-            Some((line_of(step.at) + 1, moved_note(step.advice)))
+            Some((line_of(step.at) + 1, moved_note(&step.advice)))
         }));
     }
     found
@@ -343,6 +364,15 @@ fn analyses<'a>(args: &[Token<'a>], options: [&str; 2]) -> Option<&'a str> {
         })
 }
 
+/// Whether a shell word opens a block or a condition. It is not part of the
+/// command that comes after it.
+fn opens_block(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "elif" | "then" | "else" | "while" | "until" | "do" | "!" | "{"
+    )
+}
+
 /// The `fallow architecture` form of a `dead-code` call that reported all
 /// issue types. It keeps the options that `architecture` also has.
 fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Option<String> {
@@ -355,9 +385,15 @@ fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Op
         return None;
     }
     let raw = |token: &Token<'_>| line[token.start..token.end].to_owned();
-    let mut words: Vec<String> = tokens[..=launcher].iter().map(raw).collect();
+    let mut words: Vec<String> = tokens[..=launcher]
+        .iter()
+        .skip_while(|token| opens_block(token.text))
+        .map(raw)
+        .collect();
     let mut keep = true;
     let mut report_file = false;
+    // The files with regression counts that the command reads and saves.
+    let mut regression_files = [None, None];
     let mut target = false;
     for (index, token) in args.iter().enumerate() {
         if index == at {
@@ -368,9 +404,24 @@ fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Op
         if std::mem::take(&mut target) {
             continue;
         }
-        if token.text.contains('>') && token.unquoted().is_none() {
+        if redirects_output(token) {
             report_file = true;
             target = token.text.ends_with('>');
+            continue;
+        }
+        if let Some(file) = REGRESSION_FILES
+            .iter()
+            .position(|option| *option == option_name(token.text))
+        {
+            let next = args.get(index + 1).filter(|next| {
+                index + 1 != at && !next.text.starts_with(['-', '<']) && !redirects_output(next)
+            });
+            let (_, value) = token.text.split_once('=').unzip();
+            let own = own_regression_file(value.or_else(|| next.map(|next| next.text)));
+            words.push(format!("{} {own}", option_name(token.text)));
+            target = value.is_none() && next.is_some();
+            keep = true;
+            regression_files[file] = Some(own);
             continue;
         }
         let input = token.text.starts_with('<');
@@ -389,7 +440,36 @@ fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Op
     } else {
         ""
     };
-    Some(format!("also run `{}`{own_file}", words.join(" ")))
+    let [read, saved] = regression_files;
+    let regression = read.or(saved).map_or_else(String::new, |own| {
+        format!(". {SAVE_REPLACES}, so use a separate file for `architecture`. To keep the counts of the old file, convert it and copy it to {own}")
+    });
+    Some(format!(
+        "also run `{}`{own_file}{regression}",
+        words.join(" ")
+    ))
+}
+
+/// Whether a word sends output to a file, as in `>out.json` or `2>&1`.
+fn redirects_output(token: &Token<'_>) -> bool {
+    token.text.contains('>') && token.unquoted().is_none()
+}
+
+const REGRESSION_FILES: [&str; 2] = ["--regression-baseline", "--save-regression-baseline"];
+
+const SAVE_REPLACES: &str = "A save replaces all finding counts in a regression file";
+
+/// The regression file of `architecture` next to the file of `dead-code`. A
+/// variable can hold a directory, so it does not give a name.
+fn own_regression_file(value: Option<&str>) -> String {
+    let is_name = |value: &&str| !value.trim_matches(['"', '\'']).is_empty() && !expands(value);
+    let Some(value) = value.filter(is_name) else {
+        return "architecture-fallow-regression.json".to_owned();
+    };
+    let name = value
+        .rfind(['/', '\\'])
+        .map_or_else(|| usize::from(value.starts_with(['"', '\''])), |at| at + 1);
+    format!("{}architecture-{}", &value[..name], &value[name..])
 }
 
 /// Whether `architecture` takes an option. A short option can carry its value,
@@ -509,6 +589,30 @@ mod tests {
                 "fallow dead-code -o dead.txt --baseline b.json",
                 "`fallow architecture --baseline b.json` with its own report file",
             ),
+            (
+                "fallow dead-code --save-regression-baseline ci/counts.json --quiet",
+                "`fallow architecture --save-regression-baseline ci/architecture-counts.json --quiet`",
+            ),
+            (
+                "fallow dead-code --fail-on-regression --regression-baseline='my counts.json'",
+                "`fallow architecture --fail-on-regression --regression-baseline 'architecture-my counts.json'`",
+            ),
+            (
+                "fallow dead-code --save-regression-baseline --quiet",
+                "`fallow architecture --save-regression-baseline architecture-fallow-regression.json --quiet`",
+            ),
+            (
+                "fallow dead-code --root \"$ROOT\" --save-regression-baseline \"\"",
+                "--save-regression-baseline architecture-fallow-regression.json`",
+            ),
+            (
+                "fallow dead-code --save-regression-baseline 2>&1",
+                "`fallow architecture --save-regression-baseline architecture-fallow-regression.json` with its own report file",
+            ),
+            (
+                "fallow dead-code --regression-baseline a.json --save-regression-baseline b.json app",
+                "--save-regression-baseline architecture-b.json app`. A save replaces all finding counts in a regression file, so use a separate file for `architecture`. To keep the counts of the old file, convert it and copy it to architecture-a.json",
+            ),
         ] {
             let notes = script_notes(script);
             assert_eq!(notes.len(), 1, "{script}: {notes:?}");
@@ -588,6 +692,7 @@ jobs:
       - uses: fallow-rs/fallow@v3
         with:
           command: dead-code
+          regression-baseline: counts.json
   selected:
     steps:
       - uses: fallow-rs/fallow@v3
@@ -601,7 +706,8 @@ jobs:
         let document = parse_with_locations(source).unwrap();
         let notes = workflow_notes(source, document.root());
         assert!(notes[0].1.contains("`fallow architecture --production`"));
-        assert_eq!(lines(notes), [7, 15, 26]);
+        assert!(notes[1].1.contains("its own regression file"), "{notes:?}");
+        assert_eq!(lines(notes), [7, 15, 27]);
     }
 
     #[test]
@@ -622,6 +728,14 @@ flow:
 ";
         let document = parse_with_locations(source).unwrap();
         assert_eq!(lines(gitlab_notes(source, document.root())), [3, 10, 12]);
+        let shared = format!("variables:\n  FALLOW_REGRESSION_BASELINE: a.json\n{source}");
+        let document = parse_with_locations(&shared).unwrap();
+        let notes = gitlab_notes(&shared, document.root());
+        assert!(notes[1].1.contains("its own regression file"), "{notes:?}");
+        let shared = format!("variables:\n  FALLOW_ARGS: --regression-baseline a.json\n{source}");
+        let document = parse_with_locations(&shared).unwrap();
+        let notes = gitlab_notes(&shared, document.root());
+        assert!(notes[1].1.contains("its own regression file"), "{notes:?}");
         let circle = "steps:\n  - run: fallow dead-code\n  - run: echo done\n";
         assert_eq!(lines(file_notes(circle, true)), [2]);
         let make = "lint:\n\t@fallow dead-code \\\n\t  --production\nall:\n\tfallow\n";

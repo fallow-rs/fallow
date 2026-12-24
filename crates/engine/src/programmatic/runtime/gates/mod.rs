@@ -112,9 +112,10 @@ pub fn compare_counts(
     mut baseline_counts: counts::CheckCounts,
     tolerance: Tolerance,
     embedded: bool,
-    exclude_architecture: bool,
+    architecture: ArchitectureSelection,
 ) -> Result<RegressionOutcome, &'static str> {
     use counts::CheckCounts;
+    baseline_counts.select_architecture(architecture);
     if results.misplaced_dependencies_hidden.is_some()
         && (baseline_counts.type_only_dependencies > 0
             || baseline_counts.test_only_dependencies > 0
@@ -123,9 +124,6 @@ pub fn compare_counts(
         return Err(
             "The regression baseline includes misplaced dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection or save a new baseline with --only-rules unused-deps.",
         );
-    }
-    if exclude_architecture {
-        baseline_counts.exclude_architecture();
     }
     let current_total = results.total_findings();
     let baseline_total = baseline_counts.total_findings;
@@ -881,14 +879,8 @@ pub(super) fn apply_regression(
         let counts = baseline
             .dead_code
             .ok_or_else(|| invalid("regression baseline has no dead_code data".into()))?;
-        compare_counts(
-            &report.results,
-            counts,
-            request.tolerance,
-            false,
-            selection == ArchitectureSelection::Exclude,
-        )
-        .map_err(|message| invalid(message.into()))?
+        compare_counts(&report.results, counts, request.tolerance, false, selection)
+            .map_err(|message| invalid(message.into()))?
     };
     report.regression = Some(regression_output(&outcome));
     report.gate_outcomes.get_or_insert_default().insert_if(
