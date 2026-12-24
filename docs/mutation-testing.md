@@ -2758,7 +2758,7 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
 - The dry run runs only the static test files of the plan. A static test
   file reaches a mutated file through its static imports, or through a path
-  in its text. The plan reads the text of each runner test file for paths
+  in its text. The plan reads the code of each runner test file for paths
   of graph modules, for example `./src/a` in the script of `bun -e` or
   `src/cli.js` in the command of a `node` child.
   - A path is a run of path characters that holds a `/` or a `\`, or that
@@ -2776,7 +2776,10 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   - The imports of the named module count too, except type-only imports.
     A test that runs `src/cli.ts` in a child is then a static test file of
     each file that `src/cli.ts` loads at runtime.
-  - A path that a child never loads, for example a path in a comment, makes
+  - A path in a comment or in the hashbang line does not count. In a Vue,
+    Svelte or Astro file, only the script blocks count. After a syntax error
+    that stops the parser, the comments below the error still count.
+  - A path that a child never loads, for example a path in an assertion, makes
     the test file a static test file of that module. The module then counts
     as covered in the plan, which can change the plan ranks and the
     selection of `--max-mutants`. The dry run records no hit of the test in
@@ -2932,6 +2935,50 @@ Without this rule the runner did not list these files, and each run was
 `partial` with `test-files-not-discovered`. The rules of type tests for
 `no_test_files` and for a file that only these entry points reach apply the
 same way.
+
+### End-to-end specs
+
+A spec that only an end-to-end runner runs is not a test file of the plan,
+also when it imports a source file or names one in its text. The test
+patterns of the Playwright, Cypress, WebdriverIO, Cucumber and k6 plugins give
+the candidates. These patterns are no proof, because Playwright also selects
+each `*.spec.*` and `*.test.*` file.
+
+The plan then reads the code of the candidate. A candidate always stays a test
+file in these cases:
+
+- it loads a unit test runner, for example `vitest`, `node:test` or
+  `bun:test`. A type-only import does not count;
+- it calls a test function, such as `test` or `describe`, that is a global or
+  that the plan cannot trace to an end-to-end framework.
+
+Otherwise, one of these facts removes the candidate:
+
+- its test function comes from `@playwright/test`, `playwright/test` or
+  `@cucumber/cucumber`. The plan follows the function through local modules
+  that import, extend or re-export it;
+- it calls the `cy` or `Cypress` global, or loads `@wdio/globals` or `k6`, and
+  no pattern of a unit test runner selects it. For this fact, a global `test`
+  or `describe` does not keep the file;
+- it calls no test function, has no test-file name, and no pattern of a unit
+  test runner selects it. An example is a page object in the Playwright
+  `testDir`.
+
+Each other candidate stays a test file. When the runner does not list such a
+file, the run is `partial` and `test-files-not-discovered` names it. A wrong
+removal has no message and can give a false survivor, so a doubt keeps the
+file. The plan does not trace these test functions:
+
+- a function that CommonJS code exports, for example
+  `module.exports = { test }`;
+- a function from another package, for example a shared fixture package;
+- a function that a condition selects, or that a `let` or `var` holds.
+
+A WebdriverIO spec that uses only globals also stays a test file.
+
+A Storybook story is not a test entry point, so it is not a test file of the
+plan. The rules of type tests for `no_test_files` and for a file that only
+these entry points reach apply the same way.
 
 ## Runner notes
 

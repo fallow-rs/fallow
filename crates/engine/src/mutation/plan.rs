@@ -1644,15 +1644,24 @@ fn static_test_files(context: &Context<'_>, file_id: FileId) -> Vec<String> {
     tests.into_iter().collect()
 }
 
-/// The test entry points of the graph that a test runner executes.
+/// The test entry points of the graph that a unit test runner executes. An
+/// end-to-end spec is an entry point of the module graph, but `vitest run`,
+/// `node --test` and `bun test` do not run it, so it never covers a mutant.
 fn runner_entries(inputs: &MutationPlanInputs<'_>) -> FxHashSet<FileId> {
-    inputs
-        .graph
-        .as_graph()
+    let graph = inputs.graph.as_graph();
+    let end_to_end = inputs
+        .test_includes
+        .map(|includes| super::end_to_end::EndToEndSpecs::new(graph, inputs.root, includes));
+    graph
         .test_entry_points
-        .iter()
+        .par_iter()
         .copied()
         .filter(|&entry| is_runner_test_entry(inputs, entry))
+        .filter(|&entry| {
+            !end_to_end
+                .as_ref()
+                .is_some_and(|specs| specs.contains(entry))
+        })
         .collect()
 }
 

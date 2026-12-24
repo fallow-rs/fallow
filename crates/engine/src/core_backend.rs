@@ -769,6 +769,13 @@ impl BackendTestIncludes {
     pub fn selects(&self, rel_path: &str) -> bool {
         self.inner.selects(rel_path)
     }
+
+    /// How the patterns of the end-to-end runners select the
+    /// project-root-relative `rel_path`.
+    #[cfg(feature = "mutation")]
+    pub fn end_to_end_match(&self, rel_path: &str) -> fallow_types::discover::EndToEndMatch {
+        self.inner.end_to_end_match(rel_path)
+    }
 }
 
 /// The plugin used-export rules of one plugin run, compiled for path lookups.

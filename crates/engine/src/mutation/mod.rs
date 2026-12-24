@@ -22,6 +22,7 @@ mod build_tool;
 mod child_roots;
 mod constant_condition;
 mod database_write;
+mod end_to_end;
 mod function_scope;
 mod layout;
 mod manifest_import;
