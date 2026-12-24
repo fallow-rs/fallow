@@ -5,9 +5,10 @@
 
 use super::config::DuplicationFiles;
 use super::health_gates::{COMPLEXITY_RULE_KEYS, SecurityScope, fails_on_complexity};
-use super::invocations::gate_runs::FallowRun;
+use super::invocations::arms_threshold;
+use super::invocations::gate_runs::{FallowRun, quoted};
 use super::rule_codes::lowered_errors;
-use super::support::{ConfigFormat, replacement_rule_code};
+use super::support::{CONFIG_FILE_NAMES, ConfigFormat, replacement_rule_code};
 use fallow_types::security_rules::is_v4_security_rule_name;
 use serde_json::{Map, Value, json};
 
@@ -182,8 +183,18 @@ pub(super) struct GateSettings {
     lowered: Vec<String>,
     checks_file_length: bool,
     reports_clones: bool,
+    v3: V3Duplication,
     audit: Value,
     security: SecurityScope,
+}
+
+/// The duplication settings of the config that v3 used.
+#[derive(Clone)]
+struct V3Duplication {
+    /// The config turns on the near matches of the analysis.
+    near: bool,
+    /// The settings that failed a run on duplication.
+    gates: Vec<&'static str>,
 }
 
 impl GateSettings {
@@ -200,6 +211,14 @@ impl GateSettings {
             lowered: lowered_errors(&config["rules"])?,
             checks_file_length: checks_file_length(config),
             reports_clones: reports_clones(config),
+            v3: V3Duplication {
+                near: config.pointer("/duplication/near") == Some(&true.into()),
+                gates: DUPLICATION_GATES
+                    .iter()
+                    .filter(|gate| gate.in_v3 && (gate.is_set)(config))
+                    .map(|gate| gate.name)
+                    .collect(),
+            },
             audit: config["audit"].clone(),
             security: SecurityScope::from_config(config),
         })
@@ -258,22 +277,111 @@ impl GateSettings {
                 && !run.has_any(&["--no-fail-on-findings", "--no-fail-on-warnings"]))
     }
 
-    /// Whether the run fails on clone groups of each severity.
+    /// Whether the run fails on clone groups of each severity, or has a gate of
+    /// a config without the v3 file set.
     fn gates_duplication(&self, run: &FallowRun, origin: Origin) -> bool {
-        let counted = origin == Origin::Wrapper { counts: true }
-            && matches!(run.command(), "" | "dupes" | "duplication");
-        let selected = run
-            .selection("duplication")
-            .unwrap_or_else(|| run.command() != "audit" || self.audit["duplication"] != false);
         let unpinned = self.unpinned
             && matches!(run.command(), "" | "audit" | "dupes" | "duplication")
             && !run.has_any(REPORTS);
         if run.command() == "audit" && !self.reports_clones {
             return false;
         }
-        let promoted =
-            run.command() == "audit" && !run.has_any(REPORTS) && self.promotes_audit(run);
-        selected && (counted || unpinned || promoted || has_option_gate(run, Judged::Duplication))
+        (unpinned && self.selects_duplication(run)) || self.fails_on_clones(run, origin)
+    }
+
+    fn selects_duplication(&self, run: &FallowRun) -> bool {
+        run.selection("duplication")
+            .unwrap_or_else(|| run.command() != "audit" || self.audit["duplication"] != false)
+    }
+
+    /// Whether the run fails on clone groups of each severity.
+    fn fails_on_clones(&self, run: &FallowRun, origin: Origin) -> bool {
+        let is_audit = run.command() == "audit";
+        if is_audit && !self.reports_clones {
+            return false;
+        }
+        let counted = origin == Origin::Wrapper { counts: true }
+            && matches!(run.command(), "" | "dupes" | "duplication");
+        let promoted = is_audit && !run.has_any(REPORTS) && self.promotes_audit(run);
+        self.selects_duplication(run)
+            && (counted || promoted || has_option_gate(run, Judged::Duplication))
+    }
+
+    /// Whether a gate of the run counted near matches in v3. V4 reports these
+    /// matches, but it does not count them.
+    fn counted_near(&self, run: &FallowRun, origin: Origin) -> bool {
+        let command = run.command();
+        // V3 judged a combined run in a script only in its human format, or
+        // with an option that promotes the findings.
+        let is_report = command.is_empty() && origin == Origin::Script && !run.is_human();
+        if run.has_any(AUDIT_VIEWS)
+            || !(self.v3.near || run.has_any(&["--near", "--dupes-near"]))
+            || run.has_any(&["--report-only"])
+        {
+            return false;
+        }
+        let has = |gate: &str| self.v3.gates.contains(&gate);
+        let reports = self.selects_duplication(run);
+        // `--no-findings-gate` keeps a threshold and a minimum score.
+        let explicit = match command {
+            "health" => run.has_any(&["--min-score"]),
+            "" | "dupes" | "duplication" => {
+                let value = run.value(&["--threshold", "--dupes-threshold"]);
+                reports
+                    && !is_report
+                    && value.map_or_else(|| has("duplication.threshold"), arms_threshold)
+            }
+            "audit" => has("rules.introduced-clone-group") && reports && !run.has_any(REPORTS),
+            _ => false,
+        };
+        let promoted = matches!(command, "" | "audit" | "dupes" | "duplication")
+            && !run.has_any(REPORTS)
+            && self.fails_on_clones(run, origin);
+        explicit || promoted
+    }
+
+    /// The step for the gates that counted near matches. It has no setting to
+    /// restore the v3 result, so the user must choose a check.
+    fn near_step(&self, commands: &[Command]) -> Option<String> {
+        let mut gates = Affected::default();
+        let option = self.config_words();
+        if self.v3.near {
+            for name in &self.v3.gates {
+                gates.lines.push(match self.place() {
+                    Some(place) => format!("`{name}` in {place}"),
+                    None => format!("`{name}`"),
+                });
+            }
+        }
+        for command in commands {
+            if command
+                .runs
+                .iter()
+                .any(|run| self.counted_near(run, command.origin))
+            {
+                gates.add(command, &[""]);
+            }
+        }
+        gates.step(|lines, _| {
+            format!(
+                "V4 does not count near matches (`duplication.near`) in the duplication percentage, the health score or a gate. These gates counted them in v3 and can pass in v4: {lines}. No v4 setting restores this result. To fail on each near match, also run `fallow duplication{option} --near --format json --quiet | jq -e '(.near_clone_groups // []) | length == 0'`. If exact matches are sufficient for these gates, no change is necessary."
+            )
+        })
+    }
+
+    /// The options that select the config, with a space before them. Fallow finds
+    /// a config with a default name in the project root and above it.
+    fn config_words(&self) -> String {
+        let Some(path) = &self.config else {
+            return String::new();
+        };
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let is_default = CONFIG_FILE_NAMES.contains(&name);
+        match (is_default, dir) {
+            (true, dir) if dir.split('/').all(|part| matches!(part, "" | "..")) => String::new(),
+            (true, dir) => format!(" --root {}", quoted(dir)),
+            (false, _) => format!(" --config {}", quoted(path)),
+        }
     }
 
     /// Whether the run needs `--candidates` for the findings of v3.
@@ -328,6 +436,7 @@ impl GateSettings {
                 files.file_set_step(self.place().as_deref().unwrap_or("the config"))
             )
         }));
+        steps.extend(self.near_step(commands));
         steps.extend(security.step(|lines, _| {
             format!(
                 "These commands gate on security candidates: {lines}. By default, v4 reports only matches with source evidence, and it exits 2 when that scope leaves out each finding of the gate. To keep the v3 result, add `--candidates` to each command, or set `security.candidates` to `[\"security-sinks\", \"server-leaks\"]` in {}. In an Action step, add the option to `args`. In a GitLab job, add it to `FALLOW_ARGS`.",
@@ -449,6 +558,15 @@ fn is_plain_dead_code(run: &FallowRun) -> bool {
             && run.rules().is_none()
             && !run.has_any(REPORTS)
 }
+
+/// The options of `fallow audit` that print a view and do not judge it.
+const AUDIT_VIEWS: &[&str] = &[
+    "--brief",
+    "--decisions",
+    "--walkthrough",
+    "--walkthrough-guide",
+    "--walkthrough-file",
+];
 
 /// The options that switch off the findings gate.
 const REPORTS: &[&str] = &["--report-only", "--no-findings-gate"];

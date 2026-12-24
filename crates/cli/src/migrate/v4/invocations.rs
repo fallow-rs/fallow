@@ -720,8 +720,13 @@ pub(super) fn bare_duplication_override_notes(script: &str) -> Vec<String> {
     }
     seen.into_iter()
         .map(|(flag, setting)| {
+            let near = if flag == "--dupes-near" {
+                " In v4, near matches do not count in the duplication percentage or in a gate."
+            } else {
+                ""
+            };
             format!(
-                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command."
+                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command.{near}"
             )
         })
         .collect()

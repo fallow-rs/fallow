@@ -325,7 +325,7 @@ pub(in super::super) const CONFIG: &[&str] = &["--config", "-c"];
 
 /// A path as one word of a shell command. The shell must still replace a
 /// variable in it.
-fn quoted(value: &str) -> String {
+pub(in super::super) fn quoted(value: &str) -> String {
     if value.contains(['$', '`']) {
         return if value.contains(char::is_whitespace) {
             format!("\"{value}\"")
