@@ -42,9 +42,9 @@ mod server;
 use layer_names::{LayerConfig, add_root_layer_alias};
 pub use layers::extended_layers;
 
+use super::nitro::ImportDirs;
 use import_dirs::add_nuxt_import_dirs;
-#[cfg(test)]
-use import_dirs::imports_dir_pattern;
+pub(super) use import_dirs::imports_dir_pattern;
 use module_runtime::add_module_runtime_patterns;
 
 use dirs::{add_nuxt_dir_entries, add_src_dir_support, default_nuxt_src_dir, extract_nuxt_src_dir};
@@ -398,6 +398,7 @@ fn resolve_nuxt_main_config(
 
     let imports = ast.imports();
     add_referenced_packages(result, &imports);
+    ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
@@ -2529,22 +2530,6 @@ mod tests {
                 .all(|entry| !entry.contains('\\')),
             "entry patterns should use forward slashes: {:?}",
             result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn imports_dirs_glob_can_scan_nested_files() {
-        assert_eq!(
-            imports_dir_pattern("app/composables"),
-            "app/composables/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-        );
-        assert_eq!(
-            imports_dir_pattern("app/composables/**"),
-            "app/composables/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-        );
-        assert_eq!(
-            imports_dir_pattern("app/composables/*/index.{ts,js,mjs,mts}"),
-            "app/composables/*/index.{ts,js,mjs,mts}"
         );
     }
 

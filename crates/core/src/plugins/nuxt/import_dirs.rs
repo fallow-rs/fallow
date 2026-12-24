@@ -26,26 +26,74 @@ pub(super) fn add_nuxt_import_dirs(
     }
 }
 
-pub(super) fn imports_dir_pattern(normalized: &str) -> String {
-    let normalized = normalized.trim_end_matches('/');
-    if normalized.is_empty() {
-        return "*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}".to_string();
-    }
+const SCRIPT_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
 
-    if has_glob_syntax(normalized) {
-        if path_looks_like_file_pattern(normalized) {
-            normalized.to_string()
-        } else {
-            format!("{normalized}/*.{{ts,tsx,js,jsx,mts,cts,mjs,cjs}}")
-        }
+/// The files that a directory option for auto imports selects: the script files
+/// that match the value, and those directly in each directory that matches it.
+/// For `<dir>/*`, `unimport` 3 loads both, and later versions load only the
+/// first group.
+pub(in crate::plugins) fn imports_dir_pattern(normalized: &str) -> String {
+    let normalized = normalized.trim_end_matches('/');
+    let extensions = SCRIPT_EXTENSIONS.join(",");
+    if normalized.is_empty() {
+        return format!("*.{{{extensions}}}");
+    }
+    let (parent, name) = normalized
+        .rfind('/')
+        .map_or(("", normalized), |slash| normalized.split_at(slash + 1));
+    if names_files(normalized, name) {
+        normalized.to_string()
+    } else if has_glob_syntax(name) && name != "**" {
+        format!("{parent}{{{name},{name}/*}}.{{{extensions}}}")
     } else {
-        format!("{normalized}/*.{{ts,tsx,js,jsx,mts,cts,mjs,cjs}}")
+        format!("{normalized}/*.{{{extensions}}}")
     }
 }
 
-fn path_looks_like_file_pattern(pattern: &str) -> bool {
-    pattern
-        .rsplit('/')
-        .next()
-        .is_some_and(|segment| segment.contains('.'))
+fn names_files(value: &str, name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        has_glob_syntax(value) || SCRIPT_EXTENSIONS.contains(&extension)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::imports_dir_pattern;
+    use crate::plugins::{CompiledPathRule, PathRule};
+
+    #[test]
+    fn an_import_directory_selects_the_files_that_unimport_loads() {
+        for (value, loaded, other) in [
+            ("app/stores", &["app/stores/a.ts"][..], "app/stores/b/a.ts"),
+            ("app/stores.v2", &["app/stores.v2/a.ts"], "app/stores/a.ts"),
+            ("app/store.ts", &["app/store.ts"], "app/store.js"),
+            (
+                "app/stores/**",
+                &["app/stores/a.ts", "app/stores/b/c/a.ts"],
+                "app/a.ts",
+            ),
+            (
+                "app/stores/*",
+                &["app/stores/a.ts", "app/stores/b/a.ts"],
+                "app/stores/b/c/a.ts",
+            ),
+            (
+                "app/{use,with}*",
+                &["app/useA.ts", "app/withB/a.ts"],
+                "app/other/a.ts",
+            ),
+            (
+                "app/stores/*/index.{ts,js}",
+                &["app/stores/a/index.ts"],
+                "app/stores/a/b.ts",
+            ),
+        ] {
+            let rule = PathRule::new(imports_dir_pattern(value));
+            let rule = CompiledPathRule::for_entry_rule(&rule, "test").expect("valid pattern");
+            for path in loaded {
+                assert!(rule.matches(path), "{value}: {path}");
+            }
+            assert!(!rule.matches(other), "{value}: {other}");
+        }
+    }
 }

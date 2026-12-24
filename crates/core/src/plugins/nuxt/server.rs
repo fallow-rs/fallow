@@ -31,9 +31,15 @@ mod tests {
             Path::new("/project/nuxt.config.ts"),
             r#"export default defineNuxtConfig({
                 serverHandlers: [{ route: "/ws", handler: "~~/handlers/ws.ts" }],
-                nitro: { plugins: ["~~/nitro/startup"], errorHandler: "./nitro/error.ts" },
+                nitro: { plugins: ["~~/nitro/startup"], errorHandler: "./nitro/error.ts",
+                    imports: { dirs: ["./server/services"] } },
             });"#,
             Path::new("/project"),
+        );
+        assert!(
+            result.entry_patterns.iter().any(|rule| {
+                rule.pattern == "server/services/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
+            })
         );
         for pattern in [
             "handlers/ws.ts",
