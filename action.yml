@@ -664,6 +664,8 @@ runs:
         INPUT_COMMAND: ${{ inputs.command }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
+        INPUT_ONLY_ANALYSES: ${{ inputs.only-analyses }}
+        INPUT_SKIP_ANALYSES: ${{ inputs.skip-analyses }}
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}

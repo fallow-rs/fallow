@@ -107,12 +107,20 @@ args_have_flag() {
 }
 
 # Print each value that the `args` input gives the flag `--<name>`, one per
-# line, from `--<name> value` and `--<name>=value`.
+# line, from `--<name> value` and `--<name>=value`. It reads the arguments
+# as the CLI gets them: analyze.sh removes the path prefix options first, and
+# each word after `--` is a path.
 args_flag_values() {
-  local name=$1 prev="" word
+  local name=$1 prev="" word skip=false
   local -a words=()
   read -ra words <<< "${INPUT_ARGS:-}"
   for word in ${words[@]+"${words[@]}"}; do
+    if [ "$skip" = true ]; then skip=false; continue; fi
+    case "$word" in
+      --report-path-prefix|--annotations-path-prefix) skip=true; continue ;;
+      --report-path-prefix=*|--annotations-path-prefix=*) continue ;;
+      --) return 0 ;;
+    esac
     [ "$prev" = "--${name}" ] && printf '%s\n' "$word"
     case "$word" in
       "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
@@ -141,9 +149,29 @@ run_saves_baseline() {
   [ -n "${INPUT_SAVE_BASELINE:-}" ] || args_have_flag save-baseline
 }
 
+# Print the analyses that the run names in an input ($2) and in the `args`
+# flag `--<name>` ($1), with a comma before and after each one.
+named_analyses() {
+  printf ',%s,' "$({ printf '%s\n' "$2"; args_flag_values "$1"; } | tr '\n' ',')"
+}
+
+# True when a combined run runs `dead-code` or `architecture`. The two share
+# the dead-code baseline, and the CLI reads it only for them.
+combined_run_reads_dead_code_baseline() {
+  local only skip
+  only=$(named_analyses only-analyses "${INPUT_ONLY_ANALYSES:-}")
+  skip=$(named_analyses skip-analyses "${INPUT_SKIP_ANALYSES:-}")
+  if [[ "$only" = *[!,]* ]]; then
+    [[ "$only" = *,dead-code,* || "$only" = *,architecture,* ]]
+  else
+    [[ "$skip" != *,dead-code,* || "$skip" != *,architecture,* ]]
+  fi
+}
+
 is_dead_code_baseline_command() {
   case "${INPUT_COMMAND:-}" in
-    ""|dead-code|architecture) ;;
+    "") combined_run_reads_dead_code_baseline || return 1 ;;
+    dead-code|architecture) ;;
     *) return 1 ;;
   esac
   [ -n "${INPUT_BASELINE:-}" ] && return 0
