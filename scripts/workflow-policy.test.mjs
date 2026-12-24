@@ -1058,6 +1058,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
+    "package(fallow-process) & (test(nested_managed_process_tree_terminates_inherited_child) | test(an_exited_process_with_an_open_handle_is_not_alive))",
+    "package(fallow-engine) & test(an_exited_owner_with_an_open_handle_is_dead)",
     "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
     "package(fallow-graph) & test(tsconfig_scope::tests)",
