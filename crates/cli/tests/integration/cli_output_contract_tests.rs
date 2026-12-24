@@ -324,6 +324,20 @@ fn hooks_status_names_its_kind_and_exit_code() {
     assert!(report["hooks"]["git"].is_object(), "{report}");
 }
 
+/// `setup type-aware setup` runs this command after an install and reads
+/// `available`. A path that the host rejects makes each install exit 3.
+#[cfg(feature = "connect")]
+#[test]
+fn the_host_runs_the_status_command_of_the_companion_install() {
+    let dir = project();
+    let options = ["--format", "json", "--quiet", "--root", "."];
+    let args = [&fallow_connect::HOST_STATUS_COMMAND[..], &options].concat();
+    let output = run(dir.path(), &args);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let report = parse_json(&output);
+    assert!(report["available"].is_boolean(), "{report}");
+}
+
 #[cfg(feature = "connect")]
 #[test]
 fn connect_reports_name_their_kind_and_exit_code() {
