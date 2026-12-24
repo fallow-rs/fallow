@@ -5,19 +5,21 @@
 
 use std::process::Command;
 
-use fallow_coverage_extensions::{
-    ExtensionError, ExtensionOptions, WALL_TIME_VARIABLE, WallTimeOptions,
-};
+use fallow_wall_time::{WALL_TIME_VARIABLE, WallTimeError, WallTimeOptions};
 use oxc_coverage_instrument::InstrumentOptions;
 use serde_json::Value;
 
 use crate::common::{assert_reparses, eval_in_node_worker, instrument};
 
-fn wall_time(sample_rate: f64) -> ExtensionOptions {
-    ExtensionOptions::default().with_wall_time(Some(WallTimeOptions::new(sample_rate)))
+fn wall_time(sample_rate: f64) -> WallTimeOptions {
+    WallTimeOptions::new(sample_rate)
 }
 
-fn instrumented(source: &str, filename: &str, options: &ExtensionOptions) -> String {
+fn instrumented(
+    source: &str,
+    filename: &str,
+    options: impl Into<Option<WallTimeOptions>>,
+) -> String {
     let result = instrument(source, filename, options).expect("instrument");
     assert_reparses(&result.code, filename);
     result.code
@@ -53,7 +55,12 @@ fn run_node_isolated_process(code: &str, driver: &str) -> Value {
 }
 
 /// The `fnMap` id string of the function named `name`.
-fn fn_id(source: &str, filename: &str, options: &ExtensionOptions, name: &str) -> String {
+fn fn_id(
+    source: &str,
+    filename: &str,
+    options: impl Into<Option<WallTimeOptions>>,
+    name: &str,
+) -> String {
     let result = instrument(source, filename, options).expect("instrument");
     result
         .coverage_map
@@ -85,7 +92,7 @@ fn assert_approx(actual: f64, expected: f64, label: &str) {
 #[test]
 fn off_by_default_emits_no_wall_time_code() {
     let source = "function f(x) { return x + 1; }\nasync function g(x) { return await x; }";
-    let default_result = instrument(source, "wall_time.js", &ExtensionOptions::default()).unwrap();
+    let default_result = instrument(source, "wall_time.js", None).unwrap();
     let core_result =
         oxc_coverage_instrument::instrument(source, "wall_time.js", &InstrumentOptions::default())
             .unwrap();
@@ -118,14 +125,10 @@ fn rejects_invalid_sample_rates() {
         f64::NEG_INFINITY,
         1e-12,
     ] {
-        let err = instrument(
-            "function f() { return 1; }",
-            "wall_time.js",
-            &wall_time(bad),
-        )
-        .expect_err(&format!("rate {bad} must be rejected"));
+        let err = instrument("function f() { return 1; }", "wall_time.js", wall_time(bad))
+            .expect_err(&format!("rate {bad} must be rejected"));
         assert!(
-            matches!(err, ExtensionError::InvalidWallTimeSampleRate(_)),
+            matches!(err, WallTimeError::InvalidSampleRate(_)),
             "unexpected error for {bad}: {err}"
         );
     }
@@ -135,9 +138,9 @@ fn rejects_invalid_sample_rates() {
 fn records_sync_samples_total_self_and_max_without_altering_return_value() {
     let source = "function add(a, b) { return a + b; }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "add");
+    let id = fn_id(source, "wall_time.js", options, "add");
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &instrumented(source, "wall_time.js", options),
         &format!(
             "let sum = 0; for (let i = 0; i < 10; i++) sum = add(sum, i); if (sum !== 45) throw new Error('sum ' + sum); {PRINT_STORE}"
         ),
@@ -162,11 +165,11 @@ fn records_sync_samples_total_self_and_max_without_altering_return_value() {
 fn histogram_counts_each_call_in_its_log2_millisecond_bucket() {
     let source = "function work(ms) { busy(ms); }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "work");
+    let id = fn_id(source, "wall_time.js", options, "work");
     // Each lower bound and the value just below it. The last two durations
     // catch a missing clamp: `ms * 4` does not fit in 32 bits for `2 ** 31`.
     let data = run_node(
-        &format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options)),
+        &format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", options)),
         &format!(
             "\
 const cases = [[0, 0]];
@@ -202,8 +205,8 @@ fn histogram_never_throws_into_the_instrumented_function() {
     let options = wall_time(1.0);
     // Output of an instrumenter without histograms can share the store entry.
     let source = "function work(ms) { busy(ms); return 42; }";
-    let code = instrumented(source, "wall_time.js", &options);
-    let id = fn_id(source, "wall_time.js", &options, "work");
+    let code = instrumented(source, "wall_time.js", options);
+    let id = fn_id(source, "wall_time.js", options, "work");
     let data = run_node(
         &format!("{FAKE_CLOCK_HELPER}\n{code}"),
         &format!(
@@ -245,11 +248,11 @@ fn sync_nested_calls_subtract_child_time_from_parent_self_time() {
 function inner() { busy(25); return 1; }
 function outer() { busy(10); const v = inner(); busy(10); return v + 1; }";
     let options = wall_time(1.0);
-    let inner_id = fn_id(source, "wall_time.js", &options, "inner");
-    let outer_id = fn_id(source, "wall_time.js", &options, "outer");
+    let inner_id = fn_id(source, "wall_time.js", options, "inner");
+    let outer_id = fn_id(source, "wall_time.js", options, "outer");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -270,12 +273,12 @@ fn cross_file_nested_calls_subtract_child_time_across_modules() {
     let file_b = "function childWork() { busy(25); return 7; }";
     let file_a = "function parentWork() { busy(10); return childWork() + 1; }";
     let options = wall_time(1.0);
-    let child_id = fn_id(file_b, "fileB.js", &options, "childWork");
-    let parent_id = fn_id(file_a, "fileA.js", &options, "parentWork");
+    let child_id = fn_id(file_b, "fileB.js", options, "childWork");
+    let parent_id = fn_id(file_a, "fileA.js", options, "parentWork");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}\n{}",
-        instrumented(file_b, "fileB.js", &options),
-        instrumented(file_a, "fileA.js", &options),
+        instrumented(file_b, "fileB.js", options),
+        instrumented(file_a, "fileA.js", options),
     );
     let data = run_node(
         &code,
@@ -306,12 +309,12 @@ function boom(err) { busy(15); throw err; }
 function caller(err) { busy(10); return boom(err); }
 function after() { busy(15); return 42; }";
     let options = wall_time(1.0);
-    let boom_id = fn_id(source, "wall_time.js", &options, "boom");
-    let caller_id = fn_id(source, "wall_time.js", &options, "caller");
-    let after_id = fn_id(source, "wall_time.js", &options, "after");
+    let boom_id = fn_id(source, "wall_time.js", options, "boom");
+    let caller_id = fn_id(source, "wall_time.js", options, "caller");
+    let after_id = fn_id(source, "wall_time.js", options, "after");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -341,10 +344,10 @@ async function work() {
   return 'done';
 }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "work");
+    let id = fn_id(source, "wall_time.js", options, "work");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -372,11 +375,11 @@ function syncCaller() {
   return asyncFlow();
 }";
     let options = wall_time(1.0);
-    let flow_id = fn_id(source, "wall_time.js", &options, "asyncFlow");
-    let caller_id = fn_id(source, "wall_time.js", &options, "syncCaller");
+    let flow_id = fn_id(source, "wall_time.js", options, "asyncFlow");
+    let caller_id = fn_id(source, "wall_time.js", options, "syncCaller");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -402,10 +405,10 @@ async function delay(ms, gate) {
   return ms;
 }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "delay");
+    let id = fn_id(source, "wall_time.js", options, "delay");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -448,11 +451,11 @@ const failLater = (err) => waitReject(20, err);
 async function awaitReject(err) { await failLater(err); }
 async function relayReject(err) { return failLater(err); }";
     let options = wall_time(1.0);
-    let await_id = fn_id(source, "wall_time.js", &options, "awaitReject");
-    let relay_id = fn_id(source, "wall_time.js", &options, "relayReject");
+    let await_id = fn_id(source, "wall_time.js", options, "awaitReject");
+    let relay_id = fn_id(source, "wall_time.js", options, "relayReject");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node_isolated_process(
         &code,
@@ -514,11 +517,11 @@ async function uncaughtReturnInTry() {
   }
 }";
     let options = wall_time(1.0);
-    let caught_id = fn_id(source, "wall_time.js", &options, "caughtAwait");
-    let try_ret_id = fn_id(source, "wall_time.js", &options, "uncaughtReturnInTry");
+    let caught_id = fn_id(source, "wall_time.js", options, "caughtAwait");
+    let try_ret_id = fn_id(source, "wall_time.js", options, "uncaughtReturnInTry");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -560,12 +563,12 @@ function shadowsPromise(Promise) {
   return Promise + 1;
 }";
     let options = wall_time(1.0);
-    let promise_id = fn_id(source, "wall_time.js", &options, "returnsPromise");
-    let lazy_id = fn_id(source, "wall_time.js", &options, "returnsLazyThenable");
-    let shadow_id = fn_id(source, "wall_time.js", &options, "shadowsPromise");
+    let promise_id = fn_id(source, "wall_time.js", options, "returnsPromise");
+    let lazy_id = fn_id(source, "wall_time.js", options, "returnsLazyThenable");
+    let shadow_id = fn_id(source, "wall_time.js", options, "shadowsPromise");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -616,10 +619,10 @@ const asyncConcise = async () => new Promise((r) => setImmediate(() => { __fakeN
 function argCount() { return arguments.length; }
 function strictDirective() { 'use strict'; return this; }";
     let options = wall_time(1.0);
-    let async_concise_id = fn_id(source, "wall_time.js", &options, "asyncConcise");
+    let async_concise_id = fn_id(source, "wall_time.js", options, "asyncConcise");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -669,7 +672,7 @@ function* gen() { yield 1; yield 2; }
 async function* agen() { yield 3; }
 /* istanbul ignore next */
 function ignored() { return 4; }";
-    let code = instrumented(source, "wall_time.js", &wall_time(1.0));
+    let code = instrumented(source, "wall_time.js", wall_time(1.0));
     assert!(
         !code.contains("finally"),
         "generators and ignored functions must not wrap: {code}"
@@ -695,12 +698,12 @@ async function consume() {
 }
 function checkAfter() { busy(15); return 1; }";
     let options = wall_time(1.0);
-    let consume_id = fn_id(source, "wall_time.js", &options, "consume");
-    let chunk_id = fn_id(source, "wall_time.js", &options, "processChunk");
-    let after_id = fn_id(source, "wall_time.js", &options, "checkAfter");
+    let consume_id = fn_id(source, "wall_time.js", options, "consume");
+    let chunk_id = fn_id(source, "wall_time.js", options, "processChunk");
+    let after_id = fn_id(source, "wall_time.js", options, "checkAfter");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -722,8 +725,8 @@ function checkAfter() { busy(15); return 1; }";
 fn sampling_rate_samples_expected_fraction_and_skips_clock_on_unsampled_calls() {
     let source = "function tick(x) { return x + 1; }";
     let options = wall_time(0.1);
-    let id = fn_id(source, "wall_time.js", &options, "tick");
-    let code = instrumented(source, "wall_time.js", &options);
+    let id = fn_id(source, "wall_time.js", options, "tick");
+    let code = instrumented(source, "wall_time.js", options);
     let data = run_node(
         &format!(
             "let clockCalls = 0; let fakeNow = 100; const origPerf = globalThis.performance; globalThis.performance = {{ now() {{ clockCalls++; fakeNow += 0.5; return fakeNow; }} }};\n{code}"
@@ -744,8 +747,8 @@ fn sampling_rate_samples_expected_fraction_and_skips_clock_on_unsampled_calls() 
 fn falls_back_to_date_now_when_performance_is_unavailable() {
     let source = "function work(x) { return x * 2; }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "work");
-    let code = instrumented(source, "wall_time.js", &options);
+    let id = fn_id(source, "wall_time.js", options, "work");
+    let code = instrumented(source, "wall_time.js", options);
     let data = run_node(
         "",
         &format!(
@@ -771,9 +774,8 @@ async function beta(y) {
 }
 ";
     let options = InstrumentOptions::default().with_source_map(true);
-    let result =
-        fallow_coverage_extensions::instrument(source, "lines.js", &options, &wall_time(1.0))
-            .expect("instrument");
+    let result = fallow_wall_time::instrument(source, "lines.js", &options, Some(wall_time(1.0)))
+        .expect("instrument");
     assert_reparses(&result.code, "lines.js");
     let sm_json = result.source_map.expect("source map");
     let sm = oxc_sourcemap::SourceMap::from_json_string(&sm_json).expect("valid source map");
@@ -810,7 +812,7 @@ async function beta(y) {
 
 #[test]
 fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
-    let baseline = instrument("function f() { return 1; }", "collide.js", &wall_time(1.0)).unwrap();
+    let baseline = instrument("function f() { return 1; }", "collide.js", wall_time(1.0)).unwrap();
     let cov_prefix = baseline
         .code
         .split("function ")
@@ -823,7 +825,7 @@ fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
     let source = format!(
         "const {cov_prefix}_t = 10; const {cov_prefix}_cd = 20; function f() {{ return {cov_prefix}_t + {cov_prefix}_cd; }}"
     );
-    let code = instrumented(&source, "collide.js", &wall_time(1.0));
+    let code = instrumented(&source, "collide.js", wall_time(1.0));
     let data = run_node(
         &code,
         "if (f() !== 30) throw new Error('collision'); console.log(JSON.stringify(globalThis.__fallow_wall_time__['collide.js'].f['0']));",
@@ -837,7 +839,7 @@ fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
 #[test]
 fn every_wall_time_helper_binding_is_reserved() {
     let source = "async function g() { await 1; } function f() { return g(); }";
-    let baseline = instrument(source, "reserve.js", &wall_time(1.0)).unwrap();
+    let baseline = instrument(source, "reserve.js", wall_time(1.0)).unwrap();
     let cov_fn = |code: &str| {
         code.split("function ")
             .nth(1)
@@ -870,7 +872,7 @@ fn every_wall_time_helper_binding_is_reserved() {
 
     for suffix in &suffixes {
         let colliding = format!("const {base}{suffix} = 1; {source}");
-        let result = instrument(&colliding, "reserve.js", &wall_time(1.0)).unwrap();
+        let result = instrument(&colliding, "reserve.js", wall_time(1.0)).unwrap();
         assert_ne!(
             cov_fn(&result.code),
             base,
@@ -883,9 +885,9 @@ fn every_wall_time_helper_binding_is_reserved() {
 fn the_helpers_take_no_comment_of_the_source() {
     // The printer finds the comments of a node by the id of the node. The
     // helpers come from a second parse, so their ids need new values.
-    let source = "const first = 1;\n".to_owned()
-        + &"/* note */ function f() { return /* note */ first; }\n".repeat(20);
-    let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+    let functions = "/* note */ function f() { return /* note */ first; }\n".repeat(20);
+    let source = format!("const first = 1;\n{functions}");
+    let code = instrumented(&source, "wall_time.js", wall_time(1.0));
     let (setup, program) = code
         .split_once("const first = ")
         .expect("the program is printed");
@@ -900,9 +902,9 @@ fn the_helpers_take_no_comment_of_the_source() {
 fn monotonic_counters_and_reset_contract() {
     let source = "function ping() { return 1; }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "ping");
+    let id = fn_id(source, "wall_time.js", options, "ping");
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &instrumented(source, "wall_time.js", options),
         &format!(
             "\
 ping();
@@ -922,12 +924,9 @@ console.log(JSON.stringify({{ s1, s2, s3 }}));"
 }
 
 fn same_result_with_and_without_wall_time(source: &str, driver: &str) {
-    let plain = run_node(
-        &instrumented(source, "wall_time.js", &ExtensionOptions::default()),
-        driver,
-    );
+    let plain = run_node(&instrumented(source, "wall_time.js", None), driver);
     let timed = run_node(
-        &instrumented(source, "wall_time.js", &wall_time(1.0)),
+        &instrumented(source, "wall_time.js", wall_time(1.0)),
         driver,
     );
     assert_eq!(plain, timed, "wall-time changed the result of {source}");
@@ -980,10 +979,10 @@ function returnSubclass() {
   return new CustomPromise((resolve) => setImmediate(() => { __fakeNow += 10; resolve(7); }));
 }";
     let options = wall_time(1.0);
-    let reject_id = fn_id(source, "wall_time.js", &options, "rejectNative");
+    let reject_id = fn_id(source, "wall_time.js", options, "rejectNative");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node_isolated_process(
         &code,
@@ -1038,7 +1037,7 @@ async function throwingThenGetterInsideTry() {
 }";
     let options = wall_time(1.0);
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &instrumented(source, "wall_time.js", options),
         "\
 const out = await statefulOutsideTry();
 const inside = await statefulInsideTry();
@@ -1072,10 +1071,10 @@ async function makeClass() {
   return new C().m();
 }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "makeClass");
+    let id = fn_id(source, "wall_time.js", options, "makeClass");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -1113,12 +1112,12 @@ async function asyncFinallyOverride() {
   }
 }";
     let options = wall_time(1.0);
-    let sync_id = fn_id(source, "wall_time.js", &options, "syncWithFinally");
-    let async_id = fn_id(source, "wall_time.js", &options, "asyncWithFinallyAwait");
-    let override_id = fn_id(source, "wall_time.js", &options, "asyncFinallyOverride");
+    let sync_id = fn_id(source, "wall_time.js", options, "syncWithFinally");
+    let async_id = fn_id(source, "wall_time.js", options, "asyncWithFinallyAwait");
+    let override_id = fn_id(source, "wall_time.js", options, "asyncFinallyOverride");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -1175,7 +1174,7 @@ fn a_program_can_declare_global_this() {
     ] {
         for directive in ["", "'use strict';\n"] {
             let source = format!("{directive}function f() {{ return 'ok'; }}\n{declaration}");
-            let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+            let code = instrumented(&source, "wall_time.js", wall_time(1.0));
             let result = run_node(
                 &format!("{code}\nconst realGlobal = this;"),
                 "const value = f(); const file = realGlobal.__fallow_wall_time__['wall_time.js']; \
@@ -1215,7 +1214,7 @@ fn a_program_can_declare_the_globals_of_the_helpers() {
             format!("function {name}() {{}}"),
         ] {
             let source = format!("{declaration}\nasync function f() {{ return await 'ok'; }}");
-            let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+            let code = instrumented(&source, "wall_time.js", wall_time(1.0));
             let driver = "const value = await f(); \
                  const file = globalThis.__fallow_wall_time__['wall_time.js']; \
                  console.log(JSON.stringify([value, Object.values(file.f)[0].samples]));";
@@ -1345,7 +1344,7 @@ fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
     ] {
         for keyword in ["function", "async function"] {
             let source = format!("{keyword} f() {{ return {value}; }}");
-            let code = instrumented(&source, "wall_time.ts", &wall_time(1.0));
+            let code = instrumented(&source, "wall_time.ts", wall_time(1.0));
             assert!(!code.contains("_r = "), "{source}\n{code}");
         }
     }
@@ -1358,10 +1357,10 @@ async function f() {
   return class C { static then(resolve) { setImmediate(() => { busy(25); resolve(1); }); } };
 }";
     let options = wall_time(1.0);
-    let id = fn_id(source, "wall_time.js", &options, "f");
+    let id = fn_id(source, "wall_time.js", options, "f");
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -1427,7 +1426,7 @@ fn an_async_return_keeps_its_value_when_a_finally_block_overrides_a_return() {
              const closeThrows = {{ [Symbol.iterator]: () => ({{ next: () => ({{ value: 1, done: false }}), return() {{ throw new Error('close'); }} }}) }};\n\
              async function f() {{ {body} }}"
         );
-        let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+        let code = instrumented(&source, "wall_time.js", wall_time(1.0));
         let value = run_node(&code, "console.log(JSON.stringify(await f() ?? null));");
         assert_eq!(value.to_string(), expected, "{body}");
     }
@@ -1455,7 +1454,7 @@ function returnBeforeResource() {
     let options = wall_time(1.0);
     let code = format!(
         "{FAKE_CLOCK_HELPER}\n{}",
-        instrumented(source, "wall_time.js", &options)
+        instrumented(source, "wall_time.js", options)
     );
     let data = run_node(
         &code,
@@ -1474,7 +1473,7 @@ function returnBeforeResource() {
         ("syncResource", 15.0, 0.0),
         ("returnBeforeResource", 25.0, 0.0),
     ] {
-        let entry = &data["wt"]["f"][&fn_id(source, "wall_time.js", &options, name)];
+        let entry = &data["wt"]["f"][&fn_id(source, "wall_time.js", options, name)];
         assert_approx(
             entry["totalMs"].as_f64().unwrap(),
             total,

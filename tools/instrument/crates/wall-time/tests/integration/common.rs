@@ -4,23 +4,23 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
-use fallow_coverage_extensions::{ExtensionError, ExtensionOptions};
+use fallow_wall_time::{WallTimeError, WallTimeOptions};
 use oxc_allocator::Allocator;
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-/// Instrument with the default [`InstrumentOptions`] and `extensions`.
+/// Instrument with the default [`InstrumentOptions`] and `wall_time`.
 pub fn instrument(
     source: &str,
     filename: &str,
-    extensions: &ExtensionOptions,
-) -> Result<InstrumentResult, ExtensionError> {
-    fallow_coverage_extensions::instrument(
+    wall_time: impl Into<Option<WallTimeOptions>>,
+) -> Result<InstrumentResult, WallTimeError> {
+    fallow_wall_time::instrument(
         source,
         filename,
         &InstrumentOptions::default(),
-        extensions,
+        wall_time.into(),
     )
 }
 
@@ -203,13 +203,11 @@ pub fn eval_in_node_worker(code: &str) -> NodeEvalResult {
         *slot = Some(NodeWorker::spawn());
     }
     let result = slot.as_mut().expect("worker spawned").eval(code);
-    match result {
-        Ok(eval_result) => eval_result,
-        Err(err) => {
-            *slot = None;
-            panic!("{err}");
-        }
+    if result.is_err() {
+        *slot = None;
     }
+    drop(slot);
+    result.unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// Assert that `code` parses cleanly under the source type `filename` implies.

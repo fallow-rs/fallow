@@ -1,8 +1,6 @@
 //! The contract of `instrument_program` for a host that owns the program.
 
-use fallow_coverage_extensions::{
-    ExtensionError, ExtensionOptions, WallTimeOptions, instrument_program,
-};
+use fallow_wall_time::{SourceFile, WallTimeError, WallTimeOptions, instrument_program};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use oxc_codegen::Codegen;
@@ -14,19 +12,16 @@ use oxc_span::SourceType;
 use crate::common::{eval_in_node_worker, instrument};
 use crate::semantic_facts::semantic_facts;
 
-fn both_extensions() -> ExtensionOptions {
-    ExtensionOptions::default()
-        .with_wall_time(Some(WallTimeOptions::new(1.0)))
-        .with_function_identity_overlay(true)
-}
+/// Samples each call.
+const EVERY_CALL: WallTimeOptions = WallTimeOptions::new(1.0);
 
 fn instrument_as_host<'a>(
     allocator: &'a Allocator,
     source: &'a str,
     filename: &str,
     options: &InstrumentOptions,
-    extensions: &ExtensionOptions,
-) -> Result<(Program<'a>, InstrumentProgramResult), ExtensionError> {
+    wall_time: WallTimeOptions,
+) -> Result<(Program<'a>, InstrumentProgramResult), WallTimeError> {
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
     assert!(
         !parsed.diagnostics.has_errors(),
@@ -40,10 +35,12 @@ fn instrument_as_host<'a>(
         allocator,
         &mut parsed.program,
         scoping,
-        source,
-        filename,
+        SourceFile {
+            text: source,
+            filename,
+        },
         options,
-        extensions,
+        wall_time,
     )?;
     Ok((parsed.program, result))
 }
@@ -72,7 +69,7 @@ later(new Box().value);";
         source,
         filename,
         &InstrumentOptions::default(),
-        &both_extensions(),
+        EVERY_CALL,
     )
     .expect("instrument parsed program");
 
@@ -95,18 +92,16 @@ later(new Box().value);";
 fn both_entry_points_give_the_same_program_and_map() {
     let source = "const twice = (x) => x * 2;\nasync function run() { return twice(await 2); }";
     let allocator = Allocator::default();
-    let extensions = both_extensions();
     let (program, result) = instrument_as_host(
         &allocator,
         source,
         "both.js",
         &InstrumentOptions::default(),
-        &extensions,
+        EVERY_CALL,
     )
     .expect("instrument parsed program");
-    let from_source = instrument(source, "both.js", &extensions).expect("instrument source");
+    let from_source = instrument(source, "both.js", EVERY_CALL).expect("instrument source");
 
-    assert!(result.coverage_map.x_fallow_function_map.is_some());
     assert_eq!(result.coverage_map_json(), from_source.coverage_map_json());
     assert_eq!(print(&program, result.scoping, source), from_source.code);
 }
@@ -114,13 +109,12 @@ fn both_entry_points_give_the_same_program_and_map() {
 #[test]
 fn errors_are_those_of_the_options_or_of_the_instrumenter() {
     let allocator = Allocator::default();
-    let bad_rate = ExtensionOptions::default().with_wall_time(Some(WallTimeOptions::new(2.0)));
     let error = instrument_as_host(
         &allocator,
         "",
         "a.js",
         &InstrumentOptions::default(),
-        &bad_rate,
+        WallTimeOptions::new(2.0),
     )
     .expect_err("the rate is out of range");
     assert_eq!(
@@ -129,15 +123,9 @@ fn errors_are_those_of_the_options_or_of_the_instrumenter() {
     );
 
     let bad_variable = InstrumentOptions::default().with_coverage_variable("not valid".to_string());
-    let error = instrument_as_host(
-        &allocator,
-        "",
-        "a.js",
-        &bad_variable,
-        &ExtensionOptions::default(),
-    )
-    .expect_err("the coverage variable is not an identifier");
-    let ExtensionError::Instrument(inner) = &error else {
+    let error = instrument_as_host(&allocator, "", "a.js", &bad_variable, EVERY_CALL)
+        .expect_err("the coverage variable is not an identifier");
+    let WallTimeError::Instrument(inner) = &error else {
         panic!("unexpected error: {error}")
     };
     assert!(matches!(inner, InstrumentError::InvalidCoverageVariable(_)));

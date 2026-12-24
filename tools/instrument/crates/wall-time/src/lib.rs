@@ -1,29 +1,24 @@
-//! The Fallow extensions of [`oxc_coverage_instrument`]: per-function wall-time
-//! sampling and the `x_fallow_functionMap` identity overlay.
+//! Per-function wall-time sampling for [`oxc_coverage_instrument`].
 //!
 //! [`instrument`] and [`instrument_program`] are the entry points of
-//! `oxc_coverage_instrument` with the extensions that [`ExtensionOptions`]
-//! selects. The crate uses the public extension API of that crate,
+//! `oxc_coverage_instrument` with one more argument, the options of the
+//! sampling. The crate uses the public extension API of that crate,
 //! [`InstrumentExtension`](oxc_coverage_instrument::InstrumentExtension), and
 //! no other access to it.
 //!
 //! ```
-//! use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions, instrument};
+//! use fallow_wall_time::{WallTimeOptions, instrument};
 //! use oxc_coverage_instrument::InstrumentOptions;
 //!
-//! let extensions = ExtensionOptions::default()
-//!     .with_wall_time(Some(WallTimeOptions::default()))
-//!     .with_function_identity_overlay(true);
 //! let source = "function add(a, b) { return a + b; }";
-//! let result = instrument(source, "add.js", &InstrumentOptions::default(), &extensions)?;
+//! let wall_time = Some(WallTimeOptions::default());
+//! let result = instrument(source, "add.js", &InstrumentOptions::default(), wall_time)?;
 //!
-//! let overlay = result.coverage_map.x_fallow_function_map.expect("the overlay is on");
-//! assert!(overlay["0"].id.starts_with("fallow:fn:"));
 //! assert!(result.code.contains("__fallow_wall_time__"));
-//! # Ok::<(), fallow_coverage_extensions::ExtensionError>(())
+//! # Ok::<(), fallow_wall_time::WallTimeError>(())
 //! ```
 //!
-//! ## Wall-time sampling
+//! ## Data
 //!
 //! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
 //! calls do not read a clock or allocate an object. Sampled calls update
@@ -51,7 +46,7 @@
 //!   nested block. It also skips a body that has a top-level function
 //!   declaration and a direct `eval` call.
 //!
-//! ### Non-async functions that return a `Promise`
+//! ## Non-async functions that return a `Promise`
 //!
 //! A sampled call measures until settlement only for a real promise that has
 //! the prototype of the global `Promise` and no own property. The `return` must
@@ -72,11 +67,9 @@
 //!   rejection handler. If the program ignores the return value, a rejection
 //!   that it handles on the original promise becomes an unhandled rejection.
 //!
-//! The README of this crate has the full list of conditions and limits.
+//! The README of the npm package has the full list of conditions and limits.
 
-mod extensions;
-mod function_identity;
-mod options;
+mod error;
 mod wall_time;
 
 use oxc_allocator::Allocator;
@@ -87,68 +80,79 @@ use oxc_coverage_instrument::{
 };
 use oxc_semantic::Scoping;
 
-use crate::extensions::Extensions;
-pub use crate::options::{ExtensionError, ExtensionOptions};
+pub use crate::error::WallTimeError;
+use crate::wall_time::WallTimePass;
 pub use crate::wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 
 /// Instrument a source file as [`oxc_coverage_instrument::instrument`] does,
-/// with the extensions that `extensions` selects.
+/// and add wall-time sampling when `wall_time` is set.
 ///
-/// With the default [`ExtensionOptions`], the result is that of
+/// Without `wall_time`, the result is that of
 /// [`oxc_coverage_instrument::instrument`].
 ///
 /// # Errors
 ///
-/// - [`ExtensionError::InvalidWallTimeSampleRate`] if
-///   [`ExtensionOptions::wall_time`] has a non-finite rate, a rate outside
-///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
-/// - [`ExtensionError::Instrument`] for each error of the instrumenter
+/// - [`WallTimeError::InvalidSampleRate`] if `wall_time` has a non-finite rate,
+///   a rate outside `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
+/// - [`WallTimeError::Instrument`] for each error of the instrumenter
 pub fn instrument(
     source: &str,
     filename: &str,
     options: &InstrumentOptions,
-    extensions: &ExtensionOptions,
-) -> Result<InstrumentResult, ExtensionError> {
-    let extensions = Extensions::new(extensions)?;
+    wall_time: Option<WallTimeOptions>,
+) -> Result<InstrumentResult, WallTimeError> {
+    let Some(wall_time) = wall_time else {
+        return Ok(oxc_coverage_instrument::instrument(
+            source, filename, options,
+        )?);
+    };
+    let pass = WallTimePass::new(wall_time)?;
     let allocator = Allocator::default();
     Ok(instrument_with(
-        &allocator, source, filename, options, extensions,
+        &allocator, source, filename, options, pass,
     )?)
 }
 
+/// The source of a host-owned program.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceFile<'s> {
+    /// The text that the program was parsed from.
+    pub text: &'s str,
+    /// The path that the coverage map and the wall-time store use as their key.
+    pub filename: &'s str,
+}
+
 /// Instrument a host-owned program as
-/// [`oxc_coverage_instrument::instrument_program`] does, with the extensions
-/// that `extensions` selects.
+/// [`oxc_coverage_instrument::instrument_program`] does, with wall-time
+/// sampling.
 ///
-/// The wall-time wrappers and helpers have no semantic data. With
-/// [`ExtensionOptions::wall_time`], the returned scoping is thus the result of a
-/// new semantic pass. Discard each scope, symbol and reference id of the earlier
-/// scoping, also when a value is equal to a new id. For a file with an
-/// ignore-file hint, the function returns `scoping` and does not change the
-/// program.
+/// The wall-time wrappers and helpers have no semantic data. The returned
+/// scoping is thus the result of a new semantic pass. Discard each scope,
+/// symbol and reference id of the earlier scoping, also when a value is equal
+/// to a new id. For a file with an ignore-file hint, the function returns
+/// `scoping` and does not change the program.
 ///
 /// # Errors
 ///
-/// - [`ExtensionError::InvalidWallTimeSampleRate`] when
-///   [`ExtensionOptions::wall_time`] has an invalid sample rate
-/// - [`ExtensionError::Instrument`] for each error of the instrumenter
+/// - [`WallTimeError::InvalidSampleRate`] when `wall_time` has an invalid
+///   sample rate
+/// - [`WallTimeError::Instrument`] for each error of the instrumenter
 pub fn instrument_program<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     scoping: Scoping,
-    source_text: &str,
-    filename: &str,
+    source: SourceFile<'_>,
     options: &InstrumentOptions,
-    extensions: &ExtensionOptions,
-) -> Result<InstrumentProgramResult, ExtensionError> {
-    let extensions = Extensions::new(extensions)?;
+    wall_time: WallTimeOptions,
+) -> Result<InstrumentProgramResult, WallTimeError> {
+    let pass = WallTimePass::new(wall_time)?;
     Ok(instrument_program_with(
         allocator,
         program,
         scoping,
-        source_text,
-        filename,
+        source.text,
+        source.filename,
         options,
-        extensions,
+        pass,
     )?)
 }

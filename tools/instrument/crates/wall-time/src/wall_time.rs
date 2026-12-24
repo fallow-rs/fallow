@@ -64,7 +64,7 @@ use oxc_syntax::operator::{
 use oxc_syntax::scope::ScopeFlags;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use crate::options::ExtensionError;
+use crate::error::WallTimeError;
 
 /// Global variable name used to store per-file wall-time aggregates.
 pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
@@ -93,7 +93,7 @@ impl WallTimeOptions {
     ///
     /// # Errors
     ///
-    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when
+    /// Returns [`WallTimeError::InvalidSampleRate`] when
     /// `sample_rate` is not finite, is outside `(0.0, 1.0]`, or has a stride
     /// above `i32::MAX`. The stride is `1 / sample_rate`, rounded to the nearest
     /// integer.
@@ -102,15 +102,15 @@ impl WallTimeOptions {
         clippy::cast_sign_loss,
         reason = "stride is validated finite and within 1.0..=f64::from(i32::MAX)"
     )]
-    fn validated_sample_every(self) -> Result<u32, ExtensionError> {
+    fn validated_sample_every(self) -> Result<u32, WallTimeError> {
         let rate = self.sample_rate;
         if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
-            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
+            return Err(WallTimeError::InvalidSampleRate(rate));
         }
         let max_stride = f64::from(i32::MAX);
         let stride = (1.0 / rate).round();
         if !stride.is_finite() || stride < 1.0 || stride > max_stride {
-            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
+            return Err(WallTimeError::InvalidSampleRate(rate));
         }
         Ok(stride as u32)
     }
@@ -150,9 +150,9 @@ pub struct WallTimePass<'a> {
 impl WallTimePass<'_> {
     /// # Errors
     ///
-    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when the sample
+    /// Returns [`WallTimeError::InvalidSampleRate`] when the sample
     /// rate of `options` is invalid.
-    pub fn new(options: WallTimeOptions) -> Result<Self, ExtensionError> {
+    pub fn new(options: WallTimeOptions) -> Result<Self, WallTimeError> {
         Ok(Self {
             sample_every: options.validated_sample_every()?,
             names: None,
@@ -338,8 +338,7 @@ fn wrap_body_with_wall_time<'a>(
         true
     };
 
-    let mut has_exit = false;
-    if is_async {
+    let has_exit = if is_async {
         let mut rewriter = AsyncBodyRewriter {
             track_self,
             in_finalizer: false,
@@ -350,7 +349,7 @@ fn wrap_body_with_wall_time<'a>(
         for stmt in body.statements.iter_mut().skip(leading) {
             rewriter.visit_statement(stmt);
         }
-        has_exit = rewriter.has_exit;
+        rewriter.has_exit
     } else {
         let mut rewriter = SyncBodyRewriter {
             fn_id,
@@ -359,7 +358,8 @@ fn wrap_body_with_wall_time<'a>(
             ctx,
         };
         rewriter.visit_scope(&mut body.statements[leading..]);
-    }
+        false
+    };
 
     let mut outer = ArenaVec::new_in(ctx);
     let mut inner = ArenaVec::new_in(ctx);
@@ -1422,14 +1422,12 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     } = *inputs;
     let mut text = String::with_capacity(6144);
     let buf = &mut text;
-    let path_json = serde_json::to_string(path).expect("serializing a &str to JSON is infallible");
-    let hash_json =
-        serde_json::to_string(coverage_hash).expect("serializing a &str to JSON is infallible");
+    let path_json = serde_json::Value::from(path).to_string();
+    let hash_json = serde_json::Value::from(coverage_hash).to_string();
     let n = function_count;
     let every = sample_every;
     let effective_rate = 1.0 / f64::from(every);
-    let rate_json =
-        serde_json::to_string(&effective_rate).expect("serializing a finite f64 is infallible");
+    let rate_json = serde_json::Value::from(effective_rate).to_string();
     let var = WALL_TIME_VARIABLE;
     let p = coverage_function;
 
@@ -1478,6 +1476,17 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
         buf,
         "function {p}_tr(id, t, v) {{ if ({p}_P && v !== null && typeof v === 'object') {{ try {{ if ({p}_O.getPrototypeOf(v) === {p}_P.prototype && {p}_O.getOwnPropertyNames(v).length === 0 && {p}_O.getOwnPropertySymbols(v).length === 0) {{ var self = 0; var p = {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - t, self); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - t, self); throw e; }}); self = {p}_pop(t, {p}_now()); return p; }} }} catch {{}} }} {p}_te(id, t); return v; }}"
     );
+    write_async_helpers(buf, p, every);
+    let _ = writeln!(
+        buf,
+        "var {p}_cd = (function () {{ var g = {GLOBAL_OBJECT}; var I = g.Int32Array; var M = g.Math; var cd = typeof I === 'function' && I.BYTES_PER_ELEMENT === 4 ? new I({n}) : []; var hasRand = M && typeof M.floor === 'function' && typeof M.random === 'function'; for (var i = 0; i < {n}; i++) {{ cd[i] = hasRand ? 1 + M.floor(M.random() * {every}) : 1 + (i % {every}); }} return cd; }})();"
+    );
+    text
+}
+
+/// The helpers that only wrapped `async` functions call. `p` is the name of the
+/// coverage function, and `every` is the sampling stride.
+fn write_async_helpers(buf: &mut String, p: &str, every: u32) {
     let _ = writeln!(
         buf,
         "function {p}_as(id, trackSelf) {{ {p}_cd[id] = {every}; if (trackSelf) {{ {p}_push(); }} var now = {p}_now(); return {{ s: now, g: now, f: 0, a: !!trackSelf }}; }}"
@@ -1508,9 +1517,4 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
         buf,
         "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return typeof d.value === 'function'; }} }} }} catch {{}} return false; }}"
     );
-    let _ = writeln!(
-        buf,
-        "var {p}_cd = (function () {{ var g = {GLOBAL_OBJECT}; var I = g.Int32Array; var M = g.Math; var cd = typeof I === 'function' && I.BYTES_PER_ELEMENT === 4 ? new I({n}) : []; var hasRand = M && typeof M.floor === 'function' && typeof M.random === 'function'; for (var i = 0; i < {n}; i++) {{ cd[i] = hasRand ? 1 + M.floor(M.random() * {every}) : 1 + (i % {every}); }} return cd; }})();"
-    );
-    text
 }
