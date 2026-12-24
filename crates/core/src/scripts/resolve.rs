@@ -45,6 +45,7 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("npmPkgJsonLint", &["npm-package-json-lint"]),
     ("i18next", &["i18next-parser"]),
     ("lingui", &["@lingui/cli"]),
+    ("lunaria", &["@lunariajs/core"]),
     ("manypkg", &["@manypkg/cli"]),
     ("rstest", &["@rstest/core"]),
     ("sls", &["serverless", "osls"]),

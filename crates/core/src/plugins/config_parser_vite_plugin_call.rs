@@ -3,6 +3,7 @@
 
 use fallow_extract::JsText;
 use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
 
 use super::{
     MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string, find_property,
@@ -750,6 +751,46 @@ impl super::ParsedConfigAst<'_, '_> {
             return None;
         }
         read_calls(self, list, package, export, read)
+    }
+
+    /// Read the arguments of each call to the export `export` of `package`,
+    /// at any place in the config file.
+    pub(crate) fn read_each_imported_call<T>(
+        &self,
+        package: &str,
+        export: &'static str,
+        read: impl Fn(&[Argument<'_>]) -> Option<T> + Send + Sync,
+    ) -> Vec<T> {
+        if !self.source.contains(package) {
+            return Vec::new();
+        }
+        self.read(|program| {
+            let mut visitor = ImportedCallVisitor {
+                imports: collect_plugin_import_bindings(program, package, export),
+                read,
+                values: Vec::new(),
+            };
+            if !visitor.imports.is_empty() {
+                visitor.visit_program(program);
+            }
+            Some(visitor.values)
+        })
+        .unwrap_or_default()
+    }
+}
+
+struct ImportedCallVisitor<T, F> {
+    imports: PluginImportBindings,
+    read: F,
+    values: Vec<T>,
+}
+
+impl<'a, T, F: Fn(&[Argument<'_>]) -> Option<T>> Visit<'a> for ImportedCallVisitor<T, F> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if is_plugin_binding_call(call, &self.imports) {
+            self.values.extend((self.read)(&call.arguments));
+        }
+        walk::walk_call_expression(self, call);
     }
 }
 

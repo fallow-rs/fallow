@@ -196,6 +196,12 @@ A plugin with more detail also has its own section in this file.
   - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
   - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
   - The `layout` in the frontmatter of a Markdown or MDX page is a used file. Without a config file, the package hook reads the pages in `src`.
+- **Markdoc for Astro** (`@astrojs/markdoc`): keeps `markdoc.config.{js,mjs,mts,ts}` used and credits the package imports of the config. A config below the package root is not read, because Astro does not load it.
+  - Each `component(path, name)` call of `@astrojs/markdoc/config` credits the export `name`, or the default export, of its file. Another export of that file is still reported. A `name` that is not a string literal credits each export.
+  - A path that is not relative is a `paths` alias of the tsconfig or a package. A Vite alias from the Astro config stays unread.
+  - A call in a file that the config imports stays unread, because the plugin reads only the config file.
+- **Lunaria** (`@lunariajs/core`): keeps `lunaria.config.{mjs,js,ts,mts,cjs,cts}` used, also when a script passes another file with `lunaria build --config <path>`.
+  - The files of `dashboard.customCss` are used files. Lunaria resolves them from its working directory. That is the package directory, also for a config in another directory that a script passes with `--config`.
 - **SvelteKit**: the imported packages, and `alias` and `files` below `kit` in `svelte.config.*` or in the `sveltekit(...)` call of `vite.config.*`.
   - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
   - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
@@ -292,8 +298,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `browserslist`, `changesets`, `eslint`, `prettier` or
-`typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of the `browserslist`, `changesets`, `eslint`, `lunaria`,
+`markdoc`, `prettier` or `typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a
