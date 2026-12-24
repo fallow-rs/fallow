@@ -325,6 +325,9 @@ if ! jq -se 'length == 1 and (.[0] | .protocol_version == 1
   exit 2
 fi
 REPORT_EXIT=$(jq -r '.exit_code' "$RESULTS_FILE")
+# The CLI starts a line with "Error: " when it could not write a requested file.
+RUN_ERROR=false
+if grep -q '^Error: ' "$STDERR_FILE"; then RUN_ERROR=true; fi
 if jq -e '.error == true' "$RESULTS_FILE" >/dev/null; then
   MESSAGE=$(jq -r '.message // "Fallow failed"' "$RESULTS_FILE")
   echo "::error::$(escape_command_data "$MESSAGE")"
@@ -478,9 +481,10 @@ if [ "$INPUT_COMMAND" = "audit" ]; then
     # In a shallow clone, the CLI skips the verdict gate and exits with code 2.
     # This event cannot supply the base that the gate needs, so the skipped
     # gate alone does not fail the step. A second skipped gate does. So does a
-    # process that crashed after it wrote the report, and a shallow tag.
+    # requested file that the CLI could not write, a process that crashed after
+    # it wrote the report, and a shallow tag.
     if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] && [ "${GITHUB_REF_TYPE:-}" != tag ] && \
-       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ] && [ "$RUN_ERROR" = false ]; then
       REPORT_EXIT=0
     fi
   elif [ "$AUDIT_CHANGED" = 0 ]; then

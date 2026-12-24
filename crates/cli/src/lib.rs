@@ -449,9 +449,9 @@ fn finalize_dispatched_report_file(
 /// A stdout write error other than a closed pipe changes the exit code to 2,
 /// so that a cut-off report never looks like a successful run.
 pub fn run() -> ExitCode {
-    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(
+    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(json_file::settle(
         report::sink::finish_stdout(run_command()),
-    ))
+    )))
 }
 
 fn dispatch_before_analysis(

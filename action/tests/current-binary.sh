@@ -182,6 +182,9 @@ for event in push schedule workflow_dispatch; do
 done
 INPUT_REPORT_ONLY=true audit_event 1 push 0 0
 REF_TYPE=tag audit_event 1 push 2 0
+# The skipped verdict does not hide a requested file that Fallow could not write.
+INPUT_ARGS="--json-file /dev/full" audit_event 1 push 2 0
+grep -F "Error: failed to write /dev/full for --json-file" "$work/event.log"
 # These events have a base, so a missing base still fails the step.
 audit_event 1 pull_request 2 0
 audit_event 1 merge_group 2 0

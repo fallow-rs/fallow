@@ -562,6 +562,7 @@ cat > "$AUDIT_WORK/bin/fallow" <<'SH'
 [ "$1" != report ] || { echo '[]'; exit 0; }
 git status --porcelain > "$AUDIT_SEEN"
 printf '%s\n' "$AUDIT_REPORT"
+[ -z "${AUDIT_STDERR:-}" ] || printf '%s\n' "$AUDIT_STDERR" >&2
 [ -z "${AUDIT_CRASH:-}" ] || kill -KILL $$
 exit "$(jq -r .exit_code <<< "$AUDIT_REPORT")"
 SH
@@ -588,7 +589,8 @@ else
   fail "audit does not see the output files of the job, and the job publishes them" "seen: $(cat "$AUDIT_WORK/seen")"
 fi
 # An empty CI_COMMIT_BRANCH is a tag pipeline.
-for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD CI_COMMIT_BRANCH=feature CI_COMMIT_BRANCH= AUDIT_CRASH=1; do
+for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD CI_COMMIT_BRANCH=feature CI_COMMIT_BRANCH= AUDIT_CRASH=1 \
+  AUDIT_STDERR="Error: failed to write report.json for --json-file"; do
   out=$(run_audit_event "$setting"); status=$?
   assert_contains "exit $status, $out" "exit 2, " "audit with $setting keeps exit code 2"
 done

@@ -242,10 +242,11 @@ fn a_failed_write_keeps_the_file_at_the_path() {
 }
 
 /// A snapshot is the only copy of an earlier state, so a full disk must not
-/// empty it. The shell refuses each byte that the run writes to a file.
+/// empty it. The same applies to the map of `viz` and to the files of a pull
+/// request comment. The shell refuses each byte that the run writes to a file.
 #[cfg(unix)]
 #[test]
-fn a_failed_snapshot_or_viz_write_keeps_the_file_at_the_path() {
+fn a_failed_replacement_keeps_the_file_at_the_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::write(
@@ -260,12 +261,14 @@ fn a_failed_snapshot_or_viz_write_keeps_the_file_at_the_path() {
     for args in [
         ["health", "--save-snapshot=kept.out"].as_slice(),
         &["viz", "--no-open", "--out", "kept.out"],
+        &["dead-code", "--format", "pr-comment-github"],
     ] {
         let result = Command::new("sh")
             .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "sh"])
             .arg(fallow_bin())
             .args(args)
             .args(["--quiet", "--no-cache"])
+            .env("FALLOW_PR_DECISION_FILE", "kept.out")
             .current_dir(root)
             .output()
             .expect("run fallow");

@@ -1692,7 +1692,7 @@ fn output_files_through_a_symlink_that_leaves_the_root_are_rejected() {
 /// The pr-comment sidecar files go through the same check as `--output-file`.
 /// A sidecar path that is a symlink to a file outside the root is not
 /// written, an existing target keeps its content, and a missing target is not
-/// created. The run still renders the comment and warns about each sidecar.
+/// created. The run renders the comment, names each sidecar and exits 2.
 #[cfg(unix)]
 #[test]
 fn pr_comment_sidecars_through_a_symlink_that_leaves_the_root_are_not_written() {
@@ -1749,7 +1749,7 @@ fn pr_comment_sidecars_through_a_symlink_that_leaves_the_root_are_not_written() 
     ];
     for args in runs {
         let output = run_fallow_from_env(dir.path(), &root, args, &env);
-        assert_ne!(output.code, 2, "{args:?}: {}", output.stderr);
+        assert_eq!(output.code, 2, "{args:?}: {}", output.stderr);
         assert!(!output.stdout.is_empty(), "{args:?} still renders");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "original\n");
         assert!(!elsewhere.join("decision-target.json").exists(), "{args:?}");
@@ -1757,7 +1757,7 @@ fn pr_comment_sidecars_through_a_symlink_that_leaves_the_root_are_not_written() 
         for (_, link, _) in &sidecars {
             assert!(
                 output.stderr.contains(link),
-                "{args:?} warns about {link}: {}",
+                "{args:?} names {link}: {}",
                 output.stderr
             );
         }
