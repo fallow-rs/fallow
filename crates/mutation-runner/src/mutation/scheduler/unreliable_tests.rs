@@ -574,3 +574,32 @@ fn tests_that_fail_only_after_a_stored_dry_run_do_not_make_a_run_unreliable() {
     assert_eq!(unreliable_message(&outcome), None);
     assert_eq!(outcome.baseline_failures.len(), TESTS - 1);
 }
+
+/// The kill of `p1` by `t2` is late. The first control run passes each test, and
+/// the control run of the serial repeat loses five of them.
+#[test]
+fn control_failures_of_the_serial_repeat_count_for_an_unreliable_run() {
+    let p1_runs = Arc::new(AtomicUsize::new(0));
+    let runs_so_far = Arc::clone(&p1_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| one_test_for_each_mutant(),
+        move |_, run| {
+            let late = run.mutant_id.as_deref() == Some("p1")
+                && p1_runs.fetch_add(1, Ordering::SeqCst) > 0;
+            Ok(if late {
+                run_result(run, RunStatus::Killed, Some(&tid("t2")))
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(if runs_so_far.load(Ordering::SeqCst) < 3 {
+            default_control(run)
+        } else {
+            first_tests_fail(run, 5)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan_of_all(), &config(2)).expect("run");
+    assert!(unreliable_message(&outcome).is_some());
+}
