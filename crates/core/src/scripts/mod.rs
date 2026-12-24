@@ -30,6 +30,10 @@ mod config_tasks;
 mod file_target_tools;
 mod flag_credits;
 pub mod hooks;
+mod invoked_binaries;
+#[cfg(test)]
+use invoked_binaries::script_binaries;
+pub use invoked_binaries::{CallableScripts, called_binaries};
 mod manager_prefix;
 pub mod node_test;
 pub mod nx_targets;
@@ -1208,25 +1212,6 @@ fn accumulate_parsed_commands(
 #[must_use]
 pub fn is_shell_builtin(cmd: &str) -> bool {
     is_builtin_command(cmd)
-}
-
-/// The binary names that the commands of one script body run, after
-/// environment, package-manager and wrapper prefixes. It leaves out a command
-/// that a package manager downloads (`npx`) or a shell builtin (`:`, `shift`).
-#[must_use]
-pub fn script_binaries(script: &str) -> Vec<String> {
-    let mut binaries = Vec::new();
-    for segment in shell::split_shell_operators(script) {
-        if shell::downloads_its_command(segment) || shell::runs_posix_builtin(segment) {
-            continue;
-        }
-        for command in parse_script(segment) {
-            if !command.binary.is_empty() && !binaries.contains(&command.binary) {
-                binaries.push(command.binary);
-            }
-        }
-    }
-    binaries
 }
 
 /// The binary names that the `bin` field of `pkg` declares.

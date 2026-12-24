@@ -280,6 +280,28 @@ struct Manifest<'a> {
     pkg: std::borrow::Cow<'a, PackageJson>,
 }
 
+/// The scripts that the commands of each package can call, by package
+/// directory. It holds the names of all scripts, also in a production run.
+fn callable_scripts<'a>(
+    manifests: &'a [Manifest<'_>],
+) -> FxHashMap<&'a Path, scripts::CallableScripts> {
+    let names = |manifest: &'a Manifest<'_>| {
+        let scripts = manifest.pkg.scripts.iter().flatten();
+        scripts.map(|(name, _)| name)
+    };
+    let project = scripts::ScriptCatalog::from_names(manifests.iter().flat_map(names));
+    manifests
+        .iter()
+        .map(|manifest| {
+            let scripts = scripts::CallableScripts {
+                package: scripts::ScriptCatalog::from_names(names(manifest)),
+                project: project.clone(),
+            };
+            (manifest.dir.as_path(), scripts)
+        })
+        .collect()
+}
+
 /// What the project provides: the declared dependencies, their binaries, and
 /// the binaries of the project packages themselves.
 struct Provision {
@@ -393,10 +415,12 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
         }
     };
 
+    let callable = callable_scripts(&manifests);
     for manifest in &manifests {
-        collect_script_uses(input.config, manifest, &mut record);
+        let scripts = &callable[manifest.dir.as_path()];
+        collect_script_uses(input.config, manifest, scripts, &mut record);
     }
-    collect_source_uses(&input, &manifests, &mut record);
+    collect_source_uses(&input, &manifests, &callable, &mut record);
 
     let mut binaries: Vec<UnlistedBinary> = found
         .into_iter()
@@ -496,6 +520,7 @@ fn build_provision(input: &UnlistedBinaryInput<'_>, manifests: &[Manifest<'_>]) 
 fn collect_script_uses(
     config: &ResolvedConfig,
     manifest: &Manifest<'_>,
+    callable: &scripts::CallableScripts,
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
     let Some(all_scripts) = manifest.pkg.scripts.as_ref() else {
@@ -516,7 +541,7 @@ fn collect_script_uses(
     for name in names {
         let body = &scripts_to_check[name];
         let line = find_script_line(&content, name);
-        for binary in scripts::script_binaries(body) {
+        for binary in scripts::called_binaries(body, callable) {
             record(
                 &binary,
                 &manifest.dir,
@@ -534,9 +559,11 @@ fn collect_script_uses(
 fn collect_source_uses(
     input: &UnlistedBinaryInput<'_>,
     manifests: &[Manifest<'_>],
+    callable: &FxHashMap<&Path, scripts::CallableScripts>,
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
     let package_index = WorkspaceRootIndex::from_roots(manifests.iter().map(|m| m.dir.as_path()));
+    let no_scripts = scripts::CallableScripts::default();
     for module in input.modules {
         if module.command_invocations().is_empty() {
             continue;
@@ -554,7 +581,8 @@ fn collect_source_uses(
                 invocation.span_start,
             );
             let binaries = if invocation.shell {
-                scripts::script_binaries(&invocation.command)
+                let scripts = callable.get(package_dir).unwrap_or(&no_scripts);
+                scripts::called_binaries(&invocation.command, scripts)
             } else {
                 vec![invocation.command.trim().to_string()]
             };
