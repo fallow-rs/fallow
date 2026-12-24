@@ -192,8 +192,16 @@ A plugin with more detail also has its own section in this file.
 - **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
 - **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
   - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
-- **Astro**: Starlight `components` and `customCss`, and `vite.resolve.alias`.
-  - The `layout` in the frontmatter of a Markdown or MDX page is a used file. The package hook reads the pages, because Astro needs no config file.
+- **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.
+  - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
+  - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
+  - The `layout` in the frontmatter of a Markdown or MDX page is a used file. Without a config file, the package hook reads the pages in `src`.
+- **SvelteKit**: the imported packages, and `alias` and `files` below `kit` in `svelte.config.*` or in the `sveltekit(...)` call of `vite.config.*`.
+  - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
+  - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
+  - An alias with `/*` at the end of the name and the target maps each path below the target.
+  - SvelteKit 2 ignores an alias `$lib/*`, because `files.lib` comes first. The plugin uses that alias only for version 3 and later.
+- **Remix**: `appDirectory` in `remix.config.*` and in the `vitePlugin(...)` call of `@remix-run/dev` moves `app`.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
   - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
@@ -876,6 +884,31 @@ reads each other match, such as `vitest.unit.config.ts` or
 includes, setup files and module options are relative to its own directory.
 A `vitest.config.browser.mts` that no entry and no script names stays unread.
 
+## Source locations that a config moves
+
+Astro, SvelteKit and Remix load files by convention, and one config option can
+move a convention location. Examples are `srcDir`, `kit.files.params` and
+`appDirectory`. The plugin lists the default location of each option in
+`SourceLocations` (`crates/core/src/plugins/source_locations.rs`).
+`SourceLocations::apply` then writes the static entry patterns, used exports
+and always-used files again for the configured location. A new static pattern
+therefore needs no second list for the moved location.
+
+- A default below a moved location moves with it. `files.src: "app"` moves the
+  routes to `app/routes`, unless `files.routes` has a value.
+- A location can be a directory, a path without an extension or one source file.
+  A source file replaces only the patterns that name one file.
+- A value with a leading slash is a filesystem path.
+- `option_paths` gives each possible value of an option: both branches of a
+  conditional, both sides of `??` and `||`, and the default when the value is
+  not static or a later spread can replace it. The default patterns stay only
+  when the default stays possible.
+- `is_active_config` skips a config that the tool does not load, because another
+  config comes first in its search order.
+- A config in the plugin root replaces the static entry patterns and used
+  exports. An old module in the default location then becomes a finding. The
+  static always-used files stay. A config below the root only adds patterns.
+
 ## Entries that a source file declares
 
 Some tools name a bundle entry in an ordinary source file, not in a config
@@ -1326,8 +1359,9 @@ Each `dirs` entry (a string, or the `dir` of an object) becomes the glob
 the config directory. A dir that climbs out of the workspace package becomes
 a parent-relative entry pattern. A call without `dirs` uses `src/pages`. The
 default extensions are the union of the Vue, React and Solid resolver
-defaults. A call whose options argument is not an object literal, or whose
-`dirs` is not static, gives no entries. The `exclude` globs are relative to
+defaults. The options argument is an object literal or a top-level variable
+with one. Another argument, or a `dirs` that is not static, gives no entries.
+The `exclude` globs are relative to
 each page directory, and an excluded file is not an entry point. The plugin
 also marks `vite.config.*` as always used. The entries have the runtime role.
 

@@ -6,7 +6,7 @@ use oxc_ast::ast::*;
 
 use super::{
     MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string, find_property,
-    get_nested_expression, push_unique_string,
+    find_variable_init_object, get_nested_expression, push_unique_string, with_budget,
 };
 
 const VITE_PLUS_PACKAGE: &str = "vite-plus";
@@ -725,8 +725,9 @@ impl super::ParsedConfigAst<'_, '_> {
     /// Read the options of each call to the export `export` of `package` in a
     /// Vite-style `plugins` list, in source order. `read` gets the config object
     /// that holds the list, and `None` for a call without arguments. A call whose
-    /// first argument is not an object literal is skipped, because its options
-    /// are unknown. Returns `None` when no call gives a value.
+    /// first argument is not an object literal or a top-level variable with one
+    /// is skipped, because its options are unknown. Returns `None` when no call
+    /// gives a value.
     pub(crate) fn read_each_vite_plugin_call<T>(
         &self,
         package: &str,
@@ -793,6 +794,12 @@ fn read_calls<T>(
                     {
                         None => read(obj, None),
                         Some(Some(Expression::ObjectExpression(options))) => {
+                            read(obj, Some(options))
+                        }
+                        Some(Some(Expression::Identifier(name))) => {
+                            let options = with_budget(|budget| {
+                                find_variable_init_object(program, &name.name, budget)
+                            })?;
                             read(obj, Some(options))
                         }
                         Some(_) => None,

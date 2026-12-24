@@ -751,6 +751,8 @@ allow = [
     { path = "crates/core/src/plugins/registry/mod.rs", max = 4 },
     { path = "crates/core/src/plugins/rstest.rs", max = 1 },
     { path = "crates/core/src/plugins/stylelint.rs", max = 1 },
+    # Options in the Vite config next to a Svelte config replace that config.
+    { path = "crates/core/src/plugins/sveltekit.rs", max = 1 },
     { path = "crates/core/src/plugins/tanstack_router.rs", max = 1 },
     { path = "crates/core/src/plugins/vite_plus.rs", max = 1 },
     # Activation checks the root Vite config before reading config/vite.json.

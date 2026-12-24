@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use oxc_ast::ast::{Expression, ObjectExpression, Program};
 
 use super::super::nitro::manifests_above;
+use super::super::package_major::range_max_major;
 use super::super::vite_plugin_pwa::{
     INJECT_MANIFEST, active_strategy, src_dir_worker, static_string, worker_entry_rule,
 };
-use super::super::vitest::range_max_major;
 use super::{PluginResult, config_parser, default_nuxt_src_dir, extract_nuxt_src_dir};
 
 const NUXT_MODULE: &str = "@vite-pwa/nuxt";
@@ -39,7 +39,7 @@ impl WorkerOptions {
         manifests_above(app_dir, root)
             .find_map(|(_, pkg)| {
                 if let Some(range) = pkg.concrete_dependency_specs(NUXT_MODULE).next() {
-                    return Some(match range_max_major(range) {
+                    return Some(match range_max_major(NUXT_MODULE, range) {
                         Some(major) if major >= SW_SRC_MAJOR => Self::SwSrc,
                         Some(_) => Self::SrcDir,
                         None => Self::Either,
