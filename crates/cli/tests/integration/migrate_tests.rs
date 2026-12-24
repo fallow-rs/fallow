@@ -2477,7 +2477,8 @@ fn printed_migration(message: &str) -> Vec<String> {
         .rfind(|part| part.starts_with("fallow migrate v4") && part.contains("--baseline"))
         .unwrap_or_else(|| panic!("no migration command: {message}"));
     let mut args = Vec::new();
-    for (index, part) in command.split('\'').enumerate() {
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    for (index, part) in command.split(quote).enumerate() {
         if index % 2 == 1 {
             args.push(part.to_owned());
         } else {
