@@ -1,9 +1,10 @@
 //! The changed `package.json` manifests of one audit run, read at head and at
 //! base one time, with the workspaces that classify their entries.
 //!
-//! The CLI audit, its review brief and the typed audit all read the manifest
-//! deltas from [`AuditManifestDeltas`], so the routes cannot disagree, and the
-//! advisories do not depend on the dead-code result or on the base snapshot.
+//! The CLI audit, its review brief, the typed audit, the typed brief and the
+//! typed decision surface all read the manifest deltas from
+//! [`AuditManifestDeltas`], so the routes cannot disagree, and the advisories do
+//! not depend on the dead-code result or on the base snapshot.
 
 use std::path::{Path, PathBuf};
 
@@ -51,7 +52,9 @@ pub struct ManifestReadInput<'a> {
 impl AuditManifestDeltas {
     /// Read every changed `package.json` at head and at the merge base of
     /// `base_ref` and `HEAD`, so a base branch that moved on does not read as
-    /// a change of this branch.
+    /// a change of this branch. During a merge that has no commit yet, the
+    /// work that it brings in from `base_ref` is no change of this branch
+    /// either.
     ///
     /// A manifest that the renames or the shared diff report as moved from
     /// another manifest reads its base at the pre-rename path, so a moved
@@ -111,7 +114,8 @@ impl AuditManifestDeltas {
         let Some(mut reader) = BaseFileReader::spawn(root) else {
             return Self::default();
         };
-        let base_commit = crate::diff_risk::merge_base(root, input.base_ref);
+        let base_commit = crate::resolved_audit_base::compare_commit(root, input.base_ref)
+            .unwrap_or_else(|| input.base_ref.to_owned());
 
         let mut pairs = Vec::with_capacity(manifests.len());
         for (manifest, abs) in manifests {
@@ -199,7 +203,7 @@ impl AuditManifestDeltas {
 
 /// The result of a read of a manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ManifestText {
+enum ManifestText {
     Text(String),
     /// The manifest does not exist.
     Missing,
@@ -211,7 +215,7 @@ pub enum ManifestText {
 /// symlink), is not a regular file, is too large or is not UTF-8 is
 /// [`ManifestText::Refused`] and gives a warning, because its dependencies
 /// are not compared.
-pub fn read_manifest_text(root: &Path, abs: &Path) -> ManifestText {
+fn read_manifest_text(root: &Path, abs: &Path) -> ManifestText {
     match fallow_io::read_guard::read_to_string_inside(
         root,
         abs,

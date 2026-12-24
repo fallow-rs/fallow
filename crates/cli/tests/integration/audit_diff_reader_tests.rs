@@ -715,3 +715,189 @@ fn a_package_moved_onto_a_retired_path_keeps_its_own_base() {
         "{audit}"
     );
 }
+
+/// The added dependencies, the added workspace packages and the decision keys
+/// that the typed brief and the typed decision surface give.
+fn typed_manifest_keys(
+    dir: &std::path::Path,
+    workspace: Option<Vec<String>>,
+) -> (Value, Value, Vec<String>) {
+    use fallow_engine::programmatic::{
+        AnalysisOptions, AuditOptions, DecisionSurfaceOptions, run_audit_brief,
+        run_decision_surface,
+    };
+    let analysis = AnalysisOptions {
+        root: Some(dir.to_path_buf()),
+        workspace,
+        no_cache: true,
+        ..AnalysisOptions::default()
+    };
+    let brief = run_audit_brief(AuditOptions {
+        analysis: analysis.clone(),
+        base: Some("main".to_string()),
+        ..AuditOptions::default()
+    })
+    .expect("typed brief runs");
+    let surface = run_decision_surface(&DecisionSurfaceOptions {
+        analysis,
+        base: Some("main".to_string()),
+        max_decisions: None,
+    })
+    .expect("typed decision surface runs")
+    .surface;
+    let decisions = surface
+        .decisions
+        .into_iter()
+        .map(|decision| decision.signal_key)
+        .collect();
+    let deltas = &brief["deltas"];
+    (
+        deltas["dependency_added"].clone(),
+        deltas["workspace_package_added"].clone(),
+        decisions,
+    )
+}
+
+fn write_package(dir: &std::path::Path, package: &str, dependencies: &str) {
+    let text =
+        format!(r#"{{"name":"{package}","main":"index.js","dependencies":{{{dependencies}}}}}"#);
+    fs::write(dir.join(format!("packages/{package}/package.json")), text).unwrap();
+}
+
+/// Commit the packages `a` and `b`, which have no dependency, on `main`.
+fn two_package_repo(dir: &std::path::Path) {
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for package in ["a", "b"] {
+        fs::create_dir_all(dir.join("packages").join(package)).unwrap();
+        fs::write(
+            dir.join(format!("packages/{package}/index.js")),
+            "console.log(1);\n",
+        )
+        .unwrap();
+        write_package(dir, package, "");
+    }
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+}
+
+/// The typed brief and the typed decision surface read the manifests that the
+/// CLI brief reads.
+#[test]
+fn typed_routes_apply_the_workspace_selection_and_ignored_workspaces() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    two_package_repo(dir);
+    write_package(dir, "a", r#""dep-a":"^1.0.0""#);
+    write_package(dir, "b", r#""dep-b":"^1.0.0""#);
+    let a = "packages/a/package.json::dep-a";
+    let b = "packages/b/package.json::dep-b";
+
+    let (added, _, decisions) = typed_manifest_keys(dir, None);
+    assert_eq!(added, serde_json::json!([a, b]), "control: both packages");
+    assert_eq!(decisions, [a, b], "control: both packages");
+
+    let (added, _, decisions) = typed_manifest_keys(dir, Some(vec!["a".to_string()]));
+    assert_eq!(added, serde_json::json!([a]), "selection");
+    assert_eq!(decisions, [a], "selection");
+
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"ignoreWorkspaces":["packages/b"]}"#,
+    )
+    .unwrap();
+    let (added, _, decisions) = typed_manifest_keys(dir, None);
+    assert_eq!(added, serde_json::json!([a]), "ignored workspace");
+    assert_eq!(decisions, [a], "ignored workspace");
+}
+
+/// Git pairs a new manifest with a template file of the same text. The package
+/// and its dependency are still new.
+#[test]
+fn typed_routes_read_a_manifest_from_a_template_as_new() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("templates")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("templates/package.tpl.json"),
+        r#"{"name":"@acme/new","main":"index.js","dependencies":{"dep-new":"^1.0.0"}}"#,
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "head"]);
+    fs::create_dir_all(dir.join("packages/new")).unwrap();
+    git(
+        dir,
+        &[
+            "mv",
+            "templates/package.tpl.json",
+            "packages/new/package.json",
+        ],
+    );
+    fs::write(dir.join("packages/new/index.js"), "console.log(1);\n").unwrap();
+    commit_all(dir, "add a package from the template");
+
+    let renames = git_capture(dir, &["diff", "--name-status", "main"]);
+    assert!(
+        renames.contains("templates/package.tpl.json\tpackages/new/package.json"),
+        "fixture: git must report the template as a rename, got:\n{renames}"
+    );
+    let (added, packages, decisions) = typed_manifest_keys(dir, None);
+    let dependency = "packages/new/package.json::dep-new";
+    assert_eq!(added, serde_json::json!([dependency]));
+    assert_eq!(
+        packages,
+        serde_json::json!(["packages/new/package.json::@acme/new"])
+    );
+    assert_eq!(decisions, [dependency]);
+}
+
+/// A merge of the base branch that has no commit yet brings in the work of the
+/// base branch. That work is no change of this branch.
+#[test]
+fn typed_routes_and_the_cli_leave_out_what_a_pending_merge_brings_in() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    two_package_repo(dir);
+    git(dir, &["checkout", "-b", "head"]);
+    write_package(dir, "a", r#""dep-a":"^1.0.0","b":"workspace:*""#);
+    fs::write(
+        dir.join("packages/a/index.js"),
+        "import 'dep-a';\nimport 'b';\n",
+    )
+    .unwrap();
+    commit_all(dir, "change a");
+    git(dir, &["checkout", "main"]);
+    write_package(dir, "b", r#""dep-b":"^1.0.0","a":"workspace:*""#);
+    commit_all(dir, "change b on main");
+    git(dir, &["checkout", "head"]);
+    git(dir, &["merge", "--no-ff", "--no-commit", "main"]);
+    let expected = serde_json::json!(["packages/a/package.json::dep-a"]);
+
+    let (typed, _, decisions) = typed_manifest_keys(dir, None);
+    assert_eq!(typed, expected, "typed brief");
+    assert!(!decisions.is_empty(), "control: package a has decisions");
+    assert!(
+        decisions
+            .iter()
+            .all(|key| key.starts_with("packages/a/package.json::")),
+        "typed decision surface: {decisions:?}"
+    );
+    let brief = audit_json(dir, &["--brief"]);
+    assert_eq!(brief["deltas"]["dependency_added"], expected, "CLI brief");
+    let audit = audit_json(dir, &[]);
+    assert_eq!(
+        audit["workspace_changes"]["workspace_dependency_added"],
+        serde_json::json!(["packages/a/package.json::b"]),
+        "CLI audit"
+    );
+}
