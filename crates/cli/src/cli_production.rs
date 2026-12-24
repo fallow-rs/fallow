@@ -6,7 +6,6 @@ use fallow_config::{
     AnalysisSelection, CommandKind, OutputFormat, PlannedAnalysis, ResolvedConfig, RunPlan,
 };
 use fallow_engine::programmatic::AnalysisSession;
-use fallow_engine::project_config::ConfigLoadError;
 pub use fallow_engine::project_config::ProductionModes;
 use fallow_engine::resolved_run::{
     AnalysisSlot, EmptyCause, ResolveError, ResolvedRun, Runnable, SessionAdjustments,
@@ -123,27 +122,22 @@ impl crate::DispatchContext<'_> {
                 nothing_selected_message(*command, *cause)
                     .map_or_else(|| err.message(), str::to_owned)
             }
-            _ => resolve_error_message(err, self.cli.config.as_deref()),
+            _ => resolve_error_message(err, self.root, self.cli.config.as_deref()),
         };
         crate::error::emit_input_error(&message, self.output)
     }
 }
 
-/// The CLI text of a resolve error. `given_config` is the `--config` path as
-/// the user wrote it, so a load error names an explicit file as given.
-pub fn resolve_error_message(err: &ResolveError, given_config: Option<&std::path::Path>) -> String {
-    match (err, given_config) {
-        (
-            ResolveError::ConfigLoad(ConfigLoadError::Parse {
-                path: Some(_),
-                message,
-                ..
-            }),
-            Some(given),
-        ) => format!("failed to load config '{}': {message}", given.display()),
-        (ResolveError::ConfigLoad(load), _) => {
-            crate::runtime_support::config_load_error_message(load)
-        }
+/// The CLI text of a resolve error of a run in `root`. `given_config` is the
+/// `--config` path as the user wrote it, so a load error names an explicit
+/// file as given.
+pub fn resolve_error_message(
+    err: &ResolveError,
+    root: &std::path::Path,
+    given_config: Option<&std::path::Path>,
+) -> String {
+    match err {
+        ResolveError::ConfigLoad(load) => load.command_line_message(root, given_config),
         _ => err.message(),
     }
 }
@@ -178,7 +172,7 @@ pub fn base_copy_run(
         );
         resolve_base_run(head, head_side)
     })
-    .map_err(|err| resolve_error_message(&err, None))
+    .map_err(|err| resolve_error_message(&err, head.root().value(), None))
 }
 
 /// A resolved run whose config load side effects did not apply yet. See

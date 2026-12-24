@@ -27,8 +27,35 @@ fn named_files(source: &str) -> impl Iterator<Item = (usize, &str)> {
                 ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '=' | ',' | ';' | '(' | ')')
             })
             .filter(|word| Path::new(word).extension().is_some_and(|ext| ext == "json"))
-            .map(move |word| (index + 1, word))
+            .map(move |word| (index + 1, quoted_path(line, word).unwrap_or(word)))
         })
+}
+
+/// The complete quoted path of a baseline option when `word`, a part of
+/// `line`, is only the end of it, as in `--baseline 'my counts.json'`.
+fn quoted_path<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let start = word.as_ptr() as usize - line.as_ptr() as usize;
+    let (before, end) = (&line[..start], start + word.len());
+    let value = ["baseline", "BASELINE"]
+        .into_iter()
+        .flat_map(|name| before.match_indices(name))
+        .filter_map(|(at, name)| option_value(before, at, &line[at + name.len()..end]))
+        // The shortest value belongs to the last option before the word.
+        .min_by_key(|value| value.len())?;
+    let path = value.strip_prefix(['"', '\''])?;
+    (!path.contains(['"', '\''])).then_some(path)
+}
+
+/// The value of the option or key that has a baseline name at `at`. `rest` is
+/// the text after that name. `None` when the name is a part of a path.
+fn option_value<'a>(before: &str, at: usize, rest: &'a str) -> Option<&'a str> {
+    let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric() || "_-".contains(ch));
+    let is_flag = before[..at]
+        .rsplit([' ', '\t', '"', '\'', '`'])
+        .next()
+        .is_some_and(|start| start.starts_with('-'));
+    let is_option = rest.starts_with(['=', ':']) || (is_flag && rest.starts_with([' ', '\t']));
+    is_option.then(|| rest.trim_start_matches([' ', '\t', '=', ':', '\\']))
 }
 
 /// The steps for the version 3 baselines that the plan does not convert.
@@ -72,11 +99,17 @@ pub(super) fn unconverted<'a>(
             {
                 continue;
             }
-            if !support::is_v3_baseline(file.before()) {
-                continue;
-            }
             let display = |path: &Path| path.to_string_lossy().replace('\\', "/");
             let baseline = display(&file.path);
+            let place = display(script.strip_prefix(&root).unwrap_or(script));
+            match support::command_baseline(file.before(), &baseline) {
+                None => continue,
+                Some(support::CommandBaseline::SaveAgain(step)) => {
+                    steps.push(format!("{place}:{line}: {step}"));
+                    continue;
+                }
+                Some(support::CommandBaseline::Convertible) => {}
+            }
             let convert = support::shell_path_arg(&baseline).map_or_else(
                 || "`fallow migrate v4 --write` with `--baseline` and this path".to_owned(),
                 |arg| format!("`fallow migrate v4 --write --baseline {arg}`"),
@@ -91,8 +124,7 @@ pub(super) fn unconverted<'a>(
                 ""
             };
             steps.push(format!(
-                "{}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.{config}",
-                display(script.strip_prefix(&root).unwrap_or(script)),
+                "{place}:{line}: {baseline} is a version 3 baseline, and version 4 rejects this format. This migration converts only the baselines that the config names. From the project root, run {convert} to convert this file.{config}"
             ));
         }
     }
@@ -122,6 +154,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_baseline_option_gives_its_complete_path() {
+        for (line, path) in [
+            (
+                "fallow health --baseline 'my counts.json'",
+                "my counts.json",
+            ),
+            (
+                "fallow health --baseline 'my baseline counts.json'",
+                "my baseline counts.json",
+            ),
+            (
+                "fallow health --baseline='old baseline/my counts.json'",
+                "old baseline/my counts.json",
+            ),
+            (r#"BASELINE_FILE="my counts.json""#, "my counts.json"),
+            (r#"health-baseline: "my counts.json""#, "my counts.json"),
+            (
+                "fallow audit --health-baseline 'a b.json' --dupes-baseline c.json",
+                "a b.json, c.json",
+            ),
+            (r#"baseline: "fallow health --baseline h.json""#, "h.json"),
+        ] {
+            let found: Vec<_> = named_files(line).map(|(_, path)| path).collect();
+            assert_eq!(found.join(", "), path, "{line}");
+        }
+    }
+
+    #[test]
     fn a_baseline_that_only_a_command_names_needs_a_note() {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
@@ -132,10 +192,15 @@ mod tests {
             ("new.json", r#"{"version":4,"duplication":{}}"#),
             ("planned.json", r#"{"kind":"health"}"#),
             ("data.json", r#"{"kind":"other"}"#),
+            ("counts.json", r#"{"kind":"other"}"#),
+            (
+                "my counts.json",
+                r#"{"kind":"health","findings":["a.js:f"]}"#,
+            ),
             ("packages/app/local.json", r#"{"kind":"dead-code"}"#),
             (
                 "ci.sh",
-                "fallow audit --dupes-baseline old.json --health-baseline planned.json\nfallow dupes --baseline=new.json\nfallow dupes --baseline data.json\n",
+                "fallow audit --dupes-baseline old.json --health-baseline planned.json\nfallow dupes --baseline=new.json\nfallow dupes --baseline data.json\nfallow health --baseline 'my counts.json'\n",
             ),
             (
                 "packages/app/package.json",
@@ -150,12 +215,14 @@ mod tests {
         plan.add(planned).unwrap();
         let edited = [package.join("package.json")];
         let steps = unconverted(&plan, edited.iter(), &[root.join("ci.sh")]);
-        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(steps.len(), 3, "{steps:?}");
         assert!(steps[0].starts_with("ci.sh:1: old.json is a version 3 baseline"));
         assert!(steps[0].contains("`fallow migrate v4 --write --baseline old.json`"));
-        assert!(steps[1].starts_with(
+        assert!(steps[1].starts_with("ci.sh:4: my counts.json is a v3 health baseline"));
+        assert!(steps[1].contains("`fallow health` in the same directory"));
+        assert!(steps[2].starts_with(
             "packages/app/package.json:1: packages/app/local.json is a version 3 baseline"
         ));
-        assert!(steps[1].contains("--baseline packages/app/local.json`"));
+        assert!(steps[2].contains("--baseline packages/app/local.json`"));
     }
 }

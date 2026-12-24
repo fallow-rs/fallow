@@ -66,7 +66,7 @@ impl AuditHost for AuditArtifacts<'_> {
 
     fn resolve_error(&self, error: &fallow_engine::resolved_run::ResolveError) -> ExitCode {
         emit_input_error(
-            &crate::cli_production::resolve_error_message(error, None),
+            &crate::cli_production::resolve_error_message(error, self.opts.root, None),
             self.opts.output,
         )
     }
