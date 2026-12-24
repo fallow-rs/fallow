@@ -16,7 +16,7 @@ use fallow_engine::source::similar_code::{
 };
 use fallow_engine::test_paths::is_test_code_path_str;
 use fallow_engine::{
-    codeowners::CodeOwners,
+    codeowners::{CodeOwners, CodeOwnersPath},
     programmatic::{AnalysisOptions, run},
     project_analysis::ProjectAnalysisArtifactOptions,
     session::AnalysisSession,
@@ -1283,7 +1283,7 @@ fn enrich_ownership(
     right: &mut SimilarCodeSideEvidence,
     result: &mut InspectEnrichment,
 ) {
-    match CodeOwners::load(session.root(), session.config().codeowners.as_deref()) {
+    match CodeOwners::load(session.root(), CodeOwnersPath::of(session.config())) {
         Ok(codeowners) => {
             left.owners = primary_owner(&codeowners, &left_location.path);
             right.owners = primary_owner(&codeowners, &right_location.path);

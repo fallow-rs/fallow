@@ -15,7 +15,7 @@
       "id": "no-shell",
       "kind": "banned-effect",
       "effects": ["shell", "process"],
-      "exclude": ["scripts/**"],
+      "exclude": ["__BASE__scripts/**"],
       "message": "Spawning processes or shells is banned outside scripts/.",
       "severity": "error"
     },

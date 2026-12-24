@@ -2659,7 +2659,6 @@ fn validate_user_globs_framework_plugin_invalid_entry_glob() {
     use crate::{ExternalPluginDef, external_plugin::EntryPointRole};
     let config = FallowConfig {
         framework: vec![ExternalPluginDef {
-            schema: None,
             name: "test-plugin".to_owned(),
             detection: None,
             enablers: vec![],
@@ -2672,6 +2671,7 @@ fn validate_user_globs_framework_plugin_invalid_entry_glob() {
             tooling_dependencies: vec![],
             used_exports: vec![],
             used_class_members: vec![],
+            ..Default::default()
         }],
         ..FallowConfig::default()
     };

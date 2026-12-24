@@ -15,10 +15,10 @@
       "id": "no-child-process",
       "kind": "banned-call",
       "callees": ["child_process.*"],
-      "exclude": ["scripts/**", "**/*.test.*", "**/*.spec.*"],
+      "exclude": ["__BASE__scripts/**", "**/*.test.*", "**/*.spec.*"],
       "message": "Shelling out is not allowed in application code."
     }
     // banned-effect rules block whole effect categories, for example:
-    // { "id": "pure-domain", "kind": "banned-effect", "effects": ["network"], "files": ["src/domain/**"] }
+    // { "id": "pure-domain", "kind": "banned-effect", "effects": ["network"], "files": ["__BASE__src/domain/**"] }
   ]
 }

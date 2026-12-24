@@ -60,7 +60,7 @@ impl From<GroupBy> for GroupByMode {
 pub fn build_ownership_resolver(
     group_by: Option<GroupBy>,
     root: &Path,
-    codeowners_path: Option<&str>,
+    codeowners: Option<crate::codeowners::CodeOwnersPath<'_>>,
     workspace_patterns: &[String],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
@@ -68,7 +68,7 @@ pub fn build_ownership_resolver(
     build_ownership_resolver_for_mode(
         group_by.map(Into::into),
         root,
-        codeowners_path,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
         output,
@@ -79,7 +79,7 @@ pub fn build_ownership_resolver(
 pub fn build_ownership_resolver_for_mode(
     group_by: Option<GroupByMode>,
     root: &Path,
-    codeowners_path: Option<&str>,
+    codeowners: Option<crate::codeowners::CodeOwnersPath<'_>>,
     workspace_patterns: &[String],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
@@ -87,7 +87,7 @@ pub fn build_ownership_resolver_for_mode(
     fallow_engine::programmatic::gates::grouping::resolve_grouping(
         group_by,
         root,
-        codeowners_path,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
     )

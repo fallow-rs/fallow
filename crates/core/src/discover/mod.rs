@@ -67,7 +67,9 @@ pub use walk::{
     DiscoveredSources, SOURCE_EXTENSIONS, discover_files, discover_files_and_config_candidates,
     discover_files_config_candidates_and_diagnostics, is_allowed_hidden_dir,
 };
-pub(crate) use walk::{discover_files_with_additional_hidden_dirs, has_source_extension};
+pub(crate) use walk::{
+    discover_files_with_additional_hidden_dirs, has_source_extension, is_allowed_hidden_with_scopes,
+};
 pub(crate) use web_server_apps::move_web_server_app_entries;
 
 /// The paths of `entries` that a source other than the `entry` config

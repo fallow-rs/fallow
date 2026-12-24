@@ -633,7 +633,8 @@ fn plugin_check(
         );
     }
 
-    let configured = &project.config.external_plugins;
+    let configured: Vec<_> =
+        fallow_config::plugin_groups(&project.config.external_plugins).collect();
     if configured.is_empty() {
         return check(
             DoctorCheckId::Plugins,
@@ -647,7 +648,11 @@ fn plugin_check(
 
     let active = configured
         .iter()
-        .filter(|plugin| external_plugin_is_active(plugin, root, &project.workspaces))
+        .filter(|copies| {
+            copies
+                .iter()
+                .any(|plugin| external_plugin_is_active(plugin, root, &project.workspaces))
+        })
         .count();
     let configured_count = configured.len();
     let status = if active == configured_count {

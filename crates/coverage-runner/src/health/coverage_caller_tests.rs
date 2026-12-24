@@ -96,7 +96,7 @@ fn request_counts(files: &[(String, String)], callee: &str) -> Vec<(String, u32,
             changed_files: None,
             ws_roots: None,
             top: None,
-            codeowners_path: None,
+            codeowners: None,
             quiet: true,
 
             test_reach: None,

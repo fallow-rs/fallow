@@ -4,9 +4,9 @@ use std::fmt;
 use std::path::{Component, Path};
 
 use fallow_config::{
-    BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ResolvedBoundaryConfig,
-    ResolvedConfig, RulePackRule, RulePackRuleKind, Severity, discover_workspaces_with_config,
-    load_dir_package_json,
+    BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ConfigGlobs,
+    ResolvedBoundaryConfig, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity,
+    discover_workspaces_with_config, load_dir_package_json,
 };
 use fallow_types::guard::{
     GuardBoundary, GuardFileReport, GuardPolicyRule, GuardReport, GuardSeverities, GuardZone,
@@ -375,12 +375,13 @@ fn guard_policy_rules(
 struct RuleScope<'a> {
     pack: &'a str,
     rule: &'a RulePackRule,
-    files: Vec<fallow_config::PathMatcher>,
-    exclude: Vec<fallow_config::PathMatcher>,
+    files: ConfigGlobs,
+    exclude: ConfigGlobs,
     zones: FxHashSet<String>,
 }
 
 fn compile_rule_scopes(config: &ResolvedConfig) -> Vec<RuleScope<'_>> {
+    let below_base = &config.path_below_config_base();
     config
         .rule_packs
         .iter()
@@ -388,31 +389,23 @@ fn compile_rule_scopes(config: &ResolvedConfig) -> Vec<RuleScope<'_>> {
             pack.rules.iter().map(move |rule| RuleScope {
                 pack: pack.name.as_str(),
                 rule,
-                files: compile_scope_globs(&rule.files),
-                exclude: compile_scope_globs(&rule.exclude),
+                files: ConfigGlobs::compile(below_base, &rule.files),
+                exclude: ConfigGlobs::compile(below_base, &rule.exclude),
                 zones: rule.zones.iter().cloned().collect(),
             })
         })
         .collect()
 }
 
-fn compile_scope_globs(patterns: &[String]) -> Vec<fallow_config::PathMatcher> {
-    patterns
-        .iter()
-        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
-        .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
-        .collect()
-}
-
 fn compiled_scope_applies(
-    files: &[fallow_config::PathMatcher],
-    exclude: &[fallow_config::PathMatcher],
+    files: &ConfigGlobs,
+    exclude: &ConfigGlobs,
     zones: &FxHashSet<String>,
     relative: &str,
     zone: Option<&str>,
 ) -> bool {
-    (files.is_empty() || files.iter().any(|matcher| matcher.is_match(relative)))
-        && !exclude.iter().any(|matcher| matcher.is_match(relative))
+    (files.is_empty() || files.is_match(relative))
+        && !exclude.is_match(relative)
         && (zones.is_empty() || zone.is_some_and(|zone| zones.contains(zone)))
 }
 
@@ -506,10 +499,9 @@ mod tests {
 
     #[test]
     fn scope_glob_single_star_stays_within_one_segment() {
-        let matchers = compile_scope_globs(&["src/*.ts".to_string()]);
-        let matches = |path: &str| matchers.iter().any(|m| m.is_match(path));
-        assert!(matches("src/a.ts"));
-        assert!(!matches("src/nested/a.ts"));
+        let globs = ConfigGlobs::compile(Path::new(""), &["src/*.ts".to_string()]);
+        assert!(globs.is_match("src/a.ts"));
+        assert!(!globs.is_match("src/nested/a.ts"));
     }
 
     fn resolve(root: &Path, configure: impl FnOnce(&mut FallowConfig)) -> ResolvedConfig {

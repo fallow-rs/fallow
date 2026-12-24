@@ -41,7 +41,7 @@ pub struct RuntimeInventoryInput<'a> {
     /// Cap on rendered findings, forwarded from `--top`.
     pub top: Option<usize>,
     /// CODEOWNERS override path for ownership attribution on findings.
-    pub codeowners_path: Option<&'a str>,
+    pub codeowners: Option<crate::codeowners::CodeOwnersPath<'a>>,
     /// Suppress progress notes on stderr.
     pub quiet: bool,
     /// Full-project graph for test reachability in production mode. `None`
@@ -94,7 +94,7 @@ fn build_static_files(
     let callers = coverage_callers::CallerIndex::new(input, |module, path, relative| {
         module_is_eligible(input, module, path, relative)
     });
-    let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners_path).ok();
+    let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners).ok();
     for module in input.modules {
         let Some(&path) = input.file_paths.get(&module.file_id) else {
             continue;
@@ -281,7 +281,7 @@ mod tests {
                 changed_files: None,
                 ws_roots: Some(&ws_roots),
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },
@@ -390,7 +390,7 @@ mod tests {
                 changed_files: None,
                 ws_roots: None,
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },
@@ -498,7 +498,7 @@ mod tests {
                 changed_files: Some(&changed_files),
                 ws_roots: Some(&ws_roots),
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },

@@ -15,7 +15,7 @@
       "id": "no-next-head-in-app",
       "kind": "banned-import",
       "specifiers": ["next/head"],
-      "files": ["app/**", "src/app/**"],
+      "files": ["__BASE__app/**", "__BASE__src/app/**"],
       "message": "Use the Metadata API in the App Router instead of next/head."
     }
   ]

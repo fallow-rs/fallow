@@ -36,13 +36,18 @@ enum Kind {
     Cycle,
     ZoneRoot,
     AutoDiscover,
+    // Plugin globs have the folder of each active package as their base,
+    // like the globs of a file in `.fallow/plugins/`.
+    PackageGlob,
     // These have their own base (the manifest, declaring file or coverage producer).
     Local,
     // Baselines and caches describe one run at one analysis root.
     State,
 }
 
-use Kind::{AutoDiscover, Cycle, Exact, File, Glob, Keys, Local, State, Workspace, ZoneRoot};
+use Kind::{
+    AutoDiscover, Cycle, Exact, File, Glob, Keys, Local, PackageGlob, State, Workspace, ZoneRoot,
+};
 
 // Array items inherit the field path. A star selects the values of a map.
 const PATHS: &[(&str, Kind)] = &[
@@ -92,13 +97,13 @@ const PATHS: &[(&str, Kind)] = &[
     ("bannedDependencies.*.allowWorkspaces", Workspace),
     ("plugins", File),
     ("rulePacks", File),
-    ("framework.entryPoints", Glob),
-    ("framework.configPatterns", Glob),
-    ("framework.configDefaultExportOptOut", Glob),
-    ("framework.alwaysUsed", Glob),
-    ("framework.usedExports.pattern", Glob),
-    ("framework.detection.pattern", Glob),
-    ("framework.manifestEntries.manifests", Glob),
+    ("framework.entryPoints", PackageGlob),
+    ("framework.configPatterns", PackageGlob),
+    ("framework.configDefaultExportOptOut", PackageGlob),
+    ("framework.alwaysUsed", PackageGlob),
+    ("framework.usedExports.pattern", PackageGlob),
+    ("framework.detection.pattern", PackageGlob),
+    ("framework.manifestEntries.manifests", PackageGlob),
     ("framework.manifestEntries.entries.path", Local),
 ];
 
@@ -109,9 +114,20 @@ pub struct ConfigPaths {
     pub config_root: Option<PathBuf>,
     /// Globs that cannot select a file below the analysis root.
     pub dropped: Vec<String>,
+    /// The entries of `framework` that are a second copy of the plugin before
+    /// them.
+    plugin_copies: Vec<usize>,
 }
 
 impl FallowConfig {
+    /// Store the result of [`project`] and mark the plugin copies.
+    pub(super) fn set_paths(&mut self, paths: ConfigPaths) {
+        for &index in &paths.plugin_copies {
+            self.framework[index].is_copy = true;
+        }
+        self.paths = paths;
+    }
+
     /// The config keys that name one file, with their values.
     pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 5] {
         let coverage = self
@@ -201,7 +217,7 @@ impl FallowConfig {
         visit_paths(&mut document, &mut |field, kind, text, _| {
             let body = body(text).trim_start_matches('/');
             let changes = match kind {
-                Local | State => false,
+                Local | State | PackageGlob => false,
                 File => Path::new(text).is_relative(),
                 Glob | Workspace | Keys => !package_name(kind, body) && !recursive(body),
                 Cycle | Exact | AutoDiscover | ZoneRoot => true,
@@ -268,7 +284,9 @@ pub(super) fn normalize_anchors(value: &mut Value) {
     visit_paths(value, &mut |_, kind, text, _| {
         // A leading slash anchors a glob. Literal absolute paths still
         // go through the path validator (issue #463).
-        if matches!(kind, Glob | Workspace | Keys) && text.contains(['*', '?', '[', '{']) {
+        if matches!(kind, Glob | PackageGlob | Workspace | Keys)
+            && text.contains(['*', '?', '[', '{'])
+        {
             if let Some(rest) = text.strip_prefix("!/") {
                 return Some(format!("!{rest}"));
             }
@@ -318,10 +336,21 @@ pub(super) fn project(
     outside: &OutsideKeys,
 ) -> ConfigPaths {
     let mut dropped = Vec::new();
+    let mut plugin_copies = Vec::new();
     let prefix = root.strip_prefix(&base).unwrap_or(root);
-    visit_paths(value, &mut |field, kind, text, zone| {
+    let package = prefix.to_string_lossy().replace('\\', "/");
+    let mut rewrite = |field: &str, kind: Kind, text: &str, zone: Option<&Path>| {
         if kind == File {
             return Some(project_file(field, text, &base, root, policy_base));
+        }
+        if kind == PackageGlob {
+            // A repository run adds the package folder to a plugin glob unless
+            // the glob starts with it. Remove only that written prefix, so
+            // that both runs select the same files of the package.
+            let anchored = text.strip_prefix('/').unwrap_or(text);
+            if !anchored.starts_with(&package) {
+                return Some(anchored.to_owned());
+            }
         }
         let prefix = if let Some(zone) = zone {
             // Zone patterns are relative to the zone root. Keep that base
@@ -362,13 +391,127 @@ pub(super) fn project(
             dropped.push(text.to_owned());
         }
         result
-    });
+    };
+    let plugins = value
+        .get_mut("framework")
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+        .unwrap_or_default();
+    visit_paths(value, &mut rewrite);
+    for plugin in plugins {
+        let copies = plugin_copies_of(plugin, prefix, &package);
+        let both = copies.len() == 2;
+        for (copy, glob_kind) in copies {
+            let mut document = serde_json::json!({ "framework": [copy] });
+            visit_paths(&mut document, &mut |field, _, text, zone| {
+                if field == "framework.detection.pattern" {
+                    return Some(text.to_owned());
+                }
+                if both && glob_kind == Glob {
+                    // The other copy keeps the globs that this copy drops.
+                    return project_glob(text, prefix, false);
+                }
+                rewrite(field, glob_kind, text, zone)
+            });
+            if let (Some(kept), Some(Value::Array(projected))) = (
+                value.get_mut("framework").and_then(Value::as_array_mut),
+                document.get_mut("framework"),
+            ) {
+                if both && glob_kind == Glob {
+                    plugin_copies.push(kept.len());
+                }
+                kept.append(projected);
+            }
+        }
+    }
     dropped.sort();
     dropped.dedup();
     ConfigPaths {
         config_root: Some(base),
         dropped,
+        plugin_copies,
     }
+}
+
+/// The copies of an inline plugin with the kind of their globs. A repository
+/// run can activate a plugin in the package and in the config directory. Each
+/// place gives its own base to the globs, so a package run gets one copy of
+/// the plugin for each place.
+fn plugin_copies_of(plugin: Value, prefix: &Path, package: &str) -> Vec<(Value, Kind)> {
+    let mut from_config_dir = plugin.clone();
+    let detects_from_config_dir = from_config_dir
+        .get_mut("detection")
+        .is_some_and(|detection| project_detection(detection, prefix));
+    let detects_in_package = plugin
+        .get("detection")
+        .is_none_or(|detection| can_detect_in_package(detection, package));
+    let mut copies = Vec::new();
+    if detects_in_package || !detects_from_config_dir {
+        copies.push((plugin, PackageGlob));
+    }
+    if detects_from_config_dir {
+        copies.push((from_config_dir, Glob));
+    }
+    copies
+}
+
+/// Whether a repository run can detect a plugin in the folder `package`. It
+/// looks for each file relative to that folder, so a pattern that starts with
+/// `package/` matches only from the config directory.
+fn can_detect_in_package(detection: &Value, package: &str) -> bool {
+    if let Some(conditions) = detection.get("conditions").and_then(Value::as_array) {
+        let mut results = conditions
+            .iter()
+            .map(|condition| can_detect_in_package(condition, package));
+        return if detection["type"] == "any" {
+            results.any(|holds| holds)
+        } else {
+            results.all(|holds| holds)
+        };
+    }
+    detection["pattern"].as_str().is_none_or(|pattern| {
+        anchored(pattern)
+            .strip_prefix(package)
+            .is_none_or(|rest| !rest.starts_with('/'))
+    })
+}
+
+/// Rewrite the file patterns of a detection in the config directory for a run
+/// in the package. A pattern that selects no file of the package becomes
+/// `[.]`, which matches nothing. Returns whether a pattern that names the
+/// package was rewritten.
+fn project_detection(detection: &mut Value, prefix: &Path) -> bool {
+    if let Some(conditions) = detection
+        .get_mut("conditions")
+        .and_then(Value::as_array_mut)
+    {
+        let mut found = false;
+        for condition in conditions {
+            found |= project_detection(condition, prefix);
+        }
+        return found;
+    }
+    let Some(Value::String(pattern)) = detection.get_mut("pattern") else {
+        return false;
+    };
+    let projected = project_glob(anchored(pattern), prefix, false);
+    let found = projected
+        .as_deref()
+        .is_some_and(|text| text != anchored(pattern));
+    *pattern = projected.unwrap_or_else(|| "[.]".to_owned());
+    found
+}
+
+/// A detection pattern without a leading `/` or `./`.
+fn anchored(pattern: &str) -> &str {
+    let mut pattern = pattern;
+    while let Some(rest) = pattern
+        .strip_prefix("./")
+        .or_else(|| pattern.strip_prefix('/'))
+    {
+        pattern = rest;
+    }
+    pattern
 }
 
 fn project_glob(text: &str, prefix: &Path, directory: bool) -> Option<String> {
@@ -501,10 +644,6 @@ fn visit_field(
             if let Some(map) = value.as_object_mut() {
                 map.remove("root");
             }
-            true
-        }
-        _ if field == "framework.detection.pattern" => {
-            *child = Value::from("[.]");
             true
         }
         _ => false,

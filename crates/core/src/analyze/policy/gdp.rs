@@ -686,9 +686,8 @@ fn resolve_factory(
             found
         }
         (None, Some(_)) => {
-            let origin = factory
-                .normalized_module()
-                .and_then(|module| files_by_path.get(&module).copied())
+            let origin = rule
+                .module_file(factory, files_by_path)
                 .map_or(Origin::Missing, |file_id| {
                     origins.module_export_origin(file_id, &symbol)
                 });
@@ -963,11 +962,7 @@ fn check_rule_site(
     }
     // An allowed call never reads a suppression, so a comment above it stays
     // stale for the stale-suppression check.
-    if rule
-        .allowed_files
-        .iter()
-        .any(|matcher| matcher.is_match(scan.relative))
-    {
+    if rule.allowed_files.is_match(scan.relative) {
         return;
     }
     let Some(severity) = severity else {

@@ -1005,7 +1005,7 @@ fn is_yarn_pnp_generated_file(name: &OsStr) -> bool {
 /// Returns `true` if the entry is not hidden or is on the allowlist.
 /// Hidden files (not directories) are allowed through since the type filter
 /// handles them, except for the generated Yarn PnP files.
-fn is_allowed_hidden_with_scopes(
+pub fn is_allowed_hidden_with_scopes(
     entry: &ignore::DirEntry,
     additional_hidden_dir_scopes: &[HiddenDirScope],
 ) -> bool {

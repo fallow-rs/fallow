@@ -122,7 +122,8 @@ Use the report code from `findings[].rule` in `rules` and `overrides[].rules`. A
   // Custom external plugins
   "plugins": ["tools/plugins/"],
 
-  // Inline framework definitions
+  // Inline framework definitions. The globs are relative to each package
+  // that activates the plugin, also when this config is above the package.
   "framework": [
     {
       "name": "my-framework",

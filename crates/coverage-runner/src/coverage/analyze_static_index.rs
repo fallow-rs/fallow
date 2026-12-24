@@ -115,7 +115,7 @@ pub(super) fn build_static_index(
     let file_paths: FxHashMap<_, _> = files.iter().map(|file| (file.id, &file.path)).collect();
     let codeowners = crate::codeowners::CodeOwners::load(
         run.session.root(),
-        run.session.config().codeowners.as_deref(),
+        crate::codeowners::CodeOwnersPath::of(run.session.config()),
     )
     .ok();
     Ok(build_index_from_analysis(

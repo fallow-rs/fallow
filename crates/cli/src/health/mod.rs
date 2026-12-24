@@ -96,7 +96,7 @@ fn build_health_group_resolver(
     crate::runtime_support::build_ownership_resolver_for_mode(
         opts.group_by,
         opts.root,
-        config.codeowners.as_deref(),
+        crate::codeowners::CodeOwnersPath::of(config),
         &config.workspace_patterns,
         &config.ignore_workspaces,
         opts.output,

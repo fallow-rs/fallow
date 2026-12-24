@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use fallow_cli::codeowners::CodeOwners;
+use fallow_cli::codeowners::{CodeOwners, CodeOwnersPath};
 
 fn write(path: &Path, contents: &str) {
     if let Some(parent) = path.parent() {
@@ -100,7 +100,14 @@ fn load_with_explicit_path_bypasses_probe() {
         "[Team A] @team-a\nsrc/\n",
     );
 
-    let co = CodeOwners::load(dir.path(), Some("custom/OWNERS")).expect("load with explicit path");
+    let co = CodeOwners::load(
+        dir.path(),
+        Some(CodeOwnersPath {
+            path: "custom/OWNERS",
+            base: dir.path(),
+        }),
+    )
+    .expect("load with explicit path");
     assert_eq!(co.owner_of(Path::new("src/a.ts")), Some("@team-a"));
 }
 
