@@ -280,6 +280,13 @@ struct Manifest<'a> {
     pkg: std::borrow::Cow<'a, PackageJson>,
 }
 
+impl Manifest<'_> {
+    /// The names of all scripts of this package, also in a production run.
+    fn script_names(&self) -> scripts::ScriptCatalog {
+        scripts::ScriptCatalog::from_names(self.pkg.scripts.iter().flatten().map(|(name, _)| name))
+    }
+}
+
 /// What the project provides: the declared dependencies, their binaries, and
 /// the binaries of the project packages themselves.
 struct Provision {
@@ -513,10 +520,11 @@ fn collect_script_uses(
     let content = std::fs::read_to_string(&path).unwrap_or_default();
     let mut names: Vec<&String> = scripts_to_check.keys().collect();
     names.sort_unstable();
+    let script_names = manifest.script_names();
     for name in names {
         let body = &scripts_to_check[name];
         let line = find_script_line(&content, name);
-        for binary in scripts::script_binaries(body) {
+        for binary in scripts::called_binaries(body, &script_names) {
             record(
                 &binary,
                 &manifest.dir,
@@ -537,6 +545,11 @@ fn collect_source_uses(
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
     let package_index = WorkspaceRootIndex::from_roots(manifests.iter().map(|m| m.dir.as_path()));
+    let script_names: FxHashMap<&Path, scripts::ScriptCatalog> = manifests
+        .iter()
+        .map(|manifest| (manifest.dir.as_path(), manifest.script_names()))
+        .collect();
+    let no_scripts = scripts::ScriptCatalog::default();
     for module in input.modules {
         if module.command_invocations().is_empty() {
             continue;
@@ -554,7 +567,8 @@ fn collect_source_uses(
                 invocation.span_start,
             );
             let binaries = if invocation.shell {
-                scripts::script_binaries(&invocation.command)
+                let names = script_names.get(package_dir).unwrap_or(&no_scripts);
+                scripts::called_binaries(&invocation.command, names)
             } else {
                 vec![invocation.command.trim().to_string()]
             };
