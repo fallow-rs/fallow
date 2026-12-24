@@ -532,6 +532,10 @@ and no `package.json` takes it. Without `root`, the server folder decides.
 - `CARGO_FALLOW_BIN`, then a `cargo-fallow` binary next to `fallow-mcp`, then
   the `PATH` names the binary. A missing binary gives
   `FALLOW_RUST_BINARY_NOT_FOUND`.
+- The Rust tests of this route use a stub. In CI, the `Drift harness` job also
+  runs `scripts/cargo-fallow-mcp-smoke.mjs`. It sends each analysis route to a
+  published `cargo-fallow` release. The script pins the version and the
+  checksum of that release. Change both together.
 
 ## Telemetry consent form
 
