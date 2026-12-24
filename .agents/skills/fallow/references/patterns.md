@@ -493,7 +493,7 @@ fallow migrate
 Maps jscpd settings:
 - `minTokens` → `duplication.minTokens`
 - `minLines` → `duplication.minLines`
-- `threshold` → `duplication.threshold`
+- `threshold` → `duplication.threshold`, with `duplication.tests.ignore: false` because jscpd counts test files
 - `mode` → `duplication.mode`
 
 ### Step 3: Compare results

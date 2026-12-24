@@ -58,6 +58,7 @@ impl Invocation {
             format_from_env: edit.before().contains("FALLOW_FORMAT"),
             gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
             notices,
+            final_workflow: None,
         };
         let after = match kind {
             Kind::PackageJson => package_json(edit.before(), &mut notes, &mut mode),
@@ -76,8 +77,9 @@ impl Invocation {
             ),
         };
         add_file_notes(plan, &display, mode.notices, notes);
+        let result = mode.final_workflow.as_ref().unwrap_or(&after);
         plan.commands
-            .extend(gate_commands::of_edited_file(&display, &after, kind));
+            .extend(gate_commands::of_edited_file(&display, result, kind));
         if after == edit.before() {
             return Ok(false);
         }

@@ -38,6 +38,14 @@ impl CloneStep {
         Self::new(source, inputs, None, line, Kind::Workflow)
     }
 
+    /// The same step with a note and no new input.
+    pub(super) fn without_edit(self) -> Self {
+        Self {
+            insertion: None,
+            ..self
+        }
+    }
+
     pub(super) fn new(
         source: &str,
         inputs: Option<YamlNode<'_>>,

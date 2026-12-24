@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use support::yaml::YamlNode;
 
-use super::action_outputs::{is_v3_action_ref, old_pin};
+use super::action_outputs::{is_commit, is_v3_action_ref, old_pin};
 use super::invocation_files::Note;
 
 /// The v3 ref of a remote URL of the Fallow template, as in
@@ -16,7 +16,7 @@ fn old_template_ref(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("/fallow-rs/fallow/")?;
     let (reference, _) = rest.split_once("/ci/")?;
     let pin = reference.rsplit('/').next()?;
-    (old_pin(pin) || is_v3_action_ref(pin)).then_some(pin)
+    (is_commit(pin) || old_pin(pin) || is_v3_action_ref(pin)).then_some(pin)
 }
 
 pub(super) fn local_files(

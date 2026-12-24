@@ -1,6 +1,7 @@
 mod action_outputs;
 mod analysis_selection;
 mod baseline_files;
+mod baseline_options;
 pub(super) mod bridge_baseline;
 mod config;
 mod config_hints;

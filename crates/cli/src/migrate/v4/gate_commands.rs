@@ -3,9 +3,11 @@
 //! The scan reads each file after the edits of the migration. A command that
 //! the rewrite left unchanged is thus in the scan with its v3 spelling.
 
+use super::super::action_outputs::step_version;
+use super::super::baseline_options::CI_BASELINE;
 use super::super::gates::{Command, Origin};
-use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher};
-use super::gate_calls::{Place, Use, can_start_commands, changes_directory};
+use super::super::invocations::gate_runs::{FallowRun, Source, is_launcher, quoted};
+use super::gate_calls::{DataValues, Place, Use, can_start_commands, changes_directory};
 use super::support::{self, yaml::YamlNode};
 use super::{Kind, line_of, script_files::task_runner_commands, script_values};
 use std::path::Path;
@@ -83,6 +85,9 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
     scan.start_unit(source);
     scan.is_dir_known = shell || !changes_directory(source);
     let starts_commands = can_start_commands(file, extension, source);
+    let data = matches!(extension, "json" | "jsonc" | "json5")
+        .then(|| DataValues::parse(source))
+        .flatten();
     for (index, line) in lines.iter().enumerate() {
         let changes_dir = shell && line.trim_start().starts_with("cd ");
         if (!line.contains("fallow") && !changes_dir) || is_comment(line) {
@@ -101,7 +106,7 @@ pub(super) fn of_other_file(file: &str, path: &Path, source: &str) -> Vec<Comman
             scan.code(
                 index + 1,
                 &text,
-                Place::new(&lines, index),
+                Place::new(&lines, index).without(data.as_ref()),
                 !starts_commands,
             );
         }
@@ -274,7 +279,7 @@ impl<'a> Scan<'a> {
         let runs = place.calls(started);
         let runs = runs.into_iter().map(|run| run.start_in(dir.as_deref()));
         self.push(line, runs.collect(), Origin::Script);
-        if self.found.len() == before && !started && place.literals().is_empty() {
+        if self.found.len() == before && !started && !place.has_quoted_text() {
             self.text(line, continued);
         }
     }
@@ -440,7 +445,7 @@ impl<'a> Scan<'a> {
         let line = uses
             .byte_range()
             .map_or(1, |range| line_of(source, range.start));
-        self.wrapper(line, get, !is_v4(pin));
+        self.wrapper(line, get, !is_v4(step_version(source, uses).unwrap_or(pin)));
     }
 
     /// The run of a GitLab job that extends the Fallow template or sets its
@@ -474,13 +479,17 @@ impl<'a> Scan<'a> {
         let is_true = |names: &[&str]| get(names).as_deref() == Some("true");
         let gate = get(&["findings-gate", "fail-on-issues"]).as_deref() != Some("false");
         let mut words = vec!["fallow".to_owned()];
-        words.extend(get(&["command"]));
+        let command = get(&["command"]);
+        let baseline = match command.as_deref() {
+            None | Some("audit") => CI_BASELINE,
+            Some(_) => "--baseline",
+        };
+        words.extend(command);
         for (inputs, option) in [
             (&["only-analyses", "only"][..], "--only-analyses"),
             (&["skip-analyses", "skip"], "--skip-analyses"),
             (&["only-rules", "issue-types"], "--only-rules"),
-            (&["config"], "--config"),
-            (&["root"], "--root"),
+            (&["threshold"], "--threshold"),
             (&["min-score"], "--min-score"),
             (&["min-severity"], "--min-severity"),
             (&["security-gate"], "--gate"),
@@ -492,11 +501,32 @@ impl<'a> Scan<'a> {
                 ));
             }
         }
+        for (input, option) in [
+            ("config", "--config"),
+            ("root", "--root"),
+            ("baseline", baseline),
+            ("save-baseline", "--save-baseline"),
+        ] {
+            if let Some(path) = get(&[input]) {
+                words.push(format!("{option}={}", quoted(&path)));
+            }
+        }
         if is_true(&["fail-on-findings"]) {
             words.push("--fail-on-findings".to_owned());
         }
-        if is_true(&["report-only"]) || !gate {
+        if is_true(&["production"]) {
+            words.push("--production".to_owned());
+        }
+        match get(&["type-aware"]).as_deref() {
+            Some("true") => words.push("--type-aware".to_owned()),
+            Some("false") => words.push("--no-type-aware".to_owned()),
+            _ => {}
+        }
+        if is_true(&["report-only"]) {
             words.push("--report-only".to_owned());
+        } else if !gate {
+            // The gates with an input of their own stay.
+            words.push("--no-findings-gate".to_owned());
         }
         words.extend(get(&["args"]));
         let origin = Origin::Wrapper {
@@ -530,11 +560,12 @@ fn working_directory(node: YamlNode<'_>) -> Option<String> {
         .filter(|dir| !dir.contains('$'))
 }
 
-/// The text of a scalar. An input can be a boolean or a number.
+/// The text of a scalar. An input can be a boolean or a number. A CI service
+/// gives `False` to the wrapper as `false`.
 fn text(node: YamlNode<'_>) -> Option<String> {
-    node.as_str()
-        .map(str::to_owned)
-        .or_else(|| node.as_bool().map(|value| value.to_string()))
+    node.as_bool()
+        .map(|value| value.to_string())
+        .or_else(|| node.scalar_text().map(str::to_owned))
 }
 
 fn is_v4(pin: &str) -> bool {

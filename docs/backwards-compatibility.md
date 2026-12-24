@@ -1023,10 +1023,12 @@ steps of the same job.
 
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
-the selected report. A dead-code run subtracts the architecture counts from
-a mixed regression baseline. Save a separate regression baseline with
-`fallow architecture --save-regression-baseline architecture.json` for the
-architecture gate.
+the selected report, so one mixed regression baseline works for both commands.
+A dead-code run ignores the architecture counts of the file. An architecture
+run compares only these counts. The tolerance applies to each of the two
+comparisons. A save replaces all finding counts in the file. Save the new
+counts of the two commands in separate files, for example with
+`fallow architecture --save-regression-baseline architecture.json`.
 
 ## What is stable
 
@@ -1974,6 +1976,13 @@ or `tests.minLines` without setting `tests.ignore`, `migrate v4` sets
 ungated configs without `--preserve-v3-defaults` inherit
 `duplication.tests.ignore: true`. Configs that receive `duplication.tests.ignore`
 require Fallow 4.0 or later because Fallow 3.59 rejects that field.
+
+`fallow migrate` also writes `duplication.tests.ignore: false` when it reads a
+jscpd config with a `threshold` from 0 to 100. It reports another value and does
+not write it. It does not add the four patterns, because
+jscpd counts these files. The percentage can thus be higher than in Fallow 3.
+The command prints a note with the patterns that `duplication.ignore` does not
+have. It never changes an existing Fallow config.
 
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the `duplication.tests.ignore` and

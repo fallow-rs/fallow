@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow migrate` keeps the test files in a duplication gate.** An imported config with a `threshold` now gets `duplication.tests.ignore: false`. Version 4 leaves all test files out by default. A gate that failed on copied code in a folder such as `test/` then passed after the migration. The gate now counts test files, so the percentage can be higher than in version 3. To skip the same test files as version 3, add `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**` and `**/__mocks__/**` to `duplication.ignore`. The migration prints a note about this, and it does not change an existing Fallow config. It also reports a `threshold` that is not a number from 0 to 100, and does not write it. (Closes [#7536](https://github.com/fallow-rs/fallow/issues/7536))

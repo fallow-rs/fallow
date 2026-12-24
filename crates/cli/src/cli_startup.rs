@@ -13,6 +13,7 @@ use crate::cli_format::{
     resolve_format_with_matches, unknown_env_format_error,
 };
 use crate::exit_codes::INVALID_INPUT;
+use crate::removed_options::{self, RemovedOption};
 use crate::run_facts::{TelemetryRun, record_run_epilogue};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
@@ -596,10 +597,12 @@ fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> 
         ("--only-analyses" | "--skip-analyses" | "--kind" | "--for", "dupes") => Some(format!(
             "`{flag} dupes` was removed. Use `{flag} duplication`."
         )),
-        ("--ownership-emails", "hash") => Some(format!(
-            "`--ownership-emails hash` was removed in v4. Use `--ownership-emails anonymized`. {}",
-            fallow_types::MIGRATE_V4_HINT
-        )),
+        (option, value)
+            if option == removed_options::EMAIL_HASH.option
+                && value == removed_options::EMAIL_HASH.value =>
+        {
+            Some(removed_options::EMAIL_HASH.error())
+        }
         _ => None,
     }
 }
@@ -629,21 +632,10 @@ fn migration_error(
         "--no-fail-on-warnings" => {
             "Only `fallow audit` accepts `--no-fail-on-findings`. On other commands, use `--report-only` or `--no-findings-gate`.".to_owned()
         }
-        "--output" => "Use `--format`.".to_owned(),
-        "--branch" => "Remove `--branch`. The hook compares staged changes with HEAD.".to_owned(),
         "--health-baseline" => {
             "Use `fallow health --baseline`, `fallow audit --health-baseline` or `baselines.health`.".to_owned()
         }
-        "--include-dupes" | "--production-dupes" => {
-            format!("Use `{}`.", flag.replace("dupes", "duplication"))
-        }
         "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow config baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
-        "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
-        | "--save-snapshot" | "--churn-file"
-            if error.kind() == ErrorKind::UnknownArgument =>
-        {
-            format!("Use `fallow health {flag}`.")
-        }
         "--only-analyses" | "--skip-analyses" if error.kind() == ErrorKind::InvalidValue => {
             if let (Some(ContextValue::String(value)), Some(ContextValue::Strings(allowed))) =
                 (error.get(ContextKind::InvalidValue), error.get(ContextKind::ValidValue))
@@ -666,7 +658,10 @@ fn migration_error(
         | "--dupes-no-ignore-symlinks" => {
             format!("Use `fallow duplication --{}`.", &flag["--dupes-".len()..])
         }
-        _ => return error,
+        _ => match RemovedOption::find(flag) {
+            Some(option) => option.hint(),
+            None => return error,
+        },
     };
     if error.kind() != ErrorKind::UnknownArgument {
         return error;
@@ -1415,10 +1410,7 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
         cli.baseline_mode,
         Some(crate::cli_args::BaselineModeArg::Count)
     ) {
-        return Some(format!(
-            "--baseline-mode count was removed. Use identity matching. {}",
-            fallow_types::MIGRATE_V4_HINT
-        ));
+        return Some(removed_options::BASELINE_COUNT.error());
     }
     sarif_file_without_sarif_error(cli)
         .or_else(|| json_file_without_report_error(cli))

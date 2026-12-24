@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow migrate v4` changes or names the options that v4 rejects.** The migration did not mention some removed options, and the migrated command then exited 2. It now changes `--output`, `--production-dupes`, `--branch`, `--baseline-mode count`, `--ownership-emails hash` and a `--save-regression-baseline` without a path. It also adds `--regression-baseline fallow-regression.json` to a command with `--fail-on-regression` and no file, because the migration moves these counts out of the config. It gives a manual step for `fix --yes` without a plan, for `FALLOW_PRODUCTION_DUPES`, and for `--score`, `--trend`, `--save-snapshot`, `--coverage` and `--churn-file` on a run without a command. (Closes [#7501](https://github.com/fallow-rs/fallow/issues/7501))

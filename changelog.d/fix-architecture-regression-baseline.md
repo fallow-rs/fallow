@@ -1,0 +1,4 @@
+### Fixed
+
+- **`fallow architecture --fail-on-regression` finds new cycles when the baseline also has dead-code counts.** The command compared its own total with the total of both commands. New cycles, boundary violations and policy violations then passed when the file had enough dead-code counts, for example after `fallow migrate v4` converted a v3 baseline. The command now compares only the architecture counts of the file. (Closes [#7498](https://github.com/fallow-rs/fallow/issues/7498))
+- **`fallow migrate v4` gives `fallow architecture` its own regression file.** The migration tells you to add an `architecture` command for a `dead-code` command that also checked cycles and boundaries. Its text repeated the regression file of that command. A save by the second command then replaced the dead-code counts in the file. The text now names a separate file. (Closes [#7498](https://github.com/fallow-rs/fallow/issues/7498))

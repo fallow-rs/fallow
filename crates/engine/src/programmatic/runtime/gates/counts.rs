@@ -1,5 +1,7 @@
 use fallow_types::results::AnalysisResults;
 
+use super::ArchitectureSelection;
+
 /// Regression baseline: stores finding counts per type for comparison.
 ///
 /// Unlike `BaselineData` which stores individual finding identities for suppression,
@@ -99,7 +101,7 @@ const fn is_zero(count: &usize) -> bool {
 /// All fields use `#[serde(default)]` for forward compatibility: when fallow adds a new
 /// rule, old baselines will deserialize with the new field defaulting to zero
 /// instead of failing.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CheckCounts {
     #[serde(default)]
     /// Count of total findings.
@@ -236,18 +238,49 @@ pub struct CheckCounts {
 }
 
 impl CheckCounts {
-    /// Compare a mixed baseline with a dead-code run on the same set of rules.
-    pub fn exclude_architecture(&mut self) {
-        for count in [
-            &mut self.circular_dependencies,
-            &mut self.re_export_cycles,
-            &mut self.package_cycles,
-            &mut self.boundary_violations,
-            &mut self.boundary_coverage_violations,
-            &mut self.boundary_call_violations,
-            &mut self.policy_violations,
+    /// Keep the counts of the rules that the run reports. A mixed baseline then
+    /// has the same rules as a dead-code run or an architecture run.
+    pub fn select_architecture(&mut self, selection: ArchitectureSelection) {
+        if selection == ArchitectureSelection::All {
+            return;
+        }
+        let mut architecture = Self::default();
+        for (count, kept) in [
+            (
+                &mut self.circular_dependencies,
+                &mut architecture.circular_dependencies,
+            ),
+            (
+                &mut self.re_export_cycles,
+                &mut architecture.re_export_cycles,
+            ),
+            (&mut self.package_cycles, &mut architecture.package_cycles),
+            (
+                &mut self.boundary_violations,
+                &mut architecture.boundary_violations,
+            ),
+            (
+                &mut self.boundary_coverage_violations,
+                &mut architecture.boundary_coverage_violations,
+            ),
+            (
+                &mut self.boundary_call_violations,
+                &mut architecture.boundary_call_violations,
+            ),
+            (
+                &mut self.policy_violations,
+                &mut architecture.policy_violations,
+            ),
         ] {
-            self.total_findings = self.total_findings.saturating_sub(std::mem::take(count));
+            *kept = std::mem::take(count);
+            architecture.total_findings = architecture.total_findings.saturating_add(*kept);
+        }
+        if selection == ArchitectureSelection::Only {
+            *self = architecture;
+        } else {
+            self.total_findings = self
+                .total_findings
+                .saturating_sub(architecture.total_findings);
         }
     }
 

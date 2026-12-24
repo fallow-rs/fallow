@@ -33,6 +33,9 @@ use serde_json::{Map, Value, json};
 
 pub(super) use crate::agent_install::is_managed_file as is_managed_agent_file;
 pub(super) use crate::ci_template::input_rules as ci_input_rules;
+#[cfg(test)]
+pub(super) use crate::cli_startup::parse_host_args;
+pub(super) use crate::removed_options;
 pub(super) use crate::report::sink::stdoutln;
 
 #[cfg(test)]
@@ -316,6 +319,8 @@ pub(super) fn add_baselines(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        plan.config_baselines
+            .push((kind, PathBuf::from(display_path.as_str())));
         add_baseline(plan, config, clones, kind, &path, &mut saved)
             .map_err(|error| baseline_error(kind, &display_path, &error))?;
     }

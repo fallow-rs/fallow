@@ -103,8 +103,12 @@ pub(in crate::migrate) struct Plan {
     pub(super) commands: Vec<super::gates::Command>,
     /// The `--config` option for the printed commands, with a space after it.
     pub config_option: String,
+    /// The config that this plan upgrades.
+    pub(super) config_path: Option<PathBuf>,
     /// The settings of the parent configs that name the duplication baseline.
     pub baseline_owners: Vec<super::bridge_baseline::OwnerSettings>,
+    /// The baselines that the config names, relative to the root.
+    pub config_baselines: Vec<(super::support::BaselineKind, PathBuf)>,
     edits: Vec<Edit>,
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     regression_source: Option<PathBuf>,
@@ -123,7 +127,9 @@ impl Plan {
             required: Vec::new(),
             commands: Vec::new(),
             config_option: String::new(),
+            config_path: None,
             baseline_owners: Vec::new(),
+            config_baselines: Vec::new(),
             edits: Vec::new(),
             noted_baselines: rustc_hash::FxHashSet::default(),
             regression_source: None,
@@ -140,6 +146,7 @@ impl Plan {
     ) -> Result<Option<PathBuf>, String> {
         let default = super::support::try_find_config_file(&self.root);
         let Some(explicit) = explicit else {
+            self.config_path = default.clone().ok().flatten();
             return default;
         };
         let path = super::below_root(&self.root, explicit);
@@ -148,6 +155,7 @@ impl Plan {
         {
             self.config_option = format!("--config {arg} ");
         }
+        self.config_path = Some(path.clone());
         Ok(Some(path))
     }
 

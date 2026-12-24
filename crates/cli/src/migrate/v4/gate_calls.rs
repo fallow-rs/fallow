@@ -2,6 +2,8 @@
 //! `spawnSync("fallow", ["app", "audit"])`.
 
 use super::super::invocations::gate_runs::{FallowRun, is_launcher, names_package};
+use jsonc_parser::ast::Value;
+use jsonc_parser::common::Ranged;
 use std::ops::Range;
 
 /// Functions that start a program or a shell command.
@@ -46,10 +48,79 @@ const DISPLAY_NAMES: &[&str] = &[
     "usage",
 ];
 
+/// The JSON keys that hold paths, packages or words and never a command. The
+/// value of an unknown key can be a command.
+const DATA_KEYS: &[&str] = &[
+    "cwd",
+    "dependsOn",
+    "exclude",
+    "extends",
+    "ignore",
+    "ignorePaths",
+    "ignorePatterns",
+    "include",
+    "inputs",
+    "outputs",
+    "packages",
+    "path",
+    "words",
+];
+
+/// The JSON keys with an object that gives a name to a path.
+const DATA_MAPS: &[&str] = &["aliases", "paths"];
+
+/// The JSON keys with an object that gives a name to each command. A name can
+/// be equal to a data key, as in `"scripts": {"include": "fallow"}`.
+const COMMAND_MAPS: &[&str] = &["commands", "hooks", "scripts", "targets", "tasks"];
+
+/// The prefixes of editor settings that can hold a text with Fallow, as in
+/// `fallow.path`. Another key with a dot can be a file name with a command.
+const SETTING_PREFIXES: &[&str] = &["cSpell", "fallow"];
+
+/// The use of a JSON value, by the key that holds it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Unknown,
+    /// The keys of an object are names of commands.
+    NamedCommands,
+    /// The value of a named command. The name can be equal to a display name,
+    /// as in `"tasks": {"help": "fallow audit"}`.
+    Command,
+    /// A text or a list of texts is data. An object can still hold a command,
+    /// as in `"inputs": [{"runtime": "fallow audit"}]` of Nx.
+    Data,
+    /// The keys of an object are names of data.
+    NamedData,
+}
+
+impl Holds {
+    /// The use of the value of `key` in an object with this use.
+    fn below(self, key: &str, value: &Value) -> Self {
+        let name = match key.split_once('.') {
+            Some((prefix, name)) if SETTING_PREFIXES.contains(&prefix) => name,
+            _ => key,
+        };
+        match self {
+            Self::NamedCommands => Self::Command,
+            Self::NamedData => Self::Data,
+            _ if DATA_MAPS.contains(&name) => Self::NamedData,
+            _ if DATA_KEYS.contains(&name) => Self::Data,
+            // Lefthook runs the text of `files` as a command.
+            _ if name == "files" && matches!(value, Value::Array(_)) => Self::Data,
+            // `postCreateCommand` of a dev container can name its commands.
+            _ if COMMAND_MAPS.contains(&key) || key.ends_with("Command") => Self::NamedCommands,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// A call can have its arguments on the next lines.
 const MAX_LINES: usize = 16;
 /// The name of the function can be on a line before the program.
 const LINES_BEFORE: usize = 4;
+/// The part of a long line to read on each side of a program. Without this
+/// limit, the time for one line grows with the square of its length.
+const MAX_BYTES: usize = 4096;
 
 /// The use of a quoted text in the code.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,27 +132,131 @@ pub(super) enum Use {
     Unknown,
 }
 
+/// The parts of a JSON file with a known use.
+pub(super) struct DataValues {
+    /// The byte ranges of the data, in the order of the file: each key, and a
+    /// value such as `"extends": ["github>acme/fallow"]`. They start no program.
+    values: Vec<Range<usize>>,
+    /// The byte ranges of the named commands, in the order of the file.
+    commands: Vec<Range<usize>>,
+    /// The byte offset of each line.
+    lines: Vec<usize>,
+}
+
+impl DataValues {
+    /// `None` for a text that is not JSON. Comments and the other extensions of
+    /// JSON5 are accepted.
+    pub(super) fn parse(source: &str) -> Option<Self> {
+        let parsed = jsonc_parser::parse_to_ast(
+            source,
+            &jsonc_parser::CollectOptions::default(),
+            &jsonc_parser::ParseOptions::default(),
+        );
+        let mut values = Vec::new();
+        let mut commands = Vec::new();
+        let mut pending = vec![(parsed.ok()?.value?, Holds::Unknown)];
+        while let Some((value, holds)) = pending.pop() {
+            match value {
+                Value::Object(object) => {
+                    for property in object.properties {
+                        let name = property.name.range();
+                        values.push(name.start..name.end);
+                        let below = holds.below(property.name.as_str(), &property.value);
+                        pending.push((property.value, below));
+                    }
+                }
+                Value::Array(array) => {
+                    let holds = match holds {
+                        Holds::Data | Holds::NamedData => Holds::Data,
+                        Holds::NamedCommands | Holds::Command | Holds::Unknown => Holds::Unknown,
+                    };
+                    pending.extend(array.elements.into_iter().map(|item| (item, holds)));
+                }
+                value if matches!(holds, Holds::Data | Holds::NamedData) => {
+                    let range = value.range();
+                    values.push(range.start..range.end);
+                }
+                value if holds == Holds::Command => {
+                    let range = value.range();
+                    commands.push(range.start..range.end);
+                }
+                _ => {}
+            }
+        }
+        values.sort_unstable_by_key(|range| range.start);
+        commands.sort_unstable_by_key(|range| range.start);
+        let mut end = 0;
+        let lines = source.split_inclusive('\n').map(|line| {
+            let start = end;
+            end += line.len();
+            start
+        });
+        let lines = lines.collect();
+        Some(Self {
+            values,
+            commands,
+            lines,
+        })
+    }
+
+    fn contains(&self, line: usize, column: usize) -> bool {
+        in_ranges(&self.values, self.lines[line] + column)
+    }
+
+    /// Whether the text at a position is the value of a named command.
+    pub(super) fn is_command(&self, line: usize, column: usize) -> bool {
+        in_ranges(&self.commands, self.lines[line] + column)
+    }
+}
+
+/// `ranges` is in the order of the file.
+fn in_ranges(ranges: &[Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.start <= at);
+    next > 0 && ranges[next - 1].contains(&at)
+}
+
 /// A line of a file, with the lines around it.
 #[derive(Clone, Copy)]
 pub(super) struct Place<'a> {
     lines: &'a [&'a str],
     index: usize,
+    /// The parts of a JSON file with a known use.
+    data: Option<&'a DataValues>,
 }
 
 impl<'a> Place<'a> {
     pub(super) const fn new(lines: &'a [&'a str], index: usize) -> Self {
-        Self { lines, index }
+        Self {
+            lines,
+            index,
+            data: None,
+        }
     }
 
-    /// The quoted texts of the line, with their use.
+    pub(super) const fn without(self, data: Option<&'a DataValues>) -> Self {
+        Self { data, ..self }
+    }
+
+    pub(super) fn has_quoted_text(self) -> bool {
+        !literal_spans(self.lines[self.index]).is_empty()
+    }
+
+    fn is_data(self, span: &Range<usize>) -> bool {
+        self.data
+            .is_some_and(|data| data.contains(self.index, span.start))
+    }
+
+    /// The quoted texts of the line that name Fallow, with their use.
     pub(super) fn literals(self) -> Vec<(String, Use)> {
         let line = self.lines[self.index];
-        literal_spans(line)
-            .into_iter()
+        let spans = literal_spans(line);
+        spans
+            .iter()
+            .filter(|span| line[(*span).clone()].contains("fallow") && !self.is_data(span))
             .map(|span| {
                 (
                     unescaped(&line[span.clone()]),
-                    self.use_of(&line[..span.start - 1]),
+                    self.use_of(head_of(line, &spans, span), span),
                 )
             })
             .collect()
@@ -90,13 +265,20 @@ impl<'a> Place<'a> {
     /// The text from some lines before this line to `head`.
     fn before(self, head: &str) -> String {
         let first = self.index.saturating_sub(LINES_BEFORE);
-        let mut text = self.lines[first..self.index].join("\n");
-        text.push('\n');
+        let mut text = String::new();
+        for line in &self.lines[first..self.index] {
+            let from = line.len().saturating_sub(MAX_BYTES);
+            text.push_str(&line[line.floor_char_boundary(from)..]);
+            text.push('\n');
+        }
+        if first == self.index {
+            text.push('\n');
+        }
         text.push_str(head);
         text
     }
 
-    fn use_of(self, head: &str) -> Use {
+    fn use_of(self, head: &str, span: &Range<usize>) -> Use {
         let before = self.before(head);
         let calls = open_calls(&before);
         let is_call = |names: &[&str]| {
@@ -106,6 +288,11 @@ impl<'a> Place<'a> {
         };
         if before.ends_with('$') || is_call(PROCESS_CALLS) {
             Use::Started
+        } else if self
+            .data
+            .is_some_and(|data| data.is_command(self.index, span.start))
+        {
+            Use::Unknown
         } else if is_call(PRINT_CALLS) || has_display_name(head) {
             Use::Shown
         } else {
@@ -117,17 +304,25 @@ impl<'a> Place<'a> {
     /// texts. `started` is true when only the program of a process call counts.
     pub(super) fn calls(self, started: bool) -> Vec<FallowRun> {
         let line = self.lines[self.index];
-        literal_spans(line)
-            .into_iter()
-            .filter(|span| is_launcher(&line[span.clone()]))
-            .filter(|span| !started || self.use_of(&line[..span.start - 1]) == Use::Started)
-            .filter_map(|span| self.call(line, span))
+        let spans = literal_spans(line);
+        spans
+            .iter()
+            .filter(|span| is_launcher(&line[(*span).clone()]) && !self.is_data(span))
+            .filter_map(|span| self.call(line, head_of(line, &spans, span), span, started))
             .collect()
     }
 
-    fn call(self, line: &str, program: Range<usize>) -> Option<FallowRun> {
-        let head = &line[..program.start - 1];
-        let usage = self.use_of(head);
+    fn call(
+        self,
+        line: &str,
+        head: &str,
+        program: &Range<usize>,
+        started: bool,
+    ) -> Option<FallowRun> {
+        let usage = self.use_of(head, program);
+        if started && usage != Use::Started {
+            return None;
+        }
         let before = self.before(head);
         let opened = open_calls(&before).last().copied().unwrap_or(0);
         let words_before: Vec<&str> = literal_spans(&before[opened..])
@@ -138,21 +333,38 @@ impl<'a> Place<'a> {
             return None;
         }
         let end = self.lines.len().min(self.index + MAX_LINES);
-        let mut rest = line[program.end + 1..].to_owned();
+        let mut rest = start_of(&line[program.end + 1..]).to_owned();
         for next in &self.lines[self.index + 1..end] {
             rest.push('\n');
-            rest.push_str(next);
+            rest.push_str(start_of(next));
         }
         let arguments = Arguments::parse(&rest, is_in_list(&before));
         let words: Vec<&str> = arguments.words.iter().map(String::as_str).collect();
         FallowRun::from_call(
             &words_before,
-            &line[program],
+            &line[program.clone()],
             &words,
             usage == Use::Started,
             arguments.dynamic,
         )
     }
+}
+
+/// The text of a line before the quoted text at `span`. In a long line it
+/// starts after another quoted text, so that each quote keeps its meaning.
+fn head_of<'l>(line: &'l str, spans: &[Range<usize>], span: &Range<usize>) -> &'l str {
+    let end = span.start - 1;
+    let from = line.floor_char_boundary(end.saturating_sub(MAX_BYTES));
+    let next = spans.partition_point(|other| other.start <= from);
+    let from = spans[..next]
+        .last()
+        .map_or(from, |other| from.max(other.end + 1));
+    &line[from..end]
+}
+
+/// The first part of a long line.
+fn start_of(line: &str) -> &str {
+    &line[..line.floor_char_boundary(MAX_BYTES)]
 }
 
 /// The arguments after the program.

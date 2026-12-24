@@ -6,7 +6,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::super::action_outputs::old_pin;
+use super::super::action_outputs::{old_pin, step_version};
 use super::{Note, dynamic_value, key_line, line_of, support::yaml::YamlNode};
 
 #[derive(Clone, Copy)]
@@ -141,6 +141,23 @@ impl Wrapper {
         };
         Some(format!("V4 removed `{name}`. {advice}"))
     }
+
+    /// The advice for the extra arguments in a flow mapping, which gets no
+    /// edit.
+    fn args_note(self, name: &str, args: &str, inputs: YamlNode<'_>) -> Option<String> {
+        if name != self.name("args") {
+            return None;
+        }
+        let command = inputs.get(&self.name("command"));
+        let command = command.and_then(|node| node.as_str());
+        // A GitLab job can inherit its command.
+        let command = command.or_else(|| matches!(self, Self::Action).then_some(""));
+        let hints = super::super::invocations::wrapper_hints(command, args).join(" ");
+        (!hints.is_empty()).then(|| {
+            let hints = hints.trim_end_matches('.');
+            format!("Check `{name}` by hand. {hints}")
+        })
+    }
 }
 
 /// The advice for a GitLab variable on a line that has no automatic edit. The
@@ -185,7 +202,7 @@ pub(super) fn find(source: &str, root: YamlNode<'_>, wrapper: Wrapper) -> Vec<Fo
             Wrapper::GitLab => Some(node),
             Wrapper::Action => map
                 .get("uses")
-                .and_then(|uses| uses.as_str()?.strip_prefix("fallow-rs/fallow@"))
+                .and_then(|uses| step_version(source, uses))
                 .filter(|pin| !old_pin(pin))
                 .and_then(|_| node.get("with")),
         };
@@ -197,7 +214,14 @@ pub(super) fn find(source: &str, root: YamlNode<'_>, wrapper: Wrapper) -> Vec<Fo
             let raw = value
                 .byte_range()
                 .map(|span| source[span].trim().trim_matches(['"', '\'']));
-            let Some(note) = wrapper.note(name, value.as_str().or(raw)) else {
+            let text = value.as_str().or(raw);
+            let is_flow = inputs
+                .and_then(|inputs| inputs.byte_range())
+                .is_some_and(|span| source[span].starts_with('{'));
+            let note = wrapper
+                .note(name, text)
+                .or_else(|| wrapper.args_note(name, text.filter(|_| is_flow)?, inputs?));
+            let Some(note) = note else {
                 continue;
             };
             if seen.insert(span.start) {
@@ -356,5 +380,27 @@ jobs:
                 .map(|(line, note)| (line, note.to_owned()))
                 .to_vec()
         );
+    }
+
+    #[test]
+    fn extra_arguments_in_a_flow_mapping_get_a_note() {
+        let action = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v4\n        with: { command: dead-code, args: \"--output json\" }\n";
+        let variables =
+            "a:\n  variables: { FALLOW_COMMAND: dead-code, FALLOW_ARGS: \"--output json\" }\n";
+        for (source, name, line, migrate) in [
+            (action, "args", 5, workflow as Migrate),
+            (variables, "FALLOW_ARGS", 2, gitlab),
+        ] {
+            let mut notes = Vec::new();
+            let after = migrate(source, &mut notes, &mut CommandMode::default());
+            assert_eq!(after, source);
+            let start = format!("Check `{name}` by hand. ");
+            assert!(
+                notes.iter().any(|(at, note)| *at == line
+                    && note.starts_with(&start)
+                    && note.contains("--output")),
+                "{notes:?}"
+            );
+        }
     }
 }

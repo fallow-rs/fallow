@@ -3,8 +3,9 @@
 
 use super::super::health_gates::SecurityScope;
 use super::{
-    Change, Command as RuleCommand, Token, command_position, commands, expands, first_word,
+    Change, Command as RuleCommand, Token, command_position, expands, first_word, grouped_commands,
     is_command, is_fallow, is_v3_pinned_launcher, options_part, quoted_commands, takes_value,
+    unquote_names,
 };
 
 /// Programs that name Fallow in their arguments and do not start it.
@@ -325,7 +326,7 @@ pub(in super::super) const CONFIG: &[&str] = &["--config", "-c"];
 
 /// A path as one word of a shell command. The shell must still replace a
 /// variable in it.
-fn quoted(value: &str) -> String {
+pub(in super::super) fn quoted(value: &str) -> String {
     if value.contains(['$', '`']) {
         return if value.contains(char::is_whitespace) {
             format!("\"{value}\"")
@@ -436,7 +437,8 @@ fn collect(text: &str, source: Source, depth: usize, dir: &mut String, found: &m
     let start = dir.clone();
     // `(cd app && fallow audit)` does not change the directory after `)`.
     let mut outside = None;
-    for tokens in commands(text) {
+    for mut tokens in grouped_commands(text) {
+        unquote_names(&mut tokens);
         if tokens
             .first()
             .is_some_and(|token| token.text.starts_with('('))

@@ -272,59 +272,12 @@ impl Quoting {
 /// a longer quoted argument is not a flag. A redirection starts a new word. A
 /// `#` at the start of a word ends the line: the rest is a comment.
 fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
-    let mut out = vec![Vec::new()];
-    let mut start = None::<usize>;
-    let mut quoting = Quoting::default();
-    for (index, &byte) in line.as_bytes().iter().enumerate() {
-        if quoting.covers(byte) {
-            start.get_or_insert(index);
-            continue;
-        }
-        if byte == b'#' && start.is_none() {
-            break;
-        }
-        // A line break ends a command, as in a script with several lines.
-        let bytes = line.as_bytes();
-        // `2>&1` and `&>out.txt` are redirections.
-        let redirects = byte == b'&'
-            && (bytes.get(index + 1) == Some(&b'>') || (index > 0 && bytes[index - 1] == b'>'));
-        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r') && !redirects;
-        if byte.is_ascii_whitespace() || separator {
-            if let Some(from) = start.take() {
-                push_token(&mut out, line, from, index);
-            }
-            if separator {
-                out.push(Vec::new());
-            }
-            continue;
-        }
-        // `health>out.json` is a value and a redirection. `2>` is one word.
-        if matches!(byte, b'<' | b'>')
-            && let Some(from) = start.filter(|&from| is_value(&line[from..index]))
-        {
-            push_token(&mut out, line, from, index);
-            start = None;
-        }
-        start.get_or_insert(index);
-    }
-    if let Some(from) = start {
-        push_token(&mut out, line, from, line.len());
-    }
-    out.retain(|command| !command.is_empty());
+    let mut out = grouped_commands(line);
+    ungroup(&mut out);
     for command in &mut out {
         unquote_names(command);
     }
     out
-}
-
-/// Whether the text before a `<` or `>` is a word of its own, and not a file
-/// descriptor, the first half of `>>` or a part of a `<dir>` placeholder.
-fn is_value(text: &str) -> bool {
-    !text.contains('<')
-        && !text.ends_with('=')
-        && !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'>' | b'&'))
 }
 
 /// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them
@@ -395,45 +348,6 @@ fn windows_variable(text: &str) -> bool {
         }
     }
     false
-}
-
-fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: usize) {
-    if let Some(command) = out.last_mut() {
-        command.push(Token {
-            start,
-            end,
-            text: &line[start..end],
-            quote: 0,
-        });
-    }
-}
-
-/// Whether the words before `fallow` start it as a command: nothing, a
-/// variable assignment, a shell word such as `exec` or `if`, or a package
-/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
-fn command_position(prefix: &[Token<'_>]) -> bool {
-    let words: Vec<&str> = prefix
-        .iter()
-        .map(|token| token.text)
-        .skip_while(|word| {
-            matches!(
-                *word,
-                "exec" | "command" | "time" | "if" | "then" | "else" | "do" | "!"
-            ) || word.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            })
-        })
-        .filter(|word| !word.starts_with('-'))
-        .collect();
-    matches!(
-        words.as_slice(),
-        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
-            | ["pnpm" | "yarn", "exec" | "dlx"]
-            | ["npm" | "bun", "exec" | "x"]
-    )
 }
 
 /// Whether `fallow architecture` takes an option, by its name before `=`.
@@ -720,8 +634,13 @@ pub(super) fn bare_duplication_override_notes(script: &str) -> Vec<String> {
     }
     seen.into_iter()
         .map(|(flag, setting)| {
+            let near = if flag == "--dupes-near" {
+                " In v4, near matches do not count in the duplication percentage or in a gate."
+            } else {
+                ""
+            };
             format!(
-                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command."
+                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command.{near}"
             )
         })
         .collect()
@@ -868,8 +787,7 @@ fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
 /// An explicit format takes precedence over the SARIF default of `--ci`.
 fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
     let format = tokens.iter().any(|token| {
-        token.text == "--format"
-            || token.text.starts_with("--format=")
+        matches!(token.text.split('=').next(), Some("--format" | "--output"))
             || token.text.starts_with("-f")
     });
     let quiet = tokens
@@ -1035,7 +953,13 @@ pub(super) fn wrapper_args(
         }
         false
     };
+    changes.extend(
+        removed_options::wrapper_changes(&line, tokens)?
+            .into_iter()
+            .filter(|change| change.0 >= prefix.len()),
+    );
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
+    notices.extend(removed_options::wrapper_notices(tokens));
     if matches!(command, "dupes" | "duplication") {
         let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
         let (mode_edits, mode_notices) = duplication_args::mode_changes(extra);
@@ -1110,7 +1034,8 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
 /// Locate the first command before looking for section flags. A file named
 /// like a command after a different command must stay a file.
 fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec<Change>, String> {
-    let mut changes = renamed_flags(line, tokens, preserve);
+    let mut changes = removed_options::changes(line, tokens)?;
+    changes.extend(renamed_flags(line, tokens, preserve));
     let Some(mut index) = first_subcommand(tokens) else {
         return Ok(changes);
     };
@@ -1230,6 +1155,12 @@ fn takes_value(word: &str) -> bool {
             | "--dupes-min-lines"
             | "--dupes-min-occurrences"
             | "--dupes-threshold"
+            | "--output"
+            | "--branch"
+            | "--trend-from"
+            | "--coverage"
+            | "--coverage-root"
+            | "--churn-file"
             | "--duplication-baseline"
             | "--health-baseline"
             | "--dead-code-baseline"
@@ -1273,6 +1204,23 @@ fn takes_value(word: &str) -> bool {
     }
     false
 }
+
+/// The advice for the removed options of each command of a line, also when a
+/// variable starts the command.
+pub(super) fn removed_option_hints(line: &str, has_step: bool) -> Vec<String> {
+    commands(line)
+        .iter()
+        .filter_map(|tokens| {
+            let launcher = tokens
+                .iter()
+                .position(|token| is_fallow(token.text) || token.text.starts_with('$'))?;
+            Some(removed_options::hints(&tokens[launcher + 1..], has_step))
+        })
+        .flatten()
+        .collect()
+}
+
+pub(super) use removed_options::{is_step as is_removed_option_step, wrapper_hints};
 
 /// Keep the same path advice for invocations that contain shell variables.
 pub(super) fn path_hints(line: &str) -> Vec<String> {
@@ -1505,6 +1453,13 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+#[path = "command_words.rs"]
+mod command_words;
+use command_words::{command_position, grouped_commands, ungroup};
+
+#[path = "removed_options.rs"]
+mod removed_options;
+
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
 
@@ -1555,6 +1510,11 @@ fn manual_skip_reason(invocation: &str, launcher: &str, args: &[Token<'_>]) -> O
     {
         return Some(format!(
             "`{invocation}` pins fallow v3, which does not accept `--include-duplication`. Upgrade the pinned package to v4, then replace `--include-dupes` with `--include-duplication`"
+        ));
+    }
+    if is_v3_pinned_launcher(launcher) && removed_options::needs_v4(options) {
+        return Some(format!(
+            "`{invocation}` pins fallow v3, which does not accept `--production-duplication`. Upgrade the pinned package to v4, then replace `--production-dupes` with `--production-duplication`"
         ));
     }
     None
@@ -1633,6 +1593,7 @@ fn rewrite_invocations(
                     notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
                 }
                 changes.extend(found);
+                notices.extend(removed_options::notices(options_part(args)));
                 notices.extend(removals);
             }
             Err(reason) => skipped.push(reason),

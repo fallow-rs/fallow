@@ -491,6 +491,58 @@ export function computeTwo(a: number, b: number, c: number) {
     }
 }
 
+/// jscpd counts the test files, so the gate that `fallow migrate` writes must
+/// count them too.
+#[test]
+fn jscpd_threshold_still_counts_copies_in_test_files() {
+    let lines: Vec<String> = (1..9)
+        .map(|n| format!("  total += list[{n}] * rate + {n};"))
+        .collect();
+    let copied = format!(
+        "export function sum(list, rate) {{\n  let total = 0;\n{}\n  return total;\n}}\n",
+        lines.join("\n")
+    );
+    for (ignore, code) in [("[]", 1), (r#"["test/**"]"#, 0)] {
+        for format in [&[][..], &["--toml"]] {
+            let dir = TempDir::new().unwrap();
+            let root = dir.path().to_str().unwrap();
+            let jscpd = format!(
+                r#"{{"threshold": 5, "minTokens": 50, "minLines": 5, "ignore": {ignore}}}"#
+            );
+            for (name, text) in [
+                (
+                    "package.json",
+                    r#"{"name": "jscpd-tests", "main": "src/index.js"}"#,
+                ),
+                ("src/index.js", "console.log(1);\n"),
+                ("test/one.js", copied.as_str()),
+                ("test/two.js", copied.as_str()),
+                (".jscpd.json", jscpd.as_str()),
+            ] {
+                let path = dir.path().join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            let migrate = ["migrate", "--root", root];
+            let preview =
+                run_fallow_raw(&[&migrate[..], &["--dry-run", "--format", "json"]].concat());
+            assert_eq!(
+                parse_json(&preview)["duplication"]["tests"]["ignore"],
+                false
+            );
+            assert!(
+                preview.stderr.contains("counts test files"),
+                "{}",
+                preview.stderr
+            );
+            let migrated = run_fallow_raw(&[&migrate[..], format].concat());
+            assert_eq!(migrated.code, 0, "{format:?}: {}", migrated.stderr);
+            let gate = run_fallow_raw(&["duplication", "--root", root, "--quiet"]);
+            assert_eq!(gate.code, code, "{ignore} {format:?}: {}", gate.stderr);
+        }
+    }
+}
+
 /// Write a project with `files` and run `migrate v4` with `args` in it.
 fn migrate_project(files: &[(&str, &str)], args: &[&str]) -> (TempDir, CommandOutput) {
     let dir = TempDir::new().unwrap();
