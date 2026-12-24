@@ -1208,6 +1208,42 @@ first and from `@iconify/json` next. The credit applies to the whole project,
 the same as the markup credit, because a package can bundle the icon imports
 of another workspace package.
 
+## Nuxt module files
+
+`nuxt/module_files.rs` adds the files that a Nuxt module loads by convention
+from the app and from each of its layers. It merges the options of the module
+in this order: the inline options, the config key, and the configs of the
+local and the installed layers. The options of each environment block, such
+as `$production`, also add entry points. A module that the config imports has
+no name in `modules`. It counts when its config key is set and a manifest
+declares the package. The files start at the server directory, which
+`serverDir` moves. The convention files below that directory are entry points.
+
+`@nuxtjs/mcp-toolkit` (`nuxt/mcp.rs`):
+
+- The definition files below `server/mcp/` are entry points. `mcp.dir` and
+  `mcp.servers.<key>.dir` move the directory.
+- The declared version of the toolkit selects the files. Version 0 also has
+  the handler files and the Vue components in `mcp/` (`mcp.appsDir`) of the
+  source directory. Version 1 also has `events/`, `index.*` and
+  `extensions.*`. An unknown version has all of them.
+- A file in another folder below `server/mcp/` is a helper and needs an
+  import.
+
+`@nuxthub/core` (`nuxt/hub.rs` and `nuxthub.rs`):
+
+- `hub.db` selects the schema files in `server/db/`. A file with the name of
+  another dialect needs an import.
+- The module generates `@nuxthub/db`, `@nuxthub/kv` and `@nuxthub/blob`, and
+  their `hub:` aliases. The package that declares `@nuxthub/core` does not
+  have to list them. Another package of the `@nuxthub` scope is a normal
+  dependency.
+
+The `nitro-mcp-toolkit` plugin reads the same definition files for a Nitro
+project. Each `mcp({ dir })` call in the Nitro `modules` selects a directory,
+and the default is `server/mcp/`. The default patterns stay when the config
+shows no call or when `dir` is not static.
+
 ## vite-plugin-pages routes
 
 The `vite-plugin-pages` plugin activates on a `vite-plugin-pages` dependency

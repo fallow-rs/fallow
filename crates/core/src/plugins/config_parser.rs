@@ -39,7 +39,7 @@ pub(crate) use path_helper::take_helper_lookups;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
-    array_element_objects, find_merged_config_objects, object_nested_is_disabled,
+    array_element_objects, find_merged_config_objects, has_spread, object_nested_is_disabled,
     object_nested_string, object_nested_string_or_array,
 };
 #[path = "config_parser_path_values.rs"]

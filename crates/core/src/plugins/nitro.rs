@@ -247,7 +247,7 @@ impl NitroVersion {
 }
 
 /// Each manifest with its path, from `dir` up to `project_root`.
-fn manifests_above(
+pub(super) fn manifests_above(
     dir: &Path,
     project_root: &Path,
 ) -> impl Iterator<Item = (PathBuf, PackageJson)> {

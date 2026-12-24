@@ -29,10 +29,13 @@ use super::{Plugin, PluginResult, config_parser, has_glob_syntax};
 use crate::discover::project_read;
 
 mod dirs;
+mod hub;
 mod i18n;
 mod import_dirs;
 mod layer_names;
 mod layers;
+mod mcp;
+mod module_files;
 mod module_runtime;
 mod server;
 
@@ -352,6 +355,7 @@ impl Plugin for NuxtPlugin {
         }
 
         resolve_nuxt_main_config(&mut result, ast, root);
+        module_files::add_module_files(&mut result, ast, root);
         result
     }
 }
@@ -486,12 +490,7 @@ fn package_layer_registers_content_module(entry: &str, config_path: &Path, root:
     if KNOWN_CONTENT_LAYERS.contains(&name.as_str()) {
         return true;
     }
-    config_path
-        .parent()
-        .into_iter()
-        .flat_map(Path::ancestors)
-        .map(|dir| dir.join("node_modules").join(&name))
-        .find(|dir| dir.is_dir())
+    module_files::installed_package_dir(entry, config_path)
         .is_some_and(|dir| LayerConfig::read(root, &dir).content)
 }
 
