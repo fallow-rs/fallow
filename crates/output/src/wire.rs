@@ -1055,7 +1055,9 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
             return Err("invalid finding details".into());
         };
         details = fields;
-        if !matches!(kind, "duplication" | "health") {
+        // The analysis sets the id of a prop-drilling chain, also in a health
+        // report. The other ids of these two reports come from the row.
+        if !matches!(kind, "duplication" | "health") || key == "prop_drilling_chains" {
             details.insert("finding_id".into(), Value::String(finding_id));
         }
         details.insert("actions".into(), Value::Array(actions));
