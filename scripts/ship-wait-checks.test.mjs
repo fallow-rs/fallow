@@ -1452,6 +1452,60 @@ test("--follow-main waits for a newer commit after a cancel and passes", async (
   assert.deepEqual(lines, ["Commit bbbbbbbbbbbb: all checks passed (pass=1 skipping=1)."]);
 });
 
+test("Dependabot update runs do not count and stay visible", async () => {
+  const run = (workflowName, event, conclusion, displayTitle = workflowName) => ({
+    workflowName,
+    displayTitle,
+    event,
+    status: conclusion === "" ? "in_progress" : "completed",
+    conclusion,
+    url: `https://example.invalid/${encodeURIComponent(displayTitle)}`,
+  });
+  const update = (title, conclusion) => run("Dependabot Updates", "dynamic", conclusion, title);
+  const waitFor = (runs) =>
+    waitForCommitRuns({
+      ...scripted([parseGhRuns({ status: 0, stdout: JSON.stringify(runs), stderr: "" })]),
+      intervalMs: INTERVAL_MS,
+      timeoutMs: 2 * COMMIT_SETTLE_MS,
+      warn: () => {},
+    });
+  const updates = [update("npm in /editors", "failure"), update("npm in /tools", "")];
+
+  const stopped = await waitFor([
+    run("CI", "push", "success"),
+    run("Coverage", "push", "cancelled"),
+    ...updates,
+  ]);
+  const script = following({
+    results: new Map([
+      [ORIGIN, stopped],
+      [NEWER, passed],
+    ]),
+    heads: [head(NEWER)],
+  });
+  const followed = report(await follow(script), "Commit bbbbbbbbbbbb");
+  assert.equal(followed.code, 0);
+  assert.deepEqual(
+    script.waits.map(({ sha }) => sha),
+    [ORIGIN, NEWER],
+  );
+  assert.deepEqual(followed.lines.slice(1), [
+    "Dependabot update runs without a pass (fail=1 pending=1). They do not test the commit, so they do not change the result:",
+    "  UPDATE FAIL: npm in /editors https://example.invalid/npm%20in%20%2Feditors",
+    "  UPDATE PENDING: npm in /tools https://example.invalid/npm%20in%20%2Ftools",
+  ]);
+
+  const failed = await waitFor([run("CI", "push", "failure"), ...updates]);
+  assert.equal(failed.status, "fail");
+  const codeql = await waitFor([
+    run("CI", "push", "success"),
+    run("CodeQL", "dynamic", "failure"),
+    ...updates,
+  ]);
+  assert.equal(codeql.status, "fail");
+  assert.equal((await waitFor(updates)).status, "timeout");
+});
+
 test("--follow-main stops on a real failure, also next to a cancel", async () => {
   const failed = { status: "fail", checks: [check("CI", "fail"), check("Docs", "cancel")] };
   const script = following({
