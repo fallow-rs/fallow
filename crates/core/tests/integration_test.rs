@@ -787,6 +787,8 @@ mod playwright_fixture_new_receiver;
 mod playwright_reporter_global_setup;
 #[path = "integration_test/playwright_test_dir.rs"]
 mod playwright_test_dir;
+#[path = "integration_test/public_worker_urls.rs"]
+mod public_worker_urls;
 #[path = "integration_test/script_multiplexers.rs"]
 mod script_multiplexers;
 #[path = "integration_test/shell_command_substitution.rs"]

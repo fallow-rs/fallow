@@ -28,6 +28,7 @@ impl<'a> ModuleInfoExtractor {
         }
         self.clear_literal_allowlist_on_mutating_member_call(expr);
         self.record_filesystem_path_new_url_arguments(expr);
+        self.record_service_worker_registration(expr);
         self.record_og_image_template_call(expr);
         self.record_framework_callback_param_sources(expr);
         self.react_record_hook_call(expr);

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::root_relative::nearest_package_dir;
 use super::specifier::resolve_filesystem_path;
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
@@ -26,7 +27,7 @@ fn is_storybook_preview_html(from_file: &Path) -> bool {
         == Some(".storybook")
 }
 
-fn static_mount_url_path(specifier: &str) -> Option<String> {
+pub(super) fn static_mount_url_path(specifier: &str) -> Option<String> {
     let lookup = strip_url_suffix(specifier);
     if lookup.starts_with("../") {
         return None;
@@ -66,13 +67,13 @@ pub(super) fn is_safe_static_dir_relative_path(relative: &str) -> bool {
 /// Resolve through a directory served at a URL mount, preferring the longest
 /// matching mount. Neither list holds anything unless something declared a
 /// mount, so this never guesses at a directory name.
-fn resolve_through_mounts(
+pub(super) fn resolve_through_mounts<'m>(
     ctx: &ResolveContext<'_>,
-    mounts: &[(PathBuf, String)],
+    mounts: impl IntoIterator<Item = &'m (PathBuf, String)>,
     url_path: &str,
 ) -> Option<ResolveResult> {
     mounts
-        .iter()
+        .into_iter()
         .filter_map(|(from_dir, mount)| {
             let relative = static_dir_relative_path(url_path, mount)?;
             if !is_safe_static_dir_relative_path(relative) {
@@ -82,6 +83,24 @@ fn resolve_through_mounts(
         })
         .max_by_key(|(mount_len, _)| *mount_len)
         .and_then(|(_, path)| resolve_filesystem_path(ctx, &path))
+}
+
+/// Resolve through the framework directories that the app in `app_dir` serves.
+/// Each app of a project can serve its own directory at `/`. The served
+/// directory can hold a `package.json`, so the search for its app starts above
+/// it.
+pub(super) fn resolve_through_app_mounts(
+    ctx: &ResolveContext<'_>,
+    app_dir: &Path,
+    url_path: &str,
+) -> Option<ResolveResult> {
+    let mounts = ctx.framework_static_dir_mappings.iter().filter(|(dir, _)| {
+        let owner = dir
+            .parent()
+            .and_then(|parent| nearest_package_dir(ctx.root, parent));
+        owner.unwrap_or(ctx.root) == app_dir
+    });
+    resolve_through_mounts(ctx, mounts, url_path)
 }
 
 /// Resolve a root-absolute reference in an HTML document through a declared
@@ -99,11 +118,17 @@ pub(super) fn try_static_dir_mapping(
         return None;
     }
     let url_path = static_mount_url_path(specifier)?;
-    resolve_through_mounts(ctx, ctx.framework_static_dir_mappings, &url_path).or_else(|| {
-        is_storybook_preview_html(from_file)
-            .then(|| resolve_through_mounts(ctx, ctx.static_dir_mappings, &url_path))
-            .flatten()
-    })
+    let app_dir = from_file
+        .parent()
+        .and_then(|dir| nearest_package_dir(ctx.root, dir))
+        .unwrap_or(ctx.root);
+    resolve_through_app_mounts(ctx, app_dir, &url_path)
+        .or_else(|| resolve_through_mounts(ctx, ctx.framework_static_dir_mappings, &url_path))
+        .or_else(|| {
+            is_storybook_preview_html(from_file)
+                .then(|| resolve_through_mounts(ctx, ctx.static_dir_mappings, &url_path))
+                .flatten()
+        })
 }
 
 #[cfg(test)]
