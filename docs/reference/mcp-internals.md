@@ -648,6 +648,12 @@ still builds a `FALLOW_MCP_CANCELLED` result, but only tests that call a tool
 directly see it. Only a timeout gives the client a structured error:
 `FALLOW_MCP_SUBPROCESS_TIMEOUT` or `FALLOW_MCP_API_TIMEOUT`.
 
+`fix_apply` writes project files, so a stop also claims the `WriteGate` of the
+call. The first claim wins. When the stop wins, the run writes no file and
+stages no more temp files. When the first write wins, the run writes every file
+of the plan. The error message says which of the two happened. A call that the
+server drops, for example at shutdown, stops in the same way.
+
 ### Tasks
 
 The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).

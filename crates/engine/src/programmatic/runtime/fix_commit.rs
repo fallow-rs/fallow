@@ -157,22 +157,40 @@ impl CommitBatch {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn commit(self) -> CommitOutcome {
+        self.commit_when(|| false, || true)
+            .expect("the writes are allowed")
+    }
+
     /// Stage every entry to a sibling `NamedTempFile`, then promote each to
     /// its final path.
-    pub(super) fn commit(self) -> CommitOutcome {
+    ///
+    /// `is_stopped` runs before each entry is staged or checked.
+    /// `begin_writes` runs after the last check and before the first
+    /// promotion. When one of them ends the commit, the staged files go away,
+    /// no target changes, and the result is `None`.
+    pub(super) fn commit_when(
+        self,
+        is_stopped: impl Fn() -> bool,
+        begin_writes: impl FnOnce() -> bool,
+    ) -> Option<CommitOutcome> {
         if self.entries.is_empty() {
-            return CommitOutcome::empty();
+            return Some(CommitOutcome::empty());
         }
 
         let mut staged: Vec<StagedEntry> = Vec::with_capacity(self.entries.len());
         for entry in self.entries {
+            if is_stopped() {
+                return None;
+            }
             match stage_one(&self.canonical_root, entry) {
                 Ok(stage) => staged.push(stage),
                 Err(e) => {
-                    return CommitOutcome {
+                    return Some(CommitOutcome {
                         written: FxHashSet::default(),
                         failed: vec![(e.0, e.1)],
-                    };
+                    });
                 }
             }
         }
@@ -180,20 +198,29 @@ impl CommitBatch {
         staged.sort_by(|a, b| a.requested.cmp(&b.requested));
 
         for stage in &staged {
+            if is_stopped() {
+                return None;
+            }
             if let Err(error) = revalidate_staged_target(&self.canonical_root, stage) {
-                return CommitOutcome {
+                return Some(CommitOutcome {
                     written: FxHashSet::default(),
                     failed: vec![(stage.requested.clone(), error)],
-                };
+                });
             }
         }
         for stage in &staged {
+            if is_stopped() {
+                return None;
+            }
             if let Err(error) = revalidate_expected_state(stage) {
-                return CommitOutcome {
+                return Some(CommitOutcome {
                     written: FxHashSet::default(),
                     failed: vec![(stage.requested.clone(), error)],
-                };
+                });
             }
+        }
+        if !begin_writes() {
+            return None;
         }
 
         let mut written = FxHashSet::default();
@@ -209,7 +236,7 @@ impl CommitBatch {
             }
         }
 
-        CommitOutcome { written, failed }
+        Some(CommitOutcome { written, failed })
     }
 }
 
@@ -411,19 +438,26 @@ impl CommitOutcome {
     }
 }
 
+/// Write the plan and record the result in `fixes`. `None` when the host
+/// stopped the run before the first write.
 pub(super) fn commit_fix_plan(
     opts: &FixRequest<'_>,
     plan: CommitBatch,
     fixes: &mut [serde_json::Value],
-) -> CommitOutcome {
+) -> Option<CommitOutcome> {
     if opts.mode.is_preview() {
-        return CommitOutcome::empty();
+        return Some(CommitOutcome::empty());
     }
-    let outcome = plan.commit();
+    let begin_writes = || {
+        opts.stop
+            .write_gate
+            .is_none_or(super::WriteGate::begin_writes)
+    };
+    let outcome = plan.commit_when(|| opts.stop.is_cancelled(), begin_writes)?;
     approval::record_writes(opts.root(), fixes, &outcome);
     let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
     patch_applied_field_on_failure(fixes, &outcome.failed, batch_aborted);
-    outcome
+    Some(outcome)
 }
 
 /// Walk every fix entry produced by the per-rule fixers and flip
@@ -465,6 +499,45 @@ use super::{FixRequest, approval};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stop that comes after the staging changes no target, and the staged
+    /// files go away.
+    #[test]
+    fn a_stopped_commit_writes_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let target = root.join("a.ts");
+        std::fs::write(&target, "before").unwrap();
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage(target.clone(), b"after".to_vec());
+        assert!(plan.commit_when(|| false, || false).is_none());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "before");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_stop_ends_the_staging_of_the_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        for name in ["a.ts", "b.ts", "c.ts"] {
+            std::fs::write(root.join(name), "before").unwrap();
+            plan.stage(root.join(name), b"after".to_vec());
+        }
+        let most_staged = std::cell::Cell::new(0);
+        let is_stopped = || {
+            let staged = std::fs::read_dir(&root).unwrap().count() - 3;
+            most_staged.set(most_staged.get().max(staged));
+            staged == 1
+        };
+        assert!(plan.commit_when(is_stopped, || true).is_none());
+        assert_eq!(most_staged.get(), 1);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.ts")).unwrap(),
+            "before"
+        );
+    }
 
     /// A signal ends fallow without destructors, so each staged temp file
     /// must be known to the signal cleanup until the rename moves it into
