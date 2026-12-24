@@ -231,6 +231,9 @@ pub(super) fn trace_target(
                 file: file_trace,
                 export,
                 impact,
+                churn_cache_dir: opts
+                    .include_churn
+                    .then(|| session.config().cache_dir.clone()),
             },
             session,
         ))
