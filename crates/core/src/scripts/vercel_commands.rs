@@ -45,9 +45,13 @@ pub(super) fn config_commands(config: &ResolvedConfig, dir: &Path) -> Vec<(Strin
     CONFIG_FILES
         .iter()
         .map(|name| dir.join(name))
-        .filter(|path| !is_ignored(path))
         .find_map(|path| {
+            // Most packages have no such file, and a glob match costs more
+            // than the failed read.
             let source = read_project_file(dir, &path)?;
+            if is_ignored(&path) {
+                return None;
+            }
             config_parser::extract_from_source(&source, &path, |program| {
                 find_config(program).map(|config| commands(config, production))
             })
