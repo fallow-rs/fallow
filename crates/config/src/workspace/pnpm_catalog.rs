@@ -166,6 +166,32 @@ pub fn parse_pnpm_catalog_data_with_includes(
     super::pnpm_workspace::load_pnpm_catalogs_with_includes(workspace_dir, source)
 }
 
+/// The catalogs that a `catalog:` reference of the project at `root` reads.
+///
+/// `pnpm-workspace.yaml` is the source when it exists, as in catalog analysis.
+/// Otherwise Bun catalogs in the root `package.json` are the source. `None`
+/// when there is no catalog, or when `pnpm-workspace.yaml` does not parse;
+/// catalog analysis reports the parse error.
+///
+/// Both reads refuse a link out of the root and a file that is not a regular
+/// file, so a named pipe cannot block the run.
+#[must_use]
+pub fn read_root_catalogs(root: &Path) -> Option<PnpmCatalogData> {
+    if let Some(source) = super::pnpm_workspace::read_pnpm_workspace(root) {
+        return parse_pnpm_catalog_data_with_includes(root, &source)
+            .ok()
+            .map(|loaded| loaded.data);
+    }
+    let source = fallow_io::read_guard::read_to_string_inside(
+        root,
+        Path::new("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    let data = parse_package_json_catalog_data(&source);
+    (!data.catalogs.is_empty()).then_some(data)
+}
+
 /// Parse Bun catalog sections from a root `package.json` file.
 ///
 /// Bun accepts `workspaces.catalog` / `workspaces.catalogs` and the same

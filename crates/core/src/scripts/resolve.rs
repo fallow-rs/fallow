@@ -584,10 +584,7 @@ fn has_catalog_reference(manifests: &[&fallow_config::PackageJson]) -> bool {
 /// The catalogs that `catalog:` references in the manifests read from.
 ///
 /// When no manifest has a `catalog:` reference, the function reads no file
-/// and gives `None`. `pnpm-workspace.yaml` is the source when it exists, as
-/// in catalog analysis. Otherwise Bun catalogs in the root `package.json` are
-/// the source. A `pnpm-workspace.yaml` that does not parse gives `None`;
-/// catalog analysis reports the parse error.
+/// and gives `None`.
 fn load_catalog_data(
     root: &Path,
     manifests: &[&fallow_config::PackageJson],
@@ -595,21 +592,7 @@ fn load_catalog_data(
     if !has_catalog_reference(manifests) {
         return None;
     }
-    // Both reads refuse a link out of the root and a file that is not a
-    // regular file, so a named pipe cannot block the run.
-    if let Some(source) = fallow_config::read_pnpm_workspace(root) {
-        return fallow_config::parse_pnpm_catalog_data_with_includes(root, &source)
-            .ok()
-            .map(|loaded| loaded.data);
-    }
-    let source = fallow_io::read_guard::read_to_string_inside(
-        root,
-        Path::new("package.json"),
-        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()?;
-    let data = fallow_config::parse_package_json_catalog_data(&source);
-    (!data.catalogs.is_empty()).then_some(data)
+    fallow_config::read_root_catalogs(root)
 }
 
 /// [`credit_npm_aliases`] with the catalogs already loaded.
