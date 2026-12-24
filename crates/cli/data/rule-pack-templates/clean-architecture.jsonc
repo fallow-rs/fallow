@@ -9,7 +9,7 @@
       "kind": "banned-import",
       // Use "@yourorg/ui/*" to ban subpath-only deep imports while allowing the package root.
       "specifiers": ["axios", "node-fetch", "pg", "mysql2", "mongoose", "ioredis", "fs", "node:fs"],
-      "files": ["src/domain/**"],
+      "files": ["__BASE__src/domain/**"],
       // If your project has boundary zones configured, you can scope by zone instead:
       // "zones": ["domain"],
       "message": "The domain layer depends on ports, not IO adapters.",
@@ -19,7 +19,7 @@
       "id": "domain-no-frameworks",
       "kind": "banned-import",
       "specifiers": ["react", "vue", "next", "express", "fastify"],
-      "files": ["src/domain/**"],
+      "files": ["__BASE__src/domain/**"],
       // If your project has boundary zones configured, you can scope by zone instead:
       // "zones": ["domain"],
       "message": "The domain layer must stay framework-agnostic.",

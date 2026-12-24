@@ -141,6 +141,35 @@ fn rule_pack_init_creates_pack_and_updates_json_config() {
     );
 }
 
+/// The config loader reads `rulePacks` relative to the config directory, so
+/// the entry for a pack of a package holds the path of the package.
+#[test]
+fn rule_pack_init_in_a_package_writes_an_entry_that_the_repository_config_loads() {
+    let repo = tempfile::tempdir().expect("create repo dir");
+    std::fs::create_dir(repo.path().join(".git")).expect("create .git");
+    write_project(repo.path());
+    let app = repo.path().join("packages/app");
+    std::fs::create_dir_all(&app).expect("create package dir");
+    std::fs::write(app.join("package.json"), "{\"name\":\"app\"}\n").expect("write package.json");
+
+    let output = run_rule_pack(&app, &["init"]);
+
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let pack = std::fs::read_to_string(app.join("rule-packs/team-policy.jsonc")).expect("pack");
+    assert!(pack.contains("\"packages/app/scripts/**\""), "{pack}");
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.path().join(".fallowrc.json")).unwrap())
+            .expect("parse config");
+    assert_eq!(
+        config["rulePacks"],
+        serde_json::json!(["packages/app/rule-packs/team-policy.jsonc"])
+    );
+    for root in [repo.path(), app.as_path()] {
+        let output = run_rule_pack(root, &["list"]);
+        assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    }
+}
+
 #[test]
 fn rule_pack_init_refuses_to_overwrite_existing_pack() {
     let dir = tempfile::tempdir().expect("create temp dir");
