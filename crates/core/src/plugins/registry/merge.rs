@@ -69,6 +69,7 @@ impl AggregatedPluginResult {
             required_dependencies: _,
             dependency_references: _,
             setup_files,
+            marked_files,
             test_alias_files,
             tooling_dependencies,
             plugin_tooling,
@@ -119,6 +120,7 @@ impl AggregatedPluginResult {
             framework_class_member_contracts,
         );
         self.setup_files.extend(setup_files);
+        self.marked_files.extend(marked_files);
         self.test_alias_files.extend(test_alias_files);
         self.tooling_dependencies.extend(tooling_dependencies);
         self.plugin_tooling.extend(plugin_tooling);

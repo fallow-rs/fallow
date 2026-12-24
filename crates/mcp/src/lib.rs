@@ -43,7 +43,9 @@ mod test_support {
     /// nested PowerShell tree; running them concurrently on a loaded CI runner
     /// multiplies process-spawn latency past the fixture timeouts and they
     /// contend on the shared kill-target registry (issue #2112). A tokio mutex
-    /// is used so async tests can hold the guard across await points.
+    /// is used so async tests can hold the guard across await points. Nextest
+    /// starts a process for each test, so a test that takes this lock also
+    /// needs the `windows-process-tree` group in `.config/nextest.toml`.
     pub static PROCESS_TREE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 }
 

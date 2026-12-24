@@ -10,7 +10,7 @@ use std::path::Path;
 use oxc_ast::ast::ObjectExpression;
 
 use super::nitro::manifests_above;
-use super::vitest::range_max_major;
+use super::package_major::range_max_major;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 
 const PACKAGE: &str = "nitro-mcp-toolkit";
@@ -65,6 +65,7 @@ impl ToolkitVersion {
     pub(super) fn declared(package: &str, dir: &Path, root: &Path) -> Self {
         let major = manifests_above(dir, root).find_map(|(_, manifest)| {
             Some(range_max_major(
+                package,
                 manifest.concrete_dependency_specs(package).next()?,
             ))
         });

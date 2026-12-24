@@ -1037,11 +1037,13 @@ variables:
           # In a shallow clone, the CLI skips the verdict gate and exits with
           # code 2. A pipeline of the default branch cannot supply the base that
           # the gate needs, so the skipped gate alone does not fail the job. A
-          # second skipped gate does. So does a process that crashed after it
-          # wrote the report, and a tag or another branch.
+          # second skipped gate does. So does a requested file that the CLI
+          # could not write (a line that starts with "Error: "), a process that
+          # crashed after it wrote the report, and a tag or another branch.
           if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] \
             && [ -n "${CI_COMMIT_BRANCH:-}" ] && [ "$CI_COMMIT_BRANCH" = "${CI_DEFAULT_BRANCH:-}" ] \
-            && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+            && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ] \
+            && ! grep -q '^Error: ' fallow-stderr.log; then
             REPORT_EXIT=0
           fi
         elif [ "$AUDIT_CHANGED" = 0 ]; then

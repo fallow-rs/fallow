@@ -103,11 +103,11 @@ pub(super) fn push_script_entries(
     let seeds = dir
         .and_then(|dir| package.workspaces.runtime_seeds.get(dir))
         .unwrap_or(&no_seeds);
-    let runtime_scripts = runtime_package_script_names_with_seeds(scripts, seeds);
     let catalog = ScriptCatalog::from_scripts(scripts).with_workspaces(
         std::sync::Arc::clone(package.workspaces.packages),
         dir.unwrap_or_default(),
     );
+    let runtime_scripts = runtime_package_script_names_with_seeds(scripts, &catalog, seeds);
     // Key order: the entry dedup keeps the first script that runs a file.
     let sorted: std::collections::BTreeMap<_, _> = scripts.iter().collect();
     for (script_name, script_value) in sorted {

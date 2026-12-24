@@ -610,17 +610,7 @@ pub fn root_relative_arg(path: &Path, root: &Path) -> Option<String> {
         .or_else(|| canonical.as_deref()?.strip_prefix(root).ok())
         .unwrap_or(path)
         .to_string_lossy();
-    let shown = if std::path::MAIN_SEPARATOR == '\\' {
-        shown.replace('\\', "/")
-    } else {
-        shown.into_owned()
-    };
-    let guarded = if shown.starts_with('-') {
-        format!("./{shown}")
-    } else {
-        shown
-    };
-    fallow_types::display_text::shell_word(&guarded).map(std::borrow::Cow::into_owned)
+    crate::shell_quote::shell_path_arg(&shown)
 }
 
 #[derive(serde::Deserialize)]

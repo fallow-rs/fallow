@@ -31,16 +31,19 @@ use crate::discover::project_read;
 mod dirs;
 mod hub;
 mod i18n;
+mod icons;
 mod import_dirs;
 mod layer_names;
-mod layers;
+pub(super) mod layers;
 mod mcp;
 mod module_files;
 mod module_runtime;
+mod pwa;
 mod server;
 
 use layer_names::{LayerConfig, add_root_layer_alias};
 pub use layers::extended_layers;
+use layers::has_layer_config;
 
 use super::nitro::ImportDirs;
 use import_dirs::add_nuxt_import_dirs;
@@ -346,10 +349,9 @@ impl Plugin for NuxtPlugin {
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
     ) -> PluginResult {
-        let config_path = ast.path;
         let mut result = PluginResult::default();
 
-        if config_path.file_stem().is_some_and(|stem| stem == "module") {
+        if ast.path.file_stem().is_some_and(|stem| stem == "module") {
             resolve_nuxt_module_file(&mut result, ast, root);
             return result;
         }
@@ -399,6 +401,7 @@ fn resolve_nuxt_main_config(
     let imports = ast.imports();
     add_referenced_packages(result, &imports);
     ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
+    icons::credit_icon_sets(result, ast);
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
@@ -406,8 +409,8 @@ fn resolve_nuxt_main_config(
     let css = ast.string_array(&["css"]);
     add_nuxt_css_entries(result, &css, config_path, root, &src_dir);
 
-    let postcss_plugins = ast.object_keys(&["postcss", "plugins"]);
-    add_referenced_packages(result, &postcss_plugins);
+    add_referenced_packages(result, &ast.object_keys(&["postcss", "plugins"]));
+    pwa::add_pwa_entry(result, ast, root, &modules);
 
     let mut plugins = ast.string_array(&["plugins"]);
     plugins.extend(ast.array_object_strings(&["plugins"], "src"));
@@ -520,13 +523,6 @@ fn add_content_component_entries(
     {
         result.push_entry_pattern(prefix_with_src_dir(src_dir, CONTENT_COMPONENT_PATTERNS[0]));
     }
-}
-
-/// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
-fn has_layer_config(root: &Path, dir: &Path) -> bool {
-    LAYER_CONFIG_FILES
-        .iter()
-        .any(|file| project_read::is_probed_project_file(root, &dir.join(file)))
 }
 
 /// Resolve the local directories named in `extends` to root-relative paths.

@@ -1456,13 +1456,7 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
 fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
     cli.json_file.as_ref()?;
     match cli.command.as_ref() {
-        Some(Command::Check(args))
-            if args.trace.is_some()
-                || args.trace_file.is_some()
-                || args.trace_dependency.is_some()
-                || args.impact_closure.is_some()
-                || args.symbol_impact.is_some() =>
-        {
+        Some(Command::Check(args)) if replaces_report_with_trace(args) => {
             Some(TRACE_JSON_FILE_MESSAGE)
         }
         Some(Command::Duplication(args)) if args.trace.is_some() => Some(TRACE_JSON_FILE_MESSAGE),
@@ -1479,11 +1473,27 @@ fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
 
 const TRACE_JSON_FILE_MESSAGE: &str = "A trace option replaces the report of the command, so `--json-file` has no JSON report to write. Remove the trace option or `--json-file`.";
 
-/// Reject `--sarif-file` on a bare run without the dead-code analysis.
-///
-/// Only the dead-code analysis writes the SARIF file of a bare run.
+/// Whether a trace option of `dead-code` replaces the findings report.
+const fn replaces_report_with_trace(args: &crate::cli_args::CheckArgs) -> bool {
+    args.trace.is_some()
+        || args.trace_file.is_some()
+        || args.trace_dependency.is_some()
+        || args.impact_closure.is_some()
+        || args.symbol_impact.is_some()
+}
+
+/// Reject `--sarif-file` on a run that writes no SARIF file: a trace option
+/// replaces the report, and only the dead-code analysis writes the SARIF file
+/// of a bare run.
 fn sarif_file_without_sarif_error(cli: &Cli) -> Option<&'static str> {
     cli.sarif_file.as_ref()?;
+    if let Some(Command::Check(args)) = cli.command.as_ref()
+        && replaces_report_with_trace(args)
+    {
+        return Some(
+            "A trace option replaces the report of the command, so `--sarif-file` has no findings to write. Remove the trace option or `--sarif-file`.",
+        );
+    }
     if cli.command.is_some() {
         return None;
     }

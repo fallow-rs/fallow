@@ -37,20 +37,24 @@ use super::package_credit::{
     uninstalled_tsconfig_alias_target_package,
 };
 use super::path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 use super::project_root::{is_inside_project_root, try_project_package_outside_root};
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
-use super::style_context::{is_style_context, is_style_file, try_scss_fallbacks, uses_sass_lookup};
+use super::static_dirs::try_static_dir_mapping;
+use super::style_context::{
+    StyleLookup, is_style_context, is_style_file, sass_import_of, style_lookup,
+    stylesheet_candidates, try_scss_fallbacks, uses_sass_lookup,
+};
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
 use super::tsconfig_scope::{
     collect_local_tsconfig_chain, resolve_tsconfig_reference_path, tsconfig_applies_to_file,
 };
 use super::types::{CanonicalizeCache, DenoImportMapEntry, ResolveContext, ResolveResult};
-use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
+use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query};
 use super::workspace_alias::{
     resolve_failed_bare_package_specifier, try_aliased_workspace_package_fallback,
 };
@@ -73,21 +77,38 @@ pub(super) fn create_script_resolver(resolver: &Resolver) -> Resolver {
 
 /// Resolve a directory-relative request using the import's extension policy.
 ///
-/// The broad fallback preserves implicit assets when no script module resolves.
+/// A stylesheet import selects a stylesheet first, and a script import selects
+/// a script first. The broad fallback preserves the other implicit targets.
 pub(super) fn resolve_with_extension_policy(
     ctx: &ResolveContext<'_>,
     directory: &Path,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Result<Resolution, ResolveError> {
-    if !style_context {
+    if let Some(resolver) = ctx
+        .style_resolvers
+        .for_extensionless(ctx.resolver, lookup, specifier)
+    {
+        super::work::note_oxc_resolve(specifier);
+        if let Ok(resolved) = resolver.resolve(directory, specifier)
+            && is_style_file(resolved.path())
+        {
+            return Ok(resolved);
+        }
+    }
+    if lookup == StyleLookup::Script {
         super::work::note_oxc_resolve(specifier);
         if let Ok(resolved) = ctx.script_resolver.resolve(directory, specifier) {
             return Ok(resolved);
         }
     }
     super::work::note_oxc_resolve(specifier);
-    ctx.resolver.resolve(directory, specifier)
+    let resolved = ctx.resolver.resolve(directory, specifier)?;
+    if lookup.accepts(resolved.path()) {
+        Ok(resolved)
+    } else {
+        Err(ResolveError::NotFound(specifier.to_string()))
+    }
 }
 
 /// Build the [`ResolveOptions`] of the main resolver.
@@ -164,62 +185,6 @@ pub(super) fn same_path(cache: &CanonicalizeCache, left: &Path, right: &Path) ->
             .is_some_and(|(a, b)| a == b)
 }
 
-/// Only an HTML document names assets by URL path, so only one can resolve
-/// through a mount.
-fn serves_static_dir_mounts(from_file: &Path) -> bool {
-    from_file.extension().and_then(|ext| ext.to_str()) == Some("html")
-}
-
-/// Storybook serves its `staticDirs` for its own preview documents, so a mount
-/// it declared answers only for those.
-fn is_storybook_preview_html(from_file: &Path) -> bool {
-    matches!(
-        from_file.file_name().and_then(|name| name.to_str()),
-        Some("preview-head.html" | "preview-body.html")
-    ) && from_file
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        == Some(".storybook")
-}
-
-fn static_mount_url_path(specifier: &str) -> Option<String> {
-    let lookup = strip_url_suffix(specifier);
-    if lookup.starts_with("../") {
-        return None;
-    }
-    if lookup.starts_with('/') {
-        return Some(lookup.to_string());
-    }
-    lookup
-        .strip_prefix("./")
-        .map(|rest| format!("/{rest}"))
-        .or_else(|| (!lookup.starts_with('.')).then(|| format!("/{lookup}")))
-}
-
-fn static_dir_relative_path<'a>(url_path: &'a str, mount: &str) -> Option<&'a str> {
-    if mount == "/" {
-        return url_path.strip_prefix('/');
-    }
-    if url_path == mount {
-        return Some("");
-    }
-    url_path
-        .strip_prefix(mount)
-        .and_then(|rest| rest.strip_prefix('/'))
-}
-
-pub(super) fn is_safe_static_dir_relative_path(relative: &str) -> bool {
-    !Path::new(relative).components().any(|component| {
-        matches!(
-            component,
-            std::path::Component::ParentDir
-                | std::path::Component::RootDir
-                | std::path::Component::Prefix(_)
-        )
-    })
-}
-
 pub(super) fn resolve_filesystem_path(
     ctx: &ResolveContext<'_>,
     path: &Path,
@@ -238,49 +203,6 @@ pub(super) fn resolve_filesystem_path(
     }
     path.traced_exists()
         .then_some(ResolveResult::ExternalFile(canonical))
-}
-
-/// Resolve through a directory served at a URL mount, preferring the longest
-/// matching mount. Neither list holds anything unless something declared a
-/// mount, so this never guesses at a directory name.
-fn resolve_through_mounts(
-    ctx: &ResolveContext<'_>,
-    mounts: &[(PathBuf, String)],
-    url_path: &str,
-) -> Option<ResolveResult> {
-    mounts
-        .iter()
-        .filter_map(|(from_dir, mount)| {
-            let relative = static_dir_relative_path(url_path, mount)?;
-            if !is_safe_static_dir_relative_path(relative) {
-                return None;
-            }
-            Some((mount.len(), from_dir.join(relative)))
-        })
-        .max_by_key(|(mount_len, _)| *mount_len)
-        .and_then(|(_, path)| resolve_filesystem_path(ctx, &path))
-}
-
-/// Resolve a root-absolute reference in an HTML document through a declared
-/// mount. The two lists differ in reach, not in mechanism: a framework
-/// convention describes how the whole project is served, so any HTML document
-/// reaches it, while a tool's config describes how that tool serves its own
-/// documents, so it stays scoped to them. Merging the two would let a
-/// Storybook `staticDirs` entry answer for an application's own entry HTML.
-fn try_static_dir_mapping(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-) -> Option<ResolveResult> {
-    if !serves_static_dir_mounts(from_file) {
-        return None;
-    }
-    let url_path = static_mount_url_path(specifier)?;
-    resolve_through_mounts(ctx, ctx.framework_static_dir_mappings, &url_path).or_else(|| {
-        is_storybook_preview_html(from_file)
-            .then(|| resolve_through_mounts(ctx, ctx.static_dir_mappings, &url_path))
-            .flatten()
-    })
 }
 
 fn read_tsconfig_json(path: &Path) -> Option<Value> {
@@ -368,7 +290,7 @@ fn try_nearest_tsconfig_path_alias(
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    let style_context = style.loads_stylesheet() || uses_sass_lookup(style, from_file);
+    let lookup = style_lookup(style, from_file);
     let chain = local_tsconfig_chain(ctx, from_file);
     for tsconfig_path in chain.iter() {
         let Some(merged) = merged_tsconfig_cached(ctx, tsconfig_path) else {
@@ -379,8 +301,8 @@ fn try_nearest_tsconfig_path_alias(
         };
         // TypeScript tries the `baseUrl` of the same config when `paths`
         // resolves nothing.
-        return try_tsconfig_paths_from_config(ctx, &merged, &paths, specifier, style_context)
-            .or_else(|| try_tsconfig_base_url_from_config(ctx, &merged, specifier, style_context));
+        return try_tsconfig_paths_from_config(ctx, &merged, &paths, specifier, lookup)
+            .or_else(|| try_tsconfig_base_url_from_config(ctx, &merged, specifier, lookup));
     }
     for tsconfig_path in chain.iter() {
         let Some(merged) = merged_tsconfig_cached(ctx, tsconfig_path) else {
@@ -389,7 +311,7 @@ fn try_nearest_tsconfig_path_alias(
         if merged.compiler_option("baseUrl").is_none() {
             continue;
         }
-        return try_tsconfig_base_url_from_config(ctx, &merged, specifier, style_context);
+        return try_tsconfig_base_url_from_config(ctx, &merged, specifier, lookup);
     }
     None
 }
@@ -399,7 +321,7 @@ fn try_tsconfig_paths_from_config(
     merged: &MergedTsconfig,
     paths: &TsconfigPaths<'_>,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     let (_, capture, targets) = select_path_alias(paths.patterns, specifier)?;
     let targets = targets.as_array()?;
@@ -412,7 +334,7 @@ fn try_tsconfig_paths_from_config(
             let Some(absolute) = merged.resolve_path(&target, base) else {
                 continue;
             };
-            if let Some(result) = try_tsconfig_alias_target(ctx, &absolute, style_context) {
+            if let Some(result) = try_tsconfig_alias_target(ctx, &absolute, lookup) {
                 return Some(result);
             }
         }
@@ -454,40 +376,43 @@ fn try_tsconfig_base_url_from_config(
     ctx: &ResolveContext<'_>,
     merged: &MergedTsconfig,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if specifier.starts_with('.') || Path::new(specifier).is_absolute() {
         return None;
     }
     let base_dir = merged.path_option("baseUrl")?;
-    try_tsconfig_alias_target(ctx, &base_dir.join(specifier), style_context)
+    try_tsconfig_alias_target(ctx, &base_dir.join(specifier), lookup)
 }
 
 fn try_tsconfig_alias_target(
     ctx: &ResolveContext<'_>,
     target: &Path,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
-    if let Some(result) = resolve_tsconfig_alias_candidate(ctx, target) {
+    if let Some(result) = resolve_tsconfig_alias_candidate(ctx, target, lookup) {
         return Some(result);
     }
 
-    if let Some(result) = try_tsconfig_alias_extension_alias(ctx, target) {
+    if let Some(result) = try_tsconfig_alias_extension_alias(ctx, target, lookup) {
         return Some(result);
     }
 
-    if style_context && let Some(result) = try_tsconfig_alias_sass_target(ctx, target) {
+    if let Some(result) = stylesheet_candidates(target, lookup)
+        .iter()
+        .find_map(|candidate| resolve_tsconfig_alias_candidate(ctx, candidate, lookup))
+    {
         return Some(result);
     }
 
-    if let Some(result) = try_tsconfig_alias_directory(ctx, target, style_context) {
+    if let Some(result) = try_tsconfig_alias_directory(ctx, target, lookup) {
         return Some(result);
     }
 
     if should_probe_extensions(ctx, target) {
         for ext in ctx.extensions {
             if let Some(result) =
-                resolve_tsconfig_alias_candidate(ctx, &with_appended_extension(target, ext))
+                resolve_tsconfig_alias_candidate(ctx, &with_appended_extension(target, ext), lookup)
             {
                 return Some(result);
             }
@@ -497,73 +422,9 @@ fn try_tsconfig_alias_target(
     if target.extension().is_none() {
         for ext in ctx.extensions {
             let index = target.join(format!("index{ext}"));
-            if let Some(result) = resolve_tsconfig_alias_candidate(ctx, &index) {
+            if let Some(result) = resolve_tsconfig_alias_candidate(ctx, &index, lookup) {
                 return Some(result);
             }
-        }
-    }
-
-    None
-}
-
-/// Probe Sass's extension, partial, and directory-index conventions against an
-/// already-expanded tsconfig alias target.
-///
-/// This must only be called for stylesheet edges. JavaScript and TypeScript
-/// imports may use the same alias text, but `_name.scss` is not a valid module
-/// candidate in those contexts.
-fn try_tsconfig_alias_sass_target(
-    ctx: &ResolveContext<'_>,
-    target: &Path,
-) -> Option<ResolveResult> {
-    let style_extension = target
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "css" | "scss" | "sass"));
-
-    let filename = target.file_name()?.to_str()?;
-    let partial =
-        (!filename.starts_with('_')).then(|| target.with_file_name(format!("_{filename}")));
-
-    if style_extension {
-        if let Some(partial) = partial
-            && let Some(result) = resolve_tsconfig_alias_candidate(ctx, &partial)
-        {
-            return Some(result);
-        }
-        return None;
-    }
-
-    // Match the established Sass fallback order: exhaust direct, partial, and
-    // directory-index candidates for one extension before trying the next.
-    for extension in [".scss", ".sass"] {
-        if let Some(result) =
-            resolve_tsconfig_alias_candidate(ctx, &with_appended_extension(target, extension))
-        {
-            return Some(result);
-        }
-        if let Some(partial) = &partial
-            && let Some(result) =
-                resolve_tsconfig_alias_candidate(ctx, &with_appended_extension(partial, extension))
-        {
-            return Some(result);
-        }
-        for index in ["_index", "index"] {
-            if let Some(result) = resolve_tsconfig_alias_candidate(
-                ctx,
-                &with_appended_extension(&target.join(index), extension),
-            ) {
-                return Some(result);
-            }
-        }
-    }
-
-    for candidate in [
-        with_appended_extension(target, ".css"),
-        target.join("index.css"),
-    ] {
-        if let Some(result) = resolve_tsconfig_alias_candidate(ctx, &candidate) {
-            return Some(result);
         }
     }
 
@@ -584,7 +445,7 @@ fn should_probe_extensions(ctx: &ResolveContext<'_>, target: &Path) -> bool {
 fn try_tsconfig_alias_directory(
     ctx: &ResolveContext<'_>,
     target: &Path,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if !target.traced_is_dir() {
         return None;
@@ -592,8 +453,7 @@ fn try_tsconfig_alias_directory(
     if let Some(package_json) = read_json_file(&target.join("package.json")) {
         for field in ["module", "main"] {
             if let Some(entry) = package_json.get(field).and_then(Value::as_str)
-                && let Some(result) =
-                    try_tsconfig_alias_target(ctx, &target.join(entry), style_context)
+                && let Some(result) = try_tsconfig_alias_target(ctx, &target.join(entry), lookup)
             {
                 return Some(result);
             }
@@ -602,13 +462,14 @@ fn try_tsconfig_alias_directory(
     let parent = target.parent()?;
     let name = target.file_name()?.to_str()?;
     let relative = format!("./{name}");
-    let resolved = resolve_with_extension_policy(ctx, parent, &relative, style_context).ok()?;
-    resolve_tsconfig_alias_candidate(ctx, resolved.path())
+    let resolved = resolve_with_extension_policy(ctx, parent, &relative, lookup).ok()?;
+    resolve_tsconfig_alias_candidate(ctx, resolved.path(), lookup)
 }
 
 fn try_tsconfig_alias_extension_alias(
     ctx: &ResolveContext<'_>,
     target: &Path,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     let import_ext = target.extension().and_then(|ext| ext.to_str())?;
     if !matches!(import_ext, "js" | "jsx" | "mjs" | "cjs") {
@@ -620,7 +481,7 @@ fn try_tsconfig_alias_extension_alias(
         .filter(|ext| extension_alias_matches(import_ext, ext))
     {
         if let Some(result) =
-            resolve_tsconfig_alias_candidate(ctx, &with_exact_extension(target, ext))
+            resolve_tsconfig_alias_candidate(ctx, &with_exact_extension(target, ext), lookup)
         {
             return Some(result);
         }
@@ -628,10 +489,16 @@ fn try_tsconfig_alias_extension_alias(
     None
 }
 
+/// The file at `candidate`. Every lookup behind a tsconfig alias ends here, so
+/// a stylesheet import never selects a script through one.
 fn resolve_tsconfig_alias_candidate(
     ctx: &ResolveContext<'_>,
     candidate: &Path,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
+    if !lookup.accepts(candidate) {
+        return None;
+    }
     if let Some(&file_id) = ctx.raw_path_to_id.get(candidate) {
         return Some(ResolveResult::InternalModule(file_id));
     }
@@ -711,19 +578,17 @@ fn try_style_condition_package_resolution(
     specifier: &str,
     style: StyleImport,
 ) -> Option<ResolveResult> {
-    if !is_bare_style_package_reference(specifier) || !is_style_context(style, from_file) {
+    if !is_bare_style_package_reference(specifier) {
         return None;
     }
+    let resolver = ctx
+        .style_resolvers
+        .get(ctx.resolver, style_lookup(style, from_file))?;
 
     let ResolveFileAttempt::Resolved {
         resolution: resolved,
         ..
-    } = resolve_file_with_resolver_and_tsconfig_fallback(
-        ctx,
-        ctx.style_resolver,
-        from_file,
-        specifier,
-    )
+    } = resolve_file_with_resolver_and_tsconfig_fallback(ctx, resolver, from_file, specifier)
     else {
         return None;
     };
@@ -986,6 +851,15 @@ pub(super) fn resolve_specifier(
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
+    if style == StyleImport::CssFromSass {
+        // A bare path has the `./` prefix of a Sass path, so the CSS lookup alone
+        // can miss a package.
+        let target = resolve_specifier(ctx, from_file, specifier, StyleImport::Css);
+        if target.internal_file_id().is_some() || matches!(target, ResolveResult::ExternalFile(_)) {
+            return target;
+        }
+        return resolve_specifier(ctx, from_file, specifier, sass_import_of(from_file));
+    }
     let Some(request) = InlineLoaderRequest::parse(specifier) else {
         return resolve_plain_specifier(ctx, from_file, specifier, style);
     };
@@ -1010,7 +884,7 @@ pub(super) fn resolve_specifier(
                     ctx,
                     from_file,
                     specifier,
-                    style.loads_stylesheet()
+                    style_lookup(style, from_file)
                 ),
                 ResolveFileAttempt::Resolved { .. }
             )
@@ -1059,7 +933,7 @@ fn resolve_plain_specifier(
     if let Some((_mapped, base)) = mapped
         && (specifier.starts_with("./") || specifier.starts_with("../"))
     {
-        return try_import_map_relative(ctx, base, specifier, is_style_context(style, from_file))
+        return try_import_map_relative(ctx, base, specifier, style_lookup(style, from_file))
             .unwrap_or_else(|| ResolveResult::Unresolvable(specifier.to_string()));
     }
 
@@ -1097,13 +971,13 @@ fn try_import_map_relative(
     ctx: &ResolveContext<'_>,
     declaring_dir: &Path,
     relative: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     let config_file = declaring_dir.join("__fallow_import_map_resolve__");
     let ResolveFileAttempt::Resolved {
         resolution: resolved,
         ..
-    } = resolve_file_with_tsconfig_fallback(ctx, &config_file, relative, style_context)
+    } = resolve_file_with_tsconfig_fallback(ctx, &config_file, relative, lookup)
     else {
         return None;
     };
@@ -1121,7 +995,7 @@ fn try_pre_file_resolution_fallbacks(
     }
 
     if let Some(result) =
-        try_root_relative_specifier(ctx, from_file, specifier, style.loads_stylesheet())
+        try_root_relative_specifier(ctx, from_file, specifier, style_lookup(style, from_file))
     {
         return Some(result);
     }
@@ -1146,7 +1020,7 @@ fn resolve_file_or_failed(
         ctx,
         from_file,
         specifier,
-        style.loads_stylesheet(),
+        style_lookup(style, from_file),
     ) {
         LiteralOrOxcResolution::Literal {
             path,
@@ -1279,7 +1153,7 @@ fn self_reference_package_target(
     if matches_nearest_tsconfig_path_alias(ctx, from_file, specifier) {
         return None;
     }
-    match try_workspace_package_fallback(ctx, specifier, is_style_context(style, from_file))? {
+    match try_workspace_package_fallback(ctx, specifier, style_lookup(style, from_file))? {
         ResolveResult::InternalPackageModule {
             file_id: exported_file,
             package_name,
@@ -1371,6 +1245,11 @@ fn resolve_failed_regular_specifier(
     if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
         return result;
     }
+    // A scheme module needs no valid package name, and a stylesheet can import
+    // one too. A tsconfig alias with a colon keeps its missing target.
+    if is_bare && !matches_tsconfig_path_alias && has_custom_scheme(specifier) {
+        return ResolveResult::NpmPackage(extract_package_name(specifier));
+    }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
         return resolve_failed_css_style_subpath(
             ctx,
@@ -1449,12 +1328,9 @@ fn resolve_failed_alias_specifier(
     style: StyleImport,
     is_bare: bool,
 ) -> ResolveResult {
-    if let Some(result) = try_path_alias_fallback(
-        ctx,
-        from_file,
-        specifier,
-        is_style_context(style, from_file),
-    ) {
+    if let Some(result) =
+        try_path_alias_fallback(ctx, from_file, specifier, style_lookup(style, from_file))
+    {
         return result;
     }
     if is_bare
@@ -1495,7 +1371,9 @@ fn try_tsconfig_root_dirs(
             };
             for candidate_root in &roots {
                 let candidate = candidate_root.join(relative_dir).join(specifier);
-                if let Some(result) = try_tsconfig_alias_target(ctx, &candidate, false) {
+                if let Some(result) =
+                    try_tsconfig_alias_target(ctx, &candidate, StyleLookup::Script)
+                {
                     return Some(result);
                 }
             }
@@ -1538,11 +1416,10 @@ mod tests {
     use super::super::package_credit::package_usage_name_for_resolved_package;
     use super::super::tsconfig_scope::glob_values_match;
     use super::{
-        SpecifierNormalization, is_js_ts_extension, is_node_modules_path,
-        is_safe_static_dir_relative_path, is_style_file, matches_nearest_tsconfig_path_alias,
-        normalize_resolve_specifier, package_usage_name_for_external_bare_specifier,
-        path_alias_pattern_matches, resolve_tsconfig_reference_path, serves_static_dir_mounts,
-        should_preserve_node_modules_style_file, static_dir_relative_path, static_mount_url_path,
+        SpecifierNormalization, is_js_ts_extension, is_node_modules_path, is_style_file,
+        matches_nearest_tsconfig_path_alias, normalize_resolve_specifier,
+        package_usage_name_for_external_bare_specifier, path_alias_pattern_matches,
+        resolve_tsconfig_reference_path, should_preserve_node_modules_style_file,
         with_appended_extension, with_exact_extension,
     };
 
@@ -1608,20 +1485,6 @@ mod tests {
         assert!(!path_alias_pattern_matches("*", "@gen/foo"));
     }
 
-    #[test]
-    fn static_dir_relative_path_safety_rejects_escape_paths() {
-        assert!(is_safe_static_dir_relative_path("js/app.js"));
-        assert!(is_safe_static_dir_relative_path("style/index.css"));
-        assert!(!is_safe_static_dir_relative_path("../secret.js"));
-        assert!(!is_safe_static_dir_relative_path("/absolute.js"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn static_dir_relative_path_safety_rejects_windows_prefix() {
-        assert!(!is_safe_static_dir_relative_path("C:/secret.js"));
-    }
-
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     #[test]
     fn bare_directory_tsconfig_include_matches_nested_files() {
@@ -1678,7 +1541,7 @@ mod tests {
         .unwrap();
 
         let resolver = super::create_resolver(&project_root, &[], &[]);
-        let style_resolver = super::create_resolver(&project_root, &[], &["style".to_string()]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id = FxHashMap::default();
         let raw_path_to_id = FxHashMap::default();
@@ -1691,7 +1554,8 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &style_resolver,
+            style_resolvers: &style_resolvers,
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
@@ -1808,73 +1672,6 @@ mod tests {
             !specifier_matches_alias_prefix("~utils", "~"),
             "'~' prefix must NOT match '~utils' (no slash)"
         );
-    }
-
-    // ---- static_mount_url_path ----
-
-    #[test]
-    fn static_mount_url_path_root_relative_returns_unchanged() {
-        assert_eq!(
-            static_mount_url_path("/js/app.js"),
-            Some("/js/app.js".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_dot_slash_prepends_root() {
-        assert_eq!(
-            static_mount_url_path("./icons/logo.svg"),
-            Some("/icons/logo.svg".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_bare_prepends_root() {
-        assert_eq!(
-            static_mount_url_path("fonts/inter.woff2"),
-            Some("/fonts/inter.woff2".to_string())
-        );
-    }
-
-    #[test]
-    fn static_mount_url_path_parent_relative_returns_none() {
-        assert_eq!(static_mount_url_path("../escape.js"), None);
-    }
-
-    #[test]
-    fn static_mount_url_path_strips_query_before_prefix() {
-        assert_eq!(
-            static_mount_url_path("/js/app.js?v=1"),
-            Some("/js/app.js".to_string())
-        );
-    }
-
-    // ---- static_dir_relative_path (lines 439-449) ----
-
-    #[test]
-    fn static_dir_relative_path_root_mount_strips_leading_slash() {
-        assert_eq!(
-            static_dir_relative_path("/icons/logo.svg", "/"),
-            Some("icons/logo.svg")
-        );
-    }
-
-    #[test]
-    fn static_dir_relative_path_exact_mount_returns_empty() {
-        assert_eq!(static_dir_relative_path("/assets", "/assets"), Some(""));
-    }
-
-    #[test]
-    fn static_dir_relative_path_subdirectory_strips_mount_and_slash() {
-        assert_eq!(
-            static_dir_relative_path("/assets/logo.png", "/assets"),
-            Some("logo.png")
-        );
-    }
-
-    #[test]
-    fn static_dir_relative_path_non_matching_mount_returns_none() {
-        assert_eq!(static_dir_relative_path("/other/file.js", "/assets"), None);
     }
 
     // ---- is_node_modules_path (lines 1011-1016) ----
@@ -2073,26 +1870,6 @@ mod tests {
         );
     }
 
-    // ---- serves_static_dir_mounts ----
-
-    #[test]
-    fn serves_static_dir_mounts_accepts_any_html_document() {
-        for path in [
-            ".storybook/preview-head.html",
-            "src/app.html",
-            "public/index.html",
-        ] {
-            assert!(serves_static_dir_mounts(Path::new(path)), "{path}");
-        }
-    }
-
-    #[test]
-    fn serves_static_dir_mounts_rejects_non_html_importers() {
-        for path in ["src/main.ts", "src/App.svelte", "styles/app.css"] {
-            assert!(!serves_static_dir_mounts(Path::new(path)), "{path}");
-        }
-    }
-
     // ---- package_usage_name_for_resolved_package with path alias specifier ----
 
     #[test]
@@ -2101,16 +1878,6 @@ mod tests {
         let resolved = Path::new("/project/node_modules/some-pkg/utils/index.js");
         let name = package_usage_name_for_resolved_package(specifier, resolved, |_| false);
         assert_eq!(name, Some("some-pkg".to_string()));
-    }
-
-    // ---- static_dir_relative_path: mount without trailing slash subdir (line 447) ----
-
-    #[test]
-    fn static_dir_relative_path_prefix_collision_does_not_match() {
-        assert_eq!(
-            static_dir_relative_path("/assetsExtra/file.js", "/assets"),
-            None
-        );
     }
 
     // ---- glob_values_match: a stray bracket is literal text ----
@@ -2177,7 +1944,7 @@ mod tests {
         f: F,
     ) {
         let resolver = super::create_resolver(root, &[], &[]);
-        let style_resolver = super::create_resolver(root, &[], &["style".to_string()]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id: FxHashMap<&Path, FileId> = files.iter().copied().collect();
         let raw_path_to_id = path_to_id.clone();
@@ -2190,7 +1957,8 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &style_resolver,
+            style_resolvers: &style_resolvers,
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
@@ -2269,7 +2037,7 @@ mod tests {
                 ctx,
                 &root.join("src/index.ts"),
                 "node:path",
-                false,
+                crate::resolve::style_context::StyleLookup::Script,
             );
             let super::ResolveFileAttempt::Resolved { resolution, .. } = attempt else {
                 panic!("explicit node:path alias must resolve");
@@ -2284,18 +2052,33 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn node_protocol_tsconfig_remaps_use_script_priority_and_asset_fallback() {
-        for (paths, with_script, expected) in [
-            (r#"{"node:path":["./src/path"]}"#, true, "src/path/index.ts"),
-            (r#"{"node:path":["./src/path"]}"#, false, "src/path.vue"),
-            (r#"{"*":["./src/path"]}"#, true, "src/path/index.ts"),
-            (r#"{"*":["./src/path"]}"#, false, "src/path.vue"),
+        for (paths, with_modules, expected, expected_style) in [
+            (
+                r#"{"node:path":["./src/path"]}"#,
+                true,
+                "src/path/index.ts",
+                Some("src/path.css"),
+            ),
+            (
+                r#"{"node:path":["./src/path"]}"#,
+                false,
+                "src/path.vue",
+                None,
+            ),
+            (
+                r#"{"*":["./src/path"]}"#,
+                true,
+                "src/path/index.ts",
+                Some("src/path.css"),
+            ),
+            (r#"{"*":["./src/path"]}"#, false, "src/path.vue", None),
         ] {
             let temp = tempdir().unwrap();
             let root = temp.path();
             fs::create_dir_all(root.join("src")).unwrap();
             fs::write(root.join("src/index.ts"), "").unwrap();
             fs::write(root.join("src/path.vue"), "<template />").unwrap();
-            if with_script {
+            if with_modules {
                 fs::create_dir_all(root.join("src/path")).unwrap();
                 fs::write(root.join("src/path.css"), "body {}").unwrap();
                 fs::write(root.join("src/path/index.ts"), "export const used = 1;").unwrap();
@@ -2311,7 +2094,7 @@ mod tests {
                     ctx,
                     &root.join("src/index.ts"),
                     "node:path",
-                    false,
+                    crate::resolve::style_context::StyleLookup::Script,
                 );
                 let super::ResolveFileAttempt::Resolved { resolution, .. } = attempt else {
                     panic!("node:path alias must resolve: {paths}");
@@ -2327,18 +2110,22 @@ mod tests {
                         ctx,
                         &root.join("src/index.ts"),
                         "node:path",
-                        true,
+                        crate::resolve::style_context::StyleLookup::Css,
                     )
                 });
-                let super::ResolveFileAttempt::Resolved { resolution, .. } = style else {
-                    panic!("stylesheet node:path alias must resolve: {paths}");
+                let selected = match style {
+                    super::ResolveFileAttempt::Resolved { resolution, .. } => {
+                        Some(dunce::canonicalize(resolution.path()).unwrap())
+                    }
+                    super::ResolveFileAttempt::Failed { .. } => None,
                 };
                 assert_eq!(
-                    dunce::canonicalize(resolution.path()).unwrap(),
-                    dunce::canonicalize(root.join("src/path.vue")).unwrap(),
+                    selected,
+                    expected_style.map(|path| dunce::canonicalize(root.join(path)).unwrap()),
                     "{paths}"
                 );
-                assert_eq!(work.oxc_resolve_calls, 1);
+                // The broad lookup runs only when no stylesheet matches.
+                assert_eq!(work.oxc_resolve_calls, if with_modules { 1 } else { 2 });
             });
         }
     }

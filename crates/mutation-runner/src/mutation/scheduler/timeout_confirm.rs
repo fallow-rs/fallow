@@ -166,6 +166,11 @@ pub(super) fn retry_suspects(
         if runner.config.journal.is_some()
             && let Some(first) = firsts.get(&job.id)
             && let RetryDecision::Final(verdict) = first.retry(job, attempt)
+            && !runner.holds_kill(
+                matches!(first.status, MutantStatus::Survived | MutantStatus::Pending),
+                job,
+                attempt,
+            )
         {
             journal_verdict(runner.config, job, attempt, verdict);
         }
@@ -300,6 +305,14 @@ fn confirm_retries(
         if runner.config.journal.is_some()
             && let Some(entry) = pending.get(&job.id)
             && let RetryDecision::Final(verdict) = entry.confirm(job, attempt)
+            && !runner.holds_kill(
+                entry
+                    .attempts
+                    .iter()
+                    .any(|earlier| earlier.status == MutantStatus::Survived),
+                job,
+                attempt,
+            )
         {
             journal_verdict(runner.config, job, attempt, verdict);
         }

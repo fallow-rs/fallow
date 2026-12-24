@@ -17,7 +17,7 @@ use super::fallbacks::normalize_path_lexically;
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_tsconfig_fallback, skip_platform_self_resolution,
 };
-use super::style_context::is_style_file;
+use super::style_context::StyleLookup;
 use super::types::ResolveContext;
 use crate::read_trace::TracedPath;
 
@@ -44,9 +44,9 @@ pub(super) fn resolve_file_with_literal_question_mark(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    lookup: StyleLookup,
 ) -> LiteralOrOxcResolution {
-    let style_context = from_style || is_style_file(from_file);
+    let style_context = lookup != StyleLookup::Script;
     if let Some(path) =
         try_literal_question_mark_before_oxc(ctx, from_file, specifier, style_context)
     {
@@ -55,7 +55,7 @@ pub(super) fn resolve_file_with_literal_question_mark(
             used_tsconfig_fallback: false,
         };
     }
-    match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style) {
+    match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, lookup) {
         ResolveFileAttempt::Resolved {
             resolution,
             used_tsconfig_fallback,
@@ -434,7 +434,7 @@ mod tests {
         f: F,
     ) {
         let resolver = specifier::create_resolver(root, &[], &[]);
-        let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let script_resolver = specifier::create_script_resolver(&resolver);
         let extensions = react_native::build_extensions(&[]);
         let condition_names = react_native::build_condition_names(&[], &[]);
@@ -457,7 +457,8 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &style_resolver,
+            style_resolvers: &style_resolvers,
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &extensions,
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,

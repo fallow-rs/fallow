@@ -30,7 +30,7 @@ fn is_node_module_source(source: &StringLiteral<'_>) -> bool {
     NODE_MODULE_SOURCES.contains(&source.value.text().as_ref())
 }
 
-fn is_import_meta_url(expr: &Expression<'_>) -> bool {
+pub(super) fn is_import_meta_url(expr: &Expression<'_>) -> bool {
     let Expression::StaticMemberExpression(member) = expr else {
         return false;
     };

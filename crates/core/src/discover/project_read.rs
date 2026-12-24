@@ -104,10 +104,12 @@ std::thread_local! {
 /// [`fallow_io::read_guard::read_bytes_inside`] below the scope base of
 /// `root`.
 fn read_inside_scope(root: &Path, path: &Path) -> Option<Vec<u8>> {
-    if path.is_absolute() && is_listed_absent(path) {
+    let (base, resolved) = resolved_scope_base(root);
+    // A path from a config can point outside the scope, and the listing must
+    // not read a directory there.
+    if path.is_absolute() && is_plain_below(&base, path) && is_listed_absent(path) {
         return None;
     }
-    let (base, resolved) = resolved_scope_base(root);
     read_inside_scope_with_base(&base, resolved.as_deref(), path)
 }
 

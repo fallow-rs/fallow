@@ -55,6 +55,7 @@ pub use reach_select::{
 };
 pub mod modes;
 mod retry_set;
+mod serial_repeat;
 mod split;
 pub mod targets;
 mod unreliable;
@@ -1369,6 +1370,9 @@ fn run_phase(
         .concurrency
         .max(1)
         .min(split::capacity(&jobs, runner.index.is_some(), runner.caps).max(1));
+    if workers > 1 {
+        runner.memo.parallel.store(true, Ordering::Relaxed);
+    }
     let total = jobs.len();
     let jobs: VecDeque<Job> = jobs.into();
     runner.memo.checks.count_jobs(&jobs, facts);
@@ -1890,6 +1894,9 @@ pub fn run_schedule_with_progress(
         timeout_confirm::retry_suspects(runner, &facts, suspects, first_runs, &mut outcome)?;
         outcome.timings.retry = config.clock.now().saturating_duration_since(retry_started);
     }
+    let repeat_started = config.clock.now();
+    serial_repeat::repeat_doubtful_kills(runner, &facts, &mut outcome)?;
+    outcome.timings.retry += config.clock.now().saturating_duration_since(repeat_started);
     start.restore_covering(&mut outcome);
     overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
     unreliable::mark_unreliable_run(plan, &facts, &mut outcome, &memo);

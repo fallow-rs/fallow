@@ -1247,7 +1247,10 @@ fn statement_returns_class_instance(stmt: &Statement<'_>, class_name: Option<&st
     is_self_construction_expression(expr, class_name)
 }
 
-fn is_self_construction_expression(expr: &Expression<'_>, class_name: Option<&str>) -> bool {
+pub(super) fn is_self_construction_expression(
+    expr: &Expression<'_>,
+    class_name: Option<&str>,
+) -> bool {
     let Expression::NewExpression(new_expr) = expr else {
         return false;
     };

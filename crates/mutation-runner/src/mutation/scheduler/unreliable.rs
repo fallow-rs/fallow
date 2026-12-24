@@ -109,6 +109,27 @@ impl DryRunFacts {
 }
 
 impl ControlMemo {
+    /// Each test that contradicts the dry run.
+    pub(super) fn contradicted_tests(&self) -> Vec<String> {
+        self.contradicted
+            .lock()
+            .map(|contradicted| contradicted.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Adds the contradicted and the repeated tests of `other`, the memo of a
+    /// later phase of the same run.
+    pub(super) fn add_baseline_evidence(&self, other: &Self) {
+        if let (Ok(mut to), Ok(from)) = (self.contradicted.lock(), other.contradicted.lock()) {
+            for (test, failure) in from.iter() {
+                to.entry(test.clone()).or_insert_with(|| failure.clone());
+            }
+        }
+        if let (Ok(mut to), Ok(from)) = (self.repeated.lock(), other.repeated.lock()) {
+            to.extend(from.iter().cloned());
+        }
+    }
+
     /// The tests that contradict the dry run and that can pass more than one
     /// time.
     fn unreliable_tests(&self) -> ContradictedTests {

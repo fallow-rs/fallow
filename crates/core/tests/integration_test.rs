@@ -787,6 +787,8 @@ mod playwright_fixture_new_receiver;
 mod playwright_reporter_global_setup;
 #[path = "integration_test/playwright_test_dir.rs"]
 mod playwright_test_dir;
+#[path = "integration_test/public_worker_urls.rs"]
+mod public_worker_urls;
 #[path = "integration_test/script_multiplexers.rs"]
 mod script_multiplexers;
 #[path = "integration_test/shell_command_substitution.rs"]
@@ -970,6 +972,8 @@ mod issue_6247_build_output_entry_unmapped;
 mod issue_6547_package_augmentation;
 #[path = "integration_test/issue_704_auto_import_components.rs"]
 mod issue_704_auto_import_components;
+#[path = "integration_test/issue_7239_tool_config_files.rs"]
+mod issue_7239_tool_config_files;
 #[path = "integration_test/issue_739_script_auto_imports.rs"]
 mod issue_739_script_auto_imports;
 #[path = "integration_test/issue_740_pinia_store_auto_imports.rs"]
@@ -978,6 +982,8 @@ mod issue_740_pinia_store_auto_imports;
 mod issue_744_tsdown_config;
 #[path = "integration_test/jasmine_plugin.rs"]
 mod jasmine_plugin;
+#[path = "integration_test/liveblocks_config.rs"]
+mod liveblocks_config;
 #[path = "integration_test/mise_plugin.rs"]
 mod mise_plugin;
 #[path = "integration_test/namespace_class_static_member.rs"]

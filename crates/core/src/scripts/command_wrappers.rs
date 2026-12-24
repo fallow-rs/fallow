@@ -511,8 +511,9 @@ pub(super) fn inline_commands<'a>(
     (!inline.commands.is_empty() || !inline.script_names.is_empty()).then_some(inline)
 }
 
-/// The commands of `start-server-and-test`, whose arguments are
-/// `[start] <url> <test>` or `<start> <url> <start> <url> <test>`.
+/// The commands of `start-server-and-test`, whose arguments are `<url> <test>`,
+/// `<start> <url>`, `<start> <url> <test>` or
+/// `<start> <url> <start> <url> <test>`.
 fn server_test_commands<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut positionals = Vec::new();
     let mut iter = args.iter().copied();
@@ -524,11 +525,28 @@ fn server_test_commands<'a>(args: &[&'a str]) -> Vec<&'a str> {
         }
     }
     match positionals[..] {
+        [start, url] if is_url_or_port(url) => vec![start],
         [_, test] => vec![test],
         [start, _, test] => vec![start, test],
         [first, _, second, _, test] => vec![first, second, test],
         _ => Vec::new(),
     }
+}
+
+/// Whether `start-server-and-test` waits for `arg`: `3000`, `:3000`,
+/// `localhost:3000/health`, `http-get:3000`. A quoted command that holds a URL
+/// is not one.
+fn is_url_or_port(arg: &str) -> bool {
+    const METHODS: [&str; 3] = ["get", "head", "options"];
+    let method = arg
+        .strip_prefix("http-")
+        .or_else(|| arg.strip_prefix("https-"));
+    let port = arg.strip_prefix(':').unwrap_or(arg);
+    !arg.contains(char::is_whitespace)
+        && (arg.contains("://")
+            || arg.starts_with("localhost")
+            || method.is_some_and(|rest| METHODS.iter().any(|name| rest.starts_with(name)))
+            || port.starts_with(|ch: char| ch.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -613,6 +631,8 @@ mod tests {
             "start-server-and-test dev 3000 \"mocha --exit\"",
             "start-server-and-test dev localhost:3000/health mocha",
             "start-server-and-test 3000 \"mocha --exit\"",
+            "start-server-and-test 3000 \"mocha http://localhost\"",
+            "server-test \"mocha --exit\" 3000",
             "cross-env-shell \"mocha --exit\"",
             "cross-env-shell A=1 mocha",
             "cross-env-shell A=1 \"tsc && mocha\"",

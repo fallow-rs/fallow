@@ -39,6 +39,10 @@ define_plugin! {
             "root",
         );
 
+        for alias_path in [["resolve", "alias"], ["source", "alias"]] {
+            super::webpack::push_path_aliases(&mut result, ast, root, &alias_path);
+        }
+
         let plugin_requires = ast.require_strings("plugins");
         for dep in &plugin_requires {
             result

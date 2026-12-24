@@ -1143,10 +1143,12 @@ test("MSRV CI fetches locked dependencies with patched Cargo before offline comp
   assert.ok(msrvJob.indexOf(fetch) < msrvJob.indexOf(compile), "fetch runs before compilation");
 });
 
-test("release runs Windows correctness and lifecycle verification without credentials", () => {
+test("release runs the Windows tests, NAPI and lint checks without credentials", () => {
   const releaseWorkflow = readWorkflow(".github/workflows/release.yml");
   const validationWorkflow = readWorkflow(".github/workflows/release-validation.yml");
   const job = indentedBlock(validationWorkflow, "windows-verify", 2);
+  const napiJob = indentedBlock(validationWorkflow, "windows-napi", 2);
+  const lintJob = indentedBlock(validationWorkflow, "windows-lint", 2);
   const vscodePackageJob = indentedBlock(validationWorkflow, "vscode-package-targets", 2);
   const vscodeTargetJob = indentedBlock(validationWorkflow, "vscode-target-host", 2);
   const buildJob = indentedBlock(releaseWorkflow, "build", 2);
@@ -1154,23 +1156,53 @@ test("release runs Windows correctness and lifecycle verification without creden
   assert.match(buildJob, /target: x86_64-pc-windows-msvc/);
   assert.match(buildJob, /target: aarch64-pc-windows-msvc/);
   assert.match(buildJob, /os: windows-11-arm/);
-  assert.match(job, /runs-on: windows-latest/);
-  assert.match(job, /permissions:\n\s+contents: read/);
-  assert.doesNotMatch(job, /id-token: write|contents: write|secrets\./);
-  assert.match(job, /npm --prefix npm\/fallow test/);
+  for (const windowsJob of [job, napiJob, lintJob]) {
+    assert.match(windowsJob, /runs-on: windows-latest/);
+    assert.match(windowsJob, /permissions:\n\s+contents: read/);
+    assert.doesNotMatch(windowsJob, /id-token: write|contents: write|secrets\./);
+    assert.doesNotMatch(windowsJob, /continue-on-error|^ {4}needs:/mu);
+    assert.ok(
+      windowsJob.includes(
+        "    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}\n",
+      ),
+    );
+    assert.match(windowsJob, /run: git diff --exit-code/);
+  }
+  assert.match(lintJob, /npm --prefix npm\/fallow test/);
+  assert.match(lintJob, /windows-child-process\.test\.mjs/);
   assert.match(
     job,
     /name: Install type-aware sidecar dependencies[\s\S]*npm ci --prefix tools\/type-aware-sidecar --no-audit --no-fund --ignore-scripts[\s\S]*name: Run workspace tests/,
   );
-  assert.match(job, /cargo test --workspace --no-fail-fast --lib --bins --tests --examples/);
+  // The partitions of the matrix must cover the whole suite, and each step
+  // that one partition runs must name a partition of the matrix.
+  const partitions = job.match(/^ {8}partition: \[([\d, ]+)\]$/mu)[1].split(", ");
+  assert.deepEqual(
+    partitions,
+    partitions.map((_, index) => String(index + 1)),
+  );
+  assert.ok(
+    job.includes(
+      `run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:\${{ matrix.partition }}/${partitions.length}\n`,
+    ),
+  );
+  assert.match(job, /fail-fast: false/);
+  for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == (\d+)/gmu)) {
+    assert.ok(partitions.includes(partition), `partition ${partition} is in the matrix`);
+  }
   assert.match(
     job,
     /cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key/,
   );
-  assert.match(job, /cargo clippy --workspace --all-targets -- -D warnings/);
-  assert.match(job, /cargo fmt --all -- --check/);
-  assert.match(job, /npm run publish:prepare/);
-  assert.match(job, /cd crates\/napi && npm test/);
+  assert.match(lintJob, /cargo test -p fallow-cli --features schema-emit/);
+  assert.match(lintJob, /node --test scripts\/subgenerator-staging\.test\.mjs/);
+  assert.match(lintJob, /npm run generate:contracts:check/);
+  assert.match(lintJob, /cargo clippy --workspace --all-targets -- -D warnings/);
+  assert.match(lintJob, /cargo clippy -p fallow-cli --features test-sidecar-key/);
+  assert.match(lintJob, /cargo clippy -p fallow-cli --features schema-emit/);
+  assert.match(lintJob, /cargo fmt --all -- --check/);
+  assert.match(napiJob, /npm run publish:prepare/);
+  assert.match(napiJob, /cd crates\/napi && npm test/);
   assert.match(
     vscodeTargetJob,
     /name: Initialize pnpm store on Windows[\s\S]*if: runner\.os == 'Windows'[\s\S]*pnpm store path --silent[\s\S]*New-Item -ItemType Directory -Force -Path \$store/,
@@ -1183,8 +1215,8 @@ test("release runs Windows correctness and lifecycle verification without creden
   assert.match(vscodePackageJob, /name: validation-vscode-targets/);
   assert.match(vscodePackageJob, /test:packaging/);
   assert.doesNotMatch(vscodePackageJob, /name: fallow-vscode-targets/);
-  assert.match(job, /type-aware-windows-candidate-smoke\.mjs/);
-  assert.match(job, /FALLOW_CANDIDATE_BIN:/);
+  assert.match(lintJob, /type-aware-windows-candidate-smoke\.mjs/);
+  assert.match(lintJob, /FALLOW_CANDIDATE_BIN:/);
   assert.match(job, /audit_orphan_sweep_removes_dead_pid_worktree/);
   assert.match(job, /run_fallow_timeout_terminates_and_reaps_windows_job_tree/);
 });
@@ -1272,7 +1304,6 @@ test("workflows without a push trigger never save a Rust cache", () => {
     );
     if (triggers.includes("push") || KEEPS_CACHE.has(file)) continue;
     checked.push(file);
-    const expected = SAVE_IF.get(file) ?? "'false'";
     const lines = workflow.split("\n");
     let steps = 0;
     lines.forEach((line, index) => {
@@ -1287,6 +1318,9 @@ test("workflows without a push trigger never save a Rust cache", () => {
         body.push(next);
       }
       // The input sits in the `with:` block, two levels below the list item.
+      // Only the ci.yml job that owns a shared entry saves it.
+      const shared = body.some((next) => /^ *shared-key: /u.test(next));
+      const expected = shared ? "'false'" : (SAVE_IF.get(file) ?? "'false'");
       const input = `${" ".repeat(item + 4)}save-if: ${expected}`;
       assert.ok(body.includes(input), `${file}:${index + 1} needs ${input.trim()}`);
     });

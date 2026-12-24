@@ -21,6 +21,7 @@ use oxc_span::SourceType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::asset_url::normalize_asset_url;
+use crate::css_imports::StyleSyntax;
 use crate::parse::compute_import_binding_usage;
 use crate::sfc_blocks::{script_blocks, style_blocks};
 use crate::sfc_template::{SfcKind, collect_template_usage_with_bound_targets};
@@ -868,18 +869,19 @@ fn add_script_src_import(module: &mut ModuleInfo, source: &str, source_span: Opt
 /// CSS. `less`, `stylus`, and `postcss` bodies are NOT scanned because their
 /// import syntax differs (`@import (reference)` modifiers, etc.); their
 /// `<style src="...">` references are still seeded.
-fn style_lang_is_scss(lang: Option<&str>) -> bool {
-    matches!(lang, Some("scss" | "sass"))
-}
-
-fn style_lang_is_css_like(lang: Option<&str>) -> bool {
-    lang.is_none() || matches!(lang, Some("css"))
+fn scanned_style_syntax(lang: Option<&str>) -> Option<StyleSyntax> {
+    match lang {
+        None | Some("css") => Some(StyleSyntax::Css),
+        Some("scss") => Some(StyleSyntax::Scss),
+        Some("sass") => Some(StyleSyntax::Sass),
+        Some(_) => None,
+    }
 }
 
 fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
-    let lang = style.lang.as_deref();
-    let is_scss = style_lang_is_scss(lang);
-    let syntax = if is_scss {
+    let syntax = scanned_style_syntax(style.lang.as_deref());
+    let is_scss = syntax.is_some_and(StyleSyntax::is_preprocessor);
+    let block_style = if is_scss {
         StyleImport::Sass
     } else {
         StyleImport::Css
@@ -893,22 +895,22 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(span, span, oxc_span::Span::default())
-            .with_style(syntax),
+            .with_style(block_style),
         );
     }
 
-    if !is_scss && !style_lang_is_css_like(lang) {
+    let Some(syntax) = syntax else {
         return;
-    }
+    };
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
     let mut plugin_load_overrides = Vec::new();
-    for source in crate::css::import_sources_from_masked(&masked, is_scss) {
+    for source in crate::css_imports::import_sources_from_masked(&masked, syntax) {
         let source_span = Span::new(
             style.byte_offset as u32 + source.span.start,
             style.byte_offset as u32 + source.span.end,
         );
-        if source.is_plugin {
+        if source.style == StyleImport::Plugin {
             plugin_load_overrides.push(SemanticFact::ImportLoadKindOverride(
                 ImportLoadKindOverrideFact {
                     span_start: source_span.start,
@@ -919,7 +921,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
         combined.imports.push(
             ImportInfo::new(
                 source.normalized,
-                if source.is_plugin {
+                if source.style == StyleImport::Plugin {
                     ImportedName::Default
                 } else {
                     ImportedName::SideEffect
@@ -927,7 +929,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(source_span, source_span, oxc_span::Span::default())
-            .with_style(syntax.or_plugin(source.is_plugin)),
+            .with_style(source.style.or(block_style)),
         );
     }
     if !plugin_load_overrides.is_empty() {

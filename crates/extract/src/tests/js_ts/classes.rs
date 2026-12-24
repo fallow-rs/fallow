@@ -1065,6 +1065,63 @@ fn static_method_returning_conditional_expression_is_not_flagged() {
     );
 }
 
+/// The `set` method of a runed `Context` returns its argument. The `set` of
+/// another local object can return anything.
+#[test]
+fn static_method_that_puts_the_instance_into_a_context_returns_it() {
+    for (imports, contexts, params, result, is_factory) in [
+        (
+            "",
+            "const A = new Context('a');",
+            "",
+            "A.set(new Self())",
+            true,
+        ),
+        (
+            "",
+            "const A = new Context('a'); export const B = new Context('b');",
+            "",
+            "A.set(B.set(new Self()))",
+            true,
+        ),
+        (
+            "import { A } from './a';",
+            "",
+            "",
+            "A.set(new Self())",
+            true,
+        ),
+        (
+            "",
+            "const A = { set: (v) => ({}) };",
+            "",
+            "A.set(new Self())",
+            false,
+        ),
+        (
+            "",
+            "const A = new Context('a');",
+            "A",
+            "A.set(new Self())",
+            false,
+        ),
+        ("", "const A = new Context('a');", "", "A.set(other)", false),
+    ] {
+        let source = format!(
+            "import {{ Context }} from 'runed'; {imports}\n\
+             export class Self {{ static create({params}) {{ return {result}; }} }}\n{contexts}"
+        );
+        let info = parse_source(&source);
+        let create = info
+            .exports
+            .iter()
+            .flat_map(|export| export.members())
+            .find(|member| member.name == "create")
+            .expect("create member");
+        assert_eq!(create.is_instance_returning_static, is_factory, "{source}");
+    }
+}
+
 #[test]
 fn factory_call_candidate_with_unknown_object_is_dropped() {
     let info = parse_source(
@@ -1072,6 +1129,29 @@ fn factory_call_candidate_with_unknown_object_is_dropped() {
         n.toString();",
     );
     assert!(factory_call_member_facts(&info).is_empty());
+}
+
+/// A parameter hides an imported class. A lazy import next to a type-only
+/// import gives the class again.
+#[test]
+fn a_static_factory_call_follows_the_import_and_not_a_parameter() {
+    for (source, reads) in [
+        (
+            "import { Store } from './s'; const s = Store.create(); s.save();",
+            1,
+        ),
+        (
+            "import { Store } from './s'; (Store) => { const s = Store.create(); s.save(); };",
+            0,
+        ),
+        (
+            "import type { Store } from './s'; async () => { const { Store } = await import('./s'); const s = Store.create(); s.save(); };",
+            1,
+        ),
+    ] {
+        let info = parse_source(source);
+        assert_eq!(factory_call_member_facts(&info).len(), reads, "{source}");
+    }
 }
 
 /// Regression test for issue #839: `declare` ambient class properties must not

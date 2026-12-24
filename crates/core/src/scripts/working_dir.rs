@@ -308,6 +308,15 @@ impl ScriptCatalog {
         join_dir(&self.base_dir, &self.scripts_dir)
     }
 
+    /// Whether the package whose scripts this catalog holds is the root package
+    /// or a workspace package.
+    pub(super) fn is_in_workspace(&self) -> bool {
+        self.workspaces
+            .as_deref()
+            .zip(self.package_of_scripts())
+            .is_some_and(|(workspaces, dir)| workspaces.find_dir(&dir).is_some())
+    }
+
     /// The nearest directory at or above `dir` with a `package.json`.
     fn nearest_manifest_dir(&self, dir: &str) -> Option<String> {
         let workspaces = self.workspaces.as_deref()?;

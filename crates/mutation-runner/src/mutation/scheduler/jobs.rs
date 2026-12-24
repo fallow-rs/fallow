@@ -238,7 +238,7 @@ fn prepare_job(
     clippy::too_many_arguments,
     reason = "internal job builder factored out of build_jobs"
 )]
-fn build_job(
+pub(super) fn build_job(
     id: String,
     facts: &DryRunFacts,
     tests: Vec<String>,

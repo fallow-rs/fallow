@@ -13,9 +13,14 @@ use super::{
 pub fn referenced_package_scripts(command: &str, catalog: &ScriptCatalog) -> FxHashSet<String> {
     let mut names = FxHashSet::default();
     let is_plain_list = catalog.read_plain_list(command, |located, in_dir| {
-        // The scripts of another package have a scope of their own.
         if in_dir.package_of_scripts() == catalog.package_of_scripts() {
             add_called_scripts(located.text, in_dir, &mut names);
+        } else if !in_dir.is_in_workspace() {
+            // The scripts of another package have a scope of their own. No
+            // walk reads the ones of a package outside the workspace, and
+            // they can call back into this package. So a script with the same
+            // name counts as called.
+            add_called_scripts(located.text, catalog, &mut names);
         }
     });
     if !is_plain_list {
@@ -146,4 +151,44 @@ fn add_workspace_scripts(
             .filter(|package| package.scripts().contains_key(invocation.name))
             .map(|package| (package.dir().to_string(), invocation.name.to_string())),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::super::WorkspacePackages;
+    use super::*;
+
+    /// The script of a package outside the workspace can call back into the
+    /// calling package, and no walk reads it (issue #7435).
+    #[test]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the scripts of a package are a std HashMap"
+    )]
+    fn a_cd_hides_a_same_named_script_only_for_a_workspace_package() {
+        use std::collections::HashMap;
+
+        let project = tempfile::tempdir().expect("temp dir");
+        for dir in ["web", "outside"] {
+            let dir = project.path().join(dir);
+            std::fs::create_dir_all(&dir).expect("directory");
+            std::fs::write(
+                dir.join("package.json"),
+                r#"{"scripts":{"task":"cd .. && npm run task"}}"#,
+            )
+            .expect("manifest");
+        }
+        let scripts = HashMap::from([("task".to_string(), "node root.js".to_string())]);
+        let mut packages = WorkspacePackages::default();
+        packages.add_root("root", Some(&scripts));
+        packages.add("web", "web", Some(&scripts));
+        let packages = packages.with_project_root(project.path());
+        let catalog = ScriptCatalog::from_scripts(&scripts).with_workspaces(Arc::new(packages), "");
+
+        let called = |script| referenced_package_scripts(script, &catalog);
+        assert!(called("cd web && npm run task").is_empty());
+        assert!(called("cd outside && npm run task").contains("task"));
+    }
 }

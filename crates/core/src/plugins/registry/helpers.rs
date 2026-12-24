@@ -78,8 +78,10 @@ impl PluginResult {
     const fn has_no_paths(&self) -> bool {
         self.always_used_files.is_empty()
             && self.path_aliases.is_empty()
+            && self.scoped_path_aliases.is_empty()
             && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
+            && self.marked_files.is_empty()
             && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
@@ -516,7 +518,7 @@ impl ConfigCandidateIndex {
     fn dirs_under<'a>(
         &'a self,
         root: &'a Path,
-    ) -> impl Iterator<Item = &'a FxHashSet<OsString>> + 'a {
+    ) -> impl Iterator<Item = (&'a Path, &'a FxHashSet<OsString>)> + 'a {
         let sorted = self.sorted_dirs.get_or_init(|| {
             let mut sorted: Vec<PathBuf> = self.dirs.keys().cloned().collect();
             sorted.sort_unstable();
@@ -529,7 +531,7 @@ impl ConfigCandidateIndex {
                 count_dir_check();
                 dir.starts_with(root)
             })
-            .filter_map(|dir| self.dirs.get(dir))
+            .filter_map(|dir| Some((dir.as_path(), self.dirs.get(dir)?)))
     }
 
     /// Whether the discovery walk collected the file at `path`.
@@ -555,7 +557,20 @@ impl ConfigCandidateIndex {
     /// workspace subdirectory) without a recursive filesystem walk.
     #[must_use]
     pub(crate) fn any_descendant_contains(&self, root: &Path, name: &OsStr) -> bool {
-        self.dirs_under(root).any(|names| names.contains(name))
+        self.descendant_dirs_with(root, name).next().is_some()
+    }
+
+    /// The directories at or below `root` that contain a file named `name`,
+    /// per the files the discovery walk collected. Lets a plugin read each
+    /// candidate config before it activates.
+    pub(crate) fn descendant_dirs_with<'a>(
+        &'a self,
+        root: &'a Path,
+        name: &'a OsStr,
+    ) -> impl Iterator<Item = &'a Path> + 'a {
+        self.dirs_under(root)
+            .filter(move |(_, names)| names.contains(name))
+            .map(|(dir, _)| dir)
     }
 
     /// Whether any directory at or below `root` contains a file whose name
@@ -570,7 +585,7 @@ impl ConfigCandidateIndex {
         matcher: &fallow_config::PathMatcher,
     ) -> bool {
         self.dirs_under(root)
-            .any(|names| names.iter().any(|name| matcher.is_match(Path::new(name))))
+            .any(|(_, names)| names.iter().any(|name| matcher.is_match(Path::new(name))))
     }
 
     /// The file names that the discovery walk collected in the directory `dir`.
@@ -1182,6 +1197,13 @@ fn merge_path_aliases(
         );
 }
 
+/// Each value of a plugin with the name of the plugin.
+fn with_plugin<T>(values: Vec<T>, pname: &str) -> impl Iterator<Item = (T, String)> {
+    values
+        .into_iter()
+        .map(move |value| (value, pname.to_string()))
+}
+
 /// Merge a validated `PluginResult`'s payload fields into the aggregate, applying
 /// the per-plugin `replace_*` semantics for entry patterns, used-export rules,
 /// and path aliases.
@@ -1211,12 +1233,9 @@ fn merge_plugin_result_fields(
         &mut result.required_dependencies,
         plugin_result.required_dependencies,
     );
-    result.discovered_always_used.extend(
-        plugin_result
-            .always_used_files
-            .into_iter()
-            .map(|p| (p, pname.to_string())),
-    );
+    result
+        .discovered_always_used
+        .extend(with_plugin(plugin_result.always_used_files, pname));
     merge_path_aliases(
         plugin_result.path_aliases,
         plugin_result.checked_alias_prefixes,
@@ -1225,13 +1244,19 @@ fn merge_plugin_result_fields(
     result
         .wildcard_aliases
         .extend(plugin_result.wildcard_aliases);
-    let with_plugin = |path: PathBuf| (path, pname.to_string());
+    super::push_missing(
+        &mut result.scoped_path_aliases,
+        plugin_result.scoped_path_aliases,
+    );
     result
         .setup_files
-        .extend(plugin_result.setup_files.into_iter().map(with_plugin));
+        .extend(with_plugin(plugin_result.setup_files, pname));
+    result
+        .marked_files
+        .extend(with_plugin(plugin_result.marked_files, pname));
     result
         .test_alias_files
-        .extend(plugin_result.test_alias_files.into_iter().map(with_plugin));
+        .extend(with_plugin(plugin_result.test_alias_files, pname));
     result.fixture_patterns.extend(
         plugin_result
             .fixture_patterns
@@ -1267,11 +1292,10 @@ fn merge_plugin_result_fields(
         &mut result.web_server_app_dirs,
         plugin_result.web_server_app_dirs,
     );
-    for dir in plugin_result.tsconfig_jsx_dirs {
-        if !result.tsconfig_jsx_dirs.contains(&dir) {
-            result.tsconfig_jsx_dirs.push(dir);
-        }
-    }
+    super::push_missing(
+        &mut result.tsconfig_jsx_dirs,
+        plugin_result.tsconfig_jsx_dirs,
+    );
     super::push_missing(
         &mut result.tsconfig_references,
         plugin_result.tsconfig_references,

@@ -111,15 +111,21 @@ fn stdout_marker_error(targets: &[(&'static str, PathBuf, WriteTarget)]) -> Opti
 /// with no error. An existing device or named pipe, such as `/dev/stdout`,
 /// can take more than one write, so it is not refused. The root and the
 /// `health` form of `--save-snapshot` are one request, so one flag name is
-/// never compared with itself.
+/// never compared with itself. The files that the environment requests for a
+/// pull request comment take part too.
 fn overlapping_targets_error(
     targets: &[(&'static str, PathBuf, WriteTarget)],
     cwd: &Path,
 ) -> Option<String> {
-    let destinations: Vec<(&str, &Path, PathBuf)> = targets
+    let destinations: Vec<(&str, PathBuf, PathBuf)> = targets
         .iter()
-        .filter(|(_, path, _)| !is_existing_special_file(&cwd.join(path)))
-        .map(|(flag, path, _)| (*flag, path.as_path(), resolve_step_by_step(&cwd.join(path))))
+        .map(|(flag, path, _)| (*flag, path.clone()))
+        .chain(crate::report::ci::pr_comment::requested_sidecars())
+        .filter(|(_, path)| !is_existing_special_file(&cwd.join(path)))
+        .map(|(flag, path)| {
+            let resolved = resolve_step_by_step(&cwd.join(&path));
+            (flag, path, resolved)
+        })
         .collect();
     destinations
         .iter()

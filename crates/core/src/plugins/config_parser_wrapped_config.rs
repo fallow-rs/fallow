@@ -19,6 +19,17 @@ pub(super) fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<
     }
 }
 
+/// Remove parentheses, TypeScript annotations and `await` around a value. A
+/// config helper such as `defineVitestProject` returns a promise, and
+/// `await` gives the config of that promise.
+pub(super) fn awaited_expression<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    let mut inner = expr.get_inner_expression();
+    while let Expression::AwaitExpression(awaited) = inner {
+        inner = awaited.argument.get_inner_expression();
+    }
+    inner
+}
+
 /// Resolve the init of the top-level variable `name` to the config object it
 /// stands for, with the same chain as a wrapper argument.
 ///
@@ -43,7 +54,7 @@ pub(super) fn find_variable_init_object<'a>(
         depth: MAX_CONFIG_WRAPPER_DEPTH,
         ..budget
     };
-    if matches!(init.get_inner_expression(), Expression::CallExpression(_)) {
+    if matches!(awaited_expression(init), Expression::CallExpression(_)) {
         resolve_call_config_object(program, init, budget)
     } else {
         resolve_config_argument(program, init, budget)
@@ -167,7 +178,7 @@ pub(super) fn resolve_call_config_object<'a>(
     if budget.depth == 0 {
         return None;
     }
-    let call = match expr.get_inner_expression() {
+    let call = match awaited_expression(expr) {
         Expression::CallExpression(call) => call,
         Expression::ConditionalExpression(_) => {
             return resolve_config_argument(program, expr, budget);
@@ -191,7 +202,7 @@ pub(super) fn resolve_config_argument<'a>(
     expr: &'a Expression<'a>,
     budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
-    match expr.get_inner_expression() {
+    match awaited_expression(expr) {
         Expression::ObjectExpression(obj) => Some(obj),
         Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
         Expression::FunctionExpression(func) => extract_object_from_function(func),

@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::sync::OnceLock;
 
+use fallow_output::host::error_emit::write_stderr_line;
 #[cfg(test)]
 use fallow_output::is_project_level_rule;
 pub use fallow_output::{
@@ -693,47 +694,70 @@ fn count_label(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {noun}")
 }
 
+const ENVELOPE_FILE_VAR: &str = "FALLOW_PR_COMMENT_ENVELOPE_FILE";
+const DECISION_FILE_VAR: &str = "FALLOW_PR_DECISION_FILE";
+const DETAILS_FILE_VAR: &str = "FALLOW_PR_DETAILS_FILE";
+
+/// The sidecar files that the environment requests, each with its variable.
+pub(crate) fn requested_sidecars() -> impl Iterator<Item = (&'static str, std::path::PathBuf)> {
+    [ENVELOPE_FILE_VAR, DECISION_FILE_VAR, DETAILS_FILE_VAR]
+        .into_iter()
+        .filter_map(|var| Some((var, sidecar_path(var)?.into())))
+}
+
+fn sidecar_path(var: &str) -> Option<String> {
+    std::env::var(var)
+        .ok()
+        .filter(|path| !path.trim().is_empty())
+}
+
 fn write_pr_comment_envelope_sidecar(envelope: &PrCommentEnvelope) {
-    write_sidecar(
-        "FALLOW_PR_COMMENT_ENVELOPE_FILE",
-        "PR comment envelope",
-        envelope,
-    );
+    write_sidecar(ENVELOPE_FILE_VAR, "PR comment envelope", envelope);
 }
 
 fn write_pr_decision_sidecar(surface: &PrDecisionSurface) {
-    write_sidecar("FALLOW_PR_DECISION_FILE", "PR decision", surface);
+    write_sidecar(DECISION_FILE_VAR, "PR decision", surface);
 }
 
 fn write_pr_details_sidecar(artifact: &PrDetailsArtifact) {
-    write_sidecar("FALLOW_PR_DETAILS_FILE", "PR details", artifact);
+    write_sidecar(DETAILS_FILE_VAR, "PR details", artifact);
 }
 
 /// Write `value` as JSON to the path in the environment variable `var`, when
 /// it is set and not empty. The write goes through the same check as
 /// `--output-file`, so a sidecar path that resolves outside the allowed
 /// directories, for example through a symlink in the checkout, is not
-/// written. A failed write is a warning, because the comment itself is the
-/// main output.
+/// written.
+///
+/// A failed write keeps the old file and gives the run exit code 2. The
+/// comment still prints. A reader that closes its pipe early keeps the exit
+/// code, as on stdout.
 fn write_sidecar(var: &str, label: &str, value: &impl serde::Serialize) {
-    let Ok(path) = std::env::var(var) else {
+    let Some(path) = sidecar_path(var) else {
         return;
     };
-    if path.trim().is_empty() {
-        return;
-    }
     let result = serde_json::to_string_pretty(value)
-        .map_err(|e| e.to_string())
+        .map_err(std::io::Error::from)
         .and_then(|json| {
-            fallow_engine::write_guard::write_file(
+            fallow_engine::write_guard::replace_file(
                 std::path::Path::new(&path),
                 json.as_bytes(),
                 fallow_engine::write_guard::WriteTarget::Path,
             )
-            .map_err(|e| e.to_string())
+            .map_err(std::io::Error::from)
         });
-    if let Err(e) = result {
-        eprintln!("warning: failed to write {label} '{path}': {e}");
+    match result {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+            write_stderr_line(format_args!(
+                "Warning: failed to write {label} '{path}': {e}"
+            ));
+        }
+        Err(e) => {
+            // Stderr can go to a file on the same full disk.
+            write_stderr_line(format_args!("Error: failed to write {label} '{path}': {e}"));
+            crate::requests::unwritten_report_file();
+        }
     }
 }
 

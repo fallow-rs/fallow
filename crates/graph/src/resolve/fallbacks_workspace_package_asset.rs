@@ -85,7 +85,11 @@ mod tests {
             package_json_with_exports(Some(exports)),
             &[],
             |ctx, _, _| {
-                let result = try_workspace_package_fallback(ctx, "egg/package.json", false);
+                let result = try_workspace_package_fallback(
+                    ctx,
+                    "egg/package.json",
+                    crate::resolve::style_context::StyleLookup::Script,
+                );
                 assert!(matches!(result, Some(ResolveResult::NpmPackage(name)) if name == "egg"));
             },
         );
@@ -101,7 +105,11 @@ mod tests {
             package_json_with_exports(None),
             &[],
             |ctx, _, _| {
-                let result = try_workspace_package_fallback(ctx, "egg/package.json", false);
+                let result = try_workspace_package_fallback(
+                    ctx,
+                    "egg/package.json",
+                    crate::resolve::style_context::StyleLookup::Script,
+                );
                 assert!(matches!(result, Some(ResolveResult::NpmPackage(name)) if name == "egg"));
             },
         );
@@ -118,7 +126,11 @@ mod tests {
             package_json_with_exports(Some(exports)),
             &[],
             |ctx, _, _| {
-                let result = try_workspace_package_fallback(ctx, "egg/package.json", false);
+                let result = try_workspace_package_fallback(
+                    ctx,
+                    "egg/package.json",
+                    crate::resolve::style_context::StyleLookup::Script,
+                );
                 assert!(result.is_none());
             },
         );
@@ -135,7 +147,11 @@ mod tests {
             package_json_with_exports(Some(exports)),
             &[],
             |ctx, _, _| {
-                let with_exports = try_workspace_package_fallback(ctx, "egg/x", false);
+                let with_exports = try_workspace_package_fallback(
+                    ctx,
+                    "egg/x",
+                    crate::resolve::style_context::StyleLookup::Script,
+                );
                 assert!(!matches!(with_exports, Some(ResolveResult::NpmPackage(_))));
             },
         );
@@ -145,7 +161,11 @@ mod tests {
             package_json_with_exports(None),
             &[],
             |ctx, _, _| {
-                let without_exports = try_workspace_package_fallback(ctx, "egg/src/x.ts", false);
+                let without_exports = try_workspace_package_fallback(
+                    ctx,
+                    "egg/src/x.ts",
+                    crate::resolve::style_context::StyleLookup::Script,
+                );
                 assert!(!matches!(
                     without_exports,
                     Some(ResolveResult::NpmPackage(_))
@@ -163,7 +183,11 @@ mod tests {
         let root = PathBuf::from("/project");
         let pj = fallow_config::PackageJson::default();
         with_package_map_ctx(root, None, pj, &[], |ctx, _manifest, _r| {
-            let result = try_workspace_package_fallback(ctx, "./local/module", false);
+            let result = try_workspace_package_fallback(
+                ctx,
+                "./local/module",
+                crate::resolve::style_context::StyleLookup::Script,
+            );
             assert!(
                 result.is_none(),
                 "relative specifier should return None from workspace fallback"
@@ -177,7 +201,11 @@ mod tests {
         let root = PathBuf::from("/project");
         let pj = fallow_config::PackageJson::default();
         with_package_map_ctx(root, None, pj, &[], |ctx, _manifest, _r| {
-            let result = try_workspace_package_fallback(ctx, "/absolute/path", false);
+            let result = try_workspace_package_fallback(
+                ctx,
+                "/absolute/path",
+                crate::resolve::style_context::StyleLookup::Script,
+            );
             assert!(
                 result.is_none(),
                 "absolute path should return None from workspace fallback"

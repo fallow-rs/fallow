@@ -1806,8 +1806,8 @@ the request.
 - A run with `--format json` has an analysis run ID for `_meta.telemetry`.
   Another run gets one only while the file renders, so stdout of a review
   format stays the same with and without the option.
-- `cli_startup` rejects a trace option with `--json-file`, because the trace
-  replaces the report. `write_scope` rejects a file that is also an input of
+- `cli_startup` rejects a trace option with `--json-file` or `--sarif-file`,
+  because the trace replaces the report. `write_scope` rejects a file that is also an input of
   the run, such as `--baseline`, `--runtime-coverage` or `--flag-state`, for `--json-file`
   and `--output-file`. It also rejects a file inside an input folder, such
   as a folder of runtime coverage captures, because the run would read the
@@ -1819,6 +1819,15 @@ the request.
   when the run ended without a JSON report. A run that already exited 2
   keeps its own error. The message is on stderr, because stdout already
   holds the report of `--format`.
+- `run` calls `json_file::settle` with the exit code of the process. The file
+  is complete before the run writes `--output-file`, a pull request file or
+  stdout. When one of these writes fails, `settle` changes the `exit_code` in
+  the file to 2. When it cannot replace the file, it empties the file, and
+  when that fails too, it prints an error. It leaves a file alone that does
+  not have the bytes of this run.
+- A device or named pipe stays open from `arm` to the write, because the
+  reader of a pipe stops when the last writer closes it. `settle` does not
+  change it.
 - The file has no entry in `request_outcomes`. With `--format json`, an
   entry would make stdout and the file different.
 

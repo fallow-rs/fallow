@@ -1,7 +1,7 @@
 {
   "name": "nuxt-config-runtime-paths",
   "dependencies": {
-    "nuxt": "^3.0.0",
+    "nuxt": "^4.0.0",
     "vue": "^3.0.0"
   }
 }

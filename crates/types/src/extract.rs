@@ -370,8 +370,9 @@ impl ModuleInfo {
         Self::release_vec(&mut self.flag_uses);
         self.flag_registry_facts = None;
         self.update_package_facts(|facts| {
+            // `type_package_references` stays: the class member pass reads the
+            // module augmentations of the project.
             facts.package_path_references = Box::default();
-            facts.type_package_references = Box::default();
             facts.bin_path_references = Box::default();
         });
         Self::release_arc_slice(&mut self.whole_object_uses);

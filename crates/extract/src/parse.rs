@@ -98,10 +98,7 @@ pub fn parse_source_to_module_unbounded(
             crate::glimmer::apply_template_contracts(&mut module, source);
         }
     }
-    module.update_template_facts(|facts| {
-        facts.iconify_prefixes = crate::iconify::extract_iconify_prefixes(path, source);
-        facts.iconify_icon_names = crate::iconify::extract_iconify_icon_names(path, source);
-    });
+    crate::iconify::add_markup_icons(path, source, &mut module);
     // Keep this post-parse guard as defense in depth. The extractor is also
     // mode-gated before the AST walk, so incompatible route producer names never
     // enter the shared cached field in the first place.
@@ -265,7 +262,8 @@ fn parse_source_to_module_inner(
         federation: crate::federation_runtime::facts_from_program(path, source, program),
         alchemy: crate::alchemy::extract_alchemy_mains(path, program),
     };
-    assemble_module_info(ModuleAssemblyInput {
+    let icon_classes = crate::iconify::IconClassNames::of_script(program);
+    let mut module = assemble_module_info(ModuleAssemblyInput {
         additional,
         extractor,
         file_id,
@@ -276,7 +274,9 @@ fn parse_source_to_module_inner(
         complexity,
         flags,
         degradation,
-    })
+    });
+    icon_classes.add_to(&mut module);
+    module
 }
 
 /// Inputs shared by the JSX retry and the fallback JSDoc enrichment pass.
