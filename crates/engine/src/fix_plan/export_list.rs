@@ -37,6 +37,8 @@ pub(super) struct ListRewriteOutcome {
     /// The local name of each removed specifier, once per specifier. Empty
     /// for a statement with a `from` clause, which binds no local name.
     pub(super) removed_locals: Vec<String>,
+    /// The names of `removed` without a `type` modifier.
+    unmarked: Vec<String>,
     pub(super) rewrite: ListRewrite,
     /// The module specifier when `rewrite` carries a bare import fallback
     /// that keeps the module load of a removed value re-export.
@@ -46,7 +48,7 @@ pub(super) struct ListRewriteOutcome {
     /// module loads.
     has_attributes: bool,
     /// The rewrite to use instead when an earlier statement already loads
-    /// `module_load` or the removed names come from a declaration file.
+    /// `module_load` or the removed names have no module to load.
     without_module_load: Option<ListRewrite>,
 }
 
@@ -117,17 +119,16 @@ impl ExportListIndex {
     ///   that case keeps the bare import.
     ///
     /// The check reads the file as it is after `rewrites` and
-    /// `import_removals`. Also delete the bare import when `declaration_only`
-    /// says that the removed names come from a declaration file, which has
-    /// no module to load. `rewrites` is keyed by the first line of each
-    /// statement.
+    /// `import_removals`. Also delete the bare import when `loads_no_module`
+    /// says that the removed names and their module specifier have no module
+    /// to load. `rewrites` is keyed by the first line of each statement.
     pub(super) fn drop_redundant_module_loads(
         &self,
         path: &std::path::Path,
         lines: &[&str],
         import_removals: &[super::exports::ImportRemoval],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
-        declaration_only: impl Fn(&[String]) -> bool,
+        loads_no_module: impl Fn(&[String], &str) -> bool,
     ) {
         if rewrites
             .values()
@@ -147,7 +148,7 @@ impl ExportListIndex {
                 continue;
             };
             let end = self.statement_range(start).map_or(start, |(_, end)| end);
-            let redundant = declaration_only(&outcome.removed)
+            let redundant = loads_no_module(&outcome.unmarked, &source)
                 || (!outcome.has_attributes
                     && (loaded.contains(&source)
                         || loads_before(&requests, start, &source)
@@ -303,7 +304,11 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
 
     let mut removed: Vec<String> = Vec::new();
     let mut removed_locals: Vec<String> = Vec::new();
+    let mut unmarked: Vec<String> = Vec::new();
     for (spec, _) in specifiers.iter().zip(&matched).filter(|(_, m)| **m) {
+        if !spec.type_only {
+            unmarked.push(spec.name.clone());
+        }
         if !removed.contains(&spec.name) {
             removed.push(spec.name.clone());
         }
@@ -326,6 +331,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
+            unmarked,
             rewrite,
             module_load: load.and_then(|_| parsed.list.source_name.clone()),
             has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
@@ -357,6 +363,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
+            unmarked,
             rewrite: ListRewrite::Replace(with_import),
             module_load: parsed.list.source_name.clone(),
             has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
@@ -366,6 +373,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
     Some(ListRewriteOutcome {
         removed,
         removed_locals,
+        unmarked,
         rewrite: ListRewrite::Replace(kept_lines),
         module_load: None,
         has_attributes: parsed.list.flags.contains(ParsedListFlags::HAS_ATTRIBUTES),
@@ -970,7 +978,7 @@ mod tests {
             &lines,
             &[],
             &mut rewrites,
-            |names| names == ["Types"],
+            |names, _| names == ["Types"],
         );
         let mut out: Vec<String> = Vec::new();
         let mut idx = 0;

@@ -267,24 +267,9 @@ pub(super) fn checked_results(
     opts: &FixRequest<'_>,
     quiet: bool,
 ) -> Result<(AnalysisResults, GraphFacts), ProgrammaticError> {
-    let re_exports = graph
-        .map(crate::module_graph::named_re_exports)
+    let graph_facts = graph
+        .map(|graph| GraphFacts::from_graph(graph, &results))
         .unwrap_or_default();
-    let export_paths: FxHashSet<&Path> = results
-        .unused_exports
-        .iter()
-        .map(|finding| finding.export.path.as_path())
-        .chain(
-            results
-                .unused_types
-                .iter()
-                .map(|finding| finding.export.path.as_path()),
-        )
-        .collect();
-    let imports = graph
-        .map(|graph| crate::module_graph::named_imports_of(graph, &export_paths))
-        .unwrap_or_default();
-    drop(export_paths);
     if config.type_aware.enabled {
         // The companion does not see the cancellation and can run for minutes.
         if opts.stop.is_cancelled() {
@@ -295,13 +280,7 @@ pub(super) fn checked_results(
         (opts.refine)(config, &mut results, quiet)?;
     }
     crate::dead_code::stamp_missing_finding_ids(&mut results, &config.root);
-    Ok((
-        results,
-        GraphFacts {
-            re_exports,
-            imports,
-        },
-    ))
+    Ok((results, graph_facts))
 }
 
 /// The analysis facts that the fixers read.

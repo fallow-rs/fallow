@@ -14,6 +14,7 @@ mod config;
 mod deps;
 mod document;
 mod enum_members;
+mod erased_imports;
 mod export_list;
 mod plan;
 mod script_binaries;
@@ -131,6 +132,12 @@ pub struct GraphFacts {
     /// the export fixer also removes each import binding that the file
     /// never reads (issue #5822).
     pub imports: Vec<crate::module_graph::NamedImport>,
+    /// The package names that each file with unused exports imports, so the
+    /// export fixer can tell a package from a path alias to a project file.
+    pub package_imports: Vec<(PathBuf, String)>,
+    /// The local names that each file with unused exports imports from a
+    /// project file, so the export fixer keeps the load of that file.
+    pub project_locals: Vec<(PathBuf, String)>,
 }
 
 impl GraphFacts {
@@ -154,9 +161,13 @@ impl GraphFacts {
             )
             .collect();
         let imports = crate::module_graph::named_imports_of(graph, &export_paths);
+        let package_imports = crate::module_graph::package_imports_of(graph, &export_paths);
+        let project_locals = crate::module_graph::project_locals_of(graph, &export_paths);
         Self {
             re_exports,
             imports,
+            package_imports,
+            project_locals,
         }
     }
 }
@@ -226,6 +237,8 @@ impl<'a> PlanRequest<'a> {
         static GRAPH: GraphFacts = GraphFacts {
             imports: Vec::new(),
             re_exports: Vec::new(),
+            package_imports: Vec::new(),
+            project_locals: Vec::new(),
         };
         Self {
             root,
@@ -544,6 +557,8 @@ fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_, '_>, graph_fact
         caveats_by_file: &candidates.caveats_by_file,
         re_exports: &graph_facts.re_exports,
         imports: &graph_facts.imports,
+        package_imports: &graph_facts.package_imports,
+        project_locals: &graph_facts.project_locals,
         plan: input.plan,
         output: input.output,
         dry_run: input.dry_run,
@@ -701,6 +716,8 @@ mod tests {
                 &GraphFacts {
                     imports: vec![],
                     re_exports: vec![],
+                    package_imports: vec![],
+                    project_locals: vec![],
                 },
             );
             let mut batch = std::mem::take(plan.sources_mut());
