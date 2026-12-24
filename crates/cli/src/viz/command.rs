@@ -392,7 +392,7 @@ fn write_text_format(opts: &VizOptions<'_>, content: &str, output: OutputFormat)
 /// Write the rendered HTML, refusing to follow a planted symlink and
 /// creating missing `--out` parent directories. The write goes through
 /// [`fallow_engine::write_guard`], so it stays in the scope that the command
-/// line check recorded for `--out`.
+/// line check recorded for `--out`. A failed write keeps an earlier file.
 fn write_output(path: &Path, content: &str) -> Result<(), String> {
     if let Ok(meta) = path.symlink_metadata()
         && meta.file_type().is_symlink()
@@ -402,7 +402,7 @@ fn write_output(path: &Path, content: &str) -> Result<(), String> {
             path.display()
         ));
     }
-    fallow_engine::write_guard::write_file(
+    fallow_engine::write_guard::replace_file(
         path,
         content.as_bytes(),
         fallow_engine::write_guard::WriteTarget::Path,

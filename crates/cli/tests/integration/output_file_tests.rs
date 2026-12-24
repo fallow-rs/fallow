@@ -241,6 +241,40 @@ fn a_failed_write_keeps_the_file_at_the_path() {
     }
 }
 
+/// A snapshot is the only copy of an earlier state, so a full disk must not
+/// empty it. The shell refuses each byte that the run writes to a file.
+#[cfg(unix)]
+#[test]
+fn a_failed_snapshot_or_viz_write_keeps_the_file_at_the_path() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"kept","main":"index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("index.ts"), "export const a = 1;\n").expect("write index.ts");
+    let out = root.join("kept.out");
+    std::fs::write(&out, "the file of an earlier run").expect("write earlier file");
+
+    for args in [
+        ["health", "--save-snapshot=kept.out"].as_slice(),
+        &["viz", "--no-open", "--out", "kept.out"],
+    ] {
+        let result = Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "sh"])
+            .arg(fallow_bin())
+            .args(args)
+            .args(["--quiet", "--no-cache"])
+            .current_dir(root)
+            .output()
+            .expect("run fallow");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{args:?}: {stderr}");
+        assert_eq!(read(&out), "the file of an earlier run", "{args:?}");
+    }
+}
+
 /// A report must not change who can read its file.
 #[cfg(target_os = "macos")]
 #[test]
