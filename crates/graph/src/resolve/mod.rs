@@ -207,11 +207,8 @@ impl ResolverSession {
             tsconfig_reads.clone(),
         );
         let script_resolver = specifier::create_script_resolver(&resolver);
-        let style_resolvers = style_context::StyleResolvers::new(
-            &resolver,
-            input.active_plugins,
-            input.extra_conditions,
-        );
+        let style_resolvers =
+            style_context::StyleResolvers::new(input.active_plugins, input.extra_conditions);
 
         Self {
             resolver,

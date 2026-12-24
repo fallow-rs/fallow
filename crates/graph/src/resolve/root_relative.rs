@@ -353,8 +353,7 @@ mod tests {
         f: F,
     ) {
         let resolver = specifier::create_resolver(root, &[], &[]);
-        let style_resolvers =
-            crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let script_resolver = specifier::create_script_resolver(&resolver);
         let extensions = react_native::build_extensions(&[]);
         let condition_names = react_native::build_condition_names(&[], &[]);

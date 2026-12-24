@@ -45,8 +45,8 @@ use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::static_dirs::try_static_dir_mapping;
 use super::style_context::{
-    StyleLookup, is_style_context, is_style_file, style_lookup, stylesheet_candidates,
-    try_scss_fallbacks, uses_sass_lookup,
+    StyleLookup, is_style_context, is_style_file, sass_import_of, style_lookup,
+    stylesheet_candidates, try_scss_fallbacks, uses_sass_lookup,
 };
 pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 #[cfg(test)]
@@ -85,7 +85,10 @@ pub(super) fn resolve_with_extension_policy(
     specifier: &str,
     lookup: StyleLookup,
 ) -> Result<Resolution, ResolveError> {
-    if let Some(resolver) = ctx.style_resolvers.for_extensionless(lookup, specifier) {
+    if let Some(resolver) = ctx
+        .style_resolvers
+        .for_extensionless(ctx.resolver, lookup, specifier)
+    {
         super::work::note_oxc_resolve(specifier);
         if let Ok(resolved) = resolver.resolve(directory, specifier)
             && is_style_file(resolved.path())
@@ -578,7 +581,9 @@ fn try_style_condition_package_resolution(
     if !is_bare_style_package_reference(specifier) {
         return None;
     }
-    let resolver = ctx.style_resolvers.get(style_lookup(style, from_file))?;
+    let resolver = ctx
+        .style_resolvers
+        .get(ctx.resolver, style_lookup(style, from_file))?;
 
     let ResolveFileAttempt::Resolved {
         resolution: resolved,
@@ -846,6 +851,15 @@ pub(super) fn resolve_specifier(
     specifier: &str,
     style: StyleImport,
 ) -> ResolveResult {
+    if style == StyleImport::CssFromSass {
+        // A bare path has the `./` prefix of a Sass path, so the CSS lookup alone
+        // can miss a package.
+        let target = resolve_specifier(ctx, from_file, specifier, StyleImport::Css);
+        if target.internal_file_id().is_some() || matches!(target, ResolveResult::ExternalFile(_)) {
+            return target;
+        }
+        return resolve_specifier(ctx, from_file, specifier, sass_import_of(from_file));
+    }
     let Some(request) = InlineLoaderRequest::parse(specifier) else {
         return resolve_plain_specifier(ctx, from_file, specifier, style);
     };
@@ -1527,8 +1541,7 @@ mod tests {
         .unwrap();
 
         let resolver = super::create_resolver(&project_root, &[], &[]);
-        let style_resolvers =
-            crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id = FxHashMap::default();
         let raw_path_to_id = FxHashMap::default();
@@ -1931,8 +1944,7 @@ mod tests {
         f: F,
     ) {
         let resolver = super::create_resolver(root, &[], &[]);
-        let style_resolvers =
-            crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+        let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
         let extensions = react_native::build_extensions(&[]);
         let path_to_id: FxHashMap<&Path, FileId> = files.iter().copied().collect();
         let raw_path_to_id = path_to_id.clone();

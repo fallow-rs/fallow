@@ -42,7 +42,7 @@ fn dummy_span() -> Span {
 fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
@@ -213,7 +213,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     .expect("write tsconfig");
 
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::from_iter([
         (test_file.as_path(), FileId(0)),
@@ -316,7 +316,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     std::fs::write(&dependency_file, "export const value = 1;").expect("write dependency");
 
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::from_iter([
         (aliased_source.as_path(), FileId(0)),
@@ -1483,7 +1483,7 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
     std::os::windows::fs::symlink_dir(&source_pkg, root.join("node_modules/unstorage")).unwrap();
 
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
@@ -1550,7 +1550,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
     std::os::windows::fs::symlink_dir(&source_pkg, root.join("node_modules/@std/csv")).unwrap();
 
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
@@ -1651,7 +1651,7 @@ fn specifier_path_alias_at_slash_returns_unresolvable() {
 fn specifier_plugin_alias_match_returns_unresolvable() {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
@@ -2109,7 +2109,7 @@ fn resolve_honors_user_supplied_conditions_before_baseline() {
 fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
@@ -2251,7 +2251,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
     let package_manifests =
         PackageManifests::new(super::build_package_manifests(&input, &canonical_ws_roots));
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&resolver, &[], &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let targets = [
         &root_exact,
@@ -2360,8 +2360,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
     let plugins = vec!["react-native".to_string()];
     let resolver = specifier::create_resolver(root, &plugins, &[]);
     let script_resolver = specifier::create_script_resolver(&resolver);
-    let style_resolvers =
-        crate::resolve::style_context::StyleResolvers::new(&resolver, &plugins, &[]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&plugins, &[]);
     let extensions = react_native::build_extensions(&plugins);
     let path_to_id: FxHashMap<&Path, FileId> = [
         (base.as_path(), FileId(1)),

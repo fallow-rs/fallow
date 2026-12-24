@@ -65,59 +65,66 @@ impl StyleLookup {
 
 /// The resolvers of stylesheet imports. They add only stylesheet extensions, so
 /// a script with the same name does not hide a stylesheet. They share the
-/// filesystem and PnP caches of the main resolver.
+/// filesystem and PnP caches of the main resolver. The first import that needs
+/// a resolver builds it, because many projects have no such import.
 pub(super) struct StyleResolvers {
-    css: Resolver,
-    sass: Resolver,
+    active_plugins: Vec<String>,
+    extra_conditions: Vec<String>,
+    css: OnceLock<Resolver>,
+    sass: OnceLock<Resolver>,
 }
 
 impl StyleResolvers {
-    pub(super) fn new(
-        resolver: &Resolver,
-        active_plugins: &[String],
-        extra_conditions: &[String],
-    ) -> Self {
-        let create = |lookup: StyleLookup| {
-            let names = || lookup.export_conditions().iter().map(ToString::to_string);
-            let mut conditions = extra_conditions.to_vec();
-            conditions.extend(names());
-            let options = resolver.options().clone();
-            resolver.clone_with_options(ResolveOptions {
-                condition_names: build_condition_names(active_plugins, &conditions),
-                // A bundler reads the fields with the names of the conditions.
-                main_fields: names().chain(options.main_fields.clone()).collect(),
-                extensions: lookup
-                    .extensions()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-                ..options
-            })
-        };
+    pub(super) fn new(active_plugins: &[String], extra_conditions: &[String]) -> Self {
         Self {
-            css: create(StyleLookup::Css),
-            sass: create(StyleLookup::Sass),
+            active_plugins: active_plugins.to_vec(),
+            extra_conditions: extra_conditions.to_vec(),
+            css: OnceLock::new(),
+            sass: OnceLock::new(),
         }
     }
 
+    fn create(&self, resolver: &Resolver, lookup: StyleLookup) -> Resolver {
+        let names = || lookup.export_conditions().iter().map(ToString::to_string);
+        let mut conditions = self.extra_conditions.clone();
+        conditions.extend(names());
+        let options = resolver.options().clone();
+        resolver.clone_with_options(ResolveOptions {
+            condition_names: build_condition_names(&self.active_plugins, &conditions),
+            // A bundler reads the fields with the names of the conditions.
+            main_fields: names().chain(options.main_fields.clone()).collect(),
+            extensions: lookup
+                .extensions()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            ..options
+        })
+    }
+
     /// The resolver of a stylesheet import, or `None` for a script import. A
-    /// result that is not a stylesheet does not count.
-    pub(super) const fn get(&self, lookup: StyleLookup) -> Option<&Resolver> {
-        match lookup {
-            StyleLookup::Script => None,
-            StyleLookup::Css => Some(&self.css),
-            StyleLookup::Sass => Some(&self.sass),
-        }
+    /// result that is not a stylesheet does not count. `resolver` is the main
+    /// resolver of the session.
+    pub(super) fn get(&self, resolver: &Resolver, lookup: StyleLookup) -> Option<&Resolver> {
+        let cell = match lookup {
+            StyleLookup::Script => return None,
+            StyleLookup::Css => &self.css,
+            StyleLookup::Sass => &self.sass,
+        };
+        Some(cell.get_or_init(|| self.create(resolver, lookup)))
     }
 
     /// [`Self::get`] for a specifier that leaves out the stylesheet extension.
     pub(super) fn for_extensionless(
         &self,
+        resolver: &Resolver,
         lookup: StyleLookup,
         specifier: &str,
     ) -> Option<&Resolver> {
-        self.get(lookup)
-            .filter(|_| !is_style_file(Path::new(specifier)))
+        if is_style_file(Path::new(specifier)) {
+            return None;
+        }
+        self.get(resolver, lookup)
     }
 }
 
@@ -145,7 +152,7 @@ impl StylesheetIds {
 /// import has no syntax of its own.
 pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup {
     match style {
-        StyleImport::Sass => StyleLookup::Sass,
+        StyleImport::Sass | StyleImport::CssFromSass => StyleLookup::Sass,
         StyleImport::Css => StyleLookup::Css,
         StyleImport::Plugin => StyleLookup::Script,
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
@@ -153,6 +160,15 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
             Some("css") => StyleLookup::Css,
             _ => StyleLookup::Script,
         },
+    }
+}
+
+/// The kind of a plain Sass import in this file: a Sass file, or an SFC with a
+/// Sass `<style>` block.
+pub(super) fn sass_import_of(from_file: &Path) -> StyleImport {
+    match style_lookup(StyleImport::None, from_file) {
+        StyleLookup::Sass => StyleImport::None,
+        StyleLookup::Script | StyleLookup::Css => StyleImport::Sass,
     }
 }
 

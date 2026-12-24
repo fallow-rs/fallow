@@ -58,7 +58,10 @@ pub(super) fn resolve_file_with_tsconfig_fallback(
     specifier: &str,
     lookup: StyleLookup,
 ) -> ResolveFileAttempt {
-    if let Some(resolver) = ctx.style_resolvers.for_extensionless(lookup, specifier) {
+    if let Some(resolver) = ctx
+        .style_resolvers
+        .for_extensionless(ctx.resolver, lookup, specifier)
+    {
         let attempt =
             resolve_file_with_resolver_and_tsconfig_fallback(ctx, resolver, from_file, specifier);
         if let ResolveFileAttempt::Resolved { resolution, .. } = &attempt

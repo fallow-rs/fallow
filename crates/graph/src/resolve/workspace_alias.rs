@@ -416,11 +416,7 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
-                &resolver,
-                &[],
-                &[],
-            ),
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(&[], &[]),
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,

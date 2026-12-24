@@ -141,7 +141,7 @@ fn try_resolve_scss(
     specifier: &str,
 ) -> Option<ResolveResult> {
     super::work::note_oxc_resolve(specifier);
-    let resolver = ctx.style_resolvers.get(StyleLookup::Sass)?;
+    let resolver = ctx.style_resolvers.get(ctx.resolver, StyleLookup::Sass)?;
     let resolved = resolve_file_in_root(ctx, resolver, from_file, specifier).ok()?;
     let resolved_path = resolved.path();
     if !super::style_context::is_style_file(resolved_path) {
@@ -968,11 +968,7 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
-                &resolver,
-                &[],
-                &[],
-            ),
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(&[], &[]),
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
@@ -1942,11 +1938,7 @@ mod tests {
         let ctx = ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(
-                &resolver,
-                &[],
-                &[],
-            ),
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(&[], &[]),
             stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
