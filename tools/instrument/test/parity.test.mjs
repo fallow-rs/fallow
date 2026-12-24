@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { coreVersion, instrument } from "@fallow-cli/instrument";
 import * as reference from "oxc-coverage-instrument";
 
-import packageJson from "../package.json" with { type: "json" };
 import { optionSets, sources } from "./sources.mjs";
 
 test("the binary and the reference package have the same instrumenter version", () => {
-  assert.equal(coreVersion(), packageJson.devDependencies["oxc-coverage-instrument"]);
+  // The reference package does not export its package.json.
+  const entry = createRequire(import.meta.url).resolve("oxc-coverage-instrument");
+  const { version } = JSON.parse(readFileSync(join(dirname(entry), "package.json"), "utf8"));
+  assert.equal(coreVersion(), version);
 });
 
 for (const [setName, optionsFor] of Object.entries(optionSets)) {
