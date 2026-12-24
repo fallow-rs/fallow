@@ -66,7 +66,7 @@ pub fn lockfile_digest(root: &Path) -> String {
 
 /// The key hash of the lockfile `name` at `path`.
 fn lockfile_hash(path: &Path, name: &str) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = fallow_io::read_guard::read_regular_file(path) else {
         return ABSENT.to_owned();
     };
     let resolved = match name {

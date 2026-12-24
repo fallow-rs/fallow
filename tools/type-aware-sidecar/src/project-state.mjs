@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -11,6 +11,7 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { SymbolFlags } = sync;
@@ -451,7 +452,7 @@ const stripTrailingCommas = (text) => {
 
 export const readConfigDocument = (fileName) => {
   try {
-    const text = readFileSync(fileName, "utf8");
+    const text = readRegularFile(fileName, "utf8");
     return JSON.parse(stripTrailingCommas(stripJsonComments(text)));
   } catch {
     return undefined;

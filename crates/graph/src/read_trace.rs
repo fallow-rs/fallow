@@ -21,6 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use fallow_io::read_guard::DEFAULT_MAX_READ_BYTES;
 use oxc_resolver::{FileMetadata, FileSystem, FileSystemOs, ResolveError};
 
 use rustc_hash::FxHashSet;
@@ -103,10 +104,11 @@ fn checked_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
     result
 }
 
-/// [`std::fs::read_to_string`], recorded as a content read.
+/// The text of the regular file at `path`, recorded as a content read. A
+/// special file or a file over the size limit is an error.
 pub(crate) fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
     let path = path.as_ref();
-    let result = std::fs::read_to_string(path);
+    let result = read_manifest(path).and_then(FileSystemOs::validate_string);
     missed_probes::note_read(path, &result);
     note(path, content_kind(result.is_ok()));
     result
@@ -205,6 +207,7 @@ pub(crate) fn resolver_for_root(
 ) -> Resolver {
     let fs = ProbeFs {
         os: FileSystemOs::new(options.yarn_pnp),
+        yarn_pnp: options.yarn_pnp,
         ceiling: fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf),
         tsconfig_reads,
     };
@@ -216,6 +219,7 @@ pub(crate) fn resolver_for_root(
 /// trace. With a snapshot root, a lookup above that root finds nothing.
 pub(crate) struct ProbeFs {
     os: FileSystemOs,
+    yarn_pnp: bool,
     /// The snapshot root.
     ceiling: Option<PathBuf>,
     tsconfig_reads: TsconfigReadLog,
@@ -255,12 +259,37 @@ impl ProbeFs {
             _ => Ok(()),
         }
     }
+
+    /// [`read_manifest`]. With Yarn PnP, a path in a zip archive or a virtual
+    /// directory does not exist on disk, so `oxc_resolver` finds its content.
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match read_manifest(path) {
+            Err(error)
+                if self.yarn_pnp
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    )
+                    && self.os.metadata(path).is_ok_and(FileMetadata::is_file) =>
+            {
+                self.os.read(path)
+            }
+            result => result,
+        }
+    }
+}
+
+/// The content of the regular file at `path`. A special file and a file over
+/// [`DEFAULT_MAX_READ_BYTES`] are errors.
+fn read_manifest(path: &Path) -> io::Result<Vec<u8>> {
+    fallow_io::read_guard::read_regular_up_to(path, DEFAULT_MAX_READ_BYTES)
 }
 
 impl FileSystem for ProbeFs {
     fn new(yarn_pnp: bool) -> Self {
         Self {
             os: FileSystemOs::new(yarn_pnp),
+            yarn_pnp,
             ceiling: None,
             tsconfig_reads: TsconfigReadLog::default(),
         }
@@ -268,7 +297,7 @@ impl FileSystem for ProbeFs {
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.refuse(path)?;
-        let result = self.os.read(path);
+        let result = self.read_bytes(path);
         missed_probes::note_read(path, &result);
         note(path, content_kind(result.is_ok()));
         result
@@ -276,7 +305,9 @@ impl FileSystem for ProbeFs {
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.refuse(path)?;
-        let result = self.os.read_to_string(path);
+        let result = self
+            .read_bytes(path)
+            .and_then(FileSystemOs::validate_string);
         // A read of invalid text or of a directory gives an error, and a later
         // config at this path can be valid.
         if result.is_ok() || path.exists() {
@@ -446,5 +477,29 @@ mod recording {
                 });
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// A project can commit a nested `package.json` as a link to a special file.
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_special_file_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("package.json");
+        std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+        for yarn_pnp in [false, true] {
+            let fs = ProbeFs::new(yarn_pnp);
+            assert!(fs.read(&link).is_err());
+            assert!(fs.read_to_string(&link).is_err());
+        }
+        assert!(read_to_string(&link).is_err());
+
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "{}").unwrap();
+        assert_eq!(ProbeFs::new(true).read(&link).unwrap(), b"{}");
     }
 }

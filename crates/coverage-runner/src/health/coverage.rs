@@ -365,10 +365,10 @@ fn find_package_store_platform_sidecar(store: &Path, entry_prefix: &str) -> Opti
 }
 
 fn sidecar_package_version_key(binary: &Path) -> Vec<u64> {
-    let Some(package_dir) = binary.parent() else {
-        return Vec::new();
-    };
-    let Ok(contents) = fs::read_to_string(package_dir.join("package.json")) else {
+    let Some(contents) = binary
+        .parent()
+        .and_then(|dir| fallow_io::read_guard::read_regular_text(dir.join("package.json")).ok())
+    else {
         return Vec::new();
     };
     let Ok(package_json) = serde_json::from_str::<serde_json::Value>(&contents) else {

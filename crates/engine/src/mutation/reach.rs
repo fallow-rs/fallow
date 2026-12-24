@@ -313,7 +313,7 @@ fn ungraphed_specifiers(file: &Path) -> Vec<String> {
     if !is_script {
         return Vec::new();
     }
-    let Ok(source) = std::fs::read_to_string(file) else {
+    let Ok(source) = fallow_io::read_guard::read_regular_text(file) else {
         return Vec::new();
     };
     let module = fallow_extract::parse_source_to_module(FileId(0), file, &source, 0, false);
@@ -438,7 +438,10 @@ fn scan_vitest_config_file(
             env_files: Vec::new(),
         };
     }
-    let Ok(source) = std::fs::read_to_string(&config_path) else {
+    let Ok(source) = fallow_io::read_guard::read_to_string_bounded(
+        &config_path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) else {
         return ConfigFileDiscovery {
             global_setup: Vec::new(),
             setup_files: Vec::new(),

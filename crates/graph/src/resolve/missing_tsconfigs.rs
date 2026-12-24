@@ -81,7 +81,7 @@ fn can_repeat(specifier: &str) -> bool {
 /// This uses the parser of `oxc_resolver`. A file that this parser rejects has
 /// no `extends` lookup.
 fn package_specifiers(config: &Path) -> Vec<String> {
-    let Ok(json) = std::fs::read_to_string(config) else {
+    let Ok(json) = fallow_io::read_guard::read_regular_text(config) else {
         return Vec::new();
     };
     let Ok(parsed) = TsConfig::parse(false, config, config, json) else {

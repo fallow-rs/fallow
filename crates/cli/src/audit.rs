@@ -1156,7 +1156,13 @@ fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
         .check
         .map(|check| check.config.root.clone())
         .unwrap_or_default();
-    let head_source = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
+    let max_file_size_bytes = input
+        .check
+        .and_then(|check| check.config.max_file_size_bytes);
+    let head_source = |rel: &str| {
+        fallow_engine::project_text::read_project_text(&root, Path::new(rel), max_file_size_bytes)
+            .ok()
+    };
     compute_audit_brief_data_with_lookups(input, None, &head_source)
 }
 

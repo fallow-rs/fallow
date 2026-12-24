@@ -1,7 +1,6 @@
 //! The test runner of a mutation run: the `mutation.runner` config value, or
 //! a detection from the project files when the value is `auto`.
 
-use std::fs;
 use std::path::Path;
 
 use fallow_config::MutationRunner;
@@ -155,7 +154,11 @@ pub fn declares_vitest(root: &Path) -> bool {
 }
 
 fn read_manifest(root: &Path) -> Option<serde_json::Value> {
-    let text = fs::read_to_string(root.join("package.json")).ok()?;
+    let text = fallow_io::read_guard::read_to_string_bounded(
+        &root.join("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -264,7 +267,7 @@ fn runner_by_imports(root: &Path, test_files: &[String]) -> Option<Runner> {
         (Runner::NodeTest, 0),
     ];
     for file in test_files.iter().take(MAX_SCANNED_TEST_FILES) {
-        let Ok(text) = fs::read_to_string(root.join(file)) else {
+        let Ok(text) = fallow_io::read_guard::read_regular_text(root.join(file)) else {
             continue;
         };
         for (runner, count) in &mut counts {
@@ -309,6 +312,7 @@ fn imports_specifier(text: &str, specifier: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("dir");

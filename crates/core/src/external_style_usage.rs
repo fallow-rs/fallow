@@ -395,7 +395,10 @@ impl<'a> ExternalStylePackageScanner<'a> {
         }
 
         if is_trackable_external_style_path(&canonical)
-            && let Ok(source) = std::fs::read_to_string(&canonical)
+            && let Ok(source) = fallow_io::read_guard::read_to_string_bounded(
+                &canonical,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+            )
         {
             self.scan_style_imports(&canonical, &source, &mut packages);
         }

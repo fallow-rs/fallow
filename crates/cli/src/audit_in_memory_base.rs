@@ -229,6 +229,7 @@ fn populate_head_brief_facts(
                     .as_ref()
                     .and_then(|evidence| evidence.diff_index.as_ref()),
                 scope_to_diff: shared_diff().is_some(),
+                max_file_size_bytes: check.config.max_file_size_bytes,
             },
         )
     });

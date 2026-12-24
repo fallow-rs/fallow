@@ -353,7 +353,7 @@ pub fn trusted_base_worktree_admin_dir(repo_root: &Path, path: &Path) -> Option<
     if admin_parent != worktrees_dir {
         return None;
     }
-    let backlink = fs::read_to_string(admin_dir.join("gitdir")).ok()?;
+    let backlink = fallow_io::read_guard::read_regular_text(admin_dir.join("gitdir")).ok()?;
     let expected_gitfile = dunce::canonicalize(&gitfile).ok()?;
     let actual_gitfile = dunce::canonicalize(Path::new(backlink.trim())).ok()?;
     (actual_gitfile == expected_gitfile).then_some(admin_dir)

@@ -140,9 +140,9 @@ fn worktrees_admin_dir(dir: &Path) -> Option<PathBuf> {
         if metadata.is_dir() {
             return Some(dotgit.join("worktrees"));
         }
-        let contents = fs::read_to_string(&dotgit).ok()?;
+        let contents = fallow_io::read_guard::read_regular_text(&dotgit).ok()?;
         let gitdir = candidate.join(crate::repo_refs::parse_worktree_gitdir(&contents)?);
-        let common = fs::read_to_string(gitdir.join("commondir"))
+        let common = fallow_io::read_guard::read_regular_text(gitdir.join("commondir"))
             .map_or_else(|_| gitdir.clone(), |common| gitdir.join(common.trim()));
         return Some(common.join("worktrees"));
     }

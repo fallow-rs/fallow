@@ -1265,3 +1265,19 @@ fn overlay_cache_key_and_record_rules() {
     assert!(reopened.get(&overlay_entry_id(&patch_d), "key-d").is_none());
     assert!(reopened.get(&overlay_entry_id(&patch_e), "key-e").is_none());
 }
+
+/// A project can commit a runner config as a link to a special file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_special_file_counts_as_an_unreadable_config() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let config = dir.path().join("tsconfig.json");
+    let absent = runner_config_digest(dir.path(), false);
+    std::os::unix::fs::symlink("/dev/null", &config).unwrap();
+    assert_eq!(runner_config_digest(dir.path(), false), absent);
+
+    fs::remove_file(&config).unwrap();
+    fs::write(&config, "{}").unwrap();
+    assert_ne!(runner_config_digest(dir.path(), false), absent);
+}

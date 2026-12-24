@@ -38,7 +38,7 @@ impl ShallowState {
             .is_some_and(|line| line.trim().eq_ignore_ascii_case("true"));
         let boundary = lines
             .next()
-            .and_then(|path| std::fs::read(root.join(path.trim())).ok())
+            .and_then(|path| fallow_io::read_guard::read_regular_file(root.join(path.trim())).ok())
             .map_or(0, |bytes| xxhash_rust::xxh3::xxh3_64(&bytes));
         let pack_dir = lines.next().map(|path| root.join(path.trim()));
         (Self { shallow, boundary }, pack_dir)

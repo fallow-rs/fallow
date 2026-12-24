@@ -48,7 +48,7 @@ const fn is_fresh(witness: &StoredWitness, now: u64) -> bool {
 }
 
 fn read(path: &Path) -> WitnessStore {
-    std::fs::read(path)
+    fallow_io::read_guard::read_regular_file(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<WitnessStore>(&bytes).ok())
         .filter(|store| {

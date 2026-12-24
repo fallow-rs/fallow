@@ -213,7 +213,11 @@ fn resolve_repo_name(explicit: Option<&str>, root: &Path) -> Result<String, Uplo
 }
 
 fn package_json_repository_name(root: &Path) -> Option<String> {
-    let package_json = std::fs::read_to_string(root.join("package.json")).ok()?;
+    let package_json = fallow_io::read_guard::read_to_string_bounded(
+        &root.join("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     let value: serde_json::Value = serde_json::from_str(&package_json).ok()?;
     let repository = value.get("repository")?;
     let url = match repository {

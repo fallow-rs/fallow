@@ -220,6 +220,7 @@ pub(super) struct ChangedFile<'a> {
 
 /// Why a changed file requires the full suite, if it does.
 pub(super) fn full_run_reason(
+    input: &super::AffectedTestsInput<'_>,
     support: &RunnerSupport,
     changed: &ChangedFile<'_>,
 ) -> Option<FullRunReason> {
@@ -250,7 +251,9 @@ pub(super) fn full_run_reason(
     if is_source_path(path) && !path.exists() {
         return Some(FullRunReason::DeletedSource);
     }
-    if changed.unresolved_import || has_computed_module_load(path) {
+    if changed.unresolved_import
+        || has_computed_module_load(input.root, path, input.max_file_size_bytes)
+    {
         return Some(FullRunReason::UnresolvedImport);
     }
     None
@@ -343,12 +346,13 @@ pub(super) fn is_e2e_spec(
 /// `require()` with a computed specifier, such as `import(name)`. The graph
 /// cannot follow such a load. A template literal and a string concatenation
 /// are glob patterns of the graph, so they do not count.
-fn has_computed_module_load(path: &Path) -> bool {
+fn has_computed_module_load(root: &Path, path: &Path, max_bytes: Option<u64>) -> bool {
     let Ok(source_type) = oxc_span::SourceType::from_path(path) else {
         return false;
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
+    // A refused file can hold any load, so the listing asks for a full run.
+    let Ok(text) = crate::project_text::read_project_text(root, path, max_bytes) else {
+        return true;
     };
     // A source that is too deep to parse safely, or that does not parse,
     // counts as computed, so the listing asks for a full run.
@@ -448,7 +452,28 @@ mod tests {
         for (name, text, expected) in cases {
             let path = dir.path().join(name);
             std::fs::write(&path, text).unwrap();
-            assert_eq!(has_computed_module_load(&path), expected, "{name}");
+            assert_eq!(
+                has_computed_module_load(dir.path(), &path, None),
+                expected,
+                "{name}"
+            );
+        }
+        // A file over the size limit is not read, so it asks for a full run.
+        let plain = dir.path().join("limit.js");
+        std::fs::write(&plain, "export {};").unwrap();
+        for (limit, expected) in [(None, false), (Some(10), false), (Some(9), true)] {
+            assert_eq!(
+                has_computed_module_load(dir.path(), &plain, limit),
+                expected,
+                "{limit:?}"
+            );
+        }
+        // A committed link can name a file that the listing does not read.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.js");
+            std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+            assert!(has_computed_module_load(dir.path(), &link, None));
         }
     }
 }

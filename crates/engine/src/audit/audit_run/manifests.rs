@@ -115,7 +115,7 @@ impl AuditManifestDeltas {
 
         let mut pairs = Vec::with_capacity(manifests.len());
         for (manifest, abs) in manifests {
-            let Some(head) = read_head(root, abs) else {
+            let ManifestText::Text(head) = read_manifest_text(root, abs) else {
                 continue;
             };
             let base_path = BasePath {
@@ -197,17 +197,33 @@ impl AuditManifestDeltas {
     }
 }
 
-/// The head text of the manifest at `abs`. A manifest that resolves outside
-/// `root` (a symlink), is not a regular file, is too large or is not UTF-8
-/// gives `None`.
-fn read_head(root: &Path, abs: &Path) -> Option<String> {
-    let bytes = fallow_io::read_guard::read_bytes_inside(
+/// The result of a read of a manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestText {
+    Text(String),
+    /// The manifest does not exist.
+    Missing,
+    /// The manifest exists, but its content is not known.
+    Refused,
+}
+
+/// Read the manifest at `abs`. A manifest that resolves outside `root` (a
+/// symlink), is not a regular file, is too large or is not UTF-8 is
+/// [`ManifestText::Refused`] and gives a warning, because its dependencies
+/// are not compared.
+pub fn read_manifest_text(root: &Path, abs: &Path) -> ManifestText {
+    match fallow_io::read_guard::read_to_string_inside(
         root,
         abs,
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()?;
-    String::from_utf8(bytes).ok()
+    ) {
+        Ok(text) => ManifestText::Text(text),
+        Err(refusal) if refusal.is_not_found() => ManifestText::Missing,
+        Err(refusal) => {
+            tracing::warn!("{refusal}. Its dependency changes are not compared.");
+            ManifestText::Refused
+        }
+    }
 }
 
 /// Where the base text of one changed manifest lives.
@@ -285,7 +301,10 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = root.path().join("package.json");
         std::fs::write(&manifest, "{}").expect("write manifest");
-        assert_eq!(read_head(root.path(), &manifest).as_deref(), Some("{}"));
+        assert_eq!(
+            read_manifest_text(root.path(), &manifest),
+            ManifestText::Text("{}".to_owned())
+        );
     }
 
     #[test]
@@ -327,7 +346,15 @@ rename to nested/packages/web/package.json
         std::fs::write(&target, r#"{"dependencies":{"x":"1"}}"#).expect("write target");
         let manifest = root.path().join("package.json");
         std::os::unix::fs::symlink(&target, &manifest).expect("symlink");
-        assert_eq!(read_head(root.path(), &manifest), None);
+        assert_eq!(
+            read_manifest_text(root.path(), &manifest),
+            ManifestText::Refused
+        );
+        std::fs::remove_file(&manifest).expect("remove symlink");
+        assert_eq!(
+            read_manifest_text(root.path(), &manifest),
+            ManifestText::Missing
+        );
     }
 
     #[test]

@@ -691,7 +691,7 @@ impl<'a> CacheTarget<'a> {
     pub fn write_gitignore(&self) -> std::io::Result<()> {
         let path = self.dir.join(".gitignore");
         self.check(&path)?;
-        if std::fs::read(&path).is_ok_and(|content| content == b"*\n") {
+        if crate::read_guard::read_regular_file(&path).is_ok_and(|content| content == b"*\n") {
             return Ok(());
         }
         self.write_file(".gitignore", b"*\n")

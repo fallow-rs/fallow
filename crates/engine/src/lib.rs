@@ -187,6 +187,8 @@ pub mod programmatic;
 pub mod project_analysis;
 #[cfg(feature = "analysis")]
 pub mod project_config;
+/// Bounded reads of the project files that a change names.
+pub mod project_text;
 #[cfg(feature = "analysis")]
 mod public_api;
 #[cfg(feature = "analysis")]
