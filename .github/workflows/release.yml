@@ -2083,21 +2083,7 @@ jobs:
       - name: Update NAPI package version
         run: |
           VERSION="${RELEASE_TAG#v}"
-          PKG_VERSION="$VERSION" node -e '
-            const fs = require("fs");
-            const path = "crates/napi/package.json";
-            const version = process.env.PKG_VERSION;
-            const pkg = JSON.parse(fs.readFileSync(path, "utf8"));
-            pkg.version = version;
-            if (pkg.optionalDependencies) {
-              for (const key of Object.keys(pkg.optionalDependencies)) {
-                if (key.startsWith("@fallow-cli/fallow-node") || key === "fallow-type-aware" || key === "fallow-similar-code") {
-                  pkg.optionalDependencies[key] = version;
-                }
-              }
-            }
-            fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
-          '
+          node .github/scripts/update-napi-release-version.mjs --version "$VERSION"
 
       - name: Prepare NAPI root package for publish
         run: cd crates/napi && npm run publish:prepare
