@@ -278,14 +278,28 @@ fn resolve_imported_alias_pairs(
     if !state.visited.insert(sibling_path.clone()) {
         return Vec::new();
     }
-    crate::plugins::config_parser::ParsedConfigAst::with(&sibling_source, &sibling_path, |ast| {
-        ast.read(|program| {
-            let init = find_exported_init(program, imported_name)?;
+    read_module_export(
+        &sibling_source,
+        &sibling_path,
+        imported_name,
+        |init, program| {
             let pairs = resolve_alias_pairs_kinded(program, &sibling_path, init, state, depth);
             (!pairs.is_empty()).then_some(pairs)
-        })
-    })
+        },
+    )
     .unwrap_or_default()
+}
+
+/// Read the value that a module exports under `name` (`None` = default export).
+pub(in crate::plugins) fn read_module_export<R: Send>(
+    source: &str,
+    path: &Path,
+    name: Option<&str>,
+    mut read: impl FnMut(&Expression<'_>, &Program<'_>) -> Option<R> + Send,
+) -> Option<R> {
+    crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| {
+        ast.read(|program| read(find_exported_init(program, name)?, program))
+    })
 }
 
 #[cfg(test)]

@@ -104,11 +104,14 @@ const MIGRATION_FILE_SUFFIX: &str = ".{js,ts,mjs,mts,cjs,cts}";
 
 /// What reads the path of a reference.
 #[derive(Clone, Copy)]
-enum PathConsumer {
+pub(super) enum PathConsumer {
     /// A consumer that static analysis cannot follow. It uses no export.
     Unknown,
     /// A dynamic `import()` or a `require()`, which loads the module.
     Import,
+    /// A framework that gets the path as a value. It can read each export, but
+    /// the code that builds the path does not load the module.
+    Framework,
 }
 
 /// The join call in `pathToFileURL(<join>).href`, `pathToFileURL(<join>)` or
@@ -143,7 +146,7 @@ fn file_url_path_argument<'a, 'b>(source: &'b Expression<'a>) -> Option<&'b Call
 }
 
 /// The text of a string literal or of a template without expressions.
-fn static_segment(arg: &Argument<'_>) -> Option<String> {
+pub(super) fn static_segment(arg: &Argument<'_>) -> Option<String> {
     match arg {
         Argument::StringLiteral(lit) => Some(lit.value.text().to_string()),
         Argument::TemplateLiteral(tpl) if tpl.expressions.is_empty() => tpl
@@ -154,7 +157,7 @@ fn static_segment(arg: &Argument<'_>) -> Option<String> {
     }
 }
 
-fn is_join_callee(callee: &Expression<'_>) -> bool {
+pub(super) fn is_join_callee(callee: &Expression<'_>) -> bool {
     match callee {
         Expression::Identifier(ident) => JOIN_FUNCTIONS.contains(&ident.name.as_str()),
         Expression::StaticMemberExpression(member) => {
@@ -189,7 +192,9 @@ impl ModuleInfoExtractor {
         }
         match expr {
             Expression::Identifier(ident) => self.bound_module_relative_path(ident.name.as_str()),
-            Expression::CallExpression(call) => self.module_relative_join(call),
+            Expression::CallExpression(call) => self
+                .kit_resolver_path(call)
+                .or_else(|| self.module_relative_join(call)),
             Expression::ParenthesizedExpression(paren) => {
                 self.module_relative_path(&paren.expression)
             }
@@ -396,7 +401,12 @@ impl ModuleInfoExtractor {
     /// Add a speculative path reference, unless an enclosing expression
     /// already recorded the same target, as
     /// `fork(path.join(__dirname, "w.js"))` does.
-    fn push_path_reference(&mut self, source: String, span: Span, consumer: PathConsumer) {
+    pub(super) fn push_path_reference(
+        &mut self,
+        source: String,
+        span: Span,
+        consumer: PathConsumer,
+    ) {
         let recorded = self.dynamic_imports.iter().any(|import| {
             import.source == source
                 && import.span.start <= span.start
@@ -405,13 +415,17 @@ impl ModuleInfoExtractor {
         if recorded {
             return;
         }
-        let loads_module = matches!(consumer, PathConsumer::Import);
+        let (credits_exports, loads_module) = match consumer {
+            PathConsumer::Unknown => (false, false),
+            PathConsumer::Import => (true, true),
+            PathConsumer::Framework => (true, false),
+        };
         self.dynamic_imports.push(DynamicImportInfo {
             source,
             span,
             destructured_names: Vec::new(),
             destructured_locals: Vec::new(),
-            local_name: loads_module.then(String::new),
+            local_name: credits_exports.then(String::new),
             is_speculative: true,
             value_escapes: false,
         });

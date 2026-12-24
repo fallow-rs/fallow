@@ -22,6 +22,7 @@ fallow_types::flag_set! {
         HAS_LIT_DECORATOR,
         HAS_NODE_MODULE,
         HAS_FILE_MIGRATION_PROVIDER,
+        HAS_KIT_RESOLVER,
         HAS_ROUTE_LOADER_DATA,
         HAS_SECURITY_VALIDATION_PKG,
     }
@@ -108,6 +109,9 @@ impl ImportIndex {
             "kysely" | "kysely/migration" => {
                 self.flags
                     .insert(ImportPresenceFlags::HAS_FILE_MIGRATION_PROVIDER);
+            }
+            "@nuxt/kit" | "nuxt/kit" | "astro-integration-kit" => {
+                self.flags.insert(ImportPresenceFlags::HAS_KIT_RESOLVER);
             }
             "react-router" | "react-router-dom" | "@remix-run/react" => {
                 self.flags
@@ -311,6 +315,11 @@ mod tests {
             (
                 &["kysely", "kysely/migration"],
                 ImportPresenceFlags::HAS_FILE_MIGRATION_PROVIDER,
+                true,
+            ),
+            (
+                &["@nuxt/kit", "nuxt/kit", "astro-integration-kit"],
+                ImportPresenceFlags::HAS_KIT_RESOLVER,
                 true,
             ),
             (

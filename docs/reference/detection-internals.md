@@ -1045,16 +1045,19 @@ error by suppressing a downstream detector.
   packages where the plugin is active
   (`AggregatedPluginResult::active_plugin_scopes`).
 - The load kind of an edge (`ImportLoadKind`) is the one model for when and
-  whether the edge runs its target. `PathReference` (`require.resolve`, and a
-  path to a script file that code joins on the module directory) and
-  `AssetReference` (a webpack asset loader request) keep the target in use,
-  but `loads_target()` is false. Cycles, the entry load closure, the startup
-  weight, the boundary detector and the security cone read that predicate,
-  through `ModuleGraph::outgoing_edge_summaries` where they walk edges. Only
-  `runs_target_code()` separates the two: reachability continues through a
-  path reference, because the consumer of the path can run the file, and
-  stops at an asset reference. A new consumer that walks edges must pick one
-  of these predicates instead of reading the variants.
+  whether the edge runs its target. `PathReference` (`require.resolve`, a path
+  to a script file that code joins on the module directory, and a static path
+  in a `createResolver(import.meta.url)` call of the Nuxt kit, issue #7213)
+  and `AssetReference` (a webpack asset loader request) keep the target in
+  use, but `loads_target()` is false. Cycles, the entry load closure, the
+  startup weight, the boundary detector and the security cone read that
+  predicate, through `ModuleGraph::outgoing_edge_summaries` where they walk
+  edges. Only `runs_target_code()` separates the two: reachability continues
+  through a path reference, because the consumer of the path can run the file,
+  and stops at an asset reference. A `createResolver` path also credits every
+  export, except as an argument of a file system function. A new consumer that
+  walks edges must pick one of these predicates instead of reading the
+  variants.
 - Cycle detection does not count an import that TypeScript removes from its
   output (issues #5262, #5309 and #5362, `ModuleGraph::is_removed_import`). Only a
   static ES import of a named or default binding in a `.ts`, `.tsx`, `.mts`

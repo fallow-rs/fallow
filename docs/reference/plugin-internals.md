@@ -196,6 +196,7 @@ A plugin with more detail also has its own section in this file.
   - The `layout` in the frontmatter of a Markdown or MDX page is a used file. The package hook reads the pages, because Astro needs no config file.
 - **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
   - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
+  - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
   - A relative directory in `imports.dirs` resolves against the source directory.
   - `nitro.imports.dirs` names used files too, by the rules of `imports.dirs` in a Nitro config. For `stores/*` in either option, the installed `unimport` version decides whether it loads only the files in `stores/` or also the files one level below. Fallow keeps both.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
@@ -1351,11 +1352,25 @@ that file. The plugin makes that file an entry point with the runtime role:
   entry pattern.
 
 The plugin gives no entry for a call that builds no source worker: another
-strategy, `disable` or `selfDestroying` not `false`, or `strategies` not a
-string. It also gives no entry when a value that decides the path is not
-static: a computed `root`, `srcDir` or `filename`, or a spread in the
-options. The plugin does not read the `pwa` key of a Nuxt config
-(`@vite-pwa/nuxt`).
+strategy, a literal `true` for `disable` or `selfDestroying`, or `strategies`
+not a string. A computed value such as `disable: isDev` can be false, so the
+worker keeps its entry. The plugin also gives no entry when a value that
+decides the path is not static: a computed `root`, `srcDir` or `filename`, or
+a spread in the options.
+
+The Nuxt plugin reads the same options from the `pwa` key of a Nuxt config
+(`nuxt/pwa.rs`). The value is an object or a constant. The config can import
+the constant from a relative module. The nearest manifest that declares
+`@vite-pwa/nuxt` or `vite-plugin-pwa` selects the options:
+
+- `vite-plugin-pwa` and `@vite-pwa/nuxt` 1 read `srcDir` and `filename`. The
+  path starts at the Nuxt source directory, which is the Vite root.
+- `@vite-pwa/nuxt` 2 reads `injectManifest.swSrc` and `buildSW.swSrc`. The path
+  starts at the Nuxt root directory or with a directory alias such as `~/`.
+- When the range gives no major, such as `catalog:`, `swSrc` wins over
+  `srcDir`.
+- When no manifest declares a package and `modules` does not name
+  `@vite-pwa/nuxt`, nothing reads the key, and the plugin gives no entry.
 
 ## GNOME Shell extensions
 

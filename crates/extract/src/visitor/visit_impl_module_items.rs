@@ -870,6 +870,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_vite_declarator_binding(declarator, init);
         self.record_babel_core_declarator_binding(declarator, init);
         self.record_esbuild_declarator_binding(declarator, init);
+        self.record_kit_resolver_declarator_binding(decl.kind, declarator, init);
 
         self.record_declarator_instance_bindings(declarator, init);
         self.record_declarator_value_alias(declarator, decl.kind, init);
