@@ -544,9 +544,12 @@ fn working_directory(node: YamlNode<'_>) -> Option<String> {
         .filter(|dir| !dir.contains('$'))
 }
 
-/// The text of a scalar. An input can be a boolean or a number.
+/// The text of a scalar. An input can be a boolean or a number. A CI service
+/// gives `False` to the wrapper as `false`.
 fn text(node: YamlNode<'_>) -> Option<String> {
-    node.scalar_text().map(str::to_owned)
+    node.as_bool()
+        .map(|value| value.to_string())
+        .or_else(|| node.scalar_text().map(str::to_owned))
 }
 
 fn is_v4(pin: &str) -> bool {

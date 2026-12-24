@@ -770,8 +770,34 @@ fn each_gate_that_counted_near_matches_gets_a_step() {
     ] {
         assert_eq!(near_step(&near, script, ""), None, "{script}");
     }
+    let inputs = "          command: dupes\n          fail-on-issues: False\n";
+    assert_eq!(near_step(&near, "echo ok", &step(inputs)), None);
     let off = json!({"duplicates": {"threshold": 5}});
     assert_eq!(near_step(&off, "fallow dupes", ""), None);
+}
+
+#[test]
+fn the_check_for_near_matches_names_the_config_of_the_gate() {
+    let script = "fallow dupes --config fallow.ci.json --near --threshold 5";
+    let dir = project(None, script);
+    let config = json!({"duplication": {"minTokens": 20}}).to_string();
+    fs::write(dir.path().join("fallow.ci.json"), config).unwrap();
+    let notes = notes(&migrate(&dir));
+    let command = "`fallow duplication --config fallow.ci.json --near --format json";
+    assert!(notes.iter().any(|note| note.contains(command)), "{notes:?}");
+
+    let near = json!({"duplicates": {"near": true, "threshold": 5}});
+    let dir = project(Some(&near), "echo ok");
+    let package = dir.path().join("packages/app");
+    fs::create_dir_all(&package).unwrap();
+    let workspaces = json!({"name": "app", "workspaces": ["packages/*"]});
+    fs::write(dir.path().join("package.json"), workspaces.to_string()).unwrap();
+    let manifest = json!({"name": "a", "scripts": {"gate": "fallow dupes"}});
+    fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+    let root = package.to_str().unwrap();
+    let output = run_fallow_raw(&["migrate", "v4", "--format", "json", "--root", root]);
+    let command = "`fallow duplication --near --format json";
+    assert!(output.stdout.contains(command), "{}", output.stdout);
 }
 
 /// The save commands for the baselines whose settings differ from the options

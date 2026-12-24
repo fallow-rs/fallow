@@ -344,9 +344,8 @@ impl GateSettings {
     /// restore the v3 result, so the user must choose a check.
     fn near_step(&self, commands: &[Command]) -> Option<String> {
         let mut gates = Affected::default();
-        let mut option = String::new();
+        let option = self.config_words();
         if self.v3.near {
-            option = self.config_words();
             for name in &self.v3.gates {
                 gates.lines.push(match self.place() {
                     Some(place) => format!("`{name}` in {place}"),
@@ -370,8 +369,8 @@ impl GateSettings {
         })
     }
 
-    /// The options that select the config, with a space before them. A config
-    /// with a default name in the project root needs no option.
+    /// The options that select the config, with a space before them. Fallow finds
+    /// a config with a default name in the project root and above it.
     fn config_words(&self) -> String {
         let Some(path) = &self.config else {
             return String::new();
@@ -379,7 +378,7 @@ impl GateSettings {
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
         let is_default = CONFIG_FILE_NAMES.contains(&name);
         match (is_default, dir) {
-            (true, "") => String::new(),
+            (true, dir) if dir.split('/').all(|part| matches!(part, "" | "..")) => String::new(),
             (true, dir) => format!(" --root {}", quoted(dir)),
             (false, _) => format!(" --config {}", quoted(path)),
         }
