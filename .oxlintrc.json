@@ -23,6 +23,8 @@
     "crates/napi/types/**",
     "crates/napi/index.js",
     "crates/napi/index.d.ts",
+    "tools/instrument/index.js",
+    "tools/instrument/index.d.ts",
     "quality/**",
     ".internal/**"
   ],

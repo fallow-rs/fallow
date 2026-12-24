@@ -60,6 +60,7 @@ jobs:
       viz: ${{ steps.filter.outputs.viz }}
       mutation-runner: ${{ steps.filter.outputs.mutation-runner }}
       similar-code-sidecar: ${{ steps.filter.outputs.similar-code-sidecar }}
+      instrument: ${{ steps.filter.outputs.instrument }}
       linux-keychain: ${{ steps.filter.outputs.linux-keychain }}
       cache-replay: ${{ steps.filter.outputs.cache-replay }}
       # A failed or skipped selector step never publishes partial output.
@@ -432,6 +433,18 @@ jobs:
               - 'tools/similar-code-sidecar/**'
               - 'crates/similar/similar-code-protocol.json'
               - 'rust-toolchain.toml'
+              - '.github/actions/setup-rust/**'
+              - '.github/workflows/ci.yml'
+              - 'scripts/workflow-policy.test.mjs'
+            # `instrument` gates the job of the `@fallow-cli/instrument`
+            # package. It is a separate Cargo workspace with its own Oxc
+            # version, so no other job builds or tests it.
+            instrument:
+              - 'tools/instrument/**'
+              - 'rust-toolchain.toml'
+              - '.clippy.toml'
+              - '.rustfmt.toml'
+              - 'deny.toml'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
               - 'scripts/workflow-policy.test.mjs'
@@ -1779,6 +1792,76 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir target --all-targets -- -D warnings
 
+  # `tools/instrument` is a separate Cargo workspace and npm package. The job
+  # builds the addon with the dev profile, on Linux only.
+  instrument:
+    name: Instrument package
+    needs: changes
+    if: needs.changes.outputs.instrument == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: tools/instrument
+    env:
+      # The rust cache saves the target directory of the repository root.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: clippy, rustfmt
+          cache-key: instrument
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+          no-cache: true
+
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-deny
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      # Policy tests reserve `cargo test --workspace` for the Fallow workspace.
+      - name: Rust tests
+        run: cargo test --locked -p fallow-instrument-node -p fallow_wall_time
+
+      - name: Dependency policy
+        run: cargo deny --config ../../deny.toml check
+
+      # The tests compare the addon with the native build of
+      # `oxc-coverage-instrument`, which npm installs as an optional
+      # dependency. Do not add `--omit=optional`.
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the addon
+        run: npm run build:debug -- -- --locked
+
+      - name: Generated loader and types are current
+        run: git diff --exit-code -- index.js index.d.ts
+
+      - name: Node tests
+        run: npm test
+
+      - name: Bun smoke test
+        run: npm run test:bun
+
   linux-keychain:
     name: Linux keychain
     needs: changes
@@ -2208,7 +2291,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, linux-keychain, cache-replay]
+    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, instrument, linux-keychain, cache-replay]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

@@ -44,6 +44,9 @@ Use this file for a fast architectural map before editing or reviewing.
 - `crates/v8-coverage/`: V8 coverage parsing and normalization.
 - `tools/similar-code-sidecar/`: pinned local Candle inference and model setup
   for opt-in semantic similar-code discovery.
+- `tools/instrument/`: the Node.js package `@fallow-cli/instrument`, coverage
+  instrumentation with wall-time sampling. It is a separate Cargo workspace,
+  because its Oxc version follows `oxc_coverage_instrument`. It is not published.
 - `npm/fallow-similar-code*/`: exact-version companion and platform packages.
 - `crates/benchmarks/`: internal Rust benchmark support.
 - `editors/vscode/`: VS Code extension and LSP client.

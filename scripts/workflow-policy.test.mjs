@@ -2635,6 +2635,47 @@ test("package.json runs the script tests that CI runs", () => {
   assert.equal(manifest.scripts["test:scripts"], "node --test scripts/*.test.mjs");
 });
 
+test("CI builds and tests the instrument package", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const job = indentedBlock(workflow, "instrument", 2);
+  const paths = listedPaths(indentedBlock(workflow, "instrument", 12));
+
+  // No other job reads this Cargo workspace, so each check must be here.
+  for (const command of [
+    "cargo fmt --all --check",
+    "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "cargo test --locked -p fallow-instrument-node -p fallow_wall_time",
+    "cargo deny --config ../../deny.toml check",
+    "npm run build:debug -- -- --locked",
+    "git diff --exit-code -- index.js index.d.ts",
+    "npm test",
+    "npm run test:bun",
+  ]) {
+    assert.ok(job.includes(`run: ${command}\n`), command);
+  }
+  // The parity test needs the platform binary of the reference package, which
+  // is an optional dependency.
+  assert.doesNotMatch(job, /run: npm ci .*--omit/u);
+  assert.match(job, /persist-credentials: false/u);
+  assert.match(job, /needs\.changes\.outputs\.instrument == 'true'/u);
+  for (const path of ["tools/instrument/**", "rust-toolchain.toml", "deny.toml"]) {
+    assert.ok(paths.includes(path), `the instrument filter must list ${path}`);
+  }
+  assert.match(indentedBlock(workflow, "ci-ok", 2), /\bneeds: \[[^\]]*\binstrument,/u);
+});
+
+test("the instrument package has one instrumenter version", () => {
+  const manifest = JSON.parse(readFileSync("tools/instrument/package.json", "utf8"));
+  const cargo = readFileSync("tools/instrument/Cargo.toml", "utf8");
+  const pinned = /^oxc_coverage_instrument = \{ version = "=([^"]+)"/mu.exec(cargo)?.[1];
+
+  // The parity test is valid only when both sides have the same version.
+  assert.equal(manifest.devDependencies["oxc-coverage-instrument"], pinned);
+  assert.equal(/^version = "([^"]+)"/mu.exec(cargo)?.[1], manifest.version);
+  // No workflow publishes the package.
+  assert.equal(manifest.private, true);
+});
+
 test("CI runs clippy on the similar-code sidecar workspace", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "similar-code-sidecar", 2);
