@@ -100,7 +100,7 @@ use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
 use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
-use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext, TsconfigError};
+use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
 use wildcard_aliases::synthesize_wildcard_alias_edges;
 use worker_script_urls::synthesize_worker_script_url_edges;
@@ -365,7 +365,7 @@ fn resolve_all_imports_inner(
     });
 
     let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
-    let tsconfig_errors: Mutex<FxHashSet<TsconfigError>> = Mutex::new(FxHashSet::default());
+    let tsconfig_errors: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
@@ -424,11 +424,11 @@ fn resolve_all_imports_inner(
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
-    let probes = missed_probes.finish(input.files);
     let tsconfig_errors = tsconfig_errors
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    missing_tsconfigs::note(&tsconfig_errors, &session.tsconfig_reads);
+    missing_tsconfigs::note(input.root, &session.tsconfig_reads, &missed_probes);
+    let probes = missed_probes.finish(input.files);
 
     (
         ResolvedProject {
@@ -469,8 +469,8 @@ fn reads_for_cache_key(
     }
 }
 
-fn sorted_messages(errors: FxHashSet<TsconfigError>) -> Vec<String> {
-    let mut messages: Vec<String> = errors.into_iter().map(|error| error.message).collect();
+fn sorted_messages(errors: FxHashSet<String>) -> Vec<String> {
+    let mut messages: Vec<String> = errors.into_iter().collect();
     messages.sort_unstable();
     messages
 }

@@ -10,7 +10,7 @@ use super::react_native::{may_be_platform_self_resolution, without_platform_exte
 use super::specifier::same_path;
 use super::style_context::is_style_file;
 use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
-use super::types::{ResolveContext, TsconfigError};
+use super::types::ResolveContext;
 use crate::read_trace::Resolver;
 
 /// Return `true` for errors raised while loading a tsconfig file (as opposed to
@@ -164,13 +164,7 @@ pub(super) fn resolve_file_in_root(
 /// Keep the tsconfig error for the caller of the resolver, which logs it.
 fn note_tsconfig_error(ctx: &ResolveContext<'_>, err: &ResolveError) {
     if let Ok(mut seen) = ctx.tsconfig_errors.lock() {
-        seen.insert(TsconfigError {
-            message: err.to_string(),
-            not_found: match err {
-                ResolveError::TsconfigNotFound(target) => Some(target.clone()),
-                _ => None,
-            },
-        });
+        seen.insert(err.to_string());
     }
 }
 

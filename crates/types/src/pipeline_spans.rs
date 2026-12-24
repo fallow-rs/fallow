@@ -211,6 +211,7 @@ mod tests {
             cache_misses: 10,
             cache_rejection: None,
             graph_cache_rejection: None,
+            graph_cache_skip: None,
             cache_update_ms: 2.0,
             entry_points_ms: 3.0,
             entry_point_spans: EntryPointSpans::default(),

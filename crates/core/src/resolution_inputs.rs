@@ -152,7 +152,6 @@ pub fn resolution_inputs(
 /// find. The `main` field of a package can name the file, or the file is a
 /// parent at the end of a long `extends` chain. An edit to such a file does not
 /// change the hash. So the caller must not store a result that depends on it.
-/// `reads` also has the directory of a package whose config file is missing.
 pub fn first_uncovered<'a>(
     input_files: &FxHashSet<PathBuf>,
     reads: &'a [PathBuf],
@@ -462,6 +461,18 @@ fn portable_key(root: &Path, path: &Path) -> String {
         }
     }
     host_path_text(path)
+}
+
+/// Spell `path` relative to `root` for a message. The resolver can report the
+/// canonical path of an input.
+pub fn display_path(root: &Path, path: &Path) -> String {
+    if !path.starts_with(root)
+        && let Ok(canonical) = dunce::canonicalize(root)
+        && path.starts_with(&canonical)
+    {
+        return portable_key(&canonical, path);
+    }
+    portable_key(root, path)
 }
 
 #[cfg(test)]

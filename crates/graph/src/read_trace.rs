@@ -221,8 +221,8 @@ pub(crate) struct ProbeFs {
     tsconfig_reads: TsconfigReadLog,
 }
 
-/// The paths of the tsconfig files that a resolver read, and the paths that
-/// `resolve::missing_tsconfigs` adds for the missing ones.
+/// The paths of the tsconfig files that a resolver read, and each `extends`
+/// that `resolve::missing_tsconfigs` cannot look up again.
 ///
 /// `oxc_resolver` reads only tsconfig files as text. It reads a package
 /// manifest as bytes.
@@ -277,7 +277,9 @@ impl FileSystem for ProbeFs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.refuse(path)?;
         let result = self.os.read_to_string(path);
-        if result.is_ok() {
+        // A read of invalid text or of a directory gives an error, and a later
+        // config at this path can be valid.
+        if result.is_ok() || path.exists() {
             self.tsconfig_reads.note(path);
         }
         missed_probes::note_read(path, &result);

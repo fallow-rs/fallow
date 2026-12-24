@@ -156,8 +156,8 @@ pub struct CrossedRecorder {
     covered: FxHashSet<PathBuf>,
     /// A path enters this map after each of its parent directories.
     steps: DashMap<PathBuf, Step, FxBuildHasher>,
-    /// The files and missing paths that end a link, and the files that a
-    /// lookup needed as a directory.
+    /// The files and missing paths that end a link, the files that a lookup
+    /// needed as a directory, and the paths of [`Self::keep`].
     blockers: DashSet<PathBuf, FxBuildHasher>,
     uncacheable: AtomicBool,
 }
@@ -194,6 +194,14 @@ impl CrossedRecorder {
         if self.walk(scopes, path, found) == Kind::Missing {
             self.uncacheable.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Like [`Self::note`], and keep the state of a `path` inside a package. A
+    /// build step or a manual edit can replace a file with a directory, or a
+    /// directory with a file.
+    pub(crate) fn keep(&self, scopes: &[PathBuf], path: &Path) {
+        self.note(scopes, path, Found::Unknown);
+        self.block(scopes, path);
     }
 
     /// Record why nothing is at `path`: a link or a file above it. The missed
@@ -319,7 +327,9 @@ impl CrossedRecorder {
         for entry in &self.steps {
             let in_key = match entry.value() {
                 Step::Link(_) => false,
-                Step::Dir => is_install_content(entry.key()),
+                Step::Dir => {
+                    is_install_content(entry.key()) && !self.blockers.contains(entry.key())
+                }
                 Step::File => {
                     discovered.contains(entry.key().as_path())
                         || (is_package_file(entry.key()) && !self.blockers.contains(entry.key()))

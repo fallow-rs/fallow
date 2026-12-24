@@ -1191,3 +1191,65 @@ fn is_tsconfig_file_name_matches_json_and_jsonc_case_insensitively() {
     assert!(!is_tsconfig_file_name("tsconfig.ts"));
     assert!(!is_tsconfig_file_name("tsconfig"));
 }
+
+/// The expected parents are the ones that `tsc --showConfig` of TypeScript
+/// 5.9.3 uses.
+#[test]
+fn a_directory_extends_follows_the_typescript_lookup() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path();
+    for file in [
+        "plain/tsconfig.json",
+        "field/tsconfig.json",
+        "field/other.json",
+        "dangling/tsconfig.json",
+        "up/dir/tsconfig.json",
+        "up/shared.json",
+        "stem.json",
+    ] {
+        write(&root.join(file), "{}");
+    }
+    write(
+        &root.join("field/package.json"),
+        r#"{"tsconfig":"other.json"}"#,
+    );
+    write(
+        &root.join("dangling/package.json"),
+        r#"{"tsconfig":"gone.json"}"#,
+    );
+
+    write(
+        &root.join("up/dir/package.json"),
+        r#"{"tsconfig":"../shared"}"#,
+    );
+
+    for (config, extends, expected) in [
+        (
+            "plain/child/tsconfig.json",
+            "..",
+            Some("plain/tsconfig.json"),
+        ),
+        (
+            "plain/tsconfig.build.json",
+            ".",
+            Some("plain/tsconfig.json"),
+        ),
+        ("field/child/tsconfig.json", "..", Some("field/other.json")),
+        (
+            "dangling/child/tsconfig.json",
+            "..",
+            Some("dangling/tsconfig.json"),
+        ),
+        ("up/dir/child/tsconfig.json", "..", Some("up/shared.json")),
+        ("stem/child/tsconfig.json", "..", None),
+    ] {
+        let config = root.join(config);
+        write(&config, &format!(r#"{{"extends":"{extends}"}}"#));
+        assert_eq!(
+            find_extends_path(&config, extends),
+            expected.map(|path| root.join(path)),
+            "{} extends {extends}",
+            config.display()
+        );
+    }
+}

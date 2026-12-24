@@ -157,20 +157,11 @@ pub struct ResolvedProject {
     /// The errors of the tsconfig files that did not load, sorted. The graph
     /// cache stores them, so a run that restores this project logs them too.
     pub tsconfig_errors: Vec<String>,
-    /// The tsconfig files that the resolver read, and the directory of each
-    /// installed package whose config file is missing. A run writes no graph
-    /// cache when the cache key does not cover one of these paths. Empty for
-    /// a project restored from the graph cache.
+    /// The tsconfig files that the resolver read, and the package manifests
+    /// that select the config of an `extends`. A run writes no graph cache
+    /// when the cache key does not cover one of these paths. Empty for a
+    /// project restored from the graph cache.
     pub tsconfig_reads: Vec<PathBuf>,
-}
-
-/// The error of a tsconfig file that did not load.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct TsconfigError {
-    pub(super) message: String,
-    /// The `extends` target that the resolver did not find: an absolute path,
-    /// or the specifier of a package.
-    pub(super) not_found: Option<PathBuf>,
 }
 
 impl ResolvedProject {
@@ -547,7 +538,7 @@ pub(super) struct ResolveContext<'a> {
     pub canonical_fallback: Option<&'a CanonicalFallback<'a>>,
     /// The distinct errors of the tsconfig files that did not load, from all
     /// parallel resolver threads. See [`ResolvedProject::tsconfig_errors`].
-    pub tsconfig_errors: &'a Mutex<FxHashSet<TsconfigError>>,
+    pub tsconfig_errors: &'a Mutex<FxHashSet<String>>,
     /// Per-analysis cache for local tsconfig discovery and JSON parsing.
     /// Import resolution calls these fallbacks for every unresolved or
     /// tsconfig-poisoned specifier, so keeping it session-local avoids

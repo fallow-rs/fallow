@@ -7,7 +7,7 @@
 use fallow_config::{
     ExternalPluginDef, PackageJson, ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo,
 };
-use fallow_types::cache_rejection::CacheRejection;
+use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::{PipelineCounters, PipelineTimings};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeSet;
@@ -188,6 +188,8 @@ pub struct DeadCodeResolvedModules {
 pub struct DeadCodeGraphRun {
     pub graph: RetainedModuleGraph,
     pub elapsed_ms: f64,
+    /// Why this run stored no graph cache, when it did not.
+    pub graph_skip: Option<GraphCacheSkip>,
 }
 
 pub struct DeadCodeDetectorRun {
@@ -462,6 +464,7 @@ pub fn try_load_dead_code_graph_cache(
                 DeadCodeGraphRun {
                     graph: RetainedModuleGraph::from(graph.graph),
                     elapsed_ms: graph.elapsed_ms,
+                    graph_skip: graph.graph_skip,
                 },
                 graph.graph_rejection,
             )
@@ -524,6 +527,7 @@ pub fn build_dead_code_graph(
     DeadCodeGraphRun {
         graph: RetainedModuleGraph::from(graph.graph),
         elapsed_ms: graph.elapsed_ms,
+        graph_skip: graph.graph_skip,
     }
 }
 
@@ -603,6 +607,7 @@ pub fn dead_code_pipeline_profile(
             cache_misses: parse_metrics.cache_misses,
             cache_rejection: parse_metrics.cache_rejection,
             graph_cache_rejection,
+            graph_cache_skip: graph.graph_skip.clone(),
             cache_update_ms: parse_metrics.cache_ms,
             entry_points_ms: entry_points.elapsed_ms(),
             entry_point_spans: entry_points.spans(),
