@@ -18,6 +18,29 @@ use validation::{compact, compact_for_discovery};
 pub type Arguments = serde_json::Map<String, Value>;
 type Schema = fn() -> Value;
 
+/// The optional text parameters that select what a call analyzes. No tool
+/// requires one of them.
+pub const OPTIONAL_SCOPES: [&str; 7] = [
+    "root",
+    "config",
+    "workspace",
+    "changed_since",
+    "changed_workspaces",
+    "base",
+    "package",
+];
+
+/// Whether `value` is an empty text or only spaces.
+pub fn is_blank(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+/// Remove each optional scope with a blank text, because it counts as not
+/// set. Call it after the validation, so an unknown parameter stays refused.
+pub fn drop_blank_scopes(args: &mut Arguments) {
+    args.retain(|name, value| !(OPTIONAL_SCOPES.contains(&name.as_str()) && is_blank(value)));
+}
+
 pub struct Group {
     pub name: &'static str,
     pub key: &'static str,

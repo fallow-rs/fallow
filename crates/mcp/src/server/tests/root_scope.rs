@@ -159,6 +159,12 @@ async fn a_call_without_a_root_outside_the_client_roots_is_refused() {
         .send(call(3, "project", json!({ "no_cache": true })))
         .await;
     assert_refused(&client.next(3).await, ROOT_OUTSIDE_SCOPE_CODE);
+    // A blank root is the same directory, not a folder with a blank name.
+    for (id, blank) in [(4, ""), (5, " ")] {
+        let arguments = json!({ "root": blank, "no_cache": true });
+        client.send(call(id, "project", arguments)).await;
+        assert_eq!(body(&client.next(id).await), body(&response), "{blank:?}");
+    }
 }
 
 #[tokio::test]

@@ -28,8 +28,8 @@ has a `root` property, in `call_tool` before the router dispatches it, on the
 task route too. A tool without `root`, such as `explain`, needs no roots.
 
 - The effective root must resolve inside a `file://` root of the client
-  (`roots/list`). A missing, `null` or empty `root` is the server working
-  directory, as for the CLI. A client without the roots capability, or with
+  (`roots/list`). A missing, `null` or blank `root` is the server working
+  directory. A client without the roots capability, or with
   an empty list, gets the server working directory as its only root.
 - When the client declares roots but the request fails, times out or gives a
   result that does not parse, the call is refused with
@@ -173,6 +173,12 @@ gets the skill of the same version as the tools, with no separate install.
 - Run offline analysis in the server. Direct tools and Code Mode use the
   same runners. Only Connect, coverage, `cargo-fallow` and the Code Mode
   worker have separate process routes.
+- An optional scope with a blank text counts as not set. `drop_blank_scopes` in
+  `crates/mcp/src/routes.rs` removes it before a tool reads its arguments. The
+  scopes are `root`, `config`, `workspace`, `changed_since`,
+  `changed_workspaces`, `base` and `package`. A new optional scope needs its
+  name in `OPTIONAL_SCOPES`. Code Mode does the same in
+  `CodeModeTool::resolve`, before the root check.
 - Keep the three routes equal on the rules a caller acts on:
   - The direct subprocess route (`captured_output_result`) and Code Mode
     (`code_mode_subprocess::normalize_output`) call one exit-code policy,
