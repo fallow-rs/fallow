@@ -176,7 +176,7 @@ impl MutantOutcome {
 impl PhaseRunner<'_> {
     /// True when the run repeats its doubtful kills: companions ran in
     /// parallel. A `--kill-matrix-for` run has its own rules for its kills.
-    pub(super) fn repeats_kills(&self) -> bool {
+    fn repeats_kills(&self) -> bool {
         self.memo.parallel.load(Ordering::Relaxed) && self.config.targets.is_empty()
     }
 
