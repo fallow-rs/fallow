@@ -928,4 +928,22 @@ fn the_save_step_reads_the_inputs_of_a_wrapper_and_the_path_of_the_config() {
         ];
         assert_eq!(save_steps(&migrate(&dir)), expected, "{inputs}");
     }
+
+    // V4 stops at a file without a section for the run, so it does not read
+    // the baseline of the config.
+    for (inputs, steps) in [
+        ("baseline: v3.json", 0),
+        ("only-analyses: duplication\n          baseline: ci.json", 0),
+        (
+            "only-analyses: architecture,duplication\n          baseline: ci.json",
+            1,
+        ),
+    ] {
+        let dir = project(Some(&config), "echo ok");
+        save(&dir, "duplication", "base.json");
+        save(&dir, "dead-code", "ci.json");
+        fs::write(dir.path().join("v3.json"), r#"{"unused_files":[]}"#).unwrap();
+        workflow(&dir, inputs);
+        assert_eq!(save_steps(&migrate(&dir)).len(), steps, "{inputs}");
+    }
 }

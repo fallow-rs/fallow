@@ -211,10 +211,14 @@ fn baseline(
     }
     if let Some(value) = run.value(&[CI_BASELINE]) {
         let path = find(plan, dir, value)?;
-        // An analysis without a section in this file reads the baseline of the
-        // config.
-        if !content(plan, &path)?[analysis.section].is_null() {
+        let source = content(plan, &path)?;
+        if !source[analysis.section].is_null() {
             return Some((value.to_owned(), path));
+        }
+        // V4 stops at a file without a section for the run. Otherwise this
+        // analysis reads the baseline of the config.
+        if !has_section(&source, run) {
+            return None;
         }
     }
     // Another directory or config can name another baseline.
@@ -226,6 +230,17 @@ fn baseline(
         .iter()
         .find(|(kind, _)| *kind == analysis.kind)?;
     Some((path.to_string_lossy().replace('\\', "/"), path.clone()))
+}
+
+/// Whether the file of a CI wrapper has a section for an analysis of the run.
+/// `architecture` runs the dead-code analysis.
+fn has_section(source: &Value, run: &FallowRun) -> bool {
+    let runs = |name: &str| run.selection(name) != Some(false);
+    ANALYSES.iter().any(|analysis| {
+        let selected =
+            runs(analysis.name) || (analysis.name == "dead-code" && runs("architecture"));
+        selected && !source[analysis.section].is_null()
+    })
 }
 
 /// The baseline after this plan.
