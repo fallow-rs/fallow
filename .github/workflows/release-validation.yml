@@ -305,8 +305,10 @@ jobs:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Windows NAPI package
     runs-on: windows-latest
-    # The build takes 19 to 25 minutes with a warm Rust cache.
-    timeout-minutes: 60
+    # Without a Rust cache, the job takes 35 minutes: 27 minutes for the package
+    # and 7 minutes for the smoke test, which also builds the CLI and the MCP
+    # server.
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:

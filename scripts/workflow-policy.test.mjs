@@ -1161,6 +1161,11 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
     assert.match(windowsJob, /permissions:\n\s+contents: read/);
     assert.doesNotMatch(windowsJob, /id-token: write|contents: write|secrets\./);
     assert.doesNotMatch(windowsJob, /continue-on-error|^ {4}needs:/mu);
+    assert.ok(
+      windowsJob.includes(
+        "    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}\n",
+      ),
+    );
     assert.match(windowsJob, /run: git diff --exit-code/);
   }
   assert.match(lintJob, /npm --prefix npm\/fallow test/);
@@ -1182,7 +1187,7 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
     ),
   );
   assert.match(job, /fail-fast: false/);
-  for (const [, partition] of job.matchAll(/^ {8}if: matrix\.partition == (\S+)$/gmu)) {
+  for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == (\d+)/gmu)) {
     assert.ok(partitions.includes(partition), `partition ${partition} is in the matrix`);
   }
   assert.match(
