@@ -542,7 +542,6 @@ fn fix_keeps_a_value_export_when_the_removal_of_its_import_is_dropped() {
     );
 
     apply(root);
-    let kept_import = read(root, "src/app.ts").contains("import { A }");
-    let kept_export = read(root, "src/lib.ts").contains("export const A");
-    assert_eq!(kept_import, kept_export, "{}", read(root, "src/lib.ts"));
+    assert_eq!(read(root, "src/app.ts"), app);
+    assert_eq!(read(root, "src/lib.ts"), lib);
 }
