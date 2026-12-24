@@ -12,6 +12,7 @@ use oxc_ast::ast::{
 };
 
 use super::config_parser;
+use super::package_major::{installed_version, package_major};
 use super::test_alias;
 use super::{PathRule, Plugin, PluginResult};
 
@@ -295,7 +296,7 @@ fn resolve_vitest_config(
             }
         }
         add_vitest_jsx_import_sources(&mut result, ast, project_root, jsx);
-        add_vitest_project_config_files(&mut result, ast, (root, project_root), jsx);
+        add_vitest_project_config_files(&mut result, ast, (root, project_root), &dirs.root, jsx);
     }
     add_vitest_setup_files(&mut result, ast, &dirs.root);
 
@@ -553,15 +554,20 @@ fn vitest_run_dir(config_path: &Path, root: &Path) -> PathBuf {
     let discovered = config_path
         .file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| {
-            name.strip_prefix("vitest.config.")
-                .or_else(|| name.strip_prefix("vite.config."))
-        })
-        .is_some_and(|extension| VITEST_CONFIG_EXTENSIONS.contains(&extension));
+        .is_some_and(is_discovered_config_name);
     match config_path.parent() {
         Some(dir) if discovered && dir.starts_with(root) => dir.to_path_buf(),
         _ => root.to_path_buf(),
     }
+}
+
+/// Whether Vitest finds a config with this file name without `--config`:
+/// `vitest.config.<ext>` or `vite.config.<ext>`. The config patterns of the
+/// plugin find the same names.
+fn is_discovered_config_name(name: &str) -> bool {
+    name.strip_prefix("vitest.config.")
+        .or_else(|| name.strip_prefix("vite.config."))
+        .is_some_and(|extension| VITEST_CONFIG_EXTENSIONS.contains(&extension))
 }
 
 /// Register each Vitest include glob as an entry pattern below `prefix`. The
@@ -674,66 +680,10 @@ fn is_shadowed_vite_config(config_path: &Path, project_root: &Path) -> bool {
 /// The installed version wins over the declared range. When neither gives a
 /// major, the plugin follows Vitest 5.
 fn vitest_inherits_by_default(config_path: &Path, root: &Path) -> bool {
-    let dirs: Vec<&Path> = config_path
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-        .collect();
-    let scope = fallow_config::project_scope_base(root);
-    let major = dirs
-        .iter()
-        .find_map(|dir| installed_vitest_major(&scope, dir))
-        .or_else(|| dirs.iter().find_map(|dir| declared_vitest_major(dir)));
+    let major = config_path
+        .parent()
+        .and_then(|dir| package_major("vitest", dir, root));
     major.is_none_or(|major| major >= VITEST_INHERIT_BY_DEFAULT_MAJOR)
-}
-
-/// The major of the Vitest that is installed below `dir`. The manifest read
-/// is bounded and must resolve inside the project scope base `scope`.
-fn installed_vitest_major(scope: &Path, dir: &Path) -> Option<u64> {
-    let manifest = dir.join("node_modules/vitest/package.json");
-    let source = fallow_config::PackageJson::read_source_in_scope(scope, &manifest).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&source).ok()?;
-    leading_major(value.get("version")?.as_str()?)
-}
-
-fn declared_vitest_major(dir: &Path) -> Option<u64> {
-    let pkg = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
-    let range = [
-        &pkg.dependencies,
-        &pkg.dev_dependencies,
-        &pkg.peer_dependencies,
-        &pkg.optional_dependencies,
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|deps| deps.get("vitest"))?;
-    range_max_major(range)
-}
-
-/// The highest major that a version range admits, or `None` when the range
-/// has no upper major, such as `>=4`, `*`, `latest` or `catalog:`.
-pub(super) fn range_max_major(range: &str) -> Option<u64> {
-    let range = range.strip_prefix("npm:vitest@").unwrap_or(range);
-    let mut max = None;
-    for alternative in range.split("||") {
-        let alternative = alternative.trim();
-        if alternative.starts_with('>') {
-            return None;
-        }
-        let major = leading_major(alternative)?;
-        max = max.max(Some(major));
-    }
-    max
-}
-
-/// The major of a version or of a `^`, `~`, `=` or `v` prefixed range.
-fn leading_major(version: &str) -> Option<u64> {
-    let digits: String = version
-        .trim_start_matches(['^', '~', '=', 'v', ' '])
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().ok()
 }
 
 /// The JSX transform settings of one config object (`oxc.jsx` or the older
@@ -1310,34 +1260,33 @@ fn add_vitest_jsx_import_sources(
 /// Vitest loads such a file as a project config with its own root, and no
 /// import shows that use. The config patterns already find a file with a
 /// standard name, such as `vitest.config.ts`. A file with another name, such
-/// as `vitest.e2e.config.ts`, is read here: the file is credited, its JSX
-/// rules apply, and its include globs and setup files count below its own
-/// directory, which is the root of that project. A glob entry is expanded
-/// on disk. A glob with a brace group is not followed, because the glob
-/// matcher has no brace support. A file outside the project root is not
-/// read.
+/// as `vitest.e2e.config.ts` or `vitest.config.browser.mts`, is read here:
+/// the file is credited, its JSX rules apply, and its include globs, setup
+/// files and module options count below its own directory, which is the root
+/// of that project. Vitest resolves an entry from its root, `vitest_root`. A
+/// glob entry is expanded on disk. A file that two entries name is read one
+/// time. A file outside the project root is not read.
 fn add_vitest_project_config_files(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     (root, project_root): (&Path, &Path),
+    vitest_root: &Path,
     jsx: JsxContext,
 ) {
-    let config_path = ast.path;
     if !ast.source.contains("projects") {
         return;
     }
-    let Some(config_dir) = config_path.parent() else {
-        return;
-    };
     let entries = ast.string_or_array(&["test", "projects"]);
-    for entry in entries {
-        for path in project_config_paths(&entry, config_dir, project_root) {
+    let excluded = excluded_project_globs(&entries);
+    let mut seen = rustc_hash::FxHashSet::default();
+    for entry in entries.iter().filter(|entry| !entry.starts_with('!')) {
+        for path in project_config_paths(entry, vitest_root, project_root, &excluded) {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
             if !is_vitest_config_name(name)
-                || name.starts_with("vitest.config.")
-                || name.starts_with("vite.config.")
+                || is_discovered_config_name(name)
+                || !seen.insert(path.clone())
             {
                 continue;
             }
@@ -1349,6 +1298,7 @@ fn add_vitest_project_config_files(
             config_parser::ParsedConfigAst::with(&project_source, &path, |project| {
                 add_vitest_jsx_import_sources(result, project, project_root, jsx);
                 add_project_file_includes(result, project, root);
+                add_project_file_packages(result, project, root);
             });
             if !result.setup_files.contains(&path) {
                 result.setup_files.push(path);
@@ -1382,31 +1332,76 @@ fn add_project_file_includes(
     add_vitest_setup_files(result, ast, &dirs.root);
 }
 
+/// Credit the packages and the local modules that the options of a project
+/// config file name. Discovery reads a file with a standard name as a config
+/// of its own, and credits the same options there.
+fn add_project_file_packages(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let Some(project_dir) = ast.path.parent() else {
+        return;
+    };
+    let dirs = VitestDirs::read(ast, project_dir);
+    result
+        .referenced_dependencies
+        .extend(ast.vite_plugin_option_dependencies());
+    add_vitest_environment_dependency(result, ast);
+    module_options::credit_module_options(result, ast, root, &dirs.root);
+    add_vitest_typecheck_dependency(result, ast);
+    add_vitest_browser_dependency(result, ast);
+}
+
+/// The negated globs of a `test.projects` list, such as `!packages/old/**`.
+fn excluded_project_globs(entries: &[String]) -> Vec<globset::GlobMatcher> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.strip_prefix('!'))
+        .filter_map(|glob| fallow_config::compile_path_glob(relative_project_entry(glob)).ok())
+        .map(|glob| glob.compile_matcher())
+        .collect()
+}
+
+/// A `test.projects` entry relative to the Vitest root. Vitest replaces
+/// `<rootDir>` with that root.
+fn relative_project_entry(entry: &str) -> &str {
+    let entry = entry
+        .strip_prefix("<rootDir>")
+        .map_or(entry, |rest| rest.trim_start_matches('/'));
+    entry.strip_prefix("./").unwrap_or(entry)
+}
+
 /// The files that one `test.projects` string entry names. A plain path gives
-/// itself. A glob gives the files that match it, without `node_modules`. The
-/// glob walk does not enter `node_modules`, `.git`, or a gitignored path. A
+/// itself. A glob gives the files that match it, without `node_modules` and
+/// without the paths that a glob of `excluded` matches. The glob walk does not enter `node_modules`, `.git`, or a gitignored path. A
 /// path outside `project_root` gives nothing, because the config comes from
 /// the analyzed repository.
-fn project_config_paths(entry: &str, config_dir: &Path, project_root: &Path) -> Vec<PathBuf> {
+fn project_config_paths(
+    entry: &str,
+    vitest_root: &Path,
+    project_root: &Path,
+    excluded: &[globset::GlobMatcher],
+) -> Vec<PathBuf> {
     // A glob that starts with `**` walks the whole source tree on each run.
     // Vitest configs name project directories, so such an entry is not
     // followed.
-    let relative = entry.strip_prefix("./").unwrap_or(entry);
-    if entry.contains('{') || relative.starts_with("**") {
+    let relative = relative_project_entry(entry);
+    if relative.starts_with("**") {
         return Vec::new();
     }
-    if !entry.contains(['*', '?', '[']) {
-        let path = lexical_join(config_dir, entry);
+    if !relative.contains(['*', '?', '[', '{']) {
+        let path = lexical_join(vitest_root, relative);
         return if config_parser::is_inside_root(&path, project_root) {
             vec![path]
         } else {
             Vec::new()
         };
     }
-    if !config_parser::glob_base_is_inside_root(config_dir, relative, project_root) {
+    if !config_parser::glob_base_is_inside_root(vitest_root, relative, project_root) {
         return Vec::new();
     }
-    super::project_glob::expand(config_dir, relative, project_root)
+    super::project_glob::expand(vitest_root, relative, project_root)
         .paths
         .into_iter()
         .filter(|path| {
@@ -1415,6 +1410,12 @@ fn project_config_paths(entry: &str, config_dir: &Path, project_root: &Path) -> 
                 && !super::project_glob::is_in_node_modules(path, project_root)
         })
         .map(|path| config_parser::lexical_normalize(&path))
+        .filter(|path| {
+            let relative = path.strip_prefix(vitest_root).unwrap_or(path);
+            !relative
+                .ancestors()
+                .any(|path| excluded.iter().any(|glob| glob.is_match(path)))
+        })
         .take(MAX_PROJECT_GLOB_CONFIGS)
         .collect()
 }
@@ -1499,16 +1500,64 @@ fn extract_root_and_project_entries(
     let mut entries: Vec<PathBuf> = ast
         .string_or_array(&["test", key])
         .iter()
-        .map(|f| lexical_join(vitest_root, f))
+        .map(|f| test_file_path(ast, vitest_root, f))
         .collect();
     if ast.source.contains("projects") {
         ast.visit_config_array_objects(&["test", "projects"], |project, program| {
             let project_root = inline_project_root(project, vitest_root);
             let files = merged_project_list(project, &["test", key], program);
-            entries.extend(files.iter().map(|f| lexical_join(&project_root, f)));
+            entries.extend(files.iter().map(|f| test_file_path(ast, &project_root, f)));
         });
     }
     entries
+}
+
+/// The module whose helpers give Vitest the Vite config of a Nuxt project.
+const NUXT_TEST_CONFIG_MODULE: &str = "@nuxt/test-utils/config";
+
+/// The first `@nuxt/test-utils` version that removes the Vite root of Nuxt.
+const NUXT_TEST_UTILS_WITHOUT_ROOT: (u64, u64) = (3, 22);
+
+/// The path of a setup file, relative to the Vitest root `root`. The Vite
+/// root of a Nuxt project is its `srcDir`. `@nuxt/test-utils` before 3.22
+/// keeps that root, and later versions remove it. The installed version
+/// decides which directory goes first. The other directory counts when the
+/// first one does not hold the file, because the version can be unknown.
+fn test_file_path(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    file: &str,
+) -> PathBuf {
+    let path = lexical_join(root, file);
+    if !ast.source.contains(NUXT_TEST_CONFIG_MODULE) {
+        return path;
+    }
+    let in_src_dir = lexical_join(&super::nuxt::layers::project_src_dir(root), file);
+    let keeps_src_dir =
+        installed_nuxt_test_utils(root).is_some_and(|v| v < NUXT_TEST_UTILS_WITHOUT_ROOT);
+    let candidates = if keeps_src_dir {
+        [&in_src_dir, &path]
+    } else {
+        [&path, &in_src_dir]
+    };
+    candidates
+        .into_iter()
+        .find(|file| crate::discover::project_read::is_probed_project_file(root, file))
+        .unwrap_or(&path)
+        .clone()
+}
+
+/// The major and minor of the `@nuxt/test-utils` that a package in `root`
+/// loads. The search stays inside the project scope.
+fn installed_nuxt_test_utils(root: &Path) -> Option<(u64, u64)> {
+    let root = dunce::canonicalize(root).ok()?;
+    let scope = fallow_config::project_scope_base(&root);
+    let version = root
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&scope))
+        .find_map(|dir| installed_version(&scope, dir, "@nuxt/test-utils"))?;
+    let mut parts = version.split('.').map(|part| part.parse().ok());
+    Some((parts.next()??, parts.next()??))
 }
 
 /// The values at `path` across the objects of one project, as Vite

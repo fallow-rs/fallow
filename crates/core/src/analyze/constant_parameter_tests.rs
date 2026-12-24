@@ -144,7 +144,7 @@ fn run_detectors(config: fallow_config::ResolvedConfig) -> AnalysisResults {
     );
     let prelude = crate::prepare_dead_code_backend_prelude(&parts.config, discovery)
         .expect("prepare detector inputs");
-    let entries = crate::discover_dead_code_entry_points(&prelude);
+    let entries = crate::discover_dead_code_entry_points(&prelude, &parts.modules);
     let mut resolved = crate::resolve_dead_code_imports(&prelude, &parts.modules);
     let built =
         crate::build_dead_code_graph(&prelude, &mut resolved.project, &entries, &parts.modules);

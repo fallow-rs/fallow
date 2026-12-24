@@ -3,6 +3,7 @@
 //! of a receiver.
 
 use super::*;
+use crate::template_usage::TemplateFactory;
 use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
@@ -286,9 +287,30 @@ impl<'a> ModuleInfoExtractor {
         self.record_inherited_this_result_access(object_name, member);
         if let Some(script) = self.markup.script_for(object_name)
             && let Some(factory) = script.factory_bindings.get(object_name)
-            && !self.nested_scope_shadows(object_name)
+            && !self.nested_binding_shadows(object_name)
         {
-            self.record_factory_fn_member_fact(factory.clone(), member.to_string(), false);
+            match factory.clone() {
+                TemplateFactory::Function(callee) => {
+                    self.record_factory_fn_member_fact(callee, member.to_string(), false);
+                }
+                TemplateFactory::Method { object, method } => {
+                    if super::visit_di::is_context_read(&method) {
+                        self.record_factory_fn_member_fact(
+                            crate::visitor::join_dot(&object, &method),
+                            member.to_string(),
+                            false,
+                        );
+                    }
+                    self.semantic_facts
+                        .push(SemanticFact::FactoryCallMemberAccess(
+                            fallow_types::extract::FactoryCallMemberAccessFact {
+                                callee_object: object,
+                                callee_method: method,
+                                member: member.to_string(),
+                            },
+                        ));
+                }
+            }
         }
         if self.route_loader_data_bindings.contains(object_name) {
             self.member_accesses.push(MemberAccess {
@@ -603,6 +625,7 @@ impl<'a> ModuleInfoExtractor {
             && let BindingPattern::BindingIdentifier(id) = &declarator.id
             && let Expression::StaticMemberExpression(member) = &call.callee
             && let Expression::Identifier(callee_object) = &member.object
+            && !self.static_call_root_is_shadowed(callee_object.name.as_str())
         {
             if self
                 .flags
@@ -814,6 +837,7 @@ impl<'a> ModuleInfoExtractor {
         } else {
             self.record_pinia_store(declarator, init);
         }
+        self.record_typed_context(declarator, init);
         self.record_route_loader_data_declarator(declarator, init);
 
         // Capture a MODULE-SCOPE `let id = new Class()` / `let id = factory()`
@@ -870,6 +894,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_vite_declarator_binding(declarator, init);
         self.record_babel_core_declarator_binding(declarator, init);
         self.record_esbuild_declarator_binding(declarator, init);
+        self.record_kit_resolver_declarator_binding(decl.kind, declarator, init);
 
         self.record_declarator_instance_bindings(declarator, init);
         self.record_declarator_value_alias(declarator, decl.kind, init);

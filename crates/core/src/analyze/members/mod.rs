@@ -1,9 +1,8 @@
-use fallow_config::PathMatcher;
 use fallow_config::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::discover::FileId;
 use crate::extract::{MemberInfo, MemberKind, ModuleInfo};
@@ -20,7 +19,9 @@ use fallow_types::extract::{
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 mod ancestor_heritage;
+mod class_member_allowlist;
 mod cloudflare_runtime;
+mod declaration_file;
 mod entry_surface;
 mod export_aliases;
 mod external_override;
@@ -33,11 +34,14 @@ mod instance;
 mod lifecycle;
 mod member_probe;
 mod namespace;
+mod package_contracts;
+mod package_declarations;
 mod playwright;
 mod required_members;
 mod typed_property;
 
-use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
+use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage};
+use class_member_allowlist::ClassMemberAllowlist;
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
     is_runtime_protocol_method, is_thenable_class_protocol_member,
@@ -59,6 +63,7 @@ use namespace::{
     credit_namespace_member_uses, drop_members_of_unused_namespaces, enum_member_credited,
     namespace_member_credited,
 };
+use package_contracts::{PackageContract, PackageContracts};
 use playwright::*;
 use required_members::RequiredTypeMemberIndex;
 use typed_property::*;
@@ -154,31 +159,6 @@ fn is_ol_interaction_dispatched_member(
         && ol_interaction_subclass_keys.contains(export_key)
 }
 
-/// Find unused enum and class members in exported symbols.
-///
-/// Collects `Identifier.member` accesses, resolves imports, and filters out
-/// members that are accessed or explicitly allowlisted.
-#[derive(Default)]
-struct ClassMemberAllowlist<'a> {
-    global: FxHashSet<&'a str>,
-    global_patterns: Vec<MemberPattern<'a>>,
-    scoped: FxHashMap<&'a str, Vec<&'a ScopedUsedClassMemberRule>>,
-    scoped_patterns: Vec<ScopedMemberPattern<'a>>,
-}
-
-struct MemberPattern<'a> {
-    raw: &'a str,
-    matcher: PathMatcher,
-    matched: AtomicBool,
-}
-
-struct ScopedMemberPattern<'a> {
-    raw: &'a str,
-    matcher: PathMatcher,
-    rule: &'a ScopedUsedClassMemberRule,
-    matched: AtomicBool,
-}
-
 struct MemberSkipContext<'a> {
     export_key: &'a ExportKey,
     accessed_members: &'a FxHashMap<ExportKey, FxHashSet<String>>,
@@ -200,143 +180,6 @@ struct MemberSkipContext<'a> {
     /// is public API of an entry point, or the file is a declaration file.
     namespace_members_exempt: bool,
     lit_active: bool,
-}
-
-impl<'a> ClassMemberAllowlist<'a> {
-    fn from_rules(rules: &'a [UsedClassMemberRule]) -> Self {
-        let mut allowlist = Self::default();
-        for rule in rules {
-            match rule {
-                UsedClassMemberRule::Name(name) => {
-                    allowlist.insert_global(name);
-                }
-                UsedClassMemberRule::Scoped(rule) => {
-                    for member in &rule.members {
-                        allowlist.insert_scoped(member, rule);
-                    }
-                }
-            }
-        }
-        allowlist
-    }
-
-    fn insert_global(&mut self, member: &'a str) {
-        if let Some(pattern) = compile_member_pattern(member) {
-            self.global_patterns.push(MemberPattern {
-                raw: member,
-                matcher: pattern,
-                matched: AtomicBool::new(false),
-            });
-        } else {
-            self.global.insert(member);
-        }
-    }
-
-    fn insert_scoped(&mut self, member: &'a str, rule: &'a ScopedUsedClassMemberRule) {
-        if let Some(pattern) = compile_member_pattern(member) {
-            self.scoped_patterns.push(ScopedMemberPattern {
-                raw: member,
-                matcher: pattern,
-                rule,
-                matched: AtomicBool::new(false),
-            });
-        } else {
-            self.scoped.entry(member).or_default().push(rule);
-        }
-    }
-
-    fn matches(
-        &self,
-        member_name: &str,
-        super_class: Option<&str>,
-        implemented_interfaces: &[String],
-        ancestors: Option<&AncestorHeritage>,
-    ) -> bool {
-        self.global.contains(member_name)
-            || self
-                .global_patterns
-                .iter()
-                .any(|pattern| pattern.matches(member_name))
-            || self.scoped.get(member_name).is_some_and(|rules| {
-                rules.iter().any(|rule| {
-                    rule_matches_class_heritage(
-                        rule,
-                        super_class,
-                        implemented_interfaces,
-                        ancestors,
-                    )
-                })
-            })
-            || self.scoped_patterns.iter().any(|pattern| {
-                pattern.matches(member_name, super_class, implemented_interfaces, ancestors)
-            })
-    }
-
-    fn warn_unmatched_patterns(&self) {
-        for pattern in self
-            .global_patterns
-            .iter()
-            .filter(|pattern| !pattern.matched.load(Ordering::Relaxed))
-        {
-            tracing::warn!(
-                "usedClassMembers glob pattern '{}' did not match any class member",
-                pattern.raw
-            );
-        }
-
-        for pattern in self
-            .scoped_patterns
-            .iter()
-            .filter(|pattern| !pattern.matched.load(Ordering::Relaxed))
-        {
-            tracing::warn!(
-                "{}",
-                unmatched_scoped_pattern_message(pattern.raw, pattern.rule)
-            );
-        }
-    }
-}
-
-impl MemberPattern<'_> {
-    fn matches(&self, member_name: &str) -> bool {
-        let matches = self.matcher.is_match(member_name);
-        if matches {
-            self.matched.store(true, Ordering::Relaxed);
-        }
-        matches
-    }
-}
-
-impl ScopedMemberPattern<'_> {
-    fn matches(
-        &self,
-        member_name: &str,
-        super_class: Option<&str>,
-        implemented_interfaces: &[String],
-        ancestors: Option<&AncestorHeritage>,
-    ) -> bool {
-        let matches = self.matcher.is_match(member_name)
-            && rule_matches_class_heritage(
-                self.rule,
-                super_class,
-                implemented_interfaces,
-                ancestors,
-            );
-        if matches {
-            self.matched.store(true, Ordering::Relaxed);
-        }
-        matches
-    }
-}
-
-fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
-    if !member.contains('*') && !member.contains('?') {
-        return None;
-    }
-
-    globset::Glob::new(member)
-        .ok()
-        .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -827,6 +670,7 @@ impl<'a> MemberPassIndexes<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct UnusedMemberScanInput<'a> {
+    pub(super) root: &'a Path,
     pub(super) graph: &'a ModuleGraph,
     pub(super) resolved_modules: &'a [ResolvedModule],
     pub(super) modules: &'a [ModuleInfo],
@@ -870,6 +714,7 @@ struct PreparedMemberScan<'a> {
     ol_interaction_subclass_keys: FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: FxHashMap<ExportKey, &'static [&'static str]>,
     ancestor_heritage: FxHashMap<ExportKey, AncestorHeritage>,
+    package_contracts: PackageContracts<'a>,
 }
 
 type MemberScanBuckets = (
@@ -888,6 +733,10 @@ struct MemberReportContext<'a, 'scan> {
     prepared: &'scan PreparedMemberScan<'a>,
 }
 
+/// Find unused enum and class members in exported symbols.
+///
+/// Collects `Identifier.member` accesses, resolves imports, and filters out
+/// members that are accessed or explicitly allowlisted.
 pub(super) fn find_unused_members_with_public_api_entry_points(
     input: UnusedMemberScanInput<'_>,
 ) -> UnusedMemberResults {
@@ -1064,13 +913,14 @@ impl MemberReportContext<'_, '_> {
             namespace_members_exempt,
             lit_active: self.input.lit_active,
         };
+        let package_contract = OnceCell::new();
         for member in export.members() {
             if is_class_member_kind(member.kind)
                 && (member.is_declaration_only || is_declaration_file)
             {
                 continue;
             }
-            self.collect_member(target, member, &skip_context, buckets);
+            self.collect_member(target, member, &skip_context, &package_contract, buckets);
         }
     }
 
@@ -1079,6 +929,7 @@ impl MemberReportContext<'_, '_> {
         target: &MemberScanTarget<'_>,
         member: &MemberInfo,
         skip_context: &MemberSkipContext<'_>,
+        package_contract: &OnceCell<PackageContract>,
         buckets: &mut MemberScanBuckets,
     ) {
         if target.store_only_scan && member.kind != MemberKind::StoreMember {
@@ -1095,6 +946,19 @@ impl MemberReportContext<'_, '_> {
             return;
         }
         if should_skip_member_for_unused_report(member, skip_context) {
+            return;
+        }
+        // Last, because the first use of a package type reads its files.
+        if is_class_member_kind(member.kind)
+            && package_contract
+                .get_or_init(|| {
+                    self.prepared.package_contracts.for_class(
+                        skip_context.export_key,
+                        &self.prepared.heritage_context.required_type_members,
+                    )
+                })
+                .keeps(member)
+        {
             return;
         }
 
@@ -1226,6 +1090,18 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         FxHashMap::default()
     };
 
+    let package_contracts = PackageContracts::new(
+        input.root,
+        input.graph,
+        input.modules,
+        indexes,
+        parent_to_children,
+        input
+            .user_class_member_allowlist
+            .iter()
+            .chain(input.semantic_framework_candidates),
+    );
+
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
         class_aliases,
@@ -1240,6 +1116,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         ol_interaction_subclass_keys,
         cloudflare_runtime_handlers,
         ancestor_heritage,
+        package_contracts,
     }
 }
 

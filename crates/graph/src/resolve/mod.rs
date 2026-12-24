@@ -15,6 +15,7 @@
 //! React Native platform extensions, and package.json `exports` subpath resolution with
 //! output-to-source directory fallback.
 
+mod application_root;
 mod auto_imports;
 mod base_url_directory;
 mod canonical_index;
@@ -41,11 +42,13 @@ mod require_imports;
 mod root_relative;
 mod semver_range;
 mod specifier;
+mod static_dirs;
 mod static_imports;
 mod style_context;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
+mod type_declarations;
 mod types;
 pub(crate) use types::multiline_statement_spans;
 mod upgrades;
@@ -63,10 +66,11 @@ pub use output_entry::{
 };
 pub use package_aliases::{is_package_alias_replacement, package_alias_replacement};
 pub use path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, has_url_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
+pub use type_declarations::resolve_type_declaration;
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
     ResolvedModule, ResolvedProject, ResolvedReExport, ResolvedReplacedModuleTarget,
@@ -158,7 +162,7 @@ pub struct ResolveAllImportsInput<'a> {
 pub struct ResolverSession {
     resolver: crate::read_trace::Resolver,
     script_resolver: crate::read_trace::Resolver,
-    style_resolver: crate::read_trace::Resolver,
+    style_resolvers: style_context::StyleResolvers,
     /// The tsconfig files that the three resolvers read, and the paths that
     /// `missing_tsconfigs` adds. The resolvers share one cache, so each file
     /// is read one time for the session.
@@ -203,21 +207,13 @@ impl ResolverSession {
             tsconfig_reads.clone(),
         );
         let script_resolver = specifier::create_script_resolver(&resolver);
-        let mut style_conditions = input.extra_conditions.to_vec();
-        style_conditions.push("sass".to_string());
-        style_conditions.push("style".to_string());
-        // Derived from the main resolver so both share one filesystem cache and,
-        // on Yarn PnP projects, one parsed manifest.
-        let style_resolver = resolver.clone_with_options(build_resolve_options(
-            input.root,
-            input.active_plugins,
-            &style_conditions,
-        ));
+        let style_resolvers =
+            style_context::StyleResolvers::new(input.active_plugins, input.extra_conditions);
 
         Self {
             resolver,
             script_resolver,
-            style_resolver,
+            style_resolvers,
             tsconfig_reads,
             extensions,
             condition_names,
@@ -347,11 +343,7 @@ fn resolve_all_imports_inner(
         ..ResolveWork::default()
     };
     let path_to_id = build_path_to_id(input.files, &canonical_paths, root_is_canonical);
-    let raw_path_to_id: FxHashMap<&Path, FileId> = input
-        .files
-        .iter()
-        .map(|f| (f.path.as_path(), f.id))
-        .collect();
+    let raw_path_to_id = build_raw_path_to_id(input.files);
 
     let file_paths: Vec<&Path> = input.files.iter().map(|f| f.path.as_path()).collect();
 
@@ -375,7 +367,8 @@ fn resolve_all_imports_inner(
     let ctx = ResolveContext {
         resolver: &session.resolver,
         script_resolver: &session.script_resolver,
-        style_resolver: &session.style_resolver,
+        style_resolvers: &session.style_resolvers,
+        stylesheet_ids: &style_context::StylesheetIds::default(),
         extensions: &session.extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -697,6 +690,14 @@ fn build_canonical_fallback<'a>(
     Some(types::CanonicalFallback::new(files))
 }
 
+/// The file of each path as discovery gives it, without symlink resolution.
+fn build_raw_path_to_id(files: &[DiscoveredFile]) -> FxHashMap<&Path, FileId> {
+    files
+        .iter()
+        .map(|file| (file.path.as_path(), file.id))
+        .collect()
+}
+
 /// Build the path-to-`FileId` index, keyed by canonical paths when the root is
 /// not already canonical and by raw paths otherwise.
 fn build_path_to_id<'a>(
@@ -890,28 +891,27 @@ fn collect_missing_export_targets(
     ctx: &ResolveContext<'_>,
     module: &ResolvedModule,
 ) -> Vec<MissingExportTarget> {
-    let file_is_style = style_context::is_style_file(&module.path);
-    let mut style_by_specifier: FxHashMap<&str, bool> = FxHashMap::default();
+    let mut lookup_by_specifier: FxHashMap<&str, style_context::StyleLookup> = FxHashMap::default();
     for edge in module.all_resolved_source_edges() {
         let ResolveResult::Unresolvable(specifier) = edge.target() else {
             continue;
         };
-        let from_style = match edge {
-            types::ResolvedSourceEdge::Import(import) => import.info.style.loads_stylesheet(),
-            types::ResolvedSourceEdge::ReExport(_) => false,
+        let style = match edge {
+            types::ResolvedSourceEdge::Import(import) => import.info.style,
+            types::ResolvedSourceEdge::ReExport(_) => StyleImport::None,
         };
-        *style_by_specifier
-            .entry(specifier.as_str())
-            .or_insert(false) |= from_style || file_is_style;
+        let lookup = style_context::style_lookup(style, &module.path);
+        let widest = lookup_by_specifier.entry(specifier).or_insert(lookup);
+        *widest = lookup.max(*widest);
     }
-    let mut targets: Vec<MissingExportTarget> = style_by_specifier
+    let mut targets: Vec<MissingExportTarget> = lookup_by_specifier
         .into_iter()
-        .filter_map(|(specifier, style_context)| {
+        .filter_map(|(specifier, lookup)| {
             let aliased = workspace_alias::aliased_specifier(ctx, &module.path, specifier);
             fallbacks::missing_package_export_paths(
                 ctx,
                 aliased.as_deref().unwrap_or(specifier),
-                style_context,
+                lookup,
             )
             .or_else(|| missing_alias_targets(ctx, &module.path, specifier))
             .map(|paths| MissingExportTarget {

@@ -17,7 +17,7 @@ use fallow_types::extract::MemberKind;
 use super::ExportKey;
 use crate::discover::FileId;
 use crate::extract::ModuleInfo;
-use crate::resolve::{ResolveResult, ResolvedModule};
+use crate::resolve::{ResolveResult, ResolvedModule, has_url_scheme};
 
 /// Global constructors that a class can extend without an import. An
 /// `override` member of a direct subclass is called by the runtime.
@@ -101,7 +101,7 @@ pub(super) fn credit_external_override_members(
 /// Whether an import target is code outside the project. An unresolved
 /// specifier counts only with a scheme (`cloudflare:workers`), because a
 /// broken relative import or path alias can name a project file.
-fn is_external_target(target: &ResolveResult, source: &str) -> bool {
+pub(super) fn is_external_target(target: &ResolveResult, source: &str) -> bool {
     match target {
         ResolveResult::NpmPackage(_)
         | ResolveResult::CommonJsNpmPackage(_)
@@ -110,19 +110,6 @@ fn is_external_target(target: &ResolveResult, source: &str) -> bool {
         ResolveResult::Unresolvable(_) => has_url_scheme(source),
         _ => false,
     }
-}
-
-/// Whether a specifier starts with a URL scheme such as `cloudflare:` or
-/// `node:`. A one-letter scheme is a Windows drive letter, not a scheme.
-fn has_url_scheme(source: &str) -> bool {
-    let Some((scheme, _)) = source.split_once(':') else {
-        return false;
-    };
-    scheme.len() > 1
-        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 /// Names of one module: import locals marked as outside the project or not,

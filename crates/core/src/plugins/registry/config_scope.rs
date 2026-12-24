@@ -27,7 +27,14 @@ use crate::plugins::DependencyReference;
 fn scopes_config_dependencies(plugin: &dyn Plugin) -> bool {
     matches!(
         plugin.name(),
-        "browserslist" | "changesets" | "eslint" | "prettier" | "typescript"
+        "auto"
+            | "browserslist"
+            | "changesets"
+            | "eslint"
+            | "lunaria"
+            | "markdoc"
+            | "prettier"
+            | "typescript"
     )
 }
 

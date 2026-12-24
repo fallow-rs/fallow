@@ -309,6 +309,7 @@ fn find_production_unused_members(input: &PostDetectionInput<'_, '_>) -> UnusedM
         .collect();
     let no_suppressions = SuppressionContext::empty();
     find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
+        root: &input.config.root,
         graph: input.graph,
         resolved_modules: &production_modules,
         modules: input.modules,

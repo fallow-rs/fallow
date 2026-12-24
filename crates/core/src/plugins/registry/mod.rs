@@ -505,6 +505,8 @@ pub struct AggregatedPluginResult {
     pub project_root_always_used: Vec<(String, String)>,
     /// Setup files discovered from config parsing: (path, plugin_name).
     pub setup_files: Vec<(PathBuf, String)>,
+    /// The files that a tool selects by a mark in their source: (rule, plugin_name).
+    pub marked_files: Vec<(super::MarkedFileRule, String)>,
     /// Source files that a test runner alias names as its replacement:
     /// (path, plugin_name).
     pub test_alias_files: Vec<(PathBuf, String)>,
@@ -694,7 +696,8 @@ impl AggregatedPluginResult {
     /// Workspace results start relative to the package root; prefixing maps
     /// them to the monorepo root before [`Self::merge_into`]. Package names,
     /// absolute paths (`config_diagnostics`), import-specifier boundaries, and
-    /// `project_root_always_used` stay unchanged.
+    /// `project_root_always_used` stay unchanged. An export rule for one of
+    /// those project-root patterns also stays unchanged.
     fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);
@@ -709,7 +712,10 @@ impl AggregatedPluginResult {
             *pat = prefix_if_needed(pat, ws_prefix);
         }
         for rule in &mut self.used_exports {
-            *rule = rule.prefixed(ws_prefix);
+            let mut project_root_patterns = self.project_root_always_used.iter();
+            if !project_root_patterns.any(|(pattern, _)| *pattern == rule.rule.path.pattern) {
+                *rule = rule.prefixed(ws_prefix);
+            }
         }
         for (_, scope) in &mut self.active_plugin_scopes {
             *scope = ws_prefix.to_string();

@@ -119,7 +119,7 @@ define_plugin!(
                 "webpack",
             );
 
-            push_path_aliases(&mut result, ast, root);
+            push_path_aliases(&mut result, ast, root, &["resolve", "alias"]);
 
             let requires = ast.each_config_require_strings("plugins");
             let externals = ast.each_config_shallow_strings("externals");
@@ -342,14 +342,17 @@ fn config_directory_package(config_path: &Path, root: &Path) -> Option<PathBuf> 
 /// Register the `resolve.alias` entries of each config as path aliases.
 ///
 /// A trailing `$` marks an exact-match key, such as `react$`. The key does not
-/// match a subpath, such as `react/jsx-runtime`.
-fn push_path_aliases(
+/// match a subpath, such as `react/jsx-runtime`. A wildcard key, such as
+/// `@app/*`, matches each path below the directory. Rspack and Rsbuild read the
+/// same format, Rsbuild also at `source.alias`.
+pub(super) fn push_path_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
+    alias_path: &[&str],
 ) {
     let config_path = ast.path;
-    for (find, replacement, is_bare) in ast.each_config_path_aliases(&["resolve", "alias"]) {
+    for (find, replacement, is_bare) in ast.each_config_path_aliases(alias_path) {
         let replacement_str = config_parser::path_to_config_string(&replacement);
         if is_bare
             && super::alias_replacement::credit_package_alias(
@@ -362,12 +365,17 @@ fn push_path_aliases(
         {
             continue;
         }
-        if let Some(normalized) =
-            config_parser::normalize_filesystem_config_path(&replacement, config_path, root)
-                .or_else(|| {
-                    config_parser::parent_relative_config_path(&replacement_str, config_path, root)
-                })
-        {
+        let wildcard = super::alias_replacement::split_directory_wildcard(&find, &replacement_str);
+        let target = wildcard.map_or(replacement_str.as_str(), |(_, directory)| directory);
+        let Some(normalized) =
+            config_parser::normalize_filesystem_alias_target(target, config_path, root)
+                .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
+        else {
+            continue;
+        };
+        if let Some((prefix, _)) = wildcard {
+            result.path_aliases.push((prefix.to_owned(), normalized));
+        } else {
             super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
         }
     }
@@ -825,6 +833,8 @@ mod tests {
                     alias: {
                         '@components': path.resolve(__dirname, 'src/components'),
                         '@utils': path.join(__dirname, 'src/utils'),
+                        '@app/*': path.resolve(__dirname, 'src/app/*'),
+                        '@root': path.resolve(__dirname),
                     },
                 },
             };
@@ -841,6 +851,8 @@ mod tests {
             vec![
                 ("@components".to_string(), "src/components".to_string()),
                 ("@utils".to_string(), "src/utils".to_string()),
+                ("@app/".to_string(), "src/app".to_string()),
+                ("@root".to_string(), String::new()),
             ]
         );
     }

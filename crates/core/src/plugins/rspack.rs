@@ -69,6 +69,8 @@ define_plugin! {
                 .push(crate::resolve::extract_package_name(ext));
         }
 
+        super::webpack::push_path_aliases(&mut result, ast, root, &["resolve", "alias"]);
+
         super::webpack::add_webpack_loaders(ast, &mut result);
 
         super::module_federation::apply_bundler_options(
@@ -91,10 +93,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_config_reads_plugins_and_externals_of_each_config() {
+    fn resolve_config_reads_plugins_externals_and_aliases_of_each_config() {
         let source = r#"
             module.exports = [
-                { entry: "./src/a.js", externals: ["lodash"] },
+                {
+                    entry: "./src/a.js",
+                    externals: ["lodash"],
+                    resolve: { alias: { "@": path.resolve(__dirname, "src") } },
+                },
                 { entry: "./src/b.js", plugins: [require("my-plugin")] },
             ];
         "#;
@@ -104,6 +110,10 @@ mod tests {
             std::path::Path::new("/project"),
         );
         assert_eq!(result.entry_patterns, vec!["src/a.js", "src/b.js"]);
+        assert_eq!(
+            result.path_aliases,
+            vec![("@".to_string(), "src".to_string())]
+        );
         for dep in ["lodash", "my-plugin"] {
             assert!(
                 result.referenced_dependencies.contains(&dep.to_string()),

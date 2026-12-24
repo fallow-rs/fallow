@@ -40,7 +40,7 @@ pub(super) fn process_test_alias(
         return;
     }
 
-    let Some(normalized) = config_parser::normalize_config_path(replacement, config_path, root)
+    let Some(normalized) = config_parser::normalize_alias_target(replacement, config_path, root)
         .or_else(|| config_parser::parent_relative_config_path(replacement, config_path, root))
     else {
         return;

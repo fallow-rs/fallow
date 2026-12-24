@@ -214,13 +214,23 @@ mod tests {
     }
 
     #[test]
-    fn unknown_options_and_unrelated_calls_give_no_entries() {
+    fn only_known_options_of_the_plugin_call_give_entries() {
         let variable_options = r#"
             import Pages from "vite-plugin-pages";
             const options = { dirs: "src/views" };
             export default { plugins: [Pages(options)] };
         "#;
-        assert!(entry_patterns(variable_options).is_empty());
+        assert_eq!(
+            entry_patterns(variable_options),
+            vec!["src/views/**/*.{vue,ts,tsx,js,jsx}"]
+        );
+
+        let imported_options = r#"
+            import Pages from "vite-plugin-pages";
+            import options from "./pages-options";
+            export default { plugins: [Pages(options)] };
+        "#;
+        assert!(entry_patterns(imported_options).is_empty());
 
         let variable_dirs = r#"
             import Pages from "vite-plugin-pages";

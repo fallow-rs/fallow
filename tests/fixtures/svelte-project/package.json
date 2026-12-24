@@ -1,1 +1,1 @@
-{"name": "svelte-project", "main": "src/main.ts", "dependencies": {"svelte": "^4.0.0"}}
+{"name": "svelte-project", "main": "src/main.ts", "dependencies": {"runed": "^0.35.0", "svelte": "^5.0.0"}}

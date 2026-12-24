@@ -9,21 +9,23 @@ use super::super::alias_replacement::resolve_tsconfig_target;
 use super::super::config_parser::{is_relative_specifier, lexical_normalize};
 use super::super::{PluginResult, project_glob};
 
-const MARKDOWN_PAGES: &str = "src/pages/**/*.{md,mdx}";
+/// The Markdown pages below the source directory.
+const MARKDOWN_PAGES: &str = "pages/**/*.{md,mdx}";
 
 /// The maximum number of entries that [`may_hold_markdown`] reads.
 const MARKDOWN_PROBE_ENTRIES: usize = 1_000;
 
 const FENCE: &str = "---";
 
-/// Mark the layout component of each Markdown page as used.
-pub(super) fn credit_page_layouts(result: &mut PluginResult, root: &Path) {
-    let src = root.join("src");
+/// Mark the layout component of each Markdown page as used. `src` is the
+/// source directory relative to `root`.
+pub(super) fn credit_page_layouts(result: &mut PluginResult, src: &str, root: &Path) {
+    let src = root.join(src);
     let pages = src.join("pages");
     if !pages.is_dir() || !(src.is_symlink() || may_hold_markdown(pages)) {
         return;
     }
-    for page in project_glob::expand(root, MARKDOWN_PAGES, root).paths {
+    for page in project_glob::expand(&src, MARKDOWN_PAGES, root).paths {
         let layout = crate::discover::project_read::read_project_file(root, &page)
             .and_then(|source| frontmatter_layout(&source));
         let Some(path) = layout.and_then(|layout| layout_path(&layout, &page, root)) else {
@@ -138,7 +140,7 @@ mod tests {
         );
 
         let mut result = PluginResult::default();
-        credit_page_layouts(&mut result, root);
+        credit_page_layouts(&mut result, "src", root);
 
         let mut files: Vec<String> = result
             .setup_files

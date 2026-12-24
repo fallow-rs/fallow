@@ -116,6 +116,9 @@ impl ModuleInfoExtractor {
         for (span, _) in &mut self.import_load_kind_marks {
             *span = remap(*span);
         }
+        for (span, _) in &mut self.new_url_context.worker_url_globals {
+            *span = remap(*span);
+        }
         for fact in &mut self.semantic_facts {
             if let fallow_types::extract::SemanticFact::WorkerScriptUrl(url) = fact {
                 let span = remap(Span::new(url.span_start, url.span_end));

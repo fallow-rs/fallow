@@ -115,6 +115,7 @@ pub(super) fn propagate_factory_fn_accesses(
     let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for &(resolved, access) in &indexes.facts.factory_fn_accesses {
         let seed_keys = callee_seed_keys(
+            graph,
             resolved,
             indexes,
             access.callee_name.as_str(),
@@ -157,7 +158,11 @@ pub(super) fn propagate_factory_fn_accesses(
 
 /// Resolve a factory callee name (`fn` or `ns.exportName` for a namespace import)
 /// to its seed `ExportKey` targets, caching namespace import targets per file.
+///
+/// The callee `Ctx.get` of an imported runed context gives the key `Ctx.get` in
+/// the module that declares `Ctx`.
 fn callee_seed_keys<'a, 'b>(
+    graph: &ModuleGraph,
     resolved: &ResolvedModule,
     indexes: &'a MemberPassIndexes<'_>,
     callee_name: &'b str,
@@ -185,9 +190,26 @@ fn callee_seed_keys<'a, 'b>(
                     })
                     .collect()
             });
-        let keys: Vec<ExportKey> = target_files
+        if !target_files.is_empty() {
+            let keys: Vec<ExportKey> = target_files
+                .iter()
+                .map(|&file_id| ExportKey::new(file_id, export_name))
+                .collect();
+            return std::borrow::Cow::Owned(keys);
+        }
+        let contexts = indexes
+            .local_keys(resolved.file_id)
+            .get(namespace_local)
+            .map_or(&[][..], Vec::as_slice);
+        let keys: Vec<ExportKey> = contexts
             .iter()
-            .map(|&file_id| ExportKey::new(file_id, export_name))
+            .filter_map(|key| walk_re_export_origins(graph, key.file_id, &key.export_name))
+            .map(|origin| {
+                ExportKey::new(
+                    origin.file_id,
+                    format!("{}.{export_name}", origin.export_name),
+                )
+            })
             .collect();
         return std::borrow::Cow::Owned(keys);
     }
@@ -348,6 +370,7 @@ pub(super) fn propagate_factory_return_object_accesses(
     let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for (resolved, access, source_owned) in accesses {
         let seed_keys = callee_seed_keys(
+            graph,
             resolved,
             indexes,
             access.callee_name.as_str(),
@@ -771,9 +794,13 @@ fn factory_return_classes_for_callee(
     result_use: FactoryResultUse,
 ) -> Vec<ExportKey> {
     let mut origins = Vec::new();
-    let Some(factory_origin) =
+    // A dotted key such as `Ctx.get` already names the declaring module.
+    let factory_origin = if seed_key.export_name.contains('.') {
+        Some(seed_key.clone())
+    } else {
         walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-    else {
+    };
+    let Some(factory_origin) = factory_origin else {
         return origins;
     };
     let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
@@ -820,6 +847,7 @@ pub(super) fn propagate_factory_fn_whole_object_uses(
     let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for &(resolved, fact) in &indexes.facts.factory_fn_whole_objects {
         let seed_keys = callee_seed_keys(
+            graph,
             resolved,
             indexes,
             fact.callee_name.as_str(),

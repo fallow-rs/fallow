@@ -130,6 +130,7 @@ pub(super) const KNIP_NAMESPACE_ISSUE_TYPES: &[(&str, &str)] =
 pub(super) const KNIP_PLUGIN_KEYS: &[&str] = &[
     "angular",
     "astro",
+    "astro-markdoc",
     "ava",
     "babel",
     "biome",
@@ -173,6 +174,7 @@ pub(super) const KNIP_PLUGIN_KEYS: &[&str] = &[
     "lingui",
     "lint-staged",
     "lit",
+    "lunaria",
     "markdownlint",
     "mise",
     "mocha",
@@ -260,7 +262,6 @@ pub(super) const KNIP_PLUGIN_KEYS: &[&str] = &[
 /// silence, but fallow makes no claim to detect the tool.
 pub(super) const KNIP_UNSUPPORTED_PLUGIN_KEYS: &[&str] = &[
     "astro-db",
-    "astro-markdoc",
     "astro-og-canvas",
     "aws-cdk",
     "borp",
@@ -289,7 +290,6 @@ pub(super) const KNIP_UNSUPPORTED_PLUGIN_KEYS: &[&str] = &[
     "linthtml",
     "lockfile-lint",
     "lost-pixel",
-    "lunaria",
     "maestro",
     "marko",
     "mastra",
@@ -367,6 +367,7 @@ pub(super) const KNIP_UNSUPPORTED_PLUGIN_KEYS: &[&str] = &[
 /// match a registered plugin name exactly, so a new spelling difference fails
 /// `plugin_keys_resolve_to_builtin_plugins` until it is declared here.
 const KNIP_PLUGIN_KEY_ALIASES: &[(&str, &str)] = &[
+    ("astro-markdoc", "markdoc"),
     ("electron-builder", "electron"),
     ("electron-forge", "electron"),
     ("electron-vite", "electron"),

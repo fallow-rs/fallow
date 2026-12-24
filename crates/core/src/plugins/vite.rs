@@ -328,6 +328,7 @@ fn resolve_vite(
         let dep = crate::resolve::extract_package_name(imp);
         result.referenced_dependencies.push(dep);
     }
+    super::unocss::credit_icon_collection(&mut result, ast);
     result
         .referenced_dependencies
         .extend(ast.vite_plugin_option_dependencies());
@@ -419,7 +420,7 @@ pub(super) fn add_resolve_aliases(
         let replacement = config_parser::path_from_config_string(&raw);
         let replacement_str = config_parser::path_to_config_string(&replacement);
         let Some(normalized) =
-            config_parser::normalize_config_path(&replacement, config_path, root).or_else(|| {
+            config_parser::normalize_alias_target(&replacement, config_path, root).or_else(|| {
                 config_parser::parent_relative_config_path(&replacement_str, config_path, root)
             })
         else {

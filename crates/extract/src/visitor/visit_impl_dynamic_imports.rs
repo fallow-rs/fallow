@@ -27,13 +27,97 @@ pub(in crate::visitor) struct NewUrlContext {
     /// constructor. A worker module runs as a script, so the edge credits the
     /// file and no export.
     pub(in crate::visitor) worker_spans: FxHashSet<Span>,
+    /// Spans of the string worker URLs, each with the global that receives it
+    /// (`Worker`, `navigator`). A module-level binding of that name drops the
+    /// URL.
+    pub(in crate::visitor) worker_url_globals: Vec<(Span, &'static str)>,
     /// Sources that `module.register()` loads as Node loader hooks. A URL
     /// edge to such a source credits only the hook exports.
     pub(in crate::visitor) register_loader_sources: FxHashSet<String>,
 }
 
 /// Constructors that run a module as a worker script.
-pub(in crate::visitor) const WORKER_CONSTRUCTORS: &[&str] = &["Worker", "SharedWorker"];
+const WORKER_CONSTRUCTORS: &[&str] = &["Worker", "SharedWorker"];
+
+/// Globals that hold `navigator` as a property.
+const WINDOW_GLOBALS: &[&str] = &["window", "self", "globalThis"];
+
+/// Classes that register the service worker at their first argument, with the
+/// package that exports each class.
+const SERVICE_WORKER_CLASSES: &[(&str, &str)] = &[
+    ("Workbox", "workbox-window"),
+    ("Serwist", "@serwist/window"),
+];
+
+/// The global that a `navigator.serviceWorker.register` callee starts from:
+/// `navigator`, or the window global in front of it. Optional chaining is
+/// allowed.
+fn service_worker_register_global(callee: &Expression<'_>) -> Option<&'static str> {
+    let container = static_member_object(callee, "register")?;
+    let navigator = static_member_object(container, "serviceWorker")?;
+    if let Expression::Identifier(ident) = navigator.get_inner_expression() {
+        return (ident.name == "navigator").then_some("navigator");
+    }
+    let Expression::Identifier(global) =
+        static_member_object(navigator, "navigator")?.get_inner_expression()
+    else {
+        return None;
+    };
+    WINDOW_GLOBALS
+        .iter()
+        .copied()
+        .find(|name| global.name == *name)
+}
+
+/// The site path of a URL that starts with the base URL of the app, such as
+/// `${import.meta.env.BASE_URL}sw.js` or `process.env.PUBLIC_URL + "/sw.js"`.
+/// The public directory serves its files below that base.
+fn base_url_path(expr: &Expression<'_>) -> Option<String> {
+    let (base, path) = match expr {
+        Expression::TemplateLiteral(template) => {
+            let ([base], [head, tail]) =
+                (template.expressions.as_slice(), template.quasis.as_slice())
+            else {
+                return None;
+            };
+            if !head.value.raw.is_empty() {
+                return None;
+            }
+            (base, tail.value.raw.to_string())
+        }
+        Expression::BinaryExpression(sum) if sum.operator == BinaryOperator::Addition => {
+            (&sum.left, const_string_value(&sum.right)?)
+        }
+        _ => return None,
+    };
+    let Expression::StaticMemberExpression(member) = base.get_inner_expression() else {
+        return None;
+    };
+    let is_base = match member.property.name.as_str() {
+        "BASE_URL" => is_import_meta_env_object(&member.object),
+        "PUBLIC_URL" => static_member_object(&member.object, "env").is_some_and(
+            |object| matches!(object, Expression::Identifier(ident) if ident.name == "process"),
+        ),
+        _ => false,
+    };
+    is_base.then(|| format!("/{}", path.trim_start_matches('/')))
+}
+
+/// The object of `<object>.<property>` or `<object>?.<property>`.
+fn static_member_object<'b, 'a>(
+    expr: &'b Expression<'a>,
+    property: &str,
+) -> Option<&'b Expression<'a>> {
+    let member = match expr.get_inner_expression() {
+        Expression::StaticMemberExpression(member) => member,
+        Expression::ChainExpression(chain) => match &chain.expression {
+            ChainElement::StaticMemberExpression(member) => member,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (member.property.name == property).then_some(&member.object)
+}
 
 /// The resolvable form of the string URL of a worker script, or `None` for a
 /// URL that names no project file: an empty URL, a URL with a scheme
@@ -84,14 +168,24 @@ fn percent_decode(path: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
+/// The static value of a `const`.
+#[derive(Debug)]
+enum ConstSpecifier {
+    /// A string.
+    Text(String),
+    /// A site path below the base URL of the app. Only a worker URL can name
+    /// such a path, so an `import()` of the name gives no specifier.
+    BaseUrlPath(String),
+}
+
 /// The `const` locals with a string value, such as `const pkg = 'pkg'`, that
 /// a dynamic `import(pkg)` can name. `nested` holds one frame for each frame
 /// of `nested_declaration_stack`, so the frame that declares a name also
 /// tells whether that declaration is such a `const`.
 #[derive(Debug, Default)]
 pub(in crate::visitor) struct ConstSpecifierScopes {
-    module: FxHashMap<String, String>,
-    nested: Vec<FxHashMap<String, String>>,
+    module: FxHashMap<String, ConstSpecifier>,
+    nested: Vec<FxHashMap<String, ConstSpecifier>>,
     /// The bindings that hold a path below the directory of the current
     /// module, each with the number of nested scope frames at its
     /// declaration. A binding leaves the map when its frame closes.
@@ -112,6 +206,14 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// `nested_declaration_stack`.
     pub(in crate::visitor) esbuild_bindings:
         FxHashMap<String, Vec<super::ScopedApiBinding<super::EsbuildBindingKind>>>,
+    /// Bindings of a `createResolver` result, stored per local name as a stack
+    /// of scoped entries aligned with `nested_declaration_stack`.
+    pub(in crate::visitor) kit_resolver_bindings:
+        FxHashMap<String, Vec<super::ScopedApiBinding<super::KitResolverBindingKind>>>,
+    /// The calls whose value an enclosing call reads as a directory or as the
+    /// path of a file, by span.
+    pub(in crate::visitor) kit_resolver_argument_uses:
+        FxHashMap<oxc_span::Span, super::KitResolverArgumentUse>,
 }
 
 impl ConstSpecifierScopes {
@@ -140,6 +242,12 @@ impl ConstSpecifierScopes {
         }
         if !self.esbuild_bindings.is_empty() {
             self.esbuild_bindings.retain(|_, entries| {
+                entries.retain(|entry| entry.depth <= open_frames);
+                !entries.is_empty()
+            });
+        }
+        if !self.kit_resolver_bindings.is_empty() {
+            self.kit_resolver_bindings.retain(|_, entries| {
                 entries.retain(|entry| entry.depth <= open_frames);
                 !entries.is_empty()
             });
@@ -202,7 +310,12 @@ impl<'a> ModuleInfoExtractor {
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
             return;
         };
-        let Some(value) = const_string_value(init).filter(|value| !value.is_empty()) else {
+        let value = match const_string_value(init) {
+            Some(text) if text.is_empty() => None,
+            Some(text) => Some(ConstSpecifier::Text(text)),
+            None => base_url_path(init.get_inner_expression()).map(ConstSpecifier::BaseUrlPath),
+        };
+        let Some(value) = value else {
             return;
         };
         let frame = if self.is_module_scope() {
@@ -219,6 +332,13 @@ impl<'a> ModuleInfoExtractor {
     /// declaration of the same name, such as a parameter or a `let`, hides
     /// it, so the name then gives no specifier.
     pub(in crate::visitor) fn const_specifier(&self, name: &str) -> Option<&str> {
+        match self.const_value(name)? {
+            ConstSpecifier::Text(text) => Some(text),
+            ConstSpecifier::BaseUrlPath(_) => None,
+        }
+    }
+
+    fn const_value(&self, name: &str) -> Option<&ConstSpecifier> {
         // A catch parameter is not in `nested_declaration_stack`, so any
         // enclosing catch parameter of the same name hides the `const`.
         if self.namespace_depth > 0 || self.is_catch_param_name(name) {
@@ -229,12 +349,7 @@ impl<'a> ModuleInfoExtractor {
             .iter()
             .rposition(|frame| frame.contains(name))
         {
-            return self
-                .const_specifiers
-                .nested
-                .get(index)?
-                .get(name)
-                .map(String::as_str);
+            return self.const_specifiers.nested.get(index)?.get(name);
         }
         // These roots also hold the bindings that no frame of
         // `nested_declaration_stack` records, such as namespace locals.
@@ -245,7 +360,7 @@ impl<'a> ModuleInfoExtractor {
         {
             return None;
         }
-        self.const_specifiers.module.get(name).map(String::as_str)
+        self.const_specifiers.module.get(name)
     }
 
     /// Collect the static specifiers of a dynamic import source. A source
@@ -291,12 +406,25 @@ impl<'a> ModuleInfoExtractor {
     ///   the worker file and no export.
     /// - A string argument resolves against the URL of the document that runs
     ///   the script. The resolver reads the `WorkerScriptUrl` fact and
-    ///   resolves the URL from each HTML document that loads the module.
+    ///   resolves the URL from each HTML document that loads the module, or
+    ///   from the public directory of the app.
+    ///
+    /// A class such as `Workbox` registers a service worker with a string URL.
     pub(super) fn record_worker_new_url_arguments(&mut self, expr: &NewExpression<'_>) {
-        if !matches!(&expr.callee, Expression::Identifier(callee) if WORKER_CONSTRUCTORS.contains(&callee.name.as_str()))
-        {
+        let Expression::Identifier(callee) = &expr.callee else {
+            return;
+        };
+        if self.is_service_worker_class(callee.name.as_str()) {
+            self.record_worker_script_urls(expr.arguments.first());
             return;
         }
+        let Some(constructor) = WORKER_CONSTRUCTORS
+            .iter()
+            .copied()
+            .find(|name| callee.name == *name && !self.is_shadowed_global(name))
+        else {
+            return;
+        };
         let Some(argument) = expr
             .arguments
             .first()
@@ -311,20 +439,120 @@ impl<'a> ModuleInfoExtractor {
             self.new_url_context.worker_spans.insert(new_expr.span);
             return;
         }
-        let Some(source) =
-            const_string_value(argument).and_then(|url| worker_script_url_source(&url))
+        if self.record_worker_script_urls(expr.arguments.first()) {
+            self.new_url_context
+                .worker_url_globals
+                .push((argument.span(), constructor));
+        }
+    }
+
+    /// Whether `local` is a service worker class, from an `import` declaration
+    /// or from `const { Workbox } = await import("workbox-window")`.
+    fn is_service_worker_class(&self, local: &str) -> bool {
+        let is_class = |name: &str, source: &str| SERVICE_WORKER_CLASSES.contains(&(name, source));
+        let is_imported = self.imports_for_local(local).any(|import| {
+            matches!(import.imported_name(), ImportedName::Named(name)
+                if is_class(name, import.source.as_str()))
+        });
+        if is_imported && !self.is_shadowed_global(local) {
+            return true;
+        }
+        self.dynamic_imports.iter().any(|import| {
+            import
+                .destructured_locals
+                .iter()
+                .any(|(name, binding)| binding == local && is_class(name, &import.source))
+        })
+    }
+
+    /// Whether a declaration in an enclosing function, block or namespace hides
+    /// the module-level or global binding `name` here.
+    fn is_shadowed_global(&self, name: &str) -> bool {
+        self.nested_scope_shadows(name)
+            || self.is_catch_param_name(name)
+            || self
+                .scoped_direct_object_binding_roots
+                .iter()
+                .any(|roots| roots.contains(name))
+    }
+
+    /// Record the script URL of `navigator.serviceWorker.register(url)`.
+    pub(super) fn record_service_worker_registration(&mut self, expr: &CallExpression<'_>) {
+        let Some(global) = service_worker_register_global(&expr.callee)
+            .filter(|global| !self.is_shadowed_global(global))
         else {
             return;
         };
+        let argument = expr.arguments.first();
+        if self.record_worker_script_urls(argument)
+            && let Some(url) = argument.and_then(Argument::as_expression)
+        {
+            self.new_url_context
+                .worker_url_globals
+                .push((url.get_inner_expression().span(), global));
+        }
+    }
+
+    /// Collect the static URLs of a worker argument: a string, a `const`
+    /// string, a path after the base URL of the app, and each of these in a
+    /// branch of a conditional.
+    fn collect_worker_urls(&self, expr: &Expression<'_>, urls: &mut Vec<String>) {
+        match expr.get_inner_expression() {
+            Expression::ConditionalExpression(conditional) => {
+                self.collect_worker_urls(&conditional.consequent, urls);
+                self.collect_worker_urls(&conditional.alternate, urls);
+            }
+            Expression::LogicalExpression(logical) => {
+                // The left side of `&&` is a result only when it is falsy.
+                if logical.operator != LogicalOperator::And {
+                    self.collect_worker_urls(&logical.left, urls);
+                }
+                self.collect_worker_urls(&logical.right, urls);
+            }
+            leaf => {
+                let mut sources = Vec::new();
+                self.collect_dynamic_import_specifiers(leaf, &mut sources);
+                urls.append(&mut sources);
+                urls.extend(base_url_path(leaf));
+                if let Expression::Identifier(ident) = leaf
+                    && let Some(ConstSpecifier::BaseUrlPath(path)) =
+                        self.const_value(ident.name.as_str())
+                {
+                    urls.push(path.clone());
+                }
+            }
+        }
+    }
+
+    /// Record a `WorkerScriptUrl` fact for each static URL of `argument`.
+    /// Returns whether it recorded one.
+    fn record_worker_script_urls(&mut self, argument: Option<&Argument<'_>>) -> bool {
+        let Some(argument) = argument
+            .and_then(Argument::as_expression)
+            .map(Expression::get_inner_expression)
+        else {
+            return false;
+        };
+        let mut urls = Vec::new();
+        self.collect_worker_urls(argument, &mut urls);
         let span = argument.span();
-        self.semantic_facts.push(SemanticFact::WorkerScriptUrl(
-            fallow_types::extract::WorkerScriptUrlFact {
-                source,
-                span_start: span.start,
-                span_end: span.end,
-            },
-        ));
+        let facts = self.semantic_facts.len();
+        self.semantic_facts.extend(
+            urls.iter()
+                .filter_map(|url| worker_script_url_source(url))
+                .map(|source| {
+                    SemanticFact::WorkerScriptUrl(fallow_types::extract::WorkerScriptUrlFact {
+                        source,
+                        span_start: span.start,
+                        span_end: span.end,
+                    })
+                }),
+        );
+        if self.semantic_facts.len() == facts {
+            return false;
+        }
         self.mark_import_load_kind(span, ImportLoadKind::OutOfThread);
+        true
     }
 
     /// Record the edge of a `new URL(path, import.meta.url)` expression.

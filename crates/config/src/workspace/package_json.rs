@@ -204,6 +204,7 @@ fn manifest_location<'p>(
 /// The `package.json` keys that hold the inline config of a built-in plugin
 /// ([`PackageJson::inline_tool_config`]).
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
+    "auto",
     "babel",
     "browserslist",
     "commit-and-tag-version",
@@ -330,6 +331,14 @@ pub struct PackageJson {
     /// `dist/` for `svelte-package` libraries).
     #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
     pub svelte: Option<String>,
+    /// The `style` field: the stylesheet that a bundler loads for a CSS or Sass
+    /// import of the package.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub style: Option<String>,
+    /// The `sass` field: the stylesheet that a bundler loads for a Sass import
+    /// of the package, before `style`.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub sass: Option<String>,
     /// The `files` field: publish allowlist patterns. Non-array values become
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]

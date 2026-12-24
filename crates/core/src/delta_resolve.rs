@@ -81,6 +81,11 @@ impl OwnedDeadCodePreludeParts {
                 .any(|(p, _)| p == path)
             || self
                 .plugin_result
+                .marked_files
+                .iter()
+                .any(|(rule, _)| rule.can_be_template(path))
+            || self
+                .plugin_result
                 .jsx_package_credits
                 .iter()
                 .any(|c| c.config_path == path)
@@ -124,6 +129,16 @@ impl OwnedDeadCodePreludeParts {
             }
         }
         false
+    }
+
+    /// Whether a tool uses `path` because of a call in `module`. The entry
+    /// points of a run then depend on the text of the file.
+    #[must_use]
+    pub fn is_marked_by_call(&self, path: &Path, module: &extract::ModuleInfo) -> bool {
+        self.plugin_result
+            .marked_files
+            .iter()
+            .any(|(rule, _)| rule.selects_call(path, module))
     }
 
     /// True when `source` at `path` would be excluded by discovery size or

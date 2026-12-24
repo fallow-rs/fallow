@@ -211,7 +211,8 @@ error by suppressing a downstream detector.
   `strictFunctionTypes`, each defaulting to `strict`
   (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). An unset
   `strict` is on for TypeScript 6 and later. The installed `typescript`
-  package or the nearest `package.json` range gives the version; with no
+  package or the nearest `package.json` range gives the version. A package
+  that resolves outside the project read scope counts as missing. With no
   version, the check counts `strict` as on. The check reads the nearest
   `tsconfig.json` of each TypeScript file in the rule scope, up to the
   project root, and stops at a Deno config. A solution-style config
@@ -335,6 +336,42 @@ error by suppressing a downstream detector.
   follows these edges, in the same module and through imports, so a class also
   keeps the required members that the interface inherits (issue #5299). A
   qualified parent name (`extends NS.Y`) is not followed.
+- A class member that a type of an installed package requires is used, because
+  code in the package calls it (issue #7231). `members/package_contracts.rs`
+  follows `implements` and `extends` from the class to the package import,
+  also through a project interface, a project base class and a re-export.
+  `members/package_declarations.rs` then reads the declaration file, which
+  `resolve_type_declaration` finds. This runs only for a member that is about
+  to be reported, so a project without such a member reads no declaration file.
+  - The class keeps the members that the type names, optional members included.
+    It keeps no `static` member. Each other member is still reported.
+  - The walk follows type aliases, intersections, `Partial`, `Required` and
+    `Readonly`. `Pick` and `Omit` with literal keys limit the members, in the
+    package and in the project. A type parameter stands for an unknown type,
+    except in a project alias such as `type Local<T> = T` in the same file.
+  - A `declare module` block of the project adds members to the package type. In
+    a file without an import or an export, the block replaces the package.
+  - `resolve_type_declaration` uses the lookup of TypeScript: `exports`
+    conditions, `typesVersions`, the `types` and `main` fields and the `@types`
+    packages. It tries the `import` condition before `require`, and the other
+    way around in a `.cts` file. It accepts the `node` condition. It does not
+    read `moduleResolution`, `customConditions` or `typeRoots`.
+  - The pass reads a declaration file only inside the project root or in a
+    `node_modules` directory.
+  - When a package interface is not readable, the class keeps each instance
+    member that is not `protected`. Examples are a package that is not
+    installed, a mapped type and an index signature. A key that `Omit` removes
+    is still reported.
+  - An interface that a scoped `usedClassMembers` rule names, in the config or
+    in a plugin, does not count as not readable. A rule that also names a base
+    class applies only to a class with that base. The interfaces of
+    `@angular/*` and `@ionic/*` do not count either, because their hook names
+    are built in.
+  - A global type in an `implements` clause gives no credit. When a package type
+    extends a global type such as `Error`, `global_type_members` gives the
+    members. A global type that is not in that list makes the type not readable.
+  - A base class that is not readable gives no credit here. The rule for
+    `override` members of an external base still applies.
 - A static key of the annotation object in `makeObservable(this, {...})` or
   `makeAutoObservable(this, {...})` is a read of `this.<key>`, because MobX
   reads each named member when the constructor runs (issue #5297). The callee
@@ -367,6 +404,26 @@ error by suppressing a downstream detector.
   that a second local helper builds again
   (`const setup = () => { const { ctx } = newService(); return { ctx }; }`)
   needs type inference and gives no credit.
+- A typed Svelte context counts as a factory of its value type (issue #7232).
+  `new Context<T>(name)` of `runed` gives `T` for `Ctx.get()`,
+  `Ctx.getOr(fallback)` and `Ctx.set(value)`. `createContext<T>()` of `svelte`
+  gives `T` for both functions of the pair. The context must be a
+  module-scope declaration with an explicit type argument. The dotted name
+  `Ctx.get` is the callee name in the facts, and it resolves through
+  re-exports of `Ctx`. A function that only returns such a read is a factory
+  too, when it is in the module that declares the context. A subclass of
+  `Context`, `import * as runed` and `$derived(Ctx.get())` are not followed.
+  A static method that returns `Ctx.set(new Self(...))` gives an instance of
+  its class when `Ctx` is an import or a runed context of the module. The `set`
+  of another local object can return a different value.
+- Markup of a component reads a factory result in two forms: a top-level local
+  of the script (`const c = make()` or `const c = Store.create()`, then
+  `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,
+  Vue with `<script setup>` and Astro. The callee must be a named or default
+  import. A template local, a parameter or a catch parameter with the name of
+  the import hides it, in a script too. A type-only import has no value to
+  hide. A name that the Svelte instance script declares hides the same name of
+  the module script.
 - A name with different bindings in a module resolves in lexical scope, so the
   result of `const store = createStore()` in one function does not credit the
   reads on `store` in another function. A read of a property resolves through
@@ -710,7 +767,8 @@ error by suppressing a downstream detector.
   object a consumer observes in Phase 2 (an ambient-module star, a
   dynamic-import pattern match through `import()`, `import.meta.glob`,
   Kysely's `new FileMigrationProvider({ migrationFolder })` with a folder
-  below the module directory (the files directly inside it, issue #5294), or
+  below the module directory (the files directly inside it, issue #5294),
+  `mixinsDir` and `mixinsFiles` of `postcss-mixins` (issue #7241), or
   `require.context` (an `import.meta.glob` with an `import` option observes
   only that export, and one with a `raw` or `url` query, or the legacy
   `as: 'raw'` or `as: 'url'`, observes no export, issue #4532), a bare
@@ -1009,16 +1067,19 @@ error by suppressing a downstream detector.
   packages where the plugin is active
   (`AggregatedPluginResult::active_plugin_scopes`).
 - The load kind of an edge (`ImportLoadKind`) is the one model for when and
-  whether the edge runs its target. `PathReference` (`require.resolve`, and a
-  path to a script file that code joins on the module directory) and
-  `AssetReference` (a webpack asset loader request) keep the target in use,
-  but `loads_target()` is false. Cycles, the entry load closure, the startup
-  weight, the boundary detector and the security cone read that predicate,
-  through `ModuleGraph::outgoing_edge_summaries` where they walk edges. Only
-  `runs_target_code()` separates the two: reachability continues through a
-  path reference, because the consumer of the path can run the file, and
-  stops at an asset reference. A new consumer that walks edges must pick one
-  of these predicates instead of reading the variants.
+  whether the edge runs its target. `PathReference` (`require.resolve`, a path
+  to a script file that code joins on the module directory, and a static path
+  in a `createResolver(import.meta.url)` call of the Nuxt kit, issue #7213)
+  and `AssetReference` (a webpack asset loader request) keep the target in
+  use, but `loads_target()` is false. Cycles, the entry load closure, the
+  startup weight, the boundary detector and the security cone read that
+  predicate, through `ModuleGraph::outgoing_edge_summaries` where they walk
+  edges. Only `runs_target_code()` separates the two: reachability continues
+  through a path reference, because the consumer of the path can run the file,
+  and stops at an asset reference. A `createResolver` path also credits every
+  export, except as an argument of a file system function. A new consumer that
+  walks edges must pick one of these predicates instead of reading the
+  variants.
 - Cycle detection does not count an import that TypeScript removes from its
   output (issues #5262, #5309 and #5362, `ModuleGraph::is_removed_import`). Only a
   static ES import of a named or default binding in a `.ts`, `.tsx`, `.mts`
@@ -1073,18 +1134,34 @@ error by suppressing a downstream detector.
   must keep its unused named exports reportable.
 - A string URL of a `Worker` or `SharedWorker` constructor
   (`new Worker("worker.js")`) resolves against the URL of the document, not
-  of the script. Extraction records it as a `WorkerScriptUrl` fact.
-  `crates/graph/src/resolve/worker_script_urls.rs` resolves the URL from
-  each HTML document that runs the module: the document itself for an inline
-  script, and each document that reaches the module through static imports
-  (a `<script src>` and a `modulepreload` link count). A dynamic `import()`
-  and a worker edge do not count, because a worker runs with its own base
-  URL. Each document that resolves the URL adds an edge, which credits the
-  file and no export. A module that no known document runs gets no edge, and
-  a URL that resolves to no project file is not an `unresolved-import`.
-  A URL without a file extension, a URL with a scheme and a `Worker` binding
-  that the file declares give no fact. Do not resolve the URL from the
-  script file.
+  of the script. The same is true for the URL of
+  `navigator.serviceWorker.register(url)` and of the `Workbox` and `Serwist`
+  classes that register a service worker. Extraction records each URL as a
+  `WorkerScriptUrl` fact. It reads a string, a `const` string, a path after
+  `import.meta.env.BASE_URL` or `process.env.PUBLIC_URL`, and the branches of
+  a conditional. The left side of `&&` is no URL.
+  A URL without a file extension and a URL with a scheme give no fact. A
+  binding in scope with the name of the global (`Worker`, `navigator`) also
+  gives no fact.
+- `crates/graph/src/resolve/worker_script_urls.rs` resolves a
+  `WorkerScriptUrl` for each app that runs the module. An app runs the module
+  when it holds the module or a file that reaches the module through runtime
+  imports and re-exports (a `<script src>` and a `modulepreload` link count).
+  A dynamic `import()` and a worker edge do not count, because a worker runs
+  with its own base URL. A library package that only other packages run is not
+  an app, so its own `public/` directory is no base.
+  - When HTML documents of the app run the module, each document resolves the
+    URL: next to the document, or at the URL path of the document in a
+    `public/` directory between the document and the package.
+  - Otherwise, a framework renders the document, and the URL is a path in
+    `public/` of the app.
+  - When no app has the file, the pass tries `public/` of the project root and
+    the static directories that a framework declares. A relative URL of a
+    known document skips this step.
+
+  Each target gets an edge, which credits the file and no export. A URL that
+  resolves to no project file is not an `unresolved-import`. Do not resolve
+  the URL from the script file.
 - `createRequire(<this file>)` gives a `require` function of this file. The
   base is `import.meta.url`, `import.meta.filename`, `__filename` or
   `fileURLToPath(import.meta.url)` (`is_this_file_create_require_call`). The
@@ -1101,6 +1178,19 @@ error by suppressing a downstream detector.
 - A call with another base resolves from another directory. It credits nothing,
   except that a module-level `const require = createRequire(otherBase)` keeps
   the plain `require` path.
+- A pino transport is a package that the options name as a string
+  (`transport: { target: "pino-pretty" }`). The options are often built away
+  from the logger call
+  (`crates/extract/src/visitor/visit_impl_log_transports.rs`). A `target` in
+  a `transport` property or in a `transport()` call credits its package in a
+  file that imports pino, a wrapper or a framework with pino options. Any
+  other static `target` can be the options object of a constant or a helper.
+  It counts in a file that imports pino or a wrapper, and in a framework file
+  whose `transport` is not an object literal. The data of a log call
+  (`logger.info({ target })`) never counts. A type-only import counts. The
+  credit is a `package_path_references` entry, so it does not make an
+  undeclared target an `unlisted-dependency`. Only a string literal directly
+  in the options of a `pino()` call is a dynamic import and does.
 
 ## Value references and test reach
 
@@ -2150,9 +2240,34 @@ dependency credit (`package_credit.rs`). A target that is a declaration file
 keeps the credit on the specifier, because that mapping is for types only.
 Without an install, an alias target in a package directory that does not exist
 credits that package.
+An import that loads a stylesheet in `node_modules` resolves to the file and
+not to a package name. `external_style_usage.rs` reads that file and its nested
+imports, and it credits each declared package. An undeclared package is an
+`unlisted-dependency` only at an import that names it. A nested import of a
+package stylesheet gives no finding.
 Web-root-relative asset resolution must preserve the importer/workspace context
-before considering the analysis root. A workspace package subpath that names a
-non-source file on disk, such as `<pkg>/package.json`, credits the package
+before considering the analysis root. `RootImporter` in
+`crates/graph/src/resolve/root_relative.rs` gives each importer its root
+directories. A stylesheet or a component file resolves `/src/theme.css` as Vite
+does: a plain CSS import reads the `public` directory first, a bundler alias
+goes next, and the application root goes last. An import of a `.css` file in
+Sass or Less is a plain CSS import too. `application_roots` in
+`crates/graph/src/resolve/application_root.rs` infers the root, because
+resolution does not know the working directory or the `root` option of the
+bundler. It is the nearest directory with a bundler configuration file, or with
+a `package.json` that has scripts or dependencies. A `package.json` that only
+names a directory counts when the directory has an `index.html`. Nuxt reads
+from its source directory only, for each importer of the project. The Nuxt
+plugin owns that directory (`default_nuxt_src_dir` and the `srcDir` option), and
+the resolver takes it from the `~/` alias. Nuxt 3 uses the project directory by
+default, and Nuxt 4 uses `app/`. An Nx application counts when it has a
+`project.json` and an `index.html`. The Laravel plugin of Vite turns the
+`public` lookup off. A directory with an `index.html` below the root is the last
+candidate, because the `root` option can name it. When the project declares workspaces, the search
+stays inside the workspace package. There is no fallback to the repository
+root, because the build has none. CSS, Sass and Less imports leave out
+different extensions (`BundledSyntax`). A workspace package subpath that names
+a non-source file on disk, such as `<pkg>/package.json`, credits the package
 without `node_modules` (`workspace_package_asset`). An `exports` map that does
 not list the subpath still blocks the import. A relative package root import
 (`require('..')`, `require('.')`) uses the package source entry when `main`
@@ -2186,8 +2301,26 @@ Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
 paths and installed-package fallback. `ImportInfo::style` is part of that
 routing contract. It separates a Sass `<style>` block of an SFC from a plain CSS
-block and from an `@plugin`. Only a Sass import uses the Sass file names, and an
-`@plugin` loads a script. React Native platform variants must remain
+block and from an `@plugin`. `style_lookup` in
+`crates/graph/src/resolve/style_context.rs` gives each import one lookup:
+script, CSS or Sass. The importer decides when the import has no syntax of its
+own. Each resolver step reads that lookup, also behind a tsconfig alias, a
+bundler alias or a dependency alias. Only a Sass import uses the Sass file
+names, and an `@plugin` loads a script. A stylesheet import never resolves to a
+script or a component file (`StyleLookup::accepts`), also when a package names
+one. The `sass` and `style` fields of a package without an `exports` map go
+before `main`. The
+extractor writes the bare Sass specifier `styles/theme` as `./styles/theme`.
+The alias lookups remove the prefix again, and they accept only an existing
+stylesheet, because the source can also name a missing relative file.
+Sass leaves an `@import` with `url()` or a condition in the output, and the CSS
+step of the build loads the file. `StyleImport::CssFromSass` marks such an
+import. `resolve_specifier` uses the CSS lookup first and the Sass lookup next.
+`stylesheet_candidates` gives the file names of a target in lookup order. A CSS
+import tries `.css` first and reads the `style` condition. A Sass import tries
+`.scss` first and reads the `sass` and `style` conditions. It also uses a
+workspace package as a load path, so the `exports` map does not hide a
+stylesheet from it. React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform

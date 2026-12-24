@@ -39,20 +39,29 @@ pub enum StyleImport {
     Sass,
     /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
     Plugin,
+    /// A Sass `@import` with `url()` or with a condition. Sass leaves it in the
+    /// output, and the CSS step of the build loads the file.
+    CssFromSass,
 }
 
 impl StyleImport {
+    /// The number of kinds. The last kind of the enum gives it.
+    pub const COUNT: usize = Self::CssFromSass as usize + 1;
+
     /// Whether the import of an SFC `<style>` block loads a stylesheet.
     #[must_use]
     pub const fn loads_stylesheet(self) -> bool {
-        matches!(self, Self::Css | Self::Sass)
+        matches!(self, Self::Css | Self::Sass | Self::CssFromSass)
     }
 
-    /// The syntax of one import of a stylesheet: [`Self::Plugin`] for an
-    /// `@plugin`, else `self`.
+    /// The syntax of one import in a `<style>` block with the syntax `block`. An
+    /// import with a syntax of its own keeps it.
     #[must_use]
-    pub const fn or_plugin(self, is_plugin: bool) -> Self {
-        if is_plugin { Self::Plugin } else { self }
+    pub const fn or(self, block: Self) -> Self {
+        match self {
+            Self::None => block,
+            own => own,
+        }
     }
 }
 
