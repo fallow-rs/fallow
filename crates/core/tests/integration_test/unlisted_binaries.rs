@@ -158,6 +158,10 @@ fn write_server_test_project(root: &std::path::Path) {
     "test": "start-server-and-test dev http://localhost:3000 test:e2e",
     "servers": "server-test dev 3000 test:e2e 4000 missing-tool",
     "smoke": "start-server-and-test dev 8080",
+    "smoke:get": "start-server-and-test dev http-get:8080",
+    "web:cd": "cd packages/web && start-server-and-test serve 3000 cd-tool",
+    "web:filter": "pnpm --filter web exec start-server-and-test serve 3000 filter-tool",
+    "web:all": "pnpm -r exec start-server-and-test serve 3000 all-tool",
     "tool": "hyprctl reload",
     "tool:now": "npm run tool -- --now"
   },
@@ -189,7 +193,10 @@ fn script_names_of_a_server_test_are_not_binaries() {
     assert_eq!(
         reported(&create_config(dir.path().to_path_buf())),
         vec![
-            ("hyprctl".to_string(), sites(&[("package.json", 12)])),
+            ("all-tool".to_string(), sites(&[("package.json", 15)])),
+            ("cd-tool".to_string(), sites(&[("package.json", 13)])),
+            ("filter-tool".to_string(), sites(&[("package.json", 14)])),
+            ("hyprctl".to_string(), sites(&[("package.json", 16)])),
             ("missing-tool".to_string(), sites(&[("package.json", 10)])),
             // The package `web` has no script with this name.
             (

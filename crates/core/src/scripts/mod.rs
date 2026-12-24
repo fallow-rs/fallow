@@ -31,9 +31,9 @@ mod file_target_tools;
 mod flag_credits;
 pub mod hooks;
 mod invoked_binaries;
-pub use invoked_binaries::called_binaries;
 #[cfg(test)]
 use invoked_binaries::script_binaries;
+pub use invoked_binaries::{CallableScripts, called_binaries};
 mod manager_prefix;
 pub mod node_test;
 pub mod nx_targets;

@@ -280,11 +280,26 @@ struct Manifest<'a> {
     pkg: std::borrow::Cow<'a, PackageJson>,
 }
 
-impl Manifest<'_> {
-    /// The names of all scripts of this package, also in a production run.
-    fn script_names(&self) -> scripts::ScriptCatalog {
-        scripts::ScriptCatalog::from_names(self.pkg.scripts.iter().flatten().map(|(name, _)| name))
-    }
+/// The scripts that the commands of each package can call, by package
+/// directory. It holds the names of all scripts, also in a production run.
+fn callable_scripts<'a>(
+    manifests: &'a [Manifest<'_>],
+) -> FxHashMap<&'a Path, scripts::CallableScripts> {
+    let names = |manifest: &'a Manifest<'_>| {
+        let scripts = manifest.pkg.scripts.iter().flatten();
+        scripts.map(|(name, _)| name)
+    };
+    let project = scripts::ScriptCatalog::from_names(manifests.iter().flat_map(names));
+    manifests
+        .iter()
+        .map(|manifest| {
+            let scripts = scripts::CallableScripts {
+                package: scripts::ScriptCatalog::from_names(names(manifest)),
+                project: project.clone(),
+            };
+            (manifest.dir.as_path(), scripts)
+        })
+        .collect()
 }
 
 /// What the project provides: the declared dependencies, their binaries, and
@@ -400,10 +415,12 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
         }
     };
 
+    let callable = callable_scripts(&manifests);
     for manifest in &manifests {
-        collect_script_uses(input.config, manifest, &mut record);
+        let scripts = &callable[manifest.dir.as_path()];
+        collect_script_uses(input.config, manifest, scripts, &mut record);
     }
-    collect_source_uses(&input, &manifests, &mut record);
+    collect_source_uses(&input, &manifests, &callable, &mut record);
 
     let mut binaries: Vec<UnlistedBinary> = found
         .into_iter()
@@ -503,6 +520,7 @@ fn build_provision(input: &UnlistedBinaryInput<'_>, manifests: &[Manifest<'_>]) 
 fn collect_script_uses(
     config: &ResolvedConfig,
     manifest: &Manifest<'_>,
+    callable: &scripts::CallableScripts,
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
     let Some(all_scripts) = manifest.pkg.scripts.as_ref() else {
@@ -520,11 +538,10 @@ fn collect_script_uses(
     let content = std::fs::read_to_string(&path).unwrap_or_default();
     let mut names: Vec<&String> = scripts_to_check.keys().collect();
     names.sort_unstable();
-    let script_names = manifest.script_names();
     for name in names {
         let body = &scripts_to_check[name];
         let line = find_script_line(&content, name);
-        for binary in scripts::called_binaries(body, &script_names) {
+        for binary in scripts::called_binaries(body, callable) {
             record(
                 &binary,
                 &manifest.dir,
@@ -542,14 +559,11 @@ fn collect_script_uses(
 fn collect_source_uses(
     input: &UnlistedBinaryInput<'_>,
     manifests: &[Manifest<'_>],
+    callable: &FxHashMap<&Path, scripts::CallableScripts>,
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
     let package_index = WorkspaceRootIndex::from_roots(manifests.iter().map(|m| m.dir.as_path()));
-    let script_names: FxHashMap<&Path, scripts::ScriptCatalog> = manifests
-        .iter()
-        .map(|manifest| (manifest.dir.as_path(), manifest.script_names()))
-        .collect();
-    let no_scripts = scripts::ScriptCatalog::default();
+    let no_scripts = scripts::CallableScripts::default();
     for module in input.modules {
         if module.command_invocations().is_empty() {
             continue;
@@ -567,8 +581,8 @@ fn collect_source_uses(
                 invocation.span_start,
             );
             let binaries = if invocation.shell {
-                let names = script_names.get(package_dir).unwrap_or(&no_scripts);
-                scripts::called_binaries(&invocation.command, names)
+                let scripts = callable.get(package_dir).unwrap_or(&no_scripts);
+                scripts::called_binaries(&invocation.command, scripts)
             } else {
                 vec![invocation.command.trim().to_string()]
             };
