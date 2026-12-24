@@ -138,7 +138,7 @@ fn run_worktree_snapshot(
 ) -> AuditKeySnapshot {
     let focus = base_focus_files(changed_files, &[]);
     let options = backend.opts.engine_options();
-    let backend = backend.prepared(&options, FxHashSet::default(), &[]);
+    let backend = backend.prepared(&options, FxHashSet::default(), base_ref, &[]);
     let checkout = backend
         .create_base_checkout(base_ref, None)
         .expect("base worktree should be created");

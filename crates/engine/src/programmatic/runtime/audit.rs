@@ -168,13 +168,14 @@ fn audit_in_context(
         run: &run,
         config,
     };
+    let compare_commit = resolved_base.compare_commit(resolved.root());
     let audit = run_audit(PreparedAudit {
         options,
         head: &run,
         host: &host,
         root: resolved.root(),
         cache_dir: &config.cache_dir,
-        base_ref: &resolved_base.git_ref,
+        base_ref: &compare_commit,
         inherited_base_refs: &resolved_base.inherited_refs,
         changed_files,
         include_base_sha: false,
