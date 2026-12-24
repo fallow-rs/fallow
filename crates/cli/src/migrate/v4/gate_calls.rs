@@ -118,6 +118,9 @@ impl Holds {
 const MAX_LINES: usize = 16;
 /// The name of the function can be on a line before the program.
 const LINES_BEFORE: usize = 4;
+/// The part of a long line to read on each side of a program. Without this
+/// limit, the time for one line grows with the square of its length.
+const MAX_BYTES: usize = 4096;
 
 /// The use of a quoted text in the code.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -238,24 +241,22 @@ impl<'a> Place<'a> {
         !literal_spans(self.lines[self.index]).is_empty()
     }
 
-    /// The positions of the quoted texts of the line that can be a command.
-    fn spans(self) -> Vec<Range<usize>> {
-        let mut spans = literal_spans(self.lines[self.index]);
-        if let Some(data) = self.data {
-            spans.retain(|span| !data.contains(self.index, span.start));
-        }
-        spans
+    fn is_data(self, span: &Range<usize>) -> bool {
+        self.data
+            .is_some_and(|data| data.contains(self.index, span.start))
     }
 
-    /// The quoted texts of the line, with their use.
+    /// The quoted texts of the line that name Fallow, with their use.
     pub(super) fn literals(self) -> Vec<(String, Use)> {
         let line = self.lines[self.index];
-        self.spans()
-            .into_iter()
+        let spans = literal_spans(line);
+        spans
+            .iter()
+            .filter(|span| line[(*span).clone()].contains("fallow") && !self.is_data(span))
             .map(|span| {
                 (
                     unescaped(&line[span.clone()]),
-                    self.use_of(&line[..span.start - 1], &span),
+                    self.use_of(head_of(line, &spans, span), span),
                 )
             })
             .collect()
@@ -264,8 +265,15 @@ impl<'a> Place<'a> {
     /// The text from some lines before this line to `head`.
     fn before(self, head: &str) -> String {
         let first = self.index.saturating_sub(LINES_BEFORE);
-        let mut text = self.lines[first..self.index].join("\n");
-        text.push('\n');
+        let mut text = String::new();
+        for line in &self.lines[first..self.index] {
+            let from = line.len().saturating_sub(MAX_BYTES);
+            text.push_str(&line[line.floor_char_boundary(from)..]);
+            text.push('\n');
+        }
+        if first == self.index {
+            text.push('\n');
+        }
         text.push_str(head);
         text
     }
@@ -296,17 +304,25 @@ impl<'a> Place<'a> {
     /// texts. `started` is true when only the program of a process call counts.
     pub(super) fn calls(self, started: bool) -> Vec<FallowRun> {
         let line = self.lines[self.index];
-        self.spans()
-            .into_iter()
-            .filter(|span| is_launcher(&line[span.clone()]))
-            .filter(|span| !started || self.use_of(&line[..span.start - 1], span) == Use::Started)
-            .filter_map(|span| self.call(line, span))
+        let spans = literal_spans(line);
+        spans
+            .iter()
+            .filter(|span| is_launcher(&line[(*span).clone()]) && !self.is_data(span))
+            .filter_map(|span| self.call(line, head_of(line, &spans, span), span, started))
             .collect()
     }
 
-    fn call(self, line: &str, program: Range<usize>) -> Option<FallowRun> {
-        let head = &line[..program.start - 1];
-        let usage = self.use_of(head, &program);
+    fn call(
+        self,
+        line: &str,
+        head: &str,
+        program: &Range<usize>,
+        started: bool,
+    ) -> Option<FallowRun> {
+        let usage = self.use_of(head, program);
+        if started && usage != Use::Started {
+            return None;
+        }
         let before = self.before(head);
         let opened = open_calls(&before).last().copied().unwrap_or(0);
         let words_before: Vec<&str> = literal_spans(&before[opened..])
@@ -317,21 +333,38 @@ impl<'a> Place<'a> {
             return None;
         }
         let end = self.lines.len().min(self.index + MAX_LINES);
-        let mut rest = line[program.end + 1..].to_owned();
+        let mut rest = start_of(&line[program.end + 1..]).to_owned();
         for next in &self.lines[self.index + 1..end] {
             rest.push('\n');
-            rest.push_str(next);
+            rest.push_str(start_of(next));
         }
         let arguments = Arguments::parse(&rest, is_in_list(&before));
         let words: Vec<&str> = arguments.words.iter().map(String::as_str).collect();
         FallowRun::from_call(
             &words_before,
-            &line[program],
+            &line[program.clone()],
             &words,
             usage == Use::Started,
             arguments.dynamic,
         )
     }
+}
+
+/// The text of a line before the quoted text at `span`. In a long line it
+/// starts after another quoted text, so that each quote keeps its meaning.
+fn head_of<'l>(line: &'l str, spans: &[Range<usize>], span: &Range<usize>) -> &'l str {
+    let end = span.start - 1;
+    let from = line.floor_char_boundary(end.saturating_sub(MAX_BYTES));
+    let next = spans.partition_point(|other| other.start <= from);
+    let from = spans[..next]
+        .last()
+        .map_or(from, |other| from.max(other.end + 1));
+    &line[from..end]
+}
+
+/// The first part of a long line.
+fn start_of(line: &str) -> &str {
+    &line[..line.floor_char_boundary(MAX_BYTES)]
 }
 
 /// The arguments after the program.
