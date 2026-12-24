@@ -40,7 +40,7 @@ use super::invocations::{
     Command, command_notes, private_leak_list, rewrite_command_for_migration, rule_list,
     selects_coverage, selects_private_leak,
 };
-use super::yaml_commands::{Found, command_spans};
+use super::yaml_commands::{Found, command_spans, scalars, use_scalars};
 
 fn invocation_targets(
     root: &std::path::Path,
@@ -658,19 +658,56 @@ fn split_names(list: &str) -> Vec<&str> {
 fn command_lines(
     lines: &mut [String],
     keys: &[&str],
-    headers: &FxHashSet<usize>,
+    groups: &CiLines,
     notes: &mut Vec<Note>,
     mode: &mut CommandMode,
 ) {
     let mut resume = 0;
-    for found in command_spans(lines, keys, |index| headers.contains(&index)) {
+    let mut commands = command_spans(lines, keys, |index| groups.headers.contains(&index));
+    use_scalars(&lines.concat(), &groups.commands, &mut commands);
+    for found in commands {
         match found {
+            Found::Continued { line, start, end } => {
+                let command = lines[line..end].concat()[start..].replace(['\r', '\n'], " ");
+                let command = command.trim_end().trim_end_matches(['"', '\'']);
+                mode.note_threshold(command, line + 1);
+                if command.contains("fallow") {
+                    notes.push((
+                        line + 1,
+                        manual_note("Check the flags in this command on several lines", command),
+                    ));
+                }
+            }
+            Found::Flow { line, start, end } => {
+                let command = &lines[line][start..end];
+                let known = mode.notices.len();
+                let rewrite = mode.rewrite(command, line + 1);
+                // These notices describe an edit, and this line stays.
+                let mut index = 0;
+                mode.notices.retain(|(_, notice)| {
+                    index += 1;
+                    index <= known || !notice.contains("The migrated command")
+                });
+                let edit = rewrite
+                    .text
+                    .map(|text| format!("Put this command in quotes and use `{text}`"));
+                notes.extend(
+                    rewrite
+                        .skipped
+                        .into_iter()
+                        .map(|note| manual_note(&note, command))
+                        .chain(edit)
+                        .map(|note| (line + 1, note)),
+                );
+            }
             Found::Command { line, start, end } => {
                 let command = &lines[line][start..end];
                 if line < resume {
                     continue;
                 }
-                if command.trim_end().ends_with('\\') {
+                // The end of a quoted value also ends the command.
+                let is_quoted = lines[line][end..].starts_with(['"', '\'']);
+                if command.trim_end().ends_with('\\') && !is_quoted {
                     resume = line + 1;
                     while resume < lines.len() && lines[resume - 1].trim_end().ends_with('\\') {
                         resume += 1;
@@ -703,10 +740,15 @@ fn command_lines(
                     &lines[line..end].concat(),
                 ),
             )),
-            Found::Escaped { line } if lines[line].contains("fallow") => notes.push((
-                line + 1,
-                manual_note("Check the flags in this escaped command", &lines[line]),
-            )),
+            Found::Escaped { line, start, end } if lines[line][start..end].contains("fallow") => {
+                notes.push((
+                    line + 1,
+                    manual_note(
+                        "Check the flags in this escaped command",
+                        &lines[line][start..end],
+                    ),
+                ));
+            }
             Found::Escaped { .. } => {}
         }
     }
@@ -759,6 +801,8 @@ fn anchored_lines(lines: &[String], notes: &mut Vec<Note>) -> FxHashSet<usize> {
 struct CiLines {
     requests: Requests,
     headers: FxHashSet<usize>,
+    /// The positions of the command values in the source.
+    commands: Vec<std::ops::Range<usize>>,
     inputs: Vec<Vec<usize>>,
     clone_steps: Vec<CloneStep>,
     shared_health_command: Option<(usize, &'static str)>,
@@ -773,6 +817,9 @@ impl CiLines {
     ) {
         wrapper_args::note_anchored_mode(lines, &self.inputs, shared, notes);
         self.headers.retain(|line| !shared.contains(line));
+        let source = lines.concat();
+        self.commands
+            .retain(|span| !shared.contains(&(line_of(&source, span.start) - 1)));
         for group in &mut self.inputs {
             group.retain(|line| !shared.contains(line));
         }
@@ -811,6 +858,9 @@ fn action_inputs(
         {
             groups.headers.extend(mapping_lines(source, step));
             groups.requests.scripts(step, &["run"]);
+            if let Some(run) = step.get("run") {
+                scalars(run, &mut groups.commands);
+            }
             let Some(uses) = step.get("uses") else {
                 continue;
             };
@@ -851,15 +901,29 @@ fn action_inputs(
         }
         super::action_outputs::collect(source, job, &ids, &mut edits);
     }
+    edits.retain(|&at| !shared.contains(&(line_of(source, at) - 1)));
+    let after = rename_outputs(source, edits, &mut groups.commands);
+    (groups, after)
+}
+
+/// Rename the `issues` output at each position, and move the commands after it.
+fn rename_outputs(
+    source: &str,
+    mut positions: Vec<usize>,
+    commands: &mut [std::ops::Range<usize>],
+) -> String {
+    let added = "findings".len() - "issues".len();
     let mut after = source.to_owned();
-    edits.sort_unstable();
-    edits.dedup();
-    for at in edits.into_iter().rev() {
-        if !shared.contains(&(line_of(source, at) - 1)) {
-            after.replace_range(at..at + "issues".len(), "findings");
+    positions.sort_unstable();
+    positions.dedup();
+    for at in positions.into_iter().rev() {
+        after.replace_range(at..at + "issues".len(), "findings");
+        for span in commands.iter_mut() {
+            span.start += if at < span.start { added } else { 0 };
+            span.end += if at < span.end { added } else { 0 };
         }
     }
-    (groups, after)
+    after
 }
 
 /// A block list starts below the key. Add job variables next to the key
@@ -917,6 +981,11 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>, included: b
         groups
             .requests
             .scripts(parent, &["script", "before_script", "after_script"]);
+        for key in ["script", "before_script", "after_script"] {
+            if let Some(script) = parent.get(key) {
+                scalars(script, &mut groups.commands);
+            }
+        }
         let vars = parent.get("variables");
         let selection = vars.and_then(|v| {
             [
@@ -1003,7 +1072,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
         lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
     groups.exclude_anchors(&shared, &lines, notes);
-    command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
+    command_lines(&mut lines, &["run"], &groups, notes, mode);
     for step in groups.inputs {
         mode.note_wrapper_threshold(&lines, &step, ["command", "args", "threshold"]);
         mode.wrapper_args(&mut lines, &step, ["command", "args"], false, notes);
@@ -1215,7 +1284,7 @@ fn gitlab_document(
     command_lines(
         &mut lines,
         &["script", "before_script", "after_script"],
-        &groups.headers,
+        &groups,
         notes,
         mode,
     );

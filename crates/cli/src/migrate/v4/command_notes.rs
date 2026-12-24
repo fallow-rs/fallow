@@ -5,6 +5,7 @@
 //! fails a gate, where v3 exited 0.
 
 use super::super::support::yaml::YamlNode;
+use super::command_words::opens_block;
 use super::{
     DEAD_CODE_FLAGS, Token, architecture_accepts, command_position, commands, expands,
     first_subcommand, first_word, is_fallow, options_part, output_format, requests,
@@ -366,15 +367,6 @@ fn analyses<'a>(args: &[Token<'a>], options: [&str; 2]) -> Option<&'a str> {
         })
 }
 
-/// Whether a shell word opens a block or a condition. It is not part of the
-/// command that comes after it.
-fn opens_block(word: &str) -> bool {
-    matches!(
-        word,
-        "if" | "elif" | "then" | "else" | "while" | "until" | "do" | "!" | "{"
-    )
-}
-
 /// The `fallow architecture` form of a `dead-code` call that reported all
 /// issue types. It keeps the options that `architecture` also has.
 fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Option<String> {
@@ -586,6 +578,7 @@ mod tests {
                 "`fallow architecture --diff-stdin < changes.diff`.",
             ),
             ("exec fallow dead-code", "`exec fallow architecture`"),
+            ("{ fallow dead-code; }", "run `fallow architecture`"),
             (
                 "fallow dead-code -o dead.txt --baseline b.json",
                 "`fallow architecture --baseline b.json` with its own report file",
