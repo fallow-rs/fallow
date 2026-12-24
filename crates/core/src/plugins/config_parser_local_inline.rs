@@ -12,11 +12,12 @@
 //! local declared after the `return` fails at run time, but this pass reads the
 //! value of the local.
 
-use oxc_allocator::{Allocator, CloneIn};
+use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::const_inline::{Inliner, constant_values, literal_value, stable_values};
+use super::const_inline::Inliner;
+use super::const_inline::literals::{Candidate, Literals};
 use super::merge_config::is_merge_config_callee;
 use super::{
     MAX_CONFIG_BRANCH_DEPTH, MAX_CONFIG_WRAPPER_DEPTH, extract_object_from_expression,
@@ -33,88 +34,50 @@ const LOCAL_BUDGET_FACTOR: usize = 2;
 /// A local qualifies when a `const` or `let` statement at the callback body's
 /// own level declares it with an object, array or string literal, and it is
 /// the only binding of its name in the program, with no writes, no mutating
-/// calls and no call that can change it. The stable top-level constants are
-/// available too. The copied AST
-/// nodes stay at or below `LOCAL_BUDGET_FACTOR` times `source_len`.
+/// calls and no call that can change it. A local array that only `push` and
+/// `unshift` statements change qualifies too. The top-level constants and
+/// functions that [`Literals`] knows are available too. The copied AST nodes
+/// stay at or below two times `LOCAL_BUDGET_FACTOR` times `source_len`.
 pub(super) fn inline_callback_locals<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     source_len: usize,
 ) {
-    let Some(mut values) = callback_locals(allocator, program) else {
+    if config_callbacks(program).is_empty() {
         return;
-    };
-    for (name, value) in constant_values(allocator, program) {
-        values.entry(name).or_insert(value);
     }
-    if values.is_empty() {
+    let mut literals = Literals::of_program(allocator, program);
+    let functions = literals.function_names();
+    let candidates = config_callbacks(program)
+        .into_iter()
+        .filter_map(|callback| match callback {
+            Callback::Body(body) => Some(Candidate::of_statements(
+                allocator,
+                &body.statements,
+                &functions,
+            )),
+            Callback::Expression(_) => None,
+        })
+        .flatten()
+        .collect();
+    literals.add_stable(program, candidates);
+    if literals.is_empty() {
         return;
     }
     let mut inliner = Inliner::new(
         allocator,
-        &values,
+        &literals,
         source_len.saturating_mul(LOCAL_BUDGET_FACTOR),
     );
     for callback in config_callbacks(program) {
-        callback.inline_returns(&mut inliner, &values);
+        callback.inline_returns(&mut inliner, &literals);
     }
-}
-
-/// A copy of the literal value of each stable local of the config callbacks.
-/// Returns `None` when the program exports no config callback.
-fn callback_locals<'a>(
-    allocator: &'a Allocator,
-    program: &mut Program<'a>,
-) -> Option<FxHashMap<String, Expression<'a>>> {
-    let callbacks = config_callbacks(program);
-    if callbacks.is_empty() {
-        return None;
-    }
-    let mut candidates: Vec<(String, Expression<'a>)> = Vec::new();
-    for callback in callbacks {
-        let Callback::Body(body) = callback else {
-            continue;
-        };
-        for statement in &body.statements {
-            let Statement::VariableDeclaration(decl) = statement else {
-                continue;
-            };
-            if !matches!(
-                decl.kind,
-                VariableDeclarationKind::Const | VariableDeclarationKind::Let
-            ) {
-                continue;
-            }
-            for declarator in &decl.declarations {
-                let BindingPattern::BindingIdentifier(id) = &declarator.id else {
-                    continue;
-                };
-                if let Some(value) = declarator.init.as_ref().and_then(literal_value) {
-                    candidates.push((id.name.to_string(), value.clone_in(allocator)));
-                }
-            }
-        }
-    }
-    if candidates.is_empty() {
-        return Some(FxHashMap::default());
-    }
-    let stable: FxHashSet<String> = stable_values(
-        program,
-        candidates
-            .iter()
-            .map(|(name, value)| (name.as_str(), value)),
-        false,
-    )
-    .into_iter()
-    .map(str::to_string)
-    .collect();
-    Some(keep_stable(candidates, &stable))
 }
 
 /// The candidates whose name is in `stable`. A config callback can declare
 /// many thousands of locals, so the lookup must be a hash lookup: a search
 /// of a list compares each local with each stable name.
-fn keep_stable<N: Eq + std::hash::Hash, V>(
+pub(super) fn keep_stable<N: Eq + std::hash::Hash, V>(
     candidates: Vec<(N, V)>,
     stable: &FxHashSet<N>,
 ) -> FxHashMap<N, V> {
@@ -141,15 +104,11 @@ impl<'a> Callback<'_, 'a> {
     /// `find_config_object` prefers an object that a top-level `return` gives
     /// over a branch return. A top-level `return base;` gave no object before
     /// this pass, so the search used the first branch return that gives an
-    /// object. To keep that result, a returned identifier at the top level
+    /// object. To keep that result, a returned identifier or call at the top level
     /// stays when a branch return gives an object after inlining. A returned
     /// array stays out of this rule: `find_config_object` never reads it, and
     /// the multi-config reader reads only top-level returns.
-    fn inline_returns(
-        self,
-        inliner: &mut Inliner<'a, '_>,
-        values: &FxHashMap<String, Expression<'a>>,
-    ) {
+    fn inline_returns(self, inliner: &mut Inliner<'a, '_>, literals: &Literals<'a>) {
         let body = match self {
             Callback::Body(body) => body,
             Callback::Expression(expr) => {
@@ -172,7 +131,7 @@ impl<'a> Callback<'_, 'a> {
             branch_gives_object |= extract_object_from_expression(ret.value).is_some();
         }
         for ret in top_level {
-            if branch_gives_object && names_a_non_array(ret.value, values) {
+            if branch_gives_object && names_a_non_array(ret.value, literals) {
                 continue;
             }
             inline_returned_value(inliner, ret.value);
@@ -196,14 +155,17 @@ fn inline_returned_value<'a>(inliner: &mut Inliner<'a, '_>, value: &mut Expressi
     inliner.inline_value(value);
 }
 
-/// Whether `expr` is an identifier whose known value is not an array literal.
-fn names_a_non_array(expr: &Expression<'_>, values: &FxHashMap<String, Expression<'_>>) -> bool {
-    let Expression::Identifier(id) = expr.get_inner_expression() else {
-        return false;
-    };
-    !values
-        .get(id.name.as_str())
-        .is_some_and(|value| matches!(value.get_inner_expression(), Expression::ArrayExpression(_)))
+/// Whether `expr` is an identifier without a known array, or a call whose known
+/// value is not an array literal.
+fn names_a_non_array<'a>(expr: &Expression<'a>, literals: &Literals<'a>) -> bool {
+    let expr = expr.get_inner_expression();
+    match expr {
+        Expression::Identifier(_) => literals.resolve_array(expr).is_none(),
+        Expression::CallExpression(_) => {
+            literals.resolve(expr).is_some() && literals.resolve_array(expr).is_none()
+        }
+        _ => false,
+    }
 }
 
 /// The config callbacks that the program exports, in the shapes that

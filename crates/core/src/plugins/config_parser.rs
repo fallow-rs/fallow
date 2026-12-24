@@ -968,9 +968,9 @@ pub(crate) fn find_config_merge_arguments<'a>(
 
 /// Every top-level variable declaration, including the one an
 /// `export const NAME = ...` declaration wraps.
-pub(super) fn top_level_variable_declarations<'a>(
-    program: &'a Program<'a>,
-) -> impl Iterator<Item = &'a VariableDeclaration<'a>> {
+pub(super) fn top_level_variable_declarations<'e, 'a>(
+    program: &'e Program<'a>,
+) -> impl Iterator<Item = &'e VariableDeclaration<'a>> {
     program.body.iter().filter_map(|stmt| match stmt {
         Statement::VariableDeclaration(decl) => Some(&**decl),
         Statement::ExportDeclaration(export) => match &export.declaration {
