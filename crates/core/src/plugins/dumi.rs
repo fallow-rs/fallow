@@ -104,7 +104,7 @@ impl Plugin for DumiPlugin {
         }
         for (find, replacement) in ast.path_aliases(&["alias"]) {
             if let Some(normalized) =
-                config_parser::normalize_config_path(&replacement, config_path, root)
+                config_parser::normalize_alias_target(&replacement, config_path, root)
             {
                 result.path_aliases.push((find, normalized));
             }

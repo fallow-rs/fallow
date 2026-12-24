@@ -31,6 +31,19 @@ pub(super) fn split_exact_key(find: &str) -> (&str, bool) {
         .map_or((find, false), |key| (key, true))
 }
 
+/// The prefix key and the directory of a wildcard alias, such as `@app/` and
+/// `./src` for `"@app/*": "./src/*"`. `None` for every other alias.
+pub(super) fn split_directory_wildcard<'a>(
+    find: &'a str,
+    replacement: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    let prefix = find.strip_suffix('*')?;
+    if prefix.len() < 2 || !prefix.ends_with('/') {
+        return None;
+    }
+    Some((prefix, replacement.strip_suffix("/*")?))
+}
+
 /// Credit an alias that replaces one package with another, such as
 /// `react: "preact/compat"`. Returns `false` for every other alias.
 ///
