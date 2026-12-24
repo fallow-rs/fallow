@@ -249,7 +249,7 @@ fn read_journal(path: &Path, header: &JournalHeader, max_bytes: u64) -> ReadOutc
         }
         Ok(_) => {}
     }
-    let bytes = match std::fs::read(path) {
+    let bytes = match fallow_io::read_guard::read_regular_file(path) {
         Ok(bytes) => bytes,
         Err(error) => {
             return ReadOutcome::Unread(format!("the journal does not read ({error})"));

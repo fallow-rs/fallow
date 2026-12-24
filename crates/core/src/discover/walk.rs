@@ -224,7 +224,7 @@ fn is_plain_js_file(path: &Path) -> bool {
 fn has_minified_line_shape(path: &Path) -> bool {
     use std::io::Read;
 
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok((mut file, _)) = fallow_io::read_guard::open_regular_file(path) else {
         return false;
     };
     let mut sample = vec![0; MINIFIED_SAMPLE_BYTES];
@@ -820,7 +820,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         let Ok(entry) = result else {
             return ignore::WalkState::Continue;
         };
-        if super::walk_types::record_directory_entry(&entry, &mut self.local_symlinks) {
+        if super::walk_types::should_skip_walk_entry(&entry, &mut self.local_symlinks) {
             return ignore::WalkState::Continue;
         }
         let relative = entry

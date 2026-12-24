@@ -378,7 +378,11 @@ fn ensure_cache_gitignore(cache_dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(cache_dir)
         .map_err(|e| format!("Failed to create duplication cache dir: {e}"))?;
     let path = cache_dir.join(".gitignore");
-    if std::fs::read_to_string(&path).ok().as_deref() == Some("*\n") {
+    if fallow_io::read_guard::read_regular_text(&path)
+        .ok()
+        .as_deref()
+        == Some("*\n")
+    {
         return Ok(());
     }
     std::fs::write(path, "*\n")

@@ -191,7 +191,7 @@ fn refresh_blame(cache: &mut AgeCache, rows: &[RetirementFlag], root: &Path) -> 
     let stale: Vec<(String, u64, Vec<u32>)> = lines_by_file
         .into_iter()
         .filter_map(|(path, lines)| {
-            let bytes = std::fs::read(root.join(path)).ok()?;
+            let bytes = fallow_io::read_guard::read_regular_file(root.join(path)).ok()?;
             let content_hash = xxhash_rust::xxh3::xxh3_64(&bytes);
             let cached = cache.files.get(path).is_some_and(|entry| {
                 entry.content_hash == content_hash

@@ -126,7 +126,7 @@ fn added_line_names(
     else {
         return false;
     };
-    let Ok(source) = std::fs::read_to_string(&file) else {
+    let Ok(source) = fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX) else {
         return false;
     };
     source

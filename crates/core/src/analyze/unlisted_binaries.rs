@@ -535,7 +535,11 @@ fn collect_script_uses(
         return;
     }
     let path = manifest.dir.join("package.json");
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
+    let content = fallow_io::read_guard::read_to_string_bounded(
+        &path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .unwrap_or_default();
     let mut names: Vec<&String> = scripts_to_check.keys().collect();
     names.sort_unstable();
     for name in names {

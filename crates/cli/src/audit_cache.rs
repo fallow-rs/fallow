@@ -669,7 +669,11 @@ pub(super) fn ensure_audit_base_snapshot_cache_dir(dir: &Path) -> Result<(), std
     std::fs::create_dir_all(dir)?;
     sweep_stale_snapshot_cache_versions(dir);
     let gitignore = dir.join(".gitignore");
-    if std::fs::read_to_string(&gitignore).ok().as_deref() != Some("*\n") {
+    if fallow_io::read_guard::read_regular_text(&gitignore)
+        .ok()
+        .as_deref()
+        != Some("*\n")
+    {
         std::fs::write(gitignore, "*\n")?;
     }
     Ok(())

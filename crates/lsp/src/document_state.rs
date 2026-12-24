@@ -212,7 +212,7 @@ pub fn buffer_hash(text: &str) -> u64 {
 /// The hash of the content of the file at `path`, as the analysis hashes a
 /// source that it parses. `None` when the file is not readable UTF-8 text.
 pub fn disk_hash(path: &Path) -> Option<u64> {
-    std::fs::read_to_string(path)
+    fallow_engine::project_text::read_regular_text(path)
         .ok()
         .map(|text| buffer_hash(&text))
 }

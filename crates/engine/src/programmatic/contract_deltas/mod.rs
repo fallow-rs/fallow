@@ -52,6 +52,8 @@ pub struct ContractDeltaInput<'a> {
     pub diff_index: Option<&'a DiffIndex>,
     /// Whether to restrict compared files and in-diff consumers to `diff_index`.
     pub scope_to_diff: bool,
+    /// The size limit of a changed file in the worktree. `None` is no limit.
+    pub max_file_size_bytes: Option<u64>,
 }
 
 /// Compute syntactic export contract deltas for changed source files against
@@ -71,6 +73,7 @@ pub fn compute_contract_deltas(input: ContractDeltaInput<'_>) -> ContractDeltas 
         parsed_modules,
         diff_index,
         scope_to_diff,
+        max_file_size_bytes,
     } = input;
     let graph = graph.as_graph();
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -102,6 +105,7 @@ pub fn compute_contract_deltas(input: ContractDeltaInput<'_>) -> ContractDeltas 
         base_ref,
         &scoped_changed,
         diff_index,
+        max_file_size_bytes,
     );
     let changed_exported = collect_changed_exported_keys(&parsed_files);
     let mut unchanged_cache = UnchangedContracts::new(read_root);
@@ -176,6 +180,7 @@ fn parse_compared_files(
     base_ref: &str,
     scoped_changed: &[(PathBuf, String, Option<FileId>)],
     diff_index: Option<&DiffIndex>,
+    max_file_size_bytes: Option<u64>,
 ) -> Vec<ComparedFile> {
     let git_root = crate::changed_files::resolve_git_toplevel(canonical_root)
         .ok()
@@ -199,7 +204,8 @@ fn parse_compared_files(
         );
 
         // Git also names a changed link, so the target must be in the project.
-        let head = match read_root.read_to_string(abs_path, u64::MAX) {
+        let max_bytes = crate::project_text::read_limit(abs_path, max_file_size_bytes);
+        let head = match read_root.read_to_string(abs_path, max_bytes) {
             Ok(src) => {
                 Some(extract_file_contracts(abs_path, &src).map_err(UncomparedSource::unparsed))
             }

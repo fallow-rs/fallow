@@ -106,7 +106,7 @@ fn build(
     deltas.contract_deltas = Some(
         graph.map_or_else(fallow_output::ContractDeltas::default, |g| {
             brief_contract_deltas(
-                root,
+                &head.config,
                 &output.base_ref,
                 g,
                 &changed_files,
@@ -174,7 +174,7 @@ fn brief_weakening_signals(
 }
 
 fn brief_contract_deltas(
-    root: &std::path::Path,
+    config: &fallow_config::ResolvedConfig,
     base_ref: &str,
     graph: &crate::module_graph::RetainedModuleGraph,
     changed_files: &FxHashSet<std::path::PathBuf>,
@@ -183,7 +183,7 @@ fn brief_contract_deltas(
 ) -> fallow_output::ContractDeltas {
     crate::programmatic::contract_deltas::compute_contract_deltas(
         crate::programmatic::contract_deltas::ContractDeltaInput {
-            root,
+            root: &config.root,
             base_ref,
             graph,
             changed_files,
@@ -191,6 +191,7 @@ fn brief_contract_deltas(
             parsed_modules: None,
             diff_index,
             scope_to_diff: false,
+            max_file_size_bytes: config.max_file_size_bytes,
         },
     )
 }

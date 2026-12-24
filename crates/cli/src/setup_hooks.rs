@@ -423,7 +423,7 @@ fn auto_detect(root: &Path, mode: Mode) -> (bool, bool, bool) {
     // `.codex/` directory.
     let has_codex = root.join(".codex").is_dir()
         || (mode == Mode::Uninstall
-            && std::fs::read_to_string(root.join("AGENTS.md"))
+            && fallow_io::read_guard::read_regular_text(root.join("AGENTS.md"))
                 .is_ok_and(|text| find_managed_block_bounds(&text).is_some()));
     match mode {
         Mode::Install if !has_claude && !has_codex && !has_grok => (true, false, false),

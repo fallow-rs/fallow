@@ -5,7 +5,7 @@ use crate::repo_refs::{self, TemporaryBaseWorktree};
 use fallow_output::ReviewDeltas;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit::audit_run::{AuditKeySnapshot, renamed_files};
+use crate::audit::audit_run::{AuditKeySnapshot, ManifestText, read_manifest_text, renamed_files};
 use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
@@ -222,8 +222,8 @@ struct BaseManifests<'a> {
 }
 
 /// Pair each changed manifest's head text with the base text captured from the
-/// base worktree. A manifest unreadable at head is skipped; one absent at base
-/// reads as new.
+/// base worktree. A manifest that one side refuses to read is skipped, because
+/// its changes are not known. One absent at base reads as new.
 fn manifest_pairs(
     root: &Path,
     manifests: &[String],
@@ -232,10 +232,17 @@ fn manifest_pairs(
     manifests
         .iter()
         .filter_map(|manifest| {
-            let head = std::fs::read_to_string(root.join(manifest)).ok()?;
+            let ManifestText::Text(head) = read_manifest_text(root, &root.join(manifest)) else {
+                return None;
+            };
+            let base = match base.manifests.get(manifest) {
+                Some(ManifestText::Text(text)) => Some(text.clone()),
+                Some(ManifestText::Missing) | None => None,
+                Some(ManifestText::Refused) => return None,
+            };
             Some(crate::programmatic::dependency_deltas::ManifestPair {
                 manifest: manifest.clone(),
-                base: base.manifests.get(manifest).cloned(),
+                base,
                 head,
             })
         })
@@ -473,14 +480,13 @@ fn compute_base_decision_snapshot(
     // absent at base stays absent (it is new in this change). A renamed
     // manifest is read under its base path and keyed by its head path, so a
     // move compares the same dependencies.
-    let base_manifests: FxHashMap<String, String> = manifests
+    let base_manifests: FxHashMap<String, ManifestText> = manifests
         .manifests
         .iter()
-        .filter_map(|manifest| {
+        .map(|manifest| {
             let base_path = manifests.old_paths.get(manifest).unwrap_or(manifest);
-            std::fs::read_to_string(base_root.join(base_path))
-                .ok()
-                .map(|text| (manifest.clone(), text))
+            let text = read_manifest_text(&base_root, &base_root.join(base_path));
+            (manifest.clone(), text)
         })
         .collect();
     let base_analysis = AnalysisOptions {
@@ -504,9 +510,9 @@ struct DecisionSnapshot {
     /// consumers. These use the audit snapshot type, so an inherited base
     /// merges by the same rules as in the audit. The other key sets stay empty.
     keys: AuditKeySnapshot,
-    /// Base text of each changed manifest, keyed by root-relative path. Only
+    /// Base read of each changed manifest, keyed by root-relative path. Only
     /// the primary base supplies these, as in the audit.
-    manifests: FxHashMap<String, String>,
+    manifests: FxHashMap<String, ManifestText>,
 }
 
 fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnapshot {
@@ -598,7 +604,10 @@ fn build_surface(
         .as_ref()
         .map_or(0, |closure| closure.affected_not_shown.len() as u64);
     let root = head.root.clone();
-    let head_source = move |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
+    let max_file_size_bytes = head.config.max_file_size_bytes;
+    let head_source = move |rel: &str| {
+        crate::project_text::read_project_text(&root, Path::new(rel), max_file_size_bytes).ok()
+    };
     let rename_old_path = |rel: &str| old_paths.get(rel).cloned();
     // A consumer path is a base path. A renamed file is in the diff under its
     // head path, so its base path counts too.
@@ -714,6 +723,37 @@ mod tests {
     /// the 16 MiB worker stack in a debug build. An assignment chain has no
     /// brackets, so the pre-parse bracket guard does not stop it.
     const ASSIGNMENT_CHAIN_DEPTH: usize = 4_000;
+
+    #[test]
+    fn a_refused_base_manifest_is_not_a_new_manifest() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let base_manifests = [
+            ("known", super::ManifestText::Text("{}".to_owned())),
+            ("new", super::ManifestText::Missing),
+            ("refused", super::ManifestText::Refused),
+        ];
+        let names = base_manifests
+            .each_ref()
+            .map(|(name, _)| (*name).to_owned());
+        for name in &names {
+            std::fs::write(root.path().join(name), "{}").expect("head manifest");
+        }
+        let base = super::DecisionSnapshot {
+            keys: super::AuditKeySnapshot::default(),
+            manifests: base_manifests
+                .into_iter()
+                .map(|(name, text)| (name.to_owned(), text))
+                .collect(),
+        };
+
+        let pairs = super::manifest_pairs(root.path(), &names, &base);
+
+        let compared: Vec<_> = pairs
+            .iter()
+            .map(|pair| (pair.manifest.as_str(), pair.base.as_deref()))
+            .collect();
+        assert_eq!(compared, [("known", Some("{}")), ("new", None)]);
+    }
 
     // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]

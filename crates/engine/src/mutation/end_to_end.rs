@@ -215,7 +215,7 @@ impl<'a> EndToEndSpecs<'a> {
             .get(file.0 as usize)?
             .get_or_init(|| {
                 let path = &self.graph.module(file)?.path;
-                let source = std::fs::read_to_string(path).ok()?;
+                let source = fallow_io::read_guard::read_regular_text(path).ok()?;
                 ModuleFacts::read(&path.to_string_lossy(), &source)
             })
             .as_ref()

@@ -50,6 +50,7 @@ pub use base_files::{
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
+pub(crate) use manifests::{ManifestText, read_manifest_text};
 use outcome::realign_styling_introductions;
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,

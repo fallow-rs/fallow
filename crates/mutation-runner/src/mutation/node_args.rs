@@ -2,7 +2,6 @@
 //! The `node:test` adapter gives these flags to each test process, so a
 //! test file loads as it does in the project test script.
 
-use std::fs;
 use std::path::Path;
 
 /// The flags with no value that change how Node loads a module.
@@ -37,7 +36,10 @@ const TEST_SCRIPT: &str = "test";
 /// list means that no script has such a command, or that the command has
 /// no such flag.
 pub fn node_test_args(root: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(root.join("package.json")) else {
+    let Ok(text) = fallow_io::read_guard::read_to_string_bounded(
+        &root.join("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) else {
         return Vec::new();
     };
     let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -183,6 +185,7 @@ fn push_word(words: &mut Vec<String>, word: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn args(script: &str) -> Option<Vec<String>> {
         script_node_test_args(script)

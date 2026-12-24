@@ -123,10 +123,7 @@ impl ShellHelperFiles {
 }
 
 fn read_command_lines(path: &Path) -> Option<CommandLines> {
-    if std::fs::metadata(path).ok()?.len() > MAX_HELPER_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = fallow_io::read_guard::read_regular_up_to(path, MAX_HELPER_BYTES).ok()?;
     Some(script_file_commands(&String::from_utf8_lossy(&bytes)).into())
 }
 
@@ -502,8 +499,8 @@ fn is_shell_helper(path: &Path) -> bool {
         return true;
     }
     let mut head = Vec::new();
-    let read = std::fs::File::open(path)
-        .and_then(|file| file.take(SHEBANG_BYTES).read_to_end(&mut head))
+    let read = fallow_io::read_guard::open_regular_file(path)
+        .and_then(|(file, _)| file.take(SHEBANG_BYTES).read_to_end(&mut head))
         .is_ok();
     let head = String::from_utf8_lossy(&head);
     read && head.lines().next().is_some_and(|first| {

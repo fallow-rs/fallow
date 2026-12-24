@@ -30,6 +30,8 @@ use support::{ChangedFile, RunnerSupport};
 struct AffectedTestsInput<'a> {
     /// The project root.
     root: &'a Path,
+    /// The size limit of a source file. `None` is no limit.
+    max_file_size_bytes: Option<u64>,
     /// The module graph of the analysis.
     graph: &'a ModuleGraph,
     /// Every entry point of the analysis, with the source that declared it.
@@ -132,6 +134,7 @@ pub fn affected_tests_for_session(
     let selected = request.workspace.map(canonical);
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
+        max_file_size_bytes: session.config().max_file_size_bytes,
         graph: graph.as_graph(),
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed: request.changed,
@@ -177,7 +180,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
             module,
             unresolved_import: input.unresolved_import_files.contains(path.as_path()),
         };
-        if let Some(reason) = support::full_run_reason(&support, &changed_file) {
+        if let Some(reason) = support::full_run_reason(input, &support, &changed_file) {
             full_run_reasons.push(FullRunReasonOutput {
                 path: relative(path, input.root),
                 reason,

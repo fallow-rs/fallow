@@ -306,6 +306,7 @@ mod signature_backing_trace_tests;
 mod similar_code_cli_tests;
 mod similar_code_review_runtime_tests;
 mod snapshot_tests;
+mod special_file_read_tests;
 mod stable_ci_fingerprint_tests;
 mod stale_threshold_override_gate_tests;
 mod stdout_pipe_tests;

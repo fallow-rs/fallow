@@ -3,12 +3,13 @@
 use std::path::Path;
 
 use fallow_config::ResolvedConfig;
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_bounded};
 use rustc_hash::FxHashSet;
 
 /// Returns `true` when the project's root `package.json` declares a Tailwind
 /// dependency (`tailwindcss` or any `@tailwindcss/*`).
 pub(super) fn project_uses_tailwind(root: &Path) -> bool {
-    let Ok(json) = root_package_json(root) else {
+    let Some(json) = root_package_json(root) else {
         return false;
     };
     ["dependencies", "devDependencies", "peerDependencies"]
@@ -26,7 +27,7 @@ pub(super) fn project_uses_tailwind(root: &Path) -> bool {
 /// Project-root-relative CSS/SCSS paths published as package entry surfaces.
 pub(super) fn published_css_paths(config: &ResolvedConfig) -> FxHashSet<String> {
     let mut published = FxHashSet::default();
-    let Ok(json) = root_package_json(&config.root) else {
+    let Some(json) = root_package_json(&config.root) else {
         return published;
     };
     let normalize = |s: &str| s.trim_start_matches("./").replace('\\', "/");
@@ -79,19 +80,19 @@ pub(super) fn project_uses_tailwind_plugin(has_opaque_theme_reader: bool, root: 
         "tailwind.config.mts",
         "tailwind.config.cts",
     ] {
-        if let Ok(text) = std::fs::read_to_string(root.join(name))
-            && text_has_nonempty_plugins_array(&text)
-        {
-            return true;
+        match read_to_string_bounded(&root.join(name), DEFAULT_MAX_READ_BYTES) {
+            Ok(text) if text_has_nonempty_plugins_array(&text) => return true,
+            // A config that exists but cannot be read can declare a plugin.
+            Err(refusal) if !refusal.is_not_found() => return true,
+            _ => {}
         }
     }
     false
 }
 
-fn root_package_json(root: &Path) -> Result<serde_json::Value, std::io::Error> {
-    let text = std::fs::read_to_string(root.join("package.json"))?;
-    serde_json::from_str::<serde_json::Value>(&text)
-        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+fn root_package_json(root: &Path) -> Option<serde_json::Value> {
+    let text = read_to_string_bounded(&root.join("package.json"), DEFAULT_MAX_READ_BYTES).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// True when a `tailwind.config.*` text declares a non-empty `plugins` array.

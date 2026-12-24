@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::project_text::read_project_text;
+
 /// Whether the head run can stand in for the base snapshot.
 ///
 /// True when no changed file can change a finding: each one is a Fallow cache
@@ -49,7 +51,12 @@ pub fn can_reuse_current_as_base(
             }
             return false;
         }
-        let Ok(current) = std::fs::read_to_string(path) else {
+        // A refused file costs a base pass, which gives the correct result.
+        let Ok(current) = read_project_text(
+            root,
+            path,
+            Some(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES),
+        ) else {
             return false;
         };
         let Ok(relative) = path.strip_prefix(&git_root) else {
@@ -246,7 +253,11 @@ fn inspect_one_base_file(
     if !is_standard_js_ts_source(path) || is_likely_config_source(path) {
         return false;
     }
-    let Ok(current) = std::fs::read_to_string(path) else {
+    let Ok(current) = read_project_text(
+        ctx.root,
+        path,
+        Some(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES),
+    ) else {
         return false;
     };
     let Some(relative) = strip_git_root(path, &ctx.canonical_git_root, &ctx.git_root) else {

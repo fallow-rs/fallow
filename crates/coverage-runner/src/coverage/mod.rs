@@ -611,7 +611,7 @@ fn setup_context_key(context: &CoverageSetupContext) -> String {
 }
 
 fn hash_file(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = fallow_io::read_guard::read_regular_file(path).ok()?;
     Some(hash_bytes(&bytes))
 }
 

@@ -276,8 +276,8 @@ fn is_generated_file(relative: &Path, path: &Path) -> bool {
         return true;
     }
     let mut buf = [0u8; HEADER_BYTES];
-    let len = std::fs::File::open(path)
-        .and_then(|mut file| {
+    let len = fallow_io::read_guard::open_regular_file(path)
+        .and_then(|(mut file, _)| {
             let mut total = 0;
             while total < buf.len() {
                 match file.read(&mut buf[total..]) {
@@ -403,7 +403,11 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 fn read_jsonc(path: &Path) -> Option<Value> {
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = fallow_io::read_guard::read_to_string_bounded(
+        path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     fallow_config::jsonc::parse_to_value(content.trim_start_matches('\u{FEFF}')).ok()
 }
 

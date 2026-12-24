@@ -28,12 +28,18 @@ pub(super) fn is_symlink_below_root(entry: &ignore::DirEntry) -> bool {
     entry.depth() > 0 && entry.path_is_symlink()
 }
 
-/// Return `true` when `entry` is a directory, falling back to `Unknown` when
-/// directory entry types are unavailable or a symlinked directory is traversed.
-pub(super) fn record_directory_entry(
+/// Return `true` when `entry` is a directory or special file that should be
+/// skipped from source discovery.
+pub(super) fn should_skip_walk_entry(
     entry: &ignore::DirEntry,
     symlinks: &mut DiscoveredSymlinks,
 ) -> bool {
+    record_directory_entry(entry, symlinks) || is_special_entry(entry)
+}
+
+/// Return `true` when `entry` is a directory, falling back to `Unknown` when
+/// directory entry types are unavailable or a symlinked directory is traversed.
+fn record_directory_entry(entry: &ignore::DirEntry, symlinks: &mut DiscoveredSymlinks) -> bool {
     let Some(ft) = entry.file_type() else {
         symlinks.mark_unknown();
         return false;
@@ -45,6 +51,26 @@ pub(super) fn record_directory_entry(
         return true;
     }
     false
+}
+
+/// Whether `entry` is a special file: not a file, a directory or a link. Such
+/// an entry holds no source text. An entry with a source extension gives a
+/// warning, because its content is not analyzed.
+#[expect(
+    clippy::filetype_is_file,
+    reason = "the check must match special files, but not directories and links"
+)]
+fn is_special_entry(entry: &ignore::DirEntry) -> bool {
+    let is_special = entry
+        .file_type()
+        .is_some_and(|kind| !kind.is_file() && !kind.is_dir() && !kind.is_symlink());
+    if is_special && super::walk::has_source_extension(entry.path()) {
+        tracing::warn!(
+            "{} is not a regular file and is not analyzed.",
+            entry.path().display()
+        );
+    }
+    is_special
 }
 
 /// Record symlink metadata for a discovered source entry and return its byte size.

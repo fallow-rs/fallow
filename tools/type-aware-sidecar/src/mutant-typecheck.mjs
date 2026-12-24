@@ -7,7 +7,6 @@
 // `compiles`. The project files on disk never change.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -20,6 +19,7 @@ import {
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { NON_NULLISH_HINT, nonNullishMutants } from "./optional-chain-proof.mjs";
+import { readRegularFile } from "./regular-file.mjs";
 
 const { DiagnosticCategory } = sync;
 
@@ -93,7 +93,7 @@ const unchecked = (file, reason) =>
 
 const readOriginal = (file) => {
   try {
-    return readFileSync(file.absolutePath);
+    return readRegularFile(file.absolutePath);
   } catch {
     return null;
   }
