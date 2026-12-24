@@ -332,6 +332,9 @@ fn each_command_with_a_duplication_gate_gets_the_step_for_its_files() {
     assert!(!has_step(Some(&config), "fallow audit"));
 }
 
+/// The lines of an npm lockfile that name the `fallow` package.
+const NPM_LOCKFILE: &str = "{\n  \"packages\": {\n    \"node_modules/fallow\": {\n      \"bin\": {\n        \"fallow\": \"bin/fallow\"\n      }\n    }\n  }\n}\n";
+
 #[test]
 fn the_steps_name_the_commands_of_each_project_file() {
     let dir = project(None, "echo ok");
@@ -354,6 +357,8 @@ fn the_steps_name_the_commands_of_each_project_file() {
         ),
         ("Makefile", "gate:\n\t@npx fallow audit\n"),
         ("docs/gate.md", "Run `npx fallow audit`.\n"),
+        ("package-lock.json", NPM_LOCKFILE),
+        ("npm-shrinkwrap.json", NPM_LOCKFILE),
     ] {
         let path = dir.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -378,6 +383,8 @@ fn the_steps_name_the_commands_of_each_project_file() {
     assert!(!severity.contains("gate.mjs:1"), "{severity}");
     assert!(!severity.contains("gate.mjs:9"), "{severity}");
     assert!(!severity.contains("gate.md"), "{severity}");
+    assert!(!severity.contains("package-lock.json"), "{severity}");
+    assert!(!severity.contains("npm-shrinkwrap.json"), "{severity}");
     let security = step("gate on security candidates");
     assert!(
         security.contains(".github/workflows/ci.yml:10"),
