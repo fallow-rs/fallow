@@ -157,6 +157,7 @@ fn write_server_test_project(root: &std::path::Path) {
     "test:e2e": "cypress run",
     "test": "start-server-and-test dev http://localhost:3000 test:e2e",
     "servers": "server-test dev 3000 test:e2e 4000 missing-tool",
+    "smoke": "start-server-and-test dev 8080",
     "tool": "hyprctl reload",
     "tool:now": "npm run tool -- --now"
   },
@@ -188,7 +189,7 @@ fn script_names_of_a_server_test_are_not_binaries() {
     assert_eq!(
         reported(&create_config(dir.path().to_path_buf())),
         vec![
-            ("hyprctl".to_string(), sites(&[("package.json", 11)])),
+            ("hyprctl".to_string(), sites(&[("package.json", 12)])),
             ("missing-tool".to_string(), sites(&[("package.json", 10)])),
             // The package `web` has no script with this name.
             (
