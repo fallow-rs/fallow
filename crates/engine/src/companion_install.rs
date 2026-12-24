@@ -38,6 +38,45 @@ pub fn is_standalone_fallow_binary(current_exe: Option<&Path>) -> bool {
             .any(|component| component.as_os_str() == NODE_MODULES)
 }
 
+/// The command that starts Fallow with the companions of a pnpm project.
+pub const PNPM_EXEC_FALLOW: &str = "pnpm exec fallow";
+
+/// The directories that `pnpm exec` puts in `NODE_PATH`, in this order, from
+/// the directory where pnpm installed the workspace.
+const PNPM_EXEC_NODE_PATH: [&str; 2] = ["node_modules/.pnpm/node_modules", "node_modules"];
+
+/// pnpm writes this file only in the directory where it installs a workspace.
+const PNPM_INSTALL_STATE: &str = "node_modules/.modules.yaml";
+
+/// True when [`PNPM_EXEC_FALLOW`] finds `package` at `version` for the pnpm
+/// project in `project_root`, so an install command cannot repair a companion
+/// that Fallow did not find.
+///
+/// With a global package store, a direct call of `node_modules/.bin/fallow`
+/// does not find the companion of the project. `pnpm exec` finds it through
+/// `NODE_PATH`, where the first directory with the package decides. The
+/// lookup for the pnpm install stops at the repository root. Use the result
+/// for a hint only, never to select a companion that Fallow runs.
+#[must_use]
+pub fn pnpm_exec_finds(project_root: &Path, package: &str, version: &str) -> bool {
+    let repo_depth = project_root
+        .ancestors()
+        .position(|dir| dir.join(".git").exists())
+        .unwrap_or(0);
+    project_root
+        .ancestors()
+        .take(repo_depth + 1)
+        .find(|dir| dir.join(PNPM_INSTALL_STATE).is_file())
+        .and_then(|install_dir| {
+            PNPM_EXEC_NODE_PATH
+                .iter()
+                .map(|modules| install_dir.join(modules).join(package).join("package.json"))
+                .find(|manifest| manifest.is_file())
+        })
+        .and_then(|manifest| fallow_config::PackageJson::load(&manifest).ok())
+        .is_some_and(|manifest| manifest.version.as_deref() == Some(version))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -119,5 +158,38 @@ mod tests {
         let link = bin.join("fallow");
         std::os::unix::fs::symlink(&real, &link).expect("link fallow");
         assert!(is_standalone_fallow_binary(Some(&link)));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn the_pnpm_exec_hint_needs_the_version_that_node_path_gives() {
+        const COMPANION: &str = "fallow-type-aware";
+        let project = tempfile::tempdir().expect("temporary directory");
+        let root = project.path();
+        let member = root.join("packages/app");
+        let install = |modules: PathBuf, version: &str| {
+            let package = modules.join(COMPANION);
+            std::fs::create_dir_all(&package).expect("create package directory");
+            std::fs::write(
+                package.join("package.json"),
+                format!(r#"{{"version":"{version}"}}"#),
+            )
+            .expect("write manifest");
+        };
+        let finds = |dir: &Path, version| pnpm_exec_finds(dir, COMPANION, version);
+
+        install(member.join("node_modules"), "4.0.1");
+        install(root.join("node_modules"), "4.0.1");
+        assert!(!finds(root, "4.0.1"), "no pnpm install");
+        std::fs::write(root.join(PNPM_INSTALL_STATE), "").expect("write install state");
+        assert!(finds(root, "4.0.1"));
+        assert!(!finds(root, "4.0.0"), "another version");
+        assert!(!finds(&member, "4.0.1"), "no repository root");
+        std::fs::create_dir(root.join(".git")).expect("create .git");
+        assert!(finds(&member, "4.0.1"));
+
+        install(root.join("node_modules/.pnpm/node_modules"), "4.0.0");
+        assert!(!finds(&member, "4.0.1"), "the first directory decides");
+        assert!(finds(&member, "4.0.0"));
     }
 }

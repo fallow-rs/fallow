@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo};
+use fallow_engine::companion_install;
 use fallow_engine::resolved_run::{ResolvedRun, resolve_run};
 use fallow_output::{
     DOCTOR_SCHEMA_VERSION, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
@@ -861,13 +862,7 @@ where
                 },
                 required,
                 "Type-aware analysis is enabled, but no trusted companion is discoverable.",
-                Some(remediation(
-                    &fallow_config::PackageManager::suggested_add_dev_command(
-                        Some(root),
-                        &format!("fallow-type-aware@{}", env!("CARGO_PKG_VERSION")),
-                    ),
-                    true,
-                )),
+                Some(type_aware_companion_remediation(root)),
             )
         }
     }
@@ -878,6 +873,25 @@ where
 fn project_package_manager(root: &Path) -> fallow_config::PackageManager {
     fallow_config::PackageManager::detect_nearest(root)
         .unwrap_or(fallow_config::PackageManager::Npm)
+}
+
+/// A pnpm project that already has the companion needs another way to start
+/// Fallow, not an install.
+fn type_aware_companion_remediation(root: &Path) -> DoctorRemediation {
+    let version = env!("CARGO_PKG_VERSION");
+    if companion_install::pnpm_exec_finds(root, "fallow-type-aware", version) {
+        return remediation(
+            &format!("{} doctor", companion_install::PNPM_EXEC_FALLOW),
+            false,
+        );
+    }
+    remediation(
+        &fallow_config::PackageManager::suggested_add_dev_command(
+            Some(root),
+            &format!("fallow-type-aware@{version}"),
+        ),
+        true,
+    )
 }
 
 fn remediation(command: &str, mutating: bool) -> DoctorRemediation {

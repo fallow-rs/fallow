@@ -85,11 +85,18 @@ where
 
 pub(super) fn sidecar_command(sidecar: &Path, root: &Path) -> Result<Command, String> {
     selected_backend()?;
-    #[cfg(windows)]
-    let script = non_empty_env(SIDECAR_SCRIPT_ENV).map(PathBuf::from);
-    #[cfg(not(windows))]
-    let script: Option<PathBuf> = None;
-    sidecar_command_with_script(sidecar, root, script.as_deref())
+    sidecar_command_with_script(sidecar, root, sidecar_script().as_deref())
+}
+
+/// The companion module that the Node.js executable in
+/// `FALLOW_TYPE_AWARE_BIN` runs. The npm launcher sets it only on Windows,
+/// where a script is not an executable.
+pub(super) fn sidecar_script() -> Option<PathBuf> {
+    if cfg!(windows) {
+        non_empty_env(SIDECAR_SCRIPT_ENV).map(PathBuf::from)
+    } else {
+        None
+    }
 }
 
 pub(super) fn sidecar_command_with_script(

@@ -45,7 +45,6 @@ use process::{bounded_text, sanitize_search_path};
 use session::TypeAwareSessionProcess;
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
 
-#[cfg(windows)]
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
 const DEFAULT_SIDECAR_TIMEOUT_SECS: u64 = 120;
@@ -396,7 +395,8 @@ pub(in crate::type_aware) fn companion_compiler_dirs(root: &Path) -> Vec<PathBuf
     let (Ok(backend), Ok(sidecar)) = (selected_backend(), discover_type_aware_sidecar(root)) else {
         return Vec::new();
     };
-    discovery::companion_compiler_dirs(&sidecar, backend.package)
+    let module = process::sidecar_script().unwrap_or(sidecar);
+    discovery::companion_compiler_dirs(&module, backend.package)
 }
 
 /// [`discovery::companion_compiler_dirs`] for a test.
@@ -755,6 +755,59 @@ mod tests {
         }
     }
 
+    /// The root that the test process of
+    /// [`the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher`] gets.
+    const LAUNCHED_ROOT_ENV: &str = "FALLOW_TEST_LAUNCHED_ROOT";
+
+    /// The npm launcher names the companion module in `FALLOW_TYPE_AWARE_BIN`.
+    /// On Windows it names `node.exe` there and the module in
+    /// `FALLOW_TYPE_AWARE_SCRIPT`. The test starts itself again, because the
+    /// environment of a running test process cannot change.
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher() {
+        if let Some(root) = std::env::var_os(LAUNCHED_ROOT_ENV) {
+            let root = PathBuf::from(root);
+            let modules = root.with_file_name("install").join("node_modules");
+            assert_eq!(
+                companion_compiler_dirs(&root),
+                vec![modules.join("typescript"), modules]
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dunce::canonicalize(dir.path()).expect("canonical");
+        let modules = base.join("install/node_modules");
+        let write = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&file, text).expect("write");
+            file
+        };
+        write(modules.join("typescript/package.json"), "{}");
+        let module = write(modules.join("fallow-type-aware/fallow-type-aware.mjs"), "");
+        let node = write(base.join("node/node.exe"), "");
+        std::fs::create_dir(base.join("project")).expect("mkdir");
+
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args([
+                "--exact",
+                "type_aware::transport::tests::the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher",
+            ])
+            .env(LAUNCHED_ROOT_ENV, base.join("project"));
+        if cfg!(windows) {
+            command
+                .env("FALLOW_TYPE_AWARE_BIN", node)
+                .env(SIDECAR_SCRIPT_ENV, module);
+        } else {
+            command.env("FALLOW_TYPE_AWARE_BIN", module);
+        }
+        let output = command.output().expect("start the test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
     #[test]
     fn install_hint_uses_the_package_manager_of_the_project() {
         let version = env!("CARGO_PKG_VERSION");
@@ -791,6 +844,27 @@ mod tests {
             )),
             "{hint}"
         );
+    }
+
+    /// With a global package store, a direct call of `node_modules/.bin/fallow`
+    /// does not find the companion, so an install command does not help
+    /// (fallow-rs/fallow#7363).
+    #[test]
+    fn a_pnpm_project_with_the_companion_gets_the_exec_command() {
+        let version = env!("CARGO_PKG_VERSION");
+        let project = tempfile::tempdir().expect("temporary project directory");
+        let modules = project.path().join("node_modules");
+        let package = modules.join(SIDECAR_BINARY);
+        std::fs::create_dir_all(&package).expect("create package directory");
+        std::fs::write(modules.join(".modules.yaml"), "").expect("write install state");
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"version":"{version}"}}"#),
+        )
+        .expect("write manifest");
+        let hint = discovery::missing_sidecar_install_hint(Some(project.path()), None);
+        assert!(hint.contains("`pnpm exec fallow`"), "{hint}");
+        assert!(!hint.contains("pnpm add"), "{hint}");
     }
 
     #[test]
