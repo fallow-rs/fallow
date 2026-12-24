@@ -101,6 +101,7 @@ mod plugin_check;
 mod process_clock;
 mod rayon_pool;
 mod regression;
+mod removed_options;
 pub mod report;
 mod requests;
 mod rule_pack;

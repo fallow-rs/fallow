@@ -75,7 +75,7 @@ pub(super) fn upgrade(
             ));
         }
         notes.push(
-            "Use --regression-baseline fallow-regression.json with --fail-on-regression.".into(),
+            "Use `--regression-baseline fallow-regression.json` with `--fail-on-regression`. In the GitHub Action, set `regression-baseline: fallow-regression.json`. In the GitLab template, set `FALLOW_REGRESSION_BASELINE: fallow-regression.json`.".into(),
         );
     }
     config
