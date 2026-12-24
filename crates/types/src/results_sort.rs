@@ -182,54 +182,42 @@ fn push_declaration_tasks<'a>(
     unused_dev_dependencies: &'a mut [super::UnusedDevDependencyFinding],
     unused_optional_dependencies: &'a mut [super::UnusedOptionalDependencyFinding],
 ) {
-    push_sort_if_needed(tasks, unused_files, |a, b| a.file.path.cmp(&b.file.path));
+    push_sort_if_needed(tasks, unused_files, |a, b| {
+        cmp_paths(&a.file.path, &b.file.path)
+    });
     push_sort_if_needed(tasks, unused_exports, |a, b| {
-        a.export
-            .path
-            .cmp(&b.export.path)
+        cmp_paths(&a.export.path, &b.export.path)
             .then(a.export.line.cmp(&b.export.line))
             .then(a.export.export_name.cmp(&b.export.export_name))
     });
     push_sort_if_needed(tasks, unused_types, |a, b| {
-        a.export
-            .path
-            .cmp(&b.export.path)
+        cmp_paths(&a.export.path, &b.export.path)
             .then(a.export.line.cmp(&b.export.line))
             .then(a.export.export_name.cmp(&b.export.export_name))
     });
     push_sort_if_needed(tasks, private_type_leaks, |a, b| {
-        a.leak
-            .path
-            .cmp(&b.leak.path)
+        cmp_paths(&a.leak.path, &b.leak.path)
             .then(a.leak.line.cmp(&b.leak.line))
             .then(a.leak.export_name.cmp(&b.leak.export_name))
             .then(a.leak.type_name.cmp(&b.leak.type_name))
     });
     push_sort_if_needed(tasks, deprecated_exports_in_use, |a, b| {
-        a.export
-            .path
-            .cmp(&b.export.path)
+        cmp_paths(&a.export.path, &b.export.path)
             .then(a.export.line.cmp(&b.export.line))
             .then(a.export.export_name.cmp(&b.export.export_name))
     });
     push_sort_if_needed(tasks, unused_dependencies, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
     push_sort_if_needed(tasks, unused_dev_dependencies, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
     push_sort_if_needed(tasks, unused_optional_dependencies, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
@@ -252,41 +240,31 @@ fn push_member_tasks<'a>(
     unresolved_imports: &'a mut [super::UnresolvedImportFinding],
 ) {
     push_sort_if_needed(tasks, unused_enum_members, |a, b| {
-        a.member
-            .path
-            .cmp(&b.member.path)
+        cmp_paths(&a.member.path, &b.member.path)
             .then(a.member.line.cmp(&b.member.line))
             .then(a.member.parent_name.cmp(&b.member.parent_name))
             .then(a.member.member_name.cmp(&b.member.member_name))
     });
     push_sort_if_needed(tasks, unused_class_members, |a, b| {
-        a.member
-            .path
-            .cmp(&b.member.path)
+        cmp_paths(&a.member.path, &b.member.path)
             .then(a.member.line.cmp(&b.member.line))
             .then(a.member.parent_name.cmp(&b.member.parent_name))
             .then(a.member.member_name.cmp(&b.member.member_name))
     });
     push_sort_if_needed(tasks, unused_protected_class_members, |a, b| {
-        a.member
-            .path
-            .cmp(&b.member.path)
+        cmp_paths(&a.member.path, &b.member.path)
             .then(a.member.line.cmp(&b.member.line))
             .then(a.member.parent_name.cmp(&b.member.parent_name))
             .then(a.member.member_name.cmp(&b.member.member_name))
     });
     push_sort_if_needed(tasks, unused_namespace_members, |a, b| {
-        a.member
-            .path
-            .cmp(&b.member.path)
+        cmp_paths(&a.member.path, &b.member.path)
             .then(a.member.line.cmp(&b.member.line))
             .then(a.member.parent_name.cmp(&b.member.parent_name))
             .then(a.member.member_name.cmp(&b.member.member_name))
     });
     push_sort_if_needed(tasks, unused_store_members, |a, b| {
-        a.member
-            .path
-            .cmp(&b.member.path)
+        cmp_paths(&a.member.path, &b.member.path)
             .then(a.member.line.cmp(&b.member.line))
             .then(a.member.parent_name.cmp(&b.member.parent_name))
             .then(a.member.member_name.cmp(&b.member.member_name))
@@ -336,9 +314,7 @@ fn push_member_tasks<'a>(
             ))
     });
     push_sort_if_needed(tasks, unresolved_imports, |a, b| {
-        a.import
-            .path
-            .cmp(&b.import.path)
+        cmp_paths(&a.import.path, &b.import.path)
             .then(a.import.line.cmp(&b.import.line))
             .then(a.import.col.cmp(&b.import.col))
             .then(a.import.specifier.cmp(&b.import.specifier))
@@ -360,54 +336,39 @@ fn push_framework_tasks<'a>(
     dynamic_segment_name_conflicts: &'a mut [super::DynamicSegmentNameConflictFinding],
 ) {
     push_sort_if_needed(tasks, invalid_client_exports, |a, b| {
-        a.export
-            .path
-            .cmp(&b.export.path)
+        cmp_paths(&a.export.path, &b.export.path)
             .then(a.export.line.cmp(&b.export.line))
             .then(a.export.export_name.cmp(&b.export.export_name))
     });
     push_sort_if_needed(tasks, mixed_client_server_barrels, |a, b| {
-        a.barrel
-            .path
-            .cmp(&b.barrel.path)
+        cmp_paths(&a.barrel.path, &b.barrel.path)
             .then(a.barrel.line.cmp(&b.barrel.line))
             .then(a.barrel.client_origin.cmp(&b.barrel.client_origin))
             .then(a.barrel.server_origin.cmp(&b.barrel.server_origin))
     });
     push_sort_if_needed(tasks, misplaced_directives, |a, b| {
-        a.directive_site
-            .path
-            .cmp(&b.directive_site.path)
+        cmp_paths(&a.directive_site.path, &b.directive_site.path)
             .then(a.directive_site.line.cmp(&b.directive_site.line))
             .then(a.directive_site.col.cmp(&b.directive_site.col))
             .then(a.directive_site.directive.cmp(&b.directive_site.directive))
     });
     push_sort_if_needed(tasks, unprovided_injects, |a, b| {
-        a.inject
-            .path
-            .cmp(&b.inject.path)
+        cmp_paths(&a.inject.path, &b.inject.path)
             .then(a.inject.line.cmp(&b.inject.line))
             .then(a.inject.col.cmp(&b.inject.col))
             .then(a.inject.key_name.cmp(&b.inject.key_name))
     });
     push_sort_if_needed(tasks, unrendered_components, |a, b| {
-        a.component
-            .path
-            .cmp(&b.component.path)
+        cmp_paths(&a.component.path, &b.component.path)
             .then(a.component.line.cmp(&b.component.line))
             .then(a.component.col.cmp(&b.component.col))
             .then(a.component.component_name.cmp(&b.component.component_name))
     });
     push_sort_if_needed(tasks, route_collisions, |a, b| {
-        a.collision
-            .path
-            .cmp(&b.collision.path)
-            .then(a.collision.url.cmp(&b.collision.url))
+        cmp_paths(&a.collision.path, &b.collision.path).then(a.collision.url.cmp(&b.collision.url))
     });
     push_sort_if_needed(tasks, dynamic_segment_name_conflicts, |a, b| {
-        a.conflict
-            .path
-            .cmp(&b.conflict.path)
+        cmp_paths(&a.conflict.path, &b.conflict.path)
             .then(a.conflict.position.cmp(&b.conflict.position))
     });
 }
@@ -429,51 +390,37 @@ fn push_component_tasks<'a>(
 ) {
     push_task_if_nonempty(tasks, constant_parameters, sort_constant_parameters);
     push_sort_if_needed(tasks, absent_component_props, |a, b| {
-        a.prop
-            .path
-            .cmp(&b.prop.path)
+        cmp_paths(&a.prop.path, &b.prop.path)
             .then(a.prop.line.cmp(&b.prop.line))
             .then(a.prop.prop_name.cmp(&b.prop.prop_name))
     });
     push_sort_if_needed(tasks, unused_component_props, |a, b| {
-        a.prop
-            .path
-            .cmp(&b.prop.path)
+        cmp_paths(&a.prop.path, &b.prop.path)
             .then(a.prop.line.cmp(&b.prop.line))
             .then(a.prop.prop_name.cmp(&b.prop.prop_name))
     });
     push_sort_if_needed(tasks, unused_component_emits, |a, b| {
-        a.emit
-            .path
-            .cmp(&b.emit.path)
+        cmp_paths(&a.emit.path, &b.emit.path)
             .then(a.emit.line.cmp(&b.emit.line))
             .then(a.emit.emit_name.cmp(&b.emit.emit_name))
     });
     push_sort_if_needed(tasks, unused_svelte_events, |a, b| {
-        a.event
-            .path
-            .cmp(&b.event.path)
+        cmp_paths(&a.event.path, &b.event.path)
             .then(a.event.line.cmp(&b.event.line))
             .then(a.event.event_name.cmp(&b.event.event_name))
     });
     push_sort_if_needed(tasks, unused_effect_layers, |a, b| {
-        a.layer
-            .path
-            .cmp(&b.layer.path)
+        cmp_paths(&a.layer.path, &b.layer.path)
             .then(a.layer.line.cmp(&b.layer.line))
             .then(a.layer.name.cmp(&b.layer.name))
     });
     push_sort_if_needed(tasks, unused_tagged_errors, |a, b| {
-        a.error
-            .path
-            .cmp(&b.error.path)
+        cmp_paths(&a.error.path, &b.error.path)
             .then(a.error.line.cmp(&b.error.line))
             .then(a.error.name.cmp(&b.error.name))
     });
     push_sort_if_needed(tasks, unproduced_catch_tags, |a, b| {
-        a.catch_tag
-            .path
-            .cmp(&b.catch_tag.path)
+        cmp_paths(&a.catch_tag.path, &b.catch_tag.path)
             .then(a.catch_tag.line.cmp(&b.catch_tag.line))
             .then(a.catch_tag.col.cmp(&b.catch_tag.col))
             .then(a.catch_tag.tag.cmp(&b.catch_tag.tag))
@@ -488,31 +435,23 @@ fn push_component_io_and_server_tasks<'a>(
     unused_load_data_keys: &'a mut [super::UnusedLoadDataKeyFinding],
 ) {
     push_sort_if_needed(tasks, unused_component_inputs, |a, b| {
-        a.input
-            .path
-            .cmp(&b.input.path)
+        cmp_paths(&a.input.path, &b.input.path)
             .then(a.input.line.cmp(&b.input.line))
             .then(a.input.input_name.cmp(&b.input.input_name))
     });
     push_sort_if_needed(tasks, unused_component_outputs, |a, b| {
-        a.output
-            .path
-            .cmp(&b.output.path)
+        cmp_paths(&a.output.path, &b.output.path)
             .then(a.output.line.cmp(&b.output.line))
             .then(a.output.output_name.cmp(&b.output.output_name))
     });
     push_sort_if_needed(tasks, unused_server_actions, |a, b| {
-        a.action
-            .path
-            .cmp(&b.action.path)
+        cmp_paths(&a.action.path, &b.action.path)
             .then(a.action.line.cmp(&b.action.line))
             .then(a.action.col.cmp(&b.action.col))
             .then(a.action.action_name.cmp(&b.action.action_name))
     });
     push_sort_if_needed(tasks, unused_load_data_keys, |a, b| {
-        a.key
-            .path
-            .cmp(&b.key.path)
+        cmp_paths(&a.key.path, &b.key.path)
             .then(a.key.line.cmp(&b.key.line))
             .then(a.key.col.cmp(&b.key.col))
             .then(a.key.key_name.cmp(&b.key.key_name))
@@ -537,7 +476,7 @@ fn push_dependency_tasks<'a>(
         sort_rows(deps, |a, b| a.dep.package_name.cmp(&b.dep.package_name));
         for dep in deps {
             sort_rows(&mut dep.dep.imported_from, |a, b| {
-                a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+                cmp_paths(&a.path, &b.path).then(a.line.cmp(&b.line))
             });
         }
     });
@@ -547,8 +486,7 @@ fn push_dependency_tasks<'a>(
         });
         for binary in binaries {
             sort_rows(&mut binary.binary.used_in, |a, b| {
-                a.path
-                    .cmp(&b.path)
+                cmp_paths(&a.path, &b.path)
                     .then(a.line.cmp(&b.line))
                     .then(a.col.cmp(&b.col))
             });
@@ -558,36 +496,28 @@ fn push_dependency_tasks<'a>(
         sort_rows(dups, |a, b| a.export.export_name.cmp(&b.export.export_name));
         for dup in dups {
             sort_rows(&mut dup.export.locations, |a, b| {
-                a.path.cmp(&b.path).then(a.line.cmp(&b.line))
+                cmp_paths(&a.path, &b.path).then(a.line.cmp(&b.line))
             });
         }
     });
     push_sort_if_needed(tasks, duplicate_export_aliases, |a, b| {
-        a.alias
-            .path
-            .cmp(&b.alias.path)
+        cmp_paths(&a.alias.path, &b.alias.path)
             .then(a.alias.line.cmp(&b.alias.line))
             .then(a.alias.col.cmp(&b.alias.col))
             .then_with(|| a.alias.export_names.cmp(&b.alias.export_names))
     });
     push_sort_if_needed(tasks, type_only_dependencies, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
     push_sort_if_needed(tasks, test_only_dependencies, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
     push_sort_if_needed(tasks, dev_dependencies_in_production, |a, b| {
-        a.dep
-            .path
-            .cmp(&b.dep.path)
+        cmp_paths(&a.dep.path, &b.dep.path)
             .then(a.dep.line.cmp(&b.dep.line))
             .then(a.dep.package_name.cmp(&b.dep.package_name))
     });
@@ -623,32 +553,24 @@ fn push_graph_tasks<'a>(
             .then_with(|| a.cycle.packages.cmp(&b.cycle.packages))
     });
     push_sort_if_needed(tasks, boundary_violations, |a, b| {
-        a.violation
-            .from_path
-            .cmp(&b.violation.from_path)
+        cmp_paths(&a.violation.from_path, &b.violation.from_path)
             .then(a.violation.line.cmp(&b.violation.line))
             .then(a.violation.col.cmp(&b.violation.col))
-            .then(a.violation.to_path.cmp(&b.violation.to_path))
+            .then(cmp_paths(&a.violation.to_path, &b.violation.to_path))
     });
     push_sort_if_needed(tasks, boundary_coverage_violations, |a, b| {
-        a.violation
-            .path
-            .cmp(&b.violation.path)
+        cmp_paths(&a.violation.path, &b.violation.path)
             .then(a.violation.line.cmp(&b.violation.line))
             .then(a.violation.col.cmp(&b.violation.col))
     });
     push_sort_if_needed(tasks, boundary_call_violations, |a, b| {
-        a.violation
-            .path
-            .cmp(&b.violation.path)
+        cmp_paths(&a.violation.path, &b.violation.path)
             .then(a.violation.line.cmp(&b.violation.line))
             .then(a.violation.col.cmp(&b.violation.col))
             .then(a.violation.callee.cmp(&b.violation.callee))
     });
     push_sort_if_needed(tasks, policy_violations, |a, b| {
-        a.violation
-            .path
-            .cmp(&b.violation.path)
+        cmp_paths(&a.violation.path, &b.violation.path)
             .then(a.violation.line.cmp(&b.violation.line))
             .then(a.violation.col.cmp(&b.violation.col))
             .then(a.violation.rule_id.cmp(&b.violation.rule_id))
@@ -670,9 +592,7 @@ fn push_catalog_tasks<'a>(
     }
     push_task_if_nonempty(tasks, unused_catalog_entries, |entries| {
         sort_rows(entries, |a, b| {
-            a.entry
-                .path
-                .cmp(&b.entry.path)
+            cmp_paths(&a.entry.path, &b.entry.path)
                 .then_with(|| {
                     catalog_sort_key(&a.entry.catalog_name)
                         .cmp(&catalog_sort_key(&b.entry.catalog_name))
@@ -686,9 +606,7 @@ fn push_catalog_tasks<'a>(
         }
     });
     push_sort_if_needed(tasks, empty_catalog_groups, |a, b| {
-        a.group
-            .path
-            .cmp(&b.group.path)
+        cmp_paths(&a.group.path, &b.group.path)
             .then_with(|| {
                 catalog_sort_key(&a.group.catalog_name)
                     .cmp(&catalog_sort_key(&b.group.catalog_name))
@@ -698,9 +616,7 @@ fn push_catalog_tasks<'a>(
     });
     push_task_if_nonempty(tasks, unresolved_catalog_references, |refs| {
         sort_rows(refs, |a, b| {
-            a.reference
-                .path
-                .cmp(&b.reference.path)
+            cmp_paths(&a.reference.path, &b.reference.path)
                 .then(a.reference.line.cmp(&b.reference.line))
                 .then_with(|| {
                     catalog_sort_key(&a.reference.catalog_name)
@@ -715,9 +631,7 @@ fn push_catalog_tasks<'a>(
         }
     });
     push_sort_if_needed(tasks, unused_dependency_overrides, |a, b| {
-        a.entry
-            .path
-            .cmp(&b.entry.path)
+        cmp_paths(&a.entry.path, &b.entry.path)
             .then(a.entry.line.cmp(&b.entry.line))
             .then(a.entry.raw_key.cmp(&b.entry.raw_key))
     });
@@ -749,9 +663,7 @@ fn push_metadata_and_usage_tasks<'a>(
             .then(a.chain.depth.cmp(&b.chain.depth))
     });
     push_sort_if_needed(tasks, thin_wrappers, |a, b| {
-        a.wrapper
-            .file
-            .cmp(&b.wrapper.file)
+        cmp_paths(&a.wrapper.file, &b.wrapper.file)
             .then(a.wrapper.line.cmp(&b.wrapper.line))
             .then(a.wrapper.component.cmp(&b.wrapper.component))
     });
@@ -759,26 +671,22 @@ fn push_metadata_and_usage_tasks<'a>(
         a.shape
             .shape
             .cmp(&b.shape.shape)
-            .then(a.shape.file.cmp(&b.shape.file))
+            .then(cmp_paths(&a.shape.file, &b.shape.file))
             .then(a.shape.line.cmp(&b.shape.line))
             .then(a.shape.component.cmp(&b.shape.component))
     });
     push_sort_if_needed(tasks, misconfigured_dependency_overrides, |a, b| {
-        a.entry
-            .path
-            .cmp(&b.entry.path)
+        cmp_paths(&a.entry.path, &b.entry.path)
             .then(a.entry.line.cmp(&b.entry.line))
             .then(a.entry.raw_key.cmp(&b.entry.raw_key))
     });
     push_sort_if_needed(tasks, feature_flags, |a, b| {
-        a.path
-            .cmp(&b.path)
+        cmp_paths(&a.path, &b.path)
             .then(a.line.cmp(&b.line))
             .then(a.flag_name.cmp(&b.flag_name))
     });
     push_sort_if_needed(tasks, security_unresolved_callee_diagnostics, |a, b| {
-        a.path
-            .cmp(&b.path)
+        cmp_paths(&a.path, &b.path)
             .then(a.line.cmp(&b.line))
             .then(a.col.cmp(&b.col))
             .then(a.reason.cmp(&b.reason))
@@ -787,15 +695,13 @@ fn push_metadata_and_usage_tasks<'a>(
     push_task_if_nonempty(tasks, export_usages, |usages| {
         for usage in usages.iter_mut() {
             sort_rows(&mut usage.reference_locations, |a, b| {
-                a.path
-                    .cmp(&b.path)
+                cmp_paths(&a.path, &b.path)
                     .then(a.line.cmp(&b.line))
                     .then(a.col.cmp(&b.col))
             });
         }
         sort_rows(usages, |a, b| {
-            a.path
-                .cmp(&b.path)
+            cmp_paths(&a.path, &b.path)
                 .then(a.line.cmp(&b.line))
                 .then(a.export_name.cmp(&b.export_name))
         });

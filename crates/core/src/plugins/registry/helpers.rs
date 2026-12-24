@@ -521,7 +521,7 @@ impl ConfigCandidateIndex {
     ) -> impl Iterator<Item = (&'a Path, &'a FxHashSet<OsString>)> + 'a {
         let sorted = self.sorted_dirs.get_or_init(|| {
             let mut sorted: Vec<PathBuf> = self.dirs.keys().cloned().collect();
-            sorted.sort_unstable();
+            sorted.sort_unstable_by(|a, b| fallow_types::cmp_paths(a, b));
             sorted
         });
         let start = sorted.partition_point(|dir| dir.as_path() < root);
