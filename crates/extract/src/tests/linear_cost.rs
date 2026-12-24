@@ -222,6 +222,10 @@ fn shapes() -> Vec<Shape> {
             "export function f(req) {{ const x = req.json(){}; eval(x); }}\n",
             ".catch(b)".repeat(n)
         )),
+        shape!("key chain on a call", "a.ts", |n| format!(
+            "export function f(req) {{ const x = String(req.body){}; eval(x); }}\n",
+            "[0].b".repeat(n)
+        )),
         shape!("cast member chain", "a.ts", |n| format!(
             "export function f(req) {{ const x = (req.body as T){}; eval(x); }}\n",
             ".b".repeat(n)

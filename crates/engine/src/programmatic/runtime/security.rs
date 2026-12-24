@@ -737,7 +737,9 @@ fn apply_security_gate(
 /// default report can miss their candidates, so each one would count as new.
 /// Version 4004 traces more forms of request input. A snapshot of the default
 /// report can miss their candidates, so each one would count as new.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
+/// Version 4005 keeps the source on a second local (`const url = body.url`). A
+/// snapshot of the default report can miss these candidates too.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

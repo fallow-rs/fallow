@@ -6,7 +6,7 @@ use fallow_types::extract::{
 };
 
 use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
-use super::visit_source_paths::value_operands::same_address;
+use super::visit_source_paths::value_operands::{same_address, value_operands};
 use super::{
     extract_arrow_return_expr, extract_function_body_final_return_expr, flatten_callee_path,
     has_literal_same_origin_path_prefix, is_dompurify_source, static_string_literal_value,
@@ -434,8 +434,27 @@ impl ModuleInfoExtractor {
             {
                 Some(SanitizerScope::SqlIdentifier)
             }
+            Expression::LogicalExpression(_) | Expression::ConditionalExpression(_) => {
+                self.shared_sanitizer_scope(unwrap_parens(expr))
+            }
             _ => None,
         }
+    }
+
+    /// The scope that every dynamic operand has. A static string is no input.
+    fn shared_sanitizer_scope(&self, expr: &Expression<'_>) -> Option<SanitizerScope> {
+        let mut shared = None;
+        for operand in value_operands(expr).operands {
+            if static_string_literal_value(operand).is_some() {
+                continue;
+            }
+            let scope = self.sanitizer_scope_for_expr(operand)?;
+            if shared.is_some_and(|known| known != scope) {
+                return None;
+            }
+            shared = Some(scope);
+        }
+        shared
     }
 
     fn sanitizer_scope_for_object(&self, obj: &ObjectExpression<'_>) -> Option<SanitizerScope> {

@@ -8,6 +8,7 @@ use fallow_types::extract::TaintedBinding;
 mod visit_env_reads;
 
 use super::super::ModuleInfoExtractor;
+use super::taint_chain::ChainedIdent;
 use super::visit_security_sinks::canonical_call::CallForm;
 use super::visit_source_paths::destructured_source_paths;
 use super::visit_source_paths::value_operands::unwrap_value;
@@ -188,7 +189,7 @@ impl ModuleInfoExtractor {
     fn chained_bindings_for_idents(
         &self,
         name: &str,
-        idents: &[String],
+        idents: &[ChainedIdent],
     ) -> Vec<(TaintedBinding, u8)> {
         // At capacity every produced binding would be rejected by
         // `push_tainted_binding`, so skip the per-ident full-vector scan
@@ -206,18 +207,18 @@ impl ModuleInfoExtractor {
             // the common `const a = req.query.id; const b = ...a...` case
             // inside a route handler. Cross-scope name collisions are the
             // accepted Risk 1, bounded by the hop cap.
-            if ident == name {
+            if ident.name() == name {
                 continue;
             }
             for (index, binding) in self.tainted_bindings.iter().enumerate() {
-                if binding.local != *ident {
+                if !ident.chains(&binding.local, &binding.source_path) {
                     continue;
                 }
                 let hop = self.tainted_binding_hops[index];
                 if hop >= MAX_TAINT_BINDING_HOPS {
                     tracing::debug!(
                         local = name,
-                        via = ident.as_str(),
+                        via = ident.name(),
                         source_path = binding.source_path.as_str(),
                         "taint binding chain dropped: would exceed MAX_TAINT_BINDING_HOPS"
                     );
@@ -239,9 +240,7 @@ impl ModuleInfoExtractor {
     /// Chain an object destructure from a tainted local (`const { id } = a`
     /// where `a` is source-tainted), mirroring the shipped
     /// destructure-from-source capture (issue #1146). Only a bare-identifier
-    /// initializer chains; member-expression initializers stay out for the
-    /// same reason member roots are excluded from
-    /// `collect_chained_taint_idents`.
+    /// initializer chains.
     pub(super) fn record_chained_tainted_destructure_bindings(
         &mut self,
         obj_pat: &ObjectPattern<'_>,
@@ -253,7 +252,7 @@ impl ModuleInfoExtractor {
         let Expression::Identifier(ident) = unwrap_value(init) else {
             return;
         };
-        let idents = vec![ident.name.to_string()];
+        let idents = [ChainedIdent::whole(ident.name.as_str())];
         let mut chained = Vec::new();
         for (local, _) in destructured_locals(obj_pat) {
             chained.extend(self.chained_bindings_for_idents(&local, &idents));

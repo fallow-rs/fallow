@@ -101,7 +101,7 @@ fn is_request_accessor(property: &str, receiver: &str) -> bool {
 
 /// The request read at the start of a longer path: `req.body` in
 /// `req.body.user.name`. `None` for the length of a value.
-fn request_read_prefix(path: &str) -> Option<&str> {
+pub(super) fn request_read_prefix(path: &str) -> Option<&str> {
     if matches!(path.rsplit_once('.'), Some((_, "length" | "size"))) {
         return None;
     }

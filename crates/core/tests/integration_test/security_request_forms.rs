@@ -246,3 +246,51 @@ fn current_handler_forms_are_traced() {
         ]
     );
 }
+
+#[test]
+fn a_second_hop_is_traced() {
+    let paths = traced(&[
+        (
+            "app/hop-body/route.js",
+            "export async function POST(request) { const body = await request.json(); const url = body.url; return fetch(url); }",
+        ),
+        (
+            "app/hop-key/route.js",
+            "export async function POST(request) { const body = await request.json(); const url = (body || {}).url; return fetch(url); }",
+        ),
+        (
+            "src/hop-default.js",
+            r#"export function h(req, res) { const raw = req.query.next; const next = raw || "/"; res.redirect(next); }"#,
+        ),
+        (
+            "src/hop-form.js",
+            r#"export async function save(formData) { "use server"; const url = formData.get("url"); await fetch(url); }"#,
+        ),
+        (
+            "src/hop-params.js",
+            r#"export function h(req, res) { const { searchParams } = new URL(req.url); const next = searchParams.get("next"); res.redirect(next); }"#,
+        ),
+        (
+            "src/z-env.js",
+            "export function h() { const env = process.env; const url = env.API_URL; return fetch(url); }",
+        ),
+        (
+            "src/z-context.js",
+            r#"import { Hono } from "hono"; const app = new Hono(); app.get("/", (c) => { const user = c.get("user"); return fetch(user); });"#,
+        ),
+        (
+            "src/z-guard.js",
+            r#"const OK = ["/a", "/b"]; export function h(req, res) { const raw = req.query.next; if (!OK.includes(raw)) return; const next = raw || "/a"; res.redirect(next); }"#,
+        ),
+    ]);
+    assert_eq!(
+        paths,
+        [
+            "app/hop-body/route.js",
+            "app/hop-key/route.js",
+            "src/hop-default.js",
+            "src/hop-form.js",
+            "src/hop-params.js",
+        ]
+    );
+}

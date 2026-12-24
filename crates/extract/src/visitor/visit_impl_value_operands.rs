@@ -141,6 +141,30 @@ pub(in crate::visitor) fn value_operands<'b, 'a>(
     }
 }
 
+/// The local at the root of a member read: `body` in `body.user.id` and in
+/// `body["id"]`. `None` for another expression, and for a read of `length` or
+/// `size`, which is a number.
+pub(in crate::visitor) fn member_read_root<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
+    let mut object = match expr {
+        Expression::StaticMemberExpression(member)
+            if !matches!(member.property.name.as_str(), "length" | "size") =>
+        {
+            &member.object
+        }
+        Expression::ComputedMemberExpression(member) => &member.object,
+        _ => return None,
+    };
+    loop {
+        crate::cost::walk_step();
+        object = match unwrap_value(object) {
+            Expression::StaticMemberExpression(member) => &member.object,
+            Expression::ComputedMemberExpression(member) => &member.object,
+            Expression::Identifier(ident) => return Some(ident.name.as_str()),
+            _ => return None,
+        };
+    }
+}
+
 /// The path of the data that a request method returns: `request.body` for
 /// `request.json()`. A `Response` has the same methods, so the receiver must
 /// have the name of a request.
@@ -179,7 +203,7 @@ fn call_value<'b, 'a>(call: &'b CallExpression<'a>) -> Option<&'b Expression<'a>
             call.arguments.first().and_then(Argument::as_expression)
         }
         Expression::StaticMemberExpression(member) => match member.property.name.as_str() {
-            "get" | "getAll" => (!is_framework_context(&member.object)).then_some(&member.object),
+            "get" | "getAll" => (!is_other_getter(&member.object)).then_some(&member.object),
             // The value of a promise, or its fallback: `request.json().catch(() => ({}))`.
             "catch" => Some(&member.object),
             // Hono: `c.req.query("next")`. The callee has the path of the source row.
@@ -195,11 +219,32 @@ fn call_value<'b, 'a>(call: &'b CallExpression<'a>) -> Option<&'b Expression<'a>
     }
 }
 
-/// `c.get("user")` reads a value that the server stored, not the request.
-fn is_framework_context(expr: &Expression<'_>) -> bool {
+/// `c.get("user")` reads a value that the server stored. `request.get(url)` can
+/// be the call of an HTTP client.
+fn is_other_getter(receiver: &Expression<'_>) -> bool {
     matches!(
-        unwrap_value(expr),
-        Expression::Identifier(ident) if matches!(ident.name.as_str(), "c" | "ctx" | "context")
+        unwrap_value(receiver),
+        Expression::Identifier(ident)
+            if matches!(ident.name.as_str(), "c" | "ctx" | "context" | "req" | "request")
+    )
+}
+
+/// The innermost link of a member chain: `a.b` in `a.b.c`.
+fn first_link<'b, 'a>(member: &'b StaticMemberExpression<'a>) -> &'b StaticMemberExpression<'a> {
+    let mut first = member;
+    while let Expression::StaticMemberExpression(inner) = &first.object {
+        crate::cost::walk_step();
+        first = inner;
+    }
+    first
+}
+
+/// Whether the chain reads a new object, as `new URL(text).searchParams` does.
+/// Its operand is then the text, not the object of the read.
+pub(in crate::visitor) fn reads_new_value(member: &StaticMemberExpression<'_>) -> bool {
+    matches!(
+        unwrap_value(&first_link(member).object),
+        Expression::NewExpression(_)
     )
 }
 
@@ -209,11 +254,7 @@ fn unnamed_object<'b, 'a>(member: &'b StaticMemberExpression<'a>) -> Option<&'b 
     if matches!(member.property.name.as_str(), "length" | "size") {
         return None;
     }
-    let mut first = member;
-    while let Expression::StaticMemberExpression(inner) = &first.object {
-        crate::cost::walk_step();
-        first = inner;
-    }
+    let first = first_link(member);
     match unwrap_value(&first.object) {
         Expression::Identifier(_) => None,
         Expression::NewExpression(new) => address_part(first).or_else(|| url_text(new)),

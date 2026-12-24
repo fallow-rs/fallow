@@ -1583,38 +1583,93 @@ fn bare_identifier_alias_chains() {
 }
 
 #[test]
-fn member_root_read_does_not_chain() {
-    // A property read off a tainted local frequently strips taint in practice
-    // (`a.length`, `a.startsWith("/")`), so member roots are excluded from the
-    // binding-side chain even though the sink-side collector admits them.
-    assert!(!has_tainted_binding(
-        "const a = req.query.id; const b = a.id;",
-        "b",
-        "req.query"
-    ));
-    assert!(!has_tainted_binding(
-        "const a = req.query.id; const len = a.length;",
-        "len",
-        "req.query"
-    ));
+fn a_member_read_chains_only_request_data() {
+    for (code, path) in [
+        ("const a = req.body; const b = a.id;", "req.body"),
+        ("const a = req.body; const b = a.user.id;", "req.body"),
+        (
+            "const a = req.body; const b = a[\"id\"] || \"x\";",
+            "req.body",
+        ),
+        ("const { body } = req; const b = body.id;", "req.body"),
+        (
+            "const a = req.body; const b = JSON.parse(a).id;",
+            "req.body",
+        ),
+        (
+            "const a = req.query.id; const b = new URL(a).searchParams.get('x');",
+            "req.query",
+        ),
+    ] {
+        assert!(has_tainted_binding(code, "b", path), "{code}");
+    }
+    // The length is no input, and a property of an environment object has its
+    // own meaning.
+    for (code, path) in [
+        ("const a = req.query.id; const b = a.length;", "req.query"),
+        ("const a = req.body; const b = a.items.length;", "req.body"),
+        (
+            "const a = req.query.id; const b = a.startsWith(\"/\");",
+            "req.query",
+        ),
+        (
+            "const a = req.body; const b = (a || []).length;",
+            "req.body",
+        ),
+        ("const a = process.env; const b = a.PORT;", "process.env"),
+        (
+            "const { request } = req.body; const b = await request.get('/x');",
+            "req.body",
+        ),
+        (
+            "const a = document.location; const b = a.pathname;",
+            "document.location",
+        ),
+        (
+            "const a = document.location; const b = (a || {}).pathname;",
+            "document.location",
+        ),
+    ] {
+        assert!(!has_tainted_binding(code, "b", path), "{code}");
+    }
 }
 
 #[test]
-fn call_logical_and_conditional_expressions_do_not_chain() {
+fn a_default_chains_and_an_unknown_call_does_not() {
+    for init in [
+        r#"a || "x""#,
+        r#"a ?? "x""#,
+        r#"cond ? a : "x""#,
+        "a.trim()",
+        r#"a.get("x")"#,
+    ] {
+        let code = format!("const a = req.query.id; const b = {init};");
+        assert!(has_tainted_binding(&code, "b", "req.query"), "{init}");
+    }
+    // A property of a converted value is not a property of the local.
+    for init in [
+        "JSON.parse(a).url",
+        "(JSON.parse(a) || {}).url",
+        r#"new URL(a || "/x").searchParams.get("x")"#,
+        r#"(ok ? new URL(a) : other).searchParams.get("x")"#,
+    ] {
+        let code = format!("const a = event.data; const b = {init};");
+        assert!(has_tainted_binding(&code, "b", "event.data"), "{init}");
+    }
     assert!(!has_tainted_binding(
-        "const a = req.query.id; const b = wrap(a);",
+        "const a = event.data; const b = (a || {}).origin;",
         "b",
-        "req.query"
+        "event.data"
     ));
+    // An unknown call and a test with an unknown call can be a check.
+    for init in ["wrap(a)", r#"isSafe(a) ? a : "x""#] {
+        let code = format!("const a = req.query.id; const b = {init};");
+        assert!(!has_tainted_binding(&code, "b", "req.query"), "{init}");
+    }
     assert!(!has_tainted_binding(
-        r#"const a = req.query.id; const b = a || "x";"#,
+        "const p = process.env.PORT; const b = p || 3000;",
         "b",
-        "req.query"
-    ));
-    assert!(!has_tainted_binding(
-        r#"const a = req.query.id; const b = cond ? a : "x";"#,
-        "b",
-        "req.query"
+        "process.env"
     ));
 }
 

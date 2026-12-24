@@ -2183,6 +2183,7 @@ gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
 ## Notable behavior changes within v4
 
+- **`fallow security` keeps the source of a second `const`** (2026-12-24): `const raw = req.query.next; const next = raw || "/"` and `const body = await request.json(); const url = body.url` now have the source of the first `const`. The default report and `--gate new` can show findings that earlier versions did not show. No field, category id or `schema_version` changes.
 - **`fallow security` traces more forms of request input** (2026-12-24): the default report and `--gate new` can show findings that v4.0.0 did not show. No field, category id or `schema_version` changes. The new forms are:
   - A `const` with a request body, a default or a conversion: `await request.json()`, `req.query.next || "/"`, `String(req.query.next)` and `new URL(req.url).searchParams.get("next")`.
   - A destructure with a new name, a nested pattern or a rest element: `const { cmd: command } = req.body` and `const { url } = await request.json()`.

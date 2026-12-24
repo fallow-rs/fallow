@@ -421,12 +421,6 @@ pub(super) fn apply_source_return_path(expr: &Expression<'_>, suffixes: &[String
     out
 }
 
-pub(super) fn push_ident(name: &str, out: &mut Vec<String>) {
-    if !out.iter().any(|n| n == name) {
-        out.push(name.to_string());
-    }
-}
-
 pub(super) fn subclass_receiver_reference<'a, 'b>(
     expression: &'b Expression<'a>,
 ) -> Option<(&'b IdentifierReference<'a>, Vec<String>)> {
