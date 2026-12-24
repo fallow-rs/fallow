@@ -106,7 +106,9 @@ fn collect_external_style_packages(
         } else {
             ExternalStylePackageUse::Runtime
         };
-        if let Some(name) = named_package(&import.info.source, path) {
+        if !import.info.span.is_empty()
+            && let Some(name) = named_package(&import.info.source, path)
+        {
             let mut record = synthetic_package_import(name.clone(), edge_kind);
             record.info.source.clone_from(&import.info.source);
             record.info.span = import.info.span;
@@ -629,5 +631,51 @@ mod tests {
         fs::write(&entry, "").expect("write entry");
 
         assert!(resolve_external_relative_style_import(&entry, "@angular/material").is_none());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn synthetic_empty_span_style_import_is_not_treated_as_named_package() {
+        use fallow_config::{FallowConfig, OutputFormat};
+        use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
+        use fallow_types::discover::FileId;
+        use fallow_types::extract::{ImportInfo, ImportedName};
+
+        use super::{ExternalStylePackageScanner, collect_external_style_packages};
+        use crate::plugins::AggregatedPluginResult;
+
+        let dir = tempdir().expect("temp dir");
+        let css = dir.path().join("node_modules/tailwindcss/index.css");
+        fs::create_dir_all(css.parent().expect("css parent")).expect("create dirs");
+        fs::write(&css, "@layer theme, base;").expect("write css");
+
+        let config = FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            OutputFormat::Human,
+            1,
+            true,
+            false,
+            None,
+        );
+        let plugin_result = AggregatedPluginResult::default();
+        let module = ResolvedModule {
+            file_id: FileId(0),
+            path: dir.path().join("app/assets/main.css"),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo::new(
+                    "tailwindcss".to_string(),
+                    ImportedName::SideEffect,
+                    String::new(),
+                ),
+                target: ResolveResult::ExternalFile(css),
+            }],
+            ..Default::default()
+        };
+
+        let mut scanner = ExternalStylePackageScanner::new(&config, &[], &plugin_result);
+        let mut build_time_spans = None;
+        let packages =
+            collect_external_style_packages(&module, &mut scanner, &[], &mut build_time_spans);
+        assert!(packages.named.is_empty());
     }
 }

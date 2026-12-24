@@ -280,3 +280,42 @@ fn a_plugin_keeps_the_base_of_the_place_that_detects_it() {
         [(mixed, in_package), (any("x.json", "[.]"), in_config_dir)]
     );
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+fn a_plugin_with_enablers_projects_wildcard_globs_for_a_package_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("packages/web");
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::write(web.join("package.json"), "{}").unwrap();
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"framework":[{"name":"r","enablers":["my-router"],"entryPoints":["packages/*/src/routes/about.ts"],"usedExports":[{"pattern":"packages/*/src/routes/**/*.ts","exports":["loader"]}]}]}"#,
+    )
+    .unwrap();
+
+    let (config, _) = FallowConfig::find_and_load(&web).unwrap().unwrap();
+    assert_eq!(config.framework.len(), 2);
+    assert!(!config.framework[0].is_copy);
+    assert!(config.framework[1].is_copy);
+    assert_eq!(config.framework[1].entry_points, ["src/routes/about.ts"]);
+    assert_eq!(
+        config.framework[1].used_exports[0].pattern,
+        "src/routes/**/*.ts"
+    );
+
+    // A package-local fileExists detection must not activate the config-dir
+    // projected copy: its detection is rewritten to `[.]`.
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"framework":[{"name":"r","detection":{"type":"fileExists","pattern":"router.config.ts"},"entryPoints":["packages/*/src/routes/*.ts"]}]}"#,
+    )
+    .unwrap();
+    let (config, _) = FallowConfig::find_and_load(&web).unwrap().unwrap();
+    assert_eq!(config.framework.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&config.framework[1].detection).unwrap(),
+        serde_json::json!({"type": "fileExists", "pattern": "[.]"})
+    );
+}

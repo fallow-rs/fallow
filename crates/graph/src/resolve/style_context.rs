@@ -53,12 +53,29 @@ impl StyleLookup {
     /// Whether `path` is a file that the import can load. A stylesheet import
     /// never loads a script or a component file.
     pub(super) fn accepts(self, path: &Path) -> bool {
+        self.accepts_with_json(path, false)
+    }
+
+    /// Like [`Self::accepts`], but accepts `.json` when `specifier` explicitly
+    /// names a `.json` file, so extensionless `@use "tokens"` still falls
+    /// through to `_tokens.scss` instead of selecting a sibling `tokens.json`.
+    pub(super) fn accepts_for_specifier(self, path: &Path, specifier: &str) -> bool {
+        let bare = specifier.split(['?', '#']).next().unwrap_or(specifier);
+        let explicit_json = Path::new(bare)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        self.accepts_with_json(path, explicit_json)
+    }
+
+    fn accepts_with_json(self, path: &Path, allow_json: bool) -> bool {
         self == Self::Script
             || !path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
-                    is_script_extension(ext) || matches!(ext, "vue" | "svelte" | "astro")
+                    (is_script_extension(ext) && !(allow_json && ext.eq_ignore_ascii_case("json")))
+                        || matches!(ext, "vue" | "svelte" | "astro")
                 })
     }
 }
@@ -258,4 +275,20 @@ pub(super) fn try_scss_fallbacks(
         .or_else(|| try_scss_include_path_fallback(ctx, from_file, specifier))
         .or_else(|| try_unscoped_sass_workspace_fallback(ctx, from_file, specifier, style))
         .or_else(|| try_scss_node_modules_fallback(ctx, from_file, specifier))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::StyleLookup;
+
+    #[test]
+    fn stylesheet_lookup_accepts_explicit_json_and_rejects_extensionless_json() {
+        assert!(StyleLookup::Sass.accepts_for_specifier(Path::new("tokens.json"), "./tokens.json"));
+        assert!(!StyleLookup::Sass.accepts_for_specifier(Path::new("tokens.json"), "./tokens"));
+        assert!(!StyleLookup::Sass.accepts(Path::new("tokens.json")));
+        assert!(!StyleLookup::Sass.accepts_for_specifier(Path::new("theme.ts"), "./theme.ts"));
+        assert!(!StyleLookup::Css.accepts(Path::new("App.vue")));
+    }
 }

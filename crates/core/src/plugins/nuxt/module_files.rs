@@ -277,6 +277,8 @@ fn add_server_files(result: &mut PluginResult, server_dirs: &[PathBuf], root: &P
         {
             let exports = if files.starts_with("api/") {
                 USED_EXPORTS_SERVER_API
+            } else if files.starts_with("utils/") {
+                &[]
             } else {
                 USED_EXPORTS_DEFAULT
             };
@@ -317,9 +319,39 @@ pub(super) fn add_files(
     if result.entry_patterns.contains(&rule) {
         return;
     }
-    result.used_exports.push(UsedExportRule {
-        path: rule.clone(),
-        exports: exports.iter().map(ToString::to_string).collect(),
-    });
+    if !exports.is_empty() {
+        result.used_exports.push(UsedExportRule {
+            path: rule.clone(),
+            exports: exports.iter().map(ToString::to_string).collect(),
+        });
+    }
     result.entry_patterns.push(rule);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::add_server_files;
+    use crate::plugins::PluginResult;
+
+    #[test]
+    fn server_dir_keeps_utils_without_restricting_exports_to_default() {
+        let root = Path::new("/proj");
+        let mut result = PluginResult::default();
+        add_server_files(&mut result, &[PathBuf::from("/proj/server")], root);
+
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|rule| rule.pattern == "server/utils/**/*.{ts,js}")
+        );
+        assert!(
+            !result
+                .used_exports
+                .iter()
+                .any(|rule| rule.path.pattern == "server/utils/**/*.{ts,js}")
+        );
+    }
 }

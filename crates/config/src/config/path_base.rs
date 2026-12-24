@@ -445,14 +445,42 @@ fn plugin_copies_of(plugin: Value, prefix: &Path, package: &str) -> Vec<(Value, 
     let detects_in_package = plugin
         .get("detection")
         .is_none_or(|detection| can_detect_in_package(detection, package));
+    let has_config_dir_glob = !detects_from_config_dir
+        && detects_in_package
+        && has_projected_package_glob(&plugin, prefix, package);
     let mut copies = Vec::new();
     if detects_in_package || !detects_from_config_dir {
         copies.push((plugin, PackageGlob));
     }
-    if detects_from_config_dir {
+    if detects_from_config_dir || has_config_dir_glob {
         copies.push((from_config_dir, Glob));
     }
     copies
+}
+
+/// Whether any plugin glob reaches `prefix` from the config directory through
+/// a wildcard or brace group rather than starting with the literal `package`
+/// prefix.
+fn has_projected_package_glob(plugin: &Value, prefix: &Path, package: &str) -> bool {
+    let mut document = serde_json::json!({ "framework": [plugin.clone()] });
+    let mut found = false;
+    visit_paths(&mut document, &mut |field, kind, text, _| {
+        if !found && kind == PackageGlob && field != "framework.detection.pattern" {
+            let text_anchored = anchored(body(text));
+            let starts_with_package = text_anchored
+                .strip_prefix(package)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+            if !starts_with_package
+                && project_glob(text, prefix, false)
+                    .as_deref()
+                    .is_some_and(|projected| body(projected) != text_anchored)
+            {
+                found = true;
+            }
+        }
+        Some(text.to_owned())
+    });
+    found
 }
 
 /// Whether a repository run can detect a plugin in the folder `package`. It

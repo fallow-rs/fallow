@@ -778,4 +778,47 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn sass_import_prefers_partial_over_sibling_json_unless_json_is_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for file in [
+            "src/app.scss",
+            "src/_tokens.scss",
+            "src/tokens.json",
+            "src/theme.json",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+        }
+        let partial = root.join("src/_tokens.scss");
+        let tokens_json = root.join("src/tokens.json");
+        let theme_json = root.join("src/theme.json");
+        let indexed = [
+            (partial.as_path(), FileId(1)),
+            (tokens_json.as_path(), FileId(2)),
+            (theme_json.as_path(), FileId(3)),
+        ];
+        with_indexed_ctx(root, &indexed, &[], |ctx| {
+            let from = root.join("src/app.scss");
+            for style_import in [StyleImport::None, StyleImport::Sass] {
+                for (specifier, expected) in [
+                    ("./tokens", Some(1)),
+                    ("./tokens.json", Some(2)),
+                    ("./tokens.json?raw", Some(2)),
+                    ("./theme", None),
+                ] {
+                    let result = specifier::resolve_specifier(ctx, &from, specifier, style_import);
+                    let file = match result {
+                        ResolveResult::InternalModule(FileId(id)) => Some(id),
+                        _ => None,
+                    };
+                    assert_eq!(file, expected, "{style_import:?} {specifier}");
+                }
+            }
+        });
+    }
 }

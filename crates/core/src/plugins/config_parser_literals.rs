@@ -52,6 +52,10 @@ pub struct Literals<'a> {
     values: FxHashMap<String, Expression<'a>>,
     /// By the name of a top-level function, the value that a call gives.
     returned: FxHashMap<String, Returned<'a>>,
+    /// Stable bindings whose value comes from `push`/`unshift`,
+    /// `.filter(Boolean)`, or a function call. Their entries can be partial or
+    /// combine branches from different runs of the config.
+    partial: FxHashSet<String>,
 }
 
 impl<'a> Literals<'a> {
@@ -90,8 +94,10 @@ impl<'a> Literals<'a> {
             .filter(|name| counts.get(name).is_some_and(|count| count.is_stable(true)))
             .collect();
         let stable = stable_names(program, &candidates, &counts);
+        let partial = partial_names(&candidates, &stable);
         let mut literals = Self {
             values: stable_values(candidates, &stable),
+            partial,
             ..Self::default()
         };
         let mut open: Vec<_> = functions
@@ -134,7 +140,53 @@ impl<'a> Literals<'a> {
             false,
         );
         let stable = stable_names(program, &candidates, &counts);
+        self.partial.extend(partial_names(&candidates, &stable));
         self.values.extend(stable_values(candidates, &stable));
+    }
+
+    /// Whether `expr` resolves through a known local call, `.filter(Boolean)`,
+    /// or a `push`/`unshift` mutation, so its entries can be incomplete or
+    /// combine conditional branches.
+    pub fn is_partial(&self, expr: &Expression<'a>) -> bool {
+        self.is_partial_within(expr, MAX_NAME_HOPS)
+    }
+
+    fn is_partial_within(&self, expr: &Expression<'a>, hops: u8) -> bool {
+        let Some(next_hops) = hops.checked_sub(1) else {
+            return false;
+        };
+        match expr.get_inner_expression() {
+            Expression::CallExpression(call) => {
+                boolean_filter_receiver(call).is_some()
+                    || called_name(call).is_some_and(|name| self.returned.contains_key(name))
+            }
+            Expression::Identifier(id) => {
+                self.partial.contains(id.name.as_str())
+                    || self
+                        .values
+                        .get(id.name.as_str())
+                        .is_some_and(|value| self.is_partial_within(value, next_hops))
+            }
+            Expression::ArrayExpression(array) => {
+                array.elements.iter().any(|element| match element {
+                    ArrayExpressionElement::SpreadElement(spread) => {
+                        self.is_partial_within(&spread.argument, next_hops)
+                    }
+                    _ => element
+                        .as_expression()
+                        .is_some_and(|item| self.is_partial_within(item, next_hops)),
+                })
+            }
+            Expression::ConditionalExpression(conditional) => {
+                self.is_partial_within(&conditional.consequent, next_hops)
+                    || self.is_partial_within(&conditional.alternate, next_hops)
+            }
+            Expression::LogicalExpression(logical) => {
+                self.is_partial_within(&logical.left, next_hops)
+                    || self.is_partial_within(&logical.right, next_hops)
+            }
+            _ => false,
+        }
     }
 
     /// The literal that `expr` names: a constant or a local, or a call to a
@@ -254,6 +306,9 @@ pub struct Candidate<'a> {
     /// The number of `push` and `unshift` calls whose entries `value` holds.
     /// These calls do not make the name unstable.
     added_calls: usize,
+    /// Whether `value` comes from `push`/`unshift`, `.filter(Boolean)`, or a
+    /// local function call.
+    partial: bool,
 }
 
 impl<'a> Candidate<'a> {
@@ -287,8 +342,11 @@ impl<'a> Candidate<'a> {
                 else {
                     continue;
                 };
-                let Some(value) = literal_value(init).or_else(|| local_call(init, functions))
-                else {
+                let (value, from_partial) = if let Some(value) = literal_value(init) {
+                    (value, has_boolean_filter(init))
+                } else if let Some(value) = local_call(init, functions) {
+                    (value, true)
+                } else {
                     continue;
                 };
                 let mut value = value.clone_in(allocator);
@@ -314,6 +372,7 @@ impl<'a> Candidate<'a> {
                     name: id.name.to_string(),
                     value,
                     added_calls,
+                    partial: from_partial || added_calls > 0,
                 });
             }
         }
@@ -368,6 +427,14 @@ fn stable_names(
         .collect()
 }
 
+fn partial_names(candidates: &[Candidate<'_>], stable: &FxHashSet<String>) -> FxHashSet<String> {
+    candidates
+        .iter()
+        .filter(|candidate| candidate.partial && stable.contains(&candidate.name))
+        .map(|candidate| candidate.name.clone())
+        .collect()
+}
+
 fn stable_values<'a>(
     candidates: Vec<Candidate<'a>>,
     stable: &FxHashSet<String>,
@@ -377,6 +444,16 @@ fn stable_values<'a>(
         .map(|candidate| (candidate.name, candidate.value))
         .collect();
     keep_stable(candidates, stable)
+}
+
+fn has_boolean_filter(init: &Expression<'_>) -> bool {
+    match init {
+        Expression::ParenthesizedExpression(paren) => has_boolean_filter(&paren.expression),
+        Expression::TSAsExpression(ts_as) => has_boolean_filter(&ts_as.expression),
+        Expression::TSSatisfiesExpression(ts_sat) => has_boolean_filter(&ts_sat.expression),
+        Expression::CallExpression(call) => boolean_filter_receiver(call).is_some(),
+        _ => false,
+    }
 }
 
 /// The literal value of an initializer or a returned value, through
