@@ -1144,7 +1144,7 @@ fn accumulate_parsed_commands(
             );
         }
         bin_paths::extend_non_package_entries(&mut result.entry_files, cmd.entry_files(ignored));
-        result.used_packages.extend(cmd.flag_packages);
+        flag_credits::credit_used_packages(&cmd, root, &mut result.used_packages);
         if cmd.tsc_emit_override == TscEmitOverride::ImplicitNoEmit {
             result.binary_config_files.push(BinaryConfigFile {
                 binary: cmd.file_args_command.clone(),
