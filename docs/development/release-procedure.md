@@ -1314,10 +1314,10 @@ gets the dist-tag `latest`. It also accepts a release candidate of that
 version, for example `0.1.0-rc.0`, which gets the dist-tag `next`. A release
 candidate needs no commit.
 
-`scripts/pack.mjs` writes the version and the `optionalDependencies` into the
-tarballs. The tracked `package.json` keeps `private: true`, because the
-directory holds no addon and a direct `npm publish` would ship a broken
-package.
+`tools/instrument/scripts/pack.mjs` writes the version and the
+`optionalDependencies` into the tarballs. The tracked `package.json` keeps
+`private: true`, because the directory holds no addon and a direct
+`npm publish` would ship a broken package.
 
 ### Dry run
 
