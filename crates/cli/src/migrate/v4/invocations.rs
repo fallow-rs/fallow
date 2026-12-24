@@ -272,59 +272,12 @@ impl Quoting {
 /// a longer quoted argument is not a flag. A redirection starts a new word. A
 /// `#` at the start of a word ends the line: the rest is a comment.
 fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
-    let mut out = vec![Vec::new()];
-    let mut start = None::<usize>;
-    let mut quoting = Quoting::default();
-    for (index, &byte) in line.as_bytes().iter().enumerate() {
-        if quoting.covers(byte) {
-            start.get_or_insert(index);
-            continue;
-        }
-        if byte == b'#' && start.is_none() {
-            break;
-        }
-        // A line break ends a command, as in a script with several lines.
-        let bytes = line.as_bytes();
-        // `2>&1` and `&>out.txt` are redirections.
-        let redirects = byte == b'&'
-            && (bytes.get(index + 1) == Some(&b'>') || (index > 0 && bytes[index - 1] == b'>'));
-        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r') && !redirects;
-        if byte.is_ascii_whitespace() || separator {
-            if let Some(from) = start.take() {
-                push_token(&mut out, line, from, index);
-            }
-            if separator {
-                out.push(Vec::new());
-            }
-            continue;
-        }
-        // `health>out.json` is a value and a redirection. `2>` is one word.
-        if matches!(byte, b'<' | b'>')
-            && let Some(from) = start.filter(|&from| is_value(&line[from..index]))
-        {
-            push_token(&mut out, line, from, index);
-            start = None;
-        }
-        start.get_or_insert(index);
-    }
-    if let Some(from) = start {
-        push_token(&mut out, line, from, line.len());
-    }
-    out.retain(|command| !command.is_empty());
+    let mut out = grouped_commands(line);
+    ungroup(&mut out);
     for command in &mut out {
         unquote_names(command);
     }
     out
-}
-
-/// Whether the text before a `<` or `>` is a word of its own, and not a file
-/// descriptor, the first half of `>>` or a part of a `<dir>` placeholder.
-fn is_value(text: &str) -> bool {
-    !text.contains('<')
-        && !text.ends_with('=')
-        && !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'>' | b'&'))
 }
 
 /// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them
@@ -397,17 +350,6 @@ fn windows_variable(text: &str) -> bool {
     false
 }
 
-fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: usize) {
-    if let Some(command) = out.last_mut() {
-        command.push(Token {
-            start,
-            end,
-            text: &line[start..end],
-            quote: 0,
-        });
-    }
-}
-
 /// Whether the words before `fallow` start it as a command: nothing, a
 /// variable assignment, a shell word such as `exec` or `if`, or a package
 /// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
@@ -418,7 +360,18 @@ fn command_position(prefix: &[Token<'_>]) -> bool {
         .skip_while(|word| {
             matches!(
                 *word,
-                "exec" | "command" | "time" | "if" | "then" | "else" | "do" | "!"
+                "exec"
+                    | "command"
+                    | "time"
+                    | "if"
+                    | "elif"
+                    | "then"
+                    | "else"
+                    | "while"
+                    | "until"
+                    | "do"
+                    | "!"
+                    | "{"
             ) || word.split_once('=').is_some_and(|(name, _)| {
                 !name.is_empty()
                     && name
@@ -1538,6 +1491,10 @@ fn check_invocation(
 
 #[path = "unread_args.rs"]
 pub mod unread_args;
+
+#[path = "command_words.rs"]
+mod command_words;
+use command_words::{grouped_commands, ungroup};
 
 #[path = "removed_options.rs"]
 mod removed_options;
