@@ -65,9 +65,16 @@ pub fn collect_listing_inventory(
     )
     .map_err(|err| ListInventoryError::Plugins(err.message().to_owned()))?;
     let entry_points = with_entry_points.then(|| {
-        crate::core_backend::discover_dead_code_entry_points(&prelude)
-            .all()
-            .to_vec()
+        // The listing parses the project only when a plugin needs the calls.
+        let parsed = prelude
+            .entry_points_need_modules()
+            .then(|| session.parse_modules(false, None).modules);
+        crate::core_backend::discover_dead_code_entry_points(
+            &prelude,
+            parsed.as_deref().unwrap_or_default(),
+        )
+        .all()
+        .to_vec()
     });
     let plugins = AggregatedPluginResult::from(prelude.plugin_result());
     prelude.finish();
@@ -78,6 +85,9 @@ pub fn collect_listing_inventory(
 }
 
 /// Collect root, workspace, and plugin entry points in one engine-owned pass.
+///
+/// The files that a plugin selects by a call in their source are not in the
+/// list, because this pass has no parsed modules.
 #[must_use]
 pub fn collect_entry_points(
     config: &ResolvedConfig,

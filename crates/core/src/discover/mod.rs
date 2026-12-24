@@ -5,6 +5,7 @@ mod entry_points;
 mod entry_report;
 mod hidden_dir_scope;
 mod infrastructure;
+mod marked_entries;
 mod orphan_declarations;
 mod output_entry_source;
 mod parse_scripts;
@@ -50,6 +51,7 @@ pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, F
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use infrastructure::has_production_only_install_dockerfile;
+pub(crate) use marked_entries::discover_marked_entry_points;
 pub(crate) use orphan_declarations::find_declaration_seeding;
 pub(crate) use output_entry_source::{
     LazyTsconfigOutputMap, output_entry_source_file,

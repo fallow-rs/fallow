@@ -204,6 +204,7 @@ fn manifest_location<'p>(
 /// The `package.json` keys that hold the inline config of a built-in plugin
 /// ([`PackageJson::inline_tool_config`]).
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
+    "auto",
     "babel",
     "browserslist",
     "commit-and-tag-version",

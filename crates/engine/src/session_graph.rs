@@ -141,7 +141,7 @@ impl AnalysisSession {
             &self.config,
             &self.discovery,
         )?;
-        let entry_points = core_backend::discover_dead_code_entry_points(&prelude);
+        let entry_points = core_backend::discover_dead_code_entry_points(&prelude, &modules);
         let (_resolved, graph, _rejection, _delta) =
             resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules, false);
         prelude.finish();
@@ -253,7 +253,7 @@ fn discover_entry_points_and_graph_inner(
     };
     let (mut out, delta_resolve) = if config.no_cache() {
         let entry_side = || {
-            let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+            let entry_points = core_backend::discover_dead_code_entry_points(prelude, modules);
             let trace_provenance = provenance(&entry_points);
             (entry_points, trace_provenance)
         };
@@ -289,7 +289,7 @@ fn discover_entry_points_and_graph_inner(
             delta_resolve,
         )
     } else {
-        let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+        let entry_points = core_backend::discover_dead_code_entry_points(prelude, modules);
         stopped("import resolution and graph construction")?;
         let (trace_provenance, (resolved, graph, graph_cache_rejection, delta_resolve)) =
             if retain_traces {

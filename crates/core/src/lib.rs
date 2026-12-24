@@ -294,14 +294,16 @@ pub struct DeadCodeDetectorRun {
     pub elapsed_ms: f64,
 }
 
-/// Discover entry points for an engine-owned dead-code pipeline.
+/// Discover entry points for an engine-owned dead-code pipeline. Only a plugin
+/// with [`plugins::MarkedFileRule`]s reads `modules`.
 #[must_use]
 pub fn discover_dead_code_entry_points(
     prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[extract::ModuleInfo],
 ) -> DeadCodeEntryPoints {
     let shared = prelude.shared_input();
     DeadCodeEntryPoints {
-        inner: discover_analysis_entry_points(&shared),
+        inner: discover_analysis_entry_points(&shared, modules),
     }
 }
 
@@ -452,31 +454,17 @@ struct GraphCacheHit {
     graph_skip: Option<GraphCacheSkip>,
 }
 
-#[derive(Clone, Copy)]
-struct DiscoverAllEntryPointsInput<'a> {
-    config: &'a ResolvedConfig,
-    files: &'a [discover::DiscoveredFile],
-    workspaces: &'a [fallow_config::WorkspaceInfo],
-    root_pkg: Option<&'a PackageJson>,
-    workspace_pkgs: &'a [LoadedWorkspacePackage],
-    plugin_result: &'a plugins::AggregatedPluginResult,
-}
-
 struct TimedAnalysis {
     result: AnalysisResults,
     elapsed_ms: f64,
 }
 
-fn discover_analysis_entry_points(input: &AnalysisCoreSharedInput<'_>) -> TimedEntryPoints {
+fn discover_analysis_entry_points(
+    input: &AnalysisCoreSharedInput<'_>,
+    modules: &[extract::ModuleInfo],
+) -> TimedEntryPoints {
     let t = Instant::now();
-    let (entry_points, spans) = discover_all_entry_points(DiscoverAllEntryPointsInput {
-        config: input.config,
-        files: input.files,
-        workspaces: input.workspaces,
-        root_pkg: input.root_pkg,
-        workspace_pkgs: input.workspace_pkgs,
-        plugin_result: input.plugin_result,
-    });
+    let (entry_points, spans) = discover_all_entry_points(input, modules);
     let elapsed_ms = t.elapsed().as_secs_f64() * 1000.0;
     let summary = discover::summarize_entry_points(&entry_points.all);
     let count = entry_points.all.len();
@@ -971,7 +959,8 @@ fn analyze_one_workspace_scripts(
 
 /// Discover all entry points from static patterns, workspaces, plugins, and infrastructure.
 fn discover_all_entry_points(
-    input: DiscoverAllEntryPointsInput<'_>,
+    input: &AnalysisCoreSharedInput<'_>,
+    modules: &[extract::ModuleInfo],
 ) -> (discover::CategorizedEntryPoints, EntryPointSpans) {
     let _listings = discover::project_read::ListingScope::enter();
     let mut spans = EntryPointSpans::default();
@@ -1047,6 +1036,12 @@ fn discover_all_entry_points(
     spans.plugin_glob_build_ms = plugin_entries.build_ms;
     spans.plugin_glob_match_ms = plugin_entries.match_ms;
     entry_points.extend(plugin_entries.entries);
+    entry_points.extend_support(discover::discover_marked_entry_points(
+        input.plugin_result,
+        &input.config.root,
+        input.files,
+        modules,
+    ));
     spans.plugins_ms = split_ms(&mut mark);
 
     // Dockerfile, Procfile, and fly.toml script calls resolve against the CI command catalog.
