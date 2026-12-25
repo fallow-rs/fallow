@@ -2257,7 +2257,12 @@ on the walk from the file and no tsconfig of that walk contains the file
 `file_attempt.rs` resolves without tsconfig discovery. The Sass partial
 retries use the same function. The fallbacks above then decide the `paths`,
 and the `imports` of the nearest `package.json` apply (issue #6116). A root
-without its own tsconfig keeps the tsconfig above it. A `paths` target resolves against
+without its own tsconfig keeps the tsconfig above it. A `jsconfig.json` counts
+as the config of its directory when no `tsconfig.json` is there and it sets
+`paths`, `baseUrl` or `rootDirs`. The `oxc_resolver` discovery finds only
+`tsconfig.json`, so `config_owner` in `tsconfig_scope.rs` names the owner of
+the file, and `resolve_file_in_root` gives an owning `jsconfig.json` to the
+resolver. A `paths` target resolves against
 `baseUrl` (TypeScript 5), then against the config that sets `paths`
 (TypeScript 7, which has no `baseUrl`), in each reader that checks that the
 target exists. Every target of a pattern is tried against `baseUrl` before
