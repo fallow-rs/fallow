@@ -821,7 +821,10 @@ fn prepare_base_dead_code(
         .contains(AuditAnalysisSelectionFlags::HEALTH)
         .then(|| {
             fallow_engine::health::shared_parse_data_from_artifacts(
-                health_results.as_ref().unwrap_or(&results),
+                fallow_engine::health::SharedDeadCodeResults {
+                    health: health_results.as_ref().unwrap_or(&results),
+                    report: &results,
+                },
                 Some(base_dead_code.graph),
                 Some(base_dead_code.modules),
                 Some(base_dead_code.files),

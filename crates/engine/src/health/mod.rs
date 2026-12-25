@@ -128,10 +128,19 @@ pub(crate) fn build_styling_analysis_artifacts(
     css_analytics::build_styling_analysis_artifacts(files, modules, config)
 }
 
+/// Dead-code result sets forwarded into health from a combined or audit run.
+#[derive(Clone, Copy)]
+pub struct SharedDeadCodeResults<'a> {
+    /// Pre-filter findings used for health metrics and scores.
+    pub health: &'a AnalysisResults,
+    /// Filtered report findings used for `css-dead-surface` style-export findings.
+    pub report: &'a AnalysisResults,
+}
+
 /// Build health shared parse data from retained dead-code artifacts.
 #[must_use]
 pub fn shared_parse_data_from_artifacts(
-    results: &AnalysisResults,
+    results: SharedDeadCodeResults<'_>,
     graph: Option<RetainedModuleGraph>,
     modules: Option<Arc<[crate::source::ModuleInfo]>>,
     files: Option<Vec<crate::discover::DiscoveredFile>>,
@@ -145,10 +154,10 @@ pub fn shared_parse_data_from_artifacts(
     // The vital signs and file scores measure the code, not the report, so
     // they count the findings that the cascade filter hid. Standalone
     // `health` runs no rule pass and sees the same set.
-    let mut results = results.clone();
-    results.restore_cascade_findings();
+    let mut metrics_results = results.health.clone();
+    metrics_results.restore_cascade_findings();
     let analysis_output = graph.map(|graph| DeadCodeAnalysisArtifacts {
-        results: results.clone(),
+        results: metrics_results,
         timings: None,
         graph: Some(graph),
         modules: None,
@@ -160,7 +169,7 @@ pub fn shared_parse_data_from_artifacts(
     Some(HealthSharedParseData {
         files,
         modules,
-        dead_code_results: Some(results),
+        dead_code_results: Some(results.report.clone()),
         workspaces,
         analysis_output,
     })
