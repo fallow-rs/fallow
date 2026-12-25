@@ -323,6 +323,7 @@ impl ModuleInfo {
             facts.package_path_references = Box::default();
             facts.type_package_references = Box::default();
             facts.bin_path_references = Box::default();
+            facts.style_preprocessor_packages = Box::default();
         });
         Self::release_arc_slice(&mut self.whole_object_uses);
         Self::release_arc_slice(&mut self.import_binding_references);
@@ -374,6 +375,7 @@ impl ModuleInfo {
             // module augmentations of the project.
             facts.package_path_references = Box::default();
             facts.bin_path_references = Box::default();
+            facts.style_preprocessor_packages = Box::default();
         });
         Self::release_arc_slice(&mut self.whole_object_uses);
         if !keep.contains(PostResolutionKeep::IMPORT_BINDING_REFERENCES) {

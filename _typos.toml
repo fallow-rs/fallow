@@ -31,6 +31,8 @@ xit = "xit"
 evalite = "evalite"
 # The cpy command, a file copy tool in package scripts
 cpy = "cpy"
+# The file extension of a Stylus stylesheet
+styl = "styl"
 # Level-of-detail rendering tiers in the viz frontend
 LOD = "LOD"
 ba = "ba"

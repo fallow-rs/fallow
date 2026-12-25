@@ -411,6 +411,9 @@ pub struct PackageFacts {
     /// Binary names from `node_modules/.bin/<name>` in strings and templates. The
     /// analysis finds the package that declares each binary.
     pub bin_path_references: Box<[String]>,
+    /// Packages that compile the `<style lang>` blocks of a component, such as
+    /// `less`. The analysis credits them only for a reachable component.
+    pub style_preprocessor_packages: Box<[String]>,
     /// Package names and byte offsets of direct `require.resolve('pkg')` calls. An
     /// indirect reference can credit a package without a call site.
     pub package_resolve_sites: Box<[(String, u32)]>,
@@ -429,6 +432,7 @@ sparse_group!(
         package_path_references: String,
         type_package_references: String,
         bin_path_references: String,
+        style_preprocessor_packages: String,
         package_resolve_sites: (String, u32),
         package_resolve_specifiers: (String, u32),
         command_invocations: CommandInvocation,

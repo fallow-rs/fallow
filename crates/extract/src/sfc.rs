@@ -469,6 +469,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     for style in &styles {
         merge_style_into_module(style, &mut combined);
     }
+    crate::style_preprocessor::record_block_packages(&styles, &mut combined);
 
     // Whole-object prop/attr spread in the template (`v-bind="$attrs"`,
     // `v-bind="$props"`, `v-bind="props"`) can consume a prop indirectly, so the

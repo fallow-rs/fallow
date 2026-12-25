@@ -135,13 +135,14 @@ pub fn credit_package_path_references(
     }
 }
 
-/// Credit the package behind each `node_modules/.bin/<name>` path and each
-/// static process-spawning call in reachable, non-excluded source modules.
+/// Credit the package behind each `node_modules/.bin/<name>` path, each static
+/// process-spawning call and each stylesheet with a preprocessor.
 ///
 /// The persisted graph cache does not hold these credits: the bin map comes
-/// from `node_modules`, which the cache manifest does not track. Each run
-/// applies them to a built or a loaded graph.
-pub fn credit_runtime_binary_uses(
+/// from `node_modules`, which the cache manifest does not track, and the other
+/// credits need the reachability of the finished graph. Each run applies them
+/// to a built or a loaded graph.
+pub fn credit_tool_packages(
     graph: &mut graph::ModuleGraph,
     modules: &[extract::ModuleInfo],
     binaries: &scripts::DependencyBinaries,
@@ -152,6 +153,57 @@ pub fn credit_runtime_binary_uses(
     crate::command_credits::credit_command_invocation_packages(
         graph, modules, binaries, workspaces, excluded,
     );
+    credit_style_preprocessors(graph, modules, excluded);
+}
+
+/// Credit `less` and `stylus` for each reachable stylesheet that they compile.
+///
+/// The stylesheet is a module, a `<style lang>` block of a component, or an
+/// imported file without a graph node: Fallow does not index `.styl` files. The
+/// bundler loads the package at build time, so the credit also goes to
+/// `asset_package_usage`. A production file then does not need the package in
+/// `dependencies`.
+fn credit_style_preprocessors(
+    graph: &mut graph::ModuleGraph,
+    modules: &[extract::ModuleInfo],
+    excluded: &FxHashSet<FileId>,
+) {
+    let package_of_path = |path: &std::path::Path| {
+        fallow_extract::style_preprocessor::package_of_syntax(path.extension()?.to_str()?)
+    };
+    let mut uses: Vec<(&'static str, FileId)> = Vec::new();
+    for module in modules {
+        let id = module.file_id;
+        let Some(node) = graph.module(id).filter(|node| node.is_reachable()) else {
+            continue;
+        };
+        if excluded.contains(&id) {
+            continue;
+        }
+        let blocks = module
+            .style_preprocessor_packages()
+            .iter()
+            .filter_map(|name| fallow_extract::style_preprocessor::package_of_syntax(name));
+        let imported = graph
+            .external_files_of(id)
+            .iter()
+            .filter_map(|path| package_of_path(path));
+        uses.extend(
+            package_of_path(&node.path)
+                .into_iter()
+                .chain(blocks)
+                .chain(imported)
+                .map(|package| (package, id)),
+        );
+    }
+    for (package, id) in uses {
+        record_graph_package_usage(graph, package, id, false);
+        graph
+            .asset_package_usage
+            .entry(package.to_owned())
+            .or_default()
+            .push(id);
+    }
 }
 
 /// Credit the package behind each `node_modules/.bin/<name>` path in source.

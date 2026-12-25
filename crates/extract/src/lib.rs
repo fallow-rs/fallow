@@ -82,6 +82,7 @@ mod sink_identity;
 mod source_map;
 mod split_facts;
 mod stack;
+pub mod style_preprocessor;
 mod style_tokens;
 pub mod suppress;
 mod suppress_literals;
