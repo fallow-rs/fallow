@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use fallow_config::PackageJson;
 
 use super::helpers::{config_files_of, process_config_result};
-use super::{AggregatedPluginResult, Plugin, PluginRegexValidationError, config_scope};
+use super::{
+    AggregatedPluginResult, ConfigMatchers, Plugin, PluginRegexValidationError, config_scope,
+};
 use crate::plugins::config_parser::ParsedConfigAst;
 
 /// Phase 4 of `PluginRegistry::run_with_search_roots`, and the last phase of
@@ -74,7 +76,7 @@ pub(super) fn process_package_json_inline_configs(
 /// The inputs of [`process_package_json_inline_configs`] for one manifest.
 pub(super) struct InlineConfigInput<'a> {
     pub(super) active: &'a [&'a dyn Plugin],
-    pub(super) config_matchers: &'a [(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    pub(super) config_matchers: &'a [(&'a dyn Plugin, ConfigMatchers)],
     pub(super) relative_files: &'a [(PathBuf, String)],
     pub(super) pkg: &'a PackageJson,
     pub(super) root: &'a Path,
