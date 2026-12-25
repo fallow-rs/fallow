@@ -75,6 +75,7 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
                 ("file", schema::<TraceFileParams>),
                 ("export", schema::<TraceExportParams>),
                 ("impact-closure", schema::<ImpactClosureParams>),
+                ("query", schema::<GraphQueryParams>),
             ],
         ),
         Group::new(
@@ -253,7 +254,8 @@ impl Group {
                     {"kind":"export","file":"src/lib.ts","export_name":"parse"},
                     {"kind":"file","file":"src/lib.ts"},
                     {"kind":"target","target":{"type":"file","file":"src/lib.ts"}},
-                    {"kind":"impact-closure","file":"src/lib.ts"}
+                    {"kind":"impact-closure","file":"src/lib.ts"},
+                    {"kind":"query","queries":[{"op":"graph.modules"}]}
                 ]),
             );
         }

@@ -47,6 +47,7 @@ pub(super) enum CodeModeTool {
     TraceExport,
     TraceFile,
     ImpactClosure,
+    GraphQuery,
     TraceDependency,
     TraceClone,
     CheckHealth,
@@ -83,6 +84,7 @@ impl CodeModeTool {
         (Self::TraceExport, "export"),
         (Self::TraceFile, "file"),
         (Self::ImpactClosure, "impact-closure"),
+        (Self::GraphQuery, "query"),
         (Self::TraceDependency, "dependency"),
         (Self::TraceClone, "clone"),
         (Self::CheckHealth, "health"),
@@ -215,7 +217,11 @@ impl CodeModeTool {
             | Self::CheckArchitecture => "analyze",
             Self::SecurityCandidates => "security",
             Self::ProjectInfo | Self::ListBoundaries | Self::Suppressions => "project",
-            Self::TraceExport | Self::TraceFile | Self::ImpactClosure | Self::Target => "inspect",
+            Self::TraceExport
+            | Self::TraceFile
+            | Self::ImpactClosure
+            | Self::GraphQuery
+            | Self::Target => "inspect",
             Self::TraceDependency
             | Self::TraceClone
             | Self::ImportPath
@@ -363,6 +369,9 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         }
         CodeModeTool::ImpactClosure => {
             report_route!(crate::tools::impact::run_impact_closure_report)
+        }
+        CodeModeTool::GraphQuery => {
+            report_route!(crate::tools::query::run_graph_query_report)
         }
         CodeModeTool::Guard => report_route!(crate::tools::guard::run_guard_report),
         CodeModeTool::Target => report_route!(crate::tools::inspect_target::inspect_target_report),

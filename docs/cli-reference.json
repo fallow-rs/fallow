@@ -29459,12 +29459,14 @@
         "export": "fallow dead-code --trace <file:export> --format json --quiet",
         "file": "fallow dead-code --trace-file <file> --format json --quiet",
         "impact-closure": "fallow dead-code --impact-closure <path> --format json --quiet",
+        "query": "fallow inspect --format json --quiet",
         "target": "fallow inspect --format json --quiet"
       },
       "key_params": [
         "kind",
         "target",
-        "file"
+        "file",
+        "queries"
       ],
       "license": "free",
       "license_note": null,

@@ -80,6 +80,9 @@ fn tool_call(
         TypedTool::ImpactClosure => {
             super::super::impact::analysis_from_params(&parse(params)?, None, env)
         }
+        TypedTool::GraphQuery => {
+            super::super::query::analysis_from_params(&parse(params)?, None, env)
+        }
         TypedTool::ProjectInfo => {
             project_info::project_info_options_from_params(&parse(params)?, None, env).analysis
         }
@@ -400,6 +403,7 @@ fn reference_override(
         | TypedTool::TraceExport
         | TypedTool::TraceFile
         | TypedTool::ImpactClosure
+        | TypedTool::GraphQuery
         | TypedTool::TraceDependency
         | TypedTool::TraceImportPath
         | TypedTool::TraceError
@@ -558,6 +562,9 @@ fn required_params(tool: TypedTool) -> Value {
         TypedTool::TraceExport => serde_json::json!({ "file": "src/a.ts", "export_name": "a" }),
         TypedTool::TraceFile | TypedTool::ImpactClosure => {
             serde_json::json!({ "file": "src/a.ts" })
+        }
+        TypedTool::GraphQuery => {
+            serde_json::json!({ "queries": [{ "op": "graph.modules" }] })
         }
         TypedTool::TraceImportPath => serde_json::json!({ "from": "src/a.ts", "to": "src/b.ts" }),
         TypedTool::TraceError => serde_json::json!({ "trace": "Error: x" }),

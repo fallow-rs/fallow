@@ -426,11 +426,16 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "inspect",
-            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact across the project. Only the target kind accepts workspace."#,
+            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact across the project. Use {kind:"query",queries:[{op:"graph.modules",params:{minFanIn:3}}]} to run up to 32 read-only graph and fact queries against one shared module graph. Only the target kind accepts workspace."#,
             &[
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,
                 IMPACT_CLOSURE_SECTIONS,
+                &[ToolGuideSection {
+                    topic: "query",
+                    summary: "Supported read-only graph and fact query operations for kind = query.",
+                    detail: "Pass 1 to 32 `{ op, params }` entries in `queries`. Supported ops: `graph.modules` (`files`, `exclude`, `workspace`, `reachable`, `entry`, `minFanIn`, `minFanOut`), `graph.importers` (`path`, `files`, `exclude`), `graph.imports` (`path`, `files`, `exclude`), `graph.cycles` (`files`), `graph.shortestPath` (`from`, `to`, `eagerOnly`), `graph.impactClosure` (`files`), `graph.affectedWorkspaces` (`files`), `facts.imports` (`files`, `exclude`, `source`, `kind`), `facts.exports` (`files`, `exclude`, `name`, `isTypeOnly`, `includeReExports`), `facts.callees` (`files`, `exclude`, `name`, `includeNew`), `facts.dependencies` (`files`, `exclude`, `package`), and `facts.complexity` (`files`, `exclude`, `minCyclomatic`, `minCognitive`, `minLines`). All entries share one module graph build and the warm parse store.",
+                }],
             ],
         ),
         guide("trace", TRACE_HINT, &[]),
@@ -476,7 +481,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "code_execute",
-            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes."#,
+            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.inspect({kind:"query",queries:[...]}) to run up to 32 read-only graph and fact queries in one host call and join them with analyze, audit, security or coverage. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes."#,
             &[],
         ),
         guide(

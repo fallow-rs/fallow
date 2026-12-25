@@ -31,6 +31,7 @@ pub(super) enum TypedTool {
     ProjectInfo,
     Security,
     ImpactClosure,
+    GraphQuery,
     ListBoundaries,
     FeatureFlags,
     TraceExport,
@@ -47,7 +48,7 @@ pub(super) enum TypedTool {
 impl TypedTool {
     /// Every typed tool.
     #[cfg(test)]
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Analyze,
         Self::CheckArchitecture,
         Self::FindDuplication,
@@ -57,6 +58,7 @@ impl TypedTool {
         Self::ProjectInfo,
         Self::Security,
         Self::ImpactClosure,
+        Self::GraphQuery,
         Self::ListBoundaries,
         Self::FeatureFlags,
         Self::TraceExport,
@@ -81,6 +83,7 @@ impl TypedTool {
             Self::ProjectInfo => ("project", "info"),
             Self::Security => ("security", ""),
             Self::ImpactClosure => ("inspect", "impact-closure"),
+            Self::GraphQuery => ("inspect", "query"),
             Self::ListBoundaries => ("project", "boundaries"),
             Self::FeatureFlags => ("analyze", "flags"),
             Self::TraceExport => ("inspect", "export"),
@@ -129,7 +132,7 @@ impl TypedTool {
             Self::DecisionSurface => ProgrammaticEntry::DecisionSurface,
             Self::ProjectInfo | Self::ListBoundaries => ProgrammaticEntry::List,
             Self::FeatureFlags => ProgrammaticEntry::FeatureFlags,
-            Self::TraceExport | Self::TraceFile => ProgrammaticEntry::TraceChain,
+            Self::TraceExport | Self::TraceFile | Self::GraphQuery => ProgrammaticEntry::TraceChain,
             Self::TraceImportPath => ProgrammaticEntry::TracePath,
             Self::TraceError => ProgrammaticEntry::TraceError,
             Self::TraceDependency => ProgrammaticEntry::TraceDependency,
@@ -182,7 +185,7 @@ impl TypedTool {
             | Self::TraceDependency
             | Self::TraceClone => EnvScope::HardRef,
             // These tools take scope only from their own parameters.
-            Self::MutationPlan | Self::ImpactClosure => EnvScope::Own,
+            Self::MutationPlan | Self::ImpactClosure | Self::GraphQuery => EnvScope::Own,
         }
     }
 }

@@ -98,6 +98,7 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
                         }
                     }
                     "files" => serde_json::json!(["src/index.ts"]),
+                    "queries" => serde_json::json!([{ "op": "graph.modules" }]),
                     "top" | "limit" | "min_lines" => serde_json::json!(5),
                     "kind" => serde_json::json!(kind),
                     "change" => serde_json::json!("stopped"),

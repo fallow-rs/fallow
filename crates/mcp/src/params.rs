@@ -1155,6 +1155,48 @@ pub struct ImpactClosureParams {
     pub max_output_bytes: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GraphQueryParamItem {
+    /// Query op (`graph.*` or `facts.*`).
+    pub op: String,
+
+    /// Filter object.
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GraphQueryParams {
+    /// 1 to 32 graph or fact queries.
+    pub queries: Vec<GraphQueryParamItem>,
+
+    /// Project root; defaults to the working directory.
+    pub root: Option<String>,
+
+    /// Path to a fallow config file.
+    pub config: Option<String>,
+
+    /// Allow trusted HTTPS config `extends` for this request. Defaults to false
+    /// and never grants process-global trust.
+    pub allow_remote_extends: Option<bool>,
+
+    /// Production mode: exclude test, story, and dev files, only start/build
+    /// scripts, and report type-only dependencies.
+    pub production: Option<bool>,
+
+    /// Disable the incremental parse cache.
+    pub no_cache: Option<bool>,
+
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
+    pub threads: Option<usize>,
+
+    /// Byte cap for this call's response. Lowers the server cap (default
+    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
+    pub max_output_bytes: Option<usize>,
+}
+
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct TraceDependencyParams {
     /// Name of the npm package to trace usage for.
