@@ -82,9 +82,9 @@ fn branch_that_merged_main(
     tmp
 }
 
-/// Assert that the audit reports one finding of `rule` as introduced and
-/// fails: on a first run, on a second run that reads the caches of the first,
-/// and without a cache.
+/// Assert that the audit reports one finding of `rule` as introduced with the
+/// expected default exit code: on a first run, on a second run that reads the
+/// caches of the first, and without a cache.
 fn assert_introduced(dir: &Path, rule: &str) {
     for extra in [&[][..], &[], &["--no-cache"]] {
         let mut args = vec!["audit", "--root", dir.to_str().unwrap()];

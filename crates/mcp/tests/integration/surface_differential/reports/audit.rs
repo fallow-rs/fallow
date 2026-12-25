@@ -15,6 +15,33 @@ fn audit(args: &[&str], mut params: Value) -> Value {
 
 fn inherited_finding(gate: &str) -> Value {
     let run = fixture();
+    std::fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"error"}}"#,
+    )
+    .unwrap();
+    for args in [
+        &["add", ".fallowrc.json"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "enable unused-file error",
+        ][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .current_dir(&run.root)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
     // A blank line changes the file but keeps the unused file finding from HEAD.
     std::fs::write(run.root.join("src/tiny.ts"), "export const tiny = 1;\n\n").unwrap();
     let report = compare(

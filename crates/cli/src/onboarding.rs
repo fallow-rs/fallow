@@ -96,8 +96,9 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
             "rules.unused-optional-dependency",
             "rules.stale-suppression",
         ],
-        default_summary: "These rules default to warn. Unused files, exports, types and dependencies, \
-                          unlisted dependencies and circular dependencies default to error.",
+        default_summary: "These rules and unused files default to warn. Unused exports, types and \
+                          dependencies, unlisted dependencies and circular dependencies default to \
+                          error.",
         options: &[
             TasteOption {
                 label: "Advisory",
