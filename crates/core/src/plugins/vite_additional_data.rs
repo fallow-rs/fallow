@@ -1,6 +1,6 @@
 //! The stylesheets that `css.preprocessorOptions.*.additionalData` of Vite loads.
 
-use fallow_graph::resolve::SassSyntax;
+use fallow_graph::resolve::PreprocessorSyntax;
 
 use super::PluginResult;
 use super::config_parser::{self, ParsedConfigAst};
@@ -37,8 +37,8 @@ fn load_path_dirs(
     root: &std::path::Path,
 ) -> Vec<String> {
     let syntax = match preprocessor {
-        "scss" => SassSyntax::Scss,
-        "sass" => SassSyntax::Sass,
+        "scss" => PreprocessorSyntax::Scss,
+        "sass" => PreprocessorSyntax::Sass,
         _ => return Vec::new(),
     };
     result
