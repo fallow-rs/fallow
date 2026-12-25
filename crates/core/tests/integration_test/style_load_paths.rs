@@ -318,3 +318,69 @@ fn an_import_for_the_css_step_does_not_read_the_load_paths() {
     let (unresolved, _) = findings("8.0.0", &config, "a.scss", &files);
     assert_eq!(unresolved, ["./print", "./theme"]);
 }
+
+/// Vite `css.preprocessorOptions.less.paths` resolves Less imports from the
+/// configured search directories (issue #7339).
+#[test]
+fn vite_less_paths_resolves_less_imports_without_false_findings() {
+    let config = preprocessor(r#"less: { paths: ["shared"] }"#);
+    let files = [
+        (
+            "src/a.less",
+            "@import \"theme\";\n@import (optional) \"extra\";\n@import (optional) \"absent\";\n",
+        ),
+        ("shared/theme.less", "@primary: #000;\n"),
+        ("shared/extra.less", "@extra: #fff;\n"),
+    ];
+    let (unresolved, unused) = findings("8.0.0", &config, "a.less", &files);
+    assert!(unresolved.is_empty(), "{unresolved:?}");
+    assert!(unused.is_empty(), "{unused:?}");
+}
+
+/// Less always reads the working directory after `paths`, also without a
+/// `less.paths` option (issue #7339).
+#[test]
+fn less_always_reads_working_directory_without_paths_option() {
+    let files = [
+        ("src/a.less", "@import \"shared/theme\";\n"),
+        ("shared/theme.less", "@primary: #000;\n"),
+    ];
+    let (unresolved, unused) = findings("8.0.0", "export default {};", "a.less", &files);
+    assert!(unresolved.is_empty(), "{unresolved:?}");
+    assert!(unused.is_empty(), "{unused:?}");
+}
+
+/// Sass `loadPaths` does not apply to Less imports, and Less does not resolve
+/// Sass partials.
+#[test]
+fn sass_load_paths_do_not_apply_to_less_and_less_has_no_partials() {
+    let config =
+        preprocessor(r#"scss: { loadPaths: ["sass-only"] }, less: { paths: ["less-only"] }"#);
+    let files = [
+        (
+            "src/a.less",
+            "@import \"from-sass\";\n@import \"partial\";\n",
+        ),
+        ("sass-only/from-sass.less", "@a: 1;\n"),
+        ("less-only/_partial.less", "@b: 2;\n"),
+    ];
+    let (unresolved, unused) = findings("8.0.0", &config, "a.less", &files);
+    assert_eq!(unresolved, ["./from-sass", "./partial"]);
+    assert_eq!(
+        unused,
+        ["less-only/_partial.less", "sass-only/from-sass.less"]
+    );
+}
+
+/// Parent-relative `@use "../vendor/up"` still resolves through Sass `loadPaths`.
+#[test]
+fn sass_load_paths_still_resolve_parent_relative_specifiers() {
+    let config = preprocessor(r#"scss: { loadPaths: ["shared"] }"#);
+    let files = [
+        ("src/deep/a.scss", "@use \"../vendor/up\";\n"),
+        ("vendor/_up.scss", "$up: 1;\n"),
+    ];
+    let (unresolved, unused) = findings("8.0.0", &config, "deep/a.scss", &files);
+    assert!(unresolved.is_empty(), "{unresolved:?}");
+    assert!(unused.is_empty(), "{unused:?}");
+}

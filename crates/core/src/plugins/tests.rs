@@ -144,7 +144,7 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
             r.style_load_paths
                 .push(fallow_graph::resolve::StyleLoadPaths {
                     config_dir: PathBuf::from("/project"),
-                    syntax: fallow_graph::resolve::SassSyntax::Scss,
+                    syntax: fallow_graph::resolve::PreprocessorSyntax::Scss,
                     dirs: vec![PathBuf::from("/project/styles")],
                     has_unknown_dirs: false,
                 });

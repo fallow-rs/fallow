@@ -74,7 +74,7 @@ pub use path_info::{
     is_valid_package_name, normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
-pub use style_load_paths::{SassSyntax, StyleLoadPaths};
+pub use style_load_paths::{PreprocessorSyntax, StyleLoadPaths};
 pub use type_declarations::resolve_type_declaration;
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,

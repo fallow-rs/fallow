@@ -1,8 +1,8 @@
-//! The Sass load paths of a Vite config.
+//! The Sass and Less load paths of a Vite config.
 
 use std::path::{Path, PathBuf};
 
-use fallow_graph::resolve::{SassSyntax, StyleLoadPaths};
+use fallow_graph::resolve::{PreprocessorSyntax, StyleLoadPaths};
 
 use super::PluginResult;
 use super::config_parser::{self, ParsedConfigAst};
@@ -42,9 +42,13 @@ pub(super) fn add_style_load_paths(
 ) {
     let config_dir = ast.path.parent().unwrap_or(root);
     let project_root = config_project_root(root);
+    let bases = [config_dir, root, project_root.as_path()];
     let vite_major = package_major("vite", config_dir, &project_root);
     let has_options = ast.source.contains("preprocessorOptions");
-    for (block, syntax) in [("scss", SassSyntax::Scss), ("sass", SassSyntax::Sass)] {
+    for (block, syntax) in [
+        ("scss", PreprocessorSyntax::Scss),
+        ("sass", PreprocessorSyntax::Sass),
+    ] {
         let option = |key| {
             let mut path = prefix.to_vec();
             path.extend(["css", "preprocessorOptions", block, key]);
@@ -73,25 +77,49 @@ pub(super) fn add_style_load_paths(
                 list.has_unknown || !list.paths.is_empty()
             });
         }
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        for path in paths {
-            // Vite reads a relative path from the working directory of the
-            // build: the package, or the project root of a task runner.
-            for base in [config_dir, root, project_root.as_path()] {
-                let dir = config_parser::lexical_normalize(&base.join(&path));
-                if !dirs.contains(&dir) {
-                    dirs.push(dir);
-                }
+        push_load_paths(result, config_dir, syntax, &paths, &bases, has_unknown_dirs);
+    }
+    if has_options {
+        let mut less_path = prefix.to_vec();
+        less_path.extend(["css", "preprocessorOptions", "less", "paths"]);
+        let list = ast.path_list(&less_path);
+        push_load_paths(
+            result,
+            config_dir,
+            PreprocessorSyntax::Less,
+            &list.paths,
+            &bases,
+            list.has_unknown,
+        );
+    }
+}
+
+fn push_load_paths(
+    result: &mut PluginResult,
+    config_dir: &Path,
+    syntax: PreprocessorSyntax,
+    paths: &[String],
+    bases: &[&Path; 3],
+    has_unknown_dirs: bool,
+) {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        // Vite reads a relative path from the working directory of the
+        // build: the package, or the project root of a task runner.
+        for base in bases {
+            let dir = config_parser::lexical_normalize(&base.join(path));
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
             }
         }
-        if has_unknown_dirs || !dirs.is_empty() {
-            result.style_load_paths.push(StyleLoadPaths {
-                config_dir: config_dir.to_path_buf(),
-                syntax,
-                dirs,
-                has_unknown_dirs,
-            });
-        }
+    }
+    if has_unknown_dirs || !dirs.is_empty() {
+        result.style_load_paths.push(StyleLoadPaths {
+            config_dir: config_dir.to_path_buf(),
+            syntax,
+            dirs,
+            has_unknown_dirs,
+        });
     }
 }
 
