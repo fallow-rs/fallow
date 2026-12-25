@@ -4,8 +4,10 @@
 //! Parses `ESLint` config to extract plugin/config imports as referenced dependencies.
 //! Also covers Prettier and lint-staged config files.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use super::config_modules::read_yaml_config;
 use super::config_parser;
 use super::extends_walk::{ExtendsWalk, workspace_package_dir, workspace_package_file};
 use super::{Plugin, PluginResult};
@@ -154,18 +156,14 @@ fn extract_eslint_config(
     }
 
     let fields = if let Some(format) = legacy_data_format(config_path) {
-        let converted = match format {
-            LegacyDataFormat::CommentedYaml => yaml_config_as_json(&strip_js_comments(source)),
-            LegacyDataFormat::Yaml => yaml_config_as_json(source),
+        let yaml = match format {
+            LegacyDataFormat::CommentedYaml => Cow::Owned(strip_js_comments(source)),
+            LegacyDataFormat::Yaml => Cow::Borrowed(source),
         };
-        let Some(converted) = converted else {
+        let Some(fields) = read_yaml_config(&yaml, config_path, read_eslint_config) else {
             return;
         };
-        config_parser::ParsedConfigAst::with(
-            &converted,
-            &config_path.with_extension("json"),
-            read_eslint_config,
-        )
+        fields
     } else {
         read_eslint_config(ast)
     };
@@ -242,35 +240,6 @@ fn strip_js_comments(source: &str) -> String {
         }
     }
     out
-}
-
-/// Convert a YAML config to JSON text, so the JSON path of the config
-/// extraction reads it. Returns `None` for a source that is not valid YAML.
-fn yaml_config_as_json(source: &str) -> Option<String> {
-    let document = fallow_config::yaml::parse(source).ok()?;
-    Some(yaml_node_as_json(document.root()).to_string())
-}
-
-fn yaml_node_as_json(node: fallow_config::yaml::YamlNode<'_>) -> serde_json::Value {
-    if let Some(mapping) = node.as_mapping() {
-        return serde_json::Value::Object(
-            mapping
-                .iter()
-                .filter_map(|(key, value)| {
-                    Some((key.scalar_text()?.to_owned(), yaml_node_as_json(value)))
-                })
-                .collect(),
-        );
-    }
-    if let Some(sequence) = node.as_sequence() {
-        return serde_json::Value::Array(sequence.map(yaml_node_as_json).collect());
-    }
-    if let Some(flag) = node.as_bool() {
-        return serde_json::Value::Bool(flag);
-    }
-    node.scalar_text().map_or(serde_json::Value::Null, |text| {
-        serde_json::Value::String(text.to_owned())
-    })
 }
 
 fn add_eslint_import_dependencies(

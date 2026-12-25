@@ -267,6 +267,7 @@ A plugin with more detail also has its own section in this file.
   - The credit goes to the manifest of the app and to each manifest above it. A sibling package gets no credit.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
+- **Capacitor**: a native plugin can work with no import. The plugin credits a package in `includePlugins`, and a declared package that has options under `plugins`. It does not credit the other native plugins, because an app that never calls them does not use them.
 - **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
   - These options name local files or packages: `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`.
   - The same options are read in each `projects[*]` element.
@@ -337,8 +338,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `auto`, `browserslist`, `changesets`, `eslint`, `lunaria`,
-`markdoc`, `prettier` or `typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of a plugin in `config_scope::scopes_config_dependencies`, such
+as `eslint`, `karma` or `typescript`, gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a
@@ -1295,6 +1296,10 @@ GraphQL-extension filter of the `graphql-config` plugin gets credit, so a
 URL, a JSON introspection file, and a TypeScript schema module get none. A
 glob that climbs out of a workspace package becomes a parent-relative entry
 pattern. An absolute path outside the root gets no credit.
+
+Codegen tries several package names for a `plugins` or `preset` name, for
+example `@graphql-codegen/<name>` and `graphql-codegen-<name>`. The plugin
+credits the first one that the manifest declares, or else the name as written.
 
 ## pnpm hook files
 

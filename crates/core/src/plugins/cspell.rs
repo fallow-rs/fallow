@@ -1,31 +1,52 @@
 //! `CSpell` plugin.
 //!
-//! Detects `CSpell` projects and marks config files as always used.
+//! Detects `CSpell` projects and marks config files as always used. Credits
+//! the shared settings in `import` and the modules in `reporters`.
 
-use super::Plugin;
+use super::config_modules::{config_dir, credit_module, named_modules};
+use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["cspell"];
 
-const ALWAYS_USED: &[&str] = &[
+const CONFIG_PATTERNS: &[&str] = &[
     "cspell.{json,jsonc,yaml,yml}",
     ".cspell.{json,jsonc,yaml,yml}",
-    "cspell.config.{json,jsonc,yaml,yml,js,cjs,mjs,ts,cts,mts}",
-    ".cspell.config.{json,jsonc,yaml,yml,js,cjs,mjs,ts,cts,mts}",
-];
-
-const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[
-    ("cspell.config.{js,cjs,mjs,ts,cts,mts}", &["default"]),
-    (".cspell.config.{js,cjs,mjs,ts,cts,mts}", &["default"]),
+    "cspell.config.{json,jsonc,yaml,yml}",
+    ".cspell.config.{json,jsonc,yaml,yml}",
+    "cspell.config.{js,cjs,mjs,ts,mts,cts}",
+    ".cspell.config.{js,cjs,mjs,ts,mts,cts}",
+    "{cSpell,.cSpell}.json",
+    ".vscode/{cspell,cSpell,.cspell}.json",
+    ".config/cspell.{json,jsonc,yaml,yml}",
+    ".config/.cspell.{json,jsonc}",
+    ".config/{cSpell,.cSpell}.json",
+    ".config/cspell.config.{json,jsonc,yaml,yml}",
+    ".config/.cspell.config.{json,jsonc,yaml,yml}",
+    ".config/cspell.config.{js,cjs,mjs,ts,mts,cts}",
+    ".config/.cspell.config.{js,cjs,mjs,ts,mts,cts}",
 ];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["cspell"];
 
+/// The name of the reporter that is part of `CSpell`.
+const DEFAULT_REPORTER: &str = "default";
+
 define_plugin! {
     struct CspellPlugin => "cspell",
     enablers: ENABLERS,
-    config_file_exports: CONFIG_FILE_EXPORTS,
-    always_used: ALWAYS_USED,
+    config_patterns: CONFIG_PATTERNS,
+    always_used: CONFIG_PATTERNS,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    resolve_config(ast, root) {
+        let mut result = PluginResult::default();
+        super::add_import_referenced_dependencies(&mut result, ast);
+        for name in named_modules(ast, &["import", "reporters"]) {
+            if name != DEFAULT_REPORTER {
+                credit_module(&mut result, config_dir(ast, root), &name);
+            }
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -33,7 +54,7 @@ mod tests {
     use super::*;
 
     fn always_used_matches(path: &str) -> bool {
-        ALWAYS_USED.iter().any(|pattern| {
+        CONFIG_PATTERNS.iter().any(|pattern| {
             globset::Glob::new(pattern)
                 .expect("valid glob")
                 .compile_matcher()
@@ -54,6 +75,8 @@ mod tests {
             ".cspell.config.js",
             ".cspell.config.ts",
             ".cspell.config.yaml",
+            ".config/cSpell.json",
+            ".vscode/cspell.json",
         ] {
             assert!(always_used_matches(path), "{path} should be always used");
         }

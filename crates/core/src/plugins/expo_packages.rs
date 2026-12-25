@@ -10,13 +10,13 @@
 //! app config declares and that is installed, so neither can name a package
 //! that the project does not have.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
 
 use super::PluginResult;
+use super::installed_packages::{declared_dependencies, installed_package_dir, read_json};
 
 const AUTOLINKING_MANIFEST: &str = "expo-module.config.json";
 
@@ -87,35 +87,6 @@ pub(super) fn add_installed_package_credits(
     }
 }
 
-/// The dependency names of the `package.json` in `app_dir`.
-fn declared_dependencies(app_dir: &Path, root: &Path) -> Vec<String> {
-    let Some(manifest) = read_json(root, &app_dir.join("package.json")) else {
-        return Vec::new();
-    };
-    ["dependencies", "devDependencies", "optionalDependencies"]
-        .iter()
-        .filter_map(|section| manifest.get(section).and_then(Value::as_object))
-        .flat_map(|section| section.keys().cloned())
-        .collect()
-}
-
-/// The folder of `package` in the nearest `node_modules` at or above
-/// `app_dir`, up to the project root.
-fn installed_package_dir(app_dir: &Path, root: &Path, package: &str) -> Option<PathBuf> {
-    let mut current = Some(app_dir);
-    while let Some(dir) = current {
-        let candidate = dir.join("node_modules").join(package);
-        if candidate.join("package.json").is_file() {
-            return Some(candidate);
-        }
-        if dir == root || !dir.starts_with(root) {
-            return None;
-        }
-        current = dir.parent();
-    }
-    None
-}
-
 /// Whether the package in `dir` is an Expo native module with no JavaScript
 /// entry: it has an autolinking manifest, no entry key and no index file.
 fn is_native_only(dir: &Path, root: &Path) -> bool {
@@ -127,15 +98,6 @@ fn is_native_only(dir: &Path, root: &Path) -> bool {
     };
     !ENTRY_KEYS.iter().any(|key| manifest.get(key).is_some())
         && !INDEX_FILES.iter().any(|file| dir.join(file).is_file())
-}
-
-/// The JSON of the project file `path`, or `None` when it is missing, does
-/// not parse, or resolves outside the read scope of `root`.
-fn read_json(root: &Path, path: &Path) -> Option<Value> {
-    serde_json::from_str(&crate::discover::project_read::read_project_file(
-        root, path,
-    )?)
-    .ok()
 }
 
 #[cfg(test)]

@@ -748,7 +748,9 @@ allow = [
     { path = "crates/core/src/plugins/angular.rs", max = 1 },
     { path = "crates/core/src/plugins/config_parser.rs", max = 1 },
     { path = "crates/core/src/plugins/config_parser_alias_resolve.rs", max = 1 },
-    { path = "crates/core/src/plugins/eslint.rs", max = 3 },
+    # A YAML config needs its own input, because the readers take JSON.
+    { path = "crates/core/src/plugins/config_modules.rs", max = 1 },
+    { path = "crates/core/src/plugins/eslint.rs", max = 2 },
     { path = "crates/core/src/plugins/jest.rs", max = 2 },
     { path = "crates/core/src/plugins/jest_preset.rs", max = 1 },
     { path = "crates/core/src/plugins/mod.rs", max = 0 },
