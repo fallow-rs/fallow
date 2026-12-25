@@ -166,7 +166,15 @@ export type Severity = "error" | "warn" | "off";
  * via the `definition` "LowSignalTestCategory".
  */
 export type LowSignalTestCategory =
-  "smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case";
+  | "smoke"
+  | "mock-call-mirror"
+  | "real-timer-wait"
+  | "wall-clock-perf"
+  | "duplicate-table-case"
+  | "empty-test-body"
+  | "discarded-test-result"
+  | "no-production-reach"
+  | "unguarded-assertion-loop";
 /**
  * Built-in architecture presets.
  *
@@ -1908,9 +1916,11 @@ export interface RulesConfig {
    */
   "test-only-export"?: "error" | "warn" | "off";
   /**
-   * Tests with weak or noisy verification signal: smoke tests, mock-call
-   * mirrors, real timer waits, wall-clock performance assertions, and
-   * duplicate `.each` table rows. Opt-in; defaults to `off`.
+   * Tests with weak, empty, or noisy verification signal: empty test bodies,
+   * smoke tests, discarded test results, test files reaching zero production
+   * modules, mock-call mirrors, real timer waits, wall-clock performance
+   * assertions, duplicate `.each` table rows, and opt-in unguarded assertion
+   * loops. Opt-in; defaults to `off`.
    */
   "low-signal-test"?: "error" | "warn" | "off";
   /**
@@ -2682,11 +2692,12 @@ export interface TestOnlyExportsConfig {
   includeTypes?: boolean;
 }
 /**
- * Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
+ * Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`, `empty-test-body`, `discarded-test-result`, `no-production-reach`, and opt-in `unguarded-assertion-loop`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
  */
 export interface LowSignalTestsConfig {
   /**
-   * Categories to enable. When omitted, all five categories run.
+   * Categories to enable. When omitted, all default categories run.
+   * `unguarded-assertion-loop` runs only when listed here.
    */
   categories?: readonly LowSignalTestCategory[] | null;
   /**
@@ -5044,9 +5055,11 @@ export interface RulesConfig1 {
    */
   "test-only-export"?: "error" | "warn" | "off";
   /**
-   * Tests with weak or noisy verification signal: smoke tests, mock-call
-   * mirrors, real timer waits, wall-clock performance assertions, and
-   * duplicate `.each` table rows. Opt-in; defaults to `off`.
+   * Tests with weak, empty, or noisy verification signal: empty test bodies,
+   * smoke tests, discarded test results, test files reaching zero production
+   * modules, mock-call mirrors, real timer waits, wall-clock performance
+   * assertions, duplicate `.each` table rows, and opt-in unguarded assertion
+   * loops. Opt-in; defaults to `off`.
    */
   "low-signal-test"?: "error" | "warn" | "off";
   /**
@@ -5834,7 +5847,8 @@ export interface TestOnlyExportsConfig1 {
  */
 export interface LowSignalTestsConfig1 {
   /**
-   * Categories to enable. When omitted, all five categories run.
+   * Categories to enable. When omitted, all default categories run.
+   * `unguarded-assertion-loop` runs only when listed here.
    */
   categories?: readonly LowSignalTestCategory[] | null;
   /**

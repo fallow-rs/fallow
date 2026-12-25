@@ -194,9 +194,11 @@ pub struct RulesConfig {
         rename = "test-only-export"
     )]
     pub test_only_exports: Severity,
-    /// Tests with weak or noisy verification signal: smoke tests, mock-call
-    /// mirrors, real timer waits, wall-clock performance assertions, and
-    /// duplicate `.each` table rows. Opt-in; defaults to `off`.
+    /// Tests with weak, empty, or noisy verification signal: empty test bodies,
+    /// smoke tests, discarded test results, test files reaching zero production
+    /// modules, mock-call mirrors, real timer waits, wall-clock performance
+    /// assertions, duplicate `.each` table rows, and opt-in unguarded assertion
+    /// loops. Opt-in; defaults to `off`.
     #[serde(
         default = "RulesConfig::default_low_signal_tests",
         rename = "low-signal-test"

@@ -47289,6 +47289,26 @@
           "type": "string",
           "const": "duplicate-table-case",
           "description": "Parameterized `.each` table repeats an earlier row."
+        },
+        {
+          "type": "string",
+          "const": "empty-test-body",
+          "description": "Test callback body has no statements."
+        },
+        {
+          "type": "string",
+          "const": "discarded-test-result",
+          "description": "Test discards an assertion chain or an async assertion promise."
+        },
+        {
+          "type": "string",
+          "const": "no-production-reach",
+          "description": "Test file reaches zero production modules through runtime imports."
+        },
+        {
+          "type": "string",
+          "const": "unguarded-assertion-loop",
+          "description": "Test runs assertions only inside a loop without a non-empty guard."
         }
       ],
       "description": "Category of a low-signal test finding."

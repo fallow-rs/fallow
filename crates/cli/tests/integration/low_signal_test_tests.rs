@@ -257,3 +257,93 @@ describe("auth", () => {
         .expect("inherited smoke test finding");
     assert_eq!(inherited["introduced"], false);
 }
+
+#[test]
+fn no_production_reach_flags_isolated_tests_and_respects_barrels_helpers_and_exclusions() {
+    let dir = copy_fixture(FIXTURE);
+    std::fs::write(
+        dir.path().join("src/isolated.test.ts"),
+        r#"import { expect, it } from "vitest";
+
+it("never imports production code", () => {
+  expect(1 + 1).toBe(2);
+});
+"#,
+    )
+    .expect("write isolated test");
+    std::fs::write(
+        dir.path().join("src/test-helper.ts"),
+        r#"import { add } from "./index";
+
+export function addViaHelper(a: number, b: number) {
+  return add(a, b);
+}
+"#,
+    )
+    .expect("write test helper");
+    std::fs::write(
+        dir.path().join("src/via-helper.test.ts"),
+        r#"import { expect, it } from "vitest";
+import { addViaHelper } from "./test-helper";
+
+it("reaches production code through a test helper", () => {
+  expect(addViaHelper(1, 2)).toBe(3);
+});
+"#,
+    )
+    .expect("write helper-backed test");
+    std::fs::write(
+        dir.path().join("src/types.test-d.ts"),
+        r#"import type { add } from "./index";
+import { expectTypeOf, it } from "vitest";
+
+it("checks types only", () => {
+  expectTypeOf<typeof add>().toBeFunction();
+});
+"#,
+    )
+    .expect("write type test");
+    std::fs::write(
+        dir.path().join("src/app.e2e.ts"),
+        r#"import { expect, it } from "vitest";
+
+it("drives running app", () => {
+  expect(true).toBe(true);
+});
+"#,
+    )
+    .expect("write e2e test");
+    std::fs::write(
+        dir.path().join("src/suppressed-isolated.test.ts"),
+        r#"import { expect, it } from "vitest";
+
+// fallow-ignore-next-line low-signal-test
+it("intentionally isolated", () => {
+  expect(1 + 1).toBe(2);
+});
+"#,
+    )
+    .expect("write suppressed isolated test");
+
+    write_config(
+        dir.path(),
+        r#"{
+          "rules": { "low-signal-test": "warn" },
+          "lowSignalTests": { "categories": ["no-production-reach"] }
+        }"#,
+    );
+    let json = dead_code(dir.path(), &[]);
+    let findings = json["low_signal_tests"]
+        .as_array()
+        .expect("low_signal_tests array");
+    let flagged_paths: Vec<&str> = findings
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(flagged_paths, vec!["src/isolated.test.ts"]);
+    assert_eq!(findings[0]["category"], "no-production-reach");
+    assert_eq!(
+        findings[0]["evidence"],
+        "test file reaches no production modules"
+    );
+}

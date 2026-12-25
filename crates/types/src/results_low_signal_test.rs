@@ -22,6 +22,14 @@ pub enum LowSignalTestCategory {
     WallClockPerf,
     /// Parameterized `.each` table repeats an earlier row.
     DuplicateTableCase,
+    /// Test callback body has no statements.
+    EmptyTestBody,
+    /// Test discards an assertion chain or an async assertion promise.
+    DiscardedTestResult,
+    /// Test file reaches zero production modules through runtime imports.
+    NoProductionReach,
+    /// Test runs assertions only inside a loop without a non-empty guard.
+    UnguardedAssertionLoop,
 }
 
 impl LowSignalTestCategory {
@@ -32,6 +40,10 @@ impl LowSignalTestCategory {
         Self::RealTimerWait,
         Self::WallClockPerf,
         Self::DuplicateTableCase,
+        Self::EmptyTestBody,
+        Self::DiscardedTestResult,
+        Self::NoProductionReach,
+        Self::UnguardedAssertionLoop,
     ];
 
     /// All valid kebab-case category names.
@@ -41,6 +53,10 @@ impl LowSignalTestCategory {
         "real-timer-wait",
         "wall-clock-perf",
         "duplicate-table-case",
+        "empty-test-body",
+        "discarded-test-result",
+        "no-production-reach",
+        "unguarded-assertion-loop",
     ];
 
     /// Canonical kebab-case name of this category.
@@ -52,6 +68,10 @@ impl LowSignalTestCategory {
             Self::RealTimerWait => "real-timer-wait",
             Self::WallClockPerf => "wall-clock-perf",
             Self::DuplicateTableCase => "duplicate-table-case",
+            Self::EmptyTestBody => "empty-test-body",
+            Self::DiscardedTestResult => "discarded-test-result",
+            Self::NoProductionReach => "no-production-reach",
+            Self::UnguardedAssertionLoop => "unguarded-assertion-loop",
         }
     }
 
@@ -64,6 +84,10 @@ impl LowSignalTestCategory {
             "real-timer-wait" => Some(Self::RealTimerWait),
             "wall-clock-perf" => Some(Self::WallClockPerf),
             "duplicate-table-case" => Some(Self::DuplicateTableCase),
+            "empty-test-body" => Some(Self::EmptyTestBody),
+            "discarded-test-result" => Some(Self::DiscardedTestResult),
+            "no-production-reach" => Some(Self::NoProductionReach),
+            "unguarded-assertion-loop" => Some(Self::UnguardedAssertionLoop),
             _ => None,
         }
     }

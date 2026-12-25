@@ -361,7 +361,7 @@
       "$ref": "#/$defs/TestOnlyExportsConfig"
     },
     "lowSignalTests": {
-      "description": "Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
+      "description": "Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`, `empty-test-body`, `discarded-test-result`, `no-production-reach`, and opt-in `unguarded-assertion-loop`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
       "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
@@ -2212,7 +2212,7 @@
           "default": "off"
         },
         "low-signal-test": {
-          "description": "Tests with weak or noisy verification signal: smoke tests, mock-call\nmirrors, real timer waits, wall-clock performance assertions, and\nduplicate `.each` table rows. Opt-in; defaults to `off`.",
+          "description": "Tests with weak, empty, or noisy verification signal: empty test bodies,\nsmoke tests, discarded test results, test files reaching zero production\nmodules, mock-call mirrors, real timer waits, wall-clock performance\nassertions, duplicate `.each` table rows, and opt-in unguarded assertion\nloops. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -3256,7 +3256,7 @@
       "type": "object",
       "properties": {
         "categories": {
-          "description": "Categories to enable. When omitted, all five categories run.",
+          "description": "Categories to enable. When omitted, all default categories run.\n`unguarded-assertion-loop` runs only when listed here.",
           "type": [
             "array",
             "null"
@@ -3302,6 +3302,26 @@
           "description": "Parameterized `.each` table repeats an earlier row.",
           "type": "string",
           "const": "duplicate-table-case"
+        },
+        {
+          "description": "Test callback body has no statements.",
+          "type": "string",
+          "const": "empty-test-body"
+        },
+        {
+          "description": "Test discards an assertion chain or an async assertion promise.",
+          "type": "string",
+          "const": "discarded-test-result"
+        },
+        {
+          "description": "Test file reaches zero production modules through runtime imports.",
+          "type": "string",
+          "const": "no-production-reach"
+        },
+        {
+          "description": "Test runs assertions only inside a loop without a non-empty guard.",
+          "type": "string",
+          "const": "unguarded-assertion-loop"
         }
       ]
     },

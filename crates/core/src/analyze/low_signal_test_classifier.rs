@@ -15,55 +15,27 @@ use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
+pub use integrity::CategorySet;
+use integrity::{
+    AssertionKind, LoopAssertionTracker, detect_discarded_arrow_expr,
+    detect_discarded_statement_result, evaluate_mock_call_mirror, evaluate_smoke,
+    is_assertion_count_guard, is_empty_callback_body, is_non_empty_array_literal,
+    is_potentially_empty_for_each,
+};
 use queries::{
     QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
 };
 
 use super::low_signal_test_ids::{NameTree, Rows, TestName, TitleText};
 
-/// Bitset of enabled classifier categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CategorySet(u8);
-
-impl CategorySet {
-    /// Enable all five categories.
-    #[must_use]
-    pub const fn all() -> Self {
-        Self(0b0001_1111)
-    }
-
-    /// Empty category set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-
-    /// Add a category to the set.
-    pub fn insert(&mut self, category: LowSignalTestCategory) {
-        self.0 |= Self::bit(category);
-    }
-
-    /// Return true when `category` is enabled.
-    #[must_use]
-    pub const fn contains(self, category: LowSignalTestCategory) -> bool {
-        (self.0 & Self::bit(category)) != 0
-    }
-
-    /// Return true when no category is enabled.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    const fn bit(category: LowSignalTestCategory) -> u8 {
-        match category {
-            LowSignalTestCategory::Smoke => 1 << 0,
-            LowSignalTestCategory::MockCallMirror => 1 << 1,
-            LowSignalTestCategory::RealTimerWait => 1 << 2,
-            LowSignalTestCategory::WallClockPerf => 1 << 3,
-            LowSignalTestCategory::DuplicateTableCase => 1 << 4,
-        }
-    }
+/// Output of classifying one test file.
+#[derive(Default)]
+pub struct ClassifiedTestFile {
+    /// Per-test low-signal findings.
+    pub findings: Vec<RawLowSignalTest>,
+    /// 1-based line and 0-based byte column of the first active (non-skipped)
+    /// test case in the file, when the file defines at least one.
+    pub first_active_test: Option<(u32, u32)>,
 }
 
 /// One raw finding produced by the pure classifier.
@@ -91,10 +63,21 @@ pub struct RawLowSignalTest {
 }
 
 /// Classify all low-signal test patterns in `source`.
+#[cfg(test)]
 #[must_use]
 pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLowSignalTest> {
+    classify_file(source, path, categories).findings
+}
+
+/// Classify all low-signal test patterns in `source` and record whether the
+/// file defines at least one active test case.
+#[must_use]
+pub fn classify_file(source: &str, path: &Path, categories: CategorySet) -> ClassifiedTestFile {
     if categories.is_empty() {
-        return Vec::new();
+        return ClassifiedTestFile {
+            findings: Vec::new(),
+            first_active_test: None,
+        };
     }
     // Extraction and the editor position mapper skip a byte order mark, so
     // the reported columns must not count it.
@@ -102,7 +85,10 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
     let source_type = SourceType::from_path(path).unwrap_or_default();
     fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
         if parsed.program.body.is_empty() && !parsed.diagnostics.is_empty() {
-            return Vec::new();
+            return ClassifiedTestFile {
+                findings: Vec::new(),
+                first_active_test: None,
+            };
         }
         let line_offsets = compute_line_offsets(source);
         let mut file_facts = collect_file_facts(&parsed.program, categories);
@@ -132,6 +118,7 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             suite_titles: Vec::new(),
             context_params: Vec::new(),
             findings: Vec::new(),
+            first_active_test: None,
             names: NameTree::new(),
             skipped_depth: 0,
             uncertain_depth: 0,
@@ -146,7 +133,10 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
                 None => names.whole_test(finding.call_start),
             };
         }
-        findings
+        ClassifiedTestFile {
+            findings,
+            first_active_test: collector.first_active_test,
+        }
     })
 }
 
@@ -640,10 +630,12 @@ fn classify_call_kind_by_callee<'b, 'a>(
     }
 
     if matches!(root, "it" | "test" | "specify") {
-        if modifiers
-            .iter()
-            .all(|m| matches!(*m, "only" | "concurrent" | "sequential" | "fails"))
-        {
+        if modifiers.iter().all(|m| {
+            matches!(
+                *m,
+                "only" | "concurrent" | "sequential" | "fails" | "failing"
+            )
+        }) {
             return Some(TestOrSuiteKind::Test { each });
         }
         return None;
@@ -799,6 +791,8 @@ struct FileCollector<'a> {
     /// `t.test(..)` calls are subtests.
     context_params: Vec<String>,
     findings: Vec<RawLowSignalTest>,
+    /// First active test call site in the file.
+    first_active_test: Option<(u32, u32)>,
     /// The declared tests and suites, for the test names.
     names: NameTree,
     /// The depth of skipped suites around the current call. A test in a
@@ -879,14 +873,21 @@ impl<'a> FileCollector<'a> {
         let Some((body, params, context_param)) = extract_callback_with_context(call) else {
             return;
         };
+        let (line, col) = byte_offset_to_line_col(self.line_offsets, call.span.start);
+        self.first_active_test.get_or_insert((line, col));
+
         let title = extract_title(call);
         let mut title_path = self.suite_titles.clone();
         title_path.push(title);
 
+        let is_empty_body = is_empty_callback_body(body);
         let track_queries = self.categories.contains(LowSignalTestCategory::Smoke)
             || self
                 .categories
-                .contains(LowSignalTestCategory::MockCallMirror);
+                .contains(LowSignalTestCategory::MockCallMirror)
+            || self
+                .categories
+                .contains(LowSignalTestCategory::UnguardedAssertionLoop);
         let mut local_query_bindings = QueryBindings::default();
         if track_queries {
             local_query_bindings.record_params(params);
@@ -921,6 +922,8 @@ impl<'a> FileCollector<'a> {
             wall_clock_perf: None,
             clock_vars: FxHashSet::default(),
             elapsed_vars: FxHashSet::default(),
+            discarded_result: None,
+            loop_tracker: LoopAssertionTracker::default(),
         };
         match body {
             CallbackBody::Function(f) => analyzer.visit_function_body(f),
@@ -932,12 +935,10 @@ impl<'a> FileCollector<'a> {
             .iter()
             .any(|&start| start > call.span.start && start < call.span.end)
         {
-            analyzer.assertions.push(AssertionKind::Other);
+            analyzer.push_assertion(AssertionKind::Other);
         }
 
-        let (line, col) = byte_offset_to_line_col(self.line_offsets, call.span.start);
-
-        for (category, evidence) in self.category_matches(analyzer) {
+        for (category, evidence) in self.category_matches(analyzer, is_empty_body) {
             self.findings.push(RawLowSignalTest {
                 line,
                 col,
@@ -972,12 +973,25 @@ impl<'a> FileCollector<'a> {
     fn category_matches(
         &self,
         analyzer: TestBodyAnalyzer<'_>,
+        is_empty_body: bool,
     ) -> Vec<(LowSignalTestCategory, String)> {
         let mut matches = Vec::new();
+        let reported_empty = is_empty_body
+            && self
+                .categories
+                .contains(LowSignalTestCategory::EmptyTestBody);
+        let reported_discarded = self
+            .categories
+            .contains(LowSignalTestCategory::DiscardedTestResult)
+            && analyzer.discarded_result.is_some();
+
         // A `node:test` test that only holds subtests acts as a suite.
         let is_suite_like = analyzer.has_subtests && analyzer.assertions.is_empty();
+        let suppress_no_assertion =
+            analyzer.assertions.is_empty() && (reported_empty || reported_discarded);
         if self.categories.contains(LowSignalTestCategory::Smoke)
             && !is_suite_like
+            && !suppress_no_assertion
             && let Some(evidence) = evaluate_smoke(&analyzer.assertions)
         {
             matches.push((LowSignalTestCategory::Smoke, evidence));
@@ -1009,6 +1023,26 @@ impl<'a> FileCollector<'a> {
                 LowSignalTestCategory::WallClockPerf,
                 format!("asserts elapsed time: {matcher}"),
             ));
+        }
+        if reported_empty {
+            matches.push((
+                LowSignalTestCategory::EmptyTestBody,
+                "empty test body".to_string(),
+            ));
+        }
+        if let Some(evidence) = analyzer.discarded_result
+            && self
+                .categories
+                .contains(LowSignalTestCategory::DiscardedTestResult)
+        {
+            matches.push((LowSignalTestCategory::DiscardedTestResult, evidence));
+        }
+        if self
+            .categories
+            .contains(LowSignalTestCategory::UnguardedAssertionLoop)
+            && let Some(evidence) = analyzer.loop_tracker.evaluate()
+        {
+            matches.push((LowSignalTestCategory::UnguardedAssertionLoop, evidence));
         }
         matches
     }
@@ -1187,16 +1221,6 @@ impl<'a> Visit<'a> for FileCollector<'a> {
     }
 }
 
-enum AssertionKind {
-    Expect {
-        matcher: String,
-        negated: bool,
-        /// The subject of `expect(subject)` is a callback double of the test.
-        subject_is_callback_double: bool,
-    },
-    Other,
-}
-
 struct TestBodyAnalyzer<'a> {
     source: &'a str,
     assertion_helpers: &'a FxHashSet<String>,
@@ -1229,9 +1253,15 @@ struct TestBodyAnalyzer<'a> {
     wall_clock_perf: Option<String>,
     clock_vars: FxHashSet<String>,
     elapsed_vars: FxHashSet<String>,
+    discarded_result: Option<String>,
+    loop_tracker: LoopAssertionTracker,
 }
 
 impl TestBodyAnalyzer<'_> {
+    fn push_assertion(&mut self, kind: AssertionKind) {
+        self.assertions.push(kind);
+        self.loop_tracker.record_assertion();
+    }
     /// Whether `name` in the test refers to a callback double: a function
     /// double that the code receives. A declaration in the test decides
     /// first, then the file-wide bindings.
@@ -1333,6 +1363,16 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             self.real_timer_wait = Some(callee);
         }
 
+        if is_assertion_count_guard(call, self.context_param.as_deref()) {
+            self.loop_tracker.mark_count_guard();
+        }
+        if is_potentially_empty_for_each(call) {
+            self.loop_tracker.enter_loop();
+            walk::walk_call_expression(self, call);
+            self.loop_tracker.exit_loop();
+            return;
+        }
+
         if let Some(parsed) = parse_expect_call(call) {
             if self.wall_clock_perf.is_none()
                 && is_ordering_matcher(parsed.matcher)
@@ -1349,7 +1389,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                         Expression::Identifier(id) => self.is_callback_double_name(&id.name),
                         _ => false,
                     });
-            self.assertions.push(AssertionKind::Expect {
+            self.push_assertion(AssertionKind::Expect {
                 matcher: parsed.matcher.to_string(),
                 negated: parsed.negated,
                 subject_is_callback_double,
@@ -1365,13 +1405,13 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             {
                 self.wall_clock_perf = Some(assert_label);
             }
-            self.assertions.push(AssertionKind::Other);
+            self.push_assertion(AssertionKind::Other);
             walk::walk_call_expression(self, call);
             return;
         }
 
         if self.is_other_assertion_call(call) {
-            self.assertions.push(AssertionKind::Other);
+            self.push_assertion(AssertionKind::Other);
         }
 
         walk::walk_call_expression(self, call);
@@ -1382,14 +1422,20 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         member: &oxc_ast::ast::StaticMemberExpression<'a>,
     ) {
         if member.property.name == "should" {
-            self.assertions.push(AssertionKind::Other);
+            self.push_assertion(AssertionKind::Other);
         }
         walk::walk_static_member_expression(self, member);
     }
 
     fn visit_expression_statement(&mut self, stmt: &oxc_ast::ast::ExpressionStatement<'a>) {
+        if self.discarded_result.is_none()
+            && let Some(evidence) =
+                detect_discarded_statement_result(&stmt.expression, self.assert_imports)
+        {
+            self.discarded_result = Some(evidence);
+        }
         if is_property_assertion(&stmt.expression) {
-            self.assertions.push(AssertionKind::Other);
+            self.push_assertion(AssertionKind::Other);
         }
         walk::walk_expression_statement(self, stmt);
     }
@@ -1397,10 +1443,46 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     /// An arrow with an expression body has no expression statement:
     /// `() => expect(flag).to.be.true`.
     fn visit_arrow_function_body(&mut self, body: &ArrowFunctionBody<'a>) {
-        if body.as_expression().is_some_and(is_property_assertion) {
-            self.assertions.push(AssertionKind::Other);
+        if let Some(expr) = body.as_expression() {
+            if self.discarded_result.is_none()
+                && let Some(evidence) = detect_discarded_arrow_expr(expr)
+            {
+                self.discarded_result = Some(evidence);
+            }
+            if is_property_assertion(expr) {
+                self.push_assertion(AssertionKind::Other);
+            }
         }
         walk::walk_arrow_function_body(self, body);
+    }
+
+    fn visit_for_statement(&mut self, stmt: &oxc_ast::ast::ForStatement<'a>) {
+        self.loop_tracker.enter_loop();
+        walk::walk_for_statement(self, stmt);
+        self.loop_tracker.exit_loop();
+    }
+
+    fn visit_for_in_statement(&mut self, stmt: &oxc_ast::ast::ForInStatement<'a>) {
+        self.loop_tracker.enter_loop();
+        walk::walk_for_in_statement(self, stmt);
+        self.loop_tracker.exit_loop();
+    }
+
+    fn visit_for_of_statement(&mut self, stmt: &oxc_ast::ast::ForOfStatement<'a>) {
+        let enter = !is_non_empty_array_literal(&stmt.right);
+        if enter {
+            self.loop_tracker.enter_loop();
+        }
+        walk::walk_for_of_statement(self, stmt);
+        if enter {
+            self.loop_tracker.exit_loop();
+        }
+    }
+
+    fn visit_while_statement(&mut self, stmt: &oxc_ast::ast::WhileStatement<'a>) {
+        self.loop_tracker.enter_loop();
+        walk::walk_while_statement(self, stmt);
+        self.loop_tracker.exit_loop();
     }
 }
 
@@ -1591,37 +1673,6 @@ fn last_callee_name<'a>(callee: &'a Expression<'a>) -> Option<&'a str> {
     }
 }
 
-fn is_smoke_matcher(matcher: &str, negated: bool) -> bool {
-    if negated {
-        matches!(
-            matcher,
-            "toThrow" | "toThrowError" | "toBeUndefined" | "toBeNull"
-        )
-    } else {
-        matches!(matcher, "toBeDefined" | "toBeTruthy")
-    }
-}
-
-fn is_mock_call_matcher(matcher: &str) -> bool {
-    matches!(
-        matcher,
-        "toHaveBeenCalled"
-            | "toHaveBeenCalledOnce"
-            | "toHaveBeenCalledTimes"
-            | "toHaveBeenCalledWith"
-            | "toHaveBeenCalledExactlyOnceWith"
-            | "toHaveBeenLastCalledWith"
-            | "toHaveBeenNthCalledWith"
-            | "toHaveBeenCalledBefore"
-            | "toHaveBeenCalledAfter"
-            | "toBeCalled"
-            | "toBeCalledTimes"
-            | "toBeCalledWith"
-            | "lastCalledWith"
-            | "nthCalledWith"
-    )
-}
-
 fn is_ordering_matcher(matcher: &str) -> bool {
     matches!(
         matcher,
@@ -1641,62 +1692,6 @@ fn is_timer_advance_name(name: &str) -> bool {
             | "runOnlyPendingTimers"
             | "tick"
     )
-}
-
-fn evaluate_smoke(assertions: &[AssertionKind]) -> Option<String> {
-    if assertions.is_empty() {
-        return Some("no assertion".to_string());
-    }
-    let mut matchers = Vec::new();
-    for assertion in assertions {
-        let AssertionKind::Expect {
-            matcher, negated, ..
-        } = assertion
-        else {
-            return None;
-        };
-        if !is_smoke_matcher(matcher, *negated) {
-            return None;
-        }
-        let label = if *negated {
-            format!("not.{matcher}")
-        } else {
-            matcher.clone()
-        };
-        matchers.push(label);
-    }
-    matchers.sort();
-    matchers.dedup();
-    Some(format!("only {}", matchers.join(", ")))
-}
-
-fn evaluate_mock_call_mirror(assertions: &[AssertionKind]) -> Option<String> {
-    if assertions.is_empty() {
-        return None;
-    }
-    let mut matchers = Vec::new();
-    for assertion in assertions {
-        let AssertionKind::Expect {
-            matcher,
-            negated,
-            subject_is_callback_double,
-        } = assertion
-        else {
-            return None;
-        };
-        if !is_mock_call_matcher(matcher) || *subject_is_callback_double {
-            return None;
-        }
-        let label = if *negated {
-            format!("not.{matcher}")
-        } else {
-            matcher.clone()
-        };
-        matchers.push(label);
-    }
-    matchers.sort();
-    matchers.dedup();
-    Some(format!("only call assertions: {}", matchers.join(", ")))
 }
 
 fn detect_awaited_real_timer(expr: &Expression<'_>) -> Option<String> {
@@ -1970,9 +1965,16 @@ impl<'a> Visit<'a> for LiteralSpans {
 #[path = "low_signal_test_doubles.rs"]
 mod doubles;
 
+#[path = "low_signal_test_integrity.rs"]
+mod integrity;
+
 #[path = "low_signal_test_queries.rs"]
 mod queries;
 
 #[cfg(test)]
 #[path = "low_signal_test_classifier_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "low_signal_test_integrity_tests.rs"]
+mod integrity_tests;

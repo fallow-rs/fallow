@@ -362,7 +362,8 @@ impl CircularDependenciesConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct LowSignalTestsConfig {
-    /// Categories to enable. When omitted, all five categories run.
+    /// Categories to enable. When omitted, all default categories run.
+    /// `unguarded-assertion-loop` runs only when listed here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
@@ -764,7 +765,7 @@ pub struct FallowConfig {
     pub test_only_exports: TestOnlyExportsConfig,
 
     #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
-    /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
+    /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`, `empty-test-body`, `discarded-test-result`, `no-production-reach`, and opt-in `unguarded-assertion-loop`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
     /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings. Each of the three has its own severity in `rules`, default `error`.
