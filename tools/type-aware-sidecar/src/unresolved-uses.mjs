@@ -12,6 +12,7 @@ import { ownerDeclaration } from "./semantic-identity.mjs";
 import { isLiteralMemberName, isRenamingKey, patternOfKey } from "./shorthand-references.mjs";
 import {
   findInstalledPackageDir,
+  isRegularFile,
   packageNameFromSpecifier,
   readJsonQuiet,
   resolveRealOrLexical,
@@ -29,8 +30,33 @@ const DEPENDENCY_FIELDS = [
 // A dependency with one of these specifiers can be a project package with
 // another name. `workspace:*` and `workspace:^1.0.0` keep the name.
 const RENAMED_LOCAL_DEPENDENCY = /^(?:link:|file:|portal:|workspace:(?:\.|@?[a-z]))/iu;
-// These causes name a file that exists and that is not a TypeScript module.
-const EXISTING_FILE_CAUSES = new Set(["no-declarations", "not-a-module"]);
+
+/** The resolved path with the separators of the platform, as {@link isWithin} expects. */
+const realPath = (file) => path.normalize(resolveRealOrLexical(file));
+
+// `path.relative` ignores case on Windows, where one directory can have paths
+// with a different case.
+const isSameDirectory = (left, right) => path.relative(left, right) === "";
+
+const JAVASCRIPT_FILE = /\.[cm]?jsx?$/u;
+const JAVASCRIPT_SUFFIXES = [".js", ".jsx", ".mjs", ".cjs"].flatMap((extension) => [
+  extension,
+  `${path.sep}index${extension}`,
+]);
+
+const isJavaScriptModule = (target) =>
+  JAVASCRIPT_FILE.test(target)
+    ? isRegularFile(target)
+    : JAVASCRIPT_SUFFIXES.some((suffix) => isRegularFile(`${target}${suffix}`));
+
+/**
+ * Whether a request for `target` can hide a use of a declaration. The target
+ * can be missing build output, or JavaScript output without declaration files.
+ * Another existing file, such as a style sheet or a script, holds no module
+ * that Fallow can miss.
+ */
+const canHideUse = (cause, target) =>
+  cause === "not-a-module" ? isJavaScriptModule(target) : cause !== "no-declarations";
 
 const isPathSpecifier = (specifier) => specifier.startsWith(".") || path.isAbsolute(specifier);
 
@@ -48,14 +74,14 @@ const typesPackageName = (name) =>
 
 /** Answer which module requests can name a declaration of the project at `root`. */
 const createPackageLookup = (root) => {
-  const realRoot = resolveRealOrLexical(root);
+  const realRoot = realPath(root);
   const manifests = new Map();
   const manifestOf = (dir) => {
     if (!manifests.has(dir)) manifests.set(dir, readJsonQuiet(path.join(dir, "package.json")));
     return manifests.get(dir);
   };
   const manifestsAbove = (file) =>
-    directoriesUpTo(realRoot, path.dirname(resolveRealOrLexical(file)))
+    directoriesUpTo(realRoot, path.dirname(realPath(file)))
       .map((dir) => ({ dir, manifest: manifestOf(dir) }))
       .filter(({ manifest }) => manifest !== null && typeof manifest === "object");
   const packagesAbove = (file) =>
@@ -77,7 +103,7 @@ const createPackageLookup = (root) => {
       return {
         names: new Set(packages.map(({ manifest }) => manifest.name)),
         nearest: packages[0]?.dir ?? realRoot,
-        dirs: new Set(packages.map(({ dir }) => dir)),
+        dirs: packages.map(({ dir }) => dir),
       };
     },
     /**
@@ -89,20 +115,17 @@ const createPackageLookup = (root) => {
     reach: ({ fileName, specifier, cause, pathTargets }) => {
       if (cause === "virtual-module") return { paths: [] };
       if (isPathSpecifier(specifier)) {
-        return {
-          paths: EXISTING_FILE_CAUSES.has(cause)
-            ? []
-            : [path.resolve(path.dirname(resolveRealOrLexical(fileName)), specifier)],
-        };
+        const target = path.resolve(path.dirname(realPath(fileName)), specifier);
+        return { paths: canHideUse(cause, target) ? [target] : [] };
       }
       if (specifier.startsWith("#")) {
         return { paths: [ownPackageDir(fileName)] };
       }
-      const paths = pathTargets.map(resolveRealOrLexical);
+      const paths = pathTargets.map(realPath);
       const name = packageNameFromSpecifier(specifier);
       if (name === null || isBuiltin(specifier)) return { paths };
       const installed = findInstalledPackageDir(path.dirname(fileName), root, name);
-      if (installed) return { paths, name, dir: resolveRealOrLexical(installed) };
+      if (installed) return { paths, name, dir: realPath(installed) };
       const specifiers = dependencySpecifiers(fileName, name);
       if (specifiers.length === 0 && paths.length === 0) paths.push(ownPackageDir(fileName));
       return { paths, name, any: specifiers.some((text) => RENAMED_LOCAL_DEPENDENCY.test(text)) };
@@ -132,7 +155,7 @@ const createModuleGapTest = (root, states) => {
           ({ any, paths, name, dir }) =>
             any ||
             names.has(name) ||
-            dirs.has(dir) ||
+            (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
             paths.some((target) => isInPackage(nearest, target)),
         ),
       );
@@ -152,6 +175,9 @@ export const createUnresolvedUses = (root, states) => {
   );
   const memberNames = new Set();
   return {
+    /** Whether {@link recordMemberReads} needs the names that `project` reads. */
+    tracksMemberReads: (project, { classMemberEntriesByName }) =>
+      projects.has(project) && classMemberEntriesByName.size > 0,
     /**
      * Record each candidate member name in `nodes` that reads a value without
      * a known type. `readSymbols` holds the symbols that each name reads.

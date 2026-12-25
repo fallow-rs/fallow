@@ -23,7 +23,7 @@ const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?|d\.[cm]?ts)$/u;
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
-const isRegularFile = (filePath) => {
+export const isRegularFile = (filePath) => {
   try {
     return statSync(filePath).isFile();
   } catch {

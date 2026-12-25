@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -60,9 +60,15 @@ const symbol = (root, kind, name, line, owner) => ({
   col: kind === "export" ? 13 : 2,
 });
 
-/** The edit blockers of the method `Store.flush` and of the export `spare`. */
-const blockers = (files) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "fallow-unresolved-uses-"));
+const CONFIGS = ["packages/app/tsconfig.json", "packages/lib/tsconfig.json"];
+
+/**
+ * The edit blockers of the method `Store.flush` and of the export `spare`.
+ * With `onlyMethod`, the request has no query for the export.
+ */
+const blockers = (files, { configs = CONFIGS, onlyMethod = false } = {}) => {
+  // The native call also expands the short directory names of Windows.
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "fallow-unresolved-uses-")));
   try {
     for (const [file, content] of Object.entries({ ...LAYOUT, ...files })) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -76,9 +82,7 @@ const blockers = (files) => {
     );
     const { results } = analyzeSemanticQueries({
       root,
-      projects: ["app", "lib"].map((name) => ({
-        absolutePath: path.join(root, "packages", name, "tsconfig.json"),
-      })),
+      projects: configs.map((file) => ({ absolutePath: path.join(root, file) })),
       evidenceLimit: 10,
       queries: [
         {
@@ -87,17 +91,17 @@ const blockers = (files) => {
           symbol: symbol(root, "class_method", "flush", 2, "Store"),
         },
         { id: 1, operation: "symbol-use", symbol: symbol(root, "export", "spare", 6) },
-      ],
+      ].slice(0, onlyMethod ? 1 : 2),
     });
     assert.deepEqual(
       results.map(({ status }) => status),
-      ["complete", "complete"],
+      onlyMethod ? ["complete"] : ["complete", "complete"],
       JSON.stringify(results),
     );
     return {
       assertion: results[0].assertion,
       flush: results[0].data.edit_blockers,
-      spare: results[1].data.edit_blockers,
+      ...(onlyMethod ? {} : { spare: results[1].data.edit_blockers }),
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -125,6 +129,22 @@ const CASES = [
     },
   ],
   ["a path to missing build output", BOTH, app('export { s } from "../../lib/dist/index.js";')],
+  [
+    "a path to build output without declaration files",
+    BOTH,
+    {
+      ...app('import { s } from "../../lib/dist/index.js"; export const n = s;'),
+      "packages/lib/dist/index.js": "export const s = 1;\n",
+    },
+  ],
+  [
+    "a path to a style sheet of the package",
+    CLEAR,
+    {
+      ...app('import s from "../../lib/src/a.css"; export const n = s;'),
+      "packages/lib/src/a.css": "",
+    },
+  ],
   [
     "an alias that the package does not declare",
     BOTH,
@@ -199,4 +219,22 @@ test("a use that the checker sees needs no blocker", () => {
   });
   assert.equal(result.assertion, "confirmed-used");
   assert.deepEqual(result.flush, []);
+});
+
+test("a shared file blocks a fix when only its second project has the unresolved import", () => {
+  const files = {
+    ...app('import { wrap } from "external"; export const n = wrap().flush();'),
+    // The first project resolves `external`, so its read of `flush` is no gap.
+    "packages/app/tsconfig.json": config({ paths: { external: ["./stubs/external.d.ts"] } }),
+    "packages/app/stubs/external.d.ts": "export declare const wrap: () => any;\n",
+    "packages/app/tsconfig.test.json": config(),
+  };
+  const [first, lib] = CONFIGS;
+  const configs = [first, "packages/app/tsconfig.test.json", lib];
+  assert.deepEqual(blockers(files), CLEAR);
+  assert.deepEqual(blockers(files, { configs }), MEMBER);
+  assert.deepEqual(blockers(files, { configs, onlyMethod: true }), {
+    assertion: NONE,
+    flush: ["unresolved-types"],
+  });
 });

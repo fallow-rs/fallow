@@ -622,7 +622,8 @@ const replaySharedFileUncertainties = (state, project, sourceFile, names, inScop
   const hasExportWork =
     (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
   const projectEntries = classMemberEntrySetForProject(state, project);
-  if (!hasExportWork && projectEntries.size === 0) return;
+  const tracksMemberReads = state.unresolvedUses.tracksMemberReads(project, state);
+  if (!hasExportWork && projectEntries.size === 0 && !tracksMemberReads) return;
   const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
   const nodes = [];
   visit(sourceFile, (node) => {
@@ -639,8 +640,9 @@ const replaySharedFileUncertainties = (state, project, sourceFile, names, inScop
   });
   if (nodes.length === 0) return;
   const symbols = project.checker.getSymbolAtLocation(nodes);
-  if (projectEntries.size > 0) {
+  if (projectEntries.size > 0 || tracksMemberReads) {
     const references = shorthandReferenceSymbols(project, nodes, symbols, state);
+    state.unresolvedUses.recordMemberReads(project, nodes, references.symbols, state);
     references.unresolved.forEach((node) =>
       recordNameUncertainty(state, projectEntries, node, inScope),
     );
