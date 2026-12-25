@@ -993,8 +993,10 @@ jobs:
         shell: powershell
         run: |
           if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Not Windows PowerShell 5: $($PSVersionTable.PSVersion)" }
-          cargo build -p fallow-cli --bin fallow
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path target/debug/fallow.exe)) {
+            cargo build -p fallow-cli --bin fallow
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           $fallow = (Resolve-Path target/debug/fallow.exe).Path
           $dir = Join-Path $env:RUNNER_TEMP 'plan-5.1'
           New-Item -ItemType Directory -Path $dir | Out-Null
@@ -1017,6 +1019,26 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  # The platform Clippy pass runs in parallel with the Windows nextest job so
+  # both finish in ~11 minutes instead of running serially for ~18 minutes.
+  windows-clippy:
+    name: Windows clippy
+    needs: changes
+    if: needs.changes.outputs.windows-rust == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: clippy
+          shared-key: windows-debug
+          save-if: 'false'
       - name: Clippy platform-specific paths
         run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
@@ -2343,7 +2365,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, instrument, linux-keychain, cache-replay]
+    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-clippy, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, instrument, linux-keychain, cache-replay]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

@@ -945,10 +945,10 @@ test("every Rust file with Windows-specific code starts a Windows CI job", () =>
 // linted on Windows, so a Windows-only clippy failure reaches main unseen.
 test("the Windows clippy step lints every crate with Windows-specific code", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
-  const clippyLine = indentedBlock(workflow, "windows-rust", 2)
+  const clippyLine = indentedBlock(workflow, "windows-clippy", 2)
     .split("\n")
     .find((line) => line.includes("cargo clippy"));
-  assert.ok(clippyLine, "the windows-rust job must run cargo clippy");
+  assert.ok(clippyLine, "the windows-clippy job must run cargo clippy");
   const linted = new Set([...clippyLine.matchAll(/-p ([\w-]+)/g)].map((match) => match[1]));
   const packageOf = (path) => {
     const manifest = readFileSync(join("crates", path.split("/")[1], "Cargo.toml"), "utf8");
@@ -976,6 +976,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   const vscodePaths = listedPaths(indentedBlock(workflow, "vscode", 12));
   const checkJob = indentedBlock(workflow, "check", 2);
   const windowsRustJob = indentedBlock(workflow, "windows-rust", 2);
+  const windowsClippyJob = indentedBlock(workflow, "windows-clippy", 2);
   const windowsDriftJob = indentedBlock(workflow, "windows-drift", 2);
   const windowsTypeAwareJob = indentedBlock(workflow, "windows-type-aware", 2);
   const vscodePackageTargetsJob = indentedBlock(workflow, "vscode-package-targets", 2);
@@ -984,6 +985,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   const aggregateJob = indentedBlock(workflow, "ci-ok", 2);
   const workflowWithoutWindowsJobs = workflow
     .replace(windowsRustJob, "")
+    .replace(windowsClippyJob, "")
     .replace(windowsDriftJob, "")
     .replace(windowsTypeAwareJob, "")
     .replace(vscodePackageTargetsJob, "")
@@ -1071,8 +1073,14 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     assert.ok(windowsRustJob.includes(group), `Windows nextest filter is missing ${group}`);
   }
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
+  assert.match(windowsClippyJob, /needs: changes/);
+  assert.equal(
+    windowsClippyJob.match(/^    if: (.+)$/m)?.[1],
+    windowsRustJob.match(/^    if: (.+)$/m)?.[1],
+  );
+  assert.match(windowsClippyJob, /runs-on: windows-latest/);
   assert.match(
-    windowsRustJob,
+    windowsClippyJob,
     /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
@@ -1109,6 +1117,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     /missing windows-audit-smoke block/,
   );
   assert.match(aggregateJob, /windows-rust/);
+  assert.match(aggregateJob, /windows-clippy/);
   assert.match(aggregateJob, /windows-drift/);
   assert.match(aggregateJob, /windows-type-aware/);
   assert.match(aggregateJob, /needs: \[[^\n]*\bzed\b[^\n]*\]/);
@@ -4660,7 +4669,8 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
       "Format",
     ],
     napi: ["Install NAPI package dependencies", "Build NAPI package", "Run NAPI smoke test"],
-    "windows-rust": ["Test Windows path and subprocess handling", "Clippy platform-specific paths"],
+    "windows-rust": ["Test Windows path and subprocess handling"],
+    "windows-clippy": ["Clippy platform-specific paths"],
     "windows-drift": [
       "Build fallow-mcp and fallow-lsp for the drift harness",
       "Test drift harness on Windows",
