@@ -49,10 +49,46 @@ pub(super) enum ExportTarget {
     From(ImportedType),
 }
 
+/// Whether a class that names a type must define a member of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Need {
+    /// Optional (`a?: T`).
+    Optional,
+    /// Required when a class `implements` the type.
+    Implementer,
+    /// `abstract` on a base class: required when a class `extends` or
+    /// `implements` the class.
+    Subclass,
+}
+
+/// One member of a declared type.
+#[derive(Debug)]
+pub(super) struct ShapeMember {
+    pub(super) name: String,
+    pub(super) need: Need,
+}
+
+impl ShapeMember {
+    fn required(name: String) -> Self {
+        Self {
+            name,
+            need: Need::Implementer,
+        }
+    }
+
+    fn need_of(is_optional: bool) -> Need {
+        if is_optional {
+            Need::Optional
+        } else {
+            Need::Implementer
+        }
+    }
+}
+
 /// The members and the parents of a type.
 #[derive(Debug, Default)]
 pub(super) struct TypeShape {
-    pub(super) members: Vec<String>,
+    pub(super) members: Vec<ShapeMember>,
     pub(super) parents: Vec<ParentType>,
     /// The type can have members that `members` and `parents` do not give.
     pub(super) is_open: bool,
@@ -611,8 +647,8 @@ impl TypeShape {
                 Self::of(inner, scope).filtered(literal_keys(keys).map(KeyFilter::Except))
             }
             ("Record", [keys, _]) => match literal_keys(keys) {
-                Some(members) => Self {
-                    members,
+                Some(keys) => Self {
+                    members: keys.into_iter().map(ShapeMember::required).collect(),
                     ..Self::default()
                 },
                 None => Self::open(),
@@ -637,7 +673,7 @@ impl TypeShape {
         let Some(filter) = filter else {
             return self;
         };
-        self.members.retain(|member| filter.keeps(member));
+        self.members.retain(|member| filter.keeps(&member.name));
         self.has_parameter_parent = false;
         for parent in &mut self.parents {
             parent.filters.push(filter.clone());
@@ -645,7 +681,7 @@ impl TypeShape {
         if self.is_open {
             match filter {
                 KeyFilter::Only(keys) => {
-                    self.members = keys;
+                    self.members = keys.into_iter().map(ShapeMember::required).collect();
                     self.is_open = false;
                 }
                 KeyFilter::Except(keys) => self.dropped.extend(keys),
@@ -679,9 +715,12 @@ impl TypeShape {
         });
     }
 
-    fn add_key(&mut self, key: &PropertyKey<'_>, names: &FileNames) {
+    fn add_key(&mut self, key: &PropertyKey<'_>, names: &FileNames, need: Need) {
         if let Some(name) = key.static_name() {
-            self.members.push(name.text().into_owned());
+            self.members.push(ShapeMember {
+                name: name.text().into_owned(),
+                need,
+            });
             return;
         }
         let Some(expression) = key.as_expression() else {
@@ -692,7 +731,10 @@ impl TypeShape {
             return;
         }
         match names.constants.get(&path) {
-            Some(Some(value)) => self.members.push(value.clone()),
+            Some(Some(value)) => self.members.push(ShapeMember {
+                name: value.clone(),
+                need,
+            }),
             Some(None) => {}
             None => self.is_open = true,
         }
@@ -701,8 +743,12 @@ impl TypeShape {
     fn add_signatures(&mut self, signatures: &[TSSignature<'_>], names: &FileNames) {
         for signature in signatures {
             match signature {
-                TSSignature::TSPropertySignature(property) => self.add_key(&property.key, names),
-                TSSignature::TSMethodSignature(method) => self.add_key(&method.key, names),
+                TSSignature::TSPropertySignature(property) => {
+                    self.add_key(&property.key, names, ShapeMember::need_of(property.optional));
+                }
+                TSSignature::TSMethodSignature(method) => {
+                    self.add_key(&method.key, names, ShapeMember::need_of(method.optional));
+                }
                 TSSignature::TSIndexSignature(_) => self.is_open = true,
                 TSSignature::TSCallSignatureDeclaration(_)
                 | TSSignature::TSConstructSignatureDeclaration(_) => {}
@@ -722,7 +768,7 @@ impl TypeShape {
                     None => parameter.readonly || parameter.r#override,
                 })
                 .filter_map(|parameter| parameter.pattern.get_identifier_name())
-                .map(|name| name.to_string()),
+                .map(|name| ShapeMember::required(name.to_string())),
         );
     }
 
@@ -734,19 +780,27 @@ impl TypeShape {
             }
         }
         for element in &class.body.body {
-            let (key, is_static, accessibility) = match element {
+            let (key, is_static, is_optional, accessibility) = match element {
                 ClassElement::MethodDefinition(method) => {
                     if method.kind == MethodDefinitionKind::Constructor {
                         self.add_parameter_properties(&method.value.params);
                         continue;
                     }
-                    (&method.key, method.r#static, method.accessibility)
+                    (
+                        &method.key,
+                        method.r#static,
+                        method.optional,
+                        method.accessibility,
+                    )
                 }
-                ClassElement::PropertyDefinition(property) => {
-                    (&property.key, property.r#static, property.accessibility)
-                }
+                ClassElement::PropertyDefinition(property) => (
+                    &property.key,
+                    property.r#static,
+                    property.optional,
+                    property.accessibility,
+                ),
                 ClassElement::AccessorProperty(accessor) => {
-                    (&accessor.key, accessor.r#static, accessor.accessibility)
+                    (&accessor.key, accessor.r#static, false, accessor.accessibility)
                 }
                 ClassElement::TSIndexSignature(_) => {
                     self.is_open = true;
@@ -755,7 +809,12 @@ impl TypeShape {
                 ClassElement::StaticBlock(_) => continue,
             };
             if !is_static && accessibility != Some(TSAccessibility::Private) {
-                self.add_key(key, names);
+                let need = if element.is_abstract() {
+                    Need::Subclass
+                } else {
+                    ShapeMember::need_of(is_optional)
+                };
+                self.add_key(key, names, need);
             }
         }
     }

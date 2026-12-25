@@ -1,9 +1,12 @@
-//! Class members that a type of an installed package requires.
+//! Class members that a package type or an abstract project base class
+//! requires.
 //!
 //! Code in a package calls the members of an interface or a base class that
-//! the package declares. No project file reads them, so they look unused. This
-//! module finds each package type in the heritage of a class, also through a
-//! project interface, a project base class and a re-export.
+//! the package declares, and a project base class calls its `abstract`
+//! members. No call site on the subclass reads them, so they look unused. This
+//! module finds each package type and abstract base member in the heritage of
+//! a class, also through a project interface, a project base class and a
+//! re-export.
 //!
 //! The declaration file of the package gives the member names. A member that
 //! it does not name is still reported. When a package interface is not
@@ -19,7 +22,9 @@
 use std::sync::{Arc, OnceLock};
 
 use super::ancestor_heritage::project_parents;
-use super::declaration_file::{DeclarationFile, ImportedType, KeyFilter, ParentTarget, TypeShape};
+use super::declaration_file::{
+    DeclarationFile, ImportedType, KeyFilter, Need, ParentTarget, TypeShape,
+};
 use super::external_override::is_external_target;
 use super::lifecycle::has_built_in_hooks;
 use super::package_declarations::{PackageDeclarations, TypeMembers};
@@ -30,16 +35,17 @@ use fallow_types::extract::{ClassHeritageInfo, ImportedName};
 /// The most project types that the walk for one class visits.
 const MAX_WALK_NODES: usize = 256;
 
-/// The members that package types require from one class.
+/// The members that package types and abstract base classes require from one
+/// class.
 #[derive(Debug, Default)]
 pub(super) struct PackageContract {
     required: TypeMembers,
 }
 
 impl PackageContract {
-    /// Whether code in a package can use `member`, so that a finding on it is
-    /// not certain. A type constrains instance members only, and an interface
-    /// has no protected members.
+    /// Whether a package or an abstract base class requires `member`, so that
+    /// a finding on it is not certain. A type constrains instance members
+    /// only, and an interface has no protected members.
     pub(super) fn keeps(&self, member: &MemberInfo) -> bool {
         !member.is_static
             && (self.required.names.contains(&member.name)
@@ -219,6 +225,10 @@ impl Reach {
             filters: [&self.filters, filters].concat(),
         }
     }
+
+    fn requires(&self, need: Need) -> bool {
+        self.heritage == Heritage::Base && need == Need::Subclass
+    }
 }
 
 /// The walk from the heritage of a class to the package types behind it.
@@ -320,8 +330,7 @@ impl<'a> ContractWalk<'_, 'a> {
     }
 
     /// Follow the heritage of the type or the class `name` that a project file
-    /// declares. The required members of a project type are not a package
-    /// contract, so they count elsewhere.
+    /// declares, and collect its required abstract base members.
     fn add_declared(
         &mut self,
         file: FileId,
@@ -334,14 +343,14 @@ impl<'a> ContractWalk<'_, 'a> {
                 heritage: Heritage::Interface,
                 filters: reach.filters.clone(),
             };
-            self.add_parents(file, declared, name, implements, &interface);
+            self.add_shape(file, declared, name, implements, &interface);
         }
         if let Some(shape) = declared.types.get(name) {
-            self.add_parents(file, declared, name, shape, reach);
+            self.add_shape(file, declared, name, shape, reach);
         }
     }
 
-    fn add_parents(
+    fn add_shape(
         &mut self,
         file: FileId,
         declared: &DeclarationFile,
@@ -349,6 +358,12 @@ impl<'a> ContractWalk<'_, 'a> {
         shape: &TypeShape,
         reach: &Reach,
     ) {
+        let required = shape
+            .members
+            .iter()
+            .filter(|member| reach.requires(member.need))
+            .map(|member| member.name.as_str());
+        self.required.add_names(required, &reach.filters);
         for parent in &shape.parents {
             let reach = reach.through(&parent.filters);
             match &parent.target {
@@ -363,7 +378,7 @@ impl<'a> ContractWalk<'_, 'a> {
                         .is_some_and(|target| target.has_parameter_parent)
                     {
                         for argument in &parent.arguments {
-                            self.add_parents(file, declared, scope, argument, &reach);
+                            self.add_shape(file, declared, scope, argument, &reach);
                         }
                     }
                     self.add_local(file, &name, &reach);

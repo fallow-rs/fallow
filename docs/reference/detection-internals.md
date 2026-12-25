@@ -349,13 +349,16 @@ error by suppressing a downstream detector.
   follows these edges, in the same module and through imports, so a class also
   keeps the required members that the interface inherits (issue #5299). A
   qualified parent name (`extends NS.Y`) is not followed.
-- A class member that a type of an installed package requires is used, because
-  code in the package calls it (issue #7231). `members/package_contracts.rs`
-  follows `implements` and `extends` from the class to the package import,
-  also through a project interface, a project base class and a re-export.
-  `members/package_declarations.rs` then reads the declaration file, which
-  `resolve_type_declaration` finds. This runs only for a member that is about
-  to be reported, so a project without such a member reads no declaration file.
+- A class member that a type of an installed package or an `abstract` project
+  base class requires is used (issue #7231). `members/package_contracts.rs`
+  follows `implements` and `extends` from the class to each project base class
+  and package import, also through a project interface, a project base class
+  and a re-export. A subclass keeps each member that an `abstract` project
+  base class requires (including `protected` members). Concrete base members
+  stay reported when unused. `members/package_declarations.rs` then reads the
+  declaration file, which `resolve_type_declaration` finds. This runs only for
+  a member that is about to be reported, so a project without such a member
+  reads no declaration file.
   - The class keeps the members that the type names, optional members included.
     It keeps no `static` member. Each other member is still reported.
   - The walk follows type aliases, intersections, `Partial`, `Required` and
