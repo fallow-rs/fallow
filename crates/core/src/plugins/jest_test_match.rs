@@ -26,32 +26,38 @@ pub(super) fn rules(
 
     let mut rules = Vec::new();
     for dir in roots {
-        let mut excluded = Vec::new();
-        // Later negative globs exclude a match. A later positive glob can
-        // select the file again.
-        for raw in patterns.iter().rev() {
-            let negative = raw.starts_with('!') && !raw.starts_with("!(");
-            let raw = if negative { &raw[1..] } else { raw };
-            for pattern in alternatives(raw) {
-                let glob = if let Some(rest) = pattern.strip_prefix("<rootDir>") {
-                    let path =
-                        config_parser::lexical_normalize(&dir.join(rest.trim_start_matches('/')));
-                    let Ok(relative) = path.strip_prefix(root) else {
-                        continue;
-                    };
-                    relative.to_string_lossy().replace('\\', "/")
-                } else {
-                    super::super::normalize_entry_pattern(pattern)
-                };
-                if negative {
-                    excluded.push(glob);
-                } else {
-                    rules.push(include_rule(&glob).with_excluded_extglobs(&excluded));
-                }
+        add_patterns(&mut rules, patterns, &dir, root);
+    }
+    rules
+}
+
+fn add_patterns(rules: &mut Vec<PathRule>, patterns: &[String], dir: &Path, root: &Path) {
+    let mut excluded = Vec::new();
+    // Later negative globs exclude a match. A later positive glob can
+    // select the file again.
+    for raw in patterns.iter().rev() {
+        let negative = raw.starts_with('!') && !raw.starts_with("!(");
+        let raw = if negative { &raw[1..] } else { raw };
+        for glob in alternatives(raw)
+            .into_iter()
+            .filter_map(|pattern| package_glob(pattern, dir, root))
+        {
+            if negative {
+                excluded.push(glob);
+            } else {
+                rules.push(include_rule(&glob).with_excluded_extglobs(&excluded));
             }
         }
     }
-    rules
+}
+
+fn package_glob(pattern: String, dir: &Path, root: &Path) -> Option<String> {
+    let Some(rest) = pattern.strip_prefix("<rootDir>") else {
+        return Some(super::super::normalize_entry_pattern(pattern));
+    };
+    let path = config_parser::lexical_normalize(&dir.join(rest.trim_start_matches('/')));
+    let relative = path.strip_prefix(root).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// The shared matcher approximates `+(spec|test)` with `{spec,test}*`.
