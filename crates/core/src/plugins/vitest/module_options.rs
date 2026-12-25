@@ -240,4 +240,31 @@ mod tests {
             result.referenced_dependencies
         );
     }
+
+    #[test]
+    fn unanchored_extensionless_path_resolve_credits_local_file_not_package() {
+        let root = std::env::temp_dir().join("fallow-vitest-unanchored-resolve");
+        let result = super::super::VitestPlugin.resolve_fixture(
+            &root.join("vitest.config.ts"),
+            r#"
+            import path from "node:path";
+
+            export default {
+                test: {
+                    snapshotSerializers: [path.resolve("test/serializer")],
+                },
+            };
+            "#,
+            &root,
+        );
+        assert_eq!(result.setup_files, [root.join("test/serializer")]);
+        assert!(
+            !result
+                .referenced_dependencies
+                .iter()
+                .any(|dependency| dependency == "test"),
+            "path.resolve must not credit 'test' as a package: {:?}",
+            result.referenced_dependencies
+        );
+    }
 }

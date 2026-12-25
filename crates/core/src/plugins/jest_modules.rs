@@ -217,4 +217,57 @@ mod tests {
             result.referenced_dependencies
         );
     }
+
+    #[test]
+    fn unanchored_path_calls_resolve_as_local_files_not_packages() {
+        let (root, result) = resolve(
+            r#"const path = require("node:path");
+            module.exports = {
+                snapshotSerializers: [
+                    path.join(process.cwd(), "config/serializer.js"),
+                    path.resolve("config/other-serializer.js"),
+                ],
+            };"#,
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("config/serializer.js"),
+                root.join("config/other-serializer.js"),
+            ]
+        );
+        assert!(
+            !result
+                .referenced_dependencies
+                .iter()
+                .any(|dependency| dependency == "config"),
+            "path calls must not credit 'config' as a package: {:?}",
+            result.referenced_dependencies
+        );
+    }
+
+    #[test]
+    fn require_resolve_anchors_relative_paths_at_config_dir_and_keeps_packages() {
+        let root = std::env::temp_dir().join("fallow-jest-nested-require-resolve");
+        let config_path = root.join("config/jest/jest.config.js");
+        let result = JestPlugin.resolve_fixture(
+            &config_path,
+            r#"module.exports = {
+                rootDir: "../..",
+                transform: {
+                    "\\.ts$": require.resolve("./transform.js"),
+                    "\\.js$": require.resolve("some-pkg"),
+                },
+            };"#,
+            &root,
+        );
+        assert_eq!(result.setup_files, [root.join("config/jest/transform.js")]);
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"some-pkg".to_string()),
+            "bare require.resolve must still credit package: {:?}",
+            result.referenced_dependencies
+        );
+    }
 }
