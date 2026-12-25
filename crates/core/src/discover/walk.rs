@@ -1080,11 +1080,13 @@ fn build_source_walk_builder(
     let ignore_workspaces = ignore_workspaces.clone();
     let file_types = walk_file_types();
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
+        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+        if is_dir && entry.depth() > 0 && entry.file_name() == OsStr::new("node_modules") {
+            return false;
+        }
         let relative =
             fallow_types::strip_path_prefix(entry.path(), &root).unwrap_or_else(|| entry.path());
-        if entry.file_type().is_some_and(|ft| ft.is_dir())
-            && ignore_workspaces.is_prunable_relative(relative)
-        {
+        if is_dir && ignore_workspaces.is_prunable_relative(relative) {
             return false;
         }
         if walk_skips_file(file_types, entry) && !bin_scripts.admits(relative) {
@@ -1093,17 +1095,15 @@ fn build_source_walk_builder(
         if is_allowed_hidden_with_scopes(entry, &scopes) {
             return true;
         }
-        // A `!` entry in `ignorePatterns` that can match a file in this hidden
-        // directory opens it (issue #2452). The visitor then keeps only the
-        // files an exception matches.
+        // A `!` entry in `ignorePatterns` opens a hidden dir (issue #2452).
         if ignore_patterns.has_exceptions()
-            && entry.file_type().is_some_and(|ft| ft.is_dir())
+            && is_dir
             && !ignore_workspaces.is_ignored_relative(relative)
             && ignore_patterns.admits_hidden_dir(relative)
         {
             return true;
         }
-        if entry.file_type().is_some_and(|ft| ft.is_dir())
+        if is_dir
             && !ignore_workspaces.is_ignored_relative(relative)
             && let Ok(mut collected) = sink.lock()
         {

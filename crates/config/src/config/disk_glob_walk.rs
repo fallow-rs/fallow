@@ -166,13 +166,19 @@ impl RecursiveGlobWalk {
             Segment::Recursive => {
                 let last = index + 1 == self.segments.len();
                 for entry in read_entries(folder) {
-                    if entry.is_dir {
+                    let skip_recursive =
+                        entry.is_dir && (entry.name == "node_modules" || entry.name == ".git");
+                    if entry.is_dir && !skip_recursive {
                         if last {
                             self.ready.push_back(entry.path.clone());
                         }
                         self.queue(&entry, index, &mut queued);
                     }
-                    if !last && self.segments[index + 1].matches_name(&entry.name) {
+                    if !last
+                        && self.segments[index + 1].matches_name(&entry.name)
+                        && (!skip_recursive
+                            || matches!(self.segments[index + 1], Segment::Literal(_)))
+                    {
                         self.advance(entry, index + 2, &mut queued);
                     }
                 }
