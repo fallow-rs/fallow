@@ -5,8 +5,9 @@ use oxc_ast::Comment;
 
 use crate::parse::{bare_jsdoc_tag_end, is_ident_char};
 
-/// Scan JSDoc comments for `import('./path').Member` type expressions and
-/// `@import` tags, and push them onto `imports` as type-only imports.
+/// Scan JSDoc comments for `import('./path').Member` type expressions,
+/// `typeof import('./path')` module types, and `@import` tags, and push them
+/// onto `imports` as type-only imports.
 ///
 /// JSDoc supports referencing types from other modules via `import()` expressions
 /// embedded in tag annotations, e.g.:
@@ -320,13 +321,19 @@ fn take_js_identifier(text: &str) -> Option<(&str, &str)> {
     Some(text.split_at(end))
 }
 
-/// Parse a single JSDoc comment body for `import('...').Member` expressions.
+/// Parse a single JSDoc comment body for `import('...').Member` and
+/// `typeof import('...')` expressions.
 ///
 /// Matches both single and double quoted path literals and extracts the first
 /// identifier segment after `)\.` as the imported member name. Nested member
 /// access (`import('./x').ns.Foo`) yields `ns` as the imported name, which is
 /// correct for fallow's syntactic analysis since the resolver still adds the
 /// edge to the target module.
+///
+/// A `typeof import('...')` without a member qualifier gives the type of the
+/// whole module. Literal bracket keys (`(typeof import('./x'))['a' | 'b']`)
+/// credit those keys, and every other unqualified `typeof import('...')` form
+/// credits the namespace and default exports of the target module.
 pub fn scan_jsdoc_imports_in(body: &str, imports: &mut Vec<ImportInfo>) {
     let bytes = body.as_bytes();
     let mut cursor = 0;
@@ -339,10 +346,15 @@ pub fn scan_jsdoc_imports_in(body: &str, imports: &mut Vec<ImportInfo>) {
     while let Some(rel) = body[cursor..].find("import(") {
         let import_pos = cursor + rel;
         advance_jsdoc_brace_stack(bytes, &mut brace_stack, &mut scanned, import_pos);
-        if !is_inside_jsdoc_type_brace_group(bytes, import_pos, brace_stack.last().copied()) {
+        let open_brace = brace_stack.last().copied();
+        let typeof_info = open_brace
+            .and_then(|brace| preceding_jsdoc_typeof_parens(bytes, brace + 1, import_pos));
+        let expr_start = typeof_info.map_or(import_pos, |(_, start)| start);
+        if !is_inside_jsdoc_type_brace_group(bytes, expr_start, open_brace) {
             cursor = import_pos + "import(".len();
             continue;
         }
+        let typeof_parens = typeof_info.map(|(parens, _)| parens);
         let open = import_pos + "import(".len();
         match locate_jsdoc_import_path(body, bytes, open) {
             JsdocImportScan::Stop => break,
@@ -350,8 +362,143 @@ pub fn scan_jsdoc_imports_in(body: &str, imports: &mut Vec<ImportInfo>) {
                 cursor = next;
             }
             JsdocImportScan::Found { path, after_paren } => {
-                cursor = resolve_jsdoc_import(body, bytes, after_paren, path, imports);
+                cursor =
+                    resolve_jsdoc_import(body, bytes, after_paren, path, typeof_parens, imports);
             }
+        }
+    }
+}
+
+/// If `typeof` directly precedes `import(` inside the enclosing brace group
+/// (separated by JSDoc spacing), return the count of `(` directly wrapping
+/// that `typeof` expression and the byte offset where the expression starts.
+fn preceding_jsdoc_typeof_parens(
+    bytes: &[u8],
+    min_pos: usize,
+    import_pos: usize,
+) -> Option<(usize, usize)> {
+    let end = skip_jsdoc_spacing_back(bytes, min_pos, import_pos);
+    // Require at least one separator byte so `typeofimport(` does not match.
+    if end == import_pos {
+        return None;
+    }
+    let keyword_start = end.checked_sub(b"typeof".len())?;
+    if keyword_start < min_pos || &bytes[keyword_start..end] != b"typeof" {
+        return None;
+    }
+    if keyword_start > min_pos {
+        let before = bytes[keyword_start - 1];
+        if is_ident_char(before) || before == b'$' {
+            return None;
+        }
+    }
+    // Count wrapping `(` before `typeof` so `(typeof import('./a'))['k']`
+    // can match its closing `)` before `[`.
+    let mut parens = 0;
+    let mut pos = keyword_start;
+    loop {
+        let next = skip_jsdoc_spacing_back(bytes, min_pos, pos);
+        if next > min_pos && bytes[next - 1] == b'(' {
+            parens += 1;
+            pos = next - 1;
+        } else {
+            break;
+        }
+    }
+    Some((parens, pos))
+}
+
+/// Walk backward from `pos` (stopping at `min_pos`), skipping ASCII whitespace
+/// and leading `*` markers on JSDoc continuation lines.
+fn skip_jsdoc_spacing_back(bytes: &[u8], min_pos: usize, mut pos: usize) -> usize {
+    while pos > min_pos {
+        match bytes[pos - 1] {
+            b' ' | b'\t' | b'\r' | b'\n' => pos -= 1,
+            b'*' => {
+                // Only treat `*` as JSDoc line decoration when preceded solely
+                // by horizontal whitespace back to a newline.
+                let mut line_pos = pos - 1;
+                while line_pos > min_pos && matches!(bytes[line_pos - 1], b' ' | b'\t' | b'\r') {
+                    line_pos -= 1;
+                }
+                if line_pos > min_pos && bytes[line_pos - 1] == b'\n' {
+                    pos = line_pos - 1;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    pos
+}
+
+/// Walk forward from `pos`, skipping ASCII whitespace and leading `*` markers
+/// on JSDoc continuation lines.
+fn skip_jsdoc_spacing_forward(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b' ' | b'\t' | b'\r' => pos += 1,
+            b'\n' => {
+                pos += 1;
+                while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r') {
+                    pos += 1;
+                }
+                if pos < bytes.len() && bytes[pos] == b'*' {
+                    pos += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    pos
+}
+
+/// Parse an indexed access `["a"]` or `['a' | 'b']` after `typeof import(...)`
+/// (with up to `max_parens` closing `)` before `[`). Returns the deduplicated
+/// literal keys and the cursor just after `]`, or `None` when the index is not
+/// a string literal or union of string literals.
+fn parse_jsdoc_indexed_keys<'a>(
+    body: &'a str,
+    bytes: &[u8],
+    after_paren: usize,
+    max_parens: usize,
+) -> Option<(Vec<&'a str>, usize)> {
+    let mut pos = skip_jsdoc_spacing_forward(bytes, after_paren);
+    let mut consumed_parens = 0;
+    while consumed_parens < max_parens && pos < bytes.len() && bytes[pos] == b')' {
+        consumed_parens += 1;
+        pos = skip_jsdoc_spacing_forward(bytes, pos + 1);
+    }
+    if pos >= bytes.len() || bytes[pos] != b'[' {
+        return None;
+    }
+    pos = skip_jsdoc_spacing_forward(bytes, pos + 1);
+    if bytes.get(pos) == Some(&b'|') {
+        pos = skip_jsdoc_spacing_forward(bytes, pos + 1);
+    }
+    let mut keys = Vec::new();
+    loop {
+        let quote = *bytes.get(pos)?;
+        if quote != b'\'' && quote != b'"' {
+            return None;
+        }
+        let key_start = pos + 1;
+        let rel_close = body[key_start..].find(quote as char)?;
+        let key = &body[key_start..key_start + rel_close];
+        if key.is_empty() {
+            return None;
+        }
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+        pos = skip_jsdoc_spacing_forward(bytes, key_start + rel_close + 1);
+        match bytes.get(pos).copied() {
+            Some(b'|') => {
+                pos = skip_jsdoc_spacing_forward(bytes, pos + 1);
+            }
+            Some(b']') => return Some((keys, pos + 1)),
+            _ => return None,
         }
     }
 }
@@ -400,44 +547,65 @@ fn locate_jsdoc_import_path<'a>(body: &'a str, bytes: &[u8], open: usize) -> Jsd
     if j >= bytes.len() || bytes[j] != b')' {
         return JsdocImportScan::Skip(path_end + 1);
     }
-    j += 1;
-    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-        j += 1;
-    }
+    j = skip_jsdoc_spacing_forward(bytes, j + 1);
     JsdocImportScan::Found {
         path,
         after_paren: j,
     }
 }
 
-/// Resolve the imported name after the `)` (member access -> `Named`, otherwise
-/// `SideEffect`), push the `ImportInfo`, and return the next scan cursor.
+/// Resolve the imported name after the `)` (member access -> `Named`,
+/// unqualified `typeof import(...)` -> indexed keys or whole-module
+/// `Namespace` + `Default`, otherwise `SideEffect`), push the `ImportInfo`
+/// records, and return the next scan cursor.
 fn resolve_jsdoc_import(
     body: &str,
     bytes: &[u8],
     after_paren: usize,
     path: &str,
+    typeof_parens: Option<usize>,
     imports: &mut Vec<ImportInfo>,
 ) -> usize {
     let mut j = after_paren;
-    if j >= bytes.len() || bytes[j] != b'.' {
-        imports.push(jsdoc_type_import(path, ImportedName::SideEffect));
-        return after_paren;
-    }
-    j += 1;
-    let name_start = j;
-    while j < bytes.len() && is_ident_char(bytes[j]) {
+    if j < bytes.len() && bytes[j] == b'.' {
         j += 1;
+        let name_start = j;
+        while j < bytes.len() && is_ident_char(bytes[j]) {
+            j += 1;
+        }
+        if name_start == j {
+            return after_paren;
+        }
+        let member = &body[name_start..j];
+        imports.push(jsdoc_type_import(
+            path,
+            ImportedName::Named(member.to_string()),
+        ));
+        return j;
     }
-    if name_start == j {
+
+    if let Some(max_parens) = typeof_parens {
+        if let Some((keys, next_cursor)) =
+            parse_jsdoc_indexed_keys(body, bytes, after_paren, max_parens)
+        {
+            for key in keys {
+                imports.push(jsdoc_type_import(
+                    path,
+                    ImportedName::Named(key.to_string()),
+                ));
+            }
+            return next_cursor;
+        }
+        // The namespace record credits each named export, and the default
+        // record credits the default export, matching TypeScript's
+        // `typeof import(...)` whole-module use in `import_type_uses`.
+        imports.push(jsdoc_type_import(path, ImportedName::Namespace).with_type_only_star(true));
+        imports.push(jsdoc_type_import(path, ImportedName::Default).with_type_only_star(true));
         return after_paren;
     }
-    let member = &body[name_start..j];
-    imports.push(jsdoc_type_import(
-        path,
-        ImportedName::Named(member.to_string()),
-    ));
-    j
+
+    imports.push(jsdoc_type_import(path, ImportedName::SideEffect));
+    after_paren
 }
 
 /// Build a type-only `ImportInfo` for a JSDoc `import('...')` reference or
