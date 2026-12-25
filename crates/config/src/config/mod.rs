@@ -39,6 +39,7 @@ mod rule_groups;
 mod rules;
 mod run_plan;
 mod similar_code;
+mod tracked_deserializer;
 mod type_aware;
 mod used_class_members;
 mod workspace_settings;

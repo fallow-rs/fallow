@@ -2508,6 +2508,139 @@ fn unknown_override_field_error_names_path_once_and_hints_at_jsonc() {
     );
 }
 
+#[test]
+#[cfg_attr(miri, ignore)]
+fn type_error_names_config_key_for_json_and_toml() {
+    let dir = test_dir("type-error-key-name");
+
+    let json_path = dir.path().join(".fallowrc.json");
+    std::fs::write(&json_path, r#"{ "ignoreDependencies": 17.5 }"#).unwrap();
+    let err = FallowConfig::load(&json_path)
+        .expect_err("wrong type must fail")
+        .to_string();
+    assert!(
+        err.contains("ignoreDependencies"),
+        "JSON type error should name key: {err}"
+    );
+
+    let toml_path = dir.path().join("fallow.toml");
+    std::fs::write(&toml_path, "ignoreDependencies = 17.5\n").unwrap();
+    let err = FallowConfig::load(&toml_path)
+        .expect_err("wrong type must fail")
+        .to_string();
+    assert!(
+        err.contains("ignoreDependencies"),
+        "TOML type error should name key: {err}"
+    );
+
+    std::fs::write(&json_path, r#"{"rules": {"unused-export": "fatal"}}"#).unwrap();
+    let err = FallowConfig::load(&json_path)
+        .expect_err("invalid rule variant must fail")
+        .to_string();
+    assert!(
+        err.contains("rules.unused-export"),
+        "nested error should name dotted key path: {err}"
+    );
+
+    std::fs::write(&json_path, r#"{"flags": {"zz": 1}}"#).unwrap();
+    let err = FallowConfig::load(&json_path)
+        .expect_err("unknown nested field must fail")
+        .to_string();
+    assert!(
+        err.contains("flags") && err.contains("unknown field `zz`"),
+        "unknown nested field error should name enclosing key: {err}"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore)]
+fn tuple_with_extra_elements_fails_with_key_path() {
+    let dir = test_dir("tuple-extra-elements");
+    let json_path = dir.path().join(".fallowrc.json");
+    std::fs::write(
+        &json_path,
+        r#"{"sharedStateAllowlist":[["window","a","EXTRA"]]}"#,
+    )
+    .unwrap();
+
+    let err = FallowConfig::load(&json_path)
+        .expect_err("tuple with trailing element must fail")
+        .to_string();
+    assert!(
+        err.contains("sharedStateAllowlist[0]")
+            && err.contains("invalid length 3, expected fewer elements in array"),
+        "tuple error should report key path and invalid length: {err}"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore)]
+fn error_detail_does_not_duplicate_key_prefix() {
+    let dir = test_dir("no-duplicate-key-prefix");
+    let json_path = dir.path().join(".fallowrc.json");
+
+    std::fs::write(&json_path, r#"{"similarCode": {"threshold": 2.0}}"#).unwrap();
+    let err = FallowConfig::load(&json_path)
+        .expect_err("out-of-range similarCode.threshold must fail")
+        .to_string();
+    assert!(
+        err.contains("similarCode.threshold must be"),
+        "expected threshold error: {err}"
+    );
+    assert!(
+        !err.contains("similarCode.threshold: similarCode.threshold"),
+        "key prefix must not be duplicated: {err}"
+    );
+
+    std::fs::write(&json_path, r#"{"duplication": {"minTokens": 0}}"#).unwrap();
+    let err = FallowConfig::load(&json_path)
+        .expect_err("zero duplication.minTokens must fail")
+        .to_string();
+    assert!(
+        err.contains("duplication.minTokens must be"),
+        "expected minTokens error: {err}"
+    );
+    assert!(
+        !err.contains("duplication.minTokens: duplication.minTokens"),
+        "key prefix must not be duplicated: {err}"
+    );
+
+    assert_eq!(
+        format_tracked_error(Some("foo"), "fooBar must be positive".to_owned()),
+        "foo: fooBar must be positive"
+    );
+    assert_eq!(
+        format_tracked_error(Some("foo"), "foo: invalid".to_owned()),
+        "foo: invalid"
+    );
+    assert_eq!(
+        format_tracked_error(Some("foo"), "foo must be positive".to_owned()),
+        "foo must be positive"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore)]
+fn empty_or_comment_only_json_config_reports_empty_file_message() {
+    let dir = test_dir("empty-json-config");
+    let json_path = dir.path().join(".fallowrc.json");
+
+    for content in ["", "   \n", "// only a comment\n", "/* block comment */"] {
+        std::fs::write(&json_path, content).unwrap();
+        let err = FallowConfig::load(&json_path)
+            .expect_err("empty JSON config must fail")
+            .to_string();
+        assert!(
+            err.contains("empty") && err.contains("{}"),
+            "empty JSON config should mention empty file and `{{}}` (content={content:?}): {err}"
+        );
+        assert!(
+            !err.contains("FallowConfig"),
+            "empty JSON config error should not leak internal Rust struct name: {err}"
+        );
+    }
+}
+
 // ------------------------------------------------------------------
 // FallowConfig::load: threshold override validation failure
 // (covers lines 921-927)
