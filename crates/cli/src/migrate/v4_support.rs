@@ -7,8 +7,8 @@ use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
     CONFIG_FILE_NAMES, ConfigFormat, DuplicationConfig, FallowConfig, OutputFormat,
     PlannedAnalysis, RegressionBaseline, RunCommand, RunRequest,
-    closest_known_rule_name as closest_rule_name, discover_workspaces_with_patterns, jsonc,
-    render_config_edits, replacement_rule_code, toml_input, yaml,
+    closest_known_rule_name as closest_rule_name, discover_workspaces_with_patterns,
+    is_code_config_path, jsonc, render_config_edits, replacement_rule_code, toml_input, yaml,
 };
 use fallow_config::{ConfigOverride, DetectionMode, ProductionAnalysis, ResolvedNormalization};
 use fallow_engine::baseline::BaselineFile;

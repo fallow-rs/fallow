@@ -500,9 +500,14 @@ fn code_config_audit_detects_weakening_through_read_json_and_handles_comment_edi
     .unwrap();
 
     let git = |args: &[&str]| {
+        let empty_config = tempfile::NamedTempFile::new().expect("create empty git config");
         let status = Command::new("git")
             .current_dir(root)
             .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_GLOBAL", empty_config.path())
+            .env("GIT_CONFIG_SYSTEM", empty_config.path())
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.com")
             .env("GIT_COMMITTER_NAME", "Test")

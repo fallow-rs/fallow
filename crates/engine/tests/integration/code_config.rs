@@ -19,11 +19,14 @@ use fallow_engine::programmatic::{
 use fallow_engine::project_config::eval_count;
 
 fn git(root: &Path, args: &[&str]) {
+    let empty_config = tempfile::NamedTempFile::new().expect("create empty git config");
     let status = Command::new("git")
         .args(args)
         .current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_GLOBAL", empty_config.path())
+        .env("GIT_CONFIG_SYSTEM", empty_config.path())
         .status()
         .expect("git should run");
     assert!(status.success(), "git {args:?} failed");

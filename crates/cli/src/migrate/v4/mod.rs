@@ -631,7 +631,7 @@ fn select_static_config(
     let Some(path) = plan.select_config(explicit)? else {
         return Ok(None);
     };
-    if fallow_config::is_code_config_path(&path) {
+    if support::is_code_config_path(&path) {
         return Err(format!(
             "cannot migrate code config '{}': edit JavaScript or TypeScript configs manually",
             path.display()
