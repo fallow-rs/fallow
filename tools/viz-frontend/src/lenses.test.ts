@@ -31,6 +31,9 @@ describe("lens registry", () => {
     expect(parseLens("boundaries")).toBe("architecture");
     expect(parseLens("hotspots")).toBe("health");
     expect(parseLens("unknown")).toBeNull();
+    expect(parseLens("toString")).toBeNull();
+    expect(parseLens("constructor")).toBeNull();
+    expect(parseLens("__proto__")).toBeNull();
     expect(parseSecondaryAnalysis("flags")).toBe("feature_flags");
     expect(parseSecondaryAnalysis("dependencies")).toBe("dependencies");
   });

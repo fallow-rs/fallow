@@ -66,6 +66,13 @@ describe("visualization URL state", () => {
     expect(appState.lens).toBe("overview");
   });
 
+  it("ignores Object.prototype keys in the lens hash parameter", () => {
+    const appState = state();
+    applyHash(appState, "#lens=toString");
+
+    expect(appState.lens).toBe("overview");
+  });
+
   it("clears file and drill selection when a navigated hash omits them", () => {
     const appState = state();
     appState.drillPath = "src";
