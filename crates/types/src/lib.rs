@@ -1,7 +1,8 @@
 //! Shared types for fallow.
 //!
-//! This crate contains type definitions used across multiple fallow crates
-//! (core, CLI, LSP). It has no analysis logic, only data structures.
+//! This crate contains type definitions and lightweight serialization and path
+//! helpers shared across multiple fallow crates (core, CLI, LSP). It has no
+//! analysis logic.
 //!
 //! User documentation for fallow is on [fallow.tools](https://fallow.tools/docs/).
 

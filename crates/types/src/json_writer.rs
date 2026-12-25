@@ -680,12 +680,22 @@ impl Serializer for MapKeySerializer<'_, '_, '_> {
         self.ser.write_raw(b"\"")
     }
 
-    fn serialize_f32(self, _v: f32) -> serde_json::Result<()> {
-        Err(key_must_be_a_string())
+    fn serialize_f32(self, v: f32) -> serde_json::Result<()> {
+        if !v.is_finite() {
+            return Err(key_must_be_a_string());
+        }
+        self.ser.write_raw(b"\"")?;
+        serde_json::Serializer::new(&mut *self.ser.out).serialize_f32(v)?;
+        self.ser.write_raw(b"\"")
     }
 
-    fn serialize_f64(self, _v: f64) -> serde_json::Result<()> {
-        Err(key_must_be_a_string())
+    fn serialize_f64(self, v: f64) -> serde_json::Result<()> {
+        if !v.is_finite() {
+            return Err(key_must_be_a_string());
+        }
+        self.ser.write_raw(b"\"")?;
+        serde_json::Serializer::new(&mut *self.ser.out).serialize_f64(v)?;
+        self.ser.write_raw(b"\"")
     }
 
     fn serialize_char(self, v: char) -> serde_json::Result<()> {
@@ -705,8 +715,8 @@ impl Serializer for MapKeySerializer<'_, '_, '_> {
         Err(key_must_be_a_string())
     }
 
-    fn serialize_some<T: ?Sized + Serialize>(self, _value: &T) -> serde_json::Result<()> {
-        Err(key_must_be_a_string())
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> serde_json::Result<()> {
+        value.serialize(self)
     }
 
     fn serialize_unit(self) -> serde_json::Result<()> {
@@ -943,6 +953,123 @@ mod tests {
         assert_eq!(
             serialize_value_to_string(&document, true).expect("pretty"),
             serde_json::to_string_pretty(&document).expect("serde pretty")
+        );
+    }
+
+    #[test]
+    fn compact_serializer_matches_serde_json_on_edge_cases() {
+        use std::collections::BTreeMap;
+
+        struct SingleMap<K: Serialize, V: Serialize>(K, V);
+
+        impl<K: Serialize, V: Serialize> SingleMap<K, V> {
+            fn serialize_as_map(&self) -> impl Serialize + '_ {
+                struct AsMap<'a, K, V>(&'a K, &'a V);
+                impl<K: Serialize, V: Serialize> Serialize for AsMap<'_, K, V> {
+                    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                        let mut map = serializer.serialize_map(Some(1))?;
+                        map.serialize_entry(self.0, self.1)?;
+                        map.end()
+                    }
+                }
+                AsMap(&self.0, &self.1)
+            }
+        }
+
+        #[derive(serde::Serialize)]
+        enum KeyEnum {
+            Unit,
+        }
+
+        #[derive(serde::Serialize)]
+        enum ValueEnum {
+            Unit,
+            Newtype(i32),
+            Tuple(i32, &'static str),
+            Struct { a: bool, b: &'static str },
+        }
+
+        fn write_compact_str<T: Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
+            let mut out = Vec::new();
+            write_json(&mut out, value, false)?;
+            String::from_utf8(out).map_err(ser::Error::custom)
+        }
+
+        fn assert_matches<T: Serialize + ?Sized>(label: &str, value: &T) {
+            let expected = serde_json::to_string(value);
+            let actual = write_compact_str(value);
+            assert_eq!(
+                actual.is_ok(),
+                expected.is_ok(),
+                "{label}: ok mismatch (actual={actual:?}, expected={expected:?})"
+            );
+            if let (Ok(actual), Ok(expected)) = (actual, expected) {
+                assert_eq!(actual, expected, "{label}");
+            }
+        }
+
+        // Option<String> map keys: Some succeeds, None fails.
+        assert_matches(
+            "some-key",
+            &SingleMap(Some("a".to_owned()), 1).serialize_as_map(),
+        );
+        assert!(write_compact_str(&SingleMap(None::<String>, 1).serialize_as_map()).is_err());
+        assert_matches("none-key", &SingleMap(None::<String>, 1).serialize_as_map());
+
+        // Finite float map keys succeed; non-finite float map keys fail.
+        assert_matches("finite-f32-key", &SingleMap(1.5_f32, 1).serialize_as_map());
+        assert_matches(
+            "finite-f64-key",
+            &SingleMap(-2.25_f64, 2).serialize_as_map(),
+        );
+        assert!(write_compact_str(&SingleMap(f32::NAN, 1).serialize_as_map()).is_err());
+        assert!(write_compact_str(&SingleMap(f64::INFINITY, 1).serialize_as_map()).is_err());
+        assert!(write_compact_str(&SingleMap(f64::NEG_INFINITY, 1).serialize_as_map()).is_err());
+        assert_matches("nan-f32-key", &SingleMap(f32::NAN, 1).serialize_as_map());
+        assert_matches(
+            "inf-f64-key",
+            &SingleMap(f64::INFINITY, 1).serialize_as_map(),
+        );
+
+        // Integer, bool, char, and enum unit variant map keys.
+        let mut int_map = BTreeMap::new();
+        int_map.insert(-7_i32, "neg");
+        int_map.insert(42_i32, "pos");
+        assert_matches("int-map", &int_map);
+        assert_matches("bool-key", &SingleMap(true, 1).serialize_as_map());
+        assert_matches("char-key", &SingleMap('\"', 1).serialize_as_map());
+        assert_matches("enum-key", &SingleMap(KeyEnum::Unit, 1).serialize_as_map());
+
+        // Enum variants, non-finite float values (null), and control chars.
+        let values = (
+            ValueEnum::Unit,
+            ValueEnum::Newtype(9),
+            ValueEnum::Tuple(1, "x"),
+            ValueEnum::Struct { a: true, b: "y" },
+            f32::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            "\x00\x08\x0c\n\r\t\x1f\"\\",
+        );
+        assert_matches("variants-floats-controls", &values);
+
+        // Payload larger than STREAM_BUFFER_BYTES (64 KiB) to exercise buffer spill.
+        let long_text = "a".repeat(2048);
+        let rows: Vec<_> = (0..64)
+            .map(|i| serde_json::json!({ "index": i, "payload": long_text, "quote": "a\"b\\c" }))
+            .collect();
+        let mut compact = Vec::new();
+        write_json(&mut compact, &rows, false).expect("compact spill");
+        assert!(compact.len() > STREAM_BUFFER_BYTES);
+        assert_eq!(
+            String::from_utf8(compact).expect("UTF-8"),
+            serde_json::to_string(&rows).expect("serde compact spill")
+        );
+        let mut pretty = Vec::new();
+        write_json(&mut pretty, &rows, true).expect("pretty spill");
+        assert_eq!(
+            String::from_utf8(pretty).expect("UTF-8"),
+            serde_json::to_string_pretty(&rows).expect("serde pretty spill")
         );
     }
 }

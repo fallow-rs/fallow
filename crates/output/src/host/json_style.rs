@@ -93,13 +93,16 @@ impl JsonStyle {
         if matches!(self, Self::Summary { .. }) {
             crate::wire::retain_summary(&mut document);
         }
-        let pretty = matches!(
+        crate::json_writer::serialize_value_to_string(&document, self.is_pretty())
+    }
+
+    const fn is_pretty(self) -> bool {
+        matches!(
             self,
             Self::Pretty
                 | Self::Summary { pretty: true }
                 | Self::Lean(LeanStyle { pretty: true, .. })
-        );
-        crate::json_writer::serialize_value_to_string(&document, pretty)
+        )
     }
 
     /// Format an independently versioned JSON document without report metadata.
@@ -107,12 +110,7 @@ impl JsonStyle {
         self,
         document: &T,
     ) -> Result<String, serde_json::Error> {
-        if matches!(
-            self,
-            Self::Pretty
-                | Self::Summary { pretty: true }
-                | Self::Lean(LeanStyle { pretty: true, .. })
-        ) {
+        if self.is_pretty() {
             serde_json::to_string_pretty(document)
         } else {
             serde_json::to_string(document)

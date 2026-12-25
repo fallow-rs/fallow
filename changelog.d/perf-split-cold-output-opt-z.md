@@ -1,6 +1,5 @@
 ### Performance
 
-- **Smaller CLI binary without JSON report regressions.** The hot JSON streaming
-  writer and string serializer compile at `opt-level = 3` inside `fallow-types`,
-  while cold report formatters in `fallow-output` compile at `opt-level = "z"`.
-  All report formats keep byte-equal output.
+- **Smaller CLI binary (~3.3% / 1.8 MB smaller) with identical report output.**
+  Cold report formatting code now optimizes for binary size while JSON
+  streaming stays at full optimization.

@@ -15,7 +15,7 @@ use serde::ser::{
 };
 use serde_json::{Map, Value};
 
-use crate::json_writer::JsonOut;
+use crate::json_writer::{JsonOut, write_json_str};
 use crate::wire::{
     ExplicitFindingId, NAME_KEYS, PATH_KEYS, SITE_ARRAY_KEYS, complexity_rule_code,
     resolve_wire_severity, styling_rule_code, write_wire_finding_id,
@@ -422,8 +422,6 @@ fn write_unused_file_actions(
         )
     }
 }
-
-use crate::json_writer::write_json_str;
 
 /// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
 /// `writer` without running `RowCaptureSerializer` or double-buffering.
