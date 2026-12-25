@@ -90,6 +90,7 @@ impl ResolvedRun {
             },
             env: self.env_view(),
             fell_back: self.fallback.is_some(),
+            rules: self.rules_view(),
         }
     }
 

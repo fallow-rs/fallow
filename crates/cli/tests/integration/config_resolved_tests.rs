@@ -726,3 +726,129 @@ fn resolved_view_preserves_env_and_flag_production_precedence_with_config_file()
         );
     }
 }
+
+#[test]
+fn resolved_view_reports_effective_rule_severities_and_exceptions() {
+    let tmp = project(&[(
+        ".fallowrc.json",
+        r#"{
+            "typeAware": { "enabled": true },
+            "bannedDependencies": ["moment"],
+            "rules": {
+                "high-cyclomatic-complexity": "error",
+                "high-crap-score": "error"
+            }
+        }"#,
+    )]);
+
+    let dead_code = config(&tmp, &["--resolved", "--for", "dead-code"], &[]);
+    assert_eq!(dead_code.code, 0, "{}", dead_code.stderr);
+    let view = parse_json(&dead_code);
+    let rules = &view["rules"];
+    assert_eq!(rules["private-type-leak"]["severity"], "warn", "{view:#}");
+    assert_eq!(rules["private-type-leak"]["configured"], "off", "{view:#}");
+    assert!(rules["private-type-leak"]["reason"].is_string(), "{view:#}");
+
+    let ucm = &rules["unused-class-member"];
+    assert_eq!(ucm["severity"], "warn", "{ucm:#}");
+    let ucm_exceptions = ucm["exceptions"].as_array().unwrap();
+    assert!(
+        ucm_exceptions
+            .iter()
+            .any(|item| item["severity"] == "error"),
+        "{ucm:#}"
+    );
+
+    assert_eq!(rules["type-only-dependency"]["severity"], "off", "{view:#}");
+    assert_eq!(
+        rules["type-only-dependency"]["configured"], "warn",
+        "{view:#}"
+    );
+    assert_eq!(rules["circular-dependency"]["severity"], "off", "{view:#}");
+    assert_eq!(
+        rules["circular-dependency"]["configured"], "error",
+        "{view:#}"
+    );
+    assert_eq!(rules["open-redirect"]["severity"], "off", "{view:#}");
+
+    let prod = config(
+        &tmp,
+        &["--resolved", "--for", "dead-code", "--production"],
+        &[],
+    );
+    assert_eq!(prod.code, 0, "{}", prod.stderr);
+    let prod_view = parse_json(&prod);
+    assert_eq!(
+        prod_view["rules"]["unused-dev-dependency"]["severity"], "off",
+        "{prod_view:#}"
+    );
+    assert_eq!(
+        prod_view["rules"]["unused-dev-dependency"]["configured"], "warn",
+        "{prod_view:#}"
+    );
+    assert_eq!(
+        prod_view["rules"]["type-only-dependency"]["severity"], "warn",
+        "{prod_view:#}"
+    );
+
+    let audit = config(&tmp, &["--resolved", "--for", "audit"], &[]);
+    assert_eq!(audit.code, 0, "{}", audit.stderr);
+    let audit_view = parse_json(&audit);
+    assert_eq!(
+        audit_view["rules"]["code-duplication"]["severity"], "off",
+        "{audit_view:#}"
+    );
+    assert_eq!(
+        audit_view["rules"]["long-file"]["severity"], "off",
+        "{audit_view:#}"
+    );
+    let policy_exceptions = audit_view["rules"]["policy-violation"]["exceptions"]
+        .as_array()
+        .unwrap();
+    assert!(
+        policy_exceptions
+            .iter()
+            .any(|item| item["severity"] == "error"),
+        "{audit_view:#}"
+    );
+    let crap_exceptions = audit_view["rules"]["high-crap-score"]["exceptions"]
+        .as_array()
+        .unwrap();
+    assert!(
+        crap_exceptions
+            .iter()
+            .any(|item| item["severity"] == "warn"),
+        "{audit_view:#}"
+    );
+}
+
+#[test]
+fn plain_config_notes_other_severity_differences_on_stderr() {
+    let tmp = project(&[(
+        ".fallowrc.json",
+        r#"{
+            "typeAware": { "enabled": true },
+            "production": true,
+            "bannedDependencies": ["moment"]
+        }"#,
+    )]);
+    let output = config(&tmp, &[], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let printed = parse_json(&output);
+    assert_eq!(printed["rules"]["private-type-leak"], "off");
+    assert!(
+        output.stderr.contains("private-type-leak"),
+        "expected private-type-leak note: {}",
+        output.stderr
+    );
+    assert!(
+        output.stderr.contains("unused-dev-dependency"),
+        "expected production note: {}",
+        output.stderr
+    );
+    assert!(
+        output.stderr.contains("policy-violation"),
+        "expected policy-violation note: {}",
+        output.stderr
+    );
+}

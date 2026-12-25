@@ -1,8 +1,9 @@
 //! The serializable view of one resolved run: each decision with its source.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use fallow_config::{CommandKind, Surface, TypeAwareRequire};
+use fallow_config::{CommandKind, Severity, Surface, TypeAwareRequire};
 use fallow_types::sourced::Sourced;
 use serde::Serialize;
 
@@ -47,6 +48,36 @@ pub struct ResolvedRunView {
     /// Whether the run uses the default config because the discovered config
     /// failed.
     pub fell_back: bool,
+    /// The effective severity of each rule for this run, keyed by canonical
+    /// rule code.
+    pub rules: BTreeMap<String, ResolvedRuleView>,
+}
+
+/// The effective severity of one rule for this run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ResolvedRuleView {
+    /// The severity that the run uses for this rule.
+    pub severity: Severity,
+    /// The configured or default severity when the run uses another severity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured: Option<Severity>,
+    /// Why the run uses a different severity than `configured`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Conditions under which a finding of this rule can get another severity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<RuleSeverityExceptionView>,
+}
+
+/// A condition under which a finding of a rule gets another severity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RuleSeverityExceptionView {
+    /// The finding or runtime condition that changes the severity.
+    pub when: String,
+    /// The severity used when the condition holds.
+    pub severity: Severity,
 }
 
 /// The kind discriminator of [`ResolvedRunView`].

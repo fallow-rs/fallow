@@ -6,7 +6,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_config::{CommandKind, EnvSnapshot, FallowConfig, OutputFormat, TypeAwareInputs};
+use fallow_config::{
+    CommandKind, EnvSnapshot, FallowConfig, OutputFormat, ProductionAnalysis,
+    SEMANTIC_REFINABLE_KINDS, Severity, TypeAwareInputs,
+};
 use fallow_engine::resolved_run::{TypeAwareConfigInput, decide_type_aware};
 
 use crate::error::emit_input_error;
@@ -67,24 +70,84 @@ pub struct RunConfigInput<'a> {
 /// one that the JSON shows for its rule.
 const CONFIRMED_CLASS_MEMBER_NOTE: &str = "note: when type-aware analysis confirms an `unused-class-member` finding, its severity can be `error`, not `warn`. To keep `warn`, set `rules.unused-class-member` to `warn`. A matching `overrides` entry has priority.";
 
-/// Whether type-aware analysis is on for an analysis run or for an audit, and
-/// the config leaves the severity of `unused-class-member` to Fallow. The
-/// type-aware flags give no input, because `fallow config show` accepts them
-/// only with `--resolved`.
-fn can_promote_class_members(input: RunConfigInput<'_>, config: &FallowConfig) -> bool {
+/// Whether type-aware analysis is on for an analysis run or for an audit.
+fn type_aware_active(input: RunConfigInput<'_>, config: &FallowConfig) -> bool {
     let section = TypeAwareConfigInput {
         section: &config.type_aware,
         audit: config.audit.type_aware,
         file: None,
         root: None,
     };
-    !config.rules.unused_class_members_configured
-        && [CommandKind::DeadCode, CommandKind::Audit]
-            .into_iter()
-            .filter_map(|command| {
-                decide_type_aware(command, &TypeAwareInputs::default(), input.env, section).ok()
-            })
-            .any(|settings| *settings.enabled.value())
+    [CommandKind::DeadCode, CommandKind::Audit]
+        .into_iter()
+        .filter_map(|command| {
+            decide_type_aware(command, &TypeAwareInputs::default(), input.env, section).ok()
+        })
+        .any(|settings| *settings.enabled.value())
+}
+
+/// Collect stderr notes for rules whose runtime severity can differ from the
+/// JSON printed by `fallow config show`.
+fn config_severity_notes(input: RunConfigInput<'_>, config: &FallowConfig) -> Vec<&'static str> {
+    let mut notes = Vec::new();
+    let type_aware = type_aware_active(input, config);
+    if type_aware && !config.rules.unused_class_members_configured {
+        notes.push(CONFIRMED_CLASS_MEMBER_NOTE);
+    }
+    if type_aware
+        && config.rules.private_type_leaks == Severity::Off
+        && !config.rules.private_type_leaks_configured
+    {
+        notes.push(
+            "note: type-aware analysis enables `private-type-leak` as `warn` by default. Set `rules.private-type-leak` to `off` to keep it disabled.",
+        );
+    }
+    if type_aware
+        && SEMANTIC_REFINABLE_KINDS
+            .iter()
+            .any(|&rule| config.rules.severity_for_kind(rule) == Severity::Error)
+    {
+        notes.push(
+            "note: when the type-aware companion is unavailable, `error` on refinable rules (`unused-export`, `unused-type`, `unused-class-member`, `test-only-export`, `private-type-leak`) is lowered to `warn`.",
+        );
+    }
+    let dead_code_prod = config.production.for_analysis(ProductionAnalysis::DeadCode);
+    if dead_code_prod
+        && (config.rules.unused_dev_dependencies != Severity::Off
+            || config.rules.unused_optional_dependencies != Severity::Off
+            || config.rules.test_only_dependencies != Severity::Off
+            || config.rules.test_only_exports != Severity::Off)
+    {
+        notes.push(
+            "note: production mode disables `unused-dev-dependency`, `unused-optional-dependency`, `test-only-dependency`, and `test-only-export`.",
+        );
+    }
+    if !config.banned_dependencies.is_empty() && config.rules.policy_violation != Severity::Off {
+        notes.push(
+            "note: `bannedDependencies` reports `policy-violation` as `error` by default (or each entry's severity) instead of `rules.policy-violation`.",
+        );
+    }
+    if !config.rule_packs.is_empty() && config.rules.policy_violation != Severity::Off {
+        notes.push(
+            "note: `rulePacks` can set a per-rule severity for `policy-violation` findings instead of `rules.policy-violation`.",
+        );
+    }
+    if !config.audit.gate_test_files.unwrap_or(false)
+        && (config.rules.complexity_cyclomatic == Severity::Error
+            || config.rules.complexity_cognitive == Severity::Error
+            || config.rules.complexity_crap == Severity::Error
+            || config.rules.complexity_file_lines == Severity::Error)
+    {
+        notes.push(
+            "note: `fallow audit` lowers complexity `error` findings in test files to `warn` when `audit.gateTestFiles` is off.",
+        );
+    }
+    if !notes.is_empty() {
+        notes.push(
+            "note: run `fallow config show --resolved --for <command>` to see the effective severity of every rule.",
+        );
+    }
+    notes
 }
 
 pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
@@ -153,8 +216,8 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
 fn print_config(input: RunConfigInput<'_>, config: &FallowConfig, provenance: &str) -> ExitCode {
     if !input.quiet {
         errln!("{provenance}");
-        if can_promote_class_members(input, config) {
-            errln!("{CONFIRMED_CLASS_MEMBER_NOTE}");
+        for note in config_severity_notes(input, config) {
+            errln!("{note}");
         }
     }
     match input.json_style.serialize(config) {

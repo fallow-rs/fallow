@@ -15,6 +15,7 @@ mod option_values;
 pub mod parity;
 mod pick;
 mod resolve;
+mod rules_view;
 pub mod steps;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

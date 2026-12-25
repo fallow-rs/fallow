@@ -42474,6 +42474,13 @@
           "type": "boolean",
           "description": "Whether the run uses the default config because the discovered config\nfailed."
         },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ResolvedRuleView"
+          },
+          "description": "The effective severity of each rule for this run, keyed by canonical\nrule code."
+        },
         "protocol_version": {
           "type": "integer",
           "const": 1
@@ -42513,6 +42520,7 @@
         "settings",
         "env",
         "fell_back",
+        "rules",
         "protocol_version",
         "type_aware",
         "exit_code"
@@ -54973,6 +54981,52 @@
         }
       ],
       "description": "The part of a source file that the cache keys of a run hash."
+    },
+    "ResolvedRuleView": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "description": "The severity that the run uses for this rule.",
+          "$ref": "#/definitions/Severity"
+        },
+        "configured": {
+          "description": "The configured or default severity when the run uses another severity.",
+          "$ref": "#/definitions/Severity"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the run uses a different severity than `configured`."
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuleSeverityExceptionView"
+          },
+          "description": "Conditions under which a finding of this rule can get another severity."
+        }
+      },
+      "required": [
+        "severity"
+      ],
+      "description": "The effective severity of one rule for this run."
+    },
+    "RuleSeverityExceptionView": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "type": "string",
+          "description": "The finding or runtime condition that changes the severity."
+        },
+        "severity": {
+          "description": "The severity used when the condition holds.",
+          "$ref": "#/definitions/Severity"
+        }
+      },
+      "required": [
+        "when",
+        "severity"
+      ],
+      "description": "A condition under which a finding of a rule gets another severity."
     },
     "FindingLocation": {
       "type": "object",
