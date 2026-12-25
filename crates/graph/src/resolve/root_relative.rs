@@ -69,6 +69,7 @@ impl RootImporter {
         Some(Self::Bundled(match lookup {
             StyleLookup::Css => BundledSyntax::Css,
             StyleLookup::Sass => BundledSyntax::Sass,
+            StyleLookup::Less => BundledSyntax::Less,
             StyleLookup::Script if extension == "less" => BundledSyntax::Less,
             StyleLookup::Script => BundledSyntax::Script,
         }))

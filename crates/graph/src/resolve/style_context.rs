@@ -31,6 +31,8 @@ pub(super) enum StyleLookup {
     Css,
     /// A Sass import: also partials, directory indexes and load paths.
     Sass,
+    /// A Less import: tries `.less` then `.css`, without partials.
+    Less,
 }
 
 impl StyleLookup {
@@ -40,6 +42,7 @@ impl StyleLookup {
             Self::Script => &[],
             Self::Css => &[".css", ".scss", ".sass"],
             Self::Sass => &[".scss", ".sass", ".css"],
+            Self::Less => &[".less", ".css"],
         }
     }
 
@@ -49,6 +52,7 @@ impl StyleLookup {
             Self::Script => &[],
             Self::Css => &["style"],
             Self::Sass => &["sass", "style"],
+            Self::Less => &["less", "style"],
         }
     }
 
@@ -91,6 +95,7 @@ pub(super) struct StyleResolvers {
     extra_conditions: Vec<String>,
     css: OnceLock<Resolver>,
     sass: OnceLock<Resolver>,
+    less: OnceLock<Resolver>,
 }
 
 impl StyleResolvers {
@@ -100,6 +105,7 @@ impl StyleResolvers {
             extra_conditions: extra_conditions.to_vec(),
             css: OnceLock::new(),
             sass: OnceLock::new(),
+            less: OnceLock::new(),
         }
     }
 
@@ -129,6 +135,7 @@ impl StyleResolvers {
             StyleLookup::Script => return None,
             StyleLookup::Css => &self.css,
             StyleLookup::Sass => &self.sass,
+            StyleLookup::Less => &self.less,
         };
         Some(cell.get_or_init(|| self.create(resolver, lookup)))
     }
@@ -157,9 +164,7 @@ impl StylesheetIds {
             .get_or_init(|| {
                 ctx.raw_path_to_id
                     .iter()
-                    .filter(|(path, _)| {
-                        is_style_file(path) || path.extension().is_some_and(|ext| ext == "less")
-                    })
+                    .filter(|(path, _)| is_style_file(path))
                     .map(|(_, file_id)| *file_id)
                     .collect()
             })
@@ -173,9 +178,11 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
     match style {
         StyleImport::Sass | StyleImport::CssFromSass => StyleLookup::Sass,
         StyleImport::Css => StyleLookup::Css,
+        StyleImport::LessOptional => StyleLookup::Less,
         StyleImport::Plugin => StyleLookup::Script,
         StyleImport::None => match from_file.extension().and_then(|ext| ext.to_str()) {
             Some("scss" | "sass") => StyleLookup::Sass,
+            Some("less") => StyleLookup::Less,
             Some("css") => StyleLookup::Css,
             _ => StyleLookup::Script,
         },
@@ -187,7 +194,7 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
 fn sass_import_of(from_file: &Path) -> StyleImport {
     match style_lookup(StyleImport::None, from_file) {
         StyleLookup::Sass => StyleImport::None,
-        StyleLookup::Script | StyleLookup::Css => StyleImport::Sass,
+        StyleLookup::Script | StyleLookup::Css | StyleLookup::Less => StyleImport::Sass,
     }
 }
 
@@ -198,7 +205,7 @@ pub(super) fn is_style_context(style: StyleImport, from_file: &Path) -> bool {
 }
 
 /// Whether the import uses the Sass file names: partials, directory indexes and
-/// load paths. Plain CSS and `@plugin` do not.
+/// load paths. Plain CSS, Less, and `@plugin` do not.
 pub(super) fn uses_sass_lookup(style: StyleImport, from_file: &Path) -> bool {
     style_lookup(style, from_file) == StyleLookup::Sass
 }
@@ -206,7 +213,7 @@ pub(super) fn uses_sass_lookup(style: StyleImport, from_file: &Path) -> bool {
 pub(super) fn is_style_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass"))
+        .is_some_and(|ext| matches!(ext, "css" | "scss" | "sass" | "less"))
 }
 
 /// Whether `result` is a stylesheet of the project. The extractor writes the
@@ -237,7 +244,7 @@ pub(super) fn stylesheet_candidates(target: &Path, lookup: StyleLookup) -> Vec<P
     }
     let names = match lookup {
         StyleLookup::Script => vec![],
-        StyleLookup::Css => vec![(target.to_path_buf(), None)],
+        StyleLookup::Css | StyleLookup::Less => vec![(target.to_path_buf(), None)],
         StyleLookup::Sass => vec![
             (target.to_path_buf(), partial),
             (target.join("index"), Some(target.join("_index"))),

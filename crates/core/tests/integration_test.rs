@@ -1012,6 +1012,8 @@ mod issue_740_pinia_store_auto_imports;
 mod issue_744_tsdown_config;
 #[path = "integration_test/jasmine_plugin.rs"]
 mod jasmine_plugin;
+#[path = "integration_test/less_imports.rs"]
+mod less_imports;
 #[path = "integration_test/liveblocks_config.rs"]
 mod liveblocks_config;
 #[path = "integration_test/mise_plugin.rs"]

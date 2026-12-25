@@ -9,13 +9,13 @@
 
 use std::path::Path;
 
-use fallow_types::extract::{ImportInfo, ImportedName};
+use fallow_types::extract::{ImportInfo, ImportedName, StyleImport};
 
-use super::ResolvedImport;
 use super::fallbacks::nearest_package_manifest;
 use super::specifier::resolve_import_specifier;
 use super::style_context::is_style_file;
 use super::types::{ResolveContext, ResolveResult};
+use super::{ResolvedImport, ResolvedModule};
 
 /// The specifier of the side-effect import that CSS extraction adds to a
 /// stylesheet with `@apply` or `@tailwind`.
@@ -40,6 +40,17 @@ pub(super) fn resolve_static_imports(
             })
         })
         .collect()
+}
+
+/// Drop unresolved Less `@import (optional)` imports after config load paths
+/// have had a chance to resolve them.
+pub(super) fn drop_unresolved_less_optional_imports(resolved: &mut [ResolvedModule]) {
+    for module in resolved {
+        module.resolved_imports.retain(|import| {
+            import.info.style != StyleImport::LessOptional
+                || !matches!(import.target, ResolveResult::Unresolvable(_))
+        });
+    }
 }
 
 /// Drop the unresolved imports of the root-absolute stylesheet links of an
