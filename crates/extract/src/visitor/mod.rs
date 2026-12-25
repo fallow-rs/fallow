@@ -518,6 +518,15 @@ struct PassedOnRead {
     binding: ScopedFactoryLocal,
 }
 
+/// Enclosing class `extends` target and own instance member names so `this.x`
+/// inside a subclass credits inherited members without crediting overrides.
+#[derive(Debug, Clone)]
+struct ClassSuperEntry {
+    super_local: String,
+    origin: Option<Span>,
+    own_instance_members: FxHashSet<String>,
+}
+
 /// An unresolved object-literal property value captured while visiting a factory
 /// function's `return { ... }`. Resolved to a terminal class local name at finalize
 /// time (after `binding_target_names` / `local_class_exports` are populated). See #1858.
@@ -528,6 +537,15 @@ pub(crate) enum ObjectPropValueRef {
     /// A flattened identifier / member-expression leaf (`o`, `factory.ordersPage`),
     /// resolved against `binding_target_names` (+ typed-property expansion) at finalize.
     Path(String),
+    /// A factory call leaf (`load()` or `await load()`), either inline or via a
+    /// same-body `const` binding. `fallback_path` preserves the local name so
+    /// resolution can fall back to `binding_target_names` when the callee is
+    /// not a known factory.
+    FactoryCall {
+        callee_name: String,
+        awaited: bool,
+        fallback_path: Option<String>,
+    },
 }
 
 /// A factory function returning an object literal, captured at visit time with
@@ -1088,7 +1106,13 @@ pub(crate) struct ModuleInfoExtractor {
     /// The normalized URL and the tag kind of each asset reference in the
     /// `` html`...` `` templates of the module.
     html_template_assets: Vec<(String, crate::html::AssetRefKind)>,
-    class_super_stack: Vec<Option<(String, Option<Span>)>>,
+    /// Local names of typed React `createContext<T>` or Vue `InjectionKey<T>`
+    /// declarations in this module, used to promote same-file hook wrappers.
+    typed_context_keys: FxHashSet<String>,
+    /// Depth inside `static` class methods, fields, or static blocks where
+    /// `this` refers to the constructor rather than an instance.
+    static_class_member_depth: usize,
+    class_super_stack: Vec<Option<ClassSuperEntry>>,
     /// Monotonic per-module class-scope id source: incremented each time a
     /// class body is entered so every class gets a unique id, paired with
     /// `class_scope_stack`. A `this.<field>` binding key is qualified with the
@@ -1165,6 +1189,8 @@ pub(crate) struct ModuleInfoExtractor {
     /// factory call candidate on a wrapper resolves through the callee
     /// (issue #5366).
     factory_pass_through_functions: FxHashMap<String, String>,
+    /// Pass-through wrappers whose single returned call is awaited (`return await load()`).
+    factory_pass_through_awaits: FxHashSet<String>,
     /// Subset of factory-return functions (by local name) whose body provably
     /// returns a SINGLE class across ALL static return paths, the all-paths
     /// unanimity proof required before a factory may be exported as cross-module
@@ -1194,6 +1220,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// consumer arm in `resolve_factory_return_candidates`. See issue #1858.
     factory_return_object_shapes:
         FxHashMap<String, Vec<fallow_types::extract::FactoryReturnObjectProperty>>,
+    /// Same-file object-literal factory properties whose value comes from an
+    /// imported factory call: `fn_name -> [(property_path, callee_name, awaited)]`.
+    factory_return_object_call_shapes: FxHashMap<String, Vec<(String, String, bool)>>,
     /// Resolved object-literal factory-return shapes, STRICT (cross-module) form:
     /// only sync/non-generator/unanimous-terminal factories. Joined against exports
     /// into `ModuleInfo.exported_factory_return_object_shapes`. See issue #1858.

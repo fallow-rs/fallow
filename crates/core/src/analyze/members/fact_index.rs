@@ -7,18 +7,18 @@
 
 use fallow_types::extract::{
     CallbackFactoryPropertyAccessFact, ClassThisMemberAccessFact, ClassThisWholeObjectUseFact,
-    ComputedEnumKeyUseFact, ExportedObjectInstancePropertyFact, FactoryCallMemberAccessFact,
-    FactoryFnMemberAccessFact, FactoryFnWholeObjectFact, FactoryReturnObjectPropertyAccessFact,
-    FactoryReturnObjectPropertySourceFact, FluentChainMemberAccessFact,
-    FluentChainNewMemberAccessFact, HolderValueFact, InstanceExportBindingFact,
-    MemberNameProbeFact, NamespaceMemberUseFact, QualifiedClassMemberAccessFact, SemanticFact,
-    StaticFactoryReadFact, StringEnumMemberValueFact, TypeAliasSurfaceTargetFact,
-    TypedPropertyMemberAccessFact,
+    ComputedEnumKeyUseFact, ExportedFactoryPassThroughFact, ExportedObjectInstancePropertyFact,
+    FactoryCallMemberAccessFact, FactoryFnMemberAccessFact, FactoryFnWholeObjectFact,
+    FactoryReturnObjectPropertyAccessFact, FactoryReturnObjectPropertySourceFact,
+    FluentChainMemberAccessFact, FluentChainNewMemberAccessFact, HolderValueFact,
+    InstanceExportBindingFact, MemberNameProbeFact, NamespaceMemberUseFact,
+    QualifiedClassMemberAccessFact, SemanticFact, StaticFactoryReadFact, StringEnumMemberValueFact,
+    TypeAliasSurfaceTargetFact, TypedPropertyMemberAccessFact,
 };
 
 use crate::resolve::ResolvedModule;
 use fallow_types::discover::FileId;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
 pub(super) struct MemberFactIndex<'a> {
@@ -33,6 +33,9 @@ pub(super) struct MemberFactIndex<'a> {
     pub(super) async_static_factories: FxHashSet<(FileId, &'a str, &'a str)>,
     pub(super) factory_fn_accesses: Vec<(&'a ResolvedModule, &'a FactoryFnMemberAccessFact)>,
     pub(super) factory_fn_whole_objects: Vec<(&'a ResolvedModule, &'a FactoryFnWholeObjectFact)>,
+    /// Exported functions that forward an imported factory call, keyed by `(file, export_name)`.
+    pub(super) exported_factory_pass_throughs:
+        FxHashMap<(FileId, &'a str), &'a ExportedFactoryPassThroughFact>,
     pub(super) factory_return_object_accesses: Vec<(
         &'a ResolvedModule,
         &'a FactoryReturnObjectPropertyAccessFact,
@@ -93,42 +96,18 @@ impl<'a> MemberFactIndex<'a> {
                 | SemanticFact::PlaywrightFixtureType(_) => {
                     self.has_playwright_fixture_definitions = true;
                 }
-                SemanticFact::FactoryCallMemberAccess(access) => {
-                    self.factory_call_accesses.push((module, access));
-                }
-                SemanticFact::StaticFactoryRead(read) => {
-                    self.static_factory_reads.push((module, read, false));
-                }
-                SemanticFact::AwaitedStaticFactoryRead(read) => {
-                    self.static_factory_reads.push((module, read, true));
-                }
-                SemanticFact::AsyncStaticFactory(factory) => {
-                    self.async_static_factories.insert((
-                        module.file_id,
-                        &factory.class_local_name,
-                        &factory.method,
-                    ));
-                }
-                SemanticFact::FactoryFnMemberAccess(access) => {
-                    self.factory_fn_accesses.push((module, access));
-                }
-                SemanticFact::FactoryFnWholeObject(whole) => {
-                    self.factory_fn_whole_objects.push((module, whole));
-                }
-                SemanticFact::FactoryReturnObjectPropertyAccess(access) => {
-                    self.factory_return_object_accesses.push((module, access));
-                }
-                SemanticFact::ProvenFactoryReturnObjectPropertyAccess(access) => {
-                    self.proven_factory_return_object_accesses
-                        .push((module, access));
-                }
-                SemanticFact::FactoryReturnObjectPropertySource(source) => {
-                    self.factory_return_object_sources
-                        .push((module, source.as_ref()));
-                }
-                SemanticFact::CallbackFactoryPropertyAccess(access) => {
-                    self.callback_factory_property_accesses
-                        .push((module, access.as_ref()));
+                SemanticFact::FactoryCallMemberAccess(_)
+                | SemanticFact::StaticFactoryRead(_)
+                | SemanticFact::AwaitedStaticFactoryRead(_)
+                | SemanticFact::AsyncStaticFactory(_)
+                | SemanticFact::FactoryFnMemberAccess(_)
+                | SemanticFact::FactoryFnWholeObject(_)
+                | SemanticFact::FactoryReturnObjectPropertyAccess(_)
+                | SemanticFact::ProvenFactoryReturnObjectPropertyAccess(_)
+                | SemanticFact::FactoryReturnObjectPropertySource(_)
+                | SemanticFact::CallbackFactoryPropertyAccess(_)
+                | SemanticFact::ExportedFactoryPassThrough(_) => {
+                    self.push_factory_fact(module, fact);
                 }
                 SemanticFact::TypedPropertyMemberAccess(access) => {
                     self.typed_property_accesses.push((module, access));
@@ -177,6 +156,55 @@ impl<'a> MemberFactIndex<'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn push_factory_fact(&mut self, module: &'a ResolvedModule, fact: &'a SemanticFact) {
+        match fact {
+            SemanticFact::FactoryCallMemberAccess(access) => {
+                self.factory_call_accesses.push((module, access));
+            }
+            SemanticFact::StaticFactoryRead(read) => {
+                self.static_factory_reads.push((module, read, false));
+            }
+            SemanticFact::AwaitedStaticFactoryRead(read) => {
+                self.static_factory_reads.push((module, read, true));
+            }
+            SemanticFact::AsyncStaticFactory(factory) => {
+                self.async_static_factories.insert((
+                    module.file_id,
+                    &factory.class_local_name,
+                    &factory.method,
+                ));
+            }
+            SemanticFact::FactoryFnMemberAccess(access) => {
+                self.factory_fn_accesses.push((module, access));
+            }
+            SemanticFact::FactoryFnWholeObject(whole) => {
+                self.factory_fn_whole_objects.push((module, whole));
+            }
+            SemanticFact::FactoryReturnObjectPropertyAccess(access) => {
+                self.factory_return_object_accesses.push((module, access));
+            }
+            SemanticFact::ProvenFactoryReturnObjectPropertyAccess(access) => {
+                self.proven_factory_return_object_accesses
+                    .push((module, access));
+            }
+            SemanticFact::FactoryReturnObjectPropertySource(source) => {
+                self.factory_return_object_sources
+                    .push((module, source.as_ref()));
+            }
+            SemanticFact::CallbackFactoryPropertyAccess(access) => {
+                self.callback_factory_property_accesses
+                    .push((module, access.as_ref()));
+            }
+            SemanticFact::ExportedFactoryPassThrough(pass_through) => {
+                self.exported_factory_pass_throughs.insert(
+                    (module.file_id, pass_through.export_name.as_str()),
+                    pass_through,
+                );
+            }
+            _ => {}
         }
     }
 }

@@ -369,6 +369,17 @@ impl ModuleInfoExtractor {
         })
     }
 
+    /// Whether `name` is currently bound to a namespace import, CJS require
+    /// namespace, or dynamic `import()` namespace in an active scope.
+    pub(in crate::visitor) fn is_active_namespace_binding(&self, name: &str) -> bool {
+        self.namespace_import_locals.contains(name)
+            || self.module_namespace_binding_names.contains(name)
+            || self
+                .scoped_namespace_binding_names
+                .iter()
+                .any(|scope| scope.contains(name))
+    }
+
     pub(in crate::visitor) fn namespace_like_binding_is_shadowed(&self, name: &str) -> bool {
         if let Some(owner) = self
             .scoped_namespace_binding_names

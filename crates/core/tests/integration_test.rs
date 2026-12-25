@@ -226,6 +226,8 @@ mod issue_4579_entry_reexport_via_star_barrel;
 mod issue_546_storybook_runtime_resources;
 #[path = "integration_test/issue_6691_re_export_graph.rs"]
 mod issue_6691_re_export_graph;
+#[path = "integration_test/issue_7317_factory_instance_credit.rs"]
+mod issue_7317_factory_instance_credit;
 #[path = "integration_test/issue_914_pnpm_bare_binary.rs"]
 mod issue_914_pnpm_bare_binary;
 #[path = "integration_test/issue_948_vscode_provider_members.rs"]

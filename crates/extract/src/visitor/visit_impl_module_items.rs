@@ -616,11 +616,12 @@ impl<'a> ModuleInfoExtractor {
         }
 
         // `await Cls.create()` gives the instance of an async static factory
-        // (`static async create(): Promise<Cls>`), as `Cls.build()` gives the
-        // instance of a sync one.
-        let static_call_init = match init {
+        // (`static async create(): Promise<Cls>`), as `Cls.build()` and
+        // `$derived(Cls.build())` give the instance of a sync one.
+        let unwrapped_derived = Self::unwrap_svelte_derived_expr(init);
+        let static_call_init = match unwrapped_derived {
             Expression::AwaitExpression(awaited) => unwrap_static_expr(&awaited.argument),
-            _ => init,
+            _ => unwrapped_derived,
         };
         if let Expression::CallExpression(call) = static_call_init
             && let BindingPattern::BindingIdentifier(id) = &declarator.id
@@ -1061,12 +1062,15 @@ impl<'a> ModuleInfoExtractor {
                 let path =
                     super::visit_object_bindings::direct_object_binding_expression_path(callee)?;
                 let (namespace_local, export_name) = path.split_once('.')?;
-                (self.namespace_import_locals.contains(namespace_local)
-                    && !export_name.contains('.')
+                let is_static_ns = self.namespace_import_locals.contains(namespace_local)
                     && !self
                         .scoped_direct_object_binding_roots
                         .iter()
-                        .any(|roots| roots.contains(namespace_local))
+                        .any(|roots| roots.contains(namespace_local));
+                let is_dynamic_ns = self.is_active_namespace_binding(namespace_local)
+                    && !self.namespace_import_locals.contains(namespace_local);
+                ((is_static_ns || is_dynamic_ns)
+                    && !export_name.contains('.')
                     && !self.namespace_like_binding_is_shadowed(namespace_local))
                 .then_some(path)
             }
