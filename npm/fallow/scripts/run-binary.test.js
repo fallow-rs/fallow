@@ -573,6 +573,86 @@ test("resolveTypeAwareCompanion uses the Bun global store only for the project t
   );
 });
 
+// Two projects that share a pnpm global virtual store (`enableGlobalVirtualStore`).
+// Each package lives at `<store>/links/@/<name>/<version>/<hash>/node_modules/<name>`
+// (pnpm v11/v12) or `<store>/links/<name>/<version>/<hash>/node_modules/<name>` (v10).
+function writePnpmGlobalVirtualStoreProjects(t, version, { nestedAt = true } = {}) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-pnpm-gvs-"));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const storePackage = (storeName, name) => {
+    const hash = "a".repeat(64);
+    const segments = nestedAt
+      ? [work, storeName, "links", "@", name, version, hash, "node_modules", name]
+      : [work, storeName, "links", name, version, hash, "node_modules", name];
+    const dir = path.join(...segments);
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version }));
+    if (name === "fallow-type-aware") {
+      fs.writeFileSync(path.join(dir, "fallow-type-aware.mjs"), "// stub\n");
+    }
+    return fs.realpathSync.native(dir);
+  };
+  const project = (name, links) => {
+    const root = path.join(work, name);
+    const nodeModules = path.join(root, "node_modules");
+    const binDir = path.join(nodeModules, ".bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    for (const [pkg, target] of Object.entries(links)) {
+      fs.symlinkSync(target, path.join(nodeModules, pkg), "junction");
+    }
+    return { root, startedPath: path.join(binDir, "fallow") };
+  };
+  const fallow = storePackage("pnpm-store", "fallow");
+  const companion = storePackage("pnpm-store", "fallow-type-aware");
+  const foreign = storePackage("other-store", "fallow-type-aware");
+  const command = path.join(work, "global-bin", "fallow");
+  return {
+    launcherDir: path.join(fallow, "scripts"),
+    companion: path.join(companion, "fallow-type-aware.mjs"),
+    command,
+    linkCommand: (target) => {
+      fs.mkdirSync(path.dirname(command), { recursive: true });
+      fs.rmSync(command, { force: true });
+      fs.symlinkSync(path.join(target.root, "node_modules", "fallow"), command, "junction");
+    },
+    own: project("own", { fallow, "fallow-type-aware": companion }),
+    withoutCompanion: project("without", { fallow }),
+    foreignCompanion: project("foreign", { fallow, "fallow-type-aware": foreign }),
+  };
+}
+
+test("resolveTypeAwareCompanion finds a companion in the pnpm global virtual store", (t) => {
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  for (const nestedAt of [true, false]) {
+    const {
+      launcherDir,
+      companion,
+      command,
+      linkCommand,
+      own,
+      withoutCompanion,
+      foreignCompanion,
+    } = writePnpmGlobalVirtualStoreProjects(t, "4.0.1", { nestedAt });
+    const resolve = (version, cwd, startedPath) =>
+      resolveTypeAwareCompanion(version, undefined, undefined, cwd.root, launcherDir, startedPath);
+
+    assert.equal(resolve("4.0.1", own, own.startedPath), companion);
+    assert.equal(resolve("4.0.2", own, own.startedPath), undefined, "another version");
+    assert.equal(
+      resolve("4.0.1", own, withoutCompanion.startedPath),
+      undefined,
+      "the fallow of another install, from the same store, in this project",
+    );
+    linkCommand(withoutCompanion);
+    assert.equal(resolve("4.0.1", own, command), undefined, "a global fallow in this project");
+    assert.equal(
+      resolve("4.0.1", foreignCompanion, foreignCompanion.startedPath),
+      undefined,
+      "a companion in a different pnpm store",
+    );
+  }
+});
+
 // A pnpm-style project with a stand-in `fallow-similar-code` package. Its
 // scripts follow the exports of npm/fallow-similar-code/scripts and report the
 // given verification result.

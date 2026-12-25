@@ -198,6 +198,38 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   return realpath;
 };
 
+const PNPM_VIRTUAL_STORE_PACKAGE =
+  /^(.*)[\\/]links[\\/](?:(?:@|@[^\\/]+)[\\/])?[^\\/]+[\\/][^\\/]+[\\/][0-9a-f]{16,}[\\/]node_modules[\\/]/iu;
+
+/**
+ * True when `storeRoot` has the layout of a pnpm content-addressable store:
+ * a `files` directory beside `index.db` (pnpm v11+) or `index/` (pnpm v10).
+ */
+const isPnpmStoreRoot = (storeRoot) => {
+  const files = lstatOrNull(path.join(storeRoot, "files"));
+  if (!files?.isDirectory()) return false;
+  const indexDb = lstatOrNull(path.join(storeRoot, "index.db"));
+  if (indexDb?.isFile()) return true;
+  const indexDir = lstatOrNull(path.join(storeRoot, "index"));
+  return Boolean(indexDir?.isDirectory());
+};
+
+/**
+ * The `links` directory of a pnpm global virtual store when `real` is inside a
+ * package directory of that store, or `null` otherwise.
+ */
+const pnpmVirtualStoreLinksDir = (real, storeCache) => {
+  const match = PNPM_VIRTUAL_STORE_PACKAGE.exec(real);
+  if (!match) return null;
+  const storeRoot = match[1];
+  let valid = storeCache.get(storeRoot);
+  if (valid === undefined) {
+    valid = isPnpmStoreRoot(storeRoot);
+    storeCache.set(storeRoot, valid);
+  }
+  return valid ? path.join(storeRoot, "links") : null;
+};
+
 /**
  * The package that holds `file`, from its last `node_modules` directory:
  * `name`, and `holder`, the directory that has that `node_modules`.
@@ -278,7 +310,13 @@ export const createReadScope = (
 ) => {
   const base = readScopeBase(root, scopeRoot);
   const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
-  const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
+  const projectDirs = [base, ...linked];
+  const allowed = [...projectDirs, ...compilerDirs.map(realOrResolved)];
+  const pnpmStoreCache = new Map();
+  const verifiedPnpmStores = new Set();
+  // The last path that verified each store. The checker does not ask again for
+  // a link that it knows, so the first check after a reset resolves this path.
+  const pnpmStoreLinks = new Map();
   const resolve = createResolver();
   const realpath = baseSnapshot ? createSnapshotRealpath(base, baseSnapshot, resolve) : null;
   // The checker asks for one file several times (`realpath`, then
@@ -289,12 +327,37 @@ export const createReadScope = (
   const refused = new Map();
   // Files rejected because they exceed MAX_CHECKER_READ_BYTES.
   const oversized = new Map();
+  const isProjectDependency = (fileName) => {
+    const { holder } = packageOf(fileName);
+    if (holder === null) return false;
+    const resolvedHolder = realOrResolved(holder);
+    return projectDirs.some((dir) => isWithin(dir, resolvedHolder));
+  };
+  const inVerifiedPnpmStore = (fileName, real) => {
+    const linksDir = pnpmVirtualStoreLinksDir(real, pnpmStoreCache);
+    if (linksDir === null) return false;
+    if (verifiedPnpmStores.has(linksDir)) return true;
+    const known = pnpmStoreLinks.get(linksDir);
+    const link = [fileName, known].find(
+      (file) =>
+        file !== undefined &&
+        isProjectDependency(file) &&
+        (file === fileName ||
+          pnpmVirtualStoreLinksDir(resolve(file).real, pnpmStoreCache) === linksDir),
+    );
+    if (link === undefined) return false;
+    pnpmStoreLinks.set(linksDir, link);
+    verifiedPnpmStores.add(linksDir);
+    return true;
+  };
   const check = (fileName) => {
     if (!path.isAbsolute(fileName)) return { inScope: true, real: fileName, stats: undefined };
     const cached = results.get(fileName);
     if (cached) return cached;
     const { real, stats } = resolve(fileName);
-    const result = { inScope: allowed.some((dir) => isWithin(dir, real)), real, stats };
+    const inScope =
+      allowed.some((dir) => isWithin(dir, real)) || inVerifiedPnpmStore(fileName, real);
+    const result = { inScope, real, stats };
     if (stats) results.set(fileName, result);
     return result;
   };
@@ -341,6 +404,8 @@ export const createReadScope = (
     },
     reset: () => {
       results.clear();
+      pnpmStoreCache.clear();
+      verifiedPnpmStores.clear();
       resolve.reset();
       realpath?.reset();
     },

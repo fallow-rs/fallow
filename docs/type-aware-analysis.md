@@ -56,6 +56,19 @@ same store as the running `fallow`. Bun resolves links before the launcher
 starts for `bun node_modules/fallow/bin/fallow`, so that form does not find the
 companion. Use `bun run fallow` or `bunx fallow`.
 
+pnpm with `enableGlobalVirtualStore: true` also puts each package in its own
+directory of a shared store. The launcher uses the same rule as for Bun, so a
+direct call of `node_modules/.bin/fallow` finds the companion with pnpm 10 and
+11. The command of pnpm 12 starts `fallow` by its path in the store. That path
+does not name the project, so the direct call does not find the companion. Use
+`pnpm exec fallow` with pnpm 12.
+
+The type checker reads the package files of a pnpm global virtual store only
+when a dependency link in a `node_modules` directory of the project leads into
+that store. Fallow applies the same rule to the declaration paths in the
+result. It refuses each other file outside the project, also the index files of
+the store. A warning then names the packages whose types are missing.
+
 A global `fallow` needs the companion in the same global install
 (`npm install --global fallow-type-aware@<fallow version>`). When npx or
 another package runner installs `fallow` in its own cache, start both packages

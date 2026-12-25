@@ -846,7 +846,7 @@ mod tests {
         );
     }
 
-    /// With a global package store, a direct call of `node_modules/.bin/fallow`
+    /// With the global virtual store of pnpm 12, a direct call of `node_modules/.bin/fallow`
     /// does not find the companion, so an install command does not help
     /// (fallow-rs/fallow#7363).
     #[test]

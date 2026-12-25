@@ -257,9 +257,9 @@ function readResolvedVersion(manifestPath) {
 // lookup accepts a companion only when it is in the same node_modules tree as
 // the running `fallow` package. The first lookup also reads the directories in
 // `NODE_PATH`, and `pnpm exec` can put those of the project there. Bun with
-// `globalStore` puts each package in its own store directory, so
-// `bunStoreCompanion` does the last lookup. Only an exact version match is
-// accepted.
+// `globalStore` and pnpm with `enableGlobalVirtualStore` put each package in
+// its own store directory, so `sharedStoreCompanion` does the last lookup.
+// Only an exact version match is accepted.
 function resolveCompanionManifest(
   packageName,
   fallowVersion,
@@ -278,24 +278,25 @@ function resolveCompanionManifest(
   });
   const tree = installTree(launcherDir);
   if (project !== undefined && tree !== null && tree === installTree(project)) return project;
-  return bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath });
+  return sharedStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath });
 }
 
-// With `linker = "isolated"` and `globalStore = true`, Bun links `fallow` and
+// With Bun (`linker = "isolated"` and `globalStore = true`) or pnpm
+// (`enableGlobalVirtualStore: true`), the package manager links `fallow` and
 // its companion from the project node_modules to separate directories of one
-// shared store, so their real paths have no common node_modules (issue #7410).
-// The store also serves other projects. Thus this lookup uses the node_modules
-// tree of the path that started this process, before Bun links are resolved, and
-// not the working directory. The companion must also be in the same store as the
-// running `fallow`.
-function bunStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath }) {
+// shared store, so their real paths have no common node_modules (issues #7410,
+// #7363). The store also serves other projects. Thus this lookup uses the
+// node_modules tree of the path that started this process, before store links
+// are resolved, and not the working directory. The companion must also be in
+// the same store as the running `fallow`.
+function sharedStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath }) {
   const tree = typeof startedPath === "string" ? startedNodeModules(startedPath) : null;
   if (tree === null) return undefined;
   const inTree = (request) => path.join(tree, request);
   const linked = matchingManifest(packageName, fallowVersion, inTree, readFile, undefined);
   if (linked === undefined) return undefined;
-  const store = bunStore(path.dirname(launcherDir), "fallow");
-  return store !== null && store === bunStore(path.dirname(linked), packageName)
+  const store = sharedStore(path.dirname(launcherDir), "fallow");
+  return store !== null && store === sharedStore(path.dirname(linked), packageName)
     ? fs.realpathSync.native(linked)
     : undefined;
 }
@@ -318,19 +319,51 @@ function startedNodeModules(startedPath) {
   return null;
 }
 
-// The store of a package at `<store>/<name>@<version>-<hash>/node_modules/<name>`,
-// or null for a package in another layout.
-function bunStore(packageDir, name) {
+// The shared store directory of a package installed by Bun `globalStore` or
+// pnpm `enableGlobalVirtualStore`, or null for a package in another layout.
+function sharedStore(packageDir, name) {
   let real;
   try {
     real = fs.realpathSync.native(packageDir);
   } catch {
     return null;
   }
+  return bunStore(real, name) ?? pnpmVirtualStore(real, name);
+}
+
+// Bun global store: `<store>/<name>@<version>-<hash>/node_modules/<name>`.
+function bunStore(real, name) {
   const entry = path.dirname(path.dirname(real));
   const isEntry =
     real === path.join(entry, "node_modules", name) && path.basename(entry).startsWith(`${name}@`);
   return isEntry ? path.dirname(entry) : null;
+}
+
+// pnpm global virtual store:
+// - v11/v12 unscoped: `<store>/@/<name>/<version>/<hash>/node_modules/<name>`
+// - v10 unscoped: `<store>/<name>/<version>/<hash>/node_modules/<name>`
+// - scoped: `<store>/@scope/<pkg>/<version>/<hash>/node_modules/@scope/<pkg>`
+function pnpmVirtualStore(real, name) {
+  const nameParts = name.split("/");
+  const nodeModules =
+    nameParts.length === 2 ? path.dirname(path.dirname(real)) : path.dirname(real);
+  if (path.basename(nodeModules) !== "node_modules") return null;
+  if (real !== path.join(nodeModules, ...nameParts)) return null;
+  const hashDir = path.dirname(nodeModules);
+  const versionDir = path.dirname(hashDir);
+  const pkgDir = path.dirname(versionDir);
+  if (nameParts.length === 2) {
+    const scopeDir = path.dirname(pkgDir);
+    if (path.basename(pkgDir) !== nameParts[1] || path.basename(scopeDir) !== nameParts[0]) {
+      return null;
+    }
+    const store = path.dirname(scopeDir);
+    return store !== path.dirname(store) ? store : null;
+  }
+  if (path.basename(pkgDir) !== name) return null;
+  const parent = path.dirname(pkgDir);
+  const store = path.basename(parent) === "@" ? path.dirname(parent) : parent;
+  return store !== path.dirname(store) ? store : null;
 }
 
 function matchingManifest(packageName, fallowVersion, resolvePackage, readFile, options) {
