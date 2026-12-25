@@ -1,7 +1,8 @@
 //! nodemon plugin.
 //!
 //! Detects nodemon projects and marks config files as always used. nodemon
-//! also reads its config from the package.json `nodemonConfig` key.
+//! also reads its config from the package.json `nodemonConfig` key. The script
+//! analysis reads its commands, as it reads a `package.json` script.
 
 use super::Plugin;
 

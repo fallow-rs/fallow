@@ -1,12 +1,16 @@
 //! Commands that a tool config runs: the Nx `run-commands` targets of
-//! `project.json`, the `run.tasks` of a Vite+ config and the command fields of
-//! a Vercel config.
+//! `project.json`, the `run.tasks` of a Vite+ config, the command fields of a
+//! Vercel config, the commands of a nodemon config and the apps of a PM2 config.
 
 #![expect(
     clippy::disallowed_types,
     reason = "joins the std HashMap of package.json scripts"
 )]
 
+#[path = "nodemon_commands.rs"]
+mod nodemon_commands;
+#[path = "pm2_commands.rs"]
+mod pm2_commands;
 #[path = "vercel_commands.rs"]
 mod vercel_commands;
 
@@ -24,6 +28,7 @@ pub fn config_task_scripts(
     config: &fallow_config::ResolvedConfig,
     dir: &Path,
     project_root: &str,
+    package: Option<&fallow_config::PackageJson>,
 ) -> HashMap<String, String> {
     let production = config.production();
     let nx_targets: HashMap<String, String> =
@@ -55,5 +60,21 @@ pub fn config_task_scripts(
                 .into_iter()
                 .map(prefixed("vercel")),
         )
+        .chain(
+            nodemon_commands::config_commands(config, dir, package)
+                .into_iter()
+                .map(prefixed("nodemon")),
+        )
+        .chain(
+            pm2_commands::config_commands(config, dir)
+                .into_iter()
+                .map(prefixed("pm2")),
+        )
         .collect()
+}
+
+/// Whether `ignorePatterns` excludes the config at `path`.
+fn is_ignored(config: &fallow_config::ResolvedConfig, path: &Path) -> bool {
+    path.strip_prefix(&config.root)
+        .is_ok_and(|relative| config.ignore_patterns.is_match(relative))
 }

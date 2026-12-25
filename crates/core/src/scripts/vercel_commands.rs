@@ -9,6 +9,7 @@ use oxc_ast::ast::{BindingPattern, Declaration, ObjectExpression, Program, State
 
 use fallow_config::ResolvedConfig;
 
+use super::is_ignored;
 use crate::discover::project_read::read_project_file;
 use crate::plugins::config_parser;
 
@@ -38,10 +39,6 @@ const CONFIG_FILES: &[&str] = &[
 /// `ignorePatterns` excludes gives nothing.
 pub(super) fn config_commands(config: &ResolvedConfig, dir: &Path) -> Vec<(String, String)> {
     let production = config.production();
-    let is_ignored = |path: &Path| {
-        path.strip_prefix(&config.root)
-            .is_ok_and(|relative| config.ignore_patterns.is_match(relative))
-    };
     CONFIG_FILES
         .iter()
         .map(|name| dir.join(name))
@@ -49,7 +46,7 @@ pub(super) fn config_commands(config: &ResolvedConfig, dir: &Path) -> Vec<(Strin
             // Most packages have no such file, and a glob match costs more
             // than the failed read.
             let source = read_project_file(dir, &path)?;
-            if is_ignored(&path) {
+            if is_ignored(config, &path) {
                 return None;
             }
             config_parser::extract_from_source(&source, &path, |program| {
@@ -75,14 +72,14 @@ fn commands(config: &ObjectExpression<'_>, production: bool) -> Vec<(String, Str
 /// uses for `vercel.ts`.
 fn find_config<'a>(program: &'a Program<'a>) -> Option<&'a ObjectExpression<'a>> {
     config_parser::find_config_object(program).or_else(|| {
-        let local = exported_config_binding(program)?;
+        let local = exported_binding(program, "config")?;
         config_parser::find_exported_init(program, Some(local))
             .and_then(config_parser::object_expression)
     })
 }
 
-/// The local name of the export `config`.
-fn exported_config_binding<'a>(program: &'a Program<'a>) -> Option<&'a str> {
+/// The local name of the export `name`.
+pub(super) fn exported_binding<'a>(program: &'a Program<'a>, name: &str) -> Option<&'a str> {
     program.body.iter().find_map(|statement| match statement {
         Statement::ExportDeclaration(export) => {
             match &export.declaration {
@@ -90,7 +87,7 @@ fn exported_config_binding<'a>(program: &'a Program<'a>) -> Option<&'a str> {
                     .declarations
                     .iter()
                     .find_map(|item| match &item.id {
-                        BindingPattern::BindingIdentifier(id) if id.name == "config" => {
+                        BindingPattern::BindingIdentifier(id) if id.name == name => {
                             Some(id.name.as_str())
                         }
                         _ => None,
@@ -101,7 +98,7 @@ fn exported_config_binding<'a>(program: &'a Program<'a>) -> Option<&'a str> {
         Statement::ExportNamedDeclaration(export) => export
             .specifiers
             .iter()
-            .find(|specifier| specifier.exported.name() == "config")
+            .find(|specifier| specifier.exported.name() == name)
             .map(|specifier| specifier.local.name().as_str()),
         _ => None,
     })
