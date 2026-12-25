@@ -3,7 +3,8 @@
 //! Detects Angular projects and marks component, module, service, guard,
 //! pipe, directive, resolver, and interceptor files as entry points.
 //! Parses `angular.json` to extract styles, scripts, main, and polyfills
-//! from build targets as additional entry points. For ng-packagr library
+//! from build targets as additional entry points, and the server, test setup
+//! and replacement files of each target. For ng-packagr library
 //! packages, parses `ng-package.json` / `ng-package.prod.json` and treats
 //! `lib.entryFile` (default `src/public_api.ts`) as the package public API
 //! entry point so the library surface stays reachable.
@@ -15,6 +16,8 @@
 const NG_PACKAGE_DEFAULT_ENTRY_FILE: &str = "src/public_api.ts";
 
 use std::path::Path;
+
+use oxc_ast::ast::{ObjectExpression, ObjectPropertyKind};
 
 use super::config_parser;
 use super::{Plugin, PluginResult};
@@ -83,51 +86,9 @@ define_plugin!(
 
         ast.query(|ast| {
             let mut result = PluginResult::default();
-            let styles = ast.object_nested_string_or_array(
-                &["projects"],
-                &["architect", "build", "options", "styles"],
-            );
-            for style in &styles {
-                let path = style.trim_start_matches("./");
-                result.push_entry_pattern(path.to_string());
-            }
-
-            let scripts = ast.object_nested_string_or_array(
-                &["projects"],
-                &["architect", "build", "options", "scripts"],
-            );
-            for script in &scripts {
-                let path = script.trim_start_matches("./");
-                result.push_entry_pattern(path.to_string());
-            }
-
-            for field in &["main", "browser"] {
-                let mains = ast.object_nested_strings(
-                    &["projects"],
-                    &["architect", "build", "options", field],
-                );
-                for main in &mains {
-                    let path = main.trim_start_matches("./");
-                    result.push_entry_pattern(path.to_string());
-                }
-            }
-
-            let polyfills = ast.object_nested_string_or_array(
-                &["projects"],
-                &["architect", "build", "options", "polyfills"],
-            );
-            for polyfill in &polyfills {
-                let trimmed = polyfill.trim_start_matches("./");
-                if trimmed.contains('/') {
-                    result.push_entry_pattern(trimmed.to_string());
-                }
-            }
-
-            let test_mains =
-                ast.object_nested_strings(&["projects"], &["architect", "test", "options", "main"]);
-            for main in &test_mains {
-                let path = main.trim_start_matches("./");
-                result.push_entry_pattern(path.to_string());
+            for file in target_files(ast) {
+                // A value is a literal path, also with a `[` in it.
+                result.push_entry_pattern(globset::escape(file.trim_start_matches("./")));
             }
 
             let include_paths = ast.object_nested_string_or_array(
@@ -149,6 +110,118 @@ define_plugin!(
         .unwrap_or_default()
     },
 );
+
+/// The keys that hold the targets of a project. `targets` is the newer name.
+const TARGET_KEYS: &[&str] = &["architect", "targets"];
+
+/// The options of the build and test targets that name one file or a list of
+/// files. A value of another type, such as `"runnerConfig": true`, names none.
+const TARGET_FILE_OPTIONS: &[(&str, &[&str])] = &[
+    ("build", &["styles", "scripts", "main", "browser", "server"]),
+    (
+        "test",
+        &[
+            "main",
+            "providersFile",
+            "setupFiles",
+            "runnerConfig",
+            "styles",
+            "scripts",
+        ],
+    ),
+];
+
+/// The test options that the `karma` runner does not support.
+const KARMA_IGNORED_OPTIONS: &[&str] = &["providersFile", "setupFiles"];
+
+/// The files that a target of `angular.json` loads by path, in its `options`
+/// and in each of its `configurations`.
+fn target_files(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    ast.read(|program| {
+        let mut files = Vec::new();
+        let config = config_parser::find_config_object(program)?;
+        for project in object_values(config_parser::property_object(config, "projects")?) {
+            for targets in TARGET_KEYS
+                .iter()
+                .filter_map(|key| config_parser::property_object(project, key))
+            {
+                collect_target_files(targets, &mut files);
+            }
+        }
+        Some(files)
+    })
+    .unwrap_or_default()
+}
+
+fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<String>) {
+    for (name, target) in object_entries(targets) {
+        let keys = TARGET_FILE_OPTIONS
+            .iter()
+            .find(|(target_name, _)| *target_name == name)
+            .map_or(&[][..], |(_, keys)| *keys);
+        let configurations = config_parser::property_object(target, "configurations");
+        let base = config_parser::property_object(target, "options");
+        let runner = |options| config_parser::property_string(options, "runner");
+        let base_runner = base.and_then(runner);
+        let options = base
+            .into_iter()
+            .chain(configurations.into_iter().flat_map(object_values));
+        for options in options {
+            let is_karma =
+                runner(options).or_else(|| base_runner.clone()).as_deref() == Some("karma");
+            for value in keys
+                .iter()
+                .filter(|key| !is_karma || !KARMA_IGNORED_OPTIONS.contains(key))
+                .filter_map(|key| config_parser::property_expr(options, key))
+            {
+                files.extend(config_parser::expression_to_string_or_array(value));
+            }
+            // A polyfill without a `/` is a package, such as `zone.js`.
+            if !keys.is_empty()
+                && let Some(value) = config_parser::property_expr(options, "polyfills")
+            {
+                files.extend(
+                    config_parser::expression_to_string_or_array(value)
+                        .into_iter()
+                        .filter(|file| file.trim_start_matches("./").contains('/')),
+                );
+            }
+            if name == "build"
+                && let Some(ssr) = config_parser::property_object(options, "ssr")
+            {
+                files.extend(config_parser::property_string(ssr, "entry"));
+            }
+            if let Some(replacements) = config_parser::property_expr(options, "fileReplacements") {
+                files.extend(
+                    config_parser::collect_shallow_string_or_object_property_values(
+                        replacements,
+                        "with",
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn object_entries<'a>(
+    object: &'a ObjectExpression<'a>,
+) -> impl Iterator<Item = (String, &'a ObjectExpression<'a>)> {
+    object.properties.iter().filter_map(|property| {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            return None;
+        };
+        Some((
+            config_parser::property_key_to_string(&property.key)?,
+            config_parser::object_expression(&property.value)?,
+        ))
+    })
+}
+
+fn object_values<'a>(
+    object: &'a ObjectExpression<'a>,
+) -> impl Iterator<Item = &'a ObjectExpression<'a>> {
+    object_entries(object).map(|(_, value)| value)
+}
 
 /// Resolve each SCSS include path entry to an absolute directory.
 ///
