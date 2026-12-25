@@ -371,7 +371,10 @@ fn run_graph_query_executes_batched_graph_and_fact_ops() {
     // 3: graph.affectedWorkspaces
     assert_eq!(
         output.results[3].data,
-        serde_json::json!(["@q/app", "@q/shared"])
+        serde_json::json!({
+            "workspaces": ["@q/app", "@q/shared"],
+            "unresolved": []
+        })
     );
 
     // 4: facts.exports with includeReExports: true
@@ -404,7 +407,8 @@ fn run_graph_query_executes_batched_graph_and_fact_ops() {
         "expected compute complexity entry: {cx:?}"
     );
 
-    // Empty batch and unknown op fail with FALLOW_INVALID_QUERY.
+    // Empty batch, unknown op, misspelled filter, and unsupported top-level
+    // scope options fail with FALLOW_INVALID_QUERY.
     let empty_err = run_graph_query(&GraphQueryOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
@@ -414,4 +418,294 @@ fn run_graph_query_executes_batched_graph_and_fact_ops() {
     })
     .expect_err("empty batch must fail");
     assert_eq!(empty_err.code.as_deref(), Some("FALLOW_INVALID_QUERY"));
+
+    let unknown_op_err = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![GraphQueryItem {
+            op: "graph.nope".to_owned(),
+            params: serde_json::json!({}),
+        }],
+    })
+    .expect_err("unknown op must fail");
+    assert_eq!(unknown_op_err.code.as_deref(), Some("FALLOW_INVALID_QUERY"));
+
+    let typo_filter_err = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![GraphQueryItem {
+            op: "graph.modules".to_owned(),
+            params: serde_json::json!({ "minFanin": 1 }),
+        }],
+    })
+    .expect_err("misspelled filter key must fail");
+    assert_eq!(
+        typo_filter_err.code.as_deref(),
+        Some("FALLOW_INVALID_QUERY")
+    );
+
+    let ws_err = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            workspace: Some(vec!["@q/shared".to_owned()]),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![GraphQueryItem {
+            op: "graph.modules".to_owned(),
+            params: serde_json::json!({}),
+        }],
+    })
+    .expect_err("top-level workspace option must fail");
+    assert_eq!(ws_err.code.as_deref(), Some("FALLOW_INVALID_QUERY"));
+
+    // Warm cache parity: warm query output must equal cold query output.
+    let warm_queries = vec![
+        GraphQueryItem {
+            op: "graph.modules".to_owned(),
+            params: serde_json::json!({}),
+        },
+        GraphQueryItem {
+            op: "facts.complexity".to_owned(),
+            params: serde_json::json!({ "minCyclomatic": 1 }),
+        },
+    ];
+    let warm1 = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: false,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: warm_queries.clone(),
+    })
+    .expect("first warm query should succeed");
+    let warm2 = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: false,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: warm_queries.clone(),
+    })
+    .expect("second warm query should succeed");
+    let cold = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: warm_queries,
+    })
+    .expect("cold query should succeed");
+    assert_eq!(
+        serde_json::to_value(&warm1).unwrap(),
+        serde_json::to_value(&cold).unwrap(),
+        "first warm query must match cold"
+    );
+    assert_eq!(
+        serde_json::to_value(&warm2).unwrap(),
+        serde_json::to_value(&cold).unwrap(),
+        "second warm query must match cold"
+    );
+}
+
+#[test]
+fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"query-edge","main":"src/index.ts","dependencies":{"zod":"^3.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/types.ts"), "export type Foo = string;\n").unwrap();
+    std::fs::write(root.join("src/unused.ts"), "export const dead = 1;\n").unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        concat!(
+            "import fs from 'node:fs';\n",
+            "import path from 'path';\n",
+            "import gen from 'virtual:generated';\n",
+            "import missing from '@/missing';\n",
+            "import type { Foo } from './types';\n",
+            "import { z, ZodError, ZodType } from 'zod';\n",
+            "const z2 = require('zod');\n",
+            "export const run = (v: Foo) => [fs, path, gen, missing, z, ZodError, ZodType, z2, v];\n",
+        ),
+    )
+    .unwrap();
+
+    let abs_types = root.join("src/types.ts").to_string_lossy().into_owned();
+    let output = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![
+            GraphQueryItem {
+                op: "facts.dependencies".to_owned(),
+                params: serde_json::json!({}),
+            },
+            GraphQueryItem {
+                op: "graph.modules".to_owned(),
+                params: serde_json::json!({ "files": ["src/types.ts", "src/unused.ts"] }),
+            },
+            GraphQueryItem {
+                op: "graph.impactClosure".to_owned(),
+                params: serde_json::json!({
+                    "files": [abs_types, "src/../src/index.ts", "package.json"]
+                }),
+            },
+            GraphQueryItem {
+                op: "graph.shortestPath".to_owned(),
+                params: serde_json::json!({
+                    "from": "src/index.ts",
+                    "to": "src/does-not-exist.ts"
+                }),
+            },
+        ],
+    })
+    .expect("query should succeed");
+
+    // 0: facts.dependencies excludes node:fs, path, virtual:*, @/missing and
+    // counts 2 statements for zod (one ESM import + one require), not 4 bindings.
+    let deps = output.results[0].data.as_array().unwrap();
+    assert_eq!(deps.len(), 1, "only real packages must appear: {deps:?}");
+    assert_eq!(deps[0]["packageName"], "zod");
+    assert_eq!(deps[0]["importCount"], 2);
+
+    // 1: reachable module from runtime entry has isRuntimeReachable == true;
+    // unreachable module has isRuntimeReachable == false.
+    let queried_mods = output.results[1].data.as_array().unwrap();
+    assert_eq!(queried_mods.len(), 2);
+    let types_mod = queried_mods
+        .iter()
+        .find(|m| m["path"] == "src/types.ts")
+        .unwrap();
+    let unused_mod = queried_mods
+        .iter()
+        .find(|m| m["path"] == "src/unused.ts")
+        .unwrap();
+    assert_eq!(types_mod["isRuntimeReachable"], true);
+    assert_eq!(unused_mod["isRuntimeReachable"], false);
+
+    // 2: absolute and `..` paths resolve; non-module file appears in unresolved.
+    assert_eq!(
+        output.results[2].data["inDiff"],
+        serde_json::json!(["src/index.ts", "src/types.ts"])
+    );
+    assert_eq!(
+        output.results[2].data["unresolved"],
+        serde_json::json!(["package.json"])
+    );
+
+    // 3: unknown shortestPath endpoint appears in unresolved.
+    assert_eq!(output.results[3].data["reachable"], false);
+    assert_eq!(
+        output.results[3].data["unresolved"],
+        serde_json::json!(["src/does-not-exist.ts"])
+    );
+}
+
+#[test]
+fn code_config_self_mutating_env_still_hits_memo_and_cancellation_stops_worker() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"env-memo-cancel","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"process.env.FALLOW_SELF_MUTATED_TEST_VAR = "set-in-config";
+export default (ctx: { env: { get: (k: string) => string | undefined } }) => {
+  void ctx.env.get("FALLOW_SELF_MUTATED_TEST_VAR");
+  return { ignorePatterns: [] };
+};
+"#,
+    )
+    .unwrap();
+
+    let before = eval_count::worker_spawns(root);
+    let _ = dead_code_json(root, true, Some(CodeConfigTrust::Allow));
+    let _ = dead_code_json(root, true, Some(CodeConfigTrust::Allow));
+    assert_eq!(
+        eval_count::worker_spawns(root) - before,
+        1,
+        "a config that mutates process.env before reading ctx.env.get must still hit the process memo"
+    );
+
+    // Cancellation stops a slow custom rule promptly instead of waiting for timeout.
+    let dir2 = tempfile::tempdir().unwrap();
+    let root2 = dir2.path();
+    std::fs::create_dir_all(root2.join(".git")).unwrap();
+    std::fs::create_dir_all(root2.join("src")).unwrap();
+    std::fs::write(
+        root2.join("package.json"),
+        r#"{"name":"cancel-eval","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root2.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(
+        root2.join("fallow.config.ts"),
+        r#"export default {
+  customRules: [{
+    namespace: "team",
+    id: "slow-loop",
+    async check() {
+      await new Promise((r) => setTimeout(r, 15000));
+    },
+  }],
+};
+"#,
+    )
+    .unwrap();
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_trigger = Arc::clone(&cancel);
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        cancel_trigger.store(true, Ordering::Relaxed);
+    });
+
+    let start = Instant::now();
+    let err = run_dead_code(&DeadCodeOptions {
+        analysis: AnalysisOptions {
+            root: Some(root2.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            cancellation: Some(cancel),
+            ..AnalysisOptions::default()
+        },
+        ..DeadCodeOptions::default()
+    })
+    .expect_err("cancelled custom rule must fail");
+    handle.join().unwrap();
+    assert_eq!(err.code.as_deref(), Some("FALLOW_CANCELLED"));
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "cancellation must abort well before the 15 s sleep, took {:?}",
+        start.elapsed()
+    );
 }

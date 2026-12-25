@@ -117,16 +117,36 @@ impl CommandKind {
     /// evaluates code-config `customRules`.
     #[must_use]
     pub const fn runs_custom_policy_rules(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Combined
-                | Self::Audit
-                | Self::DeadCode
-                | Self::Watch
-                | Self::Suppressions
-                | Self::Inspect
-                | Self::Editor
-        )
+            | Self::Audit
+            | Self::DeadCode
+            | Self::Watch
+            | Self::Viz
+            | Self::Suppressions
+            | Self::Inspect
+            | Self::Editor => true,
+            Self::Duplication
+            | Self::Health
+            | Self::List
+            | Self::Fix
+            | Self::Flags
+            | Self::TraceDependency
+            | Self::TracePath
+            | Self::TraceChain
+            | Self::TraceError
+            | Self::Security
+            | Self::CoverageAnalyze
+            | Self::CoverageUpload
+            | Self::Guard
+            | Self::RulePack
+            | Self::BaselinesPrune
+            | Self::Mutation
+            | Self::SimilarCode
+            | Self::PluginCheck
+            | Self::DecisionSurface
+            | Self::Doctor => false,
+        }
     }
 }
 
@@ -297,4 +317,55 @@ pub struct HostInputs {
     pub surface: Surface,
     /// The environment snapshot of the host.
     pub env: EnvSnapshot,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CommandKind;
+
+    #[test]
+    fn custom_policy_rules_command_matrix() {
+        for cmd in [
+            CommandKind::Combined,
+            CommandKind::Audit,
+            CommandKind::DeadCode,
+            CommandKind::Watch,
+            CommandKind::Viz,
+            CommandKind::Suppressions,
+            CommandKind::Inspect,
+            CommandKind::Editor,
+        ] {
+            assert!(
+                cmd.runs_custom_policy_rules(),
+                "{cmd:?} should run custom policy rules"
+            );
+        }
+        for cmd in [
+            CommandKind::Duplication,
+            CommandKind::Health,
+            CommandKind::List,
+            CommandKind::Fix,
+            CommandKind::Flags,
+            CommandKind::TraceDependency,
+            CommandKind::TracePath,
+            CommandKind::TraceChain,
+            CommandKind::TraceError,
+            CommandKind::Security,
+            CommandKind::CoverageAnalyze,
+            CommandKind::CoverageUpload,
+            CommandKind::Guard,
+            CommandKind::RulePack,
+            CommandKind::BaselinesPrune,
+            CommandKind::Mutation,
+            CommandKind::SimilarCode,
+            CommandKind::PluginCheck,
+            CommandKind::DecisionSurface,
+            CommandKind::Doctor,
+        ] {
+            assert!(
+                !cmd.runs_custom_policy_rules(),
+                "{cmd:?} should skip custom policy rules"
+            );
+        }
+    }
 }

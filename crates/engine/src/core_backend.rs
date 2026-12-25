@@ -42,6 +42,7 @@ pub use fallow_core::discover::SOURCE_EXTENSIONS;
 pub use fallow_core::test_side::TestSideMatcher;
 
 pub use fallow_core::ProgressReporter;
+pub use fallow_core::analyze::is_virtual_module;
 pub use fallow_core::discover::ListingScope;
 pub use fallow_core::set_progress_factory;
 

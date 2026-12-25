@@ -487,8 +487,8 @@ where
 /// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
 /// to start, the config throws or returns an invalid export, or evaluation times out.
 pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
-    with_worker_process(request, |stdin, stdout_rx, nonce, _| {
-        run_eval_exchange(stdin, stdout_rx, nonce, request)
+    with_worker_process(request, |stdin, stdout_rx, nonce, terminator| {
+        run_eval_exchange(stdin, stdout_rx, nonce, request, terminator, None)
     })
 }
 
@@ -508,7 +508,14 @@ where
     F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
 {
     with_worker_process(&request.eval, |stdin, stdout_rx, nonce, terminator| {
-        let _eval = run_eval_exchange(stdin, stdout_rx, nonce, &request.eval)?;
+        let _eval = run_eval_exchange(
+            stdin,
+            stdout_rx,
+            nonce,
+            &request.eval,
+            terminator.clone(),
+            request.cancellation.as_ref(),
+        )?;
         run_rules_exchange(stdin, stdout_rx, nonce, request, terminator, &mut on_query)
     })
 }
@@ -737,53 +744,92 @@ where
     }
 }
 
-fn run_eval_exchange(
+fn handshake_worker_ready(
     stdin: &mut std::process::ChildStdin,
     stdout_rx: &mpsc::Receiver<ReaderEvent>,
     nonce: &str,
-    request: &EvalConfigRequest,
-) -> Result<EvalConfigResult, WorkerError> {
+    fallow_version: &str,
+    cancellation: Option<&Arc<AtomicBool>>,
+) -> Result<(WorkerRuntimeInfo, bool), WorkerError> {
     send_host_frame(
         stdin,
         &HostEnvelope {
             n: nonce,
             payload: HostPayload::Hello {
                 protocol: PROTOCOL_VERSION,
-                fallow_version: &request.fallow_version,
+                fallow_version,
             },
         },
     )
-    .map_err(|err| protocol_error(&format!("failed to send hello frame: {err}")))?;
+    .map_err(|err| {
+        if is_cancelled(cancellation) {
+            cancelled_error()
+        } else {
+            protocol_error(&format!("failed to send hello frame: {err}"))
+        }
+    })?;
 
     let ready_deadline = Instant::now() + READY_TIMEOUT;
-    let (worker_runtime, load_hook) =
-        match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", READY_TIMEOUT)? {
-            WorkerPayload::Ready {
-                protocol,
-                runtime,
-                load_hook,
-            } => {
-                if protocol != PROTOCOL_VERSION {
-                    return Err(protocol_error(&format!(
-                        "worker protocol mismatch: expected {PROTOCOL_VERSION}, got {protocol}"
-                    )));
-                }
-                (runtime, load_hook)
-            }
-            WorkerPayload::Error {
-                code,
-                message,
-                hint,
-                location,
-            } => {
-                return Err(map_worker_error(&code, message, hint, location));
-            }
-            other => {
+    match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", READY_TIMEOUT) {
+        Ok(WorkerPayload::Ready {
+            protocol,
+            runtime,
+            load_hook,
+        }) => {
+            if protocol != PROTOCOL_VERSION {
                 return Err(protocol_error(&format!(
-                    "expected ready frame from code-config worker, got {other:?}"
+                    "worker protocol mismatch: expected {PROTOCOL_VERSION}, got {protocol}"
                 )));
             }
-        };
+            Ok((runtime, load_hook))
+        }
+        Ok(WorkerPayload::Error {
+            code,
+            message,
+            hint,
+            location,
+        }) => Err(map_worker_error(&code, message, hint, location)),
+        Ok(other) => Err(protocol_error(&format!(
+            "expected ready frame from code-config worker, got {other:?}"
+        ))),
+        Err(err) => Err(if is_cancelled(cancellation) {
+            cancelled_error()
+        } else {
+            err
+        }),
+    }
+}
+
+fn run_eval_exchange(
+    stdin: &mut std::process::ChildStdin,
+    stdout_rx: &mpsc::Receiver<ReaderEvent>,
+    nonce: &str,
+    request: &EvalConfigRequest,
+    terminator: Option<ProcessTreeTerminator>,
+    cancellation: Option<&Arc<AtomicBool>>,
+) -> Result<EvalConfigResult, WorkerError> {
+    if is_cancelled(cancellation) {
+        return Err(cancelled_error());
+    }
+    let _watchdog = cancellation.map(|flag| {
+        spawn_deadline_watchdog(
+            Instant::now() + READY_TIMEOUT + request.eval_timeout,
+            terminator,
+            Some(Arc::clone(flag)),
+        )
+    });
+
+    let (worker_runtime, load_hook) = handshake_worker_ready(
+        stdin,
+        stdout_rx,
+        nonce,
+        &request.fallow_version,
+        cancellation,
+    )?;
+
+    if is_cancelled(cancellation) {
+        return Err(cancelled_error());
+    }
 
     let config_path_str = request.config_path.to_string_lossy();
     let root_str = request.root.to_string_lossy();
@@ -807,31 +853,42 @@ fn run_eval_exchange(
             },
         },
     )
-    .map_err(|err| protocol_error(&format!("failed to send eval_config frame: {err}")))?;
+    .map_err(|err| {
+        if is_cancelled(cancellation) {
+            cancelled_error()
+        } else {
+            protocol_error(&format!("failed to send eval_config frame: {err}"))
+        }
+    })?;
 
     let eval_deadline = Instant::now() + request.eval_timeout;
-    match recv_frame_with_deadline(stdout_rx, eval_deadline, "evaluation", request.eval_timeout)? {
-        WorkerPayload::EvalResult {
+    match recv_frame_with_deadline(stdout_rx, eval_deadline, "evaluation", request.eval_timeout) {
+        Ok(WorkerPayload::EvalResult {
             id: 1,
             config,
             manifest,
             inputs,
-        } => Ok(EvalConfigResult {
+        }) => Ok(EvalConfigResult {
             config,
             manifest,
             inputs,
             runtime: worker_runtime,
             load_hook,
         }),
-        WorkerPayload::Error {
+        Ok(WorkerPayload::Error {
             code,
             message,
             hint,
             location,
-        } => Err(map_worker_error(&code, message, hint, location)),
-        other => Err(protocol_error(&format!(
+        }) => Err(map_worker_error(&code, message, hint, location)),
+        Ok(other) => Err(protocol_error(&format!(
             "expected eval_result frame from code-config worker, got {other:?}"
         ))),
+        Err(err) => Err(if is_cancelled(cancellation) {
+            cancelled_error()
+        } else {
+            err
+        }),
     }
 }
 

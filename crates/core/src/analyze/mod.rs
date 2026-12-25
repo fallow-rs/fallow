@@ -84,8 +84,8 @@ use member_detectors::run_member_detectors;
 mod test_support;
 
 pub(crate) use jsx_runtime_credits::push_runtime_trace_credits;
-pub use predicates::is_builtin_module;
 pub(crate) use predicates::is_implicit_dependency;
+pub use predicates::{is_builtin_module, is_virtual_module};
 #[cfg(test)]
 pub(crate) use unused_deps::matches_virtual_prefix;
 pub use unused_deps::peer_dependency_hosts;

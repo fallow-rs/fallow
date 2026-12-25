@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph_queries::{QueryIndex, SUPPORTED_QUERY_OPS, query_needs_complexity};
 use crate::programmatic::AnalysisOptions;
-use crate::programmatic::analysis_context::validate_workspace_selection;
 use crate::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
 
 use super::{ProgrammaticResult, resolve_programmatic_analysis_context};
@@ -57,17 +56,7 @@ pub struct GraphQueryProgrammaticOutput {
     pub results: Vec<GraphQueryResultItem>,
 }
 
-/// Execute a batch of read-only graph and fact queries against one built
-/// module graph, reusing the warm parse store and persisted graph cache.
-///
-/// # Errors
-///
-/// Returns a structured [`ProgrammaticError`] for empty or oversized batches,
-/// unknown query ops, invalid filter parameters, invalid config/root options,
-/// or cancellation.
-pub fn run_graph_query(
-    options: &GraphQueryOptions,
-) -> ProgrammaticResult<GraphQueryProgrammaticOutput> {
+fn validate_graph_query_options(options: &GraphQueryOptions) -> ProgrammaticResult<()> {
     if options.queries.is_empty() {
         return Err(
             ProgrammaticError::new("queries must contain at least one query item", 2)
@@ -105,6 +94,47 @@ pub fn run_graph_query(
         }
     }
 
+    if options
+        .analysis
+        .workspace
+        .as_ref()
+        .is_some_and(|ws| !ws.is_empty())
+    {
+        return Err(ProgrammaticError::new(
+            "run_graph_query does not accept a top-level workspace option",
+            2,
+        )
+        .with_code("FALLOW_INVALID_QUERY")
+        .with_help("Pass `workspace` inside per-query `params` (for example on `graph.modules`).")
+        .with_context("graph_query"));
+    }
+    if options.analysis.changed_since.is_some() || options.analysis.diff_file.is_some() {
+        return Err(ProgrammaticError::new(
+            "run_graph_query does not accept changed_since or diff_file options",
+            2,
+        )
+        .with_code("FALLOW_INVALID_QUERY")
+        .with_help(
+            "Pass changed file paths to `graph.impactClosure` or `graph.affectedWorkspaces`, or filter with `params.files`.",
+        )
+        .with_context("graph_query"));
+    }
+    Ok(())
+}
+
+/// Execute a batch of read-only graph and fact queries against one built
+/// module graph, reusing the warm parse store and persisted graph cache.
+///
+/// # Errors
+///
+/// Returns a structured [`ProgrammaticError`] for empty or oversized batches,
+/// unknown query ops, invalid filter parameters, invalid config/root options,
+/// or cancellation.
+pub fn run_graph_query(
+    options: &GraphQueryOptions,
+) -> ProgrammaticResult<GraphQueryProgrammaticOutput> {
+    validate_graph_query_options(options)?;
+
     let need_complexity = options
         .queries
         .iter()
@@ -118,7 +148,6 @@ pub fn run_graph_query(
             &resolved,
             &run,
         )?;
-        validate_workspace_selection(&resolved, &session)?;
 
         let artifacts = session
             .build_query_artifacts(need_complexity)

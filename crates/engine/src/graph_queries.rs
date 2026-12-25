@@ -5,19 +5,20 @@
 //! [`ResolvedModule`] slice, and [`ModuleInfo`] slice without running dead-code
 //! detectors or spawning any external runtime.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use fallow_code_mode::HostQueryItem;
 use fallow_config::{ResolvedConfig, WorkspaceInfo, compile_path_glob};
 use fallow_graph::graph::ModuleGraph;
-use fallow_graph::resolve::{ResolveResult, ResolvedModule, extract_package_name};
+use fallow_graph::resolve::{ResolveResult, ResolvedModule};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{ExportName, ImportedName, ModuleInfo};
 use globset::GlobMatcher;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
+
+use crate::core_backend::{is_builtin_module, is_virtual_module};
 
 /// All read-only query operations supported by [`QueryIndex`].
 pub const SUPPORTED_QUERY_OPS: &[&str] = &[
@@ -47,12 +48,12 @@ pub fn query_needs_complexity(op: &str) -> bool {
 pub struct QueryIndex<'a> {
     graph: &'a ModuleGraph,
     root: &'a Path,
+    canonical_root: Option<std::path::PathBuf>,
     modules_by_id: FxHashMap<FileId, &'a ModuleInfo>,
     resolved_by_id: FxHashMap<FileId, &'a ResolvedModule>,
     rel_by_id: FxHashMap<FileId, String>,
     id_by_rel: FxHashMap<String, FileId>,
     workspaces: Vec<(String, String)>,
-    runtime_loaded: OnceCell<FxHashSet<FileId>>,
 }
 
 impl<'a> QueryIndex<'a> {
@@ -80,15 +81,16 @@ impl<'a> QueryIndex<'a> {
             .collect();
         // Longest root prefix first so nested workspaces match the innermost package.
         ws_pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+        let canonical_root = std::fs::canonicalize(&config.root).ok();
         Self {
             graph,
             root: &config.root,
+            canonical_root,
             modules_by_id,
             resolved_by_id,
             rel_by_id,
             id_by_rel,
             workspaces: ws_pairs,
-            runtime_loaded: OnceCell::new(),
         }
     }
 
@@ -131,9 +133,9 @@ impl<'a> QueryIndex<'a> {
         }
     }
 
-    fn runtime_loaded_set(&self) -> &FxHashSet<FileId> {
-        self.runtime_loaded
-            .get_or_init(|| self.graph.runtime_loaded_modules().into_iter().collect())
+    fn resolve_query_file_id(&self, raw: &str) -> Option<FileId> {
+        let rel = normalize_query_path(self.root, self.canonical_root.as_deref(), raw)?;
+        self.id_by_rel.get(rel.as_str()).copied()
     }
 
     fn workspace_for_rel(&self, rel: &str) -> Option<&str> {
@@ -155,7 +157,6 @@ impl<'a> QueryIndex<'a> {
         let filter: ModulesFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
         let ws_matchers = compile_source_globs(&filter.workspace)?;
-        let runtime_loaded = self.runtime_loaded_set();
         let mut out = Vec::new();
         for node in self.graph.modules() {
             let Some(rel) = self.rel_by_id.get(&node.file_id) else {
@@ -198,7 +199,7 @@ impl<'a> QueryIndex<'a> {
                 "isEntry": node.is_entry_point(),
                 "isReachable": node.is_reachable(),
                 "isTestReachable": self.graph.is_test_reachable(node.file_id),
-                "isRuntimeReachable": runtime_loaded.contains(&node.file_id),
+                "isRuntimeReachable": node.is_runtime_reachable(),
                 "fanIn": fan_in,
                 "fanOut": fan_out,
                 "importCount": fan_out,
@@ -212,8 +213,7 @@ impl<'a> QueryIndex<'a> {
     fn query_importers(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: TargetPathFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
-        let target = normalize_rel_arg(&filter.path);
-        let Some(&file_id) = self.id_by_rel.get(target.as_str()) else {
+        let Some(file_id) = self.resolve_query_file_id(&filter.path) else {
             return Ok(serde_json::Value::Array(Vec::new()));
         };
         let mut out: Vec<String> = self
@@ -232,8 +232,7 @@ impl<'a> QueryIndex<'a> {
     fn query_imports(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: TargetPathFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
-        let target = normalize_rel_arg(&filter.path);
-        let Some(&file_id) = self.id_by_rel.get(target.as_str()) else {
+        let Some(file_id) = self.resolve_query_file_id(&filter.path) else {
             return Ok(serde_json::Value::Array(Vec::new()));
         };
         let mut out: Vec<String> = self
@@ -277,17 +276,22 @@ impl<'a> QueryIndex<'a> {
 
     fn query_shortest_path(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: ShortestPathFilter = parse_params(params)?;
-        let from_rel = normalize_rel_arg(&filter.from);
-        let to_rel = normalize_rel_arg(&filter.to);
-        let (Some(&from_id), Some(&to_id)) = (
-            self.id_by_rel.get(from_rel.as_str()),
-            self.id_by_rel.get(to_rel.as_str()),
-        ) else {
+        let from_id = self.resolve_query_file_id(&filter.from);
+        let to_id = self.resolve_query_file_id(&filter.to);
+        let mut unresolved = Vec::new();
+        if from_id.is_none() {
+            unresolved.push(filter.from.clone());
+        }
+        if to_id.is_none() && filter.to != filter.from {
+            unresolved.push(filter.to.clone());
+        }
+        let (Some(from_id), Some(to_id)) = (from_id, to_id) else {
             return Ok(serde_json::json!({
                 "reachable": false,
                 "hops": 0,
                 "path": [],
                 "edges": [],
+                "unresolved": unresolved,
             }));
         };
         let route = if filter.eager_only {
@@ -301,6 +305,7 @@ impl<'a> QueryIndex<'a> {
                 "hops": 0,
                 "path": [],
                 "edges": [],
+                "unresolved": [],
             }));
         };
         let mut path = Vec::with_capacity(hops.len() + 1);
@@ -324,20 +329,23 @@ impl<'a> QueryIndex<'a> {
             "hops": hops.len(),
             "path": path,
             "edges": edges,
+            "unresolved": [],
         }))
     }
 
-    fn seed_file_ids(&self, files: &[String]) -> Vec<FileId> {
-        let mut ids: Vec<FileId> = files
-            .iter()
-            .filter_map(|raw| {
-                let norm = normalize_rel_arg(raw);
-                self.id_by_rel.get(norm.as_str()).copied()
-            })
-            .collect();
+    fn seed_file_ids(&self, files: &[String]) -> (Vec<FileId>, Vec<String>) {
+        let mut ids = Vec::new();
+        let mut unresolved = Vec::new();
+        for raw in files {
+            if let Some(id) = self.resolve_query_file_id(raw) {
+                ids.push(id);
+            } else {
+                unresolved.push(raw.clone());
+            }
+        }
         ids.sort_by_key(|id| id.0);
         ids.dedup();
-        ids
+        (ids, unresolved)
     }
 
     fn workspaces_for_paths<'b>(&self, paths: impl Iterator<Item = &'b str>) -> Vec<String> {
@@ -354,7 +362,7 @@ impl<'a> QueryIndex<'a> {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let filter: FilesInput = parse_params(params)?;
-        let seed_ids = self.seed_file_ids(&filter.files);
+        let (seed_ids, unresolved) = self.seed_file_ids(&filter.files);
         let closure = self.graph.impact_closure(&seed_ids);
         let paths = self.graph.closure_with_paths(&closure, self.root);
         let affected_workspaces = self.workspaces_for_paths(
@@ -380,6 +388,7 @@ impl<'a> QueryIndex<'a> {
             "affected": paths.affected_not_shown,
             "affectedWorkspaces": affected_workspaces,
             "coordinationGaps": coordination_gaps,
+            "unresolved": unresolved,
         }))
     }
 
@@ -388,7 +397,7 @@ impl<'a> QueryIndex<'a> {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let filter: FilesInput = parse_params(params)?;
-        let seed_ids = self.seed_file_ids(&filter.files);
+        let (seed_ids, unresolved) = self.seed_file_ids(&filter.files);
         let closure = self.graph.impact_closure(&seed_ids);
         let paths = self.graph.closure_with_paths(&closure, self.root);
         let affected_workspaces = self.workspaces_for_paths(
@@ -398,7 +407,10 @@ impl<'a> QueryIndex<'a> {
                 .chain(paths.affected_not_shown.iter())
                 .map(String::as_str),
         );
-        Ok(serde_json::json!(affected_workspaces))
+        Ok(serde_json::json!({
+            "workspaces": affected_workspaces,
+            "unresolved": unresolved,
+        }))
     }
 
     fn query_fact_imports(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -720,38 +732,56 @@ fn record_module_dependencies(
     pkg_matchers: &[GlobMatcher],
     groups: &mut BTreeMap<(String, Option<String>), DependencyAgg>,
 ) {
-    let mut record = |source: &str, target: Option<&ResolveResult>, is_type_only: bool| {
-        let Some(pkg) = package_name_for_target(source, target) else {
-            return;
+    // Deduplicate per statement span so `import { a, b, c } from "zod"` counts
+    // as one import statement rather than three bindings.
+    let mut seen_statements: FxHashSet<(u32, u32)> = FxHashSet::default();
+    let mut record =
+        |source: &str, target: Option<&ResolveResult>, span_key: (u32, u32), is_type_only: bool| {
+            let Some(pkg) = package_name_for_target(source, target) else {
+                return;
+            };
+            if !pkg_matchers.is_empty() && !pkg_matchers.iter().any(|m| m.is_match(&pkg)) {
+                return;
+            }
+            let entry = groups
+                .entry((pkg, workspace.cloned()))
+                .or_insert_with(|| DependencyAgg {
+                    files: Vec::new(),
+                    import_count: 0,
+                    all_type_only: true,
+                });
+            if seen_statements.insert(span_key) {
+                entry.files.push(rel.to_owned());
+                entry.import_count += 1;
+            }
+            if !is_type_only {
+                entry.all_type_only = false;
+            }
         };
-        if !pkg_matchers.is_empty() && !pkg_matchers.iter().any(|m| m.is_match(&pkg)) {
-            return;
-        }
-        let entry = groups
-            .entry((pkg, workspace.cloned()))
-            .or_insert_with(|| DependencyAgg {
-                files: Vec::new(),
-                import_count: 0,
-                all_type_only: true,
-            });
-        entry.files.push(rel.to_owned());
-        entry.import_count += 1;
-        if !is_type_only {
-            entry.all_type_only = false;
-        }
-    };
 
     for imp in &module.imports {
+        let key = if imp.statement_span.start < imp.statement_span.end {
+            (imp.statement_span.start, imp.statement_span.end)
+        } else {
+            (imp.span.start, imp.span.end)
+        };
         record(
             &imp.source,
             find_static_target(resolved, &imp.source),
+            key,
             imp.is_type_only,
         );
     }
     for re_exp in &module.re_exports {
+        let key = if re_exp.statement_span.start < re_exp.statement_span.end {
+            (re_exp.statement_span.start, re_exp.statement_span.end)
+        } else {
+            (re_exp.span.start, re_exp.span.end)
+        };
         record(
             &re_exp.source,
             find_re_export_target(resolved, &re_exp.source),
+            key,
             re_exp.is_type_only,
         );
     }
@@ -759,6 +789,7 @@ fn record_module_dependencies(
         record(
             &req.source,
             find_static_target(resolved, &req.source),
+            (req.span.start, req.span.end),
             false,
         );
     }
@@ -767,6 +798,7 @@ fn record_module_dependencies(
             record(
                 &dyn_imp.source,
                 find_dynamic_target(resolved, &dyn_imp.source),
+                (dyn_imp.span.start, dyn_imp.span.end),
                 false,
             );
         }
@@ -961,16 +993,14 @@ fn resolve_target_path(
 }
 
 fn package_name_for_target(specifier: &str, target: Option<&ResolveResult>) -> Option<String> {
-    if specifier.starts_with('.') || specifier.starts_with('/') || specifier.starts_with('#') {
+    if is_virtual_module(specifier) {
         return None;
     }
-    if matches!(
-        target,
-        Some(ResolveResult::InternalModule(_) | ResolveResult::CommonJsInternalModule(_))
-    ) {
+    let pkg = target?.package_usage_name()?;
+    if is_builtin_module(pkg) || is_virtual_module(pkg) || pkg.contains(':') {
         return None;
     }
-    Some(extract_package_name(specifier))
+    Some(pkg.to_owned())
 }
 
 fn to_root_relative(path: &Path, root: &Path) -> String {
@@ -978,9 +1008,47 @@ fn to_root_relative(path: &Path, root: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
 }
 
-fn normalize_rel_arg(raw: &str) -> String {
+fn normalize_query_path(root: &Path, canonical_root: Option<&Path>, raw: &str) -> Option<String> {
+    let candidate = Path::new(raw);
+    if candidate.is_absolute() {
+        let stripped = candidate
+            .strip_prefix(root)
+            .ok()
+            .or_else(|| canonical_root.and_then(|cr| candidate.strip_prefix(cr).ok()));
+        if let Some(rel) = stripped {
+            return normalize_lexical_rel(&rel.to_string_lossy());
+        }
+        let canon_file = std::fs::canonicalize(candidate).ok()?;
+        let rel = canonical_root
+            .and_then(|cr| canon_file.strip_prefix(cr).ok())
+            .or_else(|| canon_file.strip_prefix(root).ok())?;
+        return normalize_lexical_rel(&rel.to_string_lossy());
+    }
+    normalize_lexical_rel(raw)
+}
+
+fn normalize_lexical_rel(raw: &str) -> Option<String> {
     let slash = raw.replace('\\', "/");
-    slash.strip_prefix("./").unwrap_or(&slash).to_owned()
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in Path::new(&slash).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if !s.is_empty() {
+                    parts.push(s);
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
 }
 
 fn span_to_line_col(line_offsets: &[u32], byte_offset: u32) -> (u32, u32) {
@@ -1047,7 +1115,7 @@ fn parse_params<T: for<'de> Deserialize<'de>>(params: &serde_json::Value) -> Res
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModulesFilter {
     #[serde(default)]
     files: Vec<String>,
@@ -1066,7 +1134,7 @@ struct ModulesFilter {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TargetPathFilter {
     path: String,
     #[serde(default)]
@@ -1076,14 +1144,14 @@ struct TargetPathFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CyclesFilter {
     #[serde(default)]
     files: Vec<String>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ShortestPathFilter {
     from: String,
     to: String,
@@ -1092,14 +1160,14 @@ struct ShortestPathFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FilesInput {
     #[serde(default)]
     files: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportsFilter {
     #[serde(default)]
     files: Vec<String>,
@@ -1112,7 +1180,7 @@ struct ImportsFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExportsFilter {
     #[serde(default)]
     files: Vec<String>,
@@ -1127,7 +1195,7 @@ struct ExportsFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CalleesFilter {
     #[serde(default)]
     files: Vec<String>,
@@ -1140,7 +1208,7 @@ struct CalleesFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DependenciesFilter {
     #[serde(default)]
     files: Vec<String>,
@@ -1151,7 +1219,7 @@ struct DependenciesFilter {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ComplexityFilter {
     #[serde(default)]
     files: Vec<String>,

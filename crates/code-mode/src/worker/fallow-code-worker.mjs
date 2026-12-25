@@ -573,7 +573,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
   };
 }
 
-function createEnvApi(recordedEnv, isSealed) {
+function createEnvApi(recordedEnv, isSealed, initialEnv) {
   return {
     get(name) {
       if (isSealed()) {
@@ -590,7 +590,16 @@ function createEnvApi(recordedEnv, isSealed) {
       } else {
         value = process.env[name];
       }
-      recordedEnv.set(name, value === undefined ? null : sha256Hex(Buffer.from(String(value))));
+      // Record the host environment value from before the config imported any
+      // module (for example `dotenv/config`), so host memo checks compare
+      // against the environment the host process actually sees.
+      const hostValue = Object.prototype.hasOwnProperty.call(initialEnv, name)
+        ? initialEnv[name]
+        : undefined;
+      recordedEnv.set(
+        name,
+        hostValue === undefined ? null : sha256Hex(Buffer.from(String(hostValue))),
+      );
       return value;
     },
   };
@@ -830,6 +839,10 @@ async function handleEvalConfig(req, runtimeInfo) {
   const recordedFiles = new Map();
   const recordedGlobs = new Map();
   const recordedEnv = new Map();
+  const initialEnv =
+    typeof globalThis.Deno !== "undefined" && globalThis.Deno?.env?.toObject
+      ? globalThis.Deno.env.toObject()
+      : { ...process.env };
   let evalSealed = false;
   const isSealed = () => evalSealed;
 
@@ -846,7 +859,7 @@ async function handleEvalConfig(req, runtimeInfo) {
     fallowVersion: req.fallow_version ?? hostFallowVersion,
     runtime: Object.freeze({ ...runtimeInfo }),
     workspaces,
-    env: Object.freeze(createEnvApi(recordedEnv, isSealed)),
+    env: Object.freeze(createEnvApi(recordedEnv, isSealed, initialEnv)),
     fs: Object.freeze(createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed)),
   });
 

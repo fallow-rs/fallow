@@ -145,6 +145,35 @@ impl AnalysisSession {
         }
     }
 
+    /// Parse modules for a dead-code pass, including complexity metrics when
+    /// requested or when active custom rules may query `facts.complexity`.
+    pub(crate) fn parse_dead_code_modules(&self, need_complexity: bool) -> SharedParsedModules {
+        let parse_complexity = self.needs_complexity_for_dead_code(need_complexity);
+        self.parse_modules(parse_complexity, self.cancellation.as_deref())
+    }
+
+    /// Whether a dead-code parse should extract per-function complexity metrics.
+    /// Active custom rules may query `facts.complexity`.
+    pub(crate) fn needs_complexity_for_dead_code(&self, need_complexity: bool) -> bool {
+        if need_complexity {
+            return true;
+        }
+        if !self.config.has_custom_rules()
+            || self
+                .config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SKIP_CUSTOM_RULES)
+        {
+            return false;
+        }
+        self.config.rules.policy_violation != fallow_config::Severity::Off
+            || self.config.overrides.iter().any(|ov| {
+                ov.rules
+                    .policy_violation
+                    .is_some_and(|sev| sev != fallow_config::Severity::Off)
+            })
+    }
+
     /// Run the dead-code analysis, and give the tokens of the duplication
     /// analysis to `tokens` from the same parse.
     ///
@@ -160,24 +189,6 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    /// Parse modules for a dead-code pass, including complexity metrics when
-    /// requested or when active custom rules may query `facts.complexity`.
-    pub(crate) fn parse_dead_code_modules(&self, need_complexity: bool) -> SharedParsedModules {
-        let parse_complexity = self.needs_complexity_for_dead_code(need_complexity);
-        self.parse_modules(parse_complexity, self.cancellation.as_deref())
-    }
-
-    /// Whether a dead-code parse should extract per-function complexity metrics.
-    /// Active custom rules may query `facts.complexity`.
-    pub(crate) fn needs_complexity_for_dead_code(&self, need_complexity: bool) -> bool {
-        need_complexity
-            || (self.config.has_custom_rules()
-                && !self
-                    .config
-                    .runtime
-                    .contains(fallow_config::ResolvedConfigFlags::SKIP_CUSTOM_RULES))
-    }
-
     pub(crate) fn analyze_dead_code_sharing_parse(
         &self,
         need_complexity: bool,

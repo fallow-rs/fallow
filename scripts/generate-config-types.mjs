@@ -107,6 +107,8 @@ export interface ShortestPathResult {
   readonly hops: number;
   readonly path: readonly string[];
   readonly edges: readonly ShortestPathEdge[];
+  /** Endpoint paths that did not match any module in the project graph. */
+  readonly unresolved: readonly string[];
 }
 
 export interface CoordinationGapFact {
@@ -120,6 +122,14 @@ export interface ImpactClosureResult {
   readonly affected: readonly string[];
   readonly affectedWorkspaces: readonly string[];
   readonly coordinationGaps: readonly CoordinationGapFact[];
+  /** Seed file paths that did not match any module in the project graph. */
+  readonly unresolved: readonly string[];
+}
+
+export interface AffectedWorkspacesResult {
+  readonly workspaces: readonly string[];
+  /** Seed file paths that did not match any module in the project graph. */
+  readonly unresolved: readonly string[];
 }
 
 export type ImportFactKind = "static" | "re-export" | "require" | "dynamic";
@@ -165,7 +175,9 @@ export interface ModuleFact {
   readonly workspace: string | null;
   readonly isEntry: boolean;
   readonly isReachable: boolean;
+  /** True when the module is reachable from at least one test entry point. */
   readonly isTestReachable: boolean;
+  /** True when the module is reachable from a runtime/application entry point (including type-only imports). */
   readonly isRuntimeReachable: boolean;
   readonly fanIn: number;
   readonly fanOut: number;
@@ -202,6 +214,7 @@ export interface CalleeFact {
   readonly col: number;
   readonly name: string;
   readonly isNew: boolean;
+  /** True when a local declaration shadows an imported binding for the callee root identifier. */
   readonly rootLocal: boolean;
 }
 
@@ -231,7 +244,7 @@ export interface GraphApi {
   cycles(filter?: CyclesFilter): Promise<string[][]>;
   shortestPath(from: string, to: string, options?: ShortestPathOptions): Promise<ShortestPathResult>;
   impactClosure(files: readonly string[]): Promise<ImpactClosureResult>;
-  affectedWorkspaces(files: readonly string[]): Promise<string[]>;
+  affectedWorkspaces(files: readonly string[]): Promise<AffectedWorkspacesResult>;
 }
 
 export interface FactsApi {

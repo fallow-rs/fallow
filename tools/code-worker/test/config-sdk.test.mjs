@@ -92,8 +92,11 @@ const typedRule: MyCustomRule = {
         ctx.facts.complexity({ minCyclomatic: 10 }),
       ]);
     void shortest.hops;
+    void shortest.unresolved;
     void impact.affectedWorkspaces;
-    void affectedWs.length;
+    void impact.unresolved;
+    void affectedWs.workspaces.length;
+    void affectedWs.unresolved;
     void exps.some((e) => e.isReExport);
     void callees.some((c) => c.rootLocal);
     void deps.some((d) => d.importCount > 0);
