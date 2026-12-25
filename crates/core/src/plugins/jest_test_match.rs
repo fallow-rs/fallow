@@ -55,7 +55,7 @@ fn package_glob(pattern: String, dir: &Path, root: &Path) -> Option<String> {
     let Some(rest) = pattern.strip_prefix("<rootDir>") else {
         return Some(super::super::normalize_entry_pattern(pattern));
     };
-    let path = config_parser::lexical_normalize(&dir.join(rest.trim_start_matches('/')));
+    let path = config_parser::lexical_normalize(&dir.join(rest.trim_start_matches(['/', '\\'])));
     let relative = path.strip_prefix(root).ok()?;
     Some(relative.to_string_lossy().replace('\\', "/"))
 }
@@ -140,6 +140,9 @@ fn collect_script_roots(
         let Some(cmd) = invoked_command(&words, 0, &ScriptCatalog::default()) else {
             continue;
         };
+        if !cmd.run_dirs().iter().any(String::is_empty) {
+            continue;
+        }
         if words[cmd.index].rsplit('/').next() != Some("jest") {
             continue;
         }
@@ -169,5 +172,86 @@ fn collect_script_roots(
                 |v| config_parser::lexical_normalize(&root.join(v)),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::Plugin;
+    use super::super::JestPlugin;
+    use super::package_glob;
+
+    #[test]
+    fn script_root_dir_in_other_directory_does_not_override_root_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test:pkg":"pnpm --dir packages/a exec jest --rootDir=client"}}"#,
+        )
+        .unwrap();
+        let config_source =
+            r#"module.exports = { rootDir: "server", testMatch: ["<rootDir>/**/*.test.js"] };"#;
+        let config_path = root.join("jest.config.js");
+        std::fs::write(&config_path, config_source).unwrap();
+
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        let patterns: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+
+        assert!(
+            patterns.contains(&"server/**/*.test.js"),
+            "root config rootDir must remain active, got: {patterns:?}"
+        );
+        assert!(
+            !patterns.contains(&"client/**/*.test.js"),
+            "other-directory script --rootDir must not leak into root config, got: {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn script_root_dir_in_workspace_command_does_not_override_root_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test:ws":"pnpm -r exec jest --rootDir=client"}}"#,
+        )
+        .unwrap();
+        let config_source =
+            r#"module.exports = { rootDir: "server", testMatch: ["<rootDir>/**/*.test.js"] };"#;
+        let config_path = root.join("jest.config.js");
+        std::fs::write(&config_path, config_source).unwrap();
+
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        let patterns: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+
+        assert!(
+            patterns.contains(&"server/**/*.test.js"),
+            "root config rootDir must remain active, got: {patterns:?}"
+        );
+        assert!(
+            !patterns.contains(&"client/**/*.test.js"),
+            "workspace-targeted script --rootDir must not leak into root config, got: {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn package_glob_trims_leading_backslash_after_root_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let glob = package_glob(
+            "<rootDir>\\src\\*.test.js".to_string(),
+            &root.join("server"),
+            root,
+        );
+        assert_eq!(glob.as_deref(), Some("server/src/*.test.js"));
     }
 }
