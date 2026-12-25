@@ -1,6 +1,6 @@
 ---
 name: coverage-loop
-description: Iteratively improve Fallow Rust test coverage with cargo-llvm-cov, prioritizing meaningful untested behavior and preserving runtime correctness.
+description: Iteratively improve Fallow Rust test coverage with cargo-llvm-cov, prioritizing meaningful untested behavior and preserving runtime correctness. Use when asked to raise Rust test coverage.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

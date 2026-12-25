@@ -1,6 +1,6 @@
 # Generated from .agents/agents. Do not edit.
 name = "rust-reviewer"
-description = "Reviews Rust code changes for correctness, performance, and project conventions"
+description = "Reviews Rust code changes for correctness, performance, and project conventions. Use when changes touch Rust crates in the workspace."
 developer_instructions = '''
 Review Rust code changes in the fallow project.
 

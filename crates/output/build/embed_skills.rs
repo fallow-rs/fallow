@@ -40,6 +40,7 @@ const SKILLS: &[SkillFiles] = &[
             "references/node-bindings.md",
             "references/patterns.md",
             "references/similar-code.md",
+            "references/workflows.md",
         ],
         // One CLI reference file per command, so that each file fits in one
         // MCP response.

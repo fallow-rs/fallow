@@ -35,15 +35,52 @@ const ADAPTER_ROOTS = [".claude", ".codex"];
 const AGENT_TEMPLATE_NAME = "_template.md";
 const MAINTAINER_SKILLS_ROOT = [".agents", "skills"];
 
+const plainYamlScalarHazard = (value) => {
+  if (/^["'>|]/.test(value)) {
+    return null;
+  }
+  if (/^(?:[&*!%`@{}[\],#]|[-?:](?:\s|$))/.test(value)) {
+    return "unquoted value starts with a YAML indicator character";
+  }
+  if (/:(?:\s|$)/.test(value)) {
+    return "unquoted ': ' starts a nested YAML mapping";
+  }
+  if (/\s#/.test(value)) {
+    return "unquoted ' #' starts a YAML comment";
+  }
+  return null;
+};
+
+const validateFrontmatterDescription = (frontmatter, sourcePath) => {
+  const lines = frontmatter.split("\n");
+  const index = lines.findIndex((line) => /^description:[ \t]*(.*)$/.test(line));
+  if (index === -1) {
+    throw new Error(`${sourcePath}: missing description`);
+  }
+  const value = lines[index].replace(/^description:[ \t]*/, "").trim();
+  if (value.length === 0) {
+    throw new Error(`${sourcePath}: empty description`);
+  }
+  const nextLine = lines[index + 1];
+  if (nextLine !== undefined && /^[ \t]+\S/.test(nextLine) && !/^[>|]/.test(value)) {
+    throw new Error(`${sourcePath}: description must be a single line`);
+  }
+  const hazard = plainYamlScalarHazard(value);
+  if (hazard !== null) {
+    throw new Error(`${sourcePath}: invalid YAML description (${hazard})`);
+  }
+};
+
 const parseFrontmatter = (text, sourcePath) => {
   const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!match) {
     throw new Error(`${sourcePath}: missing YAML frontmatter`);
   }
-  const nameMatch = match[1].match(/^name:\s*([a-z0-9-]+)\s*$/m);
+  const nameMatch = match[1].match(/^name:[ \t]*([a-z0-9-]+)[ \t]*$/m);
   if (!nameMatch) {
     throw new Error(`${sourcePath}: missing valid name`);
   }
+  validateFrontmatterDescription(match[1], sourcePath);
   return { body: match[2], frontmatter: match[1], name: nameMatch[1] };
 };
 
@@ -393,7 +430,7 @@ const canonicalAgents = (repoRoot = REPO_ROOT) => {
  * plain one-line value is accepted.
  */
 const codexDescription = (frontmatter, sourcePath) => {
-  const description = frontmatter.match(/^description:\s*(.+?)\s*$/m)?.[1];
+  const description = frontmatter.match(/^description:[ \t]*(.+?)[ \t]*$/m)?.[1];
   if (description === undefined) {
     throw new Error(`${sourcePath}: missing description`);
   }

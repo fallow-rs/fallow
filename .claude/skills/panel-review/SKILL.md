@@ -1,6 +1,6 @@
 ---
 name: panel-review
-description: Review a Fallow design, plan, workflow, CLI surface, documentation architecture, or user experience with representative end-user and domain-expert perspectives before implementation.
+description: Review a Fallow design, plan, workflow, CLI surface, documentation architecture, or user experience with representative end-user and domain-expert perspectives. Use before implementing a user-facing or design-heavy change.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

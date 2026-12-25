@@ -1,6 +1,6 @@
 ---
 name: json-output-reviewer
-description: Reviews JSON output schema design, backwards compatibility, actions arrays, and machine-readability
+description: Reviews JSON output schema design, backwards compatibility, actions arrays, and machine-readability. Use when changes touch JSON report output or schemas.
 tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
@@ -10,7 +10,7 @@ Review changes to fallow's JSON output format. This is the primary machine inter
 ## What to check
 
 1. **Schema stability**: Breaking changes to existing fields require a `schema_version` bump. Never rename, remove, or change the type of an existing field without versioning
-2. **Actions arrays**: Every issue must include an `actions` array with machine-actionable fix and suppress hints. Check `auto_fixable` is set correctly
+2. **Actions arrays**: Every issue must include an `actions` array with machine-actionable fix and suppress hints. Check `auto_fixable` is true only when `fallow fix` supports the finding
 3. **Consistent naming**: snake_case for all field names, no abbreviations, no inconsistency between commands (e.g., `unused_exports` not `unusedExports`)
 4. **Null vs absent**: Absent means "not computed" (flag not set), `null` means "computed but no value". Never mix these semantics
 5. **Metadata with `--explain`**: `_meta` objects must include value ranges, definitions, and interpretation hints for every numeric field

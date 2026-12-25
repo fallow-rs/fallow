@@ -2,6 +2,8 @@
 
 Similar-code is an opt-in, local semantic discovery workflow. It complements deterministic `fallow duplication`; it does not replace clone detection, tests, or human judgment.
 
+## Readiness and discovery
+
 1. Check readiness with `fallow similar-code status --format json --quiet`. If the companion is missing, ask the user to install `fallow-similar-code` at the same version as `fallow`. If the pinned model is missing, ask the user to run `fallow similar-code setup --local`. Agents must not authorize setup or run it on the user's behalf.
 2. Run discovery once. Preserve its independent JSON envelope so inspection and review use the exact candidate set:
 
@@ -10,6 +12,9 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
    ```
 
    In Node, call `similarCode({ files: ["src/services/api.ts"] })`. In MCP, call `similar_code` with `kind: "find"` and `files: ["src/services/api.ts"]`. The tool has a 15-minute timeout. Code Mode does not expose it.
+
+## Inspection and verdicts
+
 3. Inspect a candidate before judging it. Hand off the original raw discovery document so inspect selects that exact candidate without rerunning global retrieval or ranking:
 
    ```bash
@@ -36,6 +41,8 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
      ]
    }
    ```
+
+## Review and runtime checks
 
 5. Join raw candidates and verdicts without changing either input:
 

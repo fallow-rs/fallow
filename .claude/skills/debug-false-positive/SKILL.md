@@ -1,6 +1,6 @@
 ---
 name: debug-false-positive
-description: Diagnose and fix a Fallow false positive or false negative through extraction, resolution, graph, analysis, reporting, and real-consumer verification.
+description: Diagnose and fix a Fallow false positive or false negative through extraction, resolution, graph, analysis, reporting, and real-consumer verification. Use when investigating a reported false positive or false negative.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

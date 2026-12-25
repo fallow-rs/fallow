@@ -1,6 +1,6 @@
 # Generated from .agents/agents. Do not edit.
 name = "mcp-reviewer"
-description = "Reviews MCP server tool definitions, parameter design, response structure, and AI agent ergonomics"
+description = "Reviews MCP server tool definitions, parameter design, response structure, and AI agent ergonomics. Use when changes touch crates/mcp/ or the MCP manifest."
 developer_instructions = '''
 Review changes to fallow's MCP (Model Context Protocol) server. This is how AI agents (Claude Code, Grok Build (formerly Cursor), Copilot) interact with fallow programmatically.
 

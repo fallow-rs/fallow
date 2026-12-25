@@ -1,6 +1,6 @@
 ---
 name: user-panel
-description: Panel of end-user personas and domain experts that review fallow features, CLI output, error messages, or proposed changes and produce prioritized, actionable feedback
+description: Panel of end-user personas and domain experts that review fallow features, CLI output, error messages, or proposed changes and produce prioritized, actionable feedback. Use when running a design or user-facing panel review.
 tools: Glob, Grep, Read, Bash
 ---
 

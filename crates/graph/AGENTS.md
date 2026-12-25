@@ -15,7 +15,7 @@ Use this file when editing `crates/graph/**`.
 
 - Keep FileId assignment stable and path-sorted.
 - Treat workspaces and re-export chains as first-class behavior, not edge cases.
-- Keep resolver fallbacks explicit. If tsconfig resolution degrades, preserve relative and bare import behavior where possible and surface a diagnostic.
+- Keep resolver fallbacks explicit. If tsconfig resolution degrades, keep relative and bare import resolution active and surface a diagnostic.
 - Normalize paths through shared helpers. Do not compare platform-specific path strings directly in tests.
 - Avoid allocations in hot graph traversal paths unless the surrounding code already owns that cost.
 

@@ -1,5 +1,7 @@
 # Node bindings
 
+## Quick start
+
 Install `@fallow-cli/fallow-node`. Import `analyze`, `audit`, `guard`,
 `impactClosure`, `inspect`, `project`, `security` and `similarCode` as named
 ES exports or use `require`. Each function returns a promise.
@@ -12,6 +14,8 @@ const changes = await audit({ root: ".", base: "HEAD^", onlyAnalyses: ["health"]
 const rules = await guard({ files: ["src/new.ts"] });
 const evidence = await inspect({ target: { type: "file", file: "src/index.ts" } });
 ```
+
+## Analysis and graph calls
 
 Use `analyze()` for a combined check. To run one analysis, set `kind` to
 `dead-code`, `architecture`, `duplication`, `health` or `flags`. Use `onlyAnalyses` or
@@ -36,6 +40,8 @@ entry points. You can also select `plugins` and `boundaries`.
 Use `impactClosure({ file: "src/index.ts" })` to list the files that
 depend on a file directly or through other files across the project.
 Set `production: true` to exclude development files.
+
+## Errors and similar-code
 
 Read `exit_code` and, for gated analyses, `gate_outcomes` from the report. An invalid request
 rejects the promise with a `FallowError`. Read `message`, `exitCode` and
