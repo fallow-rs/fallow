@@ -356,7 +356,10 @@ fn public_takes_priority_over_alpha() {
 }
 
 fn deprecation_of(source: &str, name: &str) -> (bool, Option<String>) {
-    let info = parse_source(source);
+    deprecation_in(&parse_source(source), name)
+}
+
+fn deprecation_in(info: &fallow_types::extract::ModuleInfo, name: &str) -> (bool, Option<String>) {
     let export = info
         .exports
         .iter()
@@ -503,7 +506,7 @@ fn last_of_two_tagged_blocks_wins_for_every_export() {
         let info = parse_source(&source);
         for i in 0..40 {
             assert_eq!(
-                deprecation_of(&source, &format!("d{i}")),
+                deprecation_in(&info, &format!("d{i}")),
                 (true, Some(format!("second {i}")))
             );
             let visibility = info

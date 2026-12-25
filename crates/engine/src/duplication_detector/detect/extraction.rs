@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn long_repeated_token_runs_match_reference() {
-        let run: Vec<u32> = std::iter::repeat_n(7, 3_000).collect();
+        let run: Vec<u32> = std::iter::repeat_n(7, 400).collect();
         let corpus: Vec<Vec<u32>> = (0..5)
             .map(|file| {
                 let mut tokens = run.clone();

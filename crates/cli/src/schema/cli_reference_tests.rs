@@ -468,17 +468,38 @@ fn clap_hidden_flags() -> Vec<(String, String, bool)> {
 fn hidden_marks_follow_clap_for_every_option() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    let globals = &doc["global_options"];
+    let globals = doc["global_options"].as_array().unwrap();
+    let mut global_by_long: rustc_hash::FxHashMap<&str, &serde_json::Value> =
+        rustc_hash::FxHashMap::default();
+    for option in globals {
+        if let Some(long) = option["long"].as_str() {
+            global_by_long.entry(long).or_insert(option);
+        }
+    }
+    let mut command_by_long: rustc_hash::FxHashMap<
+        &str,
+        rustc_hash::FxHashMap<&str, &serde_json::Value>,
+    > = rustc_hash::FxHashMap::default();
+    for (path, command) in &commands {
+        let mut by_long = rustc_hash::FxHashMap::default();
+        for option in command["options"].as_array().unwrap() {
+            if let Some(long) = option["long"].as_str() {
+                by_long.entry(long).or_insert(option);
+            }
+        }
+        command_by_long.insert(path.as_str(), by_long);
+    }
     let mut hidden = 0;
     for (path, long, clap_hidden) in clap_hidden_flags() {
-        let options = if path.is_empty() {
-            globals.as_array().unwrap().clone()
+        let option = if path.is_empty() {
+            global_by_long.get(long.as_str()).copied()
         } else {
-            let mut own = commands[&path]["options"].as_array().unwrap().clone();
-            own.extend(globals.as_array().unwrap().iter().cloned());
-            own
+            command_by_long
+                .get(path.as_str())
+                .and_then(|options| options.get(long.as_str()).copied())
+                .or_else(|| global_by_long.get(long.as_str()).copied())
         };
-        let Some(option) = options.iter().find(|option| option["long"] == long) else {
+        let Some(option) = option else {
             continue;
         };
         hidden += usize::from(clap_hidden);
@@ -488,12 +509,7 @@ fn hidden_marks_follow_clap_for_every_option() {
         );
     }
     assert!(hidden >= 4, "the walk found too few hidden options");
-    let parent_run = globals
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|option| option["long"] == "--parent-run")
-        .unwrap();
+    let parent_run = global_by_long.get("--parent-run").copied().unwrap();
     assert_eq!(parent_run["hidden"], true);
 }
 
