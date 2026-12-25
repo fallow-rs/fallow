@@ -1368,3 +1368,125 @@ fn a_mutant_whose_covering_tests_all_fail_in_a_mid_run_control_is_pending_withou
         ]
     );
 }
+
+/// Runs `m1` and `m2` with two workers, so the doubtful kill of `m1` gets a
+/// serial repeat. `m1` survives, `t2` kills it in the retry, and `repeat` gives
+/// its serial repeat. `t1` throws in the first run of `m2` and passes in each
+/// later run. With `is_lost`, `t1` also fails with no mutant after the serial
+/// repeat of `m1`.
+fn run_with_serial_repeat(
+    repeat: fn(&RunRequest) -> Response,
+    is_lost: bool,
+) -> (ScheduleOutcome, Arc<FakeJournal>) {
+    let runs = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let seen = Arc::clone(&runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |_, run| {
+            let is_m1 = run.mutant_id.as_deref() == Some("m1");
+            let index = seen[usize::from(!is_m1)].fetch_add(1, Ordering::SeqCst);
+            Ok(match (is_m1, index) {
+                (true, 1) => run_result(run, RunStatus::Killed, Some(&tid("t2"))),
+                (true, 2) => repeat(run),
+                (false, 0) => error_kill(run, &tid("t1"), 5.0),
+                _ => passing_control(run),
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        let is_repeated = runs[0].load(Ordering::SeqCst) > 2;
+        Ok(
+            if is_lost && is_repeated && run.test_ids.contains(&tid("t1")) {
+                error_kill(run, &tid("t1"), 5.0)
+            } else {
+                passing_control(run)
+            },
+        )
+    });
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        concurrency: 2,
+        ..journaled(&journal)
+    };
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+    (outcome, journal)
+}
+
+/// The `error` kill of a serial repeat has its own control run. The proven
+/// `error` kill of `m2` from the first pass says nothing about it.
+#[test]
+fn an_error_kill_of_a_serial_repeat_needs_its_own_control_run() {
+    for (is_lost, expected) in [
+        (false, MutantStatus::Killed),
+        (true, MutantStatus::RuntimeError),
+    ] {
+        let (outcome, journal) =
+            run_with_serial_repeat(|run| error_kill(run, &tid("t1"), 5.0), is_lost);
+
+        let m1 = &outcome.results["m1"];
+        assert_eq!(m1.status(), expected, "{m1:?}");
+        assert_eq!(m1.attempts.len(), 3);
+        assert_eq!(unproven_kills(&outcome).contains(&"m1"), is_lost);
+        assert_eq!(outcome.cache_keys.contains_key("m1"), !is_lost);
+        assert_eq!(journal.ids().contains(&"m1".to_owned()), !is_lost);
+        let is_baseline_failure = outcome
+            .baseline_failures
+            .iter()
+            .any(|failure| failure.test_id == Some(tid("t1")));
+        assert_eq!(is_baseline_failure, is_lost);
+        // A test that fails with no mutant makes its other kills doubtful.
+        let other = if is_lost {
+            MutantStatus::Flaky
+        } else {
+            MutantStatus::Killed
+        };
+        assert_eq!(status(&outcome, "m2"), other);
+    }
+}
+
+/// The late kill of `m1` does not repeat, so the proven `error` kill of `m2` by
+/// a test of the same file gets a serial repeat, which passes.
+#[test]
+fn an_error_kill_that_its_serial_repeat_removes_is_not_in_the_journal() {
+    let (outcome, journal) = run_with_serial_repeat(passing_control, false);
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(journal.ids(), Vec::<String>::new());
+}
+
+/// An edit that survives its first run and throws in its retry is `flaky` only
+/// when the test passes with no edit.
+#[test]
+fn the_retry_kill_of_a_surviving_edit_needs_its_test_to_pass_with_no_edit() {
+    for (control, expected) in [
+        (Some(TestStatus::Pass), MutantStatus::Flaky),
+        (Some(TestStatus::Fail), MutantStatus::RuntimeError),
+        // No control run gives a result about the test.
+        (None, MutantStatus::RuntimeError),
+    ] {
+        let edited_runs = AtomicUsize::new(0);
+        let (outcome, journal) = run_edit_with(&[], move |dry, run| match (run, control) {
+            (EditDryRun::Edited, _) => {
+                if edited_runs.fetch_add(1, Ordering::SeqCst) > 0 {
+                    fail(&mut dry.tests[0], "error");
+                }
+            }
+            (EditDryRun::Unedited(0), _) | (_, Some(TestStatus::Pass)) => {}
+            (_, Some(_)) => fail(&mut dry.tests[0], "error"),
+            (_, None) => dry.tests[0].status = TestStatus::Skip,
+        });
+
+        let edit = &outcome.overlay_results["edit"];
+        assert_eq!(edit.status(), expected, "{control:?}");
+        assert!(edit.retried);
+        assert_eq!(edit.cache_key, None);
+        assert_eq!(edit.killed_by(), None);
+        assert_eq!(
+            unproven_kills(&outcome).len(),
+            usize::from(expected == MutantStatus::RuntimeError),
+            "{control:?}"
+        );
+        assert!(journal.ids().is_empty());
+    }
+}

@@ -198,7 +198,8 @@ impl PhaseRunner<'_> {
 }
 
 /// The doubtful kills that are not in `seen`, sorted by their reason. The journal
-/// loses each of them, so a run that ends before the repeat keeps none.
+/// and the results that wait for a proof lose each of them, so a run that ends
+/// before the repeat keeps none.
 fn doubts(
     runner: PhaseRunner<'_>,
     outcome: &ScheduleOutcome,
@@ -230,6 +231,7 @@ fn doubts(
     found.sort_by(|left, right| (left.reason, &left.id).cmp(&(right.reason, &right.id)));
     for doubt in &found {
         seen.insert(doubt.id.clone());
+        runner.memo.error_kills.release(&doubt.id);
         retract_journaled(runner.config, &doubt.id, outcome.cache_keys.get(&doubt.id));
     }
     found
@@ -299,7 +301,7 @@ pub(super) fn repeat_doubtful_kills(
     // The first runs left out each test that failed in a control run. Another
     // companion can be the cause of that failure too, so the repeat has its own
     // control results.
-    let memo = ControlMemo::default();
+    let memo = runner.memo.repeat();
     let mut round = doubts(runner, outcome, facts, &suspects, &mut seen);
     while !round.is_empty() {
         let evidence = (&mut suspects, &mut seen, &mut *outcome);
@@ -312,7 +314,9 @@ pub(super) fn repeat_doubtful_kills(
 }
 
 /// Repeats the kills of `round`, and gives the kills that this evidence makes
-/// doubtful.
+/// doubtful. A repeat can give a kill by an error, so the round ends with the
+/// control runs of these kills. The end of the run settles them, see
+/// [`super::error_proof::settle_error_kills`].
 fn repeat_round(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
@@ -363,7 +367,12 @@ fn repeat_round(
             total,
         });
     }
+    worker
+        .check_open_kills((facts, runner.caps), |_| false)
+        .inspect_err(|_| worker.reset())?;
     worker.reset();
+    suspects.tests.extend(memo.failed().into_keys());
+    next.extend(doubts(runner, outcome, facts, suspects, seen));
     Ok(next)
 }
 

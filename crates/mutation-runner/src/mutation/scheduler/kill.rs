@@ -147,6 +147,9 @@ pub struct Killers {
 pub struct KillClaim {
     killers: Killers,
     record: KillRecord,
+    /// True when an earlier run of the edit passed. The runs then disagree, so
+    /// a proven kill gives `flaky`.
+    is_after_pass: bool,
 }
 
 /// A kill whose killers have a proof. Only this module creates it.
@@ -159,7 +162,11 @@ type Candidate = (Option<String>, Proof);
 
 impl KillClaim {
     pub(super) const fn new(killers: Killers, record: KillRecord) -> Self {
-        Self { killers, record }
+        Self {
+            killers,
+            record,
+            is_after_pass: false,
+        }
     }
 
     pub(super) const fn killers(&self) -> &Killers {
@@ -222,11 +229,15 @@ impl KillClaim {
 
     /// The verdict of the claim. `proof_of` gives what the control runs show
     /// about an `error` kill. One proven killer is sufficient, and the result
-    /// then names only the proven killers.
+    /// then names only the proven killers. A proven kill after a pass is
+    /// `flaky`.
     pub(super) fn judge(self, proof_of: impl Fn(KillId) -> Proof) -> MutantVerdict {
         let candidates = self.candidates(&proof_of);
         let has = |wanted: Proof| candidates.iter().any(|(_, proof)| *proof == wanted);
         if has(Proof::Proven) {
+            if self.is_after_pass {
+                return MutantVerdict::without_killer(MutantStatus::Flaky);
+            }
             let killers = self
                 .killers
                 .only(&candidates, |proof| proof == Proof::Proven);
@@ -243,7 +254,11 @@ impl KillClaim {
     /// a proof.
     pub(super) fn prove_all(&self, proof_of: impl Fn(KillId) -> Proof) -> Option<SettledVerdict> {
         match self.clone().judge(proof_of) {
-            MutantVerdict::Settled(verdict) if *verdict.killers() == self.killers => Some(verdict),
+            MutantVerdict::Settled(verdict @ SettledVerdict::Killed(_))
+                if *verdict.killers() == self.killers =>
+            {
+                Some(verdict)
+            }
             _ => None,
         }
     }
@@ -371,6 +386,14 @@ impl MutantVerdict {
     /// A verdict with no killer.
     pub(super) fn without_killer(status: MutantStatus) -> Self {
         Self::observed(status, Killers::default(), KillState::NONE)
+    }
+
+    /// The verdict of a kill in a run after a pass of the same edit.
+    pub(super) fn after_pass(mut self) -> Self {
+        if let Self::Unproven(UnprovenKill::Unchecked(claim)) = &mut self {
+            claim.is_after_pass = true;
+        }
+        self
     }
 
     #[must_use]

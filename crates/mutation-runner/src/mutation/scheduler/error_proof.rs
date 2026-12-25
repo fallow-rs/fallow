@@ -132,10 +132,14 @@ impl RunErrors {
         let more = attempt.killing_tests.iter().filter(|test| *test != first);
         for test in std::iter::once(first).chain(more) {
             let is_error = self.tests.contains(test) || (threw && test == first);
-            match file_of(test).filter(|_| is_error) {
-                Some(file) => kills.errors.push((Killer::Test(test.clone()), file)),
-                None => kills.others.push(Killer::Test(test.clone())),
+            let killer = Killer::Test(test.clone());
+            if !is_error {
+                kills.others.push(killer);
+            } else if let Some(file) = file_of(test) {
+                kills.errors.push((killer, file));
             }
+            // An error of a test with no known file can have no control run. The
+            // record leaves it out, so the kill stays without a proof.
         }
         kills
     }
@@ -468,7 +472,7 @@ impl ErrorKills {
     }
 
     /// Forgets the held result of `id`, because the mutant runs again.
-    fn release(&self, id: &str) {
+    pub(super) fn release(&self, id: &str) {
         self.state().held.remove(id);
     }
 
@@ -703,6 +707,30 @@ impl Worker<'_> {
         });
         Ok(())
     }
+
+    /// Does the control run of each open kill, first of the test files that the
+    /// companion holds. A file that `is_held` accepts belongs to another worker.
+    /// The time budget leaves the other kills open.
+    pub(super) fn check_open_kills(
+        &mut self,
+        (facts, caps): (&DryRunFacts, Capabilities),
+        is_held: impl Fn(&str) -> bool,
+    ) -> Result<(), ScheduleError> {
+        let memo = self.memo;
+        let kills = &memo.error_kills;
+        while !reserve::expired(self.config) && !fallow_process::stop_requested() {
+            let now = self.config.clock.now();
+            let own = |file: &str| self.holds(&[file.to_owned()]);
+            let Some(check) = kills
+                .next_open(now, own)
+                .or_else(|| kills.next_open(now, |file| !is_held(file)))
+            else {
+                break;
+            };
+            self.run_file_check(&check, Some(&kills.open_files()), facts, caps)?;
+        }
+        Ok(())
+    }
 }
 
 /// Adds the held results of `kills` whose proof is final to the journal.
@@ -725,25 +753,13 @@ fn write_journal(config: &ScheduleConfig, results: Vec<(String, String, CachedRe
 impl Phase<'_> {
     /// Does the control runs of the open kills when the worker in `slot` has
     /// no more jobs. A test file that the companion of a busy worker holds
-    /// stays for that worker. The time budget leaves the other kills open.
+    /// stays for that worker.
     pub(super) fn check_open_kills(
         &self,
         slot: usize,
         worker: &mut Worker<'_>,
     ) -> Result<(), ScheduleError> {
-        let kills = &self.memo.error_kills;
-        while !reserve::expired(self.config) && !fallow_process::stop_requested() {
-            let now = self.config.clock.now();
-            let own = |file: &str| worker.holds(&[file.to_owned()]);
-            let Some(check) = kills
-                .next_open(now, own)
-                .or_else(|| kills.next_open(now, |file| !self.is_held(slot, file)))
-            else {
-                break;
-            };
-            worker.run_file_check(&check, Some(&kills.open_files()), self.facts, self.caps)?;
-        }
-        Ok(())
+        worker.check_open_kills((self.facts, self.caps), |file| self.is_held(slot, file))
     }
 }
 
@@ -917,7 +933,7 @@ pub(super) fn settle_error_kills(
         }
     }
     let times = contradictions.unwrap_or_default();
-    for kills in [&memo.error_kills, &memo.overlay_kills] {
+    for kills in [memo.error_kills.as_ref(), &memo.overlay_kills] {
         write_journal(config, kills.settled(None, times));
     }
     let mut reported = FxHashSet::default();

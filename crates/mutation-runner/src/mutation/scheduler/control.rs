@@ -309,8 +309,9 @@ pub(super) struct ControlMemo {
     pub(super) load: super::error_kill::LoadTracker,
     /// Set when more than one worker ran a phase, see [`super::serial_repeat`].
     pub(super) parallel: AtomicBool,
-    /// The `error` kills of the mutants, and their proof.
-    pub(super) error_kills: super::error_proof::ErrorKills,
+    /// The `error` kills of the mutants, and their proof. A [`Self::repeat`]
+    /// shares them, because a kill has its number only in one ledger.
+    pub(super) error_kills: Arc<super::error_proof::ErrorKills>,
     /// The `error` kills of the overlay edits, and their proof.
     pub(super) overlay_kills: super::error_proof::ErrorKills,
 }
@@ -323,6 +324,18 @@ pub(super) type PartialCell = Arc<Mutex<Option<bool>>>;
 pub(super) type TestFailure = (&'static str, Option<String>);
 
 impl ControlMemo {
+    /// The memo of a serial repeat after the runs of `self`. It has its own
+    /// control results. It shares the `error` kills, and it knows the
+    /// contradictions of the dry run, because they can void a shared kill.
+    pub(super) fn repeat(&self) -> Self {
+        let memo = Self {
+            error_kills: Arc::clone(&self.error_kills),
+            ..Self::default()
+        };
+        memo.add_baseline_evidence(self);
+        memo
+    }
+
     /// The cell of `tests`. A thread that holds the lock of the cell runs
     /// the control, and each other thread with the same tests waits for it.
     pub(super) fn cell(&self, tests: &[String]) -> ControlCell {

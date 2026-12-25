@@ -1672,7 +1672,10 @@ exception (see [Timeouts](#timeouts)).
   - For an edit of `--mutants`, the control run is a dry run of the test file
     with no edit. When more than one test has the ID of the killing test, each
     test of the file must pass there. When only the run with the edit has the ID
-    two times, `killed_by` is also `null`.
+    two times, `killed_by` is also `null`. An edit that survives its first run
+    and has an `error` kill in its retry is `flaky` only after such a proof.
+    When the test also fails with no edit, the edit is `runtime_error` with the
+    entry `unproven-kill`.
   - A kill by an assertion failure, and a kill for which the runner gives no
     failure kind, get no such control run. A loss that starts and ends between
     two control runs is not seen.
@@ -1769,6 +1772,7 @@ cases:
 | after a pass | `survived` or `timeout` | `survived` |
 | other | `survived` or `timeout` | `flaky` |
 | each doubtful kill | `runtime_error` or `no_coverage` | the status of the repeat |
+| each doubtful kill | `killed` by an `error` with no proof | as in [Retries](#retries): `runtime_error` or `pending` |
 | after a pass | none, the time budget or a signal ended the run | `flaky` |
 | other | none, the time budget or a signal ended the run | `killed`, with `unretried: true` |
 
@@ -1777,6 +1781,8 @@ cases:
   mutant, runs each test of the files of the covering tests. Each other repeat
   runs the covering tests. All repeats have twice the time limit.
 - `attempts` has the repeat as its last entry.
+- An `error` kill of a repeat needs its own control run, after the last repeat
+  of its round. A test that fails there makes its other kills doubtful.
 - A run without the repeat of each doubtful kill is `partial` (`time-budget`).
 - The score does not count a `flaky` mutant. The score can thus stay above the
   score of a run with one companion. It is never above the score with the wrong
@@ -1789,8 +1795,10 @@ cases:
   `--kill-matrix-for` run and the whole-file edits of `--mutants` have none
   either. A `cached` kill gets no repeat.
 - The added time is one run for each doubtful kill, on one worker, and the start
-  of a companion for each round. A run with no doubtful kill has no added time.
-  The time reserve of `--time-budget` does not include the repeats.
+  of a companion for each round. A round with an `error` kill also has one
+  control run for each test file of these kills. A run with no doubtful kill has
+  no added time. The time reserve of `--time-budget` does not include the
+  repeats.
 - The repeat does not find each wrong kill. When a covering test gives a wrong
   kill in the first run, the kill stays when no other signal exists. The signals
   are a failure of that test with no active mutant, and a kill of the same test

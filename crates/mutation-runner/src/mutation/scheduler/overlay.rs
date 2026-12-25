@@ -1023,26 +1023,37 @@ impl<'a> OverlayPhase<'a> {
             ));
         }
         let second = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
-        let (status, retried, finding, cache_key) = match second {
+        let unkilled = MutantVerdict::without_killer;
+        let (verdict, retried, finding, cache_key) = match second {
             AttemptOutcome::Survived => {
-                let survived = MutantVerdict::without_killer(MutantStatus::Survived);
+                let survived = unkilled(MutantStatus::Survived);
                 self.journal_final(&job, &survived, true);
-                (MutantStatus::Survived, true, None, job.cache_key)
+                (survived, true, None, job.cache_key)
             }
-            AttemptOutcome::Killed { .. } | AttemptOutcome::Timeout => {
-                (MutantStatus::Flaky, true, None, None)
+            // The kill shows that the runs disagree only when its test passes
+            // with no edit.
+            AttemptOutcome::Killed {
+                killed_by,
+                by_error,
+            } => {
+                let verdict = self.note_kill(&job, killed_by, &by_error)?.after_pass();
+                (verdict, true, None, None)
             }
+            AttemptOutcome::Timeout => (unkilled(MutantStatus::Flaky), true, None, None),
             AttemptOutcome::Interrupted | AttemptOutcome::BudgetExpired => {
-                (MutantStatus::Pending, false, None, None)
+                (unkilled(MutantStatus::Pending), false, None, None)
             }
-            AttemptOutcome::RuntimeError(finding) => {
-                (MutantStatus::RuntimeError, true, Some(finding), None)
-            }
+            AttemptOutcome::RuntimeError(finding) => (
+                unkilled(MutantStatus::RuntimeError),
+                true,
+                Some(finding),
+                None,
+            ),
         };
         Ok((
             job.overlay.key.clone(),
             OverlayOutcome {
-                verdict: MutantVerdict::without_killer(status),
+                verdict,
                 covering_tests: job.covering_tests,
                 cached: false,
                 resumed: false,
