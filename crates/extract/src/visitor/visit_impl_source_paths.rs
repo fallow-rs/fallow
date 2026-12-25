@@ -36,6 +36,9 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
         }
         match expr {
             Expression::ParenthesizedExpression(paren) => expr = &paren.expression,
+            Expression::TSAsExpression(ts_as) => expr = &ts_as.expression,
+            Expression::TSSatisfiesExpression(ts_sat) => expr = &ts_sat.expression,
+            Expression::TSNonNullExpression(non_null) => expr = &non_null.expression,
             Expression::AwaitExpression(await_expr) => expr = &await_expr.argument,
             Expression::Identifier(ident) => break ident.name.as_str(),
             // `import.meta` is a meta property, not a member chain; flattening it as
@@ -74,7 +77,7 @@ pub(super) fn flatten_member_path(expr: &Expression<'_>) -> Option<String> {
 ///
 /// Only these reads count behind `?.`. The other sources match by weaker names:
 /// `event?.data` is often a query result, not the payload of a message.
-fn is_request_read(root: &str, properties_outermost_first: &[&str]) -> bool {
+pub(super) fn is_request_read(root: &str, properties_outermost_first: &[&str]) -> bool {
     let receivers = properties_outermost_first.iter().skip(1).copied();
     properties_outermost_first
         .iter()
@@ -88,26 +91,19 @@ fn is_request_read(root: &str, properties_outermost_first: &[&str]) -> bool {
         })
 }
 
-/// The operands of a chain with `?.` that reads a request, as the walk of the
-/// same chain without `?.` visits them. Each other chain gives none.
-pub(super) fn request_chain_operands<'b, 'a>(
-    chain: &'b ChainExpression<'a>,
-) -> Vec<&'b Expression<'a>> {
-    let operands = match &chain.expression {
-        ChainElement::StaticMemberExpression(member) => vec![&member.object],
-        ChainElement::ComputedMemberExpression(member) => vec![&member.object, &member.expression],
-        ChainElement::TSNonNullExpression(non_null) => vec![&non_null.expression],
-        ChainElement::CallExpression(call) => std::iter::once(&call.callee)
-            .chain(call.arguments.iter().filter_map(Argument::as_expression))
-            .collect(),
-        ChainElement::PrivateFieldExpression(_) => Vec::new(),
-    };
+/// True when a chain with `?.` reads a request (including nested chains inside
+/// parentheses, casts, or computed keys).
+fn is_request_chain(chain: &ChainExpression<'_>) -> bool {
     let mut properties = match &chain.expression {
         ChainElement::StaticMemberExpression(member) => vec![member.property.name.as_str()],
         _ => Vec::new(),
     };
-    let Some(mut spine) = operands.first().copied() else {
-        return Vec::new();
+    let mut spine = match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => &member.object,
+        ChainElement::ComputedMemberExpression(member) => &member.object,
+        ChainElement::TSNonNullExpression(non_null) => &non_null.expression,
+        ChainElement::CallExpression(call) => &call.callee,
+        ChainElement::PrivateFieldExpression(_) => return false,
     };
     // No path crosses a computed key or a call, so only the names between the
     // root and the first of them decide.
@@ -126,19 +122,70 @@ pub(super) fn request_chain_operands<'b, 'a>(
                 properties.clear();
                 &call.callee
             }
+            Expression::ChainExpression(inner) => match &inner.expression {
+                ChainElement::StaticMemberExpression(member) => {
+                    properties.push(member.property.name.as_str());
+                    &member.object
+                }
+                ChainElement::ComputedMemberExpression(member) => {
+                    properties.clear();
+                    &member.object
+                }
+                ChainElement::CallExpression(call) => {
+                    properties.clear();
+                    &call.callee
+                }
+                ChainElement::TSNonNullExpression(non_null) => &non_null.expression,
+                ChainElement::PrivateFieldExpression(_) => return false,
+            },
             Expression::AwaitExpression(await_expr) => &await_expr.argument,
             Expression::Identifier(root) if is_request_read(&root.name, &properties) => {
-                return operands;
+                return true;
             }
-            _ => return Vec::new(),
+            _ => return false,
         };
+    }
+}
+
+/// Visit each direct operand of an optional chain expression.
+pub(super) fn for_each_chain_operand<'a>(
+    chain: &ChainExpression<'a>,
+    mut visit: impl FnMut(&Expression<'a>),
+) {
+    match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => visit(&member.object),
+        ChainElement::ComputedMemberExpression(member) => {
+            visit(&member.object);
+            visit(&member.expression);
+        }
+        ChainElement::TSNonNullExpression(non_null) => visit(&non_null.expression),
+        ChainElement::CallExpression(call) => {
+            visit(&call.callee);
+            for arg in &call.arguments {
+                if let Some(arg_expr) = arg.as_expression() {
+                    visit(arg_expr);
+                }
+            }
+        }
+        ChainElement::PrivateFieldExpression(_) => {}
+    }
+}
+
+/// Visit each operand of a chain with `?.` that reads a request, in the same
+/// order as the walk of the plain chain without `?.`. Each other chain visits
+/// nothing.
+pub(super) fn for_each_request_chain_operand<'a>(
+    chain: &ChainExpression<'a>,
+    visit: impl FnMut(&Expression<'a>),
+) {
+    if is_request_chain(chain) {
+        for_each_chain_operand(chain, visit);
     }
 }
 
 /// True for a call with `?.` on a request read: `req.query?.cmd.trim()`.
 pub(super) fn is_request_call(chain: &ChainExpression<'_>) -> bool {
-    matches!(&chain.expression, ChainElement::CallExpression(_))
-        && !request_chain_operands(chain).is_empty()
+    matches!(&chain.expression, ChainElement::CallExpression(_)) && is_request_chain(chain)
 }
 
 /// `root.p1.p2...` from the properties of a member chain, outermost first.

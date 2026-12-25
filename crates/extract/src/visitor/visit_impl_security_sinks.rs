@@ -12,7 +12,8 @@ use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
 use super::visit_source_paths::{
-    join_member_path, push_member_source_paths, request_chain_operands,
+    for_each_chain_operand, for_each_request_chain_operand, join_member_path,
+    push_member_source_paths,
 };
 use super::{
     classify_arg_kind, classify_url_shape, flatten_member_path, is_non_literal_arg,
@@ -650,9 +651,9 @@ fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<String>) {
             if let Some(path) = flatten_member_path(expr) {
                 push_member_source_paths(&path, out);
             }
-            for operand in request_chain_operands(chain) {
+            for_each_request_chain_operand(chain, |operand| {
                 collect_source_paths_into(operand, out);
-            }
+            });
         }
         _ => {}
     }
@@ -740,9 +741,9 @@ fn collect_idents_into(expr: &Expression<'_>, out: &mut Vec<String>) {
         Expression::ObjectExpression(obj) => collect_object_idents(obj, out),
         Expression::ArrayExpression(array) => collect_array_idents(array, out),
         Expression::ChainExpression(chain) => {
-            for operand in request_chain_operands(chain) {
+            for_each_chain_operand(chain, |operand| {
                 collect_idents_into(operand, out);
-            }
+            });
         }
         _ => {}
     }
