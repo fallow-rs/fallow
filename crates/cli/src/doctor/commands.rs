@@ -7,7 +7,7 @@ use fallow_output::{
     DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus, DoctorRemediation,
 };
 
-fn read(root: &Path, path: &str) -> Option<String> {
+pub(super) fn read(root: &Path, path: &str) -> Option<String> {
     fallow_io::read_guard::read_to_string_inside(root, &root.join(path), 1024 * 1024).ok()
 }
 
@@ -200,7 +200,7 @@ fn split_simple_commands(line: &str) -> Vec<&str> {
 
 /// Split one simple shell command into `(byte_offset, word)` pairs while
 /// keeping quoted parts intact.
-fn shell_words(command: &str) -> Vec<(usize, &str)> {
+pub(super) fn shell_words(command: &str) -> Vec<(usize, &str)> {
     let mut words = Vec::new();
     let mut word_start = None::<usize>;
     let mut quote = None::<u8>;
@@ -279,7 +279,7 @@ fn extract_hook_invocation(command: &str) -> Option<HookInvocation> {
 
 /// Skip leading shell keywords, environment assignments, `env` prefixes, and
 /// `command` flags. Return `None` for `command -v` and `command -V` lookups.
-fn skip_shell_prefixes(words: &[(usize, &str)]) -> Option<usize> {
+pub(super) fn skip_shell_prefixes(words: &[(usize, &str)]) -> Option<usize> {
     let mut index = 0;
     while let Some(&(_, word)) = words.get(index) {
         if matches!(
@@ -333,7 +333,7 @@ fn skip_env_builtin(words: &[(usize, &str)], mut index: usize) -> usize {
 }
 
 /// Advance past a package runner such as `npx` or `yarn exec` and its flags.
-fn skip_package_runner(words: &[(usize, &str)], index: usize) -> usize {
+pub(super) fn skip_package_runner(words: &[(usize, &str)], index: usize) -> usize {
     let next = match words.get(index).map(|&(_, word)| word) {
         Some("npx" | "bunx" | "pnpx") => index + 1,
         Some("pnpm" | "yarn") => {
@@ -376,7 +376,7 @@ fn is_env_assignment(word: &str) -> bool {
     })
 }
 
-fn unquote_word(word: &str) -> &str {
+pub(super) fn unquote_word(word: &str) -> &str {
     let Some(quote) = word.chars().next().filter(|ch| matches!(ch, '\'' | '"')) else {
         return word;
     };
@@ -386,7 +386,7 @@ fn unquote_word(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-fn is_fallow_launcher(token: &str) -> bool {
+pub(super) fn is_fallow_launcher(token: &str) -> bool {
     let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
     let stem = name.rsplit_once('.').map_or(name, |(stem, ext)| {
         if ["exe", "cmd", "ps1"]

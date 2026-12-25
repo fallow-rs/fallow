@@ -1757,6 +1757,10 @@ for replacements. Hotspots, change coupling and change dispersion use
   - `mutation-runner` (category `companion`) checks the installed Vitest version in `package.json`.
     It warns if Vitest is missing or unsupported and passes for a supported version.
     It skips projects that do not declare Vitest or select `node-test` or `bun-test`.
+  - `sequential-invocations` (category `configuration`) is an advisory check (`required: false`)
+    that Fallow appends only when a `package.json` script or a GitHub Actions or GitLab CI job
+    runs multiple core analysis commands sequentially for the same scope.
+    The report can contain more than one `sequential-invocations` entry when multiple scripts or jobs match.
 - **Agent setup**. Use `setup agent install`, `setup agent status` and `setup agent uninstall`
   for Claude Code, Codex, Grok Build, OpenCode, Gemini CLI and GitHub Copilot.
   For individual steps, use `init --agents` for the guide or `setup hooks install --target agent` for the gate.

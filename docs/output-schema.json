@@ -31816,6 +31816,11 @@
           "type": "string",
           "const": "command-path",
           "description": "An installed command uses a retired CLI path."
+        },
+        {
+          "type": "string",
+          "const": "sequential-invocations",
+          "description": "A project script or CI job runs multiple fallow analysis commands in sequence."
         }
       ],
       "description": "Stable identifier for a doctor check. Declaration order is output order."

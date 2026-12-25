@@ -1,8 +1,10 @@
 # CI Integration
 
-- **GitHub Actions** supports SARIF, annotations and pull request comments. Set `findings-gate: false` to disable default findings gates. The default is `true`. Set `fail-on-findings: true` to promote warnings. The default is `false`.
-- **GitLab CI**. Include `ci/gitlab-ci.yml` and extend `.fallow`. The template supports Code Quality reports, inline annotations, merge request comments and code review comments. Use `--format codeclimate` or `--format gitlab-codequality` for Code Quality reports. If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`. Commit the generated `ci/` files. Use a local include in GitLab. Set `FALLOW_COMMAND` to `health` before you enable scores, trends or snapshots.
-- **Any CI**: `npx fallow --ci` - equivalent to `--format sarif --fail-on-findings --quiet`
+Use two gate commands by default: one single-pass full-project gate (bare `fallow` / `npx fallow --ci`, which parses and indexes the codebase once for dead code, architecture, duplication, and health) and one changed-scope gate (`fallow audit`) for pull requests, merge requests, pre-commit hooks, and agent gates. Do not chain `fallow dead-code`, `fallow duplication`, `fallow health`, and `fallow architecture` in sequence in one CI job or `package.json` script.
+
+- **GitHub Actions** supports SARIF, annotations and pull request comments. Leave `command` unset for a single-pass full-project run, or set `command: audit` for a changed-scope PR gate. Set `findings-gate: false` to disable default findings gates. The default is `true`. Set `fail-on-findings: true` to promote warnings. The default is `false`.
+- **GitLab CI**. Include `ci/gitlab-ci.yml` and extend `.fallow`. Leave `FALLOW_COMMAND` empty for a single-pass combined run, or set `FALLOW_COMMAND: "audit"` for a changed-scope MR gate. The template supports Code Quality reports, inline annotations, merge request comments and code review comments. Use `--format codeclimate` or `--format gitlab-codequality` for Code Quality reports. If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`. Commit the generated `ci/` files. Use a local include in GitLab. Set `FALLOW_COMMAND` to `health` before you enable scores, trends or snapshots.
+- **Any CI**: `npx fallow --ci` (single-pass full gate, equivalent to `--format sarif --fail-on-findings --quiet`) and `npx fallow audit --ci` (changed-scope PR gate).
 
 ## Inputs for one command
 

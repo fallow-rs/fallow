@@ -7,7 +7,7 @@ Step-by-step workflows for common fallow usage scenarios.
 ## Table of Contents
 
 - [Full Project Audit](#full-project-audit)
-- [PR Dead Code Check](#pr-dead-code-check)
+- [PR Quality Gate](#pr-quality-gate)
 - [CI Pipeline Setup](#ci-pipeline-setup)
 - [Incremental Adoption with Baselines](#incremental-adoption-with-baselines)
 - [Monorepo Analysis](#monorepo-analysis)
@@ -27,63 +27,57 @@ Step-by-step workflows for common fallow usage scenarios.
 
 ## Full Project Audit
 
-Complete codebase hygiene audit.
+Complete codebase hygiene audit in one pass (parses and builds the module graph once for dead code, architecture, duplication, and health).
 
-### Step 1: Run full analysis
+### Step 1: Run single-pass analysis
 
 ```bash
-fallow dead-code --format json --quiet
+fallow --format json --quiet
 ```
 
 ### Step 2: Review finding counts
 
-Read `total_findings` and `summary.by_rule` to understand the scope. The `findings` array holds one row for each finding.
+Read the `dead_code`, `architecture`, `duplication`, and `health` sections in the combined JSON report. Each section holds its `summary` and `findings` array.
 
-### Step 3: Find duplication
-
-```bash
-fallow duplication --format json --quiet
-```
-
-### Step 4: Preview auto-fix
+### Step 3: Preview auto-fix
 
 ```bash
 fallow fix --dry-run --format json --quiet > plan.json
 ```
 
-### Step 5: Apply fixes (after user confirmation)
+### Step 4: Apply fixes (after user confirmation)
 
 ```bash
 fallow fix --plan plan.json --format json --quiet
 ```
 
-### Step 6: Verify
+### Step 5: Verify
 
 ```bash
-fallow dead-code --format json --quiet
+fallow --format json --quiet
 ```
 
 ---
 
-## PR Dead Code Check
+## PR Quality Gate
 
-Report dead-code findings in files changed by a pull request.
+Gate pull requests on findings introduced in changed files (dead code, architecture, complexity, duplication, and styling in one pass).
 
-### Step 1: Analyze changed files
+### Step 1: Audit changed files
 
 ```bash
-fallow dead-code --format json --quiet --changed-since main --fail-on-findings
+fallow audit --format json --quiet --base main
 ```
 
-With `--fail-on-findings`, reported warn-severity and error-severity findings exit 1. Existing findings in changed files can also fail this check. Use `fallow audit --gate new-only` when the gate should fail only on introduced findings.
+Audit defaults to `--gate new-only`, so inherited findings in touched files stay visible as context without failing the PR. Add `--fail-on-findings` to fail on warn-severity findings too.
 
-### Step 2: If findings found, show specifics
+### Step 2: Targeted dead-code-only check (optional)
 
 ```bash
 fallow dead-code --format json --quiet --changed-since main
 ```
 
-Parse the JSON to list reported files and exports. This command does not distinguish introduced findings from inherited ones.
+Use `dead-code --changed-since` only when you want dead-code findings alone without base attribution. This command does not distinguish introduced findings from inherited ones.
 
 ---
 
@@ -92,15 +86,17 @@ Parse the JSON to list reported files and exports. This command does not disting
 ### GitHub Actions: Basic
 
 ```yaml
-- name: Dead code check
-  run: npx fallow dead-code --fail-on-findings --quiet
+- name: Fallow single-pass gate
+  run: npx fallow --fail-on-findings --quiet
 ```
+
+For pull requests, use `npx fallow audit --base ${{ github.event.pull_request.base.sha }}` to gate changed files in one pass.
 
 ### GitHub Actions: With SARIF Upload
 
 ```yaml
 - name: Fallow analysis
-  run: npx fallow dead-code --ci > fallow.sarif
+  run: npx fallow --ci > fallow.sarif
   continue-on-error: true  # --ci sets --fail-on-findings; continue to upload SARIF even if findings found
 
 - name: Upload SARIF
@@ -114,10 +110,10 @@ Parse the JSON to list reported files and exports. This command does not disting
 ```yaml
 - uses: fallow-rs/fallow@v4
   with:
-    command: dead-code
     findings-gate: true
-    changed-since: main
 ```
+
+Omitting `command` runs the single-pass combined gate. Set `command: audit` on pull-request workflows to gate only introduced findings in changed files.
 
 ### GitHub Actions: Security Delta Gate
 
@@ -179,7 +175,6 @@ The official action supports inline PR annotations via GitHub workflow commands.
 ```yaml
 - uses: fallow-rs/fallow@v4
   with:
-    command: dead-code
     changed-since: main
     annotations: true
     max-annotations: 50   # default: 50, limits annotation count
@@ -190,8 +185,8 @@ Annotations appear as inline warnings on the PR diff. They work with all command
 ### GitHub Actions: PR-Scoped Check
 
 ```yaml
-- name: Check for new dead code
-  run: npx fallow dead-code --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }} --fail-on-findings
+- name: Audit changed files
+  run: npx fallow audit --format json --quiet --base ${{ github.event.pull_request.base.sha }}
 ```
 
 ### GitHub Actions: Duplication Gate
@@ -221,11 +216,10 @@ include:
 fallow:
   extends: .fallow
   variables:
-    FALLOW_COMMAND: "dead-code"
     FALLOW_FINDINGS_GATE: "true"
 ```
 
-Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the merge base (`$CI_MERGE_REQUEST_DIFF_BASE_SHA`); no manual configuration needed.
+Leaving `FALLOW_COMMAND` empty runs the single-pass combined gate (set `FALLOW_COMMAND: "audit"` for a changed-scope MR gate). Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the merge base (`$CI_MERGE_REQUEST_DIFF_BASE_SHA`); no manual configuration needed.
 
 If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` files, and use GitLab's local include syntax:
 
@@ -307,7 +301,7 @@ Computes the health score and compares against saved snapshots. The MR comment i
 fallow:
   image: node:22-slim
   script:
-    - npx fallow dead-code --fail-on-findings --quiet --format json > fallow-results.json
+    - npx fallow --fail-on-findings --quiet --format json > fallow-results.json
   artifacts:
     paths:
       - fallow-results.json
@@ -700,7 +694,7 @@ Upload fallow results to GitHub's Code Scanning dashboard.
 ### Step 1: Generate SARIF output
 
 ```bash
-fallow dead-code --format sarif --quiet > fallow.sarif
+fallow --format sarif --quiet > fallow.sarif
 ```
 
 ### Step 2: Upload via GitHub Action
@@ -715,7 +709,7 @@ fallow dead-code --format sarif --quiet > fallow.sarif
 ### All-in-one with `--ci`
 
 ```bash
-fallow dead-code --ci > fallow.sarif
+fallow --ci > fallow.sarif
 ```
 
 The `--ci` flag is equivalent to `--format sarif --fail-on-findings --quiet`. Exit code 1 means findings exist. Capture that status, let the SARIF upload step run, then reapply the captured status in a final gate step. Do not discard every outcome, because validation and execution failures need to remain distinguishable from findings.
