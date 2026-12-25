@@ -32,7 +32,7 @@ pub(in crate::report) fn print_cross_reference_findings(
     let total = cross_ref.total();
     let files = cross_ref.clones_in_unused_files;
     let exports = cross_ref.clones_with_unused_exports;
-    eprintln!(
+    errln!(
         "  {} combined finding{}: {} in unused file{}, {} overlapping unused export{}",
         total,
         plural(total),

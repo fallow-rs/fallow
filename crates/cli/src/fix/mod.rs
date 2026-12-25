@@ -166,13 +166,13 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
     .map_err(|error| crate::error::emit_programmatic_error(&error, opts.output, opts.json_style))?;
     *fix_count = result.fixes.len();
     for message in &result.messages {
-        eprintln!("{message}");
+        errln!("{message}");
     }
     if !opts.flags.contains(FixFlags::QUIET)
         && !matches!(opts.output, OutputFormat::Json)
         && let Some(recheck) = &result.recheck
     {
-        eprintln!(
+        errln!(
             "Recheck: {} absent, {} hidden, {} still reported.",
             recheck.absent.len(),
             recheck.hidden.len(),
@@ -193,7 +193,7 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
     request.mode = FixMode::PreviewForApproval;
     let preview = programmatic::fix::run(&request)?;
     for message in &preview.messages {
-        eprintln!("{message}");
+        errln!("{message}");
     }
     let Some(plan) = preview.plan else {
         return Err(ProgrammaticError::new(
@@ -208,7 +208,7 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
         ));
     }
     if !plan.files.is_empty() {
-        eprint!("Apply the proposed fixes? [y/N] ");
+        errprint!("Apply the proposed fixes? [y/N] ");
         let mut answer = String::new();
         if std::io::stdin().read_line(&mut answer).is_err()
             || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
@@ -249,13 +249,13 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
                 match opts.json_style.serialize_report(envelope) {
                     Ok(json) => crate::report::sink::stdoutln!("{json}"),
                     Err(e) => {
-                        eprintln!("Error: failed to serialize fix output: {e}");
+                        errln!("Error: failed to serialize fix output: {e}");
                         return Err(exit_invalid_input());
                     }
                 }
             }
             Err(e) => {
-                eprintln!("Error: failed to serialize fix output: {e}");
+                errln!("Error: failed to serialize fix output: {e}");
                 return Err(exit_invalid_input());
             }
         }
@@ -264,7 +264,7 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
         if result.has_findings || result.plan.is_some() || opts.plan.is_some() {
             emit_human_summary(&report, &result.catalog, quiet);
         } else if !quiet {
-            eprintln!("No findings to fix.");
+            errln!("No findings to fix.");
         }
     }
     Ok(())
@@ -286,7 +286,7 @@ fn emit_human_summary(
         emit_created_config_messages(input.fixes);
         emit_fix_count_line(input.dry_run, input.fixes, catalog.comment_lines_removed);
         if !input.dry_run && catalog.applied > 0 {
-            eprintln!(
+            errln!(
                 "Catalog entries were removed from pnpm-workspace.yaml. Run `pnpm install` to refresh pnpm-lock.yaml.",
             );
         }
@@ -314,7 +314,7 @@ fn emit_created_config_messages(fixes: &[serde_json::Value]) {
             .get("entries")
             .and_then(serde_json::Value::as_array)
             .map_or(0, Vec::len);
-        eprintln!(
+        errln!(
             "Created {target} with {entry_count} ignoreExports rule(s). Check it in alongside the source edits."
         );
     }
@@ -327,7 +327,7 @@ fn emit_fix_count_line(
     catalog_comment_lines_removed: usize,
 ) {
     if dry_run {
-        eprintln!("Dry run complete. No files were modified.");
+        errln!("Dry run complete. No files were modified.");
         return;
     }
     let fixed_count = fallow_output::count_applied_fixes(fixes);
@@ -337,11 +337,11 @@ fn emit_fix_count_line(
         } else {
             "lines"
         };
-        eprintln!(
+        errln!(
             "Fixed {fixed_count} finding(s) (+{catalog_comment_lines_removed} catalog comment {line_word})."
         );
     } else {
-        eprintln!("Fixed {fixed_count} finding(s).");
+        errln!("Fixed {fixed_count} finding(s).");
     }
 }
 
@@ -353,7 +353,7 @@ fn emit_fix_count_line(
 fn emit_residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) {
     for warning in residual_skip_warnings(input, catalog_skipped) {
         if let Some(line) = warning.render() {
-            eprintln!("{line}");
+            errln!("{line}");
         }
     }
 }
@@ -474,7 +474,7 @@ fn print_blocking_diagnostics(
             is_incomplete_analysis_skip(fix)
                 && fallow_engine::fix_plan::confidence::fix_has_source_caveat(fix)
         }) {
-            eprintln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
+            errln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
         } else if let Some(help) = fixes
             .iter()
             .find(|fix| {
@@ -483,11 +483,11 @@ fn print_blocking_diagnostics(
             })
             .and_then(|fix| fix.get("help").and_then(serde_json::Value::as_str))
         {
-            eprintln!("{help}");
+            errln!("{help}");
         }
         return;
     }
-    eprintln!(
+    errln!(
         "Fixes were held back because fallow did not fully analyze {}:",
         if blocking.len() == 1 {
             "this path"
@@ -496,7 +496,7 @@ fn print_blocking_diagnostics(
         }
     );
     for entry in blocking.iter().take(HUMAN_LIST_CAP) {
-        eprintln!(
+        errln!(
             "  - {} ({}): {}",
             display(&entry.diagnostic.path),
             entry.diagnostic.kind.id(),
@@ -504,12 +504,12 @@ fn print_blocking_diagnostics(
         );
     }
     if blocking.len() > HUMAN_LIST_CAP {
-        eprintln!(
+        errln!(
             "  - and {} more (run with --format json for each one).",
             blocking.len() - HUMAN_LIST_CAP
         );
     }
-    eprintln!("Then run `fallow fix --dry-run` and review the new preview.");
+    errln!("Then run `fallow fix --dry-run` and review the new preview.");
 }
 
 fn display(path: &Path) -> String {

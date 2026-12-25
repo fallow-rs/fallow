@@ -194,7 +194,7 @@ pub fn record_guide_marks(
         {
             keys.push(key);
         } else {
-            eprintln!(
+            errln!(
                 "Warning: --mark-viewed {} matches no staged file in the walkthrough guide",
                 path.display()
             );
@@ -224,7 +224,7 @@ fn guide_relative_path(root: &Path, canonical_root: Option<&Path>, path: &Path) 
 /// sets the exit code, because the ledger is a convenience.
 fn record_marks(root: &Path, cache_dir: &Path, files: &[String], current_hash: &str) {
     if let Err(err) = mark_viewed(root, cache_dir, files, current_hash) {
-        eprintln!("Warning: --mark-viewed did not record the files: {err}");
+        errln!("Warning: --mark-viewed did not record the files: {err}");
     }
 }
 

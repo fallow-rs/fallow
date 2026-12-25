@@ -49,7 +49,7 @@ pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) ->
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("Error: failed to serialize schema: {e}");
+            errln!("Error: failed to serialize schema: {e}");
             exit_invalid_input()
         }
     }

@@ -7,29 +7,29 @@ use super::ReviewDeltas;
 /// has already gated on `!quiet`.
 pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
     for edge in &deltas.boundary_introduced {
-        eprintln!("  new boundary edge: {edge} (not present at base)");
+        errln!("  new boundary edge: {edge} (not present at base)");
     }
     for cycle in &deltas.cycle_introduced {
-        eprintln!("  new circular dependency: {cycle} (not present at base)");
+        errln!("  new circular dependency: {cycle} (not present at base)");
     }
     if !deltas.public_api_added.is_empty() {
-        eprintln!(
+        errln!(
             "  public API surface widened by {} export{} (exports-aware)",
             deltas.public_api_added.len(),
             crate::report::plural(deltas.public_api_added.len()),
         );
     }
     if !deltas.public_api_removed.is_empty() {
-        eprintln!(
+        errln!(
             "  public API surface narrowed by {} export{} (exports-aware, breaking for external consumers)",
             deltas.public_api_removed.len(),
             crate::report::plural(deltas.public_api_removed.len()),
         );
         for removal in &deltas.public_api_removed {
             if removal.consumers.is_empty() {
-                eprintln!("    removed {}", removal.export);
+                errln!("    removed {}", removal.export);
             } else {
-                eprintln!(
+                errln!(
                     "    removed {} (imported at base by {})",
                     removal.export,
                     removal.consumers.join(", ")
@@ -38,18 +38,18 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         }
     }
     if !deltas.public_api_changed.is_empty() {
-        eprintln!(
+        errln!(
             "  public API signatures changed: {} export{} (type-aware, review each)",
             deltas.public_api_changed.len(),
             crate::report::plural(deltas.public_api_changed.len()),
         );
         for key in &deltas.public_api_changed {
-            eprintln!("    changed {key}");
+            errln!("    changed {key}");
         }
     }
     if let Some(coverage) = &deltas.public_api_signature_coverage {
         for line in signature_coverage_lines(coverage) {
-            eprintln!("{line}");
+            errln!("{line}");
         }
     }
     if let Some(contracts) = &deltas.contract_deltas {
@@ -59,10 +59,10 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         &deltas.workspace_package_added,
         &deltas.workspace_dependency_added,
     ) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
     if !deltas.dependency_added.is_empty() {
-        eprintln!(
+        errln!(
             "  new third-party dependenc{}: {}",
             if deltas.dependency_added.len() == 1 {
                 "y"
@@ -73,7 +73,7 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         );
     }
     if !deltas.dependency_major_bumped.is_empty() {
-        eprintln!(
+        errln!(
             "  major version bump{}: {}",
             crate::report::plural(deltas.dependency_major_bumped.len()),
             crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_major_bumped)
@@ -90,13 +90,13 @@ const MAX_SKIPPED_LINES: usize = 10;
 /// line holds the rest, so a fixed gap does not repeat in each brief.
 pub fn print_contract_deltas_human(contracts: &fallow_output::ContractDeltas) {
     if !contracts.changed.is_empty() {
-        eprintln!(
+        errln!(
             "  export contracts changed: {} export{}",
             contracts.changed.len(),
             crate::report::plural(contracts.changed.len()),
         );
         for item in contracts.changed.iter().take(10) {
-            eprintln!(
+            errln!(
                 "    changed {}::{} ({} consumer{})",
                 item.file,
                 item.export_name,
@@ -106,7 +106,7 @@ pub fn print_contract_deltas_human(contracts: &fallow_output::ContractDeltas) {
         }
     }
     if !contracts.incomplete.is_empty() {
-        eprintln!(
+        errln!(
             "  export contracts incomplete: {} export{} (see --format json)",
             contracts.incomplete.len(),
             crate::report::plural(contracts.incomplete.len()),

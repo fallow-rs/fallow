@@ -46,10 +46,6 @@ impl BaselineKind {
     }
 
     /// Print the staleness warning for a loaded baseline.
-    #[expect(
-        clippy::print_stderr,
-        reason = "baseline warnings accompany the report on stderr"
-    )]
     pub fn warn_on_staleness(
         self,
         staleness: BaselineStaleness,
@@ -66,13 +62,13 @@ impl BaselineKind {
         let noun = self.entry_noun();
         match staleness.warning() {
             BaselineStalenessWarning::None => {}
-            BaselineStalenessWarning::ZeroOverlap => eprintln!(
+            BaselineStalenessWarning::ZeroOverlap => errln!(
                 "Warning: {label} has {entries} entries but matched 0 current {noun}s. \
                  Your paths may have changed, or the baseline was saved on a different machine. \
                  Re-save with: --save-baseline {}",
                 fallow_output::display_path(path),
             ),
-            BaselineStalenessWarning::Partial => eprintln!(
+            BaselineStalenessWarning::Partial => errln!(
                 "Warning: {label} is partially stale: {} of {entries} entries matched no current {noun}, \
                  so the gate protects less than what was saved. Remove only the stale entries with: {}, \
                  or re-save with: --save-baseline {}",

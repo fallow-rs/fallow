@@ -64,14 +64,14 @@ pub fn run_cleanup(input: &CleanupInput) -> ExitCode {
                 INVALID_INPUT,
             );
         }
-        eprintln!("Fallow will remove these directories:");
+        errln!("Fallow will remove these directories:");
         for dir in &plan.remove {
-            eprintln!("  {}", dir.display());
+            errln!("  {}", dir.display());
         }
         if let Some(keep) = &plan.keep {
-            eprintln!("Fallow keeps {}, which it uses now.", keep.display());
+            errln!("Fallow keeps {}, which it uses now.", keep.display());
         }
-        eprint!("Type `yes` to continue: ");
+        errprint!("Type `yes` to continue: ");
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {

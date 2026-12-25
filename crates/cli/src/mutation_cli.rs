@@ -324,7 +324,7 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         validate_mutation_verdicts(verdicts)?;
     }
     if !input.quiet {
-        eprintln!(
+        errln!(
             "fallow: mutation testing runs the project tests against each mutant. Fallow does not write to project files. The report lists any path that the tests changed."
         );
     }
@@ -511,7 +511,7 @@ fn save_report(analysis: &AnalysisOptions, value: &serde_json::Value) -> Option<
     match fallow_mutation_runner::mutation::save_last_mutation_report(analysis, value) {
         Ok(path) => Some(path),
         Err(error) => {
-            eprintln!(
+            errln!(
                 "fallow: warning: the mutation report was not saved for `fallow mutation inspect`: {}",
                 error.message
             );
@@ -583,7 +583,7 @@ fn replace_report_file(
                 })
         });
     if let Err(error) = result {
-        eprintln!(
+        errln!(
             "fallow: warning: the recheck did not replace {}: {error}",
             path.display()
         );
@@ -597,7 +597,7 @@ fn remove_journal(analysis: &AnalysisOptions, report: &MutationReport) {
     if let Err(error) =
         fallow_mutation_runner::mutation::remove_finished_mutation_journal(analysis, report)
     {
-        eprintln!(
+        errln!(
             "fallow: warning: the mutation journal of the complete run was not removed: {}",
             error.message
         );

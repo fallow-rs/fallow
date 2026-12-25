@@ -442,7 +442,7 @@ fn print_waiting(opts: &WatchOptions<'_>) {
     if opts.flags.contains(WatchFlags::QUIET) {
         return;
     }
-    eprintln!(
+    errln!(
         "\n{}",
         "Watching for changes... (press Ctrl+C to stop)".dimmed()
     );
@@ -461,7 +461,7 @@ fn prepare_session(
     crate::cli_production::open_session(watch.runnable()?, &watch.config)
         .map(Box::new)
         .map_err(|error| {
-            eprintln!("Analysis error: {error}");
+            errln!("Analysis error: {error}");
             exit_invalid_input()
         })
 }
@@ -479,7 +479,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
     }) {
         Ok(analysis) => analysis,
         Err(e) => {
-            eprintln!("Analysis error: {e}");
+            errln!("Analysis error: {e}");
             return exit_invalid_input();
         }
     };
@@ -510,7 +510,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
             Ok(outcome) => outcome.map(|outcome| outcome.type_aware.meta),
             Err(error) => {
                 if config.type_aware.require == fallow_config::TypeAwareRequire::Complete {
-                    eprintln!("Type-aware analysis failed: {error}");
+                    errln!("Type-aware analysis failed: {error}");
                     return exit_invalid_input();
                 }
                 let message = crate::type_aware_degrade::degraded_message(
@@ -518,7 +518,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
                     &error.to_string(),
                     false,
                 );
-                eprintln!("Warning: {message}");
+                errln!("Warning: {message}");
                 Some(crate::type_aware_degrade::degraded_meta(
                     message,
                     config.type_aware.require,
@@ -564,7 +564,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
     };
     let report_code = report::print_results(&results, &ctx, config.output, None);
     if report_code != ExitCode::SUCCESS {
-        eprintln!("Warning: report output failed");
+        errln!("Warning: report output failed");
     }
     watch_type_aware_exit_code(config, type_aware.as_ref())
 }
@@ -654,7 +654,7 @@ impl WatchLoopState {
         let canonical_root = match dunce::canonicalize(opts.root) {
             Ok(root) => root,
             Err(e) => {
-                eprintln!(
+                errln!(
                     "Failed to resolve watch root '{}': {e}",
                     opts.root.display()
                 );
@@ -668,7 +668,7 @@ impl WatchLoopState {
         let watcher = match create_watcher(opts.root, Arc::clone(&filter), tx.clone(), dirs) {
             Ok(watcher) => Some(watcher),
             Err(e) => {
-                eprintln!("Failed to create file watcher: {e}");
+                errln!("Failed to create file watcher: {e}");
                 return Err(exit_invalid_input());
             }
         };
@@ -691,16 +691,16 @@ fn run_watch_loop(opts: &WatchOptions<'_>, state: &mut WatchLoopState) -> ExitCo
     use mpsc::RecvTimeoutError;
     loop {
         if crate::signal::is_shutting_down() {
-            eprintln!("Watch stopped.");
+            errln!("Watch stopped.");
             return ExitCode::SUCCESS;
         }
 
         match state.rx.recv_timeout(Duration::from_millis(200)) {
             Ok(Ok(paths)) => state.handle(opts, Instant::now(), Input::Paths(paths)),
-            Ok(Err(e)) => eprintln!("Watch error: {e:?}"),
+            Ok(Err(e)) => errln!("Watch error: {e:?}"),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                eprintln!("Channel error: notify sender disconnected");
+                errln!("Channel error: notify sender disconnected");
                 return exit_invalid_input();
             }
         }
@@ -751,7 +751,7 @@ impl WatchLoopState {
                     self.watcher.take();
                     self.config.session = None;
                     if !opts.flags.contains(WatchFlags::QUIET) {
-                        eprintln!("Watch root disappeared; waiting for it to reappear...");
+                        errln!("Watch root disappeared; waiting for it to reappear...");
                     }
                 }
                 Effect::Changed(paths) => print_changes(opts, paths),
@@ -761,7 +761,7 @@ impl WatchLoopState {
                 }
                 Effect::Analyze(session) => {
                     if analyze_and_report(&mut self.config, opts, session) != ExitCode::SUCCESS {
-                        eprintln!("Watch analysis failed; continuing to watch for changes");
+                        errln!("Watch analysis failed; continuing to watch for changes");
                     }
                     print_waiting(opts);
                 }
@@ -772,7 +772,7 @@ impl WatchLoopState {
     fn refresh(&mut self, opts: &WatchOptions<'_>, now: Instant) -> Refresh {
         let candidate = load_watch_config(opts)
             .inspect_err(|_| {
-                eprintln!("Warning: failed to reload config, using previous configuration");
+                errln!("Warning: failed to reload config, using previous configuration");
             })
             .ok();
         // Keep the active config until every directory of the new filter is watched.
@@ -784,13 +784,13 @@ impl WatchLoopState {
             &mut self.watcher,
         ) {
             if !self.core.detached {
-                eprintln!("Failed to update watched config directories: {err}");
+                errln!("Failed to update watched config directories: {err}");
             } else if self
                 .last_reattach_error
                 .is_none_or(|last| now.duration_since(last) >= REATTACH_ERROR_INTERVAL)
             {
                 if !opts.flags.contains(WatchFlags::QUIET) {
-                    eprintln!("Failed to re-attach watch root: {err}");
+                    errln!("Failed to re-attach watch root: {err}");
                 }
                 self.last_reattach_error = Some(now);
             }
@@ -798,7 +798,7 @@ impl WatchLoopState {
         }
         self.last_reattach_error = None;
         if self.core.detached && !opts.flags.contains(WatchFlags::QUIET) {
-            eprintln!("Watch root re-attached; running analysis...");
+            errln!("Watch root re-attached; running analysis...");
         }
         if let Some(config) = candidate {
             self.config = config;
@@ -811,12 +811,12 @@ impl WatchLoopState {
 
 fn print_changes(opts: &WatchOptions<'_>, paths: Vec<PathBuf>) {
     if opts.flags.contains(WatchFlags::CLEAR_SCREEN) && std::io::stderr().is_terminal() {
-        eprint!("{CLEAR_SCREEN}");
+        errprint!("{CLEAR_SCREEN}");
     }
     for path in display_changed_paths(paths, opts.root) {
-        eprintln!("{} {path}", "Changed:".dimmed());
+        errln!("{} {path}", "Changed:".dimmed());
     }
-    eprintln!();
+    errln!();
 }
 
 /// Resolve the run of the watch command, and apply the `--show-cascade` and
@@ -877,7 +877,7 @@ fn require_unmoved_root(root: &Path, canonical_root: &Path) -> Result<RootPresen
     match dunce::canonicalize(root) {
         Ok(resolved) if resolved == canonical_root => Ok(RootPresence::Present),
         Ok(resolved) => {
-            eprintln!(
+            errln!(
                 "Watch root '{}' now resolves to '{}' instead of '{}'; stopping the watch",
                 root.display(),
                 resolved.display(),
@@ -886,7 +886,7 @@ fn require_unmoved_root(root: &Path, canonical_root: &Path) -> Result<RootPresen
             Err(exit_invalid_input())
         }
         Err(e) => {
-            eprintln!(
+            errln!(
                 "Failed to resolve watch root '{}': {e}; stopping the watch",
                 root.display()
             );

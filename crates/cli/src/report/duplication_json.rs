@@ -108,7 +108,7 @@ pub(super) fn print_duplication_json(
         ) {
             Ok(output) => emit_report_json(output, "JSON", json_style),
             Err(e) => {
-                eprintln!("Error: failed to serialize duplication report: {e}");
+                errln!("Error: failed to serialize duplication report: {e}");
                 exit_invalid_input()
             }
         };
@@ -122,7 +122,7 @@ pub(super) fn print_duplication_json(
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Error: failed to serialize duplication report: {e}");
+            errln!("Error: failed to serialize duplication report: {e}");
             exit_invalid_input()
         }
     }

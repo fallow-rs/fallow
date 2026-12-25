@@ -683,7 +683,7 @@ fn attach_routes_with_budget(
 /// Tell the user when the route size guard dropped data.
 pub(super) fn warn_on_route_limits(routes: &InventoryRoutes) {
     if routes.dropped_routes > 0 {
-        eprintln!(
+        errln!(
             "{LOG_PREFIX}: {}: the project has more than {} entry routes; {} route(s) were dropped from the upload.",
             "warning".yellow().bold(),
             format_count(MAX_ROUTES),
@@ -691,7 +691,7 @@ pub(super) fn warn_on_route_limits(routes: &InventoryRoutes) {
         );
     }
     if routes.truncated_functions > 0 {
-        eprintln!(
+        errln!(
             "{LOG_PREFIX}: {}: {} function(s) are reachable from more than {} routes; the extra route ids were dropped from the upload.",
             "warning".yellow().bold(),
             format_count(routes.truncated_functions),

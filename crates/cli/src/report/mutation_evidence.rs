@@ -170,7 +170,7 @@ impl MutationEvidence {
     pub fn load(path: &Path, root: &Path) -> Result<Self, ProgrammaticError> {
         let evidence = Self::parse(&read_report_bytes(path)?, root)?;
         if let MutationCiState::Unreadable { reason } = &evidence.view.state {
-            eprintln!("warning: FALLOW_MUTATION_REPORT_INVALID: {reason}");
+            errln!("warning: FALLOW_MUTATION_REPORT_INVALID: {reason}");
         }
         Ok(evidence)
     }
@@ -460,7 +460,7 @@ impl MutationEvidence {
         };
         for (name, entry) in entries {
             if gates.insert(name.to_owned(), entry).is_some() {
-                eprintln!(
+                errln!(
                     "note: the `{name}` gate of the mutation report replaces the entry of the same name in the analysis results"
                 );
             }

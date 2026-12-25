@@ -50,7 +50,7 @@ pub(in crate::report) fn print_clone_trace_human(trace: &CloneTrace, root: &Path
 
 fn print_lines(lines: &[String]) {
     for line in lines {
-        eprintln!("{}", super::report_line(line));
+        errln!("{}", super::report_line(line));
     }
 }
 

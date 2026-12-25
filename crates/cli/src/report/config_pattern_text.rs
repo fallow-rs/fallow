@@ -81,7 +81,7 @@ pub fn print_stderr_notes(diagnostics: &[WorkspaceDiagnostic], format: OutputFor
         return;
     }
     for note in stderr_notes(diagnostics) {
-        eprintln!("{note}");
+        errln!("{note}");
     }
 }
 
@@ -112,7 +112,7 @@ pub fn print_section_stderr_notes(
         return;
     }
     for note in stderr_notes(diagnostics) {
-        eprintln!("{note}");
+        errln!("{note}");
     }
 }
 

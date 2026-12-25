@@ -209,7 +209,7 @@ pub fn retry_upload<T, E>(
         let (reason, delivery, retry_after, error) = match send(remaining.min(attempt_timeout)) {
             Ok(value) => {
                 if attempt > 1 {
-                    eprintln!("{log_prefix}: {subject}upload succeeded on attempt {attempt}/{max}");
+                    errln!("{log_prefix}: {subject}upload succeeded on attempt {attempt}/{max}");
                 }
                 return Ok(value);
             }
@@ -223,12 +223,12 @@ pub fn retry_upload<T, E>(
         };
         if attempt >= max {
             if max > 1 {
-                eprintln!("{log_prefix}: {subject}all {max} attempts failed");
+                errln!("{log_prefix}: {subject}all {max} attempts failed");
             }
             return Err(error);
         }
         if replay == Replay::OnlyUnsent && delivery == Delivery::Unknown {
-            eprintln!(
+            errln!(
                 "{log_prefix}: {subject}attempt {attempt}/{max} failed ({reason}); no retry, because the server may have received the upload"
             );
             return Err(error);
@@ -236,12 +236,12 @@ pub fn retry_upload<T, E>(
         let delay = policy.upload_delay(attempt, retry_after.as_deref(), SystemTime::now());
         let left = deadline.saturating_duration_since(Instant::now());
         if delay.saturating_add(MIN_ATTEMPT_TIME) > left {
-            eprintln!(
+            errln!(
                 "{log_prefix}: {subject}attempt {attempt}/{max} failed ({reason}); no retry, because the retry time of the upload is used up"
             );
             return Err(error);
         }
-        eprintln!(
+        errln!(
             "{log_prefix}: {}: {subject}attempt {attempt}/{max} failed ({reason}); retrying in {}",
             "warning".yellow().bold(),
             format_delay(delay),

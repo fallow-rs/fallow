@@ -16,6 +16,7 @@
 
 use std::process::ExitCode;
 
+use fallow_output::host::error_emit::write_stderr_line;
 use rmcp::ServiceExt;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -109,13 +110,7 @@ pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
     let scope = match scope::ServerScope::from_process_env(args) {
         Ok(scope) => scope,
         Err(error) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "a configuration error writes to stderr by design"
-            )]
-            {
-                eprintln!("fallow-mcp: {error}");
-            }
+            write_stderr_line(format_args!("fallow-mcp: {error}"));
             return ExitCode::from(2);
         }
     };
@@ -134,13 +129,9 @@ pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "startup failure diagnostic writes to stderr by design"
-            )]
-            {
-                eprintln!("fallow-mcp: failed to start tokio runtime: {error}");
-            }
+            write_stderr_line(format_args!(
+                "fallow-mcp: failed to start tokio runtime: {error}"
+            ));
             return ExitCode::FAILURE;
         }
     };
@@ -148,13 +139,7 @@ pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
     match runtime.block_on(serve_stdio(scope)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "server failure diagnostic writes to stderr by design"
-            )]
-            {
-                eprintln!("fallow-mcp: {error}");
-            }
+            write_stderr_line(format_args!("fallow-mcp: {error}"));
             ExitCode::FAILURE
         }
     }
@@ -184,6 +169,7 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
         .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
         .with_writer(std::io::stderr)
         .with_ansi(false)
+        .log_internal_errors(false)
         .finish()
         .with(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .init();

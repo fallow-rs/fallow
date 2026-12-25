@@ -31,3 +31,5 @@ pub mod read_scope;
 pub mod snapshot_checkout;
 /// Report files that keep their old content until the report is complete.
 pub mod staged_file;
+/// Writes to stderr that ignore a failure.
+pub mod stderr;

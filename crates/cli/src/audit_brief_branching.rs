@@ -79,6 +79,6 @@ pub(super) fn print_branching_human(report: Option<&fallow_output::BranchingRepo
         return;
     };
     for line in lines {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }

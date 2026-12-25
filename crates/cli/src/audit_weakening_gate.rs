@@ -187,7 +187,7 @@ pub(super) struct SecurityScanInput<'a> {
 pub fn print_failure(result: &WeakeningGateResult) {
     let count = result.signals.len();
     let noun = if count == 1 { "signal" } else { "signals" };
-    eprintln!(
+    errln!(
         "{}",
         crate::report::human_status_line(
             crate::report::HumanStatus::Failure,
@@ -198,7 +198,7 @@ pub fn print_failure(result: &WeakeningGateResult) {
         )
     );
     for signal in &result.signals {
-        eprintln!(
+        errln!(
             "  {}: {}: {}",
             fallow_output::display_text(&signal.file),
             signal.kind.as_str(),
@@ -207,11 +207,11 @@ pub fn print_failure(result: &WeakeningGateResult) {
     }
     for incomplete in &result.incomplete {
         match incomplete {
-            Incomplete::SecurityScan => eprintln!(
+            Incomplete::SecurityScan => errln!(
                 "  The security scan stopped before it compared every changed CI and source file, \
                  so the gate fails."
             ),
-            Incomplete::Policy { file, evidence } => eprintln!(
+            Incomplete::Policy { file, evidence } => errln!(
                 "  {}: policy-relaxed: {} (Fallow cannot compare the value, so the gate fails)",
                 fallow_output::display_text(file),
                 fallow_output::display_text(evidence)

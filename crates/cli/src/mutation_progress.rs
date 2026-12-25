@@ -156,7 +156,7 @@ impl MutationProgressReporter {
                         .ok()
                         .and_then(|mut state| state.on_tick(Instant::now()));
                     if let Some(line) = line {
-                        eprintln!("{line}");
+                        errln!("{line}");
                     }
                 }
             })
@@ -175,7 +175,7 @@ impl MutationProgressReporter {
         if let Ok(mut state) = self.state.lock()
             && let Some(line) = state.on_event(event, Instant::now())
         {
-            eprintln!("{line}");
+            errln!("{line}");
         }
     }
 

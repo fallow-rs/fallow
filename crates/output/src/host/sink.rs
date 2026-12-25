@@ -507,10 +507,6 @@ fn wait_until_stdout_writable() -> io::Result<()> {
 /// Report a stdout write failure at the end of the run. A failed write gives
 /// exit code 2 and a message on stderr, so that a cut-off report never looks
 /// like a successful run. A closed reader keeps `code`.
-#[expect(
-    clippy::print_stderr,
-    reason = "report a failed stdout write on stderr"
-)]
 pub fn finish_stdout(code: std::process::ExitCode) -> std::process::ExitCode {
     let error = with_sink(|inner| {
         if !matches!(inner.stdout, StdoutState::Failed(_)) {
@@ -524,7 +520,7 @@ pub fn finish_stdout(code: std::process::ExitCode) -> std::process::ExitCode {
     let Some(error) = error else {
         return code;
     };
-    eprintln!("Error: failed to write the report to stdout: {error}");
+    fallow_io::errln!("Error: failed to write the report to stdout: {error}");
     exit_invalid_input()
 }
 

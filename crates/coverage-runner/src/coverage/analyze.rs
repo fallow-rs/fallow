@@ -256,7 +256,7 @@ fn run_cloud(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
 /// stdout so `--format json` stays machine-readable.
 fn print_unmatched_cloud_functions(unmatched: &[UnmatchedCloudFunction]) {
     if unmatched.is_empty() {
-        eprintln!("unmatched cloud functions: none");
+        errln!("unmatched cloud functions: none");
         return;
     }
     let mut sorted: Vec<&UnmatchedCloudFunction> = unmatched.iter().collect();
@@ -267,15 +267,13 @@ fn print_unmatched_cloud_functions(unmatched: &[UnmatchedCloudFunction]) {
             .then_with(|| left.path.cmp(&right.path))
             .then_with(|| left.name.cmp(&right.name))
     });
-    eprintln!("unmatched cloud functions: {}", sorted.len());
+    errln!("unmatched cloud functions: {}", sorted.len());
     for function in sorted {
         let line = function
             .line
             .map_or_else(|| "?".to_owned(), |line| line.to_string());
-        eprintln!(
-            "  {}:{} {} ({} invocations)",
-            function.path, line, function.name, function.invocations
-        );
+        let (path, name, invocations) = (&function.path, &function.name, function.invocations);
+        errln!("  {path}:{line} {name} ({invocations} invocations)");
     }
 }
 
@@ -1098,7 +1096,7 @@ fn print_runtime_json(
     let output = match runtime_json_output(report, elapsed, explain) {
         Ok(value) => value,
         Err(err) => {
-            eprintln!("Error: failed to serialize runtime coverage report: {err}");
+            errln!("Error: failed to serialize runtime coverage report: {err}");
             return exit_invalid_input();
         }
     };
@@ -1220,7 +1218,7 @@ fn print_runtime_human(
         outln!("{hint}");
     }
     if !quiet {
-        eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
+        errln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
     }
     ExitCode::SUCCESS
 }

@@ -1,10 +1,5 @@
 //! Health coverage input resolution.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "human stderr note for auto-detected coverage is part of the CLI health contract"
-)]
-
 use crate::health::{HealthExecutionFlags, HealthGateFlags};
 use std::path::Path;
 
@@ -196,7 +191,7 @@ fn load_health_coverage(
     match loaded {
         Ok(coverage) => {
             if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-                eprintln!(
+                errln!(
                     "note: using auto-detected coverage at {}; pass --coverage explicitly for deterministic CI scores",
                     auto_path.display()
                 );
@@ -210,7 +205,7 @@ fn load_health_coverage(
         }
         Err(error) => {
             if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-                eprintln!(
+                errln!(
                     "note: ignored auto-detected coverage: {error}; CRAP scores use static estimates"
                 );
             }

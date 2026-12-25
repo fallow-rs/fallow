@@ -243,7 +243,7 @@ fn print_suppressions_human(
 
     if output.summary.total == 0 {
         if !quiet {
-            eprintln!(
+            errln!(
                 "{} No suppression markers found ({:.2}s)",
                 "\u{2713}".green().bold(),
                 elapsed.as_secs_f64()
@@ -266,7 +266,7 @@ fn print_suppressions_human(
 
     if !quiet {
         let elapsed_str = format!("{:.2}s", elapsed.as_secs_f64());
-        eprintln!(
+        errln!(
             "\n{} {} suppression{} in {} file{}, {} without reason{}, {} stale ({})",
             "\u{2713}".green().bold(),
             output.summary.total,
@@ -296,10 +296,10 @@ fn print_suppressions_human(
                 })
             });
         if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
-            eprintln!("  {}", note.dimmed());
+            errln!("  {}", note.dimmed());
         }
         if !type_aware_unchecked.is_empty() {
-            eprintln!(
+            errln!(
                 "  {}",
                 format!(
                     "The stale count could not verify type-aware staleness for: {}.",

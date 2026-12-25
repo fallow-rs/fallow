@@ -305,9 +305,9 @@ fn print_detection_summary(info: &ProjectInfo) {
     };
     if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) {
         let tool = info.workspace_label().unwrap_or("workspace");
-        eprintln!("  Detected: {type_label} monorepo ({tool})");
+        errln!("  Detected: {type_label} monorepo ({tool})");
     } else {
-        eprintln!("  Detected: {type_label}");
+        errln!("  Detected: {type_label}");
     }
 
     let mut frameworks = Vec::new();
@@ -321,7 +321,7 @@ fn print_detection_summary(info: &ProjectInfo) {
         frameworks.push("Storybook");
     }
     if !frameworks.is_empty() {
-        eprintln!("  Detected: {}", frameworks.join(", "));
+        errln!("  Detected: {}", frameworks.join(", "));
     }
 
     let mut customizations = Vec::new();
@@ -335,16 +335,19 @@ fn print_detection_summary(info: &ProjectInfo) {
         customizations.push("test framework rules");
     }
     if !customizations.is_empty() {
-        eprintln!("  Config includes {}", customizations.join(" and "));
+        errln!("  Config includes {}", customizations.join(" and "));
     }
 
     let adjustments = init_seed_adjustments(info);
     if !adjustments.is_empty() {
-        eprintln!("  Seed adjustments from defaults:");
+        errln!("  Seed adjustments from defaults:");
         for adj in adjustments {
-            eprintln!(
+            errln!(
                 "    - {} = {} (default: {}): {}",
-                adj.setting, adj.seed_value, adj.default_value, adj.reason
+                adj.setting,
+                adj.seed_value,
+                adj.default_value,
+                adj.reason
             );
         }
     }
@@ -415,7 +418,7 @@ fn run_init_decline(root: &Path, quiet: bool) -> ExitCode {
     let newly = match crate::impact::decline_onboarding(root) {
         Ok(newly) => newly,
         Err(err) => {
-            eprintln!("{}", err.message());
+            errln!("{}", err.message());
             return exit_invalid_input();
         }
     };
@@ -447,7 +450,7 @@ fn run_init_config(root: &Path, use_toml: bool, quiet: bool) -> ExitCode {
             return code;
         }
         if path.exists() {
-            eprintln!("{name} already exists");
+            errln!("{name} already exists");
             return exit_invalid_input();
         }
     }
@@ -458,25 +461,25 @@ fn run_init_config(root: &Path, use_toml: bool, quiet: bool) -> ExitCode {
         let config_path = root.join("fallow.toml");
         let config_content = build_toml_config(&info);
         if let Err(e) = std::fs::write(&config_path, config_content) {
-            eprintln!("Error: Failed to write fallow.toml: {e}");
+            errln!("Error: Failed to write fallow.toml: {e}");
             return exit_invalid_input();
         }
-        eprintln!("Created fallow.toml");
+        errln!("Created fallow.toml");
     } else {
         let config_path = root.join(".fallowrc.json");
         let config_content = build_json_config(&info);
         if let Err(e) = std::fs::write(&config_path, config_content) {
-            eprintln!("Error: Failed to write .fallowrc.json: {e}");
+            errln!("Error: Failed to write .fallowrc.json: {e}");
             return exit_invalid_input();
         }
-        eprintln!("Created .fallowrc.json");
+        errln!("Created .fallowrc.json");
     }
 
     print_detection_summary(&info);
     ensure_gitignore(root);
     if !quiet {
         let cwd = std::env::current_dir().ok();
-        eprintln!("{}", init_next_step(root, cwd.as_deref()));
+        errln!("{}", init_next_step(root, cwd.as_deref()));
     }
 
     ExitCode::SUCCESS
@@ -514,18 +517,18 @@ fn run_init_agents(root: &Path) -> ExitCode {
         return code;
     }
     if agents_path.exists() {
-        eprintln!("{AGENTS_GUIDE_FILENAME} already exists");
+        errln!("{AGENTS_GUIDE_FILENAME} already exists");
         return exit_invalid_input();
     }
 
     let info = detect_project(root);
     let guide = build_agents_guide(&info);
     if let Err(e) = std::fs::write(&agents_path, guide) {
-        eprintln!("Error: Failed to write {AGENTS_GUIDE_FILENAME}: {e}");
+        errln!("Error: Failed to write {AGENTS_GUIDE_FILENAME}: {e}");
         return exit_invalid_input();
     }
 
-    eprintln!("Created {AGENTS_GUIDE_FILENAME}");
+    errln!("Created {AGENTS_GUIDE_FILENAME}");
     ExitCode::SUCCESS
 }
 
@@ -702,30 +705,30 @@ pub fn execute_git_hooks_install(
 /// Print the human summary for a completed Git hook install.
 pub fn print_git_hooks_install_summary(report: &GitHookReport, opts: &GitHooksInstallOptions<'_>) {
     if let Some(hint) = &report.hint {
-        eprintln!("{hint}");
+        errln!("{hint}");
         return;
     }
     let label = report.path.as_deref().unwrap_or("pre-commit");
     match (report.outcome, opts.dry_run) {
-        (GitHookOutcome::Unchanged, _) => eprintln!("{label} unchanged (already installed)"),
-        (GitHookOutcome::Created, true) => eprintln!("Would create {label}"),
-        (GitHookOutcome::Created, false) => eprintln!("Created {label}"),
-        (GitHookOutcome::Updated, true) => eprintln!("Would overwrite {label}"),
-        (GitHookOutcome::Updated, false) => eprintln!("Updated {label}"),
+        (GitHookOutcome::Unchanged, _) => errln!("{label} unchanged (already installed)"),
+        (GitHookOutcome::Created, true) => errln!("Would create {label}"),
+        (GitHookOutcome::Created, false) => errln!("Created {label}"),
+        (GitHookOutcome::Updated, true) => errln!("Would overwrite {label}"),
+        (GitHookOutcome::Updated, false) => errln!("Updated {label}"),
         _ => {}
     }
-    eprintln!(
+    errln!(
         "\nThe hook runs `fallow audit --staged`: it audits the staged changes against HEAD \
          (gate=new-only by default). Unstaged edits and untracked files do not affect the verdict."
     );
     if opts.prune_baselines {
-        eprintln!(
+        errln!(
             "Before the audit, the hook runs `fallow config baselines prune` and stages the pruned \
              baseline files. It skips the prune when the working tree has unstaged or \
              untracked changes, and for a commit with paths."
         );
     }
-    eprintln!("To skip the hook on a single commit: git commit --no-verify");
+    errln!("To skip the hook on a single commit: git commit --no-verify");
 }
 
 pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
@@ -735,7 +738,7 @@ pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(msg) => {
-            eprintln!("Error: {msg}");
+            errln!("Error: {msg}");
             exit_invalid_input()
         }
     }
@@ -902,14 +905,14 @@ pub fn print_git_hooks_uninstall_summary(
     opts: &GitHooksUninstallOptions<'_>,
 ) {
     if let Some(hint) = &report.hint {
-        eprintln!("{hint}");
+        errln!("{hint}");
         return;
     }
     let label = report.path.as_deref().unwrap_or("pre-commit");
     match (report.outcome, opts.dry_run) {
-        (GitHookOutcome::NotPresent, _) => eprintln!("{label} unchanged (not present)"),
-        (GitHookOutcome::Removed, true) => eprintln!("Would remove {label}"),
-        (GitHookOutcome::Removed, false) => eprintln!("Removed {label}"),
+        (GitHookOutcome::NotPresent, _) => errln!("{label} unchanged (not present)"),
+        (GitHookOutcome::Removed, true) => errln!("Would remove {label}"),
+        (GitHookOutcome::Removed, false) => errln!("Removed {label}"),
         _ => {}
     }
 }
@@ -922,7 +925,7 @@ fn run_git_hooks_uninstall(opts: &GitHooksUninstallOptions<'_>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(msg) => {
-            eprintln!("Error: {msg}");
+            errln!("Error: {msg}");
             exit_invalid_input()
         }
     }
@@ -936,7 +939,7 @@ pub fn run_config_schema(json_style: crate::json_style::JsonStyle) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("Error: failed to serialize schema: {e}");
+            errln!("Error: failed to serialize schema: {e}");
             exit_invalid_input()
         }
     }
@@ -950,7 +953,7 @@ pub fn run_plugin_schema(json_style: crate::json_style::JsonStyle) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("Error: failed to serialize plugin schema: {e}");
+            errln!("Error: failed to serialize plugin schema: {e}");
             exit_invalid_input()
         }
     }
@@ -964,7 +967,7 @@ pub fn run_rule_pack_schema(json_style: crate::json_style::JsonStyle) -> ExitCod
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("Error: failed to serialize rule pack schema: {e}");
+            errln!("Error: failed to serialize rule pack schema: {e}");
             exit_invalid_input()
         }
     }

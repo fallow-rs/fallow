@@ -535,7 +535,7 @@ fn run_login(
         &machine_name,
         quiet,
     ) {
-        crate::errln!("{line}");
+        errln!("{line}");
     }
 
     let settings_location = settings_location(&base_url, Some(verification_uri));
@@ -599,11 +599,11 @@ fn report_login(
     let prefix = shown_prefix(issued, key_type);
     let described = key_type.described();
     match saved {
-        SavedTo::Store(source) => crate::errln!(
+        SavedTo::Store(source) => errln!(
             "Logged in. Stored {described} {prefix}... in {}.",
             source.label()
         ),
-        SavedTo::KeyOut(path) => crate::errln!(
+        SavedTo::KeyOut(path) => errln!(
             "Logged in. Wrote {described} {prefix}... to {}{KEY_FILE_ACCESS}.",
             path.display()
         ),
@@ -664,13 +664,13 @@ fn run_logout(api_url: Option<&str>, output: OutputFormat, json_style: JsonStyle
         return fallow_output::host::emit_kind_json(&report, "cloud-logout", json_style, EXIT_OK);
     }
     if from_keychain || removed.file {
-        crate::errln!("Logged out. Removed the stored API key for {base_url}.");
-        crate::errln!(
+        errln!("Logged out. Removed the stored API key for {base_url}.");
+        errln!(
             "The key stays valid until you revoke it {}.",
             settings_location(&base_url, None)
         );
     } else {
-        crate::errln!("No stored API key for {base_url}.");
+        errln!("No stored API key for {base_url}.");
     }
     ExitCode::SUCCESS
 }

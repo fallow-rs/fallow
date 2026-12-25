@@ -197,7 +197,7 @@ pub fn write_rendered(render: impl FnOnce(JsonStyle) -> Result<String, String>) 
             ExitCode::SUCCESS
         }
         Err(message) => {
-            eprintln!("Error: {message}");
+            errln!("Error: {message}");
             exit_invalid_input()
         }
     });
@@ -217,7 +217,7 @@ pub fn finish(code: ExitCode) -> ExitCode {
         }
         State::Failed => exit_invalid_input(),
         State::Armed(request) if code != exit_invalid_input() => {
-            eprintln!(
+            errln!(
                 "Error: this run printed no JSON report, so --json-file {} is empty. Remove the options that replace the report, such as a trace option.",
                 request.path.display()
             );

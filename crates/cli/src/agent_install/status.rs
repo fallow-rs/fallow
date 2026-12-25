@@ -252,7 +252,7 @@ pub fn run_agent_status(
     if root.join(".codex/hooks/fallow-gate.sh").is_file()
         && mcp::is_nested_repository(&root, home.as_deref())
     {
-        eprintln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
+        errln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
     }
     let root_arg = root_explicit.then(|| super::root_arg(&root));
     let next_actions = status_next_actions(&surfaces, root_arg.as_deref());

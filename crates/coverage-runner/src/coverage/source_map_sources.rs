@@ -71,7 +71,7 @@ pub(super) fn warn_unresolved_maps(log_prefix: &str, unresolved: &[UnresolvedMap
     if unresolved.is_empty() {
         return;
     }
-    eprintln!(
+    errln!(
         "{log_prefix}: {}: {} of {total} source maps point at original sources that are not in \
          the repository. Runtime coverage for these files will not resolve to source:",
         "warning".yellow().bold(),
@@ -83,22 +83,24 @@ pub(super) fn warn_unresolved_maps(log_prefix: &str, unresolved: &[UnresolvedMap
             .as_deref()
             .map(|root| format!(" with sourceRoot \"{root}\""))
             .unwrap_or_default();
-        eprintln!(
+        errln!(
             "  {}: \"{}\"{source_root} resolves to {}, which does not exist",
-            map.map_path, map.raw_source, map.resolved_source
+            map.map_path,
+            map.raw_source,
+            map.resolved_source
         );
     }
     if unresolved.len() > MAX_REPORTED_MAPS {
-        eprintln!("  ... and {} more", unresolved.len() - MAX_REPORTED_MAPS);
+        errln!("  ... and {} more", unresolved.len() - MAX_REPORTED_MAPS);
     }
     if unresolved.iter().any(|map| map.source_root.is_some()) {
-        eprintln!(
+        errln!(
             "  For maps that set sourceRoot: remove sourceRoot from the build config (for tsc: \
              tsconfig.json), so each source resolves from the directory of its map."
         );
     }
     if unresolved.iter().any(|map| map.source_root.is_none()) {
-        eprintln!(
+        errln!(
             "  Run this command from the repository root, and make sure the original sources \
              are present where the build ran."
         );

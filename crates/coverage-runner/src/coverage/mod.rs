@@ -453,14 +453,14 @@ fn load_setup_state(root: &Path) -> CoverageSetupState {
     match serde_json::from_str::<CoverageSetupState>(&content) {
         Ok(state) if state.schema_version == SETUP_STATE_SCHEMA_VERSION => state,
         Ok(_) => {
-            eprintln!(
+            errln!(
                 "fallow coverage setup: ignoring incompatible setup state at {}",
                 display_relative(root, &path)
             );
             CoverageSetupState::default()
         }
         Err(err) => {
-            eprintln!(
+            errln!(
                 "fallow coverage setup: ignoring unreadable setup state at {}: {}",
                 display_relative(root, &path),
                 fallow_engine::saved_file::json_error_position(&err)
@@ -638,7 +638,7 @@ fn run_setup(
     let _lock = match CoverageSetupLock::try_acquire(root) {
         Ok(lock) => lock,
         Err(message) => {
-            eprintln!("fallow coverage setup: {message}");
+            errln!("fallow coverage setup: {message}");
             return exit_invalid_input();
         }
     };
@@ -662,7 +662,7 @@ fn run_setup(
 
     mark_setup_completed(&mut setup_state);
     if let Err(message) = save_setup_state(root, &setup_state) {
-        eprintln!("fallow coverage setup: {message}");
+        errln!("fallow coverage setup: {message}");
         return exit_invalid_input();
     }
 
@@ -777,7 +777,7 @@ fn run_setup_final_step(
 }
 
 fn setup_error_exit(message: &str, code: ErrorExitCode) -> ExitCode {
-    eprintln!("fallow coverage setup: {message}");
+    errln!("fallow coverage setup: {message}");
     ExitCode::from(code)
 }
 
@@ -793,7 +793,7 @@ fn run_setup_json(
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("fallow coverage setup: failed to write JSON output: {err}");
+            errln!("fallow coverage setup: failed to write JSON output: {err}");
             exit_invalid_input()
         }
     }
@@ -1266,7 +1266,7 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
     let accepted = match confirm_default_no(prompt, args) {
         Ok(accepted) => accepted,
         Err(message) => {
-            eprintln!("fallow coverage setup: {message}");
+            errln!("fallow coverage setup: {message}");
             return Some(exit_invalid_input());
         }
     };
@@ -1281,7 +1281,7 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
         Ok(Some(email)) => email,
         Ok(None) => return None,
         Err(message) => {
-            eprintln!("fallow coverage setup: {message}");
+            errln!("fallow coverage setup: {message}");
             return Some(exit_invalid_input());
         }
     };
@@ -1299,7 +1299,7 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
             None
         }
         Err(message) => {
-            eprintln!("fallow coverage setup: {message}");
+            errln!("fallow coverage setup: {message}");
             Some(ExitCode::from(fallow_connect::http::NETWORK_EXIT_CODE))
         }
     }
@@ -1340,7 +1340,7 @@ fn handle_sidecar_step(
             let accepted = match confirm(prompt, args) {
                 Ok(accepted) => accepted,
                 Err(message) => {
-                    eprintln!("fallow coverage setup: {message}");
+                    errln!("fallow coverage setup: {message}");
                     return Some(exit_invalid_input());
                 }
             };
@@ -1359,7 +1359,7 @@ fn handle_sidecar_step(
                     None
                 }
                 Err(message) => {
-                    eprintln!("fallow coverage setup: {message}");
+                    errln!("fallow coverage setup: {message}");
                     Some(ExitCode::from(COVERAGE_SETUP_FAILED_EXIT_CODE))
                 }
             }
@@ -1921,7 +1921,7 @@ fn run_health_analysis(root: &Path, coverage_path: &Path) -> ExitCode {
     let current_exe = match crate::callbacks::core_path() {
         Ok(path) => path,
         Err(err) => {
-            eprintln!("fallow coverage setup: failed to resolve current executable: {err}");
+            errln!("fallow coverage setup: failed to resolve current executable: {err}");
             return exit_invalid_input();
         }
     };
@@ -1936,7 +1936,7 @@ fn run_health_analysis(root: &Path, coverage_path: &Path) -> ExitCode {
     let status = match fallow_process::status(&mut command) {
         Ok(status) => status,
         Err(err) => {
-            eprintln!("fallow coverage setup: failed to run health analysis: {err}");
+            errln!("fallow coverage setup: failed to run health analysis: {err}");
             return exit_invalid_input();
         }
     };

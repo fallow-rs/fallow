@@ -735,10 +735,6 @@ fn load_snapshots(root: &Path) -> Vec<VitalSignsSnapshot> {
 /// paths, sorted by timestamp ascending. Corrupt or unreadable files are
 /// skipped with a warning to stderr, and `on_unreadable` gets the path and the
 /// error of each one.
-#[expect(
-    clippy::print_stderr,
-    reason = "corrupt-snapshot warnings to stderr, preserved verbatim from the CLI health path"
-)]
 fn load_snapshots_with_paths(
     root: &Path,
     on_unreadable: &dyn Fn(&Path, &str),
@@ -757,12 +753,12 @@ fn load_snapshots_with_paths(
                     Ok(snap) => snapshots.push((path, snap)),
                     Err(error) => {
                         let e = crate::saved_file::json_error_position(&error);
-                        eprintln!("warning: skipping corrupt snapshot {}: {e}", path.display());
+                        errln!("warning: skipping corrupt snapshot {}: {e}", path.display());
                         on_unreadable(&path, &e);
                     }
                 },
                 Err(e) => {
-                    eprintln!("warning: could not read snapshot {}: {e}", path.display());
+                    errln!("warning: could not read snapshot {}: {e}", path.display());
                     on_unreadable(&path, &e.to_string());
                 }
             }

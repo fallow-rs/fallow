@@ -60,7 +60,7 @@ pub(super) fn apply_duplication_baseline(
         .contains(crate::duplication::DuplicationFlags::QUIET)
     {
         let shown = fallow_output::display_path(path);
-        eprintln!("Comparing against duplication baseline: {shown}");
+        errln!("Comparing against duplication baseline: {shown}");
         BaselineKind::Duplication.warn_on_staleness(
             applied.staleness,
             path,

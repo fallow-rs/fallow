@@ -212,7 +212,7 @@ fn render_badge(label: &str, message: &str, color: &str) -> String {
 /// Print a health score badge as shields.io-compatible SVG to stdout.
 pub fn print_health_badge(report: &HealthReport) -> ExitCode {
     let Some(ref score) = report.health_score else {
-        eprintln!("Error: badge format requires --score (run `fallow health --format badge`)");
+        errln!("Error: badge format requires --score (run `fallow health --format badge`)");
         return exit_invalid_input();
     };
 

@@ -220,7 +220,7 @@ fn loaded_from_text(text: String, label: &str, quiet: bool) -> Result<LoadedDiff
     // file (an unused file, a cycle) passes when the diff touches that file,
     // for example through a rename. This warning is only advice.
     if !quiet && index.added_line_count() == 0 {
-        eprintln!(
+        errln!(
             "fallow: warning [diff-file]: {} parsed 0 added lines, so most findings \
              on a source line filter out. Dependency findings, advisory component findings, \
              and findings on a whole touched file (an unused file, a cycle) still pass. \
@@ -314,7 +314,7 @@ pub(crate) fn init_shared_diff(
             }
             Err(stand_down) => {
                 if !quiet {
-                    eprintln!("fallow: warning [diff-file]: {}", stand_down.message());
+                    errln!("fallow: warning [diff-file]: {}", stand_down.message());
                 }
                 if !matches!(src, DiffSource::EnvVar(_)) {
                     crate::requests::incomplete_comparison();
@@ -540,7 +540,7 @@ fn filter_findings_from_path(
     match parsed {
         Ok(index) => filter_findings_with_index(findings, &index, mode, radius, granularity),
         Err(stand_down) => {
-            eprintln!("fallow: {}", stand_down.message());
+            errln!("fallow: {}", stand_down.message());
             findings
         }
     }

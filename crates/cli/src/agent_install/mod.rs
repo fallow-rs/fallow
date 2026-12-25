@@ -404,7 +404,7 @@ pub fn run_agent_install(
             && harnesses.contains(&Harness::Codex)
             && mcp::is_nested_repository(&root, ctx.home.as_deref())
         {
-            eprintln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
+            errln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
         }
     }
 
@@ -825,7 +825,7 @@ fn render(
 }
 
 fn print_human(report: &AgentSetupOutput) {
-    eprint!("{}", render_human(report));
+    errprint!("{}", render_human(report));
 }
 
 /// Expand the first Grok Build label once per human report.

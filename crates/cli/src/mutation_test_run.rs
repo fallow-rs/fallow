@@ -75,17 +75,13 @@ fn exit_code(status: ExitStatus) -> ExitCode {
 }
 
 /// Runs `command` with the plan of the scope of `input`.
-#[expect(
-    clippy::print_stderr,
-    reason = "the one-line note goes to stderr next to the output of the test command"
-)]
 pub fn run(
     input: &MutationCliInput<'_>,
     command: &[String],
     #[cfg(not(feature = "mutation"))] extension: &VerifiedExtension,
 ) -> ExitCode {
     let Some((program, args)) = command.split_first() else {
-        eprintln!("fallow mutation {TEST_RUN_COMMAND}: give the test command after `--`");
+        errln!("fallow mutation {TEST_RUN_COMMAND}: give the test command after `--`");
         return ExitCode::from(NOT_STARTED_EXIT_CODE);
     };
     let mut process = Command::new(program);
@@ -98,11 +94,11 @@ pub fn run(
         Ok((plan_file, note)) => {
             process.env(TEST_RUN_PLAN_ENV, plan_file);
             if !input.quiet {
-                eprintln!("fallow mutation {TEST_RUN_COMMAND}: {note}");
+                errln!("fallow mutation {TEST_RUN_COMMAND}: {note}");
             }
         }
         Err(reason) => {
-            eprintln!(
+            errln!(
                 "fallow mutation {TEST_RUN_COMMAND}: {reason}; the tests run without mutation facts"
             );
         }
@@ -110,7 +106,7 @@ pub fn run(
     match start(process) {
         Ok(status) => exit_code(status),
         Err(error) => {
-            eprintln!("fallow mutation {TEST_RUN_COMMAND}: cannot start `{program}`: {error}");
+            errln!("fallow mutation {TEST_RUN_COMMAND}: cannot start `{program}`: {error}");
             ExitCode::from(NOT_STARTED_EXIT_CODE)
         }
     }

@@ -46,7 +46,7 @@ pub(in crate::report) fn print_check_summary(
     let total = results.total_findings();
     if total == 0 {
         if !quiet {
-            eprintln!("{}", clean_status_line(elapsed, failed_parse_files));
+            errln!("{}", clean_status_line(elapsed, failed_parse_files));
         }
         return;
     }

@@ -100,18 +100,18 @@ fn selected_workspace<'s>(
 pub(super) fn print_human(affected: &AffectedTests) {
     let listing = &affected.listing;
     if listing.full_run_required {
-        eprintln!(
+        errln!(
             "Full test run required: the diff since {} touches files that can affect any test:",
             listing.base
         );
         for row in &listing.full_run_reasons {
-            eprintln!(
+            errln!(
                 "  - {} ({})",
                 display_text(&row.path),
                 reason_label(row.reason)
             );
         }
-        eprintln!(
+        errln!(
             "Listing all {} test {}",
             affected.full_run_tests.len(),
             plural(affected.full_run_tests.len(), "file", "files")
@@ -120,7 +120,7 @@ pub(super) fn print_human(affected: &AffectedTests) {
             crate::report::sink::stdoutln!("{}", display_text(runner_path(affected, path)));
         }
     } else {
-        eprintln!(
+        errln!(
             "{} test {} the files changed since {}",
             listing.test_count,
             plural(listing.test_count, "file reaches", "files reach"),
@@ -132,19 +132,19 @@ pub(super) fn print_human(affected: &AffectedTests) {
     }
     let untested = listing.untested_changes.len();
     if untested > 0 {
-        eprintln!(
+        errln!(
             "{untested} changed {} reached by no test; run with --format json to see them",
             plural(untested, "file is", "files are")
         );
     }
     if listing.e2e_spec_count > 0 {
-        eprintln!(
+        errln!(
             "{} end-to-end {} not listed: imports do not show what they test",
             listing.e2e_spec_count,
             plural(listing.e2e_spec_count, "spec is", "specs are")
         );
     }
-    eprintln!(
+    errln!(
         "This list is advisory: keep the full suite in CI. Run with --format json for the import chain of each test."
     );
 }

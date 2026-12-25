@@ -105,7 +105,7 @@ fn log_config_loaded(path: &Path, output: OutputFormat, quiet: bool) {
     if !should_log_config_loaded(path) {
         return;
     }
-    eprintln!("loaded config: {}", path.display());
+    errln!("loaded config: {}", path.display());
 }
 
 pub fn warn_ignored_plugins(notices: &[fallow_config::WorkspaceDiagnostic]) {
@@ -114,16 +114,16 @@ pub fn warn_ignored_plugins(notices: &[fallow_config::WorkspaceDiagnostic]) {
             notice.kind,
             fallow_config::WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
         ) {
-            eprintln!("Warning: {}", notice.message);
+            errln!("Warning: {}", notice.message);
         }
     }
 }
 
 pub fn explain_config_paths(config: &FallowConfig) {
     if let Some(base) = &config.paths.config_root {
-        eprintln!("config_above_root (config_root = {})", base.display());
+        errln!("config_above_root (config_root = {})", base.display());
         for glob in &config.paths.dropped {
-            eprintln!("  dropped glob {glob:?} outside the analysis root");
+            errln!("  dropped glob {glob:?} outside the analysis root");
         }
     }
 }
@@ -195,7 +195,7 @@ pub fn on_run_resolved(
             .filter(|diagnostic| !diagnostic.kind.is_run_notice())
             .count();
         if discovered > 0 && matches!(output, OutputFormat::Human) && !quiet {
-            eprintln!("{}", workspace_diagnostics_notice(discovered));
+            errln!("{}", workspace_diagnostics_notice(discovered));
         }
         fallow_config::stash_workspace_diagnostics(runnable.config(), diagnostics);
         crate::output_runtime::set_workspace_patterns(&runnable.config().workspace_patterns);

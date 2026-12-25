@@ -142,7 +142,7 @@ pub fn maybe_nudge(output: OutputFormat, quiet: bool) -> bool {
     let current = env!("CARGO_PKG_VERSION");
     let printed = is_newer_stable(current, &cache.latest_version);
     if printed {
-        eprintln!(
+        errln!(
             "A newer fallow is available ({}, you have {current}). Changelog: {CHANGELOG_URL} (silence: {UPDATE_CHECK_ENV}=off)",
             cache.latest_version
         );

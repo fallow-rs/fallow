@@ -84,7 +84,7 @@ fn refuse_with(
     message: fn(&str, &str) -> String,
 ) -> Result<(), ExitCode> {
     if let Err(msg) = check_with(root, path, message) {
-        eprintln!("Error: {msg}");
+        errln!("Error: {msg}");
         return Err(exit_invalid_input());
     }
     Ok(())
@@ -98,7 +98,7 @@ fn refuse_with(
 pub(super) fn ensure_gitignore(root: &Path) {
     let gitignore_path = root.join(".gitignore");
     if let Some(link) = fallow_io::path_guard::outside_link(root, &gitignore_path) {
-        eprintln!(
+        errln!(
             "Warning: Did not update .gitignore: {} {}; {}.",
             display_hook_path(root, &link),
             OUTSIDE_LINK,
@@ -109,7 +109,7 @@ pub(super) fn ensure_gitignore(root: &Path) {
     let mut contents = match read_optional_bytes(&gitignore_path) {
         Ok(existing) => existing.unwrap_or_default(),
         Err(e) => {
-            eprintln!("Warning: Did not update .gitignore: failed to read it: {e}");
+            errln!("Warning: Did not update .gitignore: failed to read it: {e}");
             return;
         }
     };
@@ -130,14 +130,14 @@ pub(super) fn ensure_gitignore(root: &Path) {
     contents.extend_from_slice(b".fallow/\n");
 
     if let Err(e) = std::fs::write(&gitignore_path, contents) {
-        eprintln!("Warning: Failed to update .gitignore: {e}");
+        errln!("Warning: Failed to update .gitignore: {e}");
         return;
     }
 
     if is_new {
-        eprintln!("Created .gitignore with .fallow/ entry");
+        errln!("Created .gitignore with .fallow/ entry");
     } else {
-        eprintln!("Added .fallow/ to .gitignore");
+        errln!("Added .fallow/ to .gitignore");
     }
 }
 

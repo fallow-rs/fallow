@@ -232,7 +232,7 @@ fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
 
 pub(in crate::report) fn print_human(input: &PrintHumanInput<'_>) {
     if !input.flags.contains(HumanFlags::QUIET) {
-        eprintln!();
+        errln!();
         emit_config_quality_signal(input.results, input.root);
     }
 
@@ -279,7 +279,7 @@ fn cascade_footer(results: &AnalysisResults) -> Option<String> {
 
 fn print_suppression_footer(results: &AnalysisResults) {
     if let Some(line) = suppression_footer(results) {
-        eprintln!("  {}", line.dimmed());
+        errln!("  {}", line.dimmed());
     }
 }
 
@@ -3365,11 +3365,11 @@ fn emit_grouped_body(
     }
 
     if group.key == crate::codeowners::UNOWNED_LABEL {
-        eprintln!(
+        errln!(
             "  {}",
             "Files with no CODEOWNERS entry, add ownership or verify before removing".dimmed()
         );
-        eprintln!();
+        errln!();
     }
 }
 
@@ -3401,7 +3401,7 @@ pub(in crate::report) fn print_grouped_human(input: &PrintGroupedHumanInput<'_>)
     let resolver = input.resolver;
     let explain = input.explain;
     if !quiet {
-        eprintln!();
+        errln!();
     }
 
     emit_grouped_summary(&grouped_finding_counts(groups));

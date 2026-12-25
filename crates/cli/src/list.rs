@@ -555,7 +555,7 @@ fn print_list_json(input: &ListJsonInput<'_>) -> Result<(), ExitCode> {
             Ok(())
         }
         Err(err) => {
-            eprintln!("Error: failed to serialize list output: {err}");
+            errln!("Error: failed to serialize list output: {err}");
             Err(exit_invalid_input())
         }
     }
@@ -781,16 +781,16 @@ fn print_list_human(input: &ListHumanInput<'_>) {
     if (opts.flags.contains(ListFlags::PLUGINS) || show_all)
         && let Some(pr) = plugin_result
     {
-        eprintln!("Active plugins:");
+        errln!("Active plugins:");
         for name in pr.active_plugins() {
-            eprintln!("  - {name}");
+            errln!("  - {name}");
         }
     }
 
     if (opts.flags.contains(ListFlags::FILES) || show_all)
         && let Some(disc) = discovered
     {
-        eprintln!("Discovered {} files", disc.len());
+        errln!("Discovered {} files", disc.len());
         for file in disc {
             let path = format_display_path(&file.path, opts.root);
             crate::report::sink::stdoutln!("{}", display_text(&path));
@@ -798,7 +798,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
     }
 
     if let Some(entries) = entry_points {
-        eprintln!("Found {} entry points", entries.len());
+        errln!("Found {} entry points", entries.len());
         for ep in entries {
             let path = format_display_path(&ep.path, opts.root);
             let line = match ep.source.script() {
@@ -828,7 +828,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
 
 /// Human-mode render for the entry weight section.
 fn print_entry_weight_human(weight: &fallow_output::EntryWeightListing) {
-    eprintln!(
+    errln!(
         "Startup import weight of {} runtime {} (source bytes on disk, not bundle size)",
         weight.entry_count,
         if weight.entry_count == 1 {
@@ -904,7 +904,7 @@ fn print_entry_weight_human(weight: &fallow_output::EntryWeightListing) {
 /// Human-mode render for the comparison with `--base`. An entry without an
 /// eager change counts in one closing line.
 fn print_entry_weight_base_human(comparison: &fallow_output::EntryWeightBaseComparison) {
-    eprintln!(
+    errln!(
         "Eager closure change since {} (project modules, static imports)",
         display_text(&comparison.base_ref)
     );
@@ -934,7 +934,7 @@ fn print_entry_weight_regression_human(regression: &fallow_output::EntryWeightRe
         (true, true) => "failed",
         (true, false) => "exceeded (report-only; add --fail-on-regression to enforce)",
     };
-    eprintln!(
+    errln!(
         "Entry weight regression check {verdict} (tolerance {})",
         regression.tolerance
     );
@@ -966,7 +966,7 @@ fn print_entry_weight_regression_human(regression: &fallow_output::EntryWeightRe
         };
         let mark = if delta.exceeded { "  [exceeded]" } else { "" };
         let line = format!("  {}  {line}{packages}{mark}", delta.path);
-        eprintln!("{}", display_text(&line));
+        errln!("{}", display_text(&line));
     }
 }
 
@@ -989,14 +989,14 @@ fn print_workspace_data_human(root: &std::path::Path, ws: &WorkspaceData, explic
         .collect();
     if ws.workspaces.is_empty() && diagnostics.is_empty() {
         if explicit {
-            eprintln!("No workspaces declared (single-package project).");
+            errln!("No workspaces declared (single-package project).");
         }
         return;
     }
     if ws.workspaces.is_empty() {
-        eprintln!("No workspaces discovered.");
+        errln!("No workspaces discovered.");
     } else {
-        eprintln!("Discovered {} workspaces", ws.workspaces.len());
+        errln!("Discovered {} workspaces", ws.workspaces.len());
         for w in &ws.workspaces {
             let relative = w.root.strip_prefix(root).unwrap_or(&w.root);
             let path_str = relative.display().to_string().replace('\\', "/");
@@ -1010,15 +1010,15 @@ fn print_workspace_data_human(root: &std::path::Path, ws: &WorkspaceData, explic
         }
     }
     if !diagnostics.is_empty() {
-        eprintln!(
+        errln!(
             "{} discovery diagnostic{}:",
             diagnostics.len(),
             if diagnostics.len() == 1 { "" } else { "s" }
         );
         for d in diagnostics {
-            eprintln!("  - {}", d.message);
+            errln!("  - {}", d.message);
         }
-        eprintln!(
+        errln!(
             "Read and parse failures of source files are not in this list. `fallow dead-code` reports them."
         );
     }

@@ -61,11 +61,11 @@ impl UploadSourceMapsError {
     fn into_exit(self) -> ExitCode {
         match self {
             Self::Validation(message) => {
-                eprintln!("{LOG_PREFIX}: {}: {message}", "error".red().bold());
+                errln!("{LOG_PREFIX}: {}: {message}", "error".red().bold());
                 exit_invalid_input()
             }
             Self::Network(message) => {
-                eprintln!("{LOG_PREFIX}: {}: {message}", "error".red().bold());
+                errln!("{LOG_PREFIX}: {}: {message}", "error".red().bold());
                 ExitCode::from(NETWORK_EXIT_CODE)
             }
             Self::Partial(outcomes) => {
@@ -159,11 +159,11 @@ fn check_maps_for_dry_run(repo_root: &Path, maps: &[SourceMapCandidate]) {
             file_name, reason, ..
         } = outcome
         {
-            eprintln!("  {} {file_name} ({reason})", "x".red());
+            errln!("  {} {file_name} ({reason})", "x".red());
         }
     }
     if !failed.is_empty() {
-        eprintln!(
+        errln!(
             "{LOG_PREFIX}: {} of {} maps would fail to upload",
             failed.len(),
             maps.len()
@@ -431,7 +431,7 @@ fn key_colliding_file_names_by_path(maps: &mut [SourceMapCandidate]) {
             renamed.len() - MAX_REPORTED_COLLISIONS
         );
     }
-    eprintln!("{note}");
+    errln!("{note}");
 }
 
 struct SourceMapWalkInput<'a> {
@@ -903,7 +903,7 @@ fn prepare_source_maps_for_upload(
 
 fn warn_large_source_map(candidate: &SourceMapCandidate) {
     if candidate.bytes > WARN_MAP_BYTES && candidate.bytes <= MAX_MAP_BYTES {
-        eprintln!(
+        errln!(
             "{LOG_PREFIX}: {}: {} is large ({})",
             "warning".yellow().bold(),
             candidate.rel_path.display(),
@@ -1104,17 +1104,17 @@ fn print_failure_summary(outcomes: &[MapOutcome]) {
         .iter()
         .filter(|outcome| outcome.is_success())
         .count();
-    eprintln!("{LOG_PREFIX}: {success_count}/{total} uploaded");
-    eprintln!("{LOG_PREFIX}: failed:");
+    errln!("{LOG_PREFIX}: {success_count}/{total} uploaded");
+    errln!("{LOG_PREFIX}: failed:");
     for outcome in outcomes {
         if let MapOutcome::Failed {
             file_name, reason, ..
         } = outcome
         {
-            eprintln!("  {} {file_name} ({reason})", "x".red());
+            errln!("  {} {file_name} ({reason})", "x".red());
         }
     }
-    eprintln!("{LOG_PREFIX}: re-run to retry failed uploads");
+    errln!("{LOG_PREFIX}: re-run to retry failed uploads");
 }
 
 fn print_dry_run(

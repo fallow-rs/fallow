@@ -46,7 +46,7 @@ pub(super) fn print_type_aware_compact(
     // Compact stdout is a stable stream of finding records. Semantic run
     // metadata is diagnostic context, so keep it on stderr instead of adding a
     // new record kind that existing compact parsers could mistake for a finding.
-    eprintln!("{}", format_type_aware_metadata(meta, scope));
+    errln!("{}", format_type_aware_metadata(meta, scope));
 }
 
 fn format_type_aware_metadata(

@@ -31,7 +31,7 @@ pub(super) fn append_mutation_run(
         return;
     };
     if let Some(reason) = evidence.failed_run() {
-        eprintln!("warning: {reason}; the SARIF document has no mutation run");
+        errln!("warning: {reason}; the SARIF document has no mutation run");
         return;
     }
     let Some(document) = document(evidence, root) else {

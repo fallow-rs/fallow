@@ -88,7 +88,7 @@ pub fn maybe_emit(
     if EMITTED.swap(true, Ordering::Relaxed) {
         return false;
     }
-    eprintln!("{}", hint_line());
+    errln!("{}", hint_line());
     true
 }
 

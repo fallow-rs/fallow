@@ -147,7 +147,7 @@ pub fn print_default_ignore_exclusion_note(
         return;
     }
     if let Some(note) = build_default_ignore_exclusion_note(root, diagnostics) {
-        eprintln!("{note}");
+        errln!("{note}");
     }
 }
 
@@ -225,7 +225,7 @@ pub fn print_all_source_excluded_warning(
     if let Some(warning) =
         build_all_source_excluded_warning(diagnostics, discovered_file_count, explain_skipped)
     {
-        eprintln!("{}", format!("  \u{26a0} {warning}").yellow());
+        errln!("{}", format!("  \u{26a0} {warning}").yellow());
     }
 }
 

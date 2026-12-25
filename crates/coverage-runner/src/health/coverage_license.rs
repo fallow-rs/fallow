@@ -37,7 +37,7 @@ pub(super) fn resolve_runtime_license(path: &Path) -> Result<RuntimeLicense, Str
             watermark: None,
         }),
         Err(message) if is_single_local_capture(path) => {
-            eprintln!(
+            errln!(
                 "warning: {message}\n  A single local capture needs no license, so the analysis runs without it."
             );
             Ok(RuntimeLicense {

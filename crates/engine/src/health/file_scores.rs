@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stderr,
-    reason = "human stderr notes for slow churn and file-score failures are preserved from the health pipeline"
-)]
-
 use crate::health::HealthExecutionFlags;
 use std::time::Instant;
 
@@ -127,7 +122,7 @@ pub fn print_slow_churn_note(
         && !opts.flags.contains(HealthExecutionFlags::QUIET)
         && cf.git_log_ms > 500.0
     {
-        eprintln!(
+        errln!(
             "  note: git churn analysis took {:.1}s (cached for next run at same HEAD)",
             cf.git_log_ms / 1000.0
         );
@@ -251,7 +246,7 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
             Ok((Some(output), Some(total_scored), avg))
         }
         Err(e) => {
-            eprintln!("Warning: failed to compute file scores: {e}");
+            errln!("Warning: failed to compute file scores: {e}");
             super::diagnostics::record_health_diagnostic(
                 input.config,
                 None,

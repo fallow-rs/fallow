@@ -469,7 +469,7 @@ pub fn maybe_print_opt_in_note(output: OutputFormat, quiet: bool) -> bool {
     }
     config.prompt_shown = true;
     let _ = write_config_to(&path, &config);
-    crate::errln!(
+    errln!(
         "Help improve Fallow's agent and CI workflows with minimal, allowlisted opt-in telemetry.\n\
          No repository names, paths, package names, source code, config values, or raw errors are collected.\n\
          Inspect the exact payload: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet\n\

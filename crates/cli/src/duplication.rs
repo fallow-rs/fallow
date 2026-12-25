@@ -460,7 +460,7 @@ fn save_duplication_baseline(
         }
     }
     if !opts.flags.contains(DuplicationFlags::QUIET) {
-        eprintln!("Saved duplication baseline to {}", path.display());
+        errln!("Saved duplication baseline to {}", path.display());
     }
     fallow_engine::baseline_location::warn_if_in_cache_dir(path, &config.cache_dir, &config.root);
     Ok(())
@@ -595,7 +595,7 @@ fn print_duplication_performance(result: &DuplicationResult, output: OutputForma
         String::new(),
     ];
     for line in lines {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -660,9 +660,9 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         .filter(|gate| gate.status == fallow_output::GateStatus::Fail)
         .and_then(|gate| gate.threshold);
     if let Some(limit) = threshold {
-        eprintln!(
-            "Duplication ({:.1}%) exceeds threshold ({:.1}%)",
-            result.report.stats.duplication_percentage, limit
+        errln!(
+            "Duplication ({:.1}%) exceeds threshold ({limit:.1}%)",
+            result.report.stats.duplication_percentage
         );
     }
 
@@ -762,7 +762,7 @@ pub fn print_default_ignore_note(result: &DuplicationResult, quiet: bool) {
             .flags
             .contains(DuplicationResultFlags::EXPLAIN_SKIPPED),
     ) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -819,7 +819,7 @@ fn print_min_occurrences_note(
         result.min_occurrences,
         scope,
     ) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
     analysis::print_test_minimum_note(&result.report.stats);
 }
@@ -846,7 +846,7 @@ fn print_reviewed_clones_note(result: &DuplicationResult, quiet: bool) {
         return;
     }
     for line in reviewed_clones_note_lines(result.report.stats.clone_groups_ignored) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -877,7 +877,7 @@ fn print_near_candidates_skipped_note(result: &DuplicationResult, quiet: bool) {
         return;
     }
     for line in near_candidates_skipped_note_lines(result.report.stats.near_candidates_skipped) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -950,7 +950,7 @@ fn print_ignore_imports_note(
     }
 
     for line in ignore_imports_note_lines(scope) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 

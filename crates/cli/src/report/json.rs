@@ -75,7 +75,7 @@ pub(super) fn print_json(input: &PrintJsonInput<'_>) -> ExitCode {
     if let Err(e) = with_check_doc(input, |doc| {
         crate::report::sink::write_streamed_line(|w| input.json_style.write_check(w, doc))
     }) {
-        eprintln!("Error: failed to serialize results: {e}");
+        errln!("Error: failed to serialize results: {e}");
         return exit_invalid_input();
     }
     ExitCode::SUCCESS
@@ -132,7 +132,7 @@ pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode 
     ) {
         Ok(value) => value,
         Err(e) => {
-            eprintln!("Error: failed to serialize grouped results: {e}");
+            errln!("Error: failed to serialize grouped results: {e}");
             return exit_invalid_input();
         }
     };
@@ -423,7 +423,7 @@ pub(super) fn print_health_json(
     ) {
         Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
-            eprintln!("Error: failed to serialize health report: {e}");
+            errln!("Error: failed to serialize health report: {e}");
             exit_invalid_input()
         }
     }
@@ -456,7 +456,7 @@ pub(super) fn print_grouped_health_json(
     ) {
         Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
-            eprintln!("Error: failed to serialize grouped health report: {e}");
+            errln!("Error: failed to serialize grouped health report: {e}");
             exit_invalid_input()
         }
     }
@@ -499,7 +499,7 @@ pub(super) fn print_grouped_duplication_json(
     ) {
         Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
-            eprintln!("Error: failed to serialize grouped duplication report: {e}");
+            errln!("Error: failed to serialize grouped duplication report: {e}");
             exit_invalid_input()
         }
     }
@@ -515,7 +515,7 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
     ) {
         Ok(value) => value,
         Err(e) => {
-            eprintln!("Error: failed to build trace output: {e}");
+            errln!("Error: failed to build trace output: {e}");
             #[expect(
                 clippy::exit,
                 reason = "fatal serialization error requires immediate exit"
@@ -526,7 +526,7 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
     match json_style.serialize_report(value) {
         Ok(json) => outln!("{json}"),
         Err(e) => {
-            eprintln!("Error: failed to serialize trace output: {e}");
+            errln!("Error: failed to serialize trace output: {e}");
             #[expect(
                 clippy::exit,
                 reason = "fatal serialization error requires immediate exit"

@@ -83,7 +83,7 @@ pub fn warn_if_package_baselines_stood_down(scope: &ChangeScope) {
     if let Some(message) = scope.stand_down_message()
         && PACKAGE_BASELINES_WARNED.set(()).is_ok()
     {
-        eprintln!("Warning: {message}");
+        errln!("Warning: {message}");
     }
 }
 
@@ -116,7 +116,7 @@ pub fn record_changed_since_result(
         Err(err) => {
             incomplete_comparison();
             record_changed_since_failure_in(&CHANGED_SINCE_OUTCOME, git_ref, &err, |message| {
-                eprintln!("Warning: {message}");
+                errln!("Warning: {message}");
             });
             None
         }
@@ -243,7 +243,7 @@ pub fn record_group_filter(grouping: &fallow_output::HealthGrouping, quiet: bool
     };
     if !quiet {
         for pattern in &grouping.unmatched_filters {
-            eprintln!(
+            errln!(
                 "Warning: --group pattern '{pattern}' matched no {mode} group.",
                 mode = grouping.mode
             );

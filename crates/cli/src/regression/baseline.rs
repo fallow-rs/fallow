@@ -221,7 +221,7 @@ fn existing_baseline_for_replace(
         Existing::Loaded(Err(hint)) => Err(emit_input_error(hint, output)),
         Existing::Unreadable(err) => Err(unreadable_baseline_error(path, &err, output)),
         Existing::Invalid(reason) => {
-            eprintln!(
+            errln!(
                 "Warning: replaced regression baseline '{}', which was not usable ({reason}). \
                  Entry weights and flag counts of the old file were not kept.",
                 path.display()
@@ -260,9 +260,9 @@ pub(super) fn write_regression_baseline(
         fallow_engine::write_guard::WriteTarget::Path,
     )
     .map_err(|e| emit_input_error(&format!("failed to save regression baseline: {e}"), output))?;
-    eprintln!("Regression baseline saved to {}", path.display());
+    errln!("Regression baseline saved to {}", path.display());
     if is_likely_gitignored(path, root) {
-        eprintln!(
+        errln!(
             "Warning: '{}' may be gitignored. Commit this file so CI can compare against it.",
             path.display()
         );
@@ -390,7 +390,7 @@ pub fn compare_check_regression_with_identity(
         crate::requests::incomplete_comparison();
         let reason = fallow_engine::programmatic::gates::SCOPED_REGRESSION;
         if !opts.quiet {
-            eprintln!("Error: {reason}");
+            errln!("Error: {reason}");
         }
         return Ok(Some(RegressionOutcome::Skipped { reason }));
     }

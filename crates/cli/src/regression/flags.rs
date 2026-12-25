@@ -39,7 +39,7 @@ pub fn compare_flags_regression(
         let reason = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
         if !opts.quiet {
-            eprintln!("Error: {reason}");
+            errln!("Error: {reason}");
         }
         return Ok(Some(FlagRegressionResult {
             status: RegressionStatus::Skipped,
@@ -135,10 +135,10 @@ pub fn print_flags_regression(result: &FlagRegressionResult) {
     match result.status {
         RegressionStatus::Skipped => {}
         RegressionStatus::Pass => {
-            eprintln!("Flags regression check passed: {}", metric_summary(result));
+            errln!("Flags regression check passed: {}", metric_summary(result));
         }
         RegressionStatus::Exceeded => {
-            eprintln!("Flags regression detected: {}", metric_summary(result));
+            errln!("Flags regression detected: {}", metric_summary(result));
         }
     }
 }

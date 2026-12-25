@@ -21,7 +21,7 @@ pub fn run(args: &TestArgs, ctx: &RulePackContext<'_>) -> ExitCode {
 
     let forced_severity = enable_policy_violations(&mut config);
     if forced_severity {
-        eprintln!("note: rules.policy-violation is off; forcing warn for this test run");
+        errln!("note: rules.policy-violation is off; forcing warn for this test run");
     }
 
     let (summaries, findings) = match analyze_rule_pack(&run, &config, ctx.output) {

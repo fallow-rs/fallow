@@ -193,11 +193,11 @@ pub fn run(mut input: SimilarCodeCliInput<'_>) -> ExitCode {
         None => {
             if !input.flags.contains(SimilarCodeCliInputFlags::QUIET) {
                 if input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE) {
-                    eprintln!(
+                    errln!(
                         "fallow: similar-code inference runs locally and offline. This uncached run may take minutes."
                     );
                 } else {
-                    eprintln!(
+                    errln!(
                         "fallow: similar-code inference runs locally and offline. The first run may take minutes; subsequent runs reuse the user-local project cache."
                     );
                 }
@@ -487,13 +487,13 @@ fn run_setup(yes: bool, quiet: bool, output: OutputFormat, json_style: JsonStyle
                 json_style,
             );
         }
-        eprintln!("Fallow will download and verify a local model:");
-        eprintln!("  Model: {model} @ {revision}");
-        eprintln!("  License: {license}");
-        eprintln!("  Dimensions: {dimensions}");
-        eprintln!("  Download: {} MiB", download_bytes / (1024 * 1024));
-        eprintln!("  Source analysis remains local and offline after setup.");
-        eprint!("Type `yes` to continue: ");
+        errln!("Fallow will download and verify a local model:");
+        errln!("  Model: {model} @ {revision}");
+        errln!("  License: {license}");
+        errln!("  Dimensions: {dimensions}");
+        errln!("  Download: {} MiB", download_bytes / (1024 * 1024));
+        errln!("  Source analysis remains local and offline after setup.");
+        errprint!("Type `yes` to continue: ");
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {
@@ -506,9 +506,7 @@ fn run_setup(yes: bool, quiet: bool, output: OutputFormat, json_style: JsonStyle
         }
     }
     if should_emit_setup_progress(output, quiet) {
-        eprintln!(
-            "Downloading and verifying pinned model artifacts. This may take several minutes."
-        );
+        errln!("Downloading and verifying pinned model artifacts. This may take several minutes.");
     }
     match fallow_similar::similar_code::setup_local() {
         Ok(status) => {

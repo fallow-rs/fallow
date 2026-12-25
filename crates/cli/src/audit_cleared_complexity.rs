@@ -157,7 +157,7 @@ pub(super) fn print_section(result: &AuditResult, show_headers: bool) {
 /// Print the lines of the review brief.
 pub fn print_brief(report: Option<&ClearedComplexityReport>) {
     for line in brief_lines(report) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 

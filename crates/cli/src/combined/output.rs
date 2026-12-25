@@ -503,8 +503,8 @@ fn print_check_section(
     // has no "Dead Code" heading and starts at the "Architecture" category.
     let only_architecture = opts.architecture == crate::check::ArchitectureSelection::Only;
     if show_headers && !only_architecture {
-        eprintln!();
-        eprintln!("── Dead Code ──────────────────────────────────────");
+        errln!();
+        errln!("── Dead Code ──────────────────────────────────────");
     }
     crate::check::print_check_result(
         result,
@@ -538,8 +538,8 @@ fn print_duplication_section(
         return ExitCode::SUCCESS;
     };
     if show_headers {
-        eprintln!();
-        eprintln!("── Duplication ────────────────────────────────────");
+        errln!();
+        errln!("── Duplication ────────────────────────────────────");
     }
     crate::duplication::print_duplication_result(&crate::duplication::DuplicationRenderOptions {
         result,
@@ -562,8 +562,8 @@ fn print_health_section(
         return ExitCode::SUCCESS;
     };
     if show_headers {
-        eprintln!();
-        eprintln!("── Complexity ─────────────────────────────────────");
+        errln!();
+        errln!("── Complexity ─────────────────────────────────────");
     }
     if let Some(ref timings) = result.timings {
         report::print_health_performance(timings, opts.output, opts.json_style);
@@ -741,7 +741,7 @@ fn print_failure_summary(
     } else {
         String::new()
     };
-    eprintln!("\nFailed: {}{nudge}", parts.join(", "));
+    errln!("\nFailed: {}{nudge}", parts.join(", "));
     print_failure_followups(root);
 }
 
@@ -872,7 +872,7 @@ fn print_failure_followups(root: &Path) {
     // store) and only with non-zero numbers. Shares the caller's quiet
     // gate; CI and disabled suggestions suppress it inside the peek.
     if let Some(digest) = crate::report::suggestions::due_impact_digest(root) {
-        eprintln!(
+        errln!(
             "{}",
             crate::report::suggestions::impact_digest_line(digest).dimmed()
         );
@@ -888,7 +888,7 @@ fn print_failure_followups(root: &Path) {
     if crate::report::suggestions::suggestions_enabled()
         && crate::report::suggestions::setup_pointer_applicable(root)
     {
-        eprintln!("{}", crate::report::suggestions::setup_hint().dimmed());
+        errln!("{}", crate::report::suggestions::setup_hint().dimmed());
     }
 }
 

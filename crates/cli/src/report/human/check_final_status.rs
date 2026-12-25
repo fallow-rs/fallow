@@ -10,7 +10,7 @@ pub(super) fn emit_grouped_final_status(
     failed_parse_files: usize,
 ) {
     if grand_total == 0 {
-        eprintln!("{}", clean_status_line(elapsed, failed_parse_files));
+        errln!("{}", clean_status_line(elapsed, failed_parse_files));
     } else {
         let non_empty_groups = groups
             .iter()

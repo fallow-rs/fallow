@@ -48,13 +48,9 @@ fn shown(given: &Path, resolved: &Path, root: &Path, root_resolved: &Path) -> St
 
 /// Print a warning to stderr when `baseline` is inside `cache_dir`. A relative
 /// `baseline` is relative to the working directory, like the write itself.
-#[expect(
-    clippy::print_stderr,
-    reason = "the warning is for the person who runs the save, next to the save note"
-)]
 pub fn warn_if_in_cache_dir(baseline: &Path, cache_dir: &Path, root: &Path) {
     if let Some(warning) = cache_dir_warning(baseline, cache_dir, root) {
-        eprintln!("{warning}");
+        errln!("{warning}");
     }
 }
 

@@ -137,23 +137,25 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
                 INVALID_INPUT,
             );
         }
-        eprintln!("Fallow will install the type-aware companion:");
-        eprintln!(
+        errln!("Fallow will install the type-aware companion:");
+        errln!(
             "  Bundle: {} (Fallow {})",
             platform.asset_name(),
             env!("CARGO_PKG_VERSION")
         );
-        eprintln!("  Source: {}", source.describe());
-        eprintln!("  Target: {}", target.display());
-        eprintln!(
+        errln!("  Source: {}", source.describe());
+        errln!("  Target: {}", target.display());
+        errln!(
             "  Node: {} {}-{}, which must stay on PATH",
-            node.version, node.platform, node.arch
+            node.version,
+            node.platform,
+            node.arch
         );
-        eprintln!(
+        errln!(
             "  License: the bundle holds TypeScript (Apache-2.0); THIRD_PARTY_NOTICES.md lists the notices."
         );
-        eprintln!("  Fallow checks both signatures with its release keys before it unpacks.");
-        eprint!("Type `yes` to continue: ");
+        errln!("  Fallow checks both signatures with its release keys before it unpacks.");
+        errprint!("Type `yes` to continue: ");
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {

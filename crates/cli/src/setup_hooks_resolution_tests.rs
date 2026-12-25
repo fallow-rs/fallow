@@ -1461,7 +1461,7 @@ fn gate_runs_no_helper_from_a_target_tree_before_it_knows_the_targets() {
 #[test]
 fn gate_blocks_when_a_jq_outside_the_targets_links_into_a_target() {
     let Some(jq) = host_jq() else {
-        eprintln!("skipping: jq not on PATH");
+        errln!("skipping: jq not on PATH");
         return;
     };
     let tmp = tempdir().unwrap();

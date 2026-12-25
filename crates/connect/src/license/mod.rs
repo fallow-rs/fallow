@@ -173,7 +173,7 @@ fn fail(message: &str, exit_code: ErrorExitCode, json: bool, json_style: JsonSty
     if json {
         emit_error_json(message, exit_code.get(), json_style);
     } else {
-        crate::errln!("fallow license: {message}");
+        errln!("fallow license: {message}");
     }
     ExitCode::from(exit_code)
 }

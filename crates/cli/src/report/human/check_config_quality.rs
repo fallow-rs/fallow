@@ -37,11 +37,11 @@ pub(super) fn emit_config_quality_signal(results: &AnalysisResults, root: &Path)
                     "production entry points.",
                 ]
             };
-            eprintln!("  {}", summary.yellow());
+            errln!("  {}", summary.yellow());
             for line in advice {
-                eprintln!("  {}", line.yellow());
+                errln!("  {}", line.yellow());
             }
-            eprintln!(
+            errln!(
                 "  {}",
                 "https://fallow.tools/docs/rules/unused-file/".yellow()
             );

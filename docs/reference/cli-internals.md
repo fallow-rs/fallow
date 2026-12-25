@@ -698,6 +698,9 @@ incomparable scopes. A valid empty diff passes.
   `--worsened warn` or `--worsened off` and test-file findings render as
   `warning` on sticky surfaces and cap at `Review needed` (`Neutral`).
 - JSON mode emits structured errors on stdout and keeps progress off stdout.
+- A failed stderr write has no effect on the exit code or on the report. Use
+  `errln!` and `errprint!` of `fallow-io`, because `eprintln!` and `eprint!`
+  panic on a closed pipe. The boundary rule `stderr-through-errln` refuses them.
 - Reported project paths remain relative unless an editor or protocol contract
   explicitly requires absolute paths.
 - Serialized lists and human output use deterministic ordering.

@@ -77,7 +77,7 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
         return;
     }
     let noun = if files.len() == 1 { "file" } else { "files" };
-    eprintln!(
+    errln!(
         "{}",
         crate::report::human_status_line(
             crate::report::HumanStatus::Failure,
@@ -88,7 +88,7 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
         )
     );
     for file in files {
-        eprintln!(
+        errln!(
             "  {}: {}",
             fallow_output::display_text(&file.path),
             parse_error_reason(file)
@@ -139,7 +139,7 @@ pub fn print_exit_reason_with_hint(reason: &ExitReason<'_>, extra_hint: Option<&
     if let Some(line) =
         format_exit_reason_line(reason, extra_hint, crate::requests::run_incomplete())
     {
-        eprintln!(
+        errln!(
             "{}",
             crate::report::human_status_line(crate::report::HumanStatus::Failure, line)
         );

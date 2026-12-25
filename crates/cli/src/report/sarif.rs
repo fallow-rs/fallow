@@ -353,7 +353,7 @@ fn note_default_rule_levels(sarif: &serde_json::Value, root: &Path) {
     if changed.is_empty() {
         return;
     }
-    eprintln!(
+    errln!(
         "note: no fallow config found for {}, so the default rules set the SARIF rule default \
          levels. They differ from the saved finding levels for {}. Pass --config with the \
          config of the original run.",
@@ -740,16 +740,16 @@ pub fn write_sarif_document_to_file(
     match write_sarif_document(sarif_path, document) {
         Ok(()) => {
             if !quiet {
-                eprintln!("SARIF output written to {}", sarif_path.display());
+                errln!("SARIF output written to {}", sarif_path.display());
             }
             crate::requests::record_sarif_file_applied(sarif_path);
         }
         Err(failure) => {
             let message = failure.message(sarif_path);
             if failure.is_closed_reader() {
-                eprintln!("Warning: {message}");
+                errln!("Warning: {message}");
             } else {
-                eprintln!("Error: {message}");
+                errln!("Error: {message}");
                 crate::requests::unwritten_report_file();
             }
             crate::requests::record_sarif_file_failure(sarif_path, failure.reason(), message);
@@ -979,7 +979,7 @@ pub fn note_saved_severity_fallback(
     } else {
         ("findings", "carry")
     };
-    eprintln!(
+    errln!(
         "note: no fallow config found for {}; {missing} {noun} in the saved report {verb} no \
          severity (saved by an older fallow version), so the default rules set their level. \
          Pass --config with the config of the original run.",
