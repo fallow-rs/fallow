@@ -2275,16 +2275,38 @@ fn saved_bare_combined_report_preserves_group_by_in_markdown() {
     let saved_path = root.join("saved.json");
     std::fs::write(&saved_path, &json_run.stdout).unwrap();
 
-    let replayed = crate::common::run_fallow_raw(&[
-        "report",
-        "--from",
-        saved_path.to_str().unwrap(),
-        "--root",
-        root.to_str().unwrap(),
-        "--format",
+    for format in [
         "markdown",
-        "--quiet",
-    ]);
-    assert_eq!(replayed.code, 0, "stderr: {}", replayed.stderr);
-    assert_eq!(replayed.stdout, live.stdout);
+        "sarif",
+        "codeclimate",
+        "gitlab-codequality",
+        "review-github",
+        "review-gitlab",
+        "pr-comment-github",
+    ] {
+        let live_fmt = crate::common::run_fallow_raw(&[
+            "--root",
+            root.to_str().unwrap(),
+            "--group-by",
+            "directory",
+            "--format",
+            format,
+            "--quiet",
+        ]);
+        let replayed = crate::common::run_fallow_raw(&[
+            "report",
+            "--from",
+            saved_path.to_str().unwrap(),
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            format,
+            "--quiet",
+        ]);
+        assert_eq!(replayed.code, 0, "{format}: stderr: {}", replayed.stderr);
+        assert_eq!(
+            replayed.stdout, live_fmt.stdout,
+            "live vs replayed mismatch for format {format}"
+        );
+    }
 }

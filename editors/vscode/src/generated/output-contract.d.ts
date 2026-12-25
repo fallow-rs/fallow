@@ -3635,6 +3635,10 @@ gate_outcomes?: (GateOutcomes | null)
  */
 request_outcomes?: (RequestOutcomes | null)
 /**
+ * Grouping axis requested via `--group-by`, absent when ungrouped.
+ */
+grouped_by?: (GroupByMode | null)
+/**
  * `_meta` block. A `--format json` run of the CLI always sets
  * `telemetry.analysis_run_id`. With `--explain`, it also holds one block
  * for each section.
@@ -23047,6 +23051,10 @@ request_outcomes?: (RequestOutcomes | null)
  * does not narrow the `health` section.
  */
 package_baselines?: PackageBaselineStatus[]
+/**
+ * Grouping axis requested via `--group-by`, absent when ungrouped.
+ */
+grouped_by?: (GroupByMode | null)
 /**
  * `_meta` block. A `--format json` run of the CLI always sets
  * `telemetry.analysis_run_id`. With `--explain`, it also holds one block
