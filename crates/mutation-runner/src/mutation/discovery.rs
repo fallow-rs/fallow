@@ -2,5 +2,5 @@
 
 pub use fallow_process::js_runtime::{JsRuntime, RuntimeKind, discover_runtime};
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub use fallow_process::js_runtime::find_kinds_on_path;
