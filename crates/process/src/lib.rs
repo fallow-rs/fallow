@@ -15,6 +15,7 @@ mod cleanup_paths;
 pub mod extension;
 mod host_paths;
 mod inherited_fds;
+pub mod js_runtime;
 #[cfg(target_os = "linux")]
 mod proc_state;
 mod process_tree;
