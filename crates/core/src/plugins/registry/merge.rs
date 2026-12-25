@@ -45,6 +45,7 @@ impl AggregatedPluginResult {
     pub(crate) fn merge_into(&mut self, mut other: Self) {
         self.merge_dependency_credits(&mut other);
         self.merge_always_used(&mut other);
+        self.merge_path_aliases(&mut other);
         self.merge_virtual_and_tsconfig_facts(&mut other);
         let Self {
             entry_patterns,
@@ -57,6 +58,7 @@ impl AggregatedPluginResult {
             config_patterns,
             // `merge_always_used` moved these fields.
             always_used: _,
+            unloaded_config_files: _,
             discovered_always_used: _,
             project_root_always_used: _,
             used_exports,
@@ -82,10 +84,11 @@ impl AggregatedPluginResult {
             generated_import_patterns: _,
             generated_type_import_prefixes: _,
             virtual_module_providers: _,
-            path_aliases,
-            scoped_path_aliases,
-            wildcard_aliases,
-            checked_alias_prefixes,
+            // `merge_path_aliases` moved these fields.
+            path_aliases: _,
+            scoped_path_aliases: _,
+            wildcard_aliases: _,
+            checked_alias_prefixes: _,
             auto_imports,
             active_plugins,
             active_plugin_scopes,
@@ -127,10 +130,6 @@ impl AggregatedPluginResult {
         self.plugin_tooling.extend(plugin_tooling);
         self.dev_dependency_names.extend(dev_dependency_names);
         self.script_used_packages.extend(script_used_packages);
-        self.path_aliases.extend(path_aliases);
-        self.scoped_path_aliases.extend(scoped_path_aliases);
-        push_missing(&mut self.wildcard_aliases, wildcard_aliases);
-        push_missing(&mut self.checked_alias_prefixes, checked_alias_prefixes);
         self.auto_imports.extend(auto_imports);
         extend_unique(&mut self.active_plugins, active_plugins);
         push_missing(&mut self.active_plugin_scopes, active_plugin_scopes);
@@ -210,9 +209,26 @@ impl AggregatedPluginResult {
             .append(&mut other.dependency_references);
     }
 
+    /// Move the path alias fields of `other` into `self`.
+    fn merge_path_aliases(&mut self, other: &mut Self) {
+        self.path_aliases.append(&mut other.path_aliases);
+        self.scoped_path_aliases
+            .append(&mut other.scoped_path_aliases);
+        push_missing(
+            &mut self.wildcard_aliases,
+            std::mem::take(&mut other.wildcard_aliases),
+        );
+        push_missing(
+            &mut self.checked_alias_prefixes,
+            std::mem::take(&mut other.checked_alias_prefixes),
+        );
+    }
+
     /// Move the always-used file patterns of `other` into `self`.
     fn merge_always_used(&mut self, other: &mut Self) {
         self.always_used.append(&mut other.always_used);
+        self.unloaded_config_files
+            .extend(other.unloaded_config_files.drain());
         self.discovered_always_used
             .append(&mut other.discovered_always_used);
         // Each workspace that activates the plugin gives the same patterns.

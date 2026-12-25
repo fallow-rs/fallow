@@ -16,6 +16,40 @@ pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
         .or_else(|| dirs.iter().find_map(|dir| declared_major(package, dir)))
 }
 
+/// Whether each version of `package` that the files in `dir` can use has at
+/// least the major `major`. `false` when the version is unknown.
+pub(super) fn package_major_is_at_least(
+    package: &str,
+    dir: &Path,
+    root: &Path,
+    major: u64,
+) -> bool {
+    let dirs: Vec<&Path> = dir
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .collect();
+    let scope = fallow_config::project_scope_base(root);
+    let version = dirs
+        .iter()
+        .find_map(|dir| installed_version(&scope, dir, package))
+        .or_else(|| dirs.iter().find_map(|dir| declared_range(package, dir)));
+    version.is_some_and(|range| range_starts_at(&range, major))
+}
+
+/// Whether each alternative of a version range has a lower bound with at least
+/// the major `major`. A range without a lower bound, such as `<4`, has not.
+pub(super) fn range_starts_at(range: &str, major: u64) -> bool {
+    range.split("||").all(|part| {
+        let part = part.trim();
+        // `npm:other-name@^4.0.0` and `workspace:^4.0.0`.
+        let part = part.rsplit_once('@').map_or(part, |(_, version)| version);
+        let part = part.strip_prefix("workspace:").unwrap_or(part);
+        let version = part.trim_start_matches(['^', '~', '=', '>', 'v', ' ']);
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && leading_major(version).is_some_and(|lowest| lowest >= major)
+    })
+}
+
 fn installed_major(package: &str, scope: &Path, dir: &Path) -> Option<u64> {
     leading_major(&installed_version(scope, dir, package)?)
 }
@@ -30,8 +64,13 @@ pub(super) fn installed_version(scope: &Path, dir: &Path, package: &str) -> Opti
 }
 
 fn declared_major(package: &str, dir: &Path) -> Option<u64> {
+    let range = declared_range(package, dir)?;
+    range_max_major(package, &range)
+}
+
+fn declared_range(package: &str, dir: &Path) -> Option<String> {
     let pkg = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
-    let range = [
+    [
         &pkg.dependencies,
         &pkg.dev_dependencies,
         &pkg.peer_dependencies,
@@ -39,8 +78,7 @@ fn declared_major(package: &str, dir: &Path) -> Option<u64> {
     ]
     .into_iter()
     .flatten()
-    .find_map(|deps| deps.get(package))?;
-    range_max_major(package, range)
+    .find_map(|deps| deps.get(package).cloned())
 }
 
 /// The highest major that a version range admits, or `None` when the range
@@ -118,6 +156,25 @@ fn leading_major(version: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_starts_at_a_major_only_with_a_lower_bound() {
+        for range in [
+            "4.1.0",
+            "^4",
+            ">= 4.0 <6",
+            "^5 || ^4.1",
+            "npm:fork@~4.2",
+            "workspace:^4.0.0",
+        ] {
+            assert!(range_starts_at(range, 4), "{range}");
+        }
+        for range in [
+            "^3.4", "<4", "<=4.0", "^4 || ^3", "latest", "*", "npm:fork", "catalog:", "",
+        ] {
+            assert!(!range_starts_at(range, 4), "{range}");
+        }
+    }
 
     #[test]
     fn vitest_range_max_major_reads_the_upper_major() {

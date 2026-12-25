@@ -1062,6 +1062,8 @@ mod rstest_plugin;
 mod sanity_plugin;
 #[path = "integration_test/serverless_framework_plugin.rs"]
 mod serverless_framework_plugin;
+#[path = "integration_test/tailwind_config_use.rs"]
+mod tailwind_config_use;
 #[path = "integration_test/textlint_plugin.rs"]
 mod textlint_plugin;
 #[path = "integration_test/tsconfig_import_helpers.rs"]

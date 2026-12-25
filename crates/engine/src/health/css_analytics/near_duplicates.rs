@@ -89,7 +89,7 @@ pub(super) fn scan_near_duplicate_theme_tokens(
     if input.tokens.theme_token_definers.is_empty() || !project_uses_tailwind(&input.config.root) {
         return Vec::new();
     }
-    if project_uses_tailwind_plugin(input.tokens.has_opaque_theme_reader, &input.config.root) {
+    if input.tokens.has_opaque_theme_reader {
         return Vec::new();
     }
 

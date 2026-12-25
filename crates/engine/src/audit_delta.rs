@@ -74,11 +74,11 @@ impl AuditDeadCodeDeltaState {
     /// `prune_base_rules_for_head` does not name stay on.
     ///
     /// Returns `None` when any modified file is absent from discovery, is a
-    /// plugin config file, exceeds discovery size/minification filters, is a
-    /// symlink (or the project has discovered symlinks), gains or loses a call
-    /// that makes it an entry point, or fails to parse cleanly. Also returns
-    /// `None` when an added doc may be imported by a module, or when production
-    /// mode is active.
+    /// plugin config file, can name a Tailwind config file, exceeds discovery
+    /// size/minification filters, is a symlink (or the project has discovered
+    /// symlinks), gains or loses a call that makes it an entry point, or fails
+    /// to parse cleanly. Also returns `None` when an added doc may be imported
+    /// by a module, or when production mode is active.
     #[must_use]
     pub fn run_base_delta(
         mut self,
@@ -485,7 +485,9 @@ fn collect_modified_base_files<'a>(
     let mut modified = Vec::with_capacity(base_sources.len());
     for (path, source) in base_sources {
         let &idx = path_to_idx.get(path.as_path())?;
-        if prelude_parts.is_plugin_config_path(path, &config.root, workspaces) {
+        if prelude_parts.is_plugin_config_path(path, &config.root, workspaces)
+            || prelude_parts.can_change_tailwind_config_use(path, source)
+        {
             return None;
         }
         if core_backend::OwnedDeadCodePreludeParts::is_skipped_by_discovery_filters(

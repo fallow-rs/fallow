@@ -1400,7 +1400,14 @@ fn run_file_and_export_detectors(
     AnalysisResults,
 ) {
     rayon::join(
-        || run_unused_file_detector(input.graph, input.config, input.suppressions),
+        || {
+            run_unused_file_detector(
+                input.graph,
+                input.config,
+                input.suppressions,
+                input.plugin_result,
+            )
+        },
         || {
             run_export_detectors(
                 input.graph,
@@ -1661,6 +1668,7 @@ fn run_unused_file_detector(
     graph: &ModuleGraph,
     config: &ResolvedConfig,
     suppressions: &crate::suppress::SuppressionContext<'_>,
+    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> (Vec<UnusedFileFinding>, Vec<std::path::PathBuf>) {
     if config.rules.unused_files == Severity::Off {
         return (Vec::new(), Vec::new());
@@ -1668,7 +1676,9 @@ fn run_unused_file_detector(
     let verify_exists = !config
         .runtime
         .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
-    let scan = find_unused_file_scan_with_exists_check(graph, suppressions, verify_exists);
+    let unloaded = plugin_result.map(|plugins| &plugins.unloaded_config_files);
+    let scan =
+        find_unused_file_scan_with_exists_check(graph, suppressions, verify_exists, unloaded);
     let findings = scan
         .files
         .into_iter()
