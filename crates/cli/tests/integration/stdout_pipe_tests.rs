@@ -234,7 +234,7 @@ fn assert_stderr_failure_is_ignored(args: &[&str], rust_log: Option<&str>, stder
         cmd.arg("dead-code")
             .arg("--root")
             .arg(dir.path())
-            .args(["--format", "compact", "--no-cache"])
+            .args(["--fail-on-findings", "--format", "compact", "--no-cache"])
             .args(args)
             .env("NO_COLOR", "1")
             .env("FALLOW_TELEMETRY_DISABLED", "1");

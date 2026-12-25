@@ -2,6 +2,14 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Default severity of `unused-file` in v4.1 (2026-12-25)
+
+The default severity of `unused-file` changes from `error` to `warn` in v4.1.
+
+- With default settings, a new unused file is still reported, and it does not fail a gate.
+- Runs with `--fail-on-findings` or `--ci` still promote `warn` findings to `error`.
+- To fail gates on unused files with default flags, set `"rules": { "unused-file": "error" }` in `.fallowrc.json` (or `unused-file = "error"` under `[rules]` in `fallow.toml`).
+
 ## Analysis selection in v4
 
 | Selection | Version 3 | Version 4 |

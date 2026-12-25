@@ -56,7 +56,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-file unused-file",
       "configurable": true,
-      "default_severity": "error",
+      "default_severity": "warn",
       "opt_in": false,
       "frameworks": [],
       "note": null,

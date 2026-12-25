@@ -220,7 +220,11 @@ fn check_changed_since_keeps_added_file_findings() {
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 1, "check should fail on added-file findings");
+    assert_eq!(
+        output.code, 0,
+        "unused-file defaults to warn: {}",
+        output.stderr
+    );
 
     let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["unused_files"]);

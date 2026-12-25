@@ -880,8 +880,9 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(!rules.contains_key("unused-file"));
+        assert_eq!(rules.get("unused-file").unwrap(), "error");
         assert_eq!(rules.get("unused-export").unwrap(), "warn");
+        assert!(warnings.iter().any(|w| w.field == "rules.files"));
     }
 
     #[test]
@@ -1390,7 +1391,7 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(!rules.contains_key("unused-file"));
+        assert_eq!(rules.get("unused-file").unwrap(), "error");
         assert_eq!(rules.get("unused-export").unwrap(), "off");
         assert_eq!(rules.get("unused-dependency").unwrap(), "off");
     }

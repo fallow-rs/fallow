@@ -89,8 +89,8 @@ pub struct RulesConfig {
     /// Rules disabled by a written setting or excluded by a coverage selector.
     #[serde(skip)]
     pub explicitly_disabled: fallow_types::rules::RuleSet,
-    /// Files not reachable from any entry point. Defaults to `error`.
-    #[serde(default, rename = "unused-file")]
+    /// Files not reachable from any entry point. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn", rename = "unused-file")]
     pub unused_files: Severity,
     /// Exports in reachable files that no other reachable file imports.
     /// Defaults to `error`.
@@ -696,7 +696,7 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
 impl Default for RulesConfig {
     fn default() -> Self {
         Self {
-            unused_files: Severity::Error,
+            unused_files: Severity::Warn,
             unused_exports: Severity::Error,
             unused_types: Severity::Error,
             private_type_leaks: Severity::Off,

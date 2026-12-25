@@ -4,7 +4,8 @@ use super::knip::migrate_knip;
 use super::knip_fields::error_rules_with_warn_default;
 
 /// The fallow rules that a knip issue type maps to and that default to `warn`.
-const WARN_DEFAULT_RULES: [&str; 10] = [
+const WARN_DEFAULT_RULES: [&str; 11] = [
+    "unused-file",
     "unused-dev-dependency",
     "unused-enum-member",
     "unused-class-member",
@@ -111,7 +112,11 @@ fn note_lists_the_error_rules_that_default_to_warn() {
 
     assert_eq!(
         error_rules_with_warn_default(&config),
-        ["unused-dev-dependency", "duplicate-export-alias"]
+        [
+            "unused-file",
+            "unused-dev-dependency",
+            "duplicate-export-alias"
+        ]
     );
     assert!(error_rules_with_warn_default(&serde_json::json!({})).is_empty());
 }

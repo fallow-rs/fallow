@@ -42,11 +42,11 @@ fn report_uses_the_rule_default_only_when_a_finding_has_no_override() {
         "kind": "dead-code",
         "unused_files": [
             {"path": "src/unreferenced.ts"},
-            {"path": "src/legacy.ts", "effective_severity": "warn"}
+            {"path": "src/legacy.ts", "effective_severity": "error"}
         ]
     }));
-    assert_eq!(report["findings"][0]["severity"], "error");
-    assert_eq!(report["findings"][1]["severity"], "warn");
+    assert_eq!(report["findings"][0]["severity"], "warn");
+    assert_eq!(report["findings"][1]["severity"], "error");
 }
 
 #[test]

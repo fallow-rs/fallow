@@ -117,7 +117,7 @@ fn new_only_reports_a_file_that_the_change_made_unused() {
 
     let output = audit(root, AuditGate::NewOnly);
 
-    assert_eq!(output.verdict, AuditVerdict::Fail);
+    assert_eq!(output.verdict, AuditVerdict::Warn);
     assert_eq!(unused_file_paths(&output), ["src/lib.ts"]);
     assert_eq!(output.attribution.dead_code_introduced, 1);
 }
@@ -172,7 +172,7 @@ fn new_only_reports_a_file_that_a_config_change_made_unreachable() {
 
     let output = audit(root, AuditGate::NewOnly);
 
-    assert_eq!(output.verdict, AuditVerdict::Fail);
+    assert_eq!(output.verdict, AuditVerdict::Warn);
     assert_eq!(unused_file_paths(&output), ["scripts/extra.ts"]);
 }
 
@@ -268,6 +268,6 @@ fn new_only_reports_an_unreachable_file_for_a_config_path_through_a_symlink() {
     })
     .expect("audit output");
 
-    assert_eq!(output.verdict, AuditVerdict::Fail);
+    assert_eq!(output.verdict, AuditVerdict::Warn);
     assert_eq!(unused_file_paths(&output), ["scripts/extra.ts"]);
 }

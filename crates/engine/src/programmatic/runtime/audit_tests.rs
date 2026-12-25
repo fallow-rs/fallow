@@ -130,7 +130,7 @@ fn run_audit_default_new_only_marks_untracked_added_file_introduced() {
     })
     .expect("audit output");
 
-    assert_eq!(output.verdict, AuditVerdict::Fail);
+    assert_eq!(output.verdict, AuditVerdict::Warn);
     assert_eq!(output.summary.dead_code_findings, 1);
     assert_eq!(output.attribution.dead_code_introduced, 1);
     assert!(output.base_snapshot.is_some());

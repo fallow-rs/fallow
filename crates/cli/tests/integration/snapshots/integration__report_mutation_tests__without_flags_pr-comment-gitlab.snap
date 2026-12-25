@@ -7,7 +7,7 @@ expression: body
 
 Fallow codebase report, 1 finding: 1 error.
 
-> Gates: failed error-severity-findings (2 at or above error).
+> Gates: failed error-severity-findings (1 at or above error).
 
 <details>
 <summary>Dead code (1)</summary>

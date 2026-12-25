@@ -343,7 +343,7 @@ mod tests {
             value["dead_code"]["findings"][0]["details"]["introduced"],
             true
         );
-        assert_eq!(value["verdict"], "fail", "{value}");
+        assert_eq!(value["verdict"], "warn", "{value}");
     }
 
     #[test]

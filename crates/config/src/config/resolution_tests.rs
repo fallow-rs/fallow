@@ -234,7 +234,7 @@ fn resolve_rules_for_path_no_overrides() {
         None,
     );
     let rules = resolved.resolve_rules_for_path(Path::new("/project/src/foo.ts"));
-    assert_eq!(rules.unused_files, Severity::Error);
+    assert_eq!(rules.unused_files, Severity::Warn);
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn resolve_rules_for_path_with_matching_override() {
 
     let test_rules = resolved.resolve_rules_for_path(Path::new("/project/src/utils.test.ts"));
     assert_eq!(test_rules.unused_exports, Severity::Off);
-    assert_eq!(test_rules.unused_files, Severity::Error); // not overridden
+    assert_eq!(test_rules.unused_files, Severity::Warn); // not overridden
 
     let src_rules = resolved.resolve_rules_for_path(Path::new("/project/src/utils.ts"));
     assert_eq!(src_rules.unused_exports, Severity::Error);
@@ -621,7 +621,7 @@ fn resolve_production_preserves_other_rules() {
         true,
         None,
     );
-    assert_eq!(resolved.rules.unused_files, Severity::Error);
+    assert_eq!(resolved.rules.unused_files, Severity::Warn);
     assert_eq!(resolved.rules.unused_exports, Severity::Error);
     assert_eq!(resolved.rules.unused_dependencies, Severity::Error);
 }

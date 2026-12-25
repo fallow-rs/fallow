@@ -105,7 +105,8 @@ fn assert_introduced(dir: &Path, rule: &str) {
             output.stdout
         );
         assert_eq!(introduced, [Some(true)], "{extra:?}: {}", output.stdout);
-        assert_eq!(output.code, 1, "{extra:?}: {}", output.stdout);
+        let expected_code = i32::from(rule != "unused-file");
+        assert_eq!(output.code, expected_code, "{extra:?}: {}", output.stdout);
     }
 }
 

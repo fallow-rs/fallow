@@ -248,8 +248,16 @@ fn init_names_the_first_report_as_next_step() {
 #[test]
 fn bare_run_setup_hint_offers_agent_install_dry_run() {
     let dir = init_temp_dir("setup-hint");
-    fs::write(dir.join("index.ts"), "export const used = 1;\n").unwrap();
-    fs::write(dir.join("orphan.ts"), "export const orphan = 2;\n").unwrap();
+    fs::write(
+        dir.join("index.ts"),
+        "import { used } from './helper';\nexport const main = used;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("helper.ts"),
+        "export const used = 1;\nexport const unused = 2;\n",
+    )
+    .unwrap();
     let mut cmd = Command::new(crate::common::fallow_bin());
     crate::common::scrub_analysis_env(&mut cmd);
     for var in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "FALLOW_SUGGESTIONS"] {
@@ -278,8 +286,16 @@ fn bare_run_setup_hint_offers_agent_install_dry_run() {
 #[test]
 fn bare_run_setup_hint_uses_npx_under_npm_exec() {
     let dir = init_temp_dir("setup-hint-npx");
-    fs::write(dir.join("index.ts"), "export const used = 1;\n").unwrap();
-    fs::write(dir.join("orphan.ts"), "export const orphan = 2;\n").unwrap();
+    fs::write(
+        dir.join("index.ts"),
+        "import { used } from './helper';\nexport const main = used;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("helper.ts"),
+        "export const used = 1;\nexport const unused = 2;\n",
+    )
+    .unwrap();
     let mut cmd = Command::new(crate::common::fallow_bin());
     crate::common::scrub_analysis_env(&mut cmd);
     for var in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "FALLOW_SUGGESTIONS"] {

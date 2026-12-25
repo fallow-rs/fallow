@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 1357
 expression: json_str
 ---
 [
@@ -11,7 +10,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "e3912cb6bb9b0212",
     "location": {
       "path": "src/dead.ts",

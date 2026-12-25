@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_removed_rule_reports_when_its_default_is_weaker() {
-        let base = r#"{"rules": {"weakened-test": "error", "unused-file": "error"}}"#;
+        let base = r#"{"rules": {"weakened-test": "error", "unused-export": "error"}}"#;
         let head = r#"{"rules": {}}"#;
         assert_eq!(
             evidence(base, head),
@@ -578,7 +578,7 @@ mod tests {
         );
         assert_eq!(
             evidence(
-                r#"{"rules": {"unused-file": "error", "weakened-test": "error"}}"#,
+                r#"{"rules": {"unused-export": "error", "weakened-test": "error"}}"#,
                 "// no rules\n"
             ),
             vec![(0, "weakened-test: error -> warn".to_owned())]

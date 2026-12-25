@@ -745,6 +745,11 @@ fn non_flow_syntax_error_keeps_dead_code_errors_and_audit_fails() {
     )
     .expect("package.json");
     std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").expect("index.ts");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"error"}}"#,
+    )
+    .expect("config");
 
     git(root, &["init", "-q"]);
     commit_all(root, "base");

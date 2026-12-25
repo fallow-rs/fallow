@@ -37,7 +37,7 @@
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `health.ignore`, `health.thresholdOverrides.files`. The migration keeps the paths unchanged.",
-        "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults."
+        "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member, unused-file. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults."
       ],
       "exit_code": 0,
       "type_aware": {
