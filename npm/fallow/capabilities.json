@@ -12491,6 +12491,7 @@
       "typeorm",
       "kysely",
       "textlint",
+      "tombi",
       "typescript-content-mapper",
       "turborepo",
       "nx",
