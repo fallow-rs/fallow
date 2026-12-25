@@ -148,3 +148,16 @@ pub fn normalize_config_path(
 ) -> Option<String> {
     normalize_config_path_buf(raw, config_path, root).map(|path| path_to_config_string(&path))
 }
+
+/// `pattern`, which is relative to `dir`, as a pattern relative to `root`.
+#[must_use]
+pub fn pattern_from_root(dir: &Path, root: &Path, pattern: &str) -> String {
+    let pattern = pattern.trim_start_matches("./");
+    match dir.strip_prefix(root) {
+        Ok(prefix) if !prefix.as_os_str().is_empty() => format!(
+            "{}/{pattern}",
+            globset::escape(&path_to_config_string(prefix))
+        ),
+        _ => pattern.to_owned(),
+    }
+}

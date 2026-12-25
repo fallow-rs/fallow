@@ -21,6 +21,7 @@ mod config_scope;
 pub(crate) mod default_test_files;
 use config_files::{ConfigMode, matching_files, resolve_files};
 mod helpers;
+mod inline_config;
 mod merge;
 mod nested_aliases;
 mod plugin_diagnostics;
@@ -28,6 +29,7 @@ mod tooling_evidence;
 mod virtual_module;
 
 pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
+use inline_config::{InlineConfigInput, process_package_json_inline_configs};
 use nested_aliases::NestedConfigAliases;
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
@@ -113,14 +115,16 @@ pub use helpers::ConfigCandidateIndex;
 pub(super) use helpers::EmptyEntryPatterns;
 pub use helpers::is_external_plugin_active;
 use helpers::{
-    check_has_config_file, discover_config_files, prepare_config_pattern, process_config_result,
-    process_external_plugins, process_package_json_metadata, process_static_patterns,
+    discover_config_files, prepare_config_pattern, process_config_result, process_external_plugins,
+    process_package_json_metadata, process_static_patterns,
 };
 
 fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
     matches!(
         plugin_name,
-        "eslint"
+        "ava"
+            | "cucumber"
+            | "eslint"
             | "docusaurus"
             | "jest"
             | "nextjs"
@@ -1768,71 +1772,6 @@ fn should_warn(key: String) -> bool {
     plugin_warn_dedupe()
         .lock()
         .map_or(true, |mut set| set.insert(key))
-}
-/// Phase 4 of `PluginRegistry::run_with_search_roots`, and the last phase of
-/// the workspace run: for any active plugin that supports inline package.json
-/// configuration via [`Plugin::package_json_config_key`] and has no config
-/// file in `relative_files`, take the value of that key from `pkg`, the
-/// manifest of `root`, and resolve it like a config file in `root`.
-///
-/// A package that the root manifest names counts as used in every package.
-/// A package that a workspace manifest names counts as used only for the
-/// manifests that the tool resolves the package from: the workspace manifest
-/// and each manifest above it, up to the root manifest. A sibling workspace
-/// that declares the same package gets no credit.
-fn process_package_json_inline_configs(
-    input: &InlineConfigInput<'_>,
-    result: &mut AggregatedPluginResult,
-    regex_errors: &mut Vec<PluginRegexValidationError>,
-) {
-    let pkg_path = input.root.join("package.json");
-    for plugin in input.active {
-        let Some(key) = plugin.package_json_config_key() else {
-            continue;
-        };
-        let Some(config_value) = input.pkg.inline_tool_config(key) else {
-            continue;
-        };
-        if check_has_config_file(*plugin, input.config_matchers, input.relative_files) {
-            continue;
-        }
-        let config_json = serde_json::to_string(config_value).unwrap_or_default();
-        let fake_path = input.root.join(format!("{key}.config.json"));
-        let mut plugin_result =
-            crate::discover::project_read::with_project_root(input.project_root, || {
-                super::config_parser::ParsedConfigAst::with(&config_json, &fake_path, |ast| {
-                    plugin.resolve_config_in_project(ast, input.root, input.project_root)
-                })
-            });
-        if plugin_result.is_empty() {
-            continue;
-        }
-        tracing::debug!(
-            plugin = plugin.name(),
-            key = key,
-            "resolved inline package.json config"
-        );
-        config_scope::scope_package_dependencies(
-            &mut plugin_result,
-            input.root,
-            input.project_root,
-        );
-        if let Err(mut errors) =
-            process_config_result(plugin.name(), plugin_result, result, Some(&pkg_path))
-        {
-            regex_errors.append(&mut errors);
-        }
-    }
-}
-
-/// The inputs of [`process_package_json_inline_configs`] for one manifest.
-struct InlineConfigInput<'a> {
-    active: &'a [&'a dyn Plugin],
-    config_matchers: &'a [(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
-    relative_files: &'a [(PathBuf, String)],
-    pkg: &'a PackageJson,
-    root: &'a Path,
-    project_root: &'a Path,
 }
 
 /// A missing meta-framework prerequisite: the per-process dedupe key and the

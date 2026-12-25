@@ -28,12 +28,14 @@ fn scopes_config_dependencies(plugin: &dyn Plugin) -> bool {
     matches!(
         plugin.name(),
         "auto"
+            | "ava"
             | "browserslist"
             | "c8"
             | "capacitor"
             | "changesets"
             | "commit-and-tag-version"
             | "commitizen"
+            | "cucumber"
             | "cspell"
             | "dependency-cruiser"
             | "eslint"

@@ -90,6 +90,14 @@ pub(super) fn config_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> &
         .unwrap_or(root)
 }
 
+/// The directory of the config file when it is below `root`, or else `root`. A
+/// package can use a config in a directory above it.
+pub(super) fn tool_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> &'a Path {
+    Some(config_dir(ast, root))
+        .filter(|dir| dir.starts_with(root))
+        .unwrap_or(root)
+}
+
 /// The package that the config file belongs to: the nearest directory at or
 /// above it with a `package.json`, up to `root`. The root run also reads the
 /// configs of nested packages, and a tool resolves names from its own package.
@@ -122,4 +130,28 @@ pub(super) fn credit_module(result: &mut PluginResult, dir: &Path, module: &str)
             .referenced_dependencies
             .push(crate::resolve::extract_package_name(module));
     }
+}
+
+/// Node.js options whose value is a module that Node.js loads.
+const NODE_MODULE_OPTIONS: &[&str] = &["r", "require", "import", "loader", "experimental-loader"];
+
+/// The modules that Node.js options load. A value follows its option after a
+/// `=`, or it is the next item, as in `["--import", "tsx"]`. The leading dashes
+/// are optional.
+pub(super) fn node_option_modules(options: &[String]) -> Vec<&str> {
+    let mut modules = Vec::new();
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let option = option.trim_start_matches('-');
+        let (name, value) = option
+            .split_once('=')
+            .map_or((option, None), |(name, value)| (name, Some(value)));
+        if NODE_MODULE_OPTIONS.contains(&name)
+            && let Some(value) = value.or_else(|| options.next().map(String::as_str))
+            && !value.trim().is_empty()
+        {
+            modules.push(value.trim());
+        }
+    }
+    modules
 }

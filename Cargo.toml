@@ -764,7 +764,8 @@ allow = [
     { path = "crates/core/src/plugins/react_router.rs", max = 2 },
     { path = "crates/core/src/plugins/react_router_vite_root.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/config_files.rs", max = 1 },
-    { path = "crates/core/src/plugins/registry/mod.rs", max = 4 },
+    { path = "crates/core/src/plugins/registry/inline_config.rs", max = 1 },
+    { path = "crates/core/src/plugins/registry/mod.rs", max = 3 },
     { path = "crates/core/src/plugins/rstest.rs", max = 1 },
     { path = "crates/core/src/plugins/stylelint.rs", max = 1 },
     # Options in the Vite config next to a Svelte config replace that config.

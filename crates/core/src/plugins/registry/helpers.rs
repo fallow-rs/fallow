@@ -1322,18 +1322,20 @@ fn merge_plugin_result_fields(
     }
 }
 
-/// Check if a plugin already has a config file matched against discovered files.
-pub fn check_has_config_file(
-    plugin: &dyn Plugin,
-    config_matchers: &[(&dyn Plugin, Vec<fallow_config::PathMatcher>)],
-    relative_files: &[(PathBuf, String)],
-) -> bool {
-    !plugin.config_patterns().is_empty()
-        && config_matchers.iter().any(|(p, matchers)| {
-            p.name() == plugin.name()
-                && relative_files
-                    .iter()
-                    .any(|(_, rel)| matchers.iter().any(|m| m.is_match(rel.as_str())))
+/// The files of `relative_files` that are a config file of `plugin`.
+pub fn config_files_of<'a>(
+    plugin: &'a dyn Plugin,
+    config_matchers: &'a [(&dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    relative_files: &'a [(PathBuf, String)],
+) -> impl Iterator<Item = &'a Path> {
+    config_matchers
+        .iter()
+        .filter(|(p, _)| !p.config_patterns().is_empty() && p.name() == plugin.name())
+        .flat_map(move |(_, matchers)| {
+            relative_files
+                .iter()
+                .filter(move |(_, rel)| matchers.iter().any(|m| m.is_match(rel.as_str())))
+                .map(|(path, _)| path.as_path())
         })
 }
 

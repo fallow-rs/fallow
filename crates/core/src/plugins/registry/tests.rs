@@ -4,7 +4,9 @@ use fallow_config::{
     ExternalPluginDef, ExternalUsedExport, PluginDetection, ScopedUsedClassMemberRule,
     UsedClassMemberRule,
 };
-use helpers::{check_plugin_detection, discover_config_files, process_config_result};
+use helpers::{
+    check_plugin_detection, config_files_of, discover_config_files, process_config_result,
+};
 use rustc_hash::FxHashSet;
 
 fn make_external(name: &str, enablers: &[&str], config_patterns: &[&str]) -> ExternalPluginDef {
@@ -1013,7 +1015,7 @@ fn process_config_result_replace_used_export_rules_noop_when_empty() {
 }
 
 #[test]
-fn check_has_config_file_returns_true_when_file_matches() {
+fn config_files_of_finds_a_matching_file() {
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
 
@@ -1025,13 +1027,15 @@ fn check_has_config_file_returns_true_when_file_matches() {
     let relative_files = vec![(abs, "next.config.ts".to_string())];
 
     assert!(
-        check_has_config_file(next_plugin, &matchers, &relative_files),
-        "check_has_config_file should return true when config file matches"
+        config_files_of(next_plugin, &matchers, &relative_files)
+            .next()
+            .is_some(),
+        "config_files_of should find a file when config file matches"
     );
 }
 
 #[test]
-fn check_has_config_file_returns_false_when_no_match() {
+fn config_files_of_skips_other_files() {
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
 
@@ -1040,13 +1044,15 @@ fn check_has_config_file_returns_false_when_no_match() {
     let relative_files = vec![(abs, "src/index.ts".to_string())];
 
     assert!(
-        !check_has_config_file(next_plugin, &matchers, &relative_files),
-        "check_has_config_file should return false when no config file matches"
+        config_files_of(next_plugin, &matchers, &relative_files)
+            .next()
+            .is_none(),
+        "config_files_of should find no file when no config file matches"
     );
 }
 
 #[test]
-fn check_has_config_file_returns_false_for_plugin_without_config_patterns() {
+fn config_files_of_finds_no_file_for_plugin_without_config_patterns() {
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
 
@@ -1055,7 +1061,9 @@ fn check_has_config_file_returns_false_for_plugin_without_config_patterns() {
     let relative_files = vec![(abs, "something.ts".to_string())];
 
     assert!(
-        !check_has_config_file(msw_plugin, &matchers, &relative_files),
+        config_files_of(msw_plugin, &matchers, &relative_files)
+            .next()
+            .is_none(),
         "plugin with no config_patterns should return false"
     );
 }
@@ -1367,6 +1375,30 @@ fn run_workspace_fast_credits_inline_config_to_each_manifest_up_to_the_root() {
         credited,
         expected.iter().collect::<Vec<_>>(),
         "the tool resolves the package from apps/web, apps and the project root, and from no directory above the project"
+    );
+}
+
+/// A config file in a nested package does not hide the inline config of the
+/// root manifest.
+#[test]
+fn inline_config_applies_next_to_the_config_file_of_a_nested_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let nested = root.join("packages/api");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("package.json"), "{}").unwrap();
+    let config = nested.join("jest.config.mts");
+    std::fs::write(&config, "export default {}").unwrap();
+    let source = r#"{"devDependencies":{"jest":"*"},"jest":{"setupFiles":["./setup.js"]}}"#;
+    std::fs::write(root.join("package.json"), source).unwrap();
+    let pkg: PackageJson = serde_json::from_str(source).unwrap();
+
+    let result = PluginRegistry::default().run(&pkg, root, &[config]);
+    assert!(
+        result
+            .setup_files
+            .iter()
+            .any(|(path, _)| *path == root.join("setup.js"))
     );
 }
 
@@ -3535,4 +3567,293 @@ fn registry_credits_the_modules_that_each_tool_config_names() {
             case.tool
         );
     }
+}
+
+/// A tool project, the files that the tool loads and the ones that it does not.
+struct LoadedFilesCase {
+    tool: &'static str,
+    /// The config file, or an empty name for a project without one.
+    config: (&'static str, &'static str),
+    loaded: &'static [&'static str],
+    not_loaded: &'static [&'static str],
+    packages: &'static [&'static str],
+}
+
+fn assert_loaded_files(cases: &[LoadedFilesCase]) {
+    for case in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (config_name, config_source) = case.config;
+        let mut files = Vec::new();
+        if !config_name.is_empty() {
+            let config = root.join(config_name);
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            std::fs::write(&config, config_source).unwrap();
+            files.push(config);
+        }
+        for file in case.loaded {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        }
+        let result = PluginRegistry::default().run(&make_pkg(&[case.tool]), root, &files);
+        let loads = |file: &str| {
+            result
+                .setup_files
+                .iter()
+                .any(|(path, _)| *path == root.join(file))
+                || result.entry_patterns.iter().any(|(rule, _)| {
+                    crate::plugins::CompiledPathRule::for_entry_rule(rule, "entry pattern")
+                        .is_some_and(|rule| rule.matches(file))
+                })
+        };
+        for file in case.loaded {
+            assert!(loads(file), "{} {config_name} loads {file}", case.tool);
+        }
+        for file in case.not_loaded {
+            assert!(
+                !loads(file),
+                "{} {config_name} does not load {file}",
+                case.tool
+            );
+        }
+        for package in case.packages {
+            assert!(
+                result
+                    .referenced_dependencies
+                    .iter()
+                    .any(|dep| dep == package),
+                "{} {config_name} uses {package}",
+                case.tool
+            );
+        }
+    }
+}
+
+#[test]
+fn registry_enters_the_files_that_each_test_runner_loads() {
+    assert_loaded_files(&[
+        LoadedFilesCase {
+            tool: "ava",
+            config: ("", ""),
+            loaded: &[
+                "test.js",
+                "src/test.js",
+                "lib/test-foo.js",
+                "lib/foo.test.mjs",
+                "lib/__tests__/a.js",
+                "lib/test/foo.js",
+            ],
+            not_loaded: &[
+                "lib/testing.js",
+                "lib/foo.test.mts",
+                "lib/test/_util.mjs",
+                "lib/test/helpers/a.js",
+                "lib/__tests__/__fixtures__/a.js",
+            ],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "ava",
+            config: (
+                "ava.config.js",
+                "export default { files: ['checks/**/*.js', '!checks/_*.js'], require: ['./setup.js', 'dotenv/config'], nodeArguments: ['--import', 'tsx', '--loader=ts-node/esm'] }",
+            ),
+            loaded: &["checks/a.js", "setup.js"],
+            not_loaded: &["checks/_util.js", "other/a.js", "lib/test-foo.js"],
+            packages: &["dotenv", "tsx", "ts-node"],
+        },
+        LoadedFilesCase {
+            tool: "ava",
+            config: (
+                "ava.config.js",
+                "export default { files: ['checks/**/*.*', '!checks/jobs/'] }",
+            ),
+            loaded: &["checks/deep/a.js"],
+            not_loaded: &[
+                "checks/a.ts",
+                "checks/jobs/a.js",
+                "checks/jobs/deep/a.js",
+                "checks/data.json",
+            ],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "ava",
+            config: (
+                "ava.config.js",
+                "export default { files: ['!lib/test-skip.ts'], extensions: ['ts'] }",
+            ),
+            loaded: &["test.ts", "lib/test-foo.ts"],
+            not_loaded: &["lib/test-skip.ts", "lib/test-foo.js"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "ava",
+            config: (
+                "packages/a/ava.config.js",
+                "export default { files: ['checks/*.js'], require: ['./setup.js'] }",
+            ),
+            loaded: &["packages/a/checks/a.js", "packages/a/setup.js", "test.js"],
+            not_loaded: &["checks/a.js"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.mjs",
+                r"export default { import: ['e2e/steps/**/*.ts'], loader: ['ts-node/esm'], format: ['progress', '@cucumber/pretty-formatter:out.txt', ['./tools/fmt.js', 'out.txt']] }
+export const ci = { require: ['ci/steps'], plugin: ['@acme/plugin'] }",
+            ),
+            loaded: &["e2e/steps/a.ts", "ci/steps/deep/b.js", "tools/fmt.js"],
+            not_loaded: &[
+                "e2e/orphan.ts",
+                "ci/other.js",
+                "ci/steps/deep/b.mjs",
+                "features/a.mjs",
+            ],
+            packages: &["ts-node", "@cucumber/pretty-formatter", "@acme/plugin"],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.yml",
+                "default:\n  import:\n    - e2e/steps/*.js\nci: --require-module tsx/cjs --require 'ci/*.js'\n",
+            ),
+            loaded: &["e2e/steps/a.js", "ci/a.js"],
+            not_loaded: &["e2e/a.js"],
+            packages: &["tsx"],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.js",
+                r#"module.exports = { default: '--publish', ci: '--import "my steps/*.mjs"' }"#,
+            ),
+            loaded: &["features/a.mjs", "my steps/a.mjs"],
+            not_loaded: &["steps/a.mjs"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.mjs",
+                "export default { paths: ['e2e/features/web/*.feature'] }",
+            ),
+            loaded: &["e2e/features/hooks.mjs"],
+            not_loaded: &["features/a.mjs", "e2e/other.mjs"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.mjs",
+                r#"export default '--import "my steps/*.mjs"'"#,
+            ),
+            loaded: &["my steps/a.mjs"],
+            not_loaded: &["features/a.mjs"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "@cucumber/cucumber",
+            config: (
+                "cucumber.mjs",
+                "export default { worldParameters: { paths: ['api'] } }
+export const ci = { import: ['ci/*.ts'] }",
+            ),
+            loaded: &["ci/a.ts", "features/a.mjs"],
+            not_loaded: &["api/a.mjs"],
+            packages: &[],
+        },
+        LoadedFilesCase {
+            tool: "karma",
+            config: (
+                "karma.conf.js",
+                "module.exports = (c) => {
+  c.set({ files: ['unit/*.@(js|ts)'], plugins: ['karma-base'] });
+  c.set({ files: c.files.concat(extra), plugins: c.plugins.concat(extra) });
+  if (ci) {
+    if (inner) c.set({ basePath: 'inner' });
+    c.set({ exclude: ['skip.js', 'unit/skip.js'] });
+  } else c.set({ exclude: ['unit/skip.js'] });
+}",
+            ),
+            loaded: &["unit/a.js", "unit/a.ts", "inner/unit/a.js"],
+            not_loaded: &["unit/skip.js", "inner/unit/skip.js"],
+            packages: &["karma-base"],
+        },
+        LoadedFilesCase {
+            tool: "karma",
+            config: (
+                "karma.conf.js",
+                "module.exports = (c) => {
+  c.set({ basePath: 'local', files: ['a.js'], exclude: ['b.js'], plugins: ['karma-local'] });
+  if (ci) c.set({ basePath: 'ci', files: ['b.js'], exclude: [] });
+  process.env.X && c.set({ plugins: ['karma-x'] });
+}",
+            ),
+            loaded: &["local/a.js", "ci/b.js"],
+            not_loaded: &["local/b.js", "ci/a.js"],
+            packages: &["karma-local", "karma-x"],
+        },
+        LoadedFilesCase {
+            tool: "karma",
+            config: (
+                "config/karma.conf.js",
+                "module.exports = (c) => c.set({ basePath: '..', files: ['node_modules/jquery/dist/jquery.js', 'unit/**/*.js', { pattern: 'lib/*.js', watched: false }], exclude: ['unit/skip.js'] })",
+            ),
+            loaded: &["unit/deep/a.js", "lib/a.js"],
+            not_loaded: &["unit/skip.js", "lib/deep/a.js"],
+            packages: &["jquery"],
+        },
+    ]);
+}
+
+/// A root config that replaces the defaults keeps the test files of a config
+/// in a nested package. AVA looks for a `require` value in the project first.
+#[test]
+fn ava_configs_of_two_packages_both_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("apps/web")).unwrap();
+    std::fs::create_dir(root.join("tools")).unwrap();
+    std::fs::write(root.join("tools/register.js"), "").unwrap();
+    let configs = [
+        (
+            "apps/web/ava.config.js",
+            "export default { files: ['checks/*.js'] }",
+        ),
+        (
+            "ava.config.js",
+            "export default { files: ['unit/*.js'], require: ['tools/register.js'] }",
+        ),
+    ]
+    .map(|(name, source)| {
+        let path = root.join(name);
+        std::fs::write(&path, source).unwrap();
+        path
+    });
+    let result = PluginRegistry::default().run(&make_pkg(&["ava"]), root, &configs);
+    let enters = |pattern: &str| {
+        result
+            .entry_patterns
+            .iter()
+            .any(|(rule, _)| rule.pattern == pattern)
+    };
+    assert!(enters("apps/web/checks/*.js"));
+    assert!(enters("unit/*.js"));
+    assert!(
+        !enters("test.{js,mjs,cjs}"),
+        "`files` replaces the defaults"
+    );
+    assert!(
+        result
+            .setup_files
+            .iter()
+            .any(|(path, _)| *path == root.join("tools/register.js"))
+    );
+    assert!(
+        !result
+            .referenced_dependencies
+            .iter()
+            .any(|dep| dep == "tools")
+    );
 }

@@ -268,6 +268,9 @@ A plugin with more detail also has its own section in this file.
   - The credit goes to the manifest of the app and to each manifest above it. A sibling package gets no credit.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
+- **AVA**: the default test locations and `files`. The default locations leave out the helper and fixture folders and each file with a `_` prefix, as AVA does. A pattern in `files` replaces them. `files` with exclusions only filters them. The extensions come from `extensions` and `typescript`. The patterns in `ENTRY_PATTERNS` stay in each project. A config below the root applies to its own directory.
+- **Cucumber**: the support files and modules of each profile. The default `.mjs` and `.cjs` support files stay unless each profile names support files or feature `paths`. Without support files, a profile loads the scripts in the folder of its `paths`. A config above the package does not apply, because cucumber-js searches only its working directory. A `require` folder gives only `.js` files. A profile is the config object, a key of it, or a named export. A string or array profile is a list of command-line arguments.
+- **Karma**: `files`, `exclude` and `plugins` of the `config.set()` calls. A later call replaces the options of an earlier one. Each branch of a condition is a separate set of options, because a run can skip it. A config without `plugins` credits each declared `karma-*` package, because Karma loads all of them.
 - **Capacitor**: a native plugin can work with no import. The plugin credits a package in `includePlugins`, and a declared package that has options under `plugins`. It does not credit the other native plugins, because an app that never calls them does not use them.
 - **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
   - These options name local files or packages: `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`.
@@ -328,7 +331,9 @@ list; a registry test fails for a built-in key that the list does not have.
 
 The root run reads the root manifest, and each workspace run reads the
 workspace manifest. Each run skips the key when the plugin matches a config
-file among its files. The value goes through `resolve_config_in_project`
+file of the same package among its files. A config file of a nested package
+does not hide the key, but then the value keeps the default entry patterns,
+because they serve the nested package. The value goes through `resolve_config_in_project`
 like a config file, so its entries, setup files and entry pattern
 replacements apply to that package.
 
