@@ -126,12 +126,42 @@ fn a_tailwind_config_that_a_tool_can_load_is_used() {
             "export default { plugins: { tailwindcss: { config: './tailwind.config.js' } } };\n",
         ),
         (
+            ".oxfmtrc.json",
+            r#"{ "sortTailwindcss": { "config": "./tailwind.config.js" } }"#,
+        ),
+        (
             ".vscode/settings.json",
             r#"{ "tailwindCSS.experimental.configFile": "tailwind.config.js" }"#,
         ),
     ] {
         assert_eq!(findings_with(V4, path, text), none, "{path}: {text}");
     }
+    // Sass inlines partials before Tailwind runs, so `@config` in a partial
+    // resolves relative to the entry stylesheet, not the partial folder.
+    let sass_dir = tempfile::tempdir().expect("tempdir");
+    write_project(
+        sass_dir.path(),
+        V4,
+        &[
+            ("tailwind.config.js", TYPOGRAPHY_CONFIG),
+            (
+                "src/index.ts",
+                "import './app.css';\nimport './styles/app.scss';\n",
+            ),
+            ("src/styles/app.scss", "@use 'partials/tw';\n"),
+            (
+                "src/styles/partials/_tw.scss",
+                "@config \"../../tailwind.config.js\";\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        findings(
+            sass_dir.path(),
+            &common::create_config(sass_dir.path().to_path_buf())
+        ),
+        none
+    );
     // No entry point reaches this stylesheet.
     assert_eq!(
         findings_with(V4, "src/other.css", "@config \"../tailwind.config.js\";\n"),

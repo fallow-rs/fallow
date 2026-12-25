@@ -72,7 +72,7 @@ pub fn unloaded_configs(
     let (styles, others): (Vec<&Path>, Vec<&Path>) = files
         .iter()
         .map(|file| file.path.as_path())
-        .partition(|path| style_has_line_comments(path).is_some());
+        .partition(|path| style_reader(path).is_some());
     drop_named(&mut open, &styles, root);
     if !open.is_empty() {
         let package_dirs = workspace_pkgs.iter().map(|(ws, _)| ws.root.as_path());
@@ -176,6 +176,8 @@ fn is_other_reader(path: &Path) -> bool {
         || is_project_config(name)
         || name.starts_with(".prettierrc")
         || name.starts_with(".eslintrc")
+        || name.starts_with(".oxfmtrc")
+        || name.starts_with(".oxlintrc")
         || extension.is_some_and(|ext| OTHER_STYLES.contains(&ext))
         // Production mode leaves these files out of the source files.
         || (name.contains(".config.")
@@ -300,6 +302,9 @@ impl Folder {
             // Code can join a bare file name to a folder that is not in the text.
             Reader::Code if text.is_empty() => return Self::Unknown(PathBuf::new()),
             Reader::Stylesheet if text.starts_with('.') => return Self::Here(text),
+            // Sass and Less inline partials before Tailwind runs, so a relative
+            // `@config` path resolves against the entry stylesheet, not the partial.
+            Reader::PreprocessedStylesheet => {}
             _ if text.is_empty() || text.starts_with('.') => return Self::HereOrAbove(text),
             _ => {}
         }
@@ -321,13 +326,14 @@ impl Folder {
 #[derive(Clone, Copy)]
 enum Reader {
     Stylesheet,
+    PreprocessedStylesheet,
     Code,
     Tool,
 }
 
 /// The places where `text`, the content of the file `reader`, names a config.
 fn mentions(reader: &Path, text: &str) -> Vec<Mention> {
-    if let Some(has_line_comments) = style_has_line_comments(reader) {
+    if let Some((kind, has_line_comments)) = style_reader(reader) {
         if !text.contains("@config") {
             return Vec::new();
         }
@@ -340,7 +346,7 @@ fn mentions(reader: &Path, text: &str) -> Vec<Mention> {
                         extension: PathExtension::Any,
                     }]
                 } else {
-                    path_mentions(&format!("'{raw}'"), Reader::Stylesheet)
+                    path_mentions(&format!("'{raw}'"), kind)
                 }
             })
             .collect();
@@ -409,13 +415,13 @@ fn config_extension(rest: &str) -> Option<PathExtension> {
         .then(|| PathExtension::Named(word.to_owned()))
 }
 
-/// Whether `path` is a stylesheet and whether its syntax has `//` comments.
-fn style_has_line_comments(path: &Path) -> Option<bool> {
+/// The stylesheet reader kind and whether its syntax has `//` comments.
+fn style_reader(path: &Path) -> Option<(Reader, bool)> {
     match path.extension()?.to_str()? {
-        "css" => Some(false),
-        "scss" | "sass" | "less" => Some(true),
+        "css" => Some((Reader::Stylesheet, false)),
+        "scss" | "sass" | "less" => Some((Reader::PreprocessedStylesheet, true)),
         // These languages have the quotes of CSS and `//` comments.
-        ext if OTHER_STYLES.contains(&ext) => Some(true),
+        ext if OTHER_STYLES.contains(&ext) => Some((Reader::Stylesheet, true)),
         _ => None,
     }
 }

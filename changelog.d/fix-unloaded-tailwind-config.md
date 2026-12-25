@@ -12,8 +12,9 @@
   The file stays in use when one of these conditions applies:
   - The project uses Tailwind 3, or Fallow cannot find the Tailwind version.
   - A stylesheet, a source file, a package script, a `tsconfig` path alias, or
-    the configuration of Prettier, ESLint, VS Code or shadcn contains the path of
-    the file.
+    the configuration of Prettier, ESLint, Oxfmt, Oxlint, VS Code or shadcn
+    contains the path of the file. Stylesheets that `ignorePatterns` excludes
+    are not searched for `@config`.
   - A package declares `@nuxtjs/tailwindcss`, or a second Tailwind before
     version 4.
 

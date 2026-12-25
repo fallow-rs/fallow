@@ -214,6 +214,8 @@ const RESOLUTION_FILE_GLOBS: &[&str] = &[
     "**/jsconfig*.json",
     // These files can name a Tailwind config file.
     "**/components.json",
+    "**/.oxfmtrc*",
+    "**/.oxlintrc*",
     "**/*.{pcss,postcss,sss}",
 ];
 
