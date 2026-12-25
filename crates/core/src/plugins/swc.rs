@@ -32,10 +32,11 @@ define_plugin! {
         super::add_import_referenced_dependencies(&mut result, ast);
         let dir = config_dir(ast, root);
 
-        for plugin in experimental_plugins(ast) {
+        let (plugins, external_helpers) = extract_swc_options(ast);
+        for plugin in plugins {
             credit_module(&mut result, dir, &plugin);
         }
-        if has_external_helpers(ast) {
+        if external_helpers {
             result
                 .referenced_dependencies
                 .push("@swc/helpers".to_owned());
@@ -44,54 +45,50 @@ define_plugin! {
     },
 }
 
-/// Extract `jsc.experimental.plugins` tuple heads from either a single SWC
-/// config object or a JSON array of config objects.
-fn experimental_plugins(ast: &super::config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+/// Extract `jsc.experimental.plugins` tuple heads and `jsc.externalHelpers`
+/// from either a single SWC config object or a JSONC array of config objects.
+fn extract_swc_options(ast: &super::config_parser::ParsedConfigAst<'_, '_>) -> (Vec<String>, bool) {
     let mut plugins = ast.array_tuple_heads(&["jsc", "experimental", "plugins"]);
-    if plugins.is_empty()
-        && ast.source.trim_start().starts_with('[')
-        && let Ok(serde_json::Value::Array(items)) = serde_json::from_str(ast.source)
+    let mut external_helpers = ast.boolean(&["jsc", "externalHelpers"]) == Some(true);
+
+    let is_json_like = ast
+        .path
+        .extension()
+        .is_none_or(|ext| ext == "json" || ext == "jsonc");
+    if is_json_like
+        && let Ok(serde_json::Value::Array(items)) =
+            fallow_config::jsonc::parse_to_value::<serde_json::Value>(ast.source)
     {
         for item in items {
-            let Some(entries) = item
-                .get("jsc")
-                .and_then(|jsc| jsc.get("experimental"))
-                .and_then(|exp| exp.get("plugins"))
-                .and_then(serde_json::Value::as_array)
-            else {
+            let Some(jsc) = item.get("jsc") else {
                 continue;
             };
-            for entry in entries {
-                if let Some(name) = entry
-                    .as_array()
-                    .and_then(|tuple| tuple.first())
-                    .and_then(serde_json::Value::as_str)
-                {
-                    plugins.push(name.to_owned());
+            if jsc
+                .get("externalHelpers")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                external_helpers = true;
+            }
+            if let Some(entries) = jsc
+                .get("experimental")
+                .and_then(|exp| exp.get("plugins"))
+                .and_then(serde_json::Value::as_array)
+            {
+                for entry in entries {
+                    if let Some(name) = entry
+                        .as_array()
+                        .and_then(|tuple| tuple.first())
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        plugins.push(name.to_owned());
+                    }
                 }
             }
         }
     }
-    plugins
-}
 
-/// Whether the SWC config (a single object or an array of config objects) sets
-/// `jsc.externalHelpers: true`.
-fn has_external_helpers(ast: &super::config_parser::ParsedConfigAst<'_, '_>) -> bool {
-    if ast.boolean(&["jsc", "externalHelpers"]) == Some(true) {
-        return true;
-    }
-    if ast.source.trim_start().starts_with('[')
-        && let Ok(serde_json::Value::Array(items)) = serde_json::from_str(ast.source)
-    {
-        return items.iter().any(|item| {
-            item.get("jsc")
-                .and_then(|jsc| jsc.get("externalHelpers"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true)
-        });
-    }
-    false
+    (plugins, external_helpers)
 }
 
 #[cfg(test)]
@@ -130,12 +127,24 @@ mod tests {
     }
 
     #[test]
-    fn swcrc_array_credits_plugins_and_external_helpers() {
-        let result = SwcPlugin.resolve_fixture(
-            Path::new("/project/.swcrc"),
-            r#"[{"test":".*\\.ts$","jsc":{"externalHelpers":true,"experimental":{"plugins":[["@swc/plugin-emotion",{}]]}}}]"#,
-            Path::new("/project"),
-        );
+    fn swcrc_array_with_jsonc_comments_credits_plugins_and_external_helpers() {
+        let source = r#"
+            // Multi-config SWC file
+            [
+                /* TypeScript target */
+                {
+                    "test": ".*\\.ts$",
+                    "jsc": {
+                        "externalHelpers": true,
+                        "experimental": {
+                            "plugins": [["@swc/plugin-emotion", {}]]
+                        }
+                    }
+                }
+            ]
+        "#;
+        let result =
+            SwcPlugin.resolve_fixture(Path::new("/project/.swcrc"), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies

@@ -66,50 +66,84 @@ define_plugin! {
             return result;
         }
 
-        let mut includes = Vec::new();
-        let mut excludes: Vec<String> = ast
+        let config_excludes: Vec<String> = ast
             .string_or_array(&["exclude"])
             .iter()
             .filter_map(|pattern| normalize_entry_pattern(dir, root, pattern))
             .collect();
+        let mut includes = Vec::new();
+        let mut negated_excludes = Vec::new();
 
         for entry in ast.string_or_array(&["entryPoints"]) {
             let trimmed = entry.trim();
             if let Some(negated) = trimmed.strip_prefix('!') {
                 if let Some(pattern) = normalize_entry_pattern(dir, root, negated) {
-                    excludes.push(pattern);
+                    negated_excludes.push(pattern);
                 }
             } else if let Some(pattern) = normalize_entry_pattern(dir, root, trimmed) {
                 includes.push(pattern);
             }
         }
 
+        let all_excludes: Vec<String> = negated_excludes
+            .iter()
+            .chain(&config_excludes)
+            .cloned()
+            .collect();
+
         for pattern in includes {
-            let rule_pattern = if has_glob_syntax(&pattern) || has_source_extension(&pattern) {
-                pattern
+            let is_glob = has_glob_syntax(&pattern);
+            let is_file = has_source_extension(&pattern);
+            if is_glob {
+                result
+                    .entry_patterns
+                    .push(PathRule::from_extglob(&pattern).with_excluded_extglobs(&all_excludes));
+                if !is_file {
+                    let trimmed = pattern.trim_end_matches('/');
+                    let dir_glob = match strategy {
+                        EntryPointStrategy::Resolve => {
+                            format!("{trimmed}/index.{{{INDEX_EXTENSIONS}}}")
+                        }
+                        EntryPointStrategy::Expand => format!("{trimmed}/**/*"),
+                        EntryPointStrategy::Skip => continue,
+                    };
+                    result.entry_patterns.push(
+                        PathRule::from_extglob(&dir_glob).with_excluded_extglobs(&all_excludes),
+                    );
+                }
+            } else if is_file {
+                // Explicit literal files are not filtered by config `exclude`.
+                result.entry_patterns.push(
+                    PathRule::from_extglob(&pattern).with_excluded_extglobs(&negated_excludes),
+                );
             } else {
                 let dir_pat = pattern.trim_end_matches('/');
                 match strategy {
                     EntryPointStrategy::Resolve => {
-                        if dir_pat.is_empty() {
+                        let index_pat = if dir_pat.is_empty() {
                             format!("index.{{{INDEX_EXTENSIONS}}}")
                         } else {
                             format!("{dir_pat}/index.{{{INDEX_EXTENSIONS}}}")
-                        }
+                        };
+                        result.entry_patterns.push(
+                            PathRule::from_extglob(&index_pat)
+                                .with_excluded_extglobs(&negated_excludes),
+                        );
                     }
                     EntryPointStrategy::Expand => {
-                        if dir_pat.is_empty() {
+                        let expand_pat = if dir_pat.is_empty() {
                             "**/*".to_owned()
                         } else {
                             format!("{dir_pat}/**/*")
-                        }
+                        };
+                        result.entry_patterns.push(
+                            PathRule::from_extglob(&expand_pat)
+                                .with_excluded_extglobs(&all_excludes),
+                        );
                     }
-                    EntryPointStrategy::Skip => continue,
+                    EntryPointStrategy::Skip => {}
                 }
-            };
-            result
-                .entry_patterns
-                .push(PathRule::from_extglob(&rule_pattern).with_excluded_extglobs(&excludes));
+            }
         }
 
         result
@@ -118,6 +152,7 @@ define_plugin! {
 
 /// Resolve a `TypeDoc` `entryPoints` or `exclude` path relative to `dir`,
 /// lexically normalizing `.` and `..` segments while preserving glob syntax.
+/// Leading `**` globs stay unanchored relative to `root`.
 /// Returns `None` if the normalized path escapes `root`.
 fn normalize_entry_pattern(dir: &Path, root: &Path, raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -125,6 +160,9 @@ fn normalize_entry_pattern(dir: &Path, root: &Path, raw: &str) -> Option<String>
         return None;
     }
     let normalized = trimmed.replace('\\', "/");
+    if normalized == "**" || normalized.starts_with("**/") {
+        return Some(normalized);
+    }
     let joined = if Path::new(&normalized).is_absolute() {
         config_parser::path_from_config_string(&normalized)
     } else {
@@ -168,6 +206,21 @@ mod tests {
     }
 
     #[test]
+    fn typedoc_exclude_does_not_remove_explicit_literal_entries() {
+        let result = TypedocPlugin.resolve_fixture(
+            Path::new("/project/typedoc.json"),
+            r#"{
+                "entryPoints": ["src/api.ts", "src"],
+                "exclude": ["src/**", "**/index.ts"]
+            }"#,
+            Path::new("/project"),
+        );
+        assert!(super::super::entry_rules_match(&result, "src/api.ts"));
+        assert!(super::super::entry_rules_match(&result, "src/index.ts"));
+        assert!(!super::super::entry_rules_match(&result, "src/dead.ts"));
+    }
+
+    #[test]
     fn typedoc_expand_strategy_respects_exclude_and_negated_entries() {
         let result = TypedocPlugin.resolve_fixture(
             Path::new("/project/typedoc.json"),
@@ -205,20 +258,46 @@ mod tests {
     }
 
     #[test]
-    fn typedoc_dot_config_normalizes_parent_relative_entry_points() {
+    fn typedoc_dot_config_normalizes_parent_relative_and_unanchored_globs() {
         let result = TypedocPlugin.resolve_fixture(
             Path::new("/project/.config/typedoc.json"),
-            r#"{"entryPoints":["../src/index.ts","../src/public"]}"#,
+            r#"{
+                "entryPointStrategy": "expand",
+                "entryPoints": ["../src/index.ts", "../src/public", "**/entry.ts"],
+                "exclude": ["**/*.test.ts"]
+            }"#,
             Path::new("/project"),
         );
         assert!(super::super::entry_rules_match(&result, "src/index.ts"));
         assert!(super::super::entry_rules_match(
             &result,
-            "src/public/index.ts"
+            "src/public/helper.ts"
         ));
+        assert!(super::super::entry_rules_match(&result, "lib/entry.ts"));
         assert!(!super::super::entry_rules_match(
             &result,
-            "src/public/dead.ts"
+            "src/public/helper.test.ts"
+        ));
+    }
+
+    #[test]
+    fn typedoc_directory_globs_credit_index_under_resolve_and_files_under_expand() {
+        let resolve = TypedocPlugin.resolve_fixture(
+            Path::new("/project/typedoc.json"),
+            r#"{"entryPoints":["src/*"]}"#,
+            Path::new("/project"),
+        );
+        assert!(super::super::entry_rules_match(&resolve, "src/a/index.ts"));
+        assert!(!super::super::entry_rules_match(&resolve, "src/a/dead.ts"));
+
+        let expand = TypedocPlugin.resolve_fixture(
+            Path::new("/project/typedoc.json"),
+            r#"{"entryPointStrategy":"expand","entryPoints":["packages/*/src"]}"#,
+            Path::new("/project"),
+        );
+        assert!(super::super::entry_rules_match(
+            &expand,
+            "packages/a/src/b.ts"
         ));
     }
 }
