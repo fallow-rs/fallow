@@ -9,12 +9,9 @@
 
 use std::path::Path;
 
-use rustc_hash::FxHashMap;
-
-use super::config_modules::{config_dir, read_data_config};
-use super::config_parser::{self, ParsedConfigAst, lexical_normalize};
+use super::config_modules::{config_dir, credit_shell_command, read_data_config};
+use super::config_parser::{self, ParsedConfigAst};
 use super::{Plugin, PluginResult};
-use crate::scripts;
 
 const ENABLERS: &[&str] = &["release-it"];
 
@@ -49,7 +46,7 @@ define_plugin! {
             credit_specifier(specifier, config_path, root, &mut result);
         }
         for command in &parsed.hooks {
-            credit_hook_command(command, dir, &mut result);
+            credit_shell_command(command, dir, &mut result);
         }
 
         result
@@ -112,20 +109,6 @@ fn toml_string_or_array(value: Option<&toml::Value>) -> Vec<String> {
             .map(str::to_owned)
             .collect(),
         _ => Vec::new(),
-    }
-}
-
-/// Credit packages and local script files invoked by one release-it hook command.
-fn credit_hook_command(command: &str, cwd: &Path, result: &mut PluginResult) {
-    let analysis = scripts::analyze_command(command, cwd, &FxHashMap::default());
-    result
-        .referenced_dependencies
-        .extend(analysis.used_packages);
-    for file in analysis.config_files.iter().chain(&analysis.entry_files) {
-        let path = lexical_normalize(&cwd.join(file));
-        if !result.setup_files.contains(&path) {
-            result.setup_files.push(path);
-        }
     }
 }
 

@@ -5,15 +5,11 @@
 //! `release` configs to credit `extends`, `plugins` (packages and local files),
 //! and shell commands configured under `@semantic-release/exec`.
 
-use std::path::Path;
-
 use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey};
-use rustc_hash::FxHashMap;
 
-use super::config_modules::{config_dir, credit_module, read_data_config};
-use super::config_parser::{self, ParsedConfigAst, lexical_normalize};
+use super::config_modules::{config_dir, credit_module, credit_shell_command, read_data_config};
+use super::config_parser::{self, ParsedConfigAst};
 use super::{Plugin, PluginResult};
-use crate::scripts;
 
 const ENABLERS: &[&str] = &["semantic-release"];
 
@@ -52,7 +48,7 @@ define_plugin! {
             credit_module(&mut result, dir, module);
         }
         for command in &parsed.exec_commands {
-            credit_exec_command(command, dir, &mut result);
+            credit_shell_command(command, dir, &mut result);
         }
 
         result
@@ -124,19 +120,6 @@ fn extract_exec_commands(ast: &ParsedConfigAst<'_, '_>) -> Vec<String> {
         Some(commands)
     })
     .unwrap_or_default()
-}
-
-fn credit_exec_command(command: &str, cwd: &Path, result: &mut PluginResult) {
-    let analysis = scripts::analyze_command(command, cwd, &FxHashMap::default());
-    result
-        .referenced_dependencies
-        .extend(analysis.used_packages);
-    for file in analysis.config_files.iter().chain(&analysis.entry_files) {
-        let path = lexical_normalize(&cwd.join(file));
-        if !result.setup_files.contains(&path) {
-            result.setup_files.push(path);
-        }
-    }
 }
 
 #[cfg(test)]

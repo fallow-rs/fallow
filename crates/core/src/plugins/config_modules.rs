@@ -150,6 +150,21 @@ pub(super) fn credit_module(result: &mut PluginResult, dir: &Path, module: &str)
     }
 }
 
+/// Credit packages and local script files invoked by one shell command string
+/// executed in `cwd`.
+pub(super) fn credit_shell_command(command: &str, cwd: &Path, result: &mut PluginResult) {
+    let analysis = crate::scripts::analyze_command(command, cwd, &rustc_hash::FxHashMap::default());
+    result
+        .referenced_dependencies
+        .extend(analysis.used_packages);
+    for file in analysis.config_files.iter().chain(&analysis.entry_files) {
+        let path = super::config_parser::lexical_normalize(&cwd.join(file));
+        if !result.setup_files.contains(&path) {
+            result.setup_files.push(path);
+        }
+    }
+}
+
 /// Node.js options whose value is a module that Node.js loads.
 const NODE_MODULE_OPTIONS: &[&str] = &["r", "require", "import", "loader", "experimental-loader"];
 

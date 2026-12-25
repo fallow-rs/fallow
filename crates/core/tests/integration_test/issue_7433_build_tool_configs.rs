@@ -213,12 +213,17 @@ fn typedoc_credits_plugins_and_entry_points() {
         ("index.js", "console.log(1);"),
         (
             "typedoc.json",
-            r#"{ "plugin": ["typedoc-plugin-markdown", "./docs/plugin.mjs"], "entryPoints": ["src/api.ts"] }"#,
+            r#"{ "plugin": ["typedoc-plugin-markdown", "./docs/plugin.mjs"], "entryPoints": ["src/api.ts", "src/public"] }"#,
         ),
         ("docs/plugin.mjs", "export function load() {}"),
         ("src/api.ts", "export const x = 1;"),
+        ("src/public/index.ts", "export const y = 2;"),
+        ("src/public/dead.ts", "export const z = 3;"),
     ];
-    assert_eq!(unused(&files), ["typedoc-plugin-dead"]);
+    assert_eq!(
+        unused(&files),
+        ["src/public/dead.ts", "typedoc-plugin-dead"]
+    );
 }
 
 #[test]
