@@ -57,6 +57,38 @@ test("isWritable returns false when the target is a file, not a dir", () => {
   }
 });
 
+test("isWritable does not close the probe descriptor twice when unlinkSync fails", (t) => {
+  const dir = mkTmp();
+  try {
+    const closeSpy = t.mock.method(fs, "closeSync");
+    t.mock.method(fs, "unlinkSync", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+
+    assert.equal(_isWritable(dir), false);
+    assert.equal(closeSpy.mock.callCount(), 1);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("isWritable removes the probe file without double-closing when closeSync fails", (t) => {
+  const dir = mkTmp();
+  try {
+    const realCloseSync = fs.closeSync.bind(fs);
+    const closeSpy = t.mock.method(fs, "closeSync", (fd) => {
+      realCloseSync(fd);
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    });
+
+    assert.equal(_isWritable(dir), false);
+    assert.equal(closeSpy.mock.callCount(), 1);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally {
+    cleanup(dir);
+  }
+});
+
 test("resolveSentinelPath prefers the platform pkg dir when writable", () => {
   const platformPkgDir = mkTmp();
   try {

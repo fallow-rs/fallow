@@ -41,13 +41,19 @@ function isWritable(dir) {
   let fd;
   try {
     fd = fs.openSync(probe, "wx");
+  } catch {
+    return false;
+  }
+  let closed = false;
+  try {
     fs.closeSync(fd);
+    closed = true;
     fs.unlinkSync(probe);
     return true;
   } catch {
-    if (fd !== undefined) {
+    if (!closed) {
       try {
-        fs.closeSync(fd);
+        fs.unlinkSync(probe);
       } catch {}
     }
     return false;
