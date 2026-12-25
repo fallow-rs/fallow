@@ -42,7 +42,7 @@ use super::{
     review_deltas, shared_diff,
 };
 use crate::base_worktree::git_rev_parse;
-use crate::check::{ArchitectureSelection, FindingFilters, RunHandover};
+use crate::check::{FindingFilters, RunHandover};
 use crate::health::HealthResult;
 
 /// Delta capture slots passed into HEAD's three analyses when attempting
@@ -778,19 +778,18 @@ fn prepare_base_dead_code(
         fallow_engine::dead_code::apply_scope(&mut results, &scope, &config);
     }
 
+    let health_results = opts
+        .analyses
+        .flags
+        .contains(AuditAnalysisSelectionFlags::HEALTH)
+        .then(|| results.clone());
     let filters = FindingFilters {
         architecture_selection: opts.analyses.architecture,
         ..FindingFilters::default()
     };
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);
-    let health_results = if filters.architecture_selection == ArchitectureSelection::All {
-        None
-    } else {
-        let unselected = results.clone();
-        filters.architecture_selection.apply(&mut results);
-        Some(unselected)
-    };
+    filters.architecture_selection.apply(&mut results);
     let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,

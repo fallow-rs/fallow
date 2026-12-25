@@ -1147,6 +1147,144 @@ fn combined_health_counts_the_cascade_hidden_exports() {
     );
 }
 
+fn assert_health_dead_code_counts_match_standalone(
+    standalone_health: &serde_json::Value,
+    combined: &serde_json::Value,
+    case: &str,
+) {
+    let standalone_counts = &standalone_health["vital_signs"]["counts"];
+    let combined_counts = &combined["health"]["vital_signs"]["counts"];
+    for field in ["dead_files", "dead_exports"] {
+        assert!(
+            standalone_counts[field].is_u64(),
+            "{case}: standalone health report misses vital_signs.counts.{field}"
+        );
+        assert!(
+            combined_counts[field].is_u64(),
+            "{case}: combined report misses health.vital_signs.counts.{field}"
+        );
+        assert_eq!(
+            combined_counts[field], standalone_counts[field],
+            "{case}: combined health vital_signs.counts.{field} must match standalone health"
+        );
+    }
+}
+
+/// Without retaining pre-filter results for health, a dead-code baseline
+/// lowers the health metrics of a combined run (issue #7467).
+#[test]
+fn combined_health_metrics_ignore_dead_code_baseline() {
+    let project = cascade_project();
+    let root = project.path();
+    let initial = run_dead_code(&DeadCodeOptions {
+        analysis: analysis_at(root),
+        ..DeadCodeOptions::default()
+    })
+    .expect("initial dead-code");
+    let baseline = crate::baseline::BaselineData::from_results_with_identity(
+        initial.results(),
+        initial.root(),
+        fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
+    let mut baseline_file = crate::baseline::BaselineFile::default();
+    baseline_file.dead_code = Some(baseline);
+    let baseline_path = root.join(".fallow-baseline.json");
+    write_json(
+        baseline_path,
+        &serde_json::to_string_pretty(&baseline_file).expect("serialize baseline"),
+    );
+    write_json(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":".fallow-baseline.json"}}"#,
+    );
+
+    let standalone = serialize_health_programmatic_json(
+        run_health(&ComplexityOptions {
+            analysis: analysis_at(root),
+            ..ComplexityOptions::default()
+        })
+        .expect("standalone health"),
+    )
+    .expect("standalone health json");
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_files"], 2);
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_exports"], 2);
+
+    for (label, flags) in [
+        ("baseline", CombinedFlags::ALL_DOMAINS),
+        (
+            "baseline+show-cascade",
+            CombinedFlags::ALL_DOMAINS.with(CombinedFlags::SHOW_CASCADE),
+        ),
+    ] {
+        let combined = serialize_combined_programmatic_json(
+            run_combined(&CombinedOptions {
+                analysis: analysis_at(root),
+                flags,
+                ..CombinedOptions::default()
+            })
+            .expect("combined output"),
+        )
+        .expect("combined json");
+        assert_eq!(
+            combined["dead_code"]["unused_files"]
+                .as_array()
+                .map_or(0, Vec::len),
+            0,
+            "{label}: baseline must still hide dead files from the dead-code report"
+        );
+        assert_health_dead_code_counts_match_standalone(&standalone, &combined, label);
+    }
+}
+
+/// Without retaining pre-filter results for health, a per-file rule override
+/// lowers the health metrics of a combined run (issue #7467).
+#[test]
+fn combined_health_metrics_ignore_rule_overrides() {
+    let project = cascade_project();
+    let root = project.path();
+    write_json(
+        root.join(".fallowrc.json"),
+        r#"{"overrides":[{"files":["src/dead.ts"],"rules":{"unused-export":"off"}}]}"#,
+    );
+
+    let standalone = serialize_health_programmatic_json(
+        run_health(&ComplexityOptions {
+            analysis: analysis_at(root),
+            ..ComplexityOptions::default()
+        })
+        .expect("standalone health"),
+    )
+    .expect("standalone health json");
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_files"], 2);
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_exports"], 2);
+
+    for (label, flags) in [
+        ("override", CombinedFlags::ALL_DOMAINS),
+        (
+            "override+show-cascade",
+            CombinedFlags::ALL_DOMAINS.with(CombinedFlags::SHOW_CASCADE),
+        ),
+    ] {
+        let combined = serialize_combined_programmatic_json(
+            run_combined(&CombinedOptions {
+                analysis: analysis_at(root),
+                flags,
+                ..CombinedOptions::default()
+            })
+            .expect("combined output"),
+        )
+        .expect("combined json");
+        assert_eq!(
+            combined["dead_code"]["unused_exports"]
+                .as_array()
+                .map_or(0, Vec::len),
+            0,
+            "{label}: override must still hide unused exports from the dead-code report"
+        );
+        assert_health_dead_code_counts_match_standalone(&standalone, &combined, label);
+    }
+}
+
 #[test]
 fn run_dead_code_honors_graph_preserving_finding_exclusions() {
     let project = finding_exclusion_project(&["src/hidden.ts"]);

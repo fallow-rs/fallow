@@ -651,7 +651,7 @@ struct CheckCompletionInput<'a> {
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
-    /// The results before the architecture selection, when it narrowed them.
+    /// Pre-filter findings for the health section of a combined run.
     health_results: Option<AnalysisResults>,
 }
 

@@ -7,7 +7,13 @@ use crate::dead_code::{self, DeadCodeScope, FindingIdFilter, FindingIdTrace};
 use crate::module_graph::RetainedModuleGraph;
 use crate::programmatic::ArchitectureSelection;
 use fallow_config::ResolvedConfig;
-use fallow_types::{finding_filter_set::Selection, results::AnalysisResults, rules::RuleSet};
+use fallow_types::{
+    finding_filter_set::Selection,
+    results::{AnalysisResults, UnusedExport},
+    rules::RuleSet,
+};
+use rustc_hash::FxHashSet;
+use std::path::PathBuf;
 
 /// Host services that need access to the semantic companion or baseline storage.
 pub trait DeadCodeHost {
@@ -69,7 +75,7 @@ pub struct DeadCodePipeline<'a> {
     pub finding_ids: Option<FindingIdFilter>,
     /// Apply strict severity promotion after each severity pass.
     pub strict: bool,
-    /// Keep a copy for health only when the report drops a domain.
+    /// Keep a pre-filter copy of the findings for the health section.
     pub retain_for_health: bool,
 }
 
@@ -77,7 +83,7 @@ pub struct DeadCodePipeline<'a> {
 pub struct DeadCodeEvidence {
     /// The caller finishes the query with its scope reasons.
     pub finding_id_trace: Option<FindingIdTrace>,
-    /// Findings before the report-only architecture filter.
+    /// Findings before scope, rule, baseline, and architecture filters.
     pub health_results: Option<AnalysisResults>,
     pub(super) unscoped_keys: Option<UnscopedKeys>,
 }
@@ -123,6 +129,7 @@ impl DeadCodePipeline<'_> {
         family: ResultFamily,
         capture: Option<ArchitectureSelection>,
     ) -> Result<DeadCodeEvidence, H::Error> {
+        let mut health_results = self.retain_for_health.then(|| results.clone());
         let mut trace = self
             .finding_ids
             .take()
@@ -170,10 +177,34 @@ impl DeadCodePipeline<'_> {
         // The companion needs every unused file to determine reachability.
         // Only the scoped files belong in the report, including on failure.
         if let Some(unused_files) = unused_files {
+            let pre_refine_exports = health_results
+                .as_ref()
+                .map(|_| export_keys(&results.unused_exports, |item| &item.export));
+            let pre_refine_types = health_results
+                .as_ref()
+                .map(|_| export_keys(&results.unused_types, |item| &item.export));
             let reported = std::mem::replace(&mut results.unused_files, unused_files);
             let refined = host.refine(results, graph);
             results.unused_files = reported;
             if refined? {
+                if let Some(health) = health_results.as_mut() {
+                    if let Some(before) = pre_refine_exports {
+                        sync_refined_exports(
+                            &mut health.unused_exports,
+                            before,
+                            &results.unused_exports,
+                            |item| &item.export,
+                        );
+                    }
+                    if let Some(before) = pre_refine_types {
+                        sync_refined_exports(
+                            &mut health.unused_types,
+                            before,
+                            &results.unused_types,
+                            |item| &item.export,
+                        );
+                    }
+                }
                 dead_code::apply_scope(results, &self.scope, host.config());
                 self.selection.retain_rules(results);
             }
@@ -184,9 +215,6 @@ impl DeadCodePipeline<'_> {
             trace.start_stage(results);
         }
         host.baseline(results)?;
-        let health_results = (self.retain_for_health
-            && self.architecture != ArchitectureSelection::All)
-            .then(|| results.clone());
         self.architecture.apply(results);
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
@@ -205,4 +233,57 @@ impl DeadCodePipeline<'_> {
             dead_code::promote_effective_warns(results, config);
         }
     }
+}
+
+type ExportKey = (PathBuf, String, u32, u32);
+
+fn export_keys<T>(exports: &[T], as_export: impl Fn(&T) -> &UnusedExport) -> FxHashSet<ExportKey> {
+    exports
+        .iter()
+        .map(|item| {
+            let export = as_export(item);
+            (
+                export.path.clone(),
+                export.export_name.clone(),
+                export.line,
+                export.col,
+            )
+        })
+        .collect()
+}
+
+fn sync_refined_exports<T>(
+    health_exports: &mut Vec<T>,
+    before: FxHashSet<ExportKey>,
+    after: &[T],
+    as_export: impl Fn(&T) -> &UnusedExport,
+) {
+    let after_keys: FxHashSet<_> = after
+        .iter()
+        .map(|item| {
+            let export = as_export(item);
+            (
+                &export.path,
+                export.export_name.as_str(),
+                export.line,
+                export.col,
+            )
+        })
+        .collect();
+    let removed: FxHashSet<ExportKey> = before
+        .into_iter()
+        .filter(|(path, name, line, col)| !after_keys.contains(&(path, name.as_str(), *line, *col)))
+        .collect();
+    if removed.is_empty() {
+        return;
+    }
+    health_exports.retain(|item| {
+        let export = as_export(item);
+        !removed.contains(&(
+            export.path.clone(),
+            export.export_name.clone(),
+            export.line,
+            export.col,
+        ))
+    });
 }
