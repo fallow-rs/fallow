@@ -258,6 +258,9 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
+        if let BindingPattern::ObjectPattern(pattern) = &declarator.id {
+            self.record_static_factory_pattern(pattern, init);
+        }
         let Some((callee_name, awaited)) = self.factory_candidate_call(init) else {
             return;
         };

@@ -15,9 +15,10 @@ pub(super) fn propagate_factory_call_accesses(
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if !indexes.has_instance_returning_static || indexes.facts.factory_call_accesses.is_empty() {
+    if !indexes.has_instance_returning_static {
         return;
     }
+    propagate_static_factory_reads(graph, indexes, accessed_members);
     for &(resolved, access) in &indexes.facts.factory_call_accesses {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
         let Some(seed_keys) = local_to_export_keys.get(access.callee_object.as_str()) else {
@@ -40,6 +41,49 @@ pub(super) fn propagate_factory_call_accesses(
     }
 }
 
+/// Credit the members that a module reads directly on the call of a static
+/// factory, as in `Store.create().value`. Without an `await`, an `async` factory
+/// gives a promise, so its class gets no credit.
+fn propagate_static_factory_reads(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'_>,
+    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
+) {
+    let facts = &indexes.facts;
+    let mut namespace_targets = FxHashMap::default();
+    for &(resolved, read, is_awaited) in &facts.static_factory_reads {
+        let method = read.callee_method.as_str();
+        let seed_keys = callee_seed_keys(
+            graph,
+            resolved,
+            indexes,
+            &read.callee_object,
+            &mut namespace_targets,
+        );
+        for seed_key in seed_keys.iter() {
+            let Some(origin) =
+                walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
+            else {
+                continue;
+            };
+            let Some(class) = instance_factory_class(indexes, &origin, method) else {
+                continue;
+            };
+            let gives_promise = !is_awaited
+                && facts
+                    .async_static_factories
+                    .contains(&(origin.file_id, class, method));
+            if gives_promise {
+                continue;
+            }
+            accessed_members
+                .entry(origin)
+                .or_default()
+                .extend(read.members.iter().cloned());
+        }
+    }
+}
+
 /// Whether the class export at `key` has a static method `method` that
 /// returns an instance of the class.
 pub(super) fn export_has_instance_factory(
@@ -47,17 +91,30 @@ pub(super) fn export_has_instance_factory(
     key: &ExportKey,
     method: &str,
 ) -> bool {
-    let Some(module) = indexes.module_by_id.get(&key.file_id) else {
-        return false;
-    };
-    module.exports.iter().any(|export| {
-        export.name.matches_str(key.export_name.as_str())
-            && export.members().iter().any(|member| {
-                member.is_instance_returning_static
-                    && member.kind == MemberKind::ClassMethod
-                    && member.name == method
-            })
-    })
+    instance_factory_class(indexes, key, method).is_some()
+}
+
+/// The local name of the class export at `key`, when the class has a static
+/// method `method` that returns an instance of it. A class without a name is
+/// `default`.
+fn instance_factory_class<'a>(
+    indexes: &MemberPassIndexes<'a>,
+    key: &ExportKey,
+    method: &str,
+) -> Option<&'a str> {
+    let module = *indexes.module_by_id.get(&key.file_id)?;
+    module
+        .exports
+        .iter()
+        .find(|export| {
+            export.name.matches_str(key.export_name.as_str())
+                && export.members().iter().any(|member| {
+                    member.is_instance_returning_static
+                        && member.kind == MemberKind::ClassMethod
+                        && member.name == method
+                })
+        })
+        .map(|export| export.local_name().unwrap_or("default"))
 }
 
 pub(super) struct FactoryReturnCreditContext<'a, 'ctx> {

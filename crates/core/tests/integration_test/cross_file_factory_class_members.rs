@@ -179,3 +179,88 @@ fn awaited_factory_destructure_credits_static_keys_only() {
         "awaited destructures must credit their static keys without crediting promises or generators"
     );
 }
+
+/// A read directly on the result of a static factory (issue #7325). Each case is
+/// one consumer module with the members that it reads.
+const STATIC_FACTORY_READS: &[(&str, &[&str])] = &[
+    ("Store.create().value;", &["value"]),
+    ("Store.create()?.value;", &["value"]),
+    ("Store.create()['value'];", &["value"]),
+    ("ns.Store.create().value;", &["value"]),
+    ("ns.Store.create().save();", &["save"]),
+    ("(await Store.create()).value;", &["value"]),
+    ("(await Store.load()).save();", &["save"]),
+    ("const { value: v } = Store.create();", &["value"]),
+    (
+        "const { value = 2, save } = await Store.load();",
+        &["value", "save"],
+    ),
+    // `wrap` gives another object.
+    ("Store.wrap().value;", &[]),
+    // A promise has no member of the class.
+    ("(Store.load() as any).value;", &[]),
+    ("const { value } = Store.load() as any;", &[]),
+    // The parameter hides the class.
+    ("export const f = (Store) => Store.create().value;", &[]),
+    ("export const f = (ns) => ns.Store.create().value;", &[]),
+    (
+        "{ const ns = await import('./other'); ns.Store.create().value; }",
+        &[],
+    ),
+    // The default export is a class without a name.
+    ("(await ns.default.open()).later;", &["later"]),
+    ("(ns.default.open() as any).later;", &[]),
+];
+
+#[test]
+fn a_direct_read_on_a_static_factory_credits_the_member() {
+    let members = ["value", "save", "later", "never"];
+    let mut failures = Vec::new();
+    for (source, read) in STATIC_FACTORY_READS {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let main = format!(
+            "import {{ Store }} from './lib';\nimport * as ns from './lib';\nnew Store();\nnew ns.Store();\nnew ns.default();\n{source}\n"
+        );
+        for (path, text) in [
+            ("package.json", r#"{"name":"app","main":"src/main.ts"}"#),
+            (
+                "src/lib.ts",
+                "export class Store {
+  static create() { return new Store(); }
+  static async load() { return new Store(); }
+  static wrap() { return { value: 1 }; }
+  value = 1;
+  never = 2;
+  save() {}
+}
+export default class {
+  static async open() { return new this(); }
+  later = 3;
+}
+// This name is not a name of the module.
+export const mock = class Store { static async create() {} };",
+            ),
+            (
+                "src/other.ts",
+                "export const Store = { create: () => ({ value: 1 }) };",
+            ),
+            ("src/main.ts", main.as_str()),
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(path, text).expect("write file");
+        }
+        let results =
+            crate::run(&create_config(dir.path().to_path_buf())).expect("analysis should succeed");
+        for member in members {
+            let is_reported = results
+                .unused_class_members
+                .iter()
+                .any(|finding| finding.member.member_name == member);
+            if is_reported == read.contains(&member) {
+                failures.push(format!("{source}: `{member}` reported: {is_reported}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

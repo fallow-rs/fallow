@@ -858,7 +858,8 @@ pub struct DefaultImportWholeObjectUseFact {
 #[path = "extract_semantic.rs"]
 mod semantic;
 pub use semantic::{
-    DecoratorMetadataReferenceFact, ForwardOnlyImportBindingFact, SemanticFact, WorkerScriptUrlFact,
+    AsyncStaticFactoryFact, DecoratorMetadataReferenceFact, ForwardOnlyImportBindingFact,
+    SemanticFact, StaticFactoryReadFact, WorkerScriptUrlFact,
 };
 
 pub use crate::extract_namespace_member_uses::{HolderValueFact, NamespaceMemberUseFact};
