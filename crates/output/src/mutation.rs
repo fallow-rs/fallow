@@ -22,8 +22,8 @@ pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
 use crate::mutation_skipped::{MutationPlanSkipped, MutationSkippedByReason};
 pub use crate::mutation_tasks::{
-    MutationTask, MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope,
-    MutationTasksSummary, serialize_mutation_tasks_json_output,
+    MutationTask, MutationTaskCoveringFile, MutationTasksOutput, MutationTasksSchemaVersion,
+    MutationTasksScope, MutationTasksSummary, serialize_mutation_tasks_json_output,
 };
 pub use crate::mutation_workers::{
     MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes,

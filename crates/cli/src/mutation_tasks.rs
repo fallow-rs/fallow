@@ -4,13 +4,18 @@ use crate::mutation_authored_saved::printable;
 use crate::mutation_human::{equivalence_hint_text, export_test_files_note};
 pub use fallow_mutation_runner::mutation_tasks::test_file_of;
 use fallow_output::{
-    MutantStatus, MutationTask, MutationTaskWitness, MutationTasksOutput, MutationTasksSummary,
+    MutantStatus, MutationTask, MutationTaskCoveringFile, MutationTaskWitness, MutationTasksOutput,
+    MutationTasksSummary,
 };
 use std::fmt::Write as _;
 
 /// The number of test files that the note of a static survivor names. The
 /// JSON task has the full list.
 const MAX_EXPORT_TEST_FILES: usize = 10;
+
+/// The number of covering test files that an item shows. The JSON task has
+/// the full list.
+const MAX_COVERING_FILES: usize = 3;
 
 const HEADER: &str = "Each item is a small change to the code that made no test fail. Write tests that pass on the current code and fail on the changed code. One test can cover several items. Skip an item when no input can detect the change; a verdict document (`--verdicts`) can mark it as equivalent.";
 
@@ -32,12 +37,15 @@ pub fn render_text(output: &MutationTasksOutput) -> String {
         for line in body.code.iter().chain(&body.notes) {
             let _ = writeln!(text, "   {line}");
         }
+        if let Some(recheck) = &task.recheck {
+            let _ = writeln!(text, "   recheck: {recheck}");
+        }
     }
     text
 }
 
-/// The Markdown batch: the same items, with the source lines in a fenced
-/// block.
+/// The Markdown batch: the same items, with the source lines and the recheck
+/// command in fenced blocks.
 pub fn render_markdown(output: &MutationTasksOutput) -> String {
     let mut text = String::from("## Mutation tasks\n\n");
     if output.tasks.is_empty() {
@@ -52,12 +60,7 @@ pub fn render_markdown(output: &MutationTasksOutput) -> String {
         let _ = writeln!(text, "\n{}. {}", index + 1, item_title(task, true));
         let body = item_body(task);
         if !body.code.is_empty() {
-            let fence = fence_for(&body.code);
-            let _ = writeln!(text, "\n   {fence}text");
-            for line in &body.code {
-                let _ = writeln!(text, "   {line}");
-            }
-            let _ = writeln!(text, "   {fence}");
+            push_fenced(&mut text, "text", &body.code);
         }
         if !body.notes.is_empty() {
             text.push('\n');
@@ -65,8 +68,22 @@ pub fn render_markdown(output: &MutationTasksOutput) -> String {
                 let _ = writeln!(text, "   {line}");
             }
         }
+        if let Some(recheck) = &task.recheck {
+            text.push_str("\n   recheck:\n");
+            push_fenced(&mut text, "sh", std::slice::from_ref(recheck));
+        }
     }
     text
+}
+
+/// Appends `lines` as a fenced code block of a Markdown item.
+fn push_fenced(text: &mut String, language: &str, lines: &[String]) {
+    let fence = fence_for(lines);
+    let _ = writeln!(text, "\n   {fence}{language}");
+    for line in lines {
+        let _ = writeln!(text, "   {line}");
+    }
+    let _ = writeln!(text, "   {fence}");
 }
 
 fn counts_line(summary: &MutationTasksSummary) -> String {
@@ -165,9 +182,8 @@ fn item_body(task: &MutationTask) -> ItemBody {
     {
         body.notes.push(note);
     }
-    if !task.covering_test_files.is_empty() {
-        body.notes
-            .push(format!("tests: {}", task.covering_test_files.join(", ")));
+    if !task.covering_tests.is_empty() {
+        body.notes.push(covering_tests_note(&task.covering_tests));
     }
     if let Some(hint) = task.equivalence_hint {
         body.notes.push(equivalence_hint_text(hint).to_owned());
@@ -176,6 +192,25 @@ fn item_body(task: &MutationTask) -> ItemBody {
         body.notes.push(witness_note(witness));
     }
     body
+}
+
+/// The first covering test files with their test counts, and the number of
+/// the other files.
+fn covering_tests_note(files: &[MutationTaskCoveringFile]) -> String {
+    let mut parts: Vec<String> = files
+        .iter()
+        .take(MAX_COVERING_FILES)
+        .map(|entry| {
+            let noun = if entry.tests == 1 { "test" } else { "tests" };
+            format!("{} ({} {noun})", entry.file, entry.tests)
+        })
+        .collect();
+    let more = files.len().saturating_sub(MAX_COVERING_FILES);
+    if more > 0 {
+        let noun = if more == 1 { "file" } else { "files" };
+        parts.push(format!("and {more} more {noun}"));
+    }
+    format!("tests: {}", parts.join(", "))
 }
 
 /// The note of a witness. With the cached values, the note gives the

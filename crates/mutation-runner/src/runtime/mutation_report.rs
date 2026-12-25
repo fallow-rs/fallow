@@ -1,8 +1,10 @@
 //! Read a mutation report without starting a test runner or replaying inputs.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use fallow_output::{MutationInspectOutput, MutationTasksOutput};
+use fallow_engine::shell_quote::shell_quote;
+use fallow_output::{MutationInspectOutput, MutationTask, MutationTasksOutput};
 
 use crate::mutation::{last_mutation_report_path, mutation_witness_store};
 use crate::mutation_authored_saved::authored_document;
@@ -119,9 +121,60 @@ pub fn list_mutation_tasks(
             ..options.analysis.clone()
         }),
     };
-    tasks(&saved, &root, &document, &|mutant_id, input_id| {
+    let mut output = tasks(&saved, &root, &document, &|mutant_id, input_id| {
         store.as_ref()?.values(mutant_id, input_id)
-    })
+    })?;
+    for task in &mut output.tasks {
+        task.recheck = recheck_command(options, &root, task);
+    }
+    Ok(output)
+}
+
+/// The command that runs the mutant of `task` again from the project root,
+/// with the inputs that gave the task. `None` for a stale task, because a
+/// recheck refuses a changed file or patch, and for a path that is not UTF-8.
+fn recheck_command(
+    options: &MutationReportOptions,
+    root: &Path,
+    task: &MutationTask,
+) -> Option<String> {
+    if task.stale_reason.is_some() {
+        return None;
+    }
+    let mut command = format!(
+        "fallow mutation --recheck --mutant {}",
+        shell_quote(&task.mutant_id)
+    );
+    let authored = task
+        .authored
+        .as_ref()
+        .and(options.authored_mutants.as_deref());
+    for (flag, path) in [
+        ("--report", options.report.as_deref()),
+        ("--config", options.analysis.config_path.as_deref()),
+        ("--mutants", authored),
+    ] {
+        if let Some(path) = path {
+            let path = path_from_root(root, path)?;
+            let _ = write!(command, " {flag} {}", shell_quote(path.to_str()?));
+        }
+    }
+    Some(command)
+}
+
+/// `path` as a command in `root` names it: relative to `root` when `root`
+/// contains it, else absolute. A relative path that starts with `-` gets a
+/// leading `./`, because the CLI reads it as a flag.
+fn path_from_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    let path = std::path::absolute(path).ok()?;
+    let root = std::path::absolute(root).ok()?;
+    let Ok(relative) = path.strip_prefix(&root) else {
+        return Some(path);
+    };
+    if relative.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        return Some(Path::new(".").join(relative));
+    }
+    Some(relative.to_path_buf())
 }
 
 /// The parent directories of `root`, nearest first, up to and including the

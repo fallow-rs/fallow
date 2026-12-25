@@ -29691,6 +29691,20 @@ stale_reason?: (MutationStaleReason | null)
  */
 covering_test_files: string[]
 /**
+ * The files of `covering_test_files` with the number of tests in each
+ * one that reached the mutant. The highest `tests` count is first, and
+ * files with an equal count are sorted by path. Absent when no test
+ * reached the mutant.
+ */
+covering_tests?: MutationTaskCoveringFile[]
+/**
+ * The shell command that runs this mutant again with the current tests.
+ * Run it from the project root. It names the report, the authored
+ * mutants document and the config file that gave the task. Absent for a
+ * stale task, because a recheck refuses it.
+ */
+recheck?: (string | null)
+/**
  * The test reach of the mutant in the report. A `survived` static
  * mutant runs while a module loads, so each test that loads the module
  * covers it. For such a mutant, `test_reach.tests` names the test files
@@ -29715,6 +29729,19 @@ cause?: (MutantCause | null)
  * mutant.
  */
 authored?: (MutationAuthoredRef | null)
+}
+/**
+ * One test file that reached the mutant of a task.
+ */
+export interface MutationTaskCoveringFile {
+/**
+ * The project-root-relative path of the test file.
+ */
+file: string
+/**
+ * The number of tests in the file that reached the mutant.
+ */
+tests: number
 }
 /**
  * The witness of a task: the reference of the report, and the values from
