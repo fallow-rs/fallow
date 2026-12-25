@@ -36,6 +36,7 @@ test("similar-code changes select the similar-code shard", () => {
     "duplication_detect",
     "lsp_save_publish",
     "programmatic_stable",
+    "realistic_monorepo",
     "similar_code",
   ]);
   assert.ok(
@@ -64,6 +65,7 @@ test("graph changes select graph-sensitive targets", () => {
     "component_graph",
     "lsp_save_publish",
     "programmatic_stable",
+    "realistic_monorepo",
   ]);
 });
 
@@ -88,6 +90,13 @@ test("component bench file changes select the matching shard", () => {
   assert.deepEqual(names(selectFastTargets(["crates/benchmarks/benches/component_cache.rs"])), [
     "component_cache",
   ]);
+  assert.deepEqual(
+    names(selectFastTargets(["crates/benchmarks/benches/realistic_monorepo.rs"])),
+    ["realistic_monorepo"],
+  );
+  assert.deepEqual(names(selectFastTargets(["crates/benchmarks/src/monorepo.rs"])), [
+    "realistic_monorepo",
+  ]);
 });
 
 test("discovery changes select the entry point discovery shard", () => {
@@ -97,6 +106,7 @@ test("discovery changes select the entry point discovery shard", () => {
     "entry_point_discovery",
     "lsp_save_publish",
     "programmatic_stable",
+    "realistic_monorepo",
     "representative_sources",
   ]);
   assert.ok(
@@ -116,6 +126,7 @@ test("health ingestion and CRAP scoring changes select engine benchmark coverage
       "duplication_detect",
       "lsp_save_publish",
       "programmatic_stable",
+      "realistic_monorepo",
     ]);
   }
 });
@@ -171,6 +182,7 @@ test("trace API, companion and benchmark changes select the stable programmatic 
       "duplication_detect",
       "lsp_save_publish",
       "programmatic_stable",
+      "realistic_monorepo",
     ]);
   }
   for (const file of [

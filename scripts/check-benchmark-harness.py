@@ -56,6 +56,7 @@ REQUIRED_FAST_TARGETS = {
     ("fallow-benchmarks", "component_graph"),
     ("fallow-benchmarks", "component_output"),
     ("fallow-benchmarks", "lsp_save_publish"),
+    ("fallow-benchmarks", "realistic_monorepo"),
 }
 REQUIRED_FULL_TARGETS = {
     ("fallow-core", "scaling_analysis"),
