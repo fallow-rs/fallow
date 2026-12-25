@@ -1884,6 +1884,7 @@ mod stryker;
 mod style_load_paths;
 mod stylelint;
 mod supabase;
+mod svelte;
 mod sveltekit;
 mod svgo;
 mod svgr;
