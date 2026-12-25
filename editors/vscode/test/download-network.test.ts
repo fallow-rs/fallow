@@ -18,21 +18,32 @@ const httpsState = vi.hoisted(() => ({
   body: "" as string,
   statusCode: 200 as number,
   headers: {} as Record<string, string>,
+  responses: [] as Array<{
+    statusCode: number;
+    headers?: Record<string, string>;
+    body?: string;
+  }>,
+  requestedUrls: [] as string[],
 }));
 
 vi.mock("node:https", () => ({
-  get: (_url: string, _opts: unknown, cb: (res: FakeResponse) => void) => {
+  get: (url: string, _opts: unknown, cb: (res: FakeResponse) => void) => {
+    httpsState.requestedUrls.push(url);
+    const next = httpsState.responses.shift();
+    const statusCode = next?.statusCode ?? httpsState.statusCode;
+    const headers = next?.headers ?? httpsState.headers;
+    const body = next?.body ?? httpsState.body;
     const response = Object.assign(new EventEmitter(), {
-      statusCode: httpsState.statusCode,
-      headers: { ...httpsState.headers },
+      statusCode,
+      headers: { ...headers },
       resume: vi.fn(),
     });
     // Deliver the response on a microtask so listeners attached synchronously
     // inside withRedirects / httpsGet are registered before data flows.
     queueMicrotask(() => {
       cb(response);
-      if (httpsState.statusCode >= 200 && httpsState.statusCode < 300) {
-        response.emit("data", Buffer.from(httpsState.body));
+      if (statusCode >= 200 && statusCode < 300) {
+        response.emit("data", Buffer.from(body));
         response.emit("end");
       }
     });
@@ -103,6 +114,8 @@ const reset = (): void => {
   httpsState.body = "";
   httpsState.statusCode = 200;
   httpsState.headers = {};
+  httpsState.responses = [];
+  httpsState.requestedUrls = [];
   showInformationMessage.mockReset();
   showErrorMessage.mockReset();
   showWarningMessage.mockReset();
@@ -167,6 +180,31 @@ describe("downloadCliBinary network error paths", () => {
     expect(result).toBeNull();
     expect(showErrorMessage).toHaveBeenCalledTimes(1);
     expect(showErrorMessage.mock.calls[0][0]).toContain("Too many redirects");
+  });
+
+  it("resolves relative redirect Location headers against the request URL", async () => {
+    httpsState.responses = [
+      { statusCode: 302, headers: { location: "/repositories/1/releases/tags/v2.26.0" } },
+      { statusCode: 200, body: releaseBody([{ name: "fallow-linux-x64-gnu" }]) },
+    ];
+
+    const result = await downloadCliBinary(fakeContext);
+
+    expect(result).toBeNull();
+    expect(httpsState.requestedUrls).toEqual([
+      "https://api.github.com/repos/fallow-rs/fallow/releases/tags/v2.26.0",
+      "https://api.github.com/repositories/1/releases/tags/v2.26.0",
+    ]);
+  });
+
+  it("rejects malformed redirect Location headers with a clear error", async () => {
+    httpsState.responses = [{ statusCode: 302, headers: { location: "http://[" } }];
+
+    const result = await downloadCliBinary(fakeContext);
+
+    expect(result).toBeNull();
+    expect(showErrorMessage).toHaveBeenCalledTimes(1);
+    expect(showErrorMessage.mock.calls[0][0]).toContain("Invalid redirect location");
   });
 });
 
