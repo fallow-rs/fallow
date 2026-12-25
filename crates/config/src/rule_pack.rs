@@ -355,9 +355,10 @@ pub struct RulePackRule {
     ///
     /// A nonempty list changes `matched` to `<specifier>: <binding>`, so it
     /// changes the baseline keys of the rule. Empty or absent keeps the raw
-    /// specifier. For a deny list, use `banned-call` with `three.Mesh`.
-    /// `banned-call` reports calls and `new` expressions. It does not report the
-    /// import, a re-export, `extends Mesh` or a value reference.
+    /// specifier. For an import deny list, use `denyNames`. For a call-site
+    /// ban, use `banned-call` with `three.Mesh`. `banned-call` reports calls
+    /// and `new` expressions; it does not report imports, re-exports,
+    /// `extends Mesh`, or value references.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_names: Vec<String>,
     /// Imported names that a matched specifier must not bind (`banned-import`
@@ -550,8 +551,8 @@ impl RulePackRule {
     }
 }
 
-/// A declarative rule pack loaded from a standalone JSON or JSONC file listed
-/// in the `rulePacks` config key.
+/// A declarative rule pack loaded from a standalone JSON or JSONC file or
+/// embedded inline in the `rulePacks` config key.
 ///
 /// Rule packs are pure data: loading a pack never executes project code. They
 /// encode project-specific policy (banned calls, banned imports, and
@@ -643,6 +644,7 @@ pub fn load_rule_packs(
     pack_refs: &[RulePackRef],
 ) -> Result<Vec<RulePackDef>, Vec<RulePackError>> {
     let mut packs = Vec::new();
+    let mut pack_sources: Vec<String> = Vec::new();
     let mut errors = Vec::new();
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
 
@@ -654,7 +656,11 @@ pub fn load_rule_packs(
                 let path = root.join(path_str);
                 let key = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 if seen_paths.insert(key.clone()) {
+                    let before = packs.len();
                     load_one_rule_pack(root, path_str, &canonical_root, &mut packs, &mut errors);
+                    if packs.len() > before {
+                        pack_sources.push(path_str.clone());
+                    }
                 } else if repeated_paths.insert(key) {
                     errors.push(RulePackError {
                         path,
@@ -663,17 +669,19 @@ pub fn load_rule_packs(
                 }
             }
             RulePackRef::Inline(def) => {
-                let label = root.join(entry.source_label());
+                let source = entry.source_label();
+                let label = root.join(&source);
                 let before = errors.len();
                 validate_pack(def, &label, &mut errors);
                 if errors.len() == before {
                     packs.push((**def).clone());
+                    pack_sources.push(source);
                 }
             }
         }
     }
 
-    push_duplicate_pack_name_errors(root, &packs, &mut errors);
+    push_duplicate_pack_name_errors(root, &packs, &pack_sources, &mut errors);
 
     if errors.is_empty() {
         Ok(packs)
@@ -904,17 +912,18 @@ fn load_one_rule_pack(
 fn push_duplicate_pack_name_errors(
     root: &Path,
     packs: &[RulePackDef],
+    pack_sources: &[String],
     errors: &mut Vec<RulePackError>,
 ) {
-    let mut seen_names: FxHashSet<&str> = FxHashSet::default();
-    for pack in packs {
-        if !seen_names.insert(pack.name.as_str()) {
+    let mut seen_names: rustc_hash::FxHashMap<&str, &str> = rustc_hash::FxHashMap::default();
+    for (pack, source) in packs.iter().zip(pack_sources.iter()) {
+        if let Some(first_source) = seen_names.insert(pack.name.as_str(), source.as_str()) {
             errors.push(RulePackError {
-                path: root.to_path_buf(),
+                path: root.join(source),
                 message: format!(
-                    "rule pack name '{}' is declared by more than one pack; pack names must be \
+                    "rule pack name '{}' is declared by both '{}' and '{}'; pack names must be \
                      unique because findings are identified as '<pack>/<rule-id>'",
-                    pack.name
+                    pack.name, first_source, source
                 ),
             });
         }

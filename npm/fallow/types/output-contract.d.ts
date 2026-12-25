@@ -31695,6 +31695,15 @@ patterns: string[]
  */
 allowed_names?: string[]
 /**
+ * Imported names that a `banned-import` rule forbids from its patterns.
+ */
+denied_names?: string[]
+/**
+ * Whether a `banned-import` rule also matches subpaths of its patterns.
+ * Omitted when `true` (the default) or for non-`banned-import` rules.
+ */
+match_subpaths?: boolean
+/**
  * Producer locations permitted by a proof producer rule.
  */
 allowed_files?: string[]

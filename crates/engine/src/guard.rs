@@ -338,6 +338,8 @@ fn guard_banned_dependency_rules(
                 kind: "banned-dependency".to_owned(),
                 patterns: vec![rule.key.clone()],
                 allowed_names: Vec::new(),
+                denied_names: Vec::new(),
+                match_subpaths: None,
                 allowed_files: Vec::new(),
                 proof_kinds: Vec::new(),
                 message,
@@ -425,6 +427,9 @@ fn guard_policy_rule(
         kind: rule.kind.as_str().to_string(),
         patterns: rule_patterns(rule),
         allowed_names: rule.allow_names.clone(),
+        denied_names: rule.deny_names.clone(),
+        match_subpaths: (rule.kind == RulePackRuleKind::BannedImport && !rule.match_subpaths)
+            .then_some(false),
         allowed_files: rule.allowed_files.clone(),
         proof_kinds: rule.proof_kinds.clone(),
         message: rule.message.clone(),
@@ -757,6 +762,27 @@ mod tests {
 
         assert_eq!(report.files[0].path, "src/missing.ts");
         assert!(!report.files[0].exists);
+    }
+
+    #[test]
+    fn guard_reports_banned_import_denied_names_and_match_subpaths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(temp.path().join("src")).expect("create src");
+        fs::write(temp.path().join("src/index.ts"), "export const a = 1;\n").expect("write");
+
+        let mut banned = rule("no-effect-root-sync", RulePackRuleKind::BannedImport);
+        banned.specifiers = vec!["effect".to_string()];
+        banned.deny_names = vec!["runSync".to_string()];
+        banned.match_subpaths = false;
+        let mut config = resolve(temp.path(), |_| {});
+        config.rule_packs = vec![pack(vec![banned])];
+
+        let report = build_guard_report(&config, &["src/index.ts".to_string()]).expect("report");
+        assert_eq!(report.files[0].policy_rules.len(), 1);
+        let policy = &report.files[0].policy_rules[0];
+        assert_eq!(policy.patterns, vec!["effect"]);
+        assert_eq!(policy.denied_names, vec!["runSync"]);
+        assert_eq!(policy.match_subpaths, Some(false));
     }
 
     #[test]

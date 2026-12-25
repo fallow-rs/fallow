@@ -16,7 +16,7 @@ use crate::protocol::{
     SHUTDOWN_GRACE, StdoutLine, WorkerEnvelope, WorkerInputs, WorkerManifest, WorkerPayload,
     WorkerRuntimeInfo, WorkspaceHint, read_bounded_line,
 };
-use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime_cached};
+use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime};
 use crate::worker_install::{WorkerInstallDir, install_worker};
 
 const MAX_STDERR_BYTES: usize = 16 * 1024;
@@ -292,14 +292,9 @@ fn recv_frame_with_deadline(
     }
 }
 
-fn resolve_supported_runtime(
-    install_dir: &WorkerInstallDir,
-) -> Result<(fallow_process::js_runtime::JsRuntime, (u32, u32)), WorkerError> {
-    let cache_dir = match install_dir {
-        WorkerInstallDir::Cache(dir) => Some(dir.as_path()),
-        WorkerInstallDir::Ephemeral => None,
-    };
-    match find_supported_runtime_cached(cache_dir) {
+fn resolve_supported_runtime()
+-> Result<(fallow_process::js_runtime::JsRuntime, (u32, u32)), WorkerError> {
+    match find_supported_runtime() {
         RuntimeLookup::Found {
             runtime,
             parsed_version,
@@ -347,7 +342,7 @@ fn resolve_supported_runtime(
 /// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
 /// to start, the config throws or returns an invalid export, or evaluation times out.
 pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
-    let (runtime, parsed_version) = resolve_supported_runtime(&request.install_dir)?;
+    let (runtime, parsed_version) = resolve_supported_runtime()?;
 
     let installed = install_worker(&request.install_dir).map_err(|message| WorkerError {
         kind: WorkerErrorKind::Protocol,

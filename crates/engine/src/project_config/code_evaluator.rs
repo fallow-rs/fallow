@@ -242,7 +242,7 @@ fn literal_dir_prefix(pattern: &str) -> String {
     let segments: Vec<&str> = norm.split('/').collect();
     let mut literal = Vec::new();
     for seg in segments.iter().take(segments.len().saturating_sub(1)) {
-        if seg.is_empty() || seg.contains(['*', '?', '[', '{']) {
+        if seg.is_empty() || *seg == "." || *seg == ".." || seg.contains(['*', '?', '[', '{']) {
             break;
         }
         literal.push(*seg);
@@ -290,37 +290,62 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
             walk_glob_dir(root, "", &include_matchers, &exclude_matchers, &mut matches);
         } else {
             let segs: Vec<&str> = walk_prefix.split('/').collect();
-            if segs.iter().any(|s| matches!(*s, "node_modules" | ".git")) {
-                continue;
+            if let Some(start) = resolve_walk_prefix_dir(root, &segs, &exclude_matchers) {
+                walk_glob_dir(
+                    &start,
+                    &walk_prefix,
+                    &include_matchers,
+                    &exclude_matchers,
+                    &mut matches,
+                );
             }
-            let mut acc = String::new();
-            let mut excluded = false;
-            for seg in &segs {
-                if !acc.is_empty() {
-                    acc.push('/');
-                }
-                acc.push_str(seg);
-                if exclude_matchers.iter().any(|m| m.is_match(&acc)) {
-                    excluded = true;
-                    break;
-                }
-            }
-            if excluded {
-                continue;
-            }
-            let start = segs.iter().fold(root.to_path_buf(), |p, seg| p.join(seg));
-            walk_glob_dir(
-                &start,
-                &walk_prefix,
-                &include_matchers,
-                &exclude_matchers,
-                &mut matches,
-            );
         }
     }
     matches.sort();
     matches.dedup();
     sha256_hex(matches.join("\0").as_bytes())
+}
+
+/// Descend a literal glob prefix one segment at a time via `read_dir`,
+/// requiring an exact case-sensitive real directory (never a symlink).
+fn resolve_walk_prefix_dir(
+    root: &Path,
+    segs: &[&str],
+    exclude_matchers: &[globset::GlobMatcher],
+) -> Option<PathBuf> {
+    let mut cur_dir = root.to_path_buf();
+    let mut acc = String::new();
+    for seg in segs {
+        if matches!(*seg, "node_modules" | ".git") {
+            return None;
+        }
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        if exclude_matchers.iter().any(|m| m.is_match(&acc)) {
+            return None;
+        }
+        let entries = std::fs::read_dir(&cur_dir).ok()?;
+        let mut found = false;
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if entry.file_name().to_str() == Some(*seg)
+                && file_type.is_dir()
+                && !file_type.is_symlink()
+            {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return None;
+        }
+        cur_dir = cur_dir.join(seg);
+    }
+    Some(cur_dir)
 }
 
 fn walk_glob_dir(

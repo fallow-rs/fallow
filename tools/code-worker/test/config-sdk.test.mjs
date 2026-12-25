@@ -25,14 +25,13 @@ test("fallow/config helpers are zero-mutation identity functions", () => {
 });
 
 test("generated npm/fallow/types/config.d.ts typechecks under strict tsc with as const and inline rulePacks", () => {
-  const tscBin = path.join(
-    REPO_ROOT,
-    "editors/vscode/node_modules/.bin",
-    process.platform === "win32" ? "tsc.cmd" : "tsc",
-  );
-  if (!fs.existsSync(tscBin)) {
-    return;
-  }
+  const binName = process.platform === "win32" ? "tsc.cmd" : "tsc";
+  const candidates = [
+    path.join(REPO_ROOT, "node_modules/.bin", binName),
+    path.join(REPO_ROOT, "editors/vscode/node_modules/.bin", binName),
+  ];
+  const tscBin = candidates.find((candidate) => fs.existsSync(candidate));
+  assert.ok(tscBin, `expected tsc binary at one of: ${candidates.join(", ")}`);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-config-sdk-tsc-"));
   try {
     fs.writeFileSync(
@@ -58,13 +57,35 @@ test("generated npm/fallow/types/config.d.ts typechecks under strict tsc with as
   defineRule,
   type CodeConfigContext,
   type CodeConfigInput,
+  type CustomRule,
 } from "${configDtsImport}";
 
 const entries = ["src/index.ts", "src/worker.ts"] as const;
+const tags = ["public"] as const;
+const sharedState = [["window", "analyticsQueue"]] as const;
+const allowedCycles = [
+  ["src/a.ts", "src/b.ts"],
+  ["src/c.ts", "src/d.ts", "src/e.ts"],
+] as const;
+
+interface MyCustomRule extends CustomRule {
+  readonly namespace: "custom";
+  readonly id: "typed-interface";
+}
+
+const typedRule: MyCustomRule = {
+  namespace: "custom",
+  id: "typed-interface",
+  severity: "warn",
+  files: ["src/**"] as const,
+};
 
 export const staticConfig: CodeConfigInput = defineConfig({
   entry: entries,
   ignorePatterns: ["dist/**"] as const,
+  keepExportTags: tags,
+  sharedStateAllowlist: sharedState,
+  circularDependencies: { allow: allowedCycles },
   framework: [
     definePlugin({
       name: "workspace-routes",
@@ -93,6 +114,7 @@ export const staticConfig: CodeConfigInput = defineConfig({
       ],
     },
   ],
+  customRules: [defineRule(typedRule), defineRule({ namespace: "team", id: "no-raw-sql" })],
 });
 
 export const factoryConfig = defineConfig(async (ctx) => {
@@ -103,7 +125,20 @@ export const factoryConfig = defineConfig(async (ctx) => {
   };
 });
 
-export const rule = defineRule({ namespace: "custom", id: "check" });
+export const parameterlessAsyncFactory = defineConfig(async () => ({
+  rules: { "unused-export": "warn" },
+  rulePacks: [
+    {
+      version: 1,
+      name: "async-inline",
+      rules: [{ id: "no-foo", kind: "banned-import", specifiers: ["foo"] }],
+    },
+  ],
+}));
+
+export const parameterlessSyncFactory = defineConfig(() => ({
+  rules: { "unused-export": "error" },
+}));
 `,
     );
     execFileSync(tscBin, ["-p", path.join(tmpDir, "tsconfig.json")], {

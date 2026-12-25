@@ -72,30 +72,51 @@ export interface CodePlugin extends ExternalPluginDef {
   ): PluginContribution | undefined | Promise<PluginContribution | undefined>;
 }
 
+export interface CustomRule {
+  readonly namespace: string;
+  readonly id: string;
+  readonly severity?: Severity;
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly message?: string;
+  readonly check?: (...args: readonly unknown[]) => unknown;
+}
+
 export interface CodeConfigInput extends Omit<FallowConfig, "framework"> {
   readonly framework?: readonly (ExternalPluginDef | CodePlugin)[];
+  readonly customRules?: readonly CustomRule[];
 }
 
 export type CodeConfigFactory = (
   ctx: CodeConfigContext,
 ) => CodeConfigInput | Promise<CodeConfigInput>;
 
-export declare function defineConfig(config: CodeConfigInput): CodeConfigInput;
 export declare function defineConfig(factory: CodeConfigFactory): CodeConfigFactory;
+export declare function defineConfig(config: CodeConfigInput): CodeConfigInput;
 
 export declare function definePlugin(plugin: CodePlugin): CodePlugin;
 
-export declare function defineRule<T extends Record<string, unknown>>(rule: T): T;
+export declare function defineRule<T extends CustomRule>(rule: T): T;
 `;
 
 /**
- * Convert generated mutable array annotations (`T[]`, `(A | B)[]`) to
- * `readonly` arrays so `as const` config literals typecheck cleanly.
+ * Convert generated mutable array and tuple-array annotations (`T[]`,
+ * `(A | B)[]`, `[A, B][]`, `= T[]`) on declaration lines to `readonly` arrays
+ * so `as const` config literals typecheck cleanly.
  */
 function makeArraysReadonly(dts) {
   return dts
-    .replace(/:\s*(\([^)]+\)|[A-Za-z0-9_$.<>]+)\[\]/g, ": readonly $1[]")
-    .replace(/\|\s*(\([^)]+\)|[A-Za-z0-9_$.<>]+)\[\]/g, "| readonly $1[]");
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trimStart();
+      if (trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("//")) {
+        return line;
+      }
+      return line
+        .replace(/([:|=&]\s*)(\[[^\n;]*?\])\[\]/g, "$1readonly (readonly $2)[]")
+        .replace(/([:|=&]\s*)(\([^)]+\)|[A-Za-z0-9_$.<>]+)\[\]/g, "$1readonly $2[]");
+    })
+    .join("\n");
 }
 
 async function generate() {

@@ -277,3 +277,49 @@ test("ctx.fs.glob compiles brace wildcards, character classes, and excludes", as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ctx.fs.glob literal prefix pruning rejects symlinks, case mismatch, and dot segments", async () => {
+  const dir = makeTempProject();
+  const outside = makeTempProject();
+  try {
+    fs.mkdirSync(path.join(dir, "src/real"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/real/a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(outside, "secret.ts"), "export const s = 1;\n");
+    fs.symlinkSync(outside, path.join(dir, "src/link"), "dir");
+    fs.symlinkSync(path.join(dir, "src/real"), path.join(dir, "src/alias"), "dir");
+
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const realMatch = await ctx.fs.glob("src/real/*.ts");
+  const outsideLink = await ctx.fs.glob("src/link/*.ts");
+  const insideLink = await ctx.fs.glob("src/alias/*.ts");
+  const wrongCase = await ctx.fs.glob("SRC/real/*.ts");
+  const dotSegment = await ctx.fs.glob("src/./real/*.ts");
+  return {
+    entry: [
+      ...realMatch,
+      "|",
+      ...outsideLink,
+      "|",
+      ...insideLink,
+      "|",
+      ...wrongCase,
+      "|",
+      ...dotSegment,
+    ],
+  };
+};
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result frame: ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, ["src/real/a.ts", "|", "|", "|", "|"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

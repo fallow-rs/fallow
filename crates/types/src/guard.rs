@@ -71,6 +71,13 @@ pub struct GuardPolicyRule {
     /// Imported names that a `banned-import` rule still allows from its patterns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_names: Vec<String>,
+    /// Imported names that a `banned-import` rule forbids from its patterns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub denied_names: Vec<String>,
+    /// Whether a `banned-import` rule also matches subpaths of its patterns.
+    /// Omitted when `true` (the default) or for non-`banned-import` rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_subpaths: Option<bool>,
     /// Producer locations permitted by a proof producer rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_files: Vec<String>,
@@ -124,6 +131,8 @@ mod tests {
                     kind: "banned-effect".to_string(),
                     patterns: vec!["network".to_string()],
                     allowed_names: vec![],
+                    denied_names: vec![],
+                    match_subpaths: None,
                     allowed_files: vec![],
                     proof_kinds: vec![],
                     message: Some("Inject effects via ports.".to_string()),

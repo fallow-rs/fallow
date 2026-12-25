@@ -86,7 +86,7 @@ export type KeepExportTag = "public" | "internal" | "alpha" | "beta" | "@public"
  *
  * All four tags are enabled by default, so tagged exports are not reported as unused and count as public API for re-exports that forward them. Tags omitted from this list are checked like untagged exports: set `["public"]` if `@internal`, `@alpha`, and `@beta` mark internal code (such as `/** @internal Exported for tests. * /`), or `[]` to check `@public` exports too. `@expected-unused` is always active and cannot be configured.
  */
-export type KeepExportTags = KeepExportTag[];
+export type KeepExportTags = readonly KeepExportTag[];
 /**
  * Mutation operator name (kebab-case).
  *
@@ -270,7 +270,7 @@ export type IgnoreExportsUsedInFileConfig = boolean | IgnoreExportsUsedInFileByK
  * This interface was referenced by `FallowConfig`'s JSON-Schema
  * via the `definition` "KeepExportTags".
  */
-export type KeepExportTags1 = KeepExportTag[];
+export type KeepExportTags1 = readonly KeepExportTag[];
 /**
  * Test runner used by `fallow mutation`.
  *
@@ -529,7 +529,7 @@ export interface FallowConfig {
   /**
    * Global slots excluded from `fallow architecture --shared-state` (default: `[]`). Each entry is an exact pair of a global root (`window`, `globalThis`, `self`, or `global`) and a direct property name, for example `["window", "analyticsQueue"]`.
    */
-  sharedStateAllowlist?: [string, string][];
+  sharedStateAllowlist?: readonly (readonly [string, string])[];
   security?: SecurityConfig;
   fix?: FixConfig;
   resolve?: ResolveConfig;
@@ -2639,7 +2639,7 @@ export interface CircularDependenciesConfig {
    *
    * If a `fallow-ignore-next-line circular-dependency` comment sits on an accepted cycle, it becomes a stale suppression; remove the comment when adding the entry here.
    */
-  allow?: [string, string, ...string[]][];
+  allow?: readonly (readonly [string, string, ...string[]])[];
 }
 /**
  * Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).
@@ -2956,8 +2956,8 @@ export interface PerAnalysisProductionConfig {
   ignore?: readonly string[];
 }
 /**
- * A declarative rule pack loaded from a standalone JSON or JSONC file listed
- * in the `rulePacks` config key.
+ * A declarative rule pack loaded from a standalone JSON or JSONC file or
+ * embedded inline in the `rulePacks` config key.
  *
  * Rule packs are pure data: loading a pack never executes project code. They
  * encode project-specific policy (banned calls, banned imports, and
@@ -3082,9 +3082,10 @@ export interface RulePackRule {
    *
    * A nonempty list changes `matched` to `<specifier>: <binding>`, so it
    * changes the baseline keys of the rule. Empty or absent keeps the raw
-   * specifier. For a deny list, use `banned-call` with `three.Mesh`.
-   * `banned-call` reports calls and `new` expressions. It does not report the
-   * import, a re-export, `extends Mesh` or a value reference.
+   * specifier. For an import deny list, use `denyNames`. For a call-site
+   * ban, use `banned-call` with `three.Mesh`. `banned-call` reports calls
+   * and `new` expressions; it does not report imports, re-exports,
+   * `extends Mesh`, or value references.
    */
   allowNames?: readonly string[];
   /**
@@ -5774,7 +5775,7 @@ export interface CircularDependenciesConfig1 {
    *
    * If a `fallow-ignore-next-line circular-dependency` comment sits on an accepted cycle, it becomes a stale suppression; remove the comment when adding the entry here.
    */
-  allow?: [string, string, ...string[]][];
+  allow?: readonly (readonly [string, string, ...string[]])[];
 }
 /**
  * Options for projects that use the Effect library.
@@ -6881,17 +6882,28 @@ export interface CodePlugin extends ExternalPluginDef {
   ): PluginContribution | undefined | Promise<PluginContribution | undefined>;
 }
 
+export interface CustomRule {
+  readonly namespace: string;
+  readonly id: string;
+  readonly severity?: Severity;
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly message?: string;
+  readonly check?: (...args: readonly unknown[]) => unknown;
+}
+
 export interface CodeConfigInput extends Omit<FallowConfig, "framework"> {
   readonly framework?: readonly (ExternalPluginDef | CodePlugin)[];
+  readonly customRules?: readonly CustomRule[];
 }
 
 export type CodeConfigFactory = (
   ctx: CodeConfigContext,
 ) => CodeConfigInput | Promise<CodeConfigInput>;
 
-export declare function defineConfig(config: CodeConfigInput): CodeConfigInput;
 export declare function defineConfig(factory: CodeConfigFactory): CodeConfigFactory;
+export declare function defineConfig(config: CodeConfigInput): CodeConfigInput;
 
 export declare function definePlugin(plugin: CodePlugin): CodePlugin;
 
-export declare function defineRule<T extends Record<string, unknown>>(rule: T): T;
+export declare function defineRule<T extends CustomRule>(rule: T): T;

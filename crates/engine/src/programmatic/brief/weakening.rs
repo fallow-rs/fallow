@@ -362,9 +362,7 @@ fn is_config_file(path: &Path) -> bool {
 /// Whether the base text of the config at `config_rel` lists a rule pack
 /// whose merge-base text names a proof producer kind.
 fn base_loads_proof_pack(scan: TrustedScan<'_>, config_rel: &str, text: &str) -> bool {
-    if fallow_config::is_code_config_path(Path::new(config_rel))
-        || text.contains(PROOF_PRODUCER_KIND)
-    {
+    if fallow_config::is_code_config_path(Path::new(config_rel)) {
         return text.contains(PROOF_PRODUCER_KIND);
     }
     let is_toml = Path::new(config_rel)

@@ -355,10 +355,10 @@ function literalDirPrefix(pattern) {
   const segments = norm.split("/");
   const literal = [];
   // Keep every leading literal directory segment (never the final segment,
-  // which can be a literal file name).
+  // which can be a literal file name). Stop before `.`, `..`, or glob tokens.
   for (let i = 0; i < segments.length - 1; i += 1) {
     const seg = segments[i];
-    if (!seg || /[*?[{]/.test(seg)) {
+    if (!seg || seg === "." || seg === ".." || /[*?[{]/.test(seg)) {
       break;
     }
     literal.push(seg);
@@ -510,25 +510,45 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
         }
       }
 
+      /**
+       * Descend a literal walk prefix one segment at a time via `readdir`,
+       * requiring an exact case-sensitive real directory (never a symlink).
+       */
+      async function resolveWalkPrefixDir(segs) {
+        let curDir = canonicalRoot;
+        let acc = "";
+        for (const seg of segs) {
+          if (skipDirNames.has(seg)) {
+            return null;
+          }
+          acc = acc ? `${acc}/${seg}` : seg;
+          if (excludeMatchers.some((re) => re.test(acc))) {
+            return null;
+          }
+          let entries;
+          try {
+            entries = await fsp.readdir(curDir, { withFileTypes: true });
+          } catch {
+            return null;
+          }
+          const matched = entries.find(
+            (entry) => entry.name === seg && entry.isDirectory() && !entry.isSymbolicLink(),
+          );
+          if (!matched) {
+            return null;
+          }
+          curDir = path.join(curDir, seg);
+        }
+        return curDir;
+      }
+
       for (const walkPrefix of dedupeWalkRoots(list)) {
         if (walkPrefix) {
           const segs = walkPrefix.split("/");
-          if (segs.some((seg) => skipDirNames.has(seg))) {
-            continue;
+          const startDir = await resolveWalkPrefixDir(segs);
+          if (startDir !== null) {
+            await walk(startDir, walkPrefix);
           }
-          let excluded = false;
-          let acc = "";
-          for (const seg of segs) {
-            acc = acc ? `${acc}/${seg}` : seg;
-            if (excludeMatchers.some((re) => re.test(acc))) {
-              excluded = true;
-              break;
-            }
-          }
-          if (excluded) {
-            continue;
-          }
-          await walk(path.join(canonicalRoot, ...segs), walkPrefix);
         } else {
           await walk(canonicalRoot, "");
         }
