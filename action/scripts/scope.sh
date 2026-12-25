@@ -151,8 +151,18 @@ fallow_config_fingerprint() {
   local raw fp
   [ -z "${2:-}" ] || show+=(--config "$2")
   # The command needs no token. The analysis reports an invalid config, so the
-  # message is discarded here.
-  raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null) || return 1
+  # message is discarded here. Force code config execution off on untrusted
+  # events before running `fallow config show`.
+  local code_cfg="${FALLOW_CODE_CONFIG:-}"
+  case "${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}" in
+    ""|push|pull_request|workflow_dispatch|schedule|merge_group|dynamic) ;;
+    *) code_cfg=deny ;;
+  esac
+  if [ -n "$code_cfg" ]; then
+    raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN FALLOW_CODE_CONFIG="$code_cfg" fallow "${show[@]}" 2> /dev/null) || return 1
+  else
+    raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null) || return 1
+  fi
   if fp=$(printf '%s\n' "$raw" | jq -er '.config_fingerprint | strings | select(length > 0)' 2> /dev/null); then
     printf '%s\n' "$fp"
     return 0
