@@ -1148,6 +1148,10 @@ fn a_static_factory_call_follows_the_import_and_not_a_parameter() {
             "import type { Store } from './s'; async () => { const { Store } = await import('./s'); const s = Store.create(); s.save(); };",
             1,
         ),
+        (
+            "import { Store } from './s'; async () => { const { Store } = await import('./s'); const s = Store.create(); s.save(); };",
+            1,
+        ),
     ] {
         let info = parse_source(source);
         assert_eq!(factory_call_member_facts(&info).len(), reads, "{source}");

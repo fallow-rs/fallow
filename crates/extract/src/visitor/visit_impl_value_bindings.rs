@@ -446,13 +446,79 @@ impl ModuleInfoExtractor {
     /// Whether a parameter or a nested local hides the import `name`, so that
     /// a call of `name` is not a call of the imported factory. A type-only
     /// import has no value to hide: next to `import type { Store }`, the local
-    /// `const { Store } = await import('./store')` is the class.
+    /// `const { Store } = await import('./store')` is the class. A nested
+    /// binding that loads the export again does not hide it.
     fn factory_import_is_shadowed(&self, name: &str) -> bool {
-        self.nested_binding_shadows(name)
+        self.nested_binding_replaces_import(name)
             && (self
                 .imports_for_local(name)
                 .any(|import| !import.is_type_only)
                 || self.markup_imports_factory(name))
+    }
+
+    /// Whether the innermost nested binding of `name` holds another value than
+    /// the import of that name.
+    fn nested_binding_replaces_import(&self, name: &str) -> bool {
+        self.is_catch_param_name(name)
+            || self
+                .nested_declaration_stack
+                .iter()
+                .rposition(|scope| scope.contains(name))
+                .and_then(|frame| self.scoped_import_reloads.get(frame))
+                .is_some_and(|reloads| !reloads.contains(name))
+    }
+
+    /// Record the declarators of `var` that can hold the value of the import
+    /// with the same name. The module of the read does not matter, because a
+    /// helper can load it.
+    pub(super) fn record_import_reloads(&mut self, var: &VariableDeclaration<'_>) {
+        if self.namespace_depth > 0 || self.scoped_import_reloads.is_empty() {
+            return;
+        }
+        let mut reloads = Vec::new();
+        for declarator in &var.declarations {
+            match &declarator.id {
+                BindingPattern::BindingIdentifier(id) => {
+                    let name = id.name.as_str();
+                    let is_reload = match &declarator.init {
+                        None => self.imports_property(name, None),
+                        Some(init) => loaded_property(init)
+                            .is_some_and(|property| self.imports_property(name, Some(property))),
+                    };
+                    if is_reload {
+                        reloads.push(name.to_string());
+                    }
+                }
+                pattern => {
+                    let mut reads = Vec::new();
+                    property_reads(pattern, &mut reads);
+                    for (property, local) in reads {
+                        if self.imports_property(&local, Some(&property)) {
+                            reloads.push(local);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(frame) = self.scoped_import_reloads.last_mut() {
+            frame.extend(reloads);
+        }
+    }
+
+    fn imports_property(&self, local: &str, property: Option<&str>) -> bool {
+        self.imports_for_local(local).any(|import| {
+            if import.is_type_only {
+                return false;
+            }
+            match property {
+                None => true,
+                Some(property) => match import.imported_name() {
+                    ImportedName::Named(name) => name == property,
+                    ImportedName::Default => property == "default",
+                    _ => false,
+                },
+            }
+        })
     }
 
     /// Whether `name` in `name.create()` is not the import or class of that
@@ -1040,5 +1106,50 @@ impl ModuleInfoExtractor {
                 self.record_path_relative_binding(id.name.as_str(), None);
             }
         }
+    }
+}
+
+/// The module property that an initializer reads: `x` for
+/// `(await import("./m")).x`, `require("./m").x` and `load().then((m) => m.x)`,
+/// and `default` for `require("./m")`.
+fn loaded_property<'e>(init: &'e Expression<'_>) -> Option<&'e str> {
+    match init.get_inner_expression() {
+        Expression::AwaitExpression(awaited) => loaded_property(&awaited.argument),
+        Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
+        Expression::CallExpression(call) if call.common_js_require().is_some() => Some("default"),
+        Expression::CallExpression(call) => match (&call.callee, call.arguments.first()) {
+            (
+                Expression::StaticMemberExpression(callee),
+                Some(Argument::ArrowFunctionExpression(callback)),
+            ) if callee.property.name == "then" => loaded_property(callback.get_expression()?),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Collect the `(property, local)` pairs that a pattern reads, at each depth.
+fn property_reads(pattern: &BindingPattern<'_>, reads: &mut Vec<(String, String)>) {
+    match pattern {
+        BindingPattern::ObjectPattern(object) => {
+            for prop in &object.properties {
+                if let Some(key) = prop.key.static_name()
+                    && let Some(local) = prop.value.get_identifier_name()
+                {
+                    reads.push((key.text().into_owned(), local.to_string()));
+                } else {
+                    property_reads(&prop.value, reads);
+                }
+            }
+        }
+        BindingPattern::ArrayPattern(array) => {
+            for element in array.elements.iter().flatten() {
+                property_reads(element, reads);
+            }
+        }
+        BindingPattern::AssignmentPattern(assign) => {
+            property_reads(&assign.left, reads);
+        }
+        BindingPattern::BindingIdentifier(_) => {}
     }
 }

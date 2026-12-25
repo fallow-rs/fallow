@@ -1515,3 +1515,67 @@ fn plain_object_calls_do_not_exhaust_factory_candidate_cap() {
         "plain object method calls must not fill the factory candidate cap before string()"
     );
 }
+
+/// Whether `body` in an async function records the read of `save` on the
+/// result of the imported `createStore`.
+fn records_store_read(import: &str, body: &str) -> bool {
+    let info = parse_source(&format!("{import}\nasync () => {{ {body} }};"));
+    info.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            SemanticFact::FactoryFnMemberAccess(access)
+                if access.callee_name == "createStore" && access.member == "save"
+        )
+    })
+}
+
+#[test]
+fn a_factory_that_a_scope_loads_again_keeps_its_reads() {
+    let named = "import { createStore } from './s';";
+    for load in [
+        "const { createStore } = await import('./s');",
+        "const { createStore } = require('./s');",
+        "const { createStore } = await vi.importActual('./s');",
+        "const { createStore = null } = await load();",
+        "const [{ createStore }] = await Promise.all([load()]);",
+        "const createStore = (await import('./s')).createStore;",
+        "const createStore = require('./s').createStore;",
+        "const createStore = await import('./s').then((m) => m.createStore);",
+        "let createStore; before(() => { createStore = load(); });",
+    ] {
+        let body = format!("{load} createStore().save();");
+        assert!(records_store_read(named, &body), "{body}");
+    }
+    let nested =
+        "const { createStore } = await import('./s'); const f = () => { createStore().save(); };";
+    assert!(records_store_read(named, nested), "{nested}");
+    for load in [
+        "const { default: createStore } = await import('./s');",
+        "const createStore = require('./s');",
+    ] {
+        let body = format!("{load} createStore().save();");
+        assert!(
+            records_store_read("import createStore from './s';", &body),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_binding_with_another_value_hides_the_factory_import() {
+    for body in [
+        "[].map((createStore) => { createStore().save(); });",
+        "[].map(({ createStore }) => { createStore().save(); });",
+        "const createStore = vi.fn(); createStore().save();",
+        "function createStore() { return {}; } createStore().save();",
+        "const { other: createStore } = await import('./s'); createStore().save();",
+        "for (const createStore of []) { createStore().save(); }",
+        "try {} catch (createStore) { createStore().save(); }",
+        "const { createStore } = await import('./s'); [].map((createStore) => { createStore().save(); });",
+    ] {
+        assert!(
+            !records_store_read("import { createStore } from './s';", body),
+            "{body}"
+        );
+    }
+}

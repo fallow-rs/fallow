@@ -1237,6 +1237,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// provably hold no class instance, such as `const service = { m() {} }` or
     /// a parameter `service: number`.
     scoped_non_instance_bindings: Vec<FxHashSet<String>>,
+    /// Per `nested_declaration_stack` frame: the names declared there that can
+    /// hold the value of the import with the same name.
+    scoped_import_reloads: Vec<FxHashSet<String>>,
     /// The reads in `member_accesses` whose receiver root is one of those
     /// shadows or a nested shadow of a module alias. `resolve_bound_member_accesses`
     /// does not resolve them through the module-flat class bindings.

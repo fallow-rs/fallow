@@ -443,7 +443,9 @@ error by suppressing a downstream detector.
   `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,
   Vue with `<script setup>` and Astro. The callee must be a named or default
   import. A template local, a parameter or a catch parameter with the name of
-  the import hides it, in a script too. A type-only import has no value to
+  the import hides it, in a script too. A nested `const` or `let` does not hide
+  it when it reads the same export again, or when it has no initializer. A
+  type-only import has no value to
   hide. A name that the Svelte instance script declares hides the same name of
   the module script.
 - A name with different bindings in a module resolves in lexical scope, so the
