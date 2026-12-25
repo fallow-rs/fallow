@@ -303,21 +303,42 @@ fn build_clone_group_with_sources(
     min_lines: usize,
     skip_local: bool,
 ) -> Option<CloneGroup> {
-    let mut ranges = Vec::with_capacity(rg.instances.len());
+    let mut raw_ranges = Vec::with_capacity(rg.instances.len());
     for &(file_id, offset) in &rg.instances {
         let file = &files[file_id];
         if let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) {
             let Some(source) = source_for(file, &loaded_sources[file_id]) else {
                 continue;
             };
-            ranges.push(CloneRange {
+            let next_token_start = file.span(offset + rg.length).map(|span| span.start);
+            raw_ranges.push(RawCloneRange {
+                file_id,
                 file,
                 source,
-                start: SourcePosition::at(source, start as usize, &line_tables[file_id]),
-                end: SourcePosition::at(source, end as usize, &line_tables[file_id]),
+                start,
+                end,
+                next_token_start,
             });
         }
     }
+    extend_ranges_to_closing_function_braces(&mut raw_ranges);
+    let mut ranges: Vec<CloneRange<'_>> = raw_ranges
+        .into_iter()
+        .map(|range| CloneRange {
+            file: range.file,
+            source: range.source,
+            start: SourcePosition::at(
+                range.source,
+                range.start as usize,
+                &line_tables[range.file_id],
+            ),
+            end: SourcePosition::at(
+                range.source,
+                range.end as usize,
+                &line_tables[range.file_id],
+            ),
+        })
+        .collect();
     let line_count = ranges
         .iter()
         .map(|range| range.end.line - range.start.line + 1)
@@ -343,6 +364,71 @@ fn build_clone_group_with_sources(
         similarity: None,
         ..Default::default()
     })
+}
+
+struct RawCloneRange<'a> {
+    file_id: usize,
+    file: &'a FileData,
+    source: &'a str,
+    start: u32,
+    end: u32,
+    next_token_start: Option<u32>,
+}
+
+/// Extend every instance to include closing `}` characters of functions that
+/// started inside the clone and have no remaining tokens after the clone.
+///
+/// Function bodies do not emit brace tokens, so a clone covering a full
+/// function otherwise stops at the last statement and misses the closing line.
+fn extend_ranges_to_closing_function_braces(ranges: &mut [RawCloneRange<'_>]) {
+    if ranges.is_empty() {
+        return;
+    }
+    let mut next_ends = Vec::with_capacity(ranges.len());
+    loop {
+        next_ends.clear();
+        for range in ranges.iter() {
+            let Some(next_end) = next_closing_function_brace(
+                range.file,
+                range.source,
+                range.start,
+                range.end,
+                range.next_token_start,
+            ) else {
+                return;
+            };
+            next_ends.push(next_end);
+        }
+        for (range, next_end) in ranges.iter_mut().zip(next_ends.iter().copied()) {
+            range.end = next_end;
+        }
+    }
+}
+
+fn next_closing_function_brace(
+    file: &FileData,
+    source: &str,
+    start: u32,
+    end: u32,
+    next_token_start: Option<u32>,
+) -> Option<u32> {
+    let bytes = source.as_bytes();
+    file.file_tokens
+        .function_spans
+        .iter()
+        .filter(|span| {
+            start <= span.start
+                && span.start < end
+                && end < span.end
+                && next_token_start.is_none_or(|next_start| next_start >= span.end)
+                && span
+                    .end
+                    .checked_sub(1)
+                    .and_then(|idx| bytes.get(idx as usize))
+                    == Some(&b'}')
+        })
+        .map(|span| span.end)
+        .min()
 }
 
 struct CloneRange<'a> {

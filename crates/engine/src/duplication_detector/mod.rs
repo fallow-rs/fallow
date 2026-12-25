@@ -1084,7 +1084,7 @@ mod tests {
         {
             let path = dir.path().join(name);
             let content =
-                format!("/* {marker} */ {body}  /* {marker} */ return tripled * 4;\n}}\n");
+                format!("/* {marker} */ {body}  return tripled * 4;\n/* {marker} */ }}\n");
             std::fs::write(&path, &content).expect("write clone");
             files.push(DiscoveredFile {
                 id: FileId(index as u32),
@@ -1121,7 +1121,7 @@ mod tests {
             assert!(
                 end_line
                     .get(..instance.end_col)
-                    .is_some_and(|head| head.ends_with("tripled * 4")),
+                    .is_some_and(|head| head.ends_with('}')),
                 "end_col {} is not the byte column of the clone end in {end_line:?}",
                 instance.end_col,
             );

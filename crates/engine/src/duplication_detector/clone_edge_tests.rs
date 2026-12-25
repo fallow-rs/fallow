@@ -109,7 +109,7 @@ fn clone_does_not_start_on_a_variable_with_a_different_type_annotation() {
 
     assert_eq!(
         groups,
-        vec![vec!["a.ts:2-11".to_string(), "b.ts:2-11".to_string()]]
+        vec![vec!["a.ts:2-12".to_string(), "b.ts:2-12".to_string()]]
     );
 }
 
@@ -211,5 +211,152 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
         clone_fingerprint(&fp_a.clone_groups[0].instances),
         clone_fingerprint(&fp_b.clone_groups[0].instances),
         "clone groups with different regex literals must have distinct fingerprints"
+    );
+}
+
+#[test]
+fn copied_function_includes_closing_brace_and_last_line() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let source = "\
+export function total(items) {
+  let sum = 0;
+  for (const item of items) {
+    const price = item.price * item.quantity;
+    const discount = price * item.rate;
+    sum += price - discount;
+    log(item.name, price, discount);
+  }
+  return round(sum, 2);
+}
+";
+    let discovered: Vec<DiscoveredFile> = ["a.js", "b.js"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, source).expect("write fixture file");
+            DiscoveredFile {
+                id: FileId(u32::try_from(index).expect("small index")),
+                path,
+                size_bytes: source.len() as u64,
+            }
+        })
+        .collect();
+    let config = DuplicationConfig {
+        min_lines: 10,
+        ..DuplicationConfig::default()
+    };
+    let report = find_duplication(dir.path(), &discovered, &config);
+    assert_eq!(report.clone_groups.len(), 1);
+    let group = &report.clone_groups[0];
+    assert_eq!(group.line_count, 10);
+    for instance in &group.instances {
+        assert_eq!(instance.start_line, 1);
+        assert_eq!(instance.end_line, 10);
+        assert!(
+            instance.fragment.trim_end().ends_with('}'),
+            "expected closing brace in fragment: {:?}",
+            instance.fragment
+        );
+    }
+}
+
+#[test]
+fn clone_inside_function_body_does_not_include_enclosing_closing_brace() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let make_file = |header: &str| {
+        format!(
+            "\
+{header}
+  let sum = 0;
+  for (const item of items) {{
+    const price = item.price * item.quantity;
+    const discount = price * item.rate;
+    sum += price - discount;
+    log(item.name, price, discount);
+  }}
+  return round(sum, 2);
+}}
+"
+        )
+    };
+    let groups = line_ranges(
+        dir.path(),
+        &[
+            ("a.js", make_file("export function first(items) {")),
+            (
+                "b.js",
+                make_file("export async function second(items, extra) {"),
+            ),
+        ],
+    );
+    assert_eq!(
+        groups,
+        vec![vec!["a.js:2-9".to_string(), "b.js:2-9".to_string()]]
+    );
+}
+
+#[test]
+fn asymmetric_trailing_statement_does_not_extend_only_one_instance() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let short = "\
+export function total(items) {
+  let sum = 0;
+  for (const item of items) {
+    const price = item.price * item.quantity;
+    const discount = price * item.rate;
+    sum += price - discount;
+    log(item.name, price, discount);
+  }
+  return round(sum, 2);
+}
+";
+    let long = "\
+export function total(items) {
+  let sum = 0;
+  for (const item of items) {
+    const price = item.price * item.quantity;
+    const discount = price * item.rate;
+    sum += price - discount;
+    log(item.name, price, discount);
+  }
+  return round(sum, 2);
+  console.log(sum);
+}
+";
+    let groups = line_ranges(
+        dir.path(),
+        &[("a.js", short.to_owned()), ("b.js", long.to_owned())],
+    );
+    assert_eq!(
+        groups,
+        vec![vec!["a.js:1-9".to_string(), "b.js:1-9".to_string()]]
+    );
+}
+
+#[test]
+fn nested_copied_functions_include_all_closing_braces() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let source = "\
+export function outer(items) {
+  return function inner(multiplier) {
+    let sum = 0;
+    for (const item of items) {
+      const price = item.price * item.quantity * multiplier;
+      const discount = price * item.rate;
+      sum += price - discount;
+      log(item.name, price, discount);
+    }
+    return round(sum, 2);
+  };
+}
+";
+    let groups = line_ranges(
+        dir.path(),
+        &[("a.js", source.to_owned()), ("b.js", source.to_owned())],
+    );
+    assert_eq!(
+        groups,
+        vec![vec!["a.js:1-12".to_string(), "b.js:1-12".to_string()]]
     );
 }

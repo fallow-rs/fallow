@@ -49,7 +49,6 @@ fn compact(outcome: &mut TokenizeOutcome) {
     {
         let tokens = std::mem::take(&mut file.file_tokens.tokens);
         file.detail = super::TokenDetail::Exact(tokens.to_exact());
-        file.file_tokens.function_spans = Vec::new();
     }
 }
 
