@@ -1,4 +1,5 @@
-use std::sync::LazyLock;
+use std::cell::OnceCell;
+use std::sync::{LazyLock, OnceLock};
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,6 +66,39 @@ const TANSTACK_ROUTER_PLUGIN_NAME: &str = "tanstack-router";
 
 type UnusedExportModuleResult = (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>);
 
+/// Lazy per-file cache of exports used inside their own file.
+///
+/// Shared across passes that inspect the same files so each file is read and
+/// parsed at most once when an unreferenced export needs the check.
+pub(super) struct SameFileUsedExportsCache {
+    by_file: FxHashMap<FileId, OnceLock<FxHashSet<String>>>,
+}
+
+impl SameFileUsedExportsCache {
+    pub(super) fn new(file_ids: impl IntoIterator<Item = FileId>) -> Self {
+        Self {
+            by_file: file_ids
+                .into_iter()
+                .map(|id| (id, OnceLock::new()))
+                .collect(),
+        }
+    }
+}
+
+enum LazySameFileUsedExports<'a> {
+    Shared(&'a OnceLock<FxHashSet<String>>),
+    Local(OnceCell<FxHashSet<String>>),
+}
+
+impl LazySameFileUsedExports<'_> {
+    fn get_or_init(&self, init: impl FnOnce() -> FxHashSet<String>) -> &FxHashSet<String> {
+        match self {
+            Self::Shared(lock) => lock.get_or_init(init),
+            Self::Local(cell) => cell.get_or_init(init),
+        }
+    }
+}
+
 struct UnusedExportModuleContext<'a> {
     graph: &'a ModuleGraph,
     config: &'a ResolvedConfig,
@@ -73,6 +107,7 @@ struct UnusedExportModuleContext<'a> {
     config_export_credit: &'a ConfigExportCredit<'a>,
     ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
     module_info_by_id: Option<&'a FxHashMap<FileId, &'a ModuleInfo>>,
+    same_file_used_cache: Option<&'a SameFileUsedExportsCache>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
     /// Declarations whose export credit is lost to a star-export collision.
@@ -514,6 +549,7 @@ pub fn find_unused_exports(
         input,
         ReferenceView::All,
         test_side.as_ref(),
+        None,
         |module_context| {
             let module_results: Vec<UnusedExportModuleResult> = graph
                 .modules()
@@ -539,6 +575,7 @@ fn with_unused_export_context<'a, R>(
     input: UnusedExportInput<'a>,
     references: ReferenceView<'a>,
     test_side: Option<&'a FxHashSet<FileId>>,
+    same_file_used_cache: Option<&'a SameFileUsedExportsCache>,
     run: impl FnOnce(&UnusedExportModuleContext<'_>) -> R,
 ) -> R {
     let UnusedExportInput {
@@ -583,6 +620,7 @@ fn with_unused_export_context<'a, R>(
         config_export_credit: &config_export_credit,
         ignore_exports_used_in_file,
         module_info_by_id: module_info_by_id.as_ref(),
+        same_file_used_cache,
         suppressions,
         line_offsets_by_file,
         ambiguity: &ambiguity,
@@ -628,7 +666,13 @@ fn find_unused_exports_for_module(
         matching_plugin.extend(sibling_plugin);
     }
 
-    let same_file_used_exports = same_file_used_exports(module, ctx);
+    let same_file_used_exports = ctx
+        .same_file_used_cache
+        .and_then(|cache| cache.by_file.get(&module.file_id))
+        .map_or_else(
+            || LazySameFileUsedExports::Local(OnceCell::new()),
+            LazySameFileUsedExports::Shared,
+        );
     let re_export_names: FxHashSet<&str> = module
         .re_exports
         .iter()
@@ -728,7 +772,7 @@ fn same_file_used_exports(
 }
 
 struct UnusedExportMatchContext<'a> {
-    same_file_used_exports: &'a FxHashSet<String>,
+    same_file_used_exports: &'a LazySameFileUsedExports<'a>,
     re_export_names: &'a FxHashSet<&'a str>,
     matching_ignore: &'a [&'a [String]],
     matching_plugin: &'a [&'a [&'a str]],
@@ -770,7 +814,12 @@ fn unused_export_for_module(
         ctx.ignore_exports_used_in_file
             .suppresses(export.is_type_only)
     };
-    if ignore_local_use && match_ctx.same_file_used_exports.contains(export_str) {
+    if ignore_local_use
+        && match_ctx
+            .same_file_used_exports
+            .get_or_init(|| same_file_used_exports(module, ctx))
+            .contains(export_str)
+    {
         return None;
     }
 

@@ -30,7 +30,8 @@ use crate::graph::{
 use rayon::prelude::*;
 
 use super::{
-    ReferenceView, UnusedExportInput, find_unused_exports_for_module, with_unused_export_context,
+    ReferenceView, SameFileUsedExportsCache, UnusedExportInput, find_unused_exports_for_module,
+    with_unused_export_context,
 };
 
 /// A namespace binding that hides at least one export.
@@ -135,8 +136,13 @@ fn hidden_exports(
     let graph = input.graph;
     let mut files: Vec<(&FileId, &FxHashSet<usize>)> = credited.iter().collect();
     files.sort_unstable_by_key(|(file_id, _)| file_id.0);
+    let same_file_cache = input
+        .config
+        .ignore_exports_used_in_file
+        .is_enabled()
+        .then(|| SameFileUsedExportsCache::new(files.iter().map(|&(&id, _)| id)));
     let reported = |references: ReferenceView<'_>| -> FxHashSet<(FileId, usize)> {
-        with_unused_export_context(input, references, None, |ctx| {
+        with_unused_export_context(input, references, None, same_file_cache.as_ref(), |ctx| {
             files
                 .par_iter()
                 .filter_map(|&(&file_id, only)| {

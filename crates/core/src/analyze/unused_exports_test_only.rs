@@ -90,8 +90,12 @@ pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<Tes
         ..input
     };
     let test_side = &test_side;
-    let mut candidates: Vec<TestOnlyCandidate> =
-        with_unused_export_context(input, ReferenceView::Without(test_side), None, |ctx| {
+    let mut candidates: Vec<TestOnlyCandidate> = with_unused_export_context(
+        input,
+        ReferenceView::Without(test_side),
+        None,
+        None,
+        |ctx| {
             asked
                 .par_iter()
                 .flat_map_iter(|(module, only)| {
@@ -125,7 +129,8 @@ pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<Tes
                         })
                 })
                 .collect()
-        });
+        },
+    );
     drop_forwarding_barrels(graph, &mut candidates);
     candidates.sort_unstable_by_key(|candidate| (candidate.file.0, candidate.export_index));
     candidates
