@@ -102,10 +102,22 @@ fn validate_rule(rule: &RulePackRule, path: &Path, errors: &mut Vec<RulePackErro
         ));
     }
 
-    if rule.kind != RulePackRuleKind::BannedImport && !rule.allow_names.is_empty() {
-        errors.push(err(
-            "`allowNames` applies only to banned-import rules".to_owned()
-        ));
+    if rule.kind != RulePackRuleKind::BannedImport {
+        if !rule.allow_names.is_empty() {
+            errors.push(err(
+                "`allowNames` applies only to banned-import rules".to_owned()
+            ));
+        }
+        if !rule.deny_names.is_empty() {
+            errors.push(err(
+                "`denyNames` applies only to banned-import rules".to_owned()
+            ));
+        }
+        if !rule.match_subpaths {
+            errors.push(err(
+                "`matchSubpaths` applies only to banned-import rules".to_owned()
+            ));
+        }
     }
 
     validate_rule_file_globs(rule, &err, errors);
@@ -265,11 +277,21 @@ fn validate_banned_import_rule(
             "`exports` applies only to banned-export rules".to_owned()
         ));
     }
+    if !rule.allow_names.is_empty() && !rule.deny_names.is_empty() {
+        errors.push(err(
+            "`allowNames` and `denyNames` are mutually exclusive; set at most one".to_owned(),
+        ));
+    }
     for specifier in &rule.specifiers {
         if specifier.trim().is_empty() {
             errors.push(err("specifier must not be empty".to_owned()));
         } else if let Some(prefix) = specifier.strip_suffix("/*") {
-            if prefix.is_empty() || prefix.contains('*') {
+            if !rule.match_subpaths {
+                errors.push(err(format!(
+                    "specifier `{specifier}` uses trailing `/*` with `matchSubpaths: false`; \
+                     remove `/*` for exact-root matching or keep `matchSubpaths: true`"
+                )));
+            } else if prefix.is_empty() || prefix.contains('*') {
                 errors.push(err(format!(
                     "specifier `{specifier}` contains `*`; specifier matching is segment-aware, \
                      not glob. Only a single trailing `/*` deep-import form is allowed"
@@ -289,6 +311,16 @@ fn validate_banned_import_rule(
         } else if name.contains('*') {
             errors.push(err(format!(
                 "`allowNames` entry `{name}` contains `*`; entries are exact imported names, \
+                 not globs"
+            )));
+        }
+    }
+    for name in &rule.deny_names {
+        if name.trim().is_empty() {
+            errors.push(err("`denyNames` entries must not be empty".to_owned()));
+        } else if name.contains('*') {
+            errors.push(err(format!(
+                "`denyNames` entry `{name}` contains `*`; entries are exact imported names, \
                  not globs"
             )));
         }

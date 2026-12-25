@@ -27,6 +27,8 @@ fn rule(id: &str, kind: RulePackRuleKind) -> RulePackRule {
         callees: Vec::new(),
         specifiers: Vec::new(),
         allow_names: Vec::new(),
+        deny_names: Vec::new(),
+        match_subpaths: true,
         effects: Vec::new(),
         exports: Vec::new(),
         factories: Vec::new(),
@@ -1275,6 +1277,47 @@ fn allow_names_star_forms_report_even_when_the_list_holds_the_star_text() {
     assert_eq!(
         matched_values(banned_import_with_list(&["*", "Vector3"]), m),
         ["three: *", "three: *", "three: *"]
+    );
+}
+
+#[test]
+fn deny_names_reports_denied_and_star_forms_but_allows_other_names_and_side_effects() {
+    let mut rule = rule("deny-run-sync", RulePackRuleKind::BannedImport);
+    rule.specifiers = vec!["effect".to_owned()];
+    rule.deny_names = vec!["runSync".to_owned(), "default".to_owned()];
+    rule.match_subpaths = false;
+
+    let m = module(
+        0,
+        Vec::new(),
+        vec![
+            import(
+                "effect",
+                ImportedName::Named("runSync".into()),
+                "runSync",
+                false,
+            ),
+            import(
+                "effect",
+                ImportedName::Named("Effect".into()),
+                "Effect",
+                false,
+            ),
+            import("effect", ImportedName::Default, "EffectDefault", false),
+            import("effect", ImportedName::Namespace, "E", false),
+            import("effect", ImportedName::SideEffect, "", false),
+            // Subpath must NOT match when match_subpaths is false.
+            import(
+                "effect/Schema",
+                ImportedName::Named("runSync".into()),
+                "runSync",
+                false,
+            ),
+        ],
+    );
+    assert_eq!(
+        matched_values(rule, m),
+        ["effect: runSync", "effect: default", "effect: *"]
     );
 }
 

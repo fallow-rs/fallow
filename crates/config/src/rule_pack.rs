@@ -5,6 +5,131 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{BoundaryConfig, Severity};
 
+/// Helper for `serde` defaults that are `true`.
+const fn default_true() -> bool {
+    true
+}
+
+/// Helper for `skip_serializing_if` on boolean fields defaulting to `true`.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires &T"
+)]
+const fn is_true(value: &bool) -> bool {
+    *value
+}
+
+/// One entry in `rulePacks`: either a project-root-relative path to a `.json`
+/// or `.jsonc` rule-pack file, or an inline [`RulePackDef`] object.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum RulePackRef {
+    /// Path to a standalone JSON or JSONC rule-pack file.
+    Path(String),
+    /// Inline rule-pack definition embedded directly in config (for example
+    /// returned from `fallow.config.ts`).
+    Inline(Box<RulePackDef>),
+}
+
+impl RulePackRef {
+    /// Returns the file path when this entry references an external pack file.
+    #[must_use]
+    pub fn as_path(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(path.as_str()),
+            Self::Inline(_) => None,
+        }
+    }
+
+    /// Returns the inline pack definition when this entry is embedded inline.
+    #[must_use]
+    pub fn as_inline(&self) -> Option<&RulePackDef> {
+        match self {
+            Self::Path(_) => None,
+            Self::Inline(def) => Some(def),
+        }
+    }
+
+    /// Stable label used in diagnostics, zone validation, and source tracking.
+    #[must_use]
+    pub fn source_label(&self) -> String {
+        match self {
+            Self::Path(path) => path.clone(),
+            Self::Inline(def) => format!("<inline:{}>", def.name),
+        }
+    }
+}
+
+impl From<String> for RulePackRef {
+    fn from(path: String) -> Self {
+        Self::Path(path)
+    }
+}
+
+impl From<&str> for RulePackRef {
+    fn from(path: &str) -> Self {
+        Self::Path(path.to_owned())
+    }
+}
+
+impl<'de> Deserialize<'de> for RulePackRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct RulePackRefVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for RulePackRefVisitor {
+            type Value = RulePackRef;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a rule-pack file path string or an inline rule-pack object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RulePackRef::Path(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RulePackRef::Path(value))
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let def =
+                    RulePackDef::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(RulePackRef::Inline(Box::new(def)))
+            }
+        }
+
+        deserializer.deserialize_any(RulePackRefVisitor)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for RulePackRef {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("RulePackRef")
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let string_schema = generator.subschema_for::<String>();
+        let inline_schema = generator.subschema_for::<RulePackDef>();
+        schemars::json_schema!({
+            "description": "Path to a JSON/JSONC rule-pack file or an inline rule-pack object.",
+            "anyOf": [string_schema, inline_schema]
+        })
+    }
+}
+
 /// Supported rule-pack file extensions. TOML is intentionally not supported:
 /// JSON Schema autocomplete is the headline authoring feature and TOML
 /// editors do not consume it.
@@ -230,11 +355,27 @@ pub struct RulePackRule {
     ///
     /// A nonempty list changes `matched` to `<specifier>: <binding>`, so it
     /// changes the baseline keys of the rule. Empty or absent keeps the raw
-    /// specifier. For a deny list, use `banned-call` with `three.Mesh`.
-    /// `banned-call` reports calls and `new` expressions. It does not report the
-    /// import, a re-export, `extends Mesh` or a value reference.
+    /// specifier. For an import deny list, use `denyNames`. For a call-site
+    /// ban, use `banned-call` with `three.Mesh`. `banned-call` reports calls
+    /// and `new` expressions; it does not report imports, re-exports,
+    /// `extends Mesh`, or value references.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_names: Vec<String>,
+    /// Imported names that a matched specifier must not bind (`banned-import`
+    /// only). Mutually exclusive with `allowNames`. Each entry is an exact
+    /// imported name, with no globs. `"default"` bans a default import.
+    /// Namespace imports, star re-exports, and non-destructured `require()` or
+    /// `import()` forms always report because fallow cannot prove they exclude
+    /// the denied names; side-effect imports (`import "pkg"`) do not report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_names: Vec<String>,
+    /// Whether `specifiers` entries in a `banned-import` rule also match
+    /// subpaths (default: `true`). Set to `false` to match only the exact
+    /// specifier (for example `"effect"` without matching `"effect/Schema"`).
+    /// Applies only to `banned-import` rules and cannot be combined with a
+    /// trailing `/*` specifier pattern.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub match_subpaths: bool,
     /// Effect classes to ban (`banned-effect` only). Effects are derived from
     /// `security_matchers.toml` catalogue rows and matched against captured
     /// call sites after import-resolution canonicalization. `banned-effect`
@@ -410,8 +551,8 @@ impl RulePackRule {
     }
 }
 
-/// A declarative rule pack loaded from a standalone JSON or JSONC file listed
-/// in the `rulePacks` config key.
+/// A declarative rule pack loaded from a standalone JSON or JSONC file or
+/// embedded inline in the `rulePacks` config key.
 ///
 /// Rule packs are pure data: loading a pack never executes project code. They
 /// encode project-specific policy (banned calls, banned imports, and
@@ -500,28 +641,47 @@ impl std::fmt::Display for RulePackError {
 /// pack is missing, unparsable, or invalid.
 pub fn load_rule_packs(
     root: &Path,
-    pack_paths: &[String],
+    pack_refs: &[RulePackRef],
 ) -> Result<Vec<RulePackDef>, Vec<RulePackError>> {
     let mut packs = Vec::new();
+    let mut pack_sources: Vec<String> = Vec::new();
     let mut errors = Vec::new();
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
 
     let mut seen_paths: FxHashSet<PathBuf> = FxHashSet::default();
     let mut repeated_paths: FxHashSet<PathBuf> = FxHashSet::default();
-    for path_str in pack_paths {
-        let path = root.join(path_str);
-        let key = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if seen_paths.insert(key.clone()) {
-            load_one_rule_pack(root, path_str, &canonical_root, &mut packs, &mut errors);
-        } else if repeated_paths.insert(key) {
-            errors.push(RulePackError {
-                path,
-                message: "rule pack is listed more than once in `rulePacks`".to_owned(),
-            });
+    for entry in pack_refs {
+        match entry {
+            RulePackRef::Path(path_str) => {
+                let path = root.join(path_str);
+                let key = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if seen_paths.insert(key.clone()) {
+                    let before = packs.len();
+                    load_one_rule_pack(root, path_str, &canonical_root, &mut packs, &mut errors);
+                    if packs.len() > before {
+                        pack_sources.push(path_str.clone());
+                    }
+                } else if repeated_paths.insert(key) {
+                    errors.push(RulePackError {
+                        path,
+                        message: "rule pack is listed more than once in `rulePacks`".to_owned(),
+                    });
+                }
+            }
+            RulePackRef::Inline(def) => {
+                let source = entry.source_label();
+                let label = root.join(&source);
+                let before = errors.len();
+                validate_pack(def, &label, &mut errors);
+                if errors.len() == before {
+                    packs.push((**def).clone());
+                    pack_sources.push(source);
+                }
+            }
         }
     }
 
-    push_duplicate_pack_name_errors(root, &packs, &mut errors);
+    push_duplicate_pack_name_errors(root, &packs, &pack_sources, &mut errors);
 
     if errors.is_empty() {
         Ok(packs)
@@ -541,10 +701,10 @@ pub fn load_rule_packs(
 pub fn validate_rule_pack_zones(
     root: &Path,
     boundaries: &BoundaryConfig,
-    pack_paths: &[String],
+    pack_refs: &[RulePackRef],
     packs: &[RulePackDef],
 ) -> Vec<RulePackError> {
-    validate_rule_pack_zones_from(root, root, boundaries, pack_paths, packs)
+    validate_rule_pack_zones_from(root, root, boundaries, pack_refs, packs)
 }
 
 /// Validate rule-pack `zones` references against boundary zones expanded on
@@ -554,7 +714,7 @@ pub fn validate_rule_pack_zones_from(
     root: &Path,
     rule_pack_root: &Path,
     boundaries: &BoundaryConfig,
-    pack_paths: &[String],
+    pack_refs: &[RulePackRef],
     packs: &[RulePackDef],
 ) -> Vec<RulePackError> {
     if packs
@@ -564,7 +724,7 @@ pub fn validate_rule_pack_zones_from(
         return Vec::new();
     }
     let zone_names = expanded_zone_names(boundaries.clone(), root);
-    zone_reference_errors(rule_pack_root, pack_paths, packs, &zone_names)
+    zone_reference_errors(rule_pack_root, pack_refs, packs, &zone_names)
 }
 
 #[expect(
@@ -620,7 +780,7 @@ pub(crate) fn configured_zone_list(configured_zones: &FxHashSet<&str>) -> String
 
 fn zone_reference_errors(
     root: &Path,
-    pack_paths: &[String],
+    pack_refs: &[RulePackRef],
     packs: &[RulePackDef],
     zone_names: &[String],
 ) -> Vec<RulePackError> {
@@ -629,9 +789,10 @@ fn zone_reference_errors(
 
     let mut errors = Vec::new();
     for (pack_index, pack) in packs.iter().enumerate() {
-        let path = pack_paths
-            .get(pack_index)
-            .map_or_else(|| root.to_path_buf(), |path| root.join(path));
+        let path = pack_refs.get(pack_index).map_or_else(
+            || root.to_path_buf(),
+            |entry| root.join(entry.source_label()),
+        );
         for rule in &pack.rules {
             if rule.zones.is_empty() {
                 continue;
@@ -751,17 +912,18 @@ fn load_one_rule_pack(
 fn push_duplicate_pack_name_errors(
     root: &Path,
     packs: &[RulePackDef],
+    pack_sources: &[String],
     errors: &mut Vec<RulePackError>,
 ) {
-    let mut seen_names: FxHashSet<&str> = FxHashSet::default();
-    for pack in packs {
-        if !seen_names.insert(pack.name.as_str()) {
+    let mut seen_names: rustc_hash::FxHashMap<&str, &str> = rustc_hash::FxHashMap::default();
+    for (pack, source) in packs.iter().zip(pack_sources.iter()) {
+        if let Some(first_source) = seen_names.insert(pack.name.as_str(), source.as_str()) {
             errors.push(RulePackError {
-                path: root.to_path_buf(),
+                path: root.join(source),
                 message: format!(
-                    "rule pack name '{}' is declared by more than one pack; pack names must be \
+                    "rule pack name '{}' is declared by both '{}' and '{}'; pack names must be \
                      unique because findings are identified as '<pack>/<rule-id>'",
-                    pack.name
+                    pack.name, first_source, source
                 ),
             });
         }

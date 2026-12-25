@@ -578,3 +578,153 @@ fn code_config_audit_detects_weakening_through_read_json_and_handles_comment_edi
         weaken_out.stdout, weaken_out.stderr
     );
 }
+
+#[test]
+fn code_config_inline_rule_pack_matches_file_pack_and_supports_deny_names_and_resolve_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@mono/app","private":true,"main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        "import { runSync, Effect } from 'effect';\nimport { Schema } from 'effect/Schema';\nexport const run = () => [runSync, Effect, Schema];\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/bg.worker.ts"),
+        "export const workerMain = () => 1;\n",
+    )
+    .unwrap();
+
+    let pack_json = r#"{
+  "version": 1,
+  "name": "mono-imports",
+  "rules": [
+    {
+      "id": "no-effect-run-sync",
+      "kind": "banned-import",
+      "specifiers": ["effect"],
+      "denyNames": ["runSync"],
+      "matchSubpaths": false,
+      "message": "Use Effect.runPromise instead of runSync."
+    }
+  ]
+}"#;
+    std::fs::write(root.join("pack.json"), pack_json).unwrap();
+    std::fs::write(
+        root.join("file-pack.config.ts"),
+        r#"export default async (ctx: { fs: { glob(p: string): Promise<string[]> } }) => {
+  const workers = await ctx.fs.glob("packages/*/src/*.worker.ts");
+  return {
+    framework: [{ name: "workers", resolve: async () => ({ entryPoints: workers }) }],
+    rulePacks: ["pack.json"],
+  };
+};
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("inline-pack.config.ts"),
+        format!(
+            r#"export default async (ctx: {{ fs: {{ glob(p: string): Promise<string[]> }} }}) => {{
+  const workers = await ctx.fs.glob("packages/*/src/*.worker.ts");
+  return {{
+    framework: [{{ name: "workers", resolve: async () => ({{ entryPoints: workers }}) }}],
+    rulePacks: [{pack_json}],
+  }};
+}};
+"#
+        ),
+    )
+    .unwrap();
+
+    let file_cfg = root.join("file-pack.config.ts").display().to_string();
+    let inline_cfg = root.join("inline-pack.config.ts").display().to_string();
+    let dead_code_out = run_fallow(
+        root,
+        &[
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+            "--config",
+            &inline_cfg,
+        ],
+        &[],
+    );
+    let dead_code_json = parse_json(&dead_code_out);
+    let dead_findings = dead_code_json["findings"].as_array().expect("findings");
+    assert!(
+        !dead_findings.iter().any(|row| row["rule"] == "unused-file"
+            && row["location"]["path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("bg.worker.ts"))),
+        "definePlugin resolve(ctx) must keep discovered worker entry used: {dead_findings:?}"
+    );
+
+    let file_out = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+            "--config",
+            &file_cfg,
+        ],
+        &[],
+    );
+    let inline_out = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+            "--config",
+            &inline_cfg,
+        ],
+        &[],
+    );
+    assert_eq!(
+        file_out.code, inline_out.code,
+        "stderr: {}",
+        inline_out.stderr
+    );
+    let file_json = parse_json(&file_out);
+    let inline_json = parse_json(&inline_out);
+    assert_eq!(
+        file_json["findings"], inline_json["findings"],
+        "inline rule pack and external file rule pack must report identical findings"
+    );
+    let findings = inline_json["findings"].as_array().expect("findings");
+    let policy_rows: Vec<_> = findings
+        .iter()
+        .filter(|row| row["rule"] == "policy-violation")
+        .collect();
+    assert_eq!(
+        policy_rows.len(),
+        1,
+        "expected exactly one denyNames match on exact root specifier: {policy_rows:?}"
+    );
+    assert_eq!(policy_rows[0]["details"]["matched"], "effect: runSync");
+}

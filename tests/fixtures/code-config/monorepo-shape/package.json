@@ -1,0 +1,5 @@
+{
+  "name": "monorepo-shape-fixture",
+  "private": true,
+  "workspaces": ["packages/*"]
+}

@@ -1044,21 +1044,35 @@ fn normalize_config_path(root: &Path, path: &Path) -> String {
 
 /// The content of each rule pack. `base` is the directory that the config
 /// paths are relative to, which can be above the analysis root.
-fn rule_pack_fingerprints(base: &Path, rule_packs: &[String]) -> Vec<AuditRulePackFingerprint> {
+fn rule_pack_fingerprints(
+    base: &Path,
+    rule_packs: &[fallow_config::RulePackRef],
+) -> Vec<AuditRulePackFingerprint> {
     rule_packs
         .iter()
-        .map(|pack_path| {
-            let full_path = base.join(pack_path);
-            let content_hash = fallow_io::read_guard::read_bytes_inside(
-                base,
-                &full_path,
-                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-            )
-            .ok()
-            .map(|bytes| format!("{:016x}", xxh3_64(&bytes)));
-            AuditRulePackFingerprint {
-                path: pack_path.clone(),
-                content_hash,
+        .map(|entry| match entry {
+            fallow_config::RulePackRef::Path(pack_path) => {
+                let full_path = base.join(pack_path);
+                let content_hash = fallow_io::read_guard::read_bytes_inside(
+                    base,
+                    &full_path,
+                    fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+                )
+                .ok()
+                .map(|bytes| format!("{:016x}", xxh3_64(&bytes)));
+                AuditRulePackFingerprint {
+                    path: pack_path.clone(),
+                    content_hash,
+                }
+            }
+            fallow_config::RulePackRef::Inline(def) => {
+                let content_hash = serde_json::to_vec(def)
+                    .ok()
+                    .map(|bytes| format!("{:016x}", xxh3_64(&bytes)));
+                AuditRulePackFingerprint {
+                    path: entry.source_label(),
+                    content_hash,
+                }
             }
         })
         .collect()

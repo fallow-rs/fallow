@@ -31212,6 +31212,14 @@ message: (string | null)
  */
 allowNames?: string[]
 /**
+ * The imported names that a `banned-import` rule explicitly bans.
+ */
+denyNames?: string[]
+/**
+ * Whether a `banned-import` rule also matches subpath imports (omitted when default `true`).
+ */
+matchSubpaths?: boolean
+/**
  * The files that can produce a proof. Present only for a proof producer rule.
  */
 allowedFiles?: string[]
@@ -31686,6 +31694,15 @@ patterns: string[]
  * Imported names that a `banned-import` rule still allows from its patterns.
  */
 allowed_names?: string[]
+/**
+ * Imported names that a `banned-import` rule forbids from its patterns.
+ */
+denied_names?: string[]
+/**
+ * Whether a `banned-import` rule also matches subpaths of its patterns.
+ * Omitted when `true` (the default) or for non-`banned-import` rules.
+ */
+match_subpaths?: boolean
 /**
  * Producer locations permitted by a proof producer rule.
  */

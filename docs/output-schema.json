@@ -53112,6 +53112,17 @@
           },
           "description": "The imported names that a `banned-import` rule still allows."
         },
+        "denyNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The imported names that a `banned-import` rule explicitly bans."
+        },
+        "matchSubpaths": {
+          "type": "boolean",
+          "description": "Whether a `banned-import` rule also matches subpath imports (omitted when default `true`)."
+        },
         "allowedFiles": {
           "type": "array",
           "items": {
@@ -53466,6 +53477,17 @@
             "type": "string"
           },
           "description": "Imported names that a `banned-import` rule still allows from its patterns."
+        },
+        "denied_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Imported names that a `banned-import` rule forbids from its patterns."
+        },
+        "match_subpaths": {
+          "type": "boolean",
+          "description": "Whether a `banned-import` rule also matches subpaths of its patterns.\nOmitted when `true` (the default) or for non-`banned-import` rules."
         },
         "allowed_files": {
           "type": "array",

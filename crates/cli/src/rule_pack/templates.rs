@@ -65,8 +65,10 @@ mod tests {
                 ),
             )
             .expect("write template");
-            let loaded = fallow_config::load_rule_packs(dir.path(), std::slice::from_ref(&rel))
-                .unwrap_or_else(|errs| panic!("template {} invalid: {errs:?}", template.name));
+            let pack_ref = fallow_config::RulePackRef::from(rel);
+            let loaded =
+                fallow_config::load_rule_packs(dir.path(), std::slice::from_ref(&pack_ref))
+                    .unwrap_or_else(|errs| panic!("template {} invalid: {errs:?}", template.name));
 
             assert_eq!(loaded.len(), 1, "template {}", template.name);
             assert!(!loaded[0].rules.is_empty(), "template {}", template.name);

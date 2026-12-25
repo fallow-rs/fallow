@@ -50,13 +50,19 @@ pub(super) fn lost_proof_rule(
             text.is_some()
         })
         .collect();
-    if proof_packs.is_empty() {
+    let base_inline_proof_packs = inline_proof_packs(&base_packs, &mut inherits);
+    if proof_packs.is_empty() && base_inline_proof_packs.is_empty() {
         return None;
     }
     let head_packs = KeySide::of(head, "rulePacks");
-    let moved = pack_base(head, root) != base_dir;
+    let moved = !proof_packs.is_empty() && pack_base(head, root) != base_dir;
     let listed = pack_paths(&head_packs, base_dir);
-    let unlisted = proof_packs.iter().any(|pack| !listed.contains(pack));
+    let mut head_inherits = false;
+    let head_inline_proof_packs = inline_proof_packs(&head_packs, &mut head_inherits);
+    let unlisted = proof_packs.iter().any(|pack| !listed.contains(pack))
+        || base_inline_proof_packs
+            .iter()
+            .any(|name| !head_inline_proof_packs.contains(name));
     let replaced = head.root().is_some() && head.root() != base.root();
     let (file, evidence) = if moved || (unlisted && replaced) {
         (
@@ -79,6 +85,26 @@ pub(super) fn lost_proof_rule(
         file: rel_path(&file?, root),
         evidence: evidence.to_owned(),
     })
+}
+
+fn inline_proof_packs(side: &KeySide, inherits: &mut bool) -> Vec<String> {
+    side.value
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            if !entry.is_object() {
+                return None;
+            }
+            let text = serde_json::to_string(entry).ok()?;
+            if !text.contains(PROOF_PRODUCER_KIND) {
+                return None;
+            }
+            *inherits |= inherits_severity(&text);
+            entry.get("name").and_then(Value::as_str).map(str::to_owned)
+        })
+        .collect()
 }
 
 fn pack_paths(side: &KeySide, dir: &Path) -> Vec<PathBuf> {

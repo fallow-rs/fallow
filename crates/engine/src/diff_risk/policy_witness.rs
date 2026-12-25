@@ -847,7 +847,10 @@ fn sites_of_both(
     // unchanged pack has the same text in the head tree. A pack that the
     // base does not have stays out, so the base pass reports it as missing.
     for pack in &mut base.rule_packs {
-        let abs = in_repo_path(&normalize(&pack_dir.join(&*pack)));
+        let fallow_config::RulePackRef::Path(pack_path) = pack else {
+            continue;
+        };
+        let abs = in_repo_path(&normalize(&pack_dir.join(&*pack_path)));
         let text = match plan.base_packs.get(&abs) {
             Some(text) => text.clone(),
             None => read_inside(&pack_dir_in_repo, &abs),
@@ -856,7 +859,7 @@ fn sites_of_both(
             write(&abs, &text)?;
         }
         if let Ok(rel) = abs.strip_prefix(&plan.git_root) {
-            *pack = copy.join(rel).to_string_lossy().replace('\\', "/");
+            *pack_path = copy.join(rel).to_string_lossy().replace('\\', "/");
         }
     }
     let base_sites = evaluator

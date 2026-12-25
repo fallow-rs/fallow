@@ -39,6 +39,7 @@
         "files": [
           "editors/vscode/src/generated/**",
           "npm/fallow/types/output-contract.d.ts",
+          "npm/fallow/types/config.d.ts",
           "**/generated-protocol.mjs"
         ],
         "maxFileLines": 0,

@@ -163,19 +163,27 @@ fn list_or_none(items: &[String]) -> String {
 
 fn emit_policy_rule(rule: &GuardPolicyRule, is_manifest: bool) {
     let patterns = list_or_none(&rule.patterns);
-    let allowed_names = if rule.allowed_names.is_empty() {
-        String::new()
-    } else {
+    let name_filter = if !rule.allowed_names.is_empty() {
         format!(" (allowed names: {})", rule.allowed_names.join(", "))
+    } else if !rule.denied_names.is_empty() {
+        format!(" (denied names: {})", rule.denied_names.join(", "))
+    } else {
+        String::new()
+    };
+    let exact_suffix = if rule.match_subpaths == Some(false) {
+        " [exact]"
+    } else {
+        ""
     };
     outln!(
-        "    {}  {}/{}  {}: {}{}",
+        "    {}  {}/{}  {}: {}{}{}",
         rule.severity,
         rule.pack,
         rule.rule_id,
         rule.kind,
         patterns,
-        allowed_names
+        name_filter,
+        exact_suffix
     );
     if let Some(message) = &rule.message {
         outln!("           {message}");

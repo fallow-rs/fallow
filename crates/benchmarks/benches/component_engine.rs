@@ -178,6 +178,8 @@ fn create_guard_fixture() -> GuardFixture {
             callees: Vec::new(),
             specifiers: Vec::new(),
             allow_names: Vec::new(),
+            deny_names: Vec::new(),
+            match_subpaths: true,
             effects: vec![EffectKind::Network],
             exports: Vec::new(),
             factories: Vec::new(),

@@ -49,6 +49,10 @@
     "./types": {
       "types": "./types/output-contract.d.ts"
     },
+    "./config": {
+      "types": "./types/config.d.ts",
+      "import": "./config.mjs"
+    },
     "./vitest": {
       "types": "./vitest.d.ts",
       "import": "./vitest.mjs"
@@ -76,6 +80,7 @@
     "skills",
     "!skills/_artifacts",
     "types",
+    "config.mjs",
     "vitest.mjs",
     "vitest.d.ts",
     "README.md",

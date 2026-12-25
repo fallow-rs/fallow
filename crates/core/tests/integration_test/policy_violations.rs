@@ -12,7 +12,7 @@ fn fixture_config(rule_packs: Vec<String>) -> fallow_config::ResolvedConfig {
             policy_violation: Severity::Warn,
             ..RulesConfig::default()
         },
-        rule_packs,
+        rule_packs: rule_packs.into_iter().map(Into::into).collect(),
         ..Default::default()
     }
     .resolve(

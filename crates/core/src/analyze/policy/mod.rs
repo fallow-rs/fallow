@@ -914,7 +914,9 @@ fn push_runtime_banned_import_sites<'a>(
     if rule.rule.ignore_type_only && is_type_only {
         return;
     }
-    if !rule.rule.allow_names.is_empty() && !destructured_names.is_empty() {
+    if (!rule.rule.allow_names.is_empty() || !rule.rule.deny_names.is_empty())
+        && !destructured_names.is_empty()
+    {
         for name in destructured_names {
             if !seen_runtime_sites.insert((source, Some(name.as_str()), span_start)) {
                 continue;
@@ -985,26 +987,35 @@ fn re_export_binding(imported_name: &str) -> ImportBinding<'_> {
 }
 
 /// The `matched` value of a site whose specifier matches `rule`, or `None` when
-/// `allowNames` allows the site. Only a name can be in the list: a star or
-/// side-effect form reports even when a list holds the text `*`.
+/// `allowNames` allows the site or `denyNames` excludes it.
 fn banned_import_matched(rule: &RulePackRule, site: &BannedImportSite<'_>) -> Option<String> {
-    if rule.allow_names.is_empty() {
-        return Some(site.source.to_owned());
+    if !rule.allow_names.is_empty() {
+        let binding = match site.binding {
+            ImportBinding::Name(name) if rule.allow_names.iter().any(|allowed| allowed == name) => {
+                return None;
+            }
+            ImportBinding::Name(name) => name,
+            ImportBinding::Star => "*",
+            ImportBinding::SideEffect => "side-effect",
+        };
+        return Some(format!("{}: {binding}", site.source));
     }
-    let binding = match site.binding {
-        ImportBinding::Name(name) if rule.allow_names.iter().any(|allowed| allowed == name) => {
-            return None;
-        }
-        ImportBinding::Name(name) => name,
-        ImportBinding::Star => "*",
-        ImportBinding::SideEffect => "side-effect",
-    };
-    Some(format!("{}: {binding}", site.source))
+    if !rule.deny_names.is_empty() {
+        let binding = match site.binding {
+            ImportBinding::Name(name) if rule.deny_names.iter().any(|denied| denied == name) => {
+                name
+            }
+            ImportBinding::Name(_) | ImportBinding::SideEffect => return None,
+            ImportBinding::Star => "*",
+        };
+        return Some(format!("{}: {binding}", site.source));
+    }
+    Some(site.source.to_owned())
 }
 
 /// Wrap a raw violation with its actions. A finding of a rule with `allowNames`
-/// gets a note that explains the list. A `banned-dependency` finding populates
-/// `suggested_target` from its configured `replacement`.
+/// or `denyNames` gets a note that explains the list. A `banned-dependency`
+/// finding populates `suggested_target` from its configured `replacement`.
 pub(super) fn policy_finding(
     violation: PolicyViolation,
     config: &ResolvedConfig,
@@ -1016,17 +1027,26 @@ pub(super) fn policy_finding(
             .map(str::to_owned);
         return PolicyViolationFinding::with_actions_and_target(violation, suggested_target);
     }
-    let has_allow_names = config
+    let matching_rule = config
         .rule_packs
         .iter()
         .filter(|pack| pack.name == violation.pack)
         .flat_map(|pack| &pack.rules)
-        .any(|rule| rule.id == violation.rule_id && !rule.allow_names.is_empty());
-    let note = has_allow_names.then(|| {
-        format!(
-            "Rule `{}/{}` allows only listed names from this specifier. A namespace import, a star re-export and a side-effect import always report, because fallow cannot prove that they stay in the list. Import a listed name by name.",
-            violation.pack, violation.rule_id,
-        )
+        .find(|rule| rule.id == violation.rule_id);
+    let note = matching_rule.and_then(|rule| {
+        if !rule.allow_names.is_empty() {
+            Some(format!(
+                "Rule `{}/{}` allows only listed names from this specifier. A namespace import, a star re-export and a side-effect import always report, because fallow cannot prove that they stay in the list. Import a listed name by name.",
+                violation.pack, violation.rule_id,
+            ))
+        } else if !rule.deny_names.is_empty() {
+            Some(format!(
+                "Rule `{}/{}` bans listed names from this specifier. A namespace import or a star re-export always reports, because fallow cannot prove that it excludes the listed names.",
+                violation.pack, violation.rule_id,
+            ))
+        } else {
+            None
+        }
     });
     let mut finding = PolicyViolationFinding::with_actions(violation);
     if let Some(note) = note
@@ -1060,7 +1080,7 @@ fn push_banned_import_if_matched(
         .rule
         .specifiers
         .iter()
-        .any(|specifier| specifier_matches(site.source, specifier))
+        .any(|specifier| specifier_matches(site.source, specifier, rule.rule.match_subpaths))
     {
         return;
     }
@@ -1372,10 +1392,14 @@ fn matcher_matches_callee<'c>(
         )
 }
 
-/// Segment-aware raw-specifier match: the pattern matches exactly or at a
-/// `/` boundary, so `moment` covers `moment/locale/nl` but never
-/// `moment-timezone`.
-fn specifier_matches(raw: &str, pattern: &str) -> bool {
+/// Segment-aware raw-specifier match: when `match_subpaths` is `true`, the
+/// pattern matches exactly or at a `/` boundary, so `moment` covers
+/// `moment/locale/nl` but never `moment-timezone`. When `match_subpaths` is
+/// `false`, only an exact specifier match succeeds.
+fn specifier_matches(raw: &str, pattern: &str, match_subpaths: bool) -> bool {
+    if !match_subpaths {
+        return raw == pattern;
+    }
     if let Some(prefix) = pattern.strip_suffix("/*") {
         return raw
             .strip_prefix(prefix)

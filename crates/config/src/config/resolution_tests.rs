@@ -575,7 +575,7 @@ fn resolve_tracks_rule_pack_sources_in_config_order() {
     .unwrap();
 
     let mut config = make_config(false);
-    config.rule_packs = vec!["rule-packs/team-policy.jsonc".to_string()];
+    config.rule_packs = vec!["rule-packs/team-policy.jsonc".into()];
 
     let resolved = config.resolve(
         dir.path().to_path_buf(),

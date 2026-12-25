@@ -72,6 +72,8 @@ fn list_rule(rule: &RulePackRule, policy_violation: Severity) -> RulePackListRul
         exclude: rule.exclude.clone(),
         message: rule.message.clone(),
         allow_names: rule.allow_names.clone(),
+        deny_names: rule.deny_names.clone(),
+        match_subpaths: (!rule.match_subpaths).then_some(false),
         allowed_files: producer.then(|| rule.allowed_files.clone()),
         proof_kinds: producer.then(|| rule.proof_kinds.clone()),
         unique_kinds,
@@ -108,18 +110,22 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             } else {
                 patterns.join(", ")
             };
-            let allowed_names = if rule.allow_names.is_empty() {
-                String::new()
-            } else {
+            let name_filter = if !rule.allow_names.is_empty() {
                 format!(" (allowed names: {})", rule.allow_names.join(", "))
+            } else if !rule.deny_names.is_empty() {
+                format!(" (denied names: {})", rule.deny_names.join(", "))
+            } else {
+                String::new()
             };
+            let exact_suffix = if rule.match_subpaths { "" } else { " [exact]" };
             outln!(
-                "  - {} [{}] {}: {}{}",
+                "  - {} [{}] {}: {}{}{}",
                 rule.id,
                 severity,
                 rule.kind.as_str(),
                 pattern_text,
-                allowed_names
+                name_filter,
+                exact_suffix
             );
             if let Some(message) = &rule.message {
                 outln!("    {message}");

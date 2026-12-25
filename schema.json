@@ -425,10 +425,10 @@
       "default": []
     },
     "rulePacks": {
-      "description": "Project-root-relative paths to declarative rule-pack files (JSON or JSONC) (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.",
+      "description": "Project-root-relative paths to declarative rule-pack files (JSON or JSONC) or inline rule-pack objects (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.",
       "type": "array",
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/RulePackRef"
       },
       "default": []
     },
@@ -3683,6 +3683,347 @@
         }
       },
       "additionalProperties": false
+    },
+    "RulePackRef": {
+      "description": "Path to a JSON/JSONC rule-pack file or an inline rule-pack object.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/RulePackDef"
+        }
+      ]
+    },
+    "RulePackDef": {
+      "description": "A declarative rule pack loaded from a standalone JSON or JSONC file or\nembedded inline in the `rulePacks` config key.\n\nRule packs are pure data: loading a pack never executes project code. They\nencode project-specific policy (banned calls, banned imports, and\ncatalogue-backed banned effects) evaluated over fallow's static extraction\ndata, reporting as `policy-violation`\nfindings.\n\n```jsonc\n{\n  \"$schema\": \"https://raw.githubusercontent.com/fallow-rs/fallow/main/rule-pack-schema.json\",\n  \"version\": 1,\n  \"name\": \"team-policy\",\n  \"description\": \"House rules for the platform team\",\n  \"rules\": [\n    {\n      \"id\": \"no-child-process\",\n      \"kind\": \"banned-call\",\n      \"callees\": [\"child_process.*\"],\n      \"message\": \"Use the sandboxed runner instead.\",\n      \"severity\": \"error\"\n    },\n    {\n      \"id\": \"no-network\",\n      \"kind\": \"banned-effect\",\n      \"effects\": [\"network\"],\n      \"message\": \"Keep this package side-effect free.\"\n    },\n    {\n      \"id\": \"no-moment\",\n      \"kind\": \"banned-import\",\n      \"specifiers\": [\"moment\"],\n      \"message\": \"Use date-fns.\"\n    }\n  ]\n}\n```",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Pack format version. Must be `1`; the field exists so future rule\nkinds can be added without breaking older fallow builds silently.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "description": "Pack name, unique across all loaded packs. Must use only ASCII\nletters, digits, `.`, `_`, and `-` so `\"<pack>/<id>\"` is unambiguous in\noutput, baselines, and scoped suppression comments.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Optional human description of the pack's intent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rules": {
+          "description": "The policy rules this pack enforces. Must be non-empty: an empty pack\nwould silently enforce nothing.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulePackRule"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "name",
+        "rules"
+      ]
+    },
+    "RulePackRule": {
+      "description": "One declarative policy rule inside a rule pack.\n\n`callees` applies only to `banned-call` rules; `specifiers`,\n`allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies\nonly to `banned-effect` rules; `exports` applies only to `banned-export`\nrules. `allowedFiles`, `proofKinds`, `uniqueKinds`, `strictProvenance`,\n`noExportedProvers`, `noProofForging` and `proofTypes` apply only to\n`proof-producer` and `gdp-proof-producer` rules; `factories`\napplies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the\nnamed boundary zones. Setting a field on the wrong kind is a load error\n(fail loud, never silently ignore policy).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Rule id, unique within the pack. Must use only ASCII letters, digits,\n`.`, `_`, and `-` so `\"<pack>/<id>\"` is unambiguous in output,\nbaselines, and scoped suppression comments.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Which check this rule performs.",
+          "$ref": "#/$defs/RulePackRuleKind"
+        },
+        "callees": {
+          "description": "Callee patterns to ban (`banned-call` only). A pattern matches a call\n(`Date()`) and a constructor call (`new Date()`). Matching is\nsegment-aware and import-resolved, identical to\n`boundaries.calls.forbidden`: `child_process.*` covers\n`import { exec } from \"node:child_process\"`, the bare specifier, and\nnamespace/default imports; a leading `*.member` matches any object. A\nbare pattern matches the written name, so it also matches a local\nfunction or class with that name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "specifiers": {
+          "description": "Import specifiers to ban (`banned-import` only). Matched segment-aware\nagainst the RAW specifier across static imports, re-exports, literal\n`require()` / `import x = require()`, and literal dynamic `import()`:\n`moment` covers `moment` and `moment/locale/nl` but not `moment-timezone`.\nA trailing `/*` form, such as `@org/ui/*`, matches subpaths only\n(`@org/ui/internal`) and not the package root (`@org/ui`). Aliased or\nrewritten specifiers (e.g. `npm:moment`) are not matched.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowNames": {
+          "description": "Imported names that a matched specifier may still bind (`banned-import`\nonly). Each entry is an exact imported name, with no globs. `\"default\"`\nallows a default import. The rule compares the source-side name, so\n`import { Mesh as Vector3 }` binds `Mesh`. The list applies to every\n`specifiers` entry and to its subpaths.\n\nDestructured `require()` and `import()` bindings and direct\n`(await import(...)).name` reads allow listed names. Namespace, star,\nside-effect, and other `require()` or `import()` forms always report,\nbecause fallow cannot prove that they stay in the list.\n\nA nonempty list changes `matched` to `<specifier>: <binding>`, so it\nchanges the baseline keys of the rule. Empty or absent keeps the raw\nspecifier. For an import deny list, use `denyNames`. For a call-site\nban, use `banned-call` with `three.Mesh`. `banned-call` reports calls\nand `new` expressions; it does not report imports, re-exports,\n`extends Mesh`, or value references.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "denyNames": {
+          "description": "Imported names that a matched specifier must not bind (`banned-import`\nonly). Mutually exclusive with `allowNames`. Each entry is an exact\nimported name, with no globs. `\"default\"` bans a default import.\nNamespace imports, star re-exports, and non-destructured `require()` or\n`import()` forms always report because fallow cannot prove they exclude\nthe denied names; side-effect imports (`import \"pkg\"`) do not report.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "matchSubpaths": {
+          "description": "Whether `specifiers` entries in a `banned-import` rule also match\nsubpaths (default: `true`). Set to `false` to match only the exact\nspecifier (for example `\"effect\"` without matching `\"effect/Schema\"`).\nApplies only to `banned-import` rules and cannot be combined with a\ntrailing `/*` specifier pattern.",
+          "type": "boolean"
+        },
+        "effects": {
+          "description": "Effect classes to ban (`banned-effect` only). Effects are derived from\n`security_matchers.toml` catalogue rows and matched against captured\ncall sites after import-resolution canonicalization. `banned-effect`\nreads call expressions only. It does not read `new` expressions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EffectKind"
+          }
+        },
+        "exports": {
+          "description": "Export names to ban (`banned-export` only). `\"default\"` matches the\ndefault export; any other entry matches an exported name exactly; a\nsingle trailing `*` makes it a prefix match (`internal*`). No other\nglob syntax is supported. Re-exports are out of scope for this rule.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "factories": {
+          "description": "Proof or brand factories that a `proof-producer` rule restricts\n(`proof-producer` only). At least one entry is required. Fallow\nresolves each call through imports and re-export chains to its\ndeclaring package or module.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulePackSymbol"
+          }
+        },
+        "allowedFiles": {
+          "description": "Globs, relative to the directory of the config file, of the files that\nare allowed to call the factories\n(`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`\nchecks `@gdp-ts/core.defineProof`). At least one pattern is required.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proofKinds": {
+          "description": "Exact literal proof labels checked by a proof producer rule.\nEmpty or absent checks every recognized factory call, including calls\nwith dynamic labels. A nonempty list checks only static string labels.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uniqueKinds": {
+          "description": "Report each factory call whose static first argument (the proof kind or\nbrand tag) is also used by another factory call of the rule, also in\nallowed files. Defaults to `true` for `proof-producer` and `false` for\n`gdp-proof-producer`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "strictProvenance": {
+          "description": "Report calls outside `allowedFiles` that fallow cannot trace to one\norigin, when the written callee ends with the last segment of a\nfactory export. Defaults to `false`: such calls pass.",
+          "type": "boolean"
+        },
+        "noExportedProvers": {
+          "description": "Report each export of a prover: the value that a factory call returns\nand that a top-level `const` keeps, such as\n`export const Admin = defineProof(\"Admin\")`. The rule also reports\neach re-export outside `allowedFiles` that forwards a prover, also\nthrough `export *` and barrel chains. A prover mints proofs without\nthe check, so a trusted module exports only the proof type and the\ncheck function. Defaults to `true` for `gdp-proof-producer` and\n`false` for `proof-producer`, because a brand constructor that a\nfactory returns is often the checked public API.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "noProofForging": {
+          "description": "Report each site outside `allowedFiles` that forges a proof type: a\ntype assertion (`x as T`, `<T>x`), a definite assignment\n(`let x!: T`), an ambient declaration (`declare const x: T`,\n`declare function f(): T`), and a module augmentation of a module\nthat declares proof types. The proof types are the exports of the\nmodules in `allowedFiles` and the `proofTypes` entries. Fallow\nresolves each type reference through imports and re-export chains,\nalso type-only ones. Defaults to `true` for `gdp-proof-producer` and\n`false` for `proof-producer`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "proofTypes": {
+          "description": "Library proof or brand types that `noProofForging` protects, in the\nsame shape as `factories`. A `gdp-proof-producer` rule also protects\n`@gdp-ts/core.Proof` and `@gdp-ts/core.Named`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulePackSymbol"
+          }
+        },
+        "ignoreTypeOnly": {
+          "description": "When `true`, type-only imports (`import type ...`, `import type X = require(...)`,\nand type-only re-exports) are ignored by `banned-import`; type-only exports are\nignored by `banned-export`. Defaults to `false`: type-only sites are flagged too.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "Optional include globs, relative to the directory of the config file.\nEmpty or absent means the rule applies to every analyzed file.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "description": "Optional exclude globs, relative to the directory of the config file,\napplied after `files`.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "zones": {
+          "description": "Optional boundary zones this rule applies to. Empty or absent means the\nrule applies regardless of zone; non-empty values require matching\nconfigured boundaries and combine with `files`/`exclude` as AND.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "message": {
+          "description": "Author-provided message naming the sanctioned alternative. Rendered\nnext to each finding.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Per-rule severity overriding the `rules.\"policy-violation\"` master.\n`off` disables this rule. When the master itself is `off`, the whole\nevaluator is disabled and per-rule severity cannot resurrect it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "RulePackRuleKind": {
+      "description": "Which check a rule-pack rule performs.",
+      "oneOf": [
+        {
+          "description": "Ban call sites whose callee path matches one of `callees`.",
+          "type": "string",
+          "const": "banned-call"
+        },
+        {
+          "description": "Ban imports and re-exports whose raw specifier matches one of\n`specifiers`.",
+          "type": "string",
+          "const": "banned-import"
+        },
+        {
+          "description": "Ban call sites whose catalogue-derived effect matches one of `effects`.",
+          "type": "string",
+          "const": "banned-effect"
+        },
+        {
+          "description": "Ban exported names that match one of `exports`.",
+          "type": "string",
+          "const": "banned-export"
+        },
+        {
+          "description": "Restrict gdp-ts proof factory calls to explicitly allowed modules.\nSame check as `proof-producer` with the fixed factory\n`@gdp-ts/core` `defineProof`.",
+          "type": "string",
+          "const": "gdp-proof-producer"
+        },
+        {
+          "description": "Restrict calls of the configured proof or brand `factories` to\nexplicitly allowed modules.",
+          "type": "string",
+          "const": "proof-producer"
+        }
+      ]
+    },
+    "EffectKind": {
+      "description": "Internal side-effect taxonomy derived from security catalogue rows.",
+      "oneOf": [
+        {
+          "description": "No observable side effect.",
+          "type": "string",
+          "const": "pure"
+        },
+        {
+          "description": "Structured-data read/query evaluation (XML external entities, XPath).",
+          "type": "string",
+          "const": "read"
+        },
+        {
+          "description": "In-memory state mutation (mass assignment, prototype pollution).",
+          "type": "string",
+          "const": "write"
+        },
+        {
+          "description": "Network I/O (HTTP clients, request-forgery sinks).",
+          "type": "string",
+          "const": "network"
+        },
+        {
+          "description": "Filesystem access (path traversal, file permission changes).",
+          "type": "string",
+          "const": "storage"
+        },
+        {
+          "description": "In-process code evaluation (`eval`, `Function`, string timers).",
+          "type": "string",
+          "const": "process"
+        },
+        {
+          "description": "OS shell command execution.",
+          "type": "string",
+          "const": "shell"
+        },
+        {
+          "description": "Cryptographic primitives (weak algorithm or key usage).",
+          "type": "string",
+          "const": "crypto"
+        },
+        {
+          "description": "Random-number generation in security-sensitive contexts.",
+          "type": "string",
+          "const": "randomness"
+        },
+        {
+          "description": "DOM injection (`innerHTML`-style XSS sinks).",
+          "type": "string",
+          "const": "dom"
+        },
+        {
+          "description": "Database query execution (SQL/NoSQL injection sinks).",
+          "type": "string",
+          "const": "database"
+        },
+        {
+          "description": "Callback invoked by a framework rather than a direct effect.",
+          "type": "string",
+          "const": "framework-callback"
+        },
+        {
+          "description": "Effect the catalogue cannot classify.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "RulePackSymbol": {
+      "description": "One exported symbol named by a rule: an export of an npm package or of a\nproject module. Set exactly one of `package` and `module`.",
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "Import specifier of an npm package, matched exactly against the\nwritten specifier. A subpath such as `effect/Brand` is allowed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "Path of the module that exports the symbol, such as\n`src/auth/proofs.ts`, relative to the directory of the config file. Fallow follows re-exports of this module\nto the module that declares the symbol.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "export": {
+          "description": "Export name, with a dot-separated member path for a namespace member\n(`Brand.refined`). Use `default` for a default export.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "export"
+      ]
     },
     "BannedDependenciesConfig": {
       "anyOf": [

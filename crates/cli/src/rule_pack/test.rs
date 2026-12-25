@@ -85,21 +85,22 @@ fn load_test_config(
 
     if let Some(pack) = &args.pack {
         let pack_path = pack_arg_to_config_path(ctx.root, pack);
-        let loaded =
-            match fallow_config::load_rule_packs(ctx.root, std::slice::from_ref(&pack_path)) {
-                Ok(packs) => packs,
-                Err(errors) => {
-                    let message = errors
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n  - ");
-                    return Err(crate::error::emit_input_error(
-                        &format!("invalid rule pack:\n  - {message}"),
-                        ctx.output,
-                    ));
-                }
-            };
+        let pack_ref = fallow_config::RulePackRef::Path(pack_path.clone());
+        let loaded = match fallow_config::load_rule_packs(ctx.root, std::slice::from_ref(&pack_ref))
+        {
+            Ok(packs) => packs,
+            Err(errors) => {
+                let message = errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n  - ");
+                return Err(crate::error::emit_input_error(
+                    &format!("invalid rule pack:\n  - {message}"),
+                    ctx.output,
+                ));
+            }
+        };
         config.rule_packs = loaded;
         config.rule_pack_sources = vec![std::path::PathBuf::from(pack_path)];
     } else if config.rule_packs.is_empty() {

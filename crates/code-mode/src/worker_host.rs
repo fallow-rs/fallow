@@ -570,7 +570,10 @@ mod tests {
     use super::*;
 
     fn has_supported_runtime() -> bool {
-        matches!(find_supported_runtime(), RuntimeLookup::Found { .. })
+        matches!(
+            crate::runtime::find_supported_runtime(),
+            RuntimeLookup::Found { .. }
+        )
     }
 
     #[test]

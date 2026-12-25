@@ -1688,6 +1688,8 @@ fn create_unscoped_banned_effect_input() -> ConfigInput {
             callees: Vec::new(),
             specifiers: Vec::new(),
             allow_names: Vec::new(),
+            deny_names: Vec::new(),
+            match_subpaths: true,
             effects: vec![fallow_config::EffectKind::Network],
             exports: Vec::new(),
             factories: Vec::new(),

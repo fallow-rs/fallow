@@ -689,8 +689,7 @@ fn a_production_session_with_replaced_rule_packs_rewalks_with_isolated_exclusion
         }"#,
     )
     .expect("pack.json");
-    let packs =
-        fallow_config::load_rule_packs(&root, &["pack.json".to_owned()]).expect("load pack");
+    let packs = fallow_config::load_rule_packs(&root, &["pack.json".into()]).expect("load pack");
 
     let run = resolve(&combined(&root));
     let dead_code = runnable(&run, PlannedAnalysis::DeadCode);

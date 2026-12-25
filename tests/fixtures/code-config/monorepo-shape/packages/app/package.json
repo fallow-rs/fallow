@@ -1,0 +1,5 @@
+{
+  "name": "@fixture/app",
+  "private": true,
+  "main": "src/index.ts"
+}

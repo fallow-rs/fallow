@@ -93,6 +93,15 @@ export const contractSurfaces = Object.freeze([
     newFindingKind: false,
   },
   {
+    id: "config-types",
+    owner: "scripts/generate-config-types.mjs",
+    generatedPaths: ["npm/fallow/types/config.d.ts"],
+    checkCommand: "npm run generate:contracts:check",
+    docs: ["docs/analyzer-authoring.md"],
+    publicStability: "stable",
+    newFindingKind: false,
+  },
+  {
     id: "plugin-schema",
     owner: "fallow schema plugin",
     generatedPaths: ["plugin-schema.json", "crates/config/schemas/plugin-schema.json"],

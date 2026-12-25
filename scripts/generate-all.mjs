@@ -125,6 +125,16 @@ const generateSchemaFiles = (stagingRoot) => {
   writeStaged(stagingRoot, SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH, similarCodeSnapshotSchema);
 };
 
+const generateConfigTypes = (stagingRoot) => {
+  run("node", ["scripts/generate-config-types.mjs"], {
+    env: {
+      FALLOW_CODEGEN_CONFIG_SCHEMA: join(stagingRoot, "schema.json"),
+      FALLOW_GENERATION_OUTPUT_ROOT: stagingRoot,
+    },
+    stdio: "inherit",
+  });
+};
+
 const generateExtensionContracts = (stagingRoot) => {
   run("node", [EXTENSION_CODEGEN_PATH], {
     env: {
@@ -454,6 +464,7 @@ export const generateCodeWorkerCompanion = (stagingRoot) => {
 
 const generateAllPhases = (stagingRoot) => {
   generateSchemaFiles(stagingRoot);
+  generateConfigTypes(stagingRoot);
   generateExtensionContracts(stagingRoot);
   generateAgentDocs(stagingRoot);
   generateNapiTypes(stagingRoot);

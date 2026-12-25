@@ -809,10 +809,10 @@ pub struct FallowConfig {
     #[serde(default)]
     pub plugins: Vec<String>,
 
-    /// Project-root-relative paths to declarative rule-pack files (JSON or JSONC) (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.
+    /// Project-root-relative paths to declarative rule-pack files (JSON or JSONC) or inline rule-pack objects (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
-    pub rule_packs: Vec<String>,
+    pub rule_packs: Vec<crate::rule_pack::RulePackRef>,
 
     /// Packages banned in `package.json` manifests and source imports, re-exports, `require()`, literal `import()`, `require.resolve()`, and `import.meta.resolve()` calls, reported as `policy-violation` findings (`kind: "banned-dependency"`). Accepts either a list of package patterns (`["moment", "@legacy/*"]`) or an object map from package pattern to a reason string or structured rule object (`reason`, `replacement`, `severity`, `files`, `exclude`, `zones`, `workspaces`, `allowWorkspaces`, `sections`, `ignoreTypeOnly`).
     ///
