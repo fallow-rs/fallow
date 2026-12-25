@@ -22,7 +22,8 @@ pub(super) fn analyze_security_runtime(
     analysis_output: crate::dead_code::DeadCodeAnalysisArtifacts,
     scope: SecurityScope,
 ) -> ProgrammaticResult<Option<RuntimeCoverageReport>> {
-    let config = runtime_config(opts.run)?;
+    let runnable = super::run::runnable(opts.run, fallow_config::PlannedAnalysis::DeadCode)?;
+    let config = runnable.config();
     let health_opts =
         security_runtime_health_options(opts, runtime.coverage.clone(), config, scope.path);
     let inputs = HealthPipelineInputs {
@@ -38,7 +39,7 @@ pub(super) fn analyze_security_runtime(
         dead_code_results: None,
         styling_artifacts: None,
         pre_computed_duplication: None,
-        workspaces: Vec::new(),
+        workspaces: runnable.workspaces().to_vec(),
         workspace_diagnostics: fallow_config::workspace_diagnostics_for(config),
     };
     let scope = HealthScopeInputs::<NoGroupResolver> {
@@ -126,6 +127,7 @@ fn security_runtime_health_options<'a>(
     }
 }
 
+#[cfg(test)]
 fn runtime_config(
     run: &crate::resolved_run::ResolvedRun,
 ) -> ProgrammaticResult<&fallow_config::ResolvedConfig> {

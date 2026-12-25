@@ -9,14 +9,10 @@
 use crate::health::HealthExecutionFlags;
 use std::path::{Path, PathBuf};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::scoring::FileScoreOutput;
-use super::subset_filter::SubsetFilter;
-use super::{
-    HealthGroupResolver, VitalSignsAndCountsInput, apply_duplication_metrics,
-    compute_vital_signs_and_counts,
-};
+use super::{HealthGroupResolver, apply_duplication_metrics};
 use crate::vital_signs;
 use crate::{discover::FileId, duplication::DuplicationReport, source::ModuleInfo};
 use fallow_output::{
@@ -240,9 +236,10 @@ pub(super) fn build_health_grouping(
         }
     }
 
-    let (groups, vitals): (Vec<HealthGroup>, Vec<GroupVitals>) = buckets
+    let partitions = partition_groups(buckets, input);
+    let (groups, vitals): (Vec<HealthGroup>, Vec<GroupVitals>) = partitions
         .into_iter()
-        .map(|bucket| build_group(bucket, project_root, input))
+        .map(|partition| build_group(partition, project_root, input))
         .unzip();
 
     BuiltHealthGrouping {
@@ -253,6 +250,133 @@ pub(super) fn build_health_grouping(
             unmatched_filters,
         },
         vitals,
+    }
+}
+
+fn partition_groups<'a>(
+    buckets: Vec<GroupBucket>,
+    input: &HealthGroupingInput<'a>,
+) -> Vec<GroupPartition<'a>> {
+    let group_count = buckets.len();
+    let path_to_group = build_path_to_group(&buckets);
+    let mut partitions: Vec<GroupPartition<'a>> = std::iter::repeat_with(GroupPartition::default)
+        .take(group_count)
+        .collect();
+
+    partition_lists(input, &path_to_group, &mut partitions);
+    partition_modules_and_metrics(input, &path_to_group, &mut partitions);
+    drop(path_to_group);
+
+    for (partition, bucket) in partitions.iter_mut().zip(buckets) {
+        partition.key = bucket.key;
+        partition.owners = bucket.owners;
+        partition.total_files = bucket.paths.len();
+    }
+    partitions
+}
+
+fn build_path_to_group(buckets: &[GroupBucket]) -> FxHashMap<&Path, usize> {
+    let total_paths: usize = buckets.iter().map(|bucket| bucket.paths.len()).sum();
+    let mut path_to_group: FxHashMap<&Path, usize> =
+        FxHashMap::with_capacity_and_hasher(total_paths, FxBuildHasher);
+    for (group_idx, bucket) in buckets.iter().enumerate() {
+        for path in &bucket.paths {
+            path_to_group.insert(path.as_path(), group_idx);
+        }
+    }
+    path_to_group
+}
+
+fn partition_lists<'a>(
+    input: &HealthGroupingInput<'a>,
+    path_to_group: &FxHashMap<&Path, usize>,
+    partitions: &mut [GroupPartition<'a>],
+) {
+    partition_into(
+        input.findings,
+        path_to_group,
+        partitions,
+        |f| &f.path,
+        |p| &mut p.findings,
+    );
+    if input.lists.contains(GroupListSections::FINDINGS) {
+        partition_into(
+            input.threshold_findings,
+            path_to_group,
+            partitions,
+            |f| &f.path,
+            |p| &mut p.threshold_findings,
+        );
+    }
+    if input.lists.contains(GroupListSections::FILE_SCORES)
+        || input
+            .flags
+            .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES)
+    {
+        partition_into(
+            input.file_scores,
+            path_to_group,
+            partitions,
+            |s| &s.path,
+            |p| &mut p.file_scores,
+        );
+    }
+    partition_into(
+        input.hotspots,
+        path_to_group,
+        partitions,
+        |h| &h.path,
+        |p| &mut p.hotspots,
+    );
+    if input.lists.contains(GroupListSections::TARGETS) {
+        partition_into(
+            input.targets,
+            path_to_group,
+            partitions,
+            |t| &t.path,
+            |p| &mut p.targets,
+        );
+    }
+    if input.lists.contains(GroupListSections::LARGE_FUNCTIONS) {
+        partition_into(
+            input.large_functions,
+            path_to_group,
+            partitions,
+            |f| &f.path,
+            |p| &mut p.large_functions,
+        );
+    }
+}
+
+fn partition_modules_and_metrics<'a>(
+    input: &HealthGroupingInput<'a>,
+    path_to_group: &FxHashMap<&Path, usize>,
+    partitions: &mut [GroupPartition<'a>],
+) {
+    let group_count = partitions.len();
+    for module in input.modules {
+        if let Some(path) = input.file_paths.get(&module.file_id)
+            && let Some(&group_idx) = path_to_group.get(path.as_path())
+        {
+            partitions[group_idx].modules.push(module);
+            partitions[group_idx].total_lines += module.line_offsets.len();
+        }
+    }
+    if let Some(score_output) = input.score_output {
+        let counts = score_output.analysis_snapshot.counts_by_group(
+            path_to_group,
+            group_count,
+            &score_output.analysis_counts,
+        );
+        for (partition, group_counts) in partitions.iter_mut().zip(counts) {
+            partition.analysis_counts = Some(group_counts);
+        }
+    }
+    if let Some(report) = input.duplication_report {
+        let coverages = partition_clone_coverage(report, path_to_group, group_count);
+        for (partition, coverage) in partitions.iter_mut().zip(coverages) {
+            partition.clone_coverage = Some(coverage);
+        }
     }
 }
 
@@ -302,25 +426,54 @@ fn is_unowned_label(key: &str) -> bool {
     key == crate::codeowners::UNOWNED_LABEL
 }
 
+#[derive(Default)]
+struct GroupPartition<'a> {
+    key: String,
+    owners: Option<Vec<String>>,
+    total_files: usize,
+    findings: Vec<ComplexityViolation>,
+    threshold_findings: Vec<fallow_output::InvalidThresholdOverrideFinding>,
+    file_scores: Vec<FileHealthScore>,
+    hotspots: Vec<HotspotEntry>,
+    targets: Vec<RefactoringTarget>,
+    large_functions: Vec<LargeFunctionEntry>,
+    modules: Vec<&'a ModuleInfo>,
+    total_lines: usize,
+    analysis_counts: Option<vital_signs::AnalysisCounts>,
+    clone_coverage: Option<crate::duplication::CloneCoverage<'a>>,
+}
+
 fn build_group(
-    bucket: GroupBucket,
+    partition: GroupPartition<'_>,
     project_root: &Path,
     input: &HealthGroupingInput<'_>,
 ) -> (HealthGroup, GroupVitals) {
-    let GroupBucket { key, owners, paths } = bucket;
-    let subset = SubsetFilter::Paths(&paths);
+    let GroupPartition {
+        key,
+        owners,
+        total_files,
+        findings: mut group_findings,
+        mut threshold_findings,
+        file_scores: mut group_file_scores,
+        hotspots: mut group_hotspots,
+        targets: mut group_targets,
+        large_functions: mut group_large_functions,
+        modules: group_modules,
+        total_lines,
+        analysis_counts,
+        clone_coverage,
+    } = partition;
 
-    let mut group_findings = filter_group_items(input.findings, &paths, |finding| &finding.path);
-    let mut threshold_findings =
-        filter_group_items(input.threshold_findings, &paths, |finding| &finding.path);
-    let mut group_file_scores = filter_group_items(input.file_scores, &paths, |score| &score.path);
-    let mut group_hotspots = filter_group_items(input.hotspots, &paths, |hotspot| &hotspot.path);
-    let mut group_targets = filter_group_items(input.targets, &paths, |target| &target.path);
-    let mut group_large_functions =
-        filter_group_items(input.large_functions, &paths, |function| &function.path);
-    let total_files = paths.len();
-    let (vital_signs, counts) =
-        compute_group_vital_signs(input, &paths, &subset, &group_file_scores, &group_hotspots);
+    let (vital_signs, counts) = compute_partition_vital_signs(
+        input,
+        &group_modules,
+        &group_file_scores,
+        &group_hotspots,
+        total_files,
+        total_lines,
+        analysis_counts,
+        clone_coverage,
+    );
     let health_score = input
         .flags
         .contains(HealthGroupingInputFlags::SCORE_REQUESTED)
@@ -441,70 +594,66 @@ fn count_severities(findings: &[ComplexityViolation]) -> (usize, usize, usize) {
     )
 }
 
-fn filter_group_items<T: Clone>(
-    items: &[T],
-    paths: &FxHashSet<PathBuf>,
-    path: impl Fn(&T) -> &PathBuf,
-) -> Vec<T> {
-    items
-        .iter()
-        .filter(|item| paths.contains(path(item)))
-        .cloned()
-        .collect()
-}
-
-fn compute_group_vital_signs(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper separating vital-signs assembly from group construction"
+)]
+fn compute_partition_vital_signs(
     input: &HealthGroupingInput<'_>,
-    paths: &FxHashSet<PathBuf>,
-    subset: &SubsetFilter<'_>,
+    group_modules: &[&ModuleInfo],
     group_file_scores: &[FileHealthScore],
     group_hotspots: &[HotspotEntry],
+    total_files: usize,
+    total_lines: usize,
+    analysis_counts: Option<vital_signs::AnalysisCounts>,
+    clone_coverage: Option<crate::duplication::CloneCoverage<'_>>,
 ) -> (VitalSigns, VitalSignsCounts) {
-    let vital_signs_input = VitalSignsAndCountsInput {
-        score_output: input.score_output,
-        modules: input.modules,
-        file_paths: input.file_paths,
-        needs_file_scores: input
+    let (mut vital_signs, mut counts) = vital_signs::compute_vital_signs_and_counts_for_slice(
+        group_modules,
+        input
             .flags
-            .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES),
-        file_scores_slice: group_file_scores,
-        needs_hotspots: input
+            .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES)
+            .then_some(group_file_scores),
+        input
             .flags
-            .contains(HealthGroupingInputFlags::NEEDS_HOTSPOTS),
-        hotspots: group_hotspots,
-        total_files: paths.len(),
-        subset,
-    };
-    let (mut vital_signs, mut counts) = compute_vital_signs_and_counts(&vital_signs_input);
-    apply_group_duplication_metrics(input, paths, &mut vital_signs, &mut counts);
+            .contains(HealthGroupingInputFlags::NEEDS_HOTSPOTS)
+            .then_some(group_hotspots),
+        total_files,
+        analysis_counts,
+    );
+    if let (Some(report), Some(coverage)) = (input.duplication_report, clone_coverage) {
+        let stats = coverage.into_stats(
+            crate::duplication::CorpusTotals {
+                files: total_files,
+                lines: total_lines,
+                tokens: report.stats.total_tokens,
+            },
+            crate::duplication::CarriedCounters::default(),
+        );
+        apply_duplication_metrics(&mut vital_signs, &mut counts, &stats);
+    }
     (vital_signs, counts)
 }
 
-fn apply_group_duplication_metrics(
-    input: &HealthGroupingInput<'_>,
-    paths: &FxHashSet<PathBuf>,
-    vital_signs: &mut VitalSigns,
-    counts: &mut VitalSignsCounts,
+fn partition_into<'a, T: Clone>(
+    items: &[T],
+    path_to_group: &FxHashMap<&Path, usize>,
+    partitions: &mut [GroupPartition<'a>],
+    path: impl Fn(&T) -> &PathBuf,
+    dest: impl for<'p> Fn(&'p mut GroupPartition<'a>) -> &'p mut Vec<T>,
 ) {
-    let Some(report) = input.duplication_report else {
-        return;
-    };
-    let stats = group_clone_coverage(report, paths).into_stats(
-        crate::duplication::CorpusTotals {
-            files: paths.len(),
-            lines: total_lines_for_paths(input, paths),
-            tokens: report.stats.total_tokens,
-        },
-        crate::duplication::CarriedCounters::default(),
-    );
-    apply_duplication_metrics(vital_signs, counts, &stats);
+    for item in items {
+        if let Some(&group_idx) = path_to_group.get(path(item).as_path()) {
+            dest(&mut partitions[group_idx]).push(item.clone());
+        }
+    }
 }
 
 /// Fewest instances that make a clone group.
 const MIN_CLONE_INSTANCES: usize = 2;
 
-/// Collect the clone instances of the project report that lie in the
-/// files of one health group.
+/// Partition the clone instances of the project report across all health
+/// groups in one pass over `report.clone_groups`.
 ///
 /// A health group counts a clone group when the clone group has two or more
 /// instances in total and one or more inside the health group. The health
@@ -516,36 +665,40 @@ const MIN_CLONE_INSTANCES: usize = 2;
 ///
 /// The `duplicated_tokens` of the result has no meaning for a health group.
 /// Only the line fields reach the output.
-fn group_clone_coverage<'a>(
+fn partition_clone_coverage<'a>(
     report: &'a DuplicationReport,
-    paths: &FxHashSet<PathBuf>,
-) -> crate::duplication::CloneCoverage<'a> {
-    let mut coverage = crate::duplication::CloneCoverage::default();
+    path_to_group: &FxHashMap<&Path, usize>,
+    group_count: usize,
+) -> Vec<crate::duplication::CloneCoverage<'a>> {
+    let mut coverages: Vec<crate::duplication::CloneCoverage<'a>> =
+        std::iter::repeat_with(crate::duplication::CloneCoverage::default)
+            .take(group_count)
+            .collect();
+    let mut per_group_instances: Vec<(usize, &'a fallow_types::duplication::CloneInstance)> =
+        Vec::new();
     for group in &report.clone_groups {
         if group.instances.len() < MIN_CLONE_INSTANCES {
             continue;
         }
-        let mut own = group
-            .instances
-            .iter()
-            .filter(|instance| paths.contains(&instance.file))
-            .peekable();
-        if own.peek().is_some() {
-            coverage.add_group(own, group.token_count);
+        per_group_instances.clear();
+        for instance in &group.instances {
+            if let Some(&group_idx) = path_to_group.get(instance.file.as_path()) {
+                per_group_instances.push((group_idx, instance));
+            }
+        }
+        if per_group_instances.is_empty() {
+            continue;
+        }
+        per_group_instances.sort_by_key(|&(group_idx, _)| group_idx);
+        for chunk in per_group_instances.chunk_by(|a, b| a.0 == b.0) {
+            let group_idx = chunk[0].0;
+            coverages[group_idx].add_group(
+                chunk.iter().map(|&(_, instance)| instance),
+                group.token_count,
+            );
         }
     }
-    coverage
-}
-
-fn total_lines_for_paths(input: &HealthGroupingInput<'_>, paths: &FxHashSet<PathBuf>) -> usize {
-    input
-        .modules
-        .iter()
-        .filter_map(|module| {
-            let path = input.file_paths.get(&module.file_id)?;
-            paths.contains(*path).then_some(module.line_offsets.len())
-        })
-        .sum()
+    coverages
 }
 
 fn wrap_group_findings(
@@ -649,12 +802,15 @@ pub(super) fn apply_group_trends(
     };
     let base = baseline.without_groups();
     let stored_selection = stored_group_selector(stored);
+    let mut previous_by_key: FxHashMap<&str, &fallow_output::GroupSnapshot> =
+        FxHashMap::with_capacity_and_hasher(stored.groups.len(), FxBuildHasher);
+    for previous in &stored.groups {
+        previous_by_key
+            .entry(previous.key.as_str())
+            .or_insert(previous);
+    }
     for (group, vitals) in built.grouping.groups.iter_mut().zip(&built.vitals) {
-        let previous = stored
-            .groups
-            .iter()
-            .find(|previous| previous.key == vitals.key);
-        if let Some(previous) = previous {
+        if let Some(previous) = previous_by_key.get(vitals.key.as_str()).copied() {
             group.trend = Some(vital_signs::compute_group_trend(
                 &base,
                 baseline.snapshots_loaded,
@@ -809,16 +965,21 @@ mod tests {
             ])],
             ..DuplicationReport::default()
         };
-        let paths: FxHashSet<PathBuf> = std::iter::once(PathBuf::from("/repo/a/x.ts")).collect();
+        let path_to_group: FxHashMap<&Path, usize> =
+            std::iter::once((Path::new("/repo/a/x.ts"), 0)).collect();
 
-        let stats = group_clone_coverage(&report, &paths).into_stats(
-            CorpusTotals {
-                files: 1,
-                lines: 100,
-                tokens: 1000,
-            },
-            CarriedCounters::default(),
-        );
+        let stats = partition_clone_coverage(&report, &path_to_group, 1)
+            .into_iter()
+            .next()
+            .expect("one group")
+            .into_stats(
+                CorpusTotals {
+                    files: 1,
+                    lines: 100,
+                    tokens: 1000,
+                },
+                CarriedCounters::default(),
+            );
 
         assert_eq!(stats.duplicated_lines, 10);
         assert_eq!(stats.clone_instances, 1);
@@ -844,16 +1005,21 @@ mod tests {
             ],
             ..DuplicationReport::default()
         };
-        let paths: FxHashSet<PathBuf> = std::iter::once(PathBuf::from("/repo/a/x.ts")).collect();
+        let path_to_group: FxHashMap<&Path, usize> =
+            std::iter::once((Path::new("/repo/a/x.ts"), 0)).collect();
 
-        let stats = group_clone_coverage(&report, &paths).into_stats(
-            CorpusTotals {
-                files: 1,
-                lines: 100,
-                tokens: 1000,
-            },
-            CarriedCounters::default(),
-        );
+        let stats = partition_clone_coverage(&report, &path_to_group, 1)
+            .into_iter()
+            .next()
+            .expect("one group")
+            .into_stats(
+                CorpusTotals {
+                    files: 1,
+                    lines: 100,
+                    tokens: 1000,
+                },
+                CarriedCounters::default(),
+            );
 
         assert_eq!(stats.duplicated_lines, 12);
         assert_eq!(stats.clone_groups, 2);
@@ -863,5 +1029,189 @@ mod tests {
     fn invalid_glob_is_a_validation_error() {
         let error = validate_group_filter(&["src/[".to_owned()]).expect_err("invalid glob");
         assert!(error.contains("invalid --group pattern 'src/['"), "{error}");
+    }
+
+    struct TopDirResolver;
+
+    impl HealthGroupResolver for TopDirResolver {
+        fn mode_label(&self) -> &'static str {
+            "directory"
+        }
+
+        fn group_of<'a>(&'a self, rel_path: &'a Path) -> crate::health::PathGroup<'a> {
+            let key = rel_path
+                .components()
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                .unwrap_or(crate::codeowners::UNOWNED_LABEL);
+            crate::health::PathGroup {
+                key,
+                section_owners: None,
+            }
+        }
+    }
+
+    fn test_module(id: u32, lines: usize, cyclomatic: u16) -> ModuleInfo {
+        let mut module = ModuleInfo::empty(FileId(id));
+        module.line_offsets = vec![0; lines].into();
+        module.complexity = vec![fallow_types::extract::FunctionComplexity {
+            name: format!("fn_{id}"),
+            is_private_member: false,
+            context_named: None,
+            line: 1,
+            col: 0,
+            cyclomatic,
+            cognitive: cyclomatic,
+            line_count: 10,
+            param_count: 1,
+            react_hook_count: 0,
+            react_jsx_max_depth: 0,
+            react_prop_count: 0,
+            source_hash: None,
+            contributions: Vec::new(),
+            split_facts: None,
+        }];
+        module
+    }
+
+    fn test_finding(path: &str, name: &str, severity: FindingSeverity) -> ComplexityViolation {
+        ComplexityViolation {
+            path: PathBuf::from(path),
+            name: name.to_owned(),
+            line: 1,
+            col: 0,
+            cyclomatic: 25,
+            standard_cyclomatic: None,
+            cognitive: 20,
+            line_count: 40,
+            param_count: 2,
+            react_hook_count: 0,
+            react_jsx_max_depth: 0,
+            react_prop_count: 0,
+            react_hook_profile: None,
+            exceeded: fallow_output::ExceededThreshold::Cyclomatic,
+            effective_severity: None,
+            severity,
+            crap: None,
+            mutation: None,
+            coverage_pct: None,
+            coverage_tier: None,
+            coverage_source: None,
+            inherited_from: None,
+            component_rollup: None,
+            contributions: Vec::new(),
+            effective_thresholds: None,
+            threshold_source: None,
+            override_comment_line: None,
+            max_file_lines: None,
+        }
+    }
+
+    #[test]
+    fn build_health_grouping_partitions_all_groups_and_shared_clones() {
+        let root = Path::new("/repo");
+        let path_a1 = PathBuf::from("/repo/pkg_a/one.ts");
+        let path_a2 = PathBuf::from("/repo/pkg_a/two.ts");
+        let path_b1 = PathBuf::from("/repo/pkg_b/three.ts");
+
+        let modules = vec![
+            test_module(0, 100, 10),
+            test_module(1, 50, 20),
+            test_module(2, 80, 6),
+        ];
+        let mut file_paths: FxHashMap<FileId, &PathBuf> = FxHashMap::default();
+        file_paths.insert(FileId(0), &path_a1);
+        file_paths.insert(FileId(1), &path_a2);
+        file_paths.insert(FileId(2), &path_b1);
+
+        let candidate_paths: FxHashSet<PathBuf> =
+            [path_a1.clone(), path_a2.clone(), path_b1.clone()]
+                .into_iter()
+                .collect();
+
+        let findings = vec![
+            test_finding("/repo/pkg_a/one.ts", "f1", FindingSeverity::Critical),
+            test_finding("/repo/pkg_b/three.ts", "f2", FindingSeverity::High),
+            test_finding("/repo/pkg_a/two.ts", "f3", FindingSeverity::Moderate),
+        ];
+        let dup_report = DuplicationReport {
+            clone_groups: vec![
+                // Spans pkg_a and pkg_b: counts for both groups.
+                clone_group(vec![
+                    clone_instance("/repo/pkg_a/one.ts", 1, 10),
+                    clone_instance("/repo/pkg_b/three.ts", 1, 10),
+                ]),
+                // Inside pkg_a only, overlapping lines 5..=12 on one.ts.
+                clone_group(vec![
+                    clone_instance("/repo/pkg_a/one.ts", 5, 12),
+                    clone_instance("/repo/pkg_a/two.ts", 1, 8),
+                ]),
+            ],
+            stats: crate::duplication::DuplicationStats {
+                total_tokens: 1000,
+                ..Default::default()
+            },
+            ..DuplicationReport::default()
+        };
+        let action_ctx = fallow_output::HealthActionContext {
+            opts: fallow_output::HealthActionOptions::default(),
+            max_cyclomatic_threshold: 20,
+            max_cognitive_threshold: 15,
+            max_crap_threshold: 30.0,
+            crap_refactor_band: 50,
+        };
+        let input = HealthGroupingInput {
+            modules: &modules,
+            file_paths: &file_paths,
+            score_output: None,
+            file_scores: &[],
+            findings: &findings,
+            threshold_findings: &[],
+            hotspots: &[],
+            large_functions: &[],
+            targets: &[],
+            flags: fallow_types::flag_set!(HealthGroupingInputFlags {
+                SCORE_REQUESTED: true,
+                NEEDS_FILE_SCORES: false,
+                NEEDS_HOTSPOTS: false,
+                SHOW_VITAL_SIGNS: true,
+            }),
+            duplication_report: Some(&dup_report),
+            action_ctx: &action_ctx,
+            group_filter: None,
+            top: None,
+            lists: fallow_types::flag_set!(GroupListSections {
+                FINDINGS: true,
+                FILE_SCORES: true,
+                HOTSPOTS: true,
+                LARGE_FUNCTIONS: true,
+                TARGETS: true,
+            }),
+        };
+
+        let built = build_health_grouping(&TopDirResolver, root, &candidate_paths, &input);
+        assert_eq!(built.grouping.groups.len(), 2);
+        // Sorted by descending file count: pkg_a (2), pkg_b (1).
+        let a = &built.grouping.groups[0];
+        let b = &built.grouping.groups[1];
+        assert_eq!(a.key, "pkg_a");
+        assert_eq!(b.key, "pkg_b");
+        assert_eq!(a.files_analyzed, 2);
+        assert_eq!(b.files_analyzed, 1);
+        assert_eq!(a.findings.len(), 2);
+        assert_eq!(a.findings[0].name, "f1");
+        assert_eq!(a.findings[1].name, "f3");
+        assert_eq!(a.severity_critical_count, 1);
+        assert_eq!(a.severity_moderate_count, 1);
+        assert_eq!(b.findings.len(), 1);
+        assert_eq!(b.findings[0].name, "f2");
+        assert_eq!(b.severity_high_count, 1);
+
+        // pkg_a duplicated lines: one.ts (1..=12 => 12) + two.ts (1..=8 => 8) = 20 / 150 lines.
+        assert_eq!(built.vitals[0].counts.duplicated_lines, Some(20));
+        assert_eq!(built.vitals[0].counts.total_lines, Some(150));
+        // pkg_b duplicated lines: three.ts (1..=10 => 10) / 80 lines.
+        assert_eq!(built.vitals[1].counts.duplicated_lines, Some(10));
+        assert_eq!(built.vitals[1].counts.total_lines, Some(80));
     }
 }

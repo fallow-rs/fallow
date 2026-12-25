@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::xxh3_64;
 
 use fallow_output::{
-    CoverageGaps, CoverageIntelligenceAction, CoverageIntelligenceConfidence,
-    CoverageIntelligenceEvidence, CoverageIntelligenceFinding, CoverageIntelligenceMatchConfidence,
+    CoverageIntelligenceAction, CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,
+    CoverageIntelligenceFinding, CoverageIntelligenceMatchConfidence,
     CoverageIntelligenceRecommendation, CoverageIntelligenceReport,
     CoverageIntelligenceSchemaVersion, CoverageIntelligenceSignal, CoverageIntelligenceSummary,
-    CoverageIntelligenceVerdict, CoverageTier, HealthFinding, HealthReport, HotspotFinding,
-    OwnershipState, RuntimeCoverageFinding, RuntimeCoverageReport, RuntimeCoverageVerdict,
+    CoverageIntelligenceVerdict, CoverageTier, HealthFinding, HealthReport, OwnershipState,
+    RuntimeCoverageFinding, RuntimeCoverageReport, RuntimeCoverageVerdict,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -24,25 +25,21 @@ pub(super) fn build_coverage_intelligence(
     ctx: CoverageIntelligenceContext,
 ) -> Option<CoverageIntelligenceReport> {
     let runtime = report.runtime_coverage.as_ref()?;
+    let index = CoverageIntelligenceIndex::build(report, runtime, root);
     let mut skipped_ambiguous_matches = 0;
     let mut findings = Vec::new();
 
     findings.extend(build_risky_change_findings(
-        report,
+        &index,
         runtime,
         root,
         ctx,
         &mut skipped_ambiguous_matches,
     ));
     findings.extend(build_delete_findings(runtime, root));
-    findings.extend(build_review_findings(
-        report.coverage_gaps.as_ref(),
-        &report.hotspots,
-        runtime,
-        root,
-    ));
+    findings.extend(build_review_findings(&index, runtime, root));
     findings.extend(build_refactor_findings(
-        report,
+        &index,
         runtime,
         root,
         &mut skipped_ambiguous_matches,
@@ -70,7 +67,7 @@ pub(super) fn build_coverage_intelligence(
 }
 
 fn build_risky_change_findings(
-    report: &HealthReport,
+    index: &CoverageIntelligenceIndex<'_>,
     runtime: &RuntimeCoverageReport,
     root: &Path,
     ctx: CoverageIntelligenceContext,
@@ -84,15 +81,15 @@ fn build_risky_change_findings(
         .hot_paths
         .iter()
         .filter_map(|hot_path| {
-            risky_finding_for_hot_path(report, root, hot_path, skipped_ambiguous_matches)
+            risky_finding_for_hot_path(index, root, hot_path, skipped_ambiguous_matches)
         })
         .collect()
 }
 
 /// Assemble the evidence block for a matched risky-change hot path.
 fn build_risky_finding_evidence(
-    report: &HealthReport,
-    root: &Path,
+    index: &CoverageIntelligenceIndex<'_>,
+    path_key: &str,
     hot_path: &fallow_output::RuntimeCoverageHotPath,
     matched: &MatchedComplexity<'_>,
 ) -> CoverageIntelligenceEvidence {
@@ -107,22 +104,21 @@ fn build_risky_finding_evidence(
             .coverage_tier
             .map(|tier| coverage_tier_label(tier).to_owned()),
         changed: true,
-        ownership_state: ownership_state_for(&report.hotspots, root, &hot_path.path),
+        ownership_state: index.ownership_state_for(path_key),
         match_confidence: matched.confidence,
     }
 }
 
 /// Resolve one hot path into a risky-change finding, gating on coverage + CRAP.
 fn risky_finding_for_hot_path(
-    report: &HealthReport,
+    index: &CoverageIntelligenceIndex<'_>,
     root: &Path,
     hot_path: &fallow_output::RuntimeCoverageHotPath,
     skipped_ambiguous_matches: &mut usize,
 ) -> Option<CoverageIntelligenceFinding> {
-    let matched = match_complexity(
-        report,
-        root,
-        &hot_path.path,
+    let path_key = normalize_path(root, &hot_path.path);
+    let matched = index.match_complexity(
+        &path_key,
         &hot_path.function,
         hot_path.line,
         skipped_ambiguous_matches,
@@ -137,9 +133,9 @@ fn risky_finding_for_hot_path(
         CoverageIntelligenceSignal::LowTestCoverage,
         CoverageIntelligenceSignal::HighCrap,
     ]);
-    let evidence = build_risky_finding_evidence(report, root, hot_path, &matched);
+    let evidence = build_risky_finding_evidence(index, &path_key, hot_path, &matched);
     Some(make_finding(FindingInput {
-        path: root_relative_path(root, &hot_path.path),
+        path: PathBuf::from(path_key),
         identity: Some(hot_path.function.clone()),
         line: hot_path.line,
         verdict: CoverageIntelligenceVerdict::RiskyChangeDetected,
@@ -195,8 +191,7 @@ fn build_delete_findings(
 }
 
 fn build_review_findings(
-    coverage_gaps: Option<&CoverageGaps>,
-    hotspots: &[HotspotFinding],
+    index: &CoverageIntelligenceIndex<'_>,
     runtime: &RuntimeCoverageReport,
     root: &Path,
 ) -> Vec<CoverageIntelligenceFinding> {
@@ -207,10 +202,13 @@ fn build_review_findings(
             finding.verdict == RuntimeCoverageVerdict::ReviewRequired
                 && finding.evidence.static_status != "unused"
                 && finding.evidence.test_coverage == "not_covered"
-                && has_coverage_gap(coverage_gaps, root, &finding.path, &finding.function)
         })
         .filter_map(|finding| {
-            let ownership_state = ownership_state_for(hotspots, root, &finding.path)?;
+            let path_key = normalize_path(root, &finding.path);
+            if !index.has_coverage_gap(&path_key, &finding.function) {
+                return None;
+            }
+            let ownership_state = index.ownership_state_for(&path_key)?;
             if !is_risky_ownership(&ownership_state) {
                 return None;
             }
@@ -228,7 +226,7 @@ fn build_review_findings(
                 Some(ownership_state),
             );
             Some(make_finding(FindingInput {
-                path: root_relative_path(root, &finding.path),
+                path: PathBuf::from(path_key),
                 identity: Some(finding.function.clone()),
                 line: finding.line,
                 verdict: CoverageIntelligenceVerdict::ReviewRequired,
@@ -247,7 +245,7 @@ fn build_review_findings(
 }
 
 fn build_refactor_findings(
-    report: &HealthReport,
+    index: &CoverageIntelligenceIndex<'_>,
     runtime: &RuntimeCoverageReport,
     root: &Path,
     skipped_ambiguous_matches: &mut usize,
@@ -256,10 +254,9 @@ fn build_refactor_findings(
         .hot_paths
         .iter()
         .filter_map(|hot_path| {
-            let matched = match_complexity(
-                report,
-                root,
-                &hot_path.path,
+            let path_key = normalize_path(root, &hot_path.path);
+            let matched = index.match_complexity(
+                &path_key,
                 &hot_path.function,
                 hot_path.line,
                 skipped_ambiguous_matches,
@@ -281,11 +278,11 @@ fn build_refactor_findings(
                 static_status: None,
                 test_coverage: Some("covered".to_owned()),
                 changed: false,
-                ownership_state: ownership_state_for(&report.hotspots, root, &hot_path.path),
+                ownership_state: index.ownership_state_for(&path_key),
                 match_confidence: matched.confidence,
             };
             Some(make_finding(FindingInput {
-                path: root_relative_path(root, &hot_path.path),
+                path: PathBuf::from(path_key),
                 identity: Some(hot_path.function.clone()),
                 line: hot_path.line,
                 verdict: CoverageIntelligenceVerdict::RefactorCarefully,
@@ -307,53 +304,128 @@ struct MatchedComplexity<'a> {
     confidence: CoverageIntelligenceMatchConfidence,
 }
 
-fn match_complexity<'a>(
-    report: &'a HealthReport,
-    root: &Path,
-    path: &Path,
-    function: &str,
-    line: u32,
-    skipped_ambiguous_matches: &mut usize,
-) -> Option<MatchedComplexity<'a>> {
-    let path_key = normalize_path(root, path);
-    let function_matches: Vec<_> = report
-        .findings
-        .iter()
-        .filter(|finding| {
-            normalize_path(root, &finding.path) == path_key
-                && finding.name == function
-                && finding.line == line
-        })
-        .collect();
-    if let Some(finding) = only(function_matches, skipped_ambiguous_matches) {
-        return Some(MatchedComplexity {
-            finding,
-            confidence: CoverageIntelligenceMatchConfidence::PathFunctionLine,
-        });
-    }
-
-    let line_matches: Vec<_> = report
-        .findings
-        .iter()
-        .filter(|finding| normalize_path(root, &finding.path) == path_key && finding.line == line)
-        .collect();
-    only(line_matches, skipped_ambiguous_matches).map(|finding| MatchedComplexity {
-        finding,
-        confidence: CoverageIntelligenceMatchConfidence::PathLine,
-    })
+enum MatchSlot<'a> {
+    Single(&'a HealthFinding),
+    Ambiguous,
 }
 
-fn only<'a>(
-    matches: Vec<&'a HealthFinding>,
-    skipped_ambiguous_matches: &mut usize,
-) -> Option<&'a HealthFinding> {
-    match matches.len() {
-        0 => None,
-        1 => matches.into_iter().next(),
-        _ => {
-            *skipped_ambiguous_matches += 1;
-            None
+#[derive(Default)]
+struct PathFindings<'a> {
+    by_fn_line: FxHashMap<(&'a str, u32), MatchSlot<'a>>,
+    by_line: FxHashMap<u32, MatchSlot<'a>>,
+}
+
+struct CoverageIntelligenceIndex<'a> {
+    findings_by_path: FxHashMap<String, PathFindings<'a>>,
+    gap_files: FxHashSet<String>,
+    gap_exports_by_path: FxHashMap<String, FxHashSet<&'a str>>,
+    ownership_by_path: FxHashMap<String, Option<&'static str>>,
+}
+
+impl<'a> CoverageIntelligenceIndex<'a> {
+    fn build(report: &'a HealthReport, runtime: &RuntimeCoverageReport, root: &Path) -> Self {
+        let mut findings_by_path: FxHashMap<String, PathFindings<'a>> = FxHashMap::default();
+        if !runtime.hot_paths.is_empty() {
+            findings_by_path.reserve(report.findings.len());
+            for finding in &report.findings {
+                let path_key = normalize_path(root, &finding.path);
+                let entry = findings_by_path.entry(path_key).or_default();
+                entry
+                    .by_fn_line
+                    .entry((finding.name.as_str(), finding.line))
+                    .and_modify(|slot| *slot = MatchSlot::Ambiguous)
+                    .or_insert(MatchSlot::Single(finding));
+                entry
+                    .by_line
+                    .entry(finding.line)
+                    .and_modify(|slot| *slot = MatchSlot::Ambiguous)
+                    .or_insert(MatchSlot::Single(finding));
+            }
         }
+
+        let mut gap_files: FxHashSet<String> = FxHashSet::default();
+        let mut gap_exports_by_path: FxHashMap<String, FxHashSet<&'a str>> = FxHashMap::default();
+        if let Some(coverage_gaps) = report.coverage_gaps.as_ref() {
+            gap_files.reserve(coverage_gaps.files.len());
+            for file in &coverage_gaps.files {
+                gap_files.insert(normalize_path(root, &file.file.path));
+            }
+            for export in &coverage_gaps.exports {
+                gap_exports_by_path
+                    .entry(normalize_path(root, &export.export.path))
+                    .or_default()
+                    .insert(export.export.export_name.as_str());
+            }
+        }
+
+        let mut ownership_by_path: FxHashMap<String, Option<&'static str>> =
+            FxHashMap::with_capacity_and_hasher(report.hotspots.len(), FxBuildHasher);
+        for hotspot in &report.hotspots {
+            let path_key = normalize_path(root, &hotspot.path);
+            ownership_by_path.entry(path_key).or_insert_with(|| {
+                hotspot
+                    .ownership
+                    .as_ref()
+                    .map(|ownership| ownership_state_label(ownership.ownership_state))
+            });
+        }
+
+        Self {
+            findings_by_path,
+            gap_files,
+            gap_exports_by_path,
+            ownership_by_path,
+        }
+    }
+
+    fn match_complexity(
+        &self,
+        path_key: &str,
+        function: &str,
+        line: u32,
+        skipped_ambiguous_matches: &mut usize,
+    ) -> Option<MatchedComplexity<'a>> {
+        let path_findings = self.findings_by_path.get(path_key)?;
+        match path_findings.by_fn_line.get(&(function, line)) {
+            Some(MatchSlot::Single(finding)) => {
+                return Some(MatchedComplexity {
+                    finding,
+                    confidence: CoverageIntelligenceMatchConfidence::PathFunctionLine,
+                });
+            }
+            Some(MatchSlot::Ambiguous) => {
+                *skipped_ambiguous_matches += 1;
+            }
+            None => {}
+        }
+
+        match path_findings.by_line.get(&line) {
+            Some(MatchSlot::Single(finding)) => Some(MatchedComplexity {
+                finding,
+                confidence: CoverageIntelligenceMatchConfidence::PathLine,
+            }),
+            Some(MatchSlot::Ambiguous) => {
+                *skipped_ambiguous_matches += 1;
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn has_coverage_gap(&self, path_key: &str, function: &str) -> bool {
+        self.gap_files.contains(path_key)
+            || self
+                .gap_exports_by_path
+                .get(path_key)
+                .is_some_and(|exports| exports.contains(function))
+    }
+
+    fn ownership_state_for(&self, path_key: &str) -> Option<String> {
+        self.ownership_by_path
+            .get(path_key)
+            .copied()
+            .flatten()
+            .map(str::to_owned)
     }
 }
 
@@ -591,37 +663,6 @@ fn coverage_tier_label(tier: CoverageTier) -> &'static str {
     }
 }
 
-fn has_coverage_gap(
-    coverage_gaps: Option<&CoverageGaps>,
-    root: &Path,
-    path: &Path,
-    function: &str,
-) -> bool {
-    let Some(coverage_gaps) = coverage_gaps else {
-        return false;
-    };
-    let path_key = normalize_path(root, path);
-    coverage_gaps
-        .files
-        .iter()
-        .any(|file| normalize_path(root, &file.file.path) == path_key)
-        || coverage_gaps.exports.iter().any(|export| {
-            normalize_path(root, &export.export.path) == path_key
-                && export.export.export_name == function
-        })
-}
-
-fn ownership_state_for(hotspots: &[HotspotFinding], root: &Path, path: &Path) -> Option<String> {
-    let path_key = normalize_path(root, path);
-    hotspots
-        .iter()
-        .find(|hotspot| normalize_path(root, &hotspot.path) == path_key)
-        .and_then(|hotspot| hotspot.ownership.as_ref())
-        .map(|ownership| ownership.ownership_state)
-        .map(ownership_state_label)
-        .map(str::to_owned)
-}
-
 fn is_risky_ownership(state: &str) -> bool {
     matches!(state, "unowned" | "declared_inactive" | "drifting")
 }
@@ -650,7 +691,7 @@ mod tests {
     use fallow_output::{
         ComplexityViolation, ContributorEntry, ContributorIdentifierFormat, CoverageGapSummary,
         CoverageGaps, ExceededThreshold, FindingSeverity, HealthSummary, HotspotEntry,
-        OwnershipMetrics, RuntimeCoverageEvidence, RuntimeCoverageHotPath,
+        HotspotFinding, OwnershipMetrics, RuntimeCoverageEvidence, RuntimeCoverageHotPath,
         RuntimeCoverageReportVerdict, RuntimeCoverageSummary, UntestedFile, UntestedFileFinding,
     };
 
@@ -1078,5 +1119,43 @@ mod tests {
             stale_days: 180,
             commits: 10,
         }
+    }
+
+    #[test]
+    fn duplicate_function_and_line_ambiguity_and_first_hotspot_ownership_are_preserved() {
+        let root = Path::new("/repo");
+        let first_hotspot_active = hotspot(root, "src/cold.ts", OwnershipState::Active);
+        let second_hotspot_drifting = hotspot(root, "src/cold.ts", OwnershipState::Drifting);
+
+        // Two findings with the same path, function, and line: both function_matches
+        // and line_matches are ambiguous (+2 per match_complexity call => 4 across
+        // risky_change + refactor).
+        let mut runtime = runtime_with_hot("src/dup.ts", "sameFn", 10);
+        runtime
+            .findings
+            .extend(runtime_with_review_required("src/cold.ts", "coldFn", 9).findings);
+        let report = report_with(
+            root,
+            vec![
+                complexity(root, "src/dup.ts", "sameFn", 10, Some(20.0), Some(45.0)),
+                complexity(root, "src/dup.ts", "sameFn", 10, Some(20.0), Some(45.0)),
+            ],
+            Some(coverage_gap(root, "src/cold.ts")),
+            Some(runtime),
+            vec![first_hotspot_active, second_hotspot_drifting],
+        );
+
+        let intelligence = build_coverage_intelligence(
+            &report,
+            root,
+            CoverageIntelligenceContext {
+                has_change_scope: true,
+            },
+        )
+        .expect("coverage intelligence");
+
+        // First hotspot had ownership: Active, so src/cold.ts is not emitted as ReviewRequired.
+        assert!(intelligence.findings.is_empty());
+        assert_eq!(intelligence.summary.skipped_ambiguous_matches, 4);
     }
 }

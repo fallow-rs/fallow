@@ -408,8 +408,7 @@ fn run_programmatic_health_on_engine(
     let mut result = loaded
         .run_with_scope_and_provider(health_options, workspace_roots, provider)
         .map_err(|error| programmatic_health_error("health", error))?;
-    // The result holds no file list, so the project walk checks each glob.
-    let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
+    let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, loaded.files());
     result.workspace_diagnostics.extend(stale);
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
 

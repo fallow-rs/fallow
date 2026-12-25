@@ -4,10 +4,13 @@ mod changed;
 pub(super) mod coverage_error;
 #[path = "scoring_crap_estimated.rs"]
 mod crap_estimated;
+#[path = "scoring_group_counts.rs"]
+mod group_counts;
 #[path = "scoring_unused.rs"]
 mod unused;
 pub(super) use changed::compute_changed_crap_file_scores;
 use crap_estimated::{EstimatedCrapResult, StaticCoverageEstimate, compute_crap_scores_estimated};
+use group_counts::dep_in_subset;
 use unused::{
     collect_unused_export_names, compute_dead_code_ratio, count_unused_exports_by_path,
     record_unused_file_export_names,
@@ -199,24 +202,6 @@ impl AnalysisCountsSnapshot {
             unused_deps,
             circular_deps,
             total_deps: defaults.total_deps,
-        }
-    }
-}
-
-/// Return true when an unused dependency's `package.json` path belongs to
-/// the subset.
-///
-/// For [`SubsetFilter::Paths`] the dep's containing workspace
-/// (its `package.json` parent directory) is considered in scope when at
-/// least one source file in the subset lives under that directory.
-fn dep_in_subset(subset: &SubsetFilter<'_>, dep_path: &std::path::Path) -> bool {
-    match subset {
-        SubsetFilter::Full => true,
-        SubsetFilter::Paths(set) => {
-            let Some(workspace_root) = dep_path.parent() else {
-                return false;
-            };
-            set.iter().any(|p| p.starts_with(workspace_root))
         }
     }
 }

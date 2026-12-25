@@ -57,3 +57,58 @@ fn unmatched(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::programmatic::{AnalysisOptions, ComplexityOptions, run_health};
+    use fallow_types::workspace::WorkspaceDiagnosticKind;
+
+    #[test]
+    fn programmatic_health_reports_only_unmatched_health_ignore_globs() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"health-ignore-api","type":"module","main":"src/index.ts"}"#,
+        )
+        .expect("write package");
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        std::fs::create_dir_all(root.join("docs")).expect("create docs");
+        std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n")
+            .expect("write entry");
+        std::fs::write(root.join("src/ignored.ts"), "export const ignored = 2;\n")
+            .expect("write ignored");
+        std::fs::write(root.join("docs/guide.md"), "# Guide\n").expect("write md");
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "health": {
+                    "ignore": ["src/ignored.ts", "docs/*.md", "missing/*.ts"]
+                }
+            }))
+            .expect("serialize config"),
+        )
+        .expect("write config");
+
+        let run = run_health(&ComplexityOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                ..AnalysisOptions::default()
+            },
+            ..ComplexityOptions::default()
+        })
+        .expect("health succeeds");
+
+        let unmatched: Vec<&str> = run
+            .workspace_diagnostics
+            .iter()
+            .filter_map(|diag| match &diag.kind {
+                WorkspaceDiagnosticKind::HealthIgnoreUnmatched { pattern } => {
+                    Some(pattern.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unmatched, vec!["missing/*.ts"]);
+    }
+}

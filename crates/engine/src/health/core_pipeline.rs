@@ -23,6 +23,7 @@ use super::{
 pub(super) struct HealthCoreSectionsInput<'a, R> {
     pub(super) opts: &'a HealthOptions<'a>,
     pub(super) config: &'a ResolvedConfig,
+    pub(super) workspaces: &'a [fallow_config::WorkspaceInfo],
     pub(super) files: &'a [fallow_types::discover::DiscoveredFile],
     pub(super) modules: &'a [crate::source::ModuleInfo],
     pub(super) scope: &'a HealthScope<'a, R>,
@@ -101,6 +102,7 @@ impl MeasuredScores {
 struct HealthAnalysisPreludeInput<'a, R> {
     opts: &'a HealthOptions<'a>,
     config: &'a ResolvedConfig,
+    workspaces: &'a [fallow_config::WorkspaceInfo],
     modules: &'a [crate::source::ModuleInfo],
     scope: &'a HealthScope<'a, R>,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
@@ -160,6 +162,7 @@ pub(super) fn prepare_health_core_sections<R>(
     let HealthCoreSectionsInput {
         opts,
         config,
+        workspaces,
         files,
         modules,
         scope,
@@ -169,26 +172,7 @@ pub(super) fn prepare_health_core_sections<R>(
         source_overrides,
     } = input;
 
-    // Constructed once for the whole run so file scoring, findings, and the
-    // large-function list resolve the same effective ceilings from the same
-    // flag-resolved globals (issue #2228).
-    let threshold_resolver = ThresholdOverrideResolver::new(
-        &config.health.threshold_overrides,
-        GlobalHealthThresholds {
-            cyclomatic: scope.max_cyclomatic,
-            cognitive: scope.max_cognitive,
-            crap: scope.max_crap,
-            unit_size: config.health.max_unit_size,
-        },
-    )
-    .with_cyclomatic_policy(config.health.cyclomatic_policy)
-    .with_max_file_lines(scope.max_file_lines)
-    .with_inline_overrides(
-        config.health.inline_threshold_overrides,
-        modules,
-        &scope.file_paths,
-        &config.root,
-    );
+    let threshold_resolver = build_threshold_resolver(config, scope, modules);
 
     let HealthAnalysisPrelude {
         analysis_data,
@@ -196,6 +180,7 @@ pub(super) fn prepare_health_core_sections<R>(
     } = prepare_health_analysis_prelude(HealthAnalysisPreludeInput {
         opts,
         config,
+        workspaces,
         modules,
         scope,
         pre_computed_analysis,
@@ -266,6 +251,33 @@ pub(super) fn prepare_health_core_sections<R>(
     })
 }
 
+fn build_threshold_resolver<R>(
+    config: &ResolvedConfig,
+    scope: &HealthScope<'_, R>,
+    modules: &[crate::source::ModuleInfo],
+) -> ThresholdOverrideResolver {
+    // Constructed once for the whole run so file scoring, findings, and the
+    // large-function list resolve the same effective ceilings from the same
+    // flag-resolved globals (issue #2228).
+    ThresholdOverrideResolver::new(
+        &config.health.threshold_overrides,
+        GlobalHealthThresholds {
+            cyclomatic: scope.max_cyclomatic,
+            cognitive: scope.max_cognitive,
+            crap: scope.max_crap,
+            unit_size: config.health.max_unit_size,
+        },
+    )
+    .with_cyclomatic_policy(config.health.cyclomatic_policy)
+    .with_max_file_lines(scope.max_file_lines)
+    .with_inline_overrides(
+        config.health.inline_threshold_overrides,
+        modules,
+        &scope.file_paths,
+        &config.root,
+    )
+}
+
 fn prepare_health_analysis_prelude<R>(
     input: HealthAnalysisPreludeInput<'_, R>,
 ) -> Result<HealthAnalysisPrelude, HealthError> {
@@ -303,6 +315,7 @@ fn prepare_health_analysis_prelude<R>(
     let analysis_data = prepare_health_analysis_data(HealthAnalysisDataInput {
         opts: input.opts,
         config: input.config,
+        workspaces: input.workspaces,
         modules: input.modules,
         file_paths: &input.scope.file_paths,
         ignore_set: &input.scope.ignore_set,

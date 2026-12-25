@@ -703,21 +703,6 @@ impl AnalysisSession {
         self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, need_complexity)
     }
 
-    /// Run dead-code analysis while retaining discovered files for downstream
-    /// command stages that reuse discovery but do not need parser modules.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if parsing or analysis fails.
-    pub(crate) fn analyze_dead_code_retaining_files(
-        &self,
-        need_complexity: bool,
-        retain_graph: bool,
-    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, true)
-            .map(SharedDeadCodeAnalysisArtifacts::into_owned)
-    }
-
     /// Run dead-code analysis from modules already parsed through this session.
     ///
     /// This preserves the session's resolved config and discovered file set for

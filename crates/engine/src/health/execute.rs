@@ -126,6 +126,7 @@ where
     } = prepare_health_core_sections(HealthCoreSectionsInput {
         opts,
         config: &config,
+        workspaces: &workspaces,
         files: &files,
         modules,
         scope: &scope,
