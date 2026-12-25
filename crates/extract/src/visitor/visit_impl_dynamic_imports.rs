@@ -31,6 +31,9 @@ pub(in crate::visitor) struct NewUrlContext {
     /// (`Worker`, `navigator`). A module-level binding of that name drops the
     /// URL.
     pub(in crate::visitor) worker_url_globals: Vec<(Span, &'static str)>,
+    /// Spans of URLs that code passes to a framework function which loads the
+    /// module. The record of that call holds the edge.
+    pub(in crate::visitor) registered_spans: FxHashSet<Span>,
     /// Sources that `module.register()` loads as Node loader hooks. A URL
     /// edge to such a source credits only the hook exports.
     pub(in crate::visitor) register_loader_sources: FxHashSet<String>,
@@ -560,6 +563,9 @@ impl<'a> ModuleInfoExtractor {
         let Some(source) = new_url_import_source(expr) else {
             return;
         };
+        if self.new_url_context.registered_spans.contains(&expr.span) {
+            return;
+        }
         // A speculative reference credits its target when it resolves, and
         // the resolver drops it silently when it does not. Two rules make a
         // `new URL(specifier, import.meta.url)` speculative:

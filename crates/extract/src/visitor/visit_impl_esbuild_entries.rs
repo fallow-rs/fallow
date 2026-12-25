@@ -104,7 +104,7 @@ fn is_declaration_file(path: &str) -> bool {
 
 /// Find the effective value expression for `key` on `obj`, respecting later
 /// property overrides and bounded inline object spreads.
-fn object_option_expr<'a, 'b>(
+pub(super) fn object_option_expr<'a, 'b>(
     obj: &'b ObjectExpression<'a>,
     key: &str,
     depth: usize,

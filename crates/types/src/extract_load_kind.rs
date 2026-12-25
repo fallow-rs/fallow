@@ -100,6 +100,15 @@ impl ImportLoadKind {
         self.runs_target_code() && !matches!(self, Self::BuildTime)
     }
 
+    /// Whether the importer can read an export of the target through this
+    /// edge. A module that runs on another thread, a path and an asset give
+    /// the importer no export, so two such targets can export the same name
+    /// without a wrong import.
+    #[must_use]
+    pub const fn gives_exports(self) -> bool {
+        self.loads_target() && !matches!(self, Self::OutOfThread)
+    }
+
     /// Whether an import with this load kind puts a runtime value of the
     /// target on the startup path: the target loads before the importer runs
     /// and the import is not type-only.

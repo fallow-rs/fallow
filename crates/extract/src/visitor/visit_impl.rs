@@ -1178,6 +1178,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
         self.capture_factory_property_observation(&prop.value);
+        self.record_astro_hook(prop);
 
         if let Some((import_expr, sources)) = try_extract_property_callback_import(prop) {
             self.push_dynamic_import_branches(

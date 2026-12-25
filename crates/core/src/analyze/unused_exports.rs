@@ -10,8 +10,8 @@ use fallow_types::extract::{ExportInfo, ExportName, ModuleInfo};
 
 use crate::discover::FileId;
 use crate::graph::{
-    AmbiguityParticipants, EffectiveExportResolution, ExportNamespace, ExportSymbol, ModuleGraph,
-    ModuleNode,
+    AmbiguityParticipants, EffectiveExportResolution, ExportNamespace, ExportSymbol,
+    ImportedNameRef, ModuleGraph, ModuleNode,
 };
 use crate::resolve::{has_react_native_plugin, platform_family_key};
 use crate::results::{
@@ -1160,7 +1160,9 @@ fn collect_dynamic_reexport_sources(
             }
 
             let source_idx = source_file_id.0 as usize;
-            if source_idx >= graph.module_count() {
+            if source_idx >= graph.module_count()
+                || !importer_reads_export(graph, wrapper.file_id, source_file_id, name)
+            {
                 continue;
             }
             re_export_sources
@@ -1171,6 +1173,25 @@ fn collect_dynamic_reexport_sources(
                 .insert(source_idx);
         }
     }
+}
+
+/// Whether `importer` reads the export `name` of `source`. An import that only
+/// names the path of `source` gives the importer no export.
+fn importer_reads_export(
+    graph: &ModuleGraph,
+    importer: FileId,
+    source: FileId,
+    name: &str,
+) -> bool {
+    graph
+        .outgoing_symbol_edges(importer)
+        .filter(|(target, _)| *target == source)
+        .any(|(_, symbols)| {
+            symbols.iter().any(|symbol| {
+                symbol.load_kind().gives_exports()
+                    && matches!(symbol.imported_name, ImportedNameRef::Named(imported) if imported == name)
+            })
+        })
 }
 
 /// An export name occurrence in a single module, collected before deduplication.

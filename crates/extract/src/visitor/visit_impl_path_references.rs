@@ -11,7 +11,7 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 
 use crate::js_text::JsText;
-use crate::visitor::helpers::escape_glob_literal;
+use crate::visitor::helpers::{escape_glob_literal, is_meta_url_arg};
 use crate::{DynamicImportInfo, ImportedName};
 use fallow_types::extract::{DynamicImportPattern, ImportLoadKind, ModuleLoadMechanism};
 
@@ -229,6 +229,49 @@ impl ModuleInfoExtractor {
         Some(path)
     }
 
+    /// The path of `new URL("./x.ts", import.meta.url)`, with an optional
+    /// `.href` or `.pathname`, also inside `fileURLToPath(...)`.
+    pub(super) fn module_relative_url(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
+        match expr.get_inner_expression() {
+            Expression::NewExpression(url) => {
+                let [Argument::StringLiteral(target), base] = url.arguments.as_slice() else {
+                    return None;
+                };
+                let target = target.value.text();
+                let is_url =
+                    matches!(&url.callee, Expression::Identifier(name) if name.name == "URL");
+                if !is_url
+                    || !is_meta_url_arg(base)
+                    || target.contains(':')
+                    || target.ends_with('/')
+                {
+                    return None;
+                }
+                let mut path = ModuleRelativePath::default();
+                path.push(&target).then_some(path)
+            }
+            Expression::StaticMemberExpression(member)
+                if matches!(member.property.name.as_str(), "href" | "pathname") =>
+            {
+                match &member.object {
+                    Expression::Identifier(name) => {
+                        self.bound_module_relative_path(name.name.as_str())
+                    }
+                    url => self.module_relative_url(url),
+                }
+            }
+            Expression::CallExpression(call) if self.is_file_url_to_path_callee(&call.callee) => {
+                match call.arguments.first()?.as_expression()? {
+                    Expression::Identifier(name) => {
+                        self.bound_module_relative_path(name.name.as_str())
+                    }
+                    url => self.module_relative_url(url),
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// The path that the binding `name` holds, when the innermost
     /// scope that declares `name` is the scope of that binding.
     fn bound_module_relative_path(&self, name: &str) -> Option<ModuleRelativePath> {
@@ -246,7 +289,10 @@ impl ModuleInfoExtractor {
         name: &str,
         init: &Expression<'_>,
     ) {
-        if let Some(path) = self.module_relative_path(init) {
+        if let Some(path) = self
+            .module_relative_path(init)
+            .or_else(|| self.module_relative_url(init))
+        {
             let depth = self.nested_declaration_stack.len();
             self.const_specifiers
                 .module_paths
