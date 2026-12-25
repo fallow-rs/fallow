@@ -85,3 +85,45 @@ fn other_functions_and_dynamic_paths_name_no_file() {
         const { resolve } = createResolver(import.meta.url);\nresolve('./mocks/class');";
     assert!(references_of(local_helper).is_empty());
 }
+
+/// Issue #7378: a Nuxt module can build its runtime directory from a file URL.
+#[test]
+fn a_file_url_directory_is_a_base_of_the_resolver() {
+    for directory in [
+        "fileURLToPath(new URL('./runtime', import.meta.url))",
+        "fileURLToPath(new URL('./runtime/', import.meta.url))",
+        "new URL('./runtime/', import.meta.url).pathname",
+    ] {
+        for body in [
+            format!("const dir = {directory};\nresolve(dir, 'plugin');"),
+            format!("resolve({directory}, 'plugin');"),
+        ] {
+            let source = format!(
+                "{KIT_IMPORT}import {{ fileURLToPath }} from 'node:url';\n\
+                 const {{ resolve }} = createResolver(import.meta.url);\n{body}"
+            );
+            assert!(
+                references_of(&source).contains(&"./runtime/plugin".to_string()),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_file_url_of_another_base_names_no_file() {
+    for body in [
+        "resolve(fileURLToPath(new URL('./runtime', base)), 'plugin');",
+        "resolve(fileURLToPath(new URL('file:///runtime/', import.meta.url)), 'plugin');",
+        "resolve(toPath(new URL('./runtime', import.meta.url)), 'plugin');",
+    ] {
+        let source = format!(
+            "{KIT_IMPORT}import {{ fileURLToPath }} from 'node:url';\n\
+             const {{ resolve }} = createResolver(import.meta.url);\n{body}"
+        );
+        assert!(
+            !references_of(&source).contains(&"./runtime/plugin".to_string()),
+            "{body}"
+        );
+    }
+}
