@@ -11,15 +11,12 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
 use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
-use super::visit_source_paths::{
-    for_each_chain_operand, for_each_request_chain_operand, join_member_path,
-    push_member_source_paths,
-};
+use super::visit_source_paths::{for_each_chain_operand, join_member_path};
 use super::{
-    classify_arg_kind, classify_url_shape, flatten_member_path, is_non_literal_arg,
-    is_static_write_head_headers, is_token_like_security_name, object_key_metadata,
-    object_literal_properties, should_capture_hardcoded_secret_literal, sink_literal_value,
-    static_string_literal_value, unwrap_parens, unwrap_static_expr,
+    classify_arg_kind, classify_url_shape, is_non_literal_arg, is_static_write_head_headers,
+    is_token_like_security_name, object_key_metadata, object_literal_properties,
+    should_capture_hardcoded_secret_literal, sink_literal_value, static_string_literal_value,
+    unwrap_parens, unwrap_static_expr,
 };
 use crate::js_text::JsText;
 use crate::template_usage::StaticSinkValue;
@@ -567,12 +564,6 @@ fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
     out
 }
 
-pub(super) fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    collect_source_paths_into(expr, &mut out);
-    out
-}
-
 /// The arg-0 URL of a call as a static string literal, for the `secret-to-network`
 /// destination signal (#890). `Some(literal)` when the destination is a plain
 /// string literal or a no-substitution template (almost always intended auth);
@@ -591,124 +582,6 @@ fn call_url_arg_literal(arguments: &[Argument<'_>]) -> Option<String> {
 fn push_ident(name: &str, out: &mut Vec<String>) {
     if !out.iter().any(|n| n == name) {
         out.push(name.to_string());
-    }
-}
-
-/// Collect secret source paths from a `StaticMemberExpression`: flatten the
-/// member path and push it (and its source prefixes), then recurse into the
-/// object. #890: a public env read (`process.env.NEXT_PUBLIC_*`) contributes no
-/// secret source, and returns before recursing so the bare `process.env` /
-/// `import.meta.env` object is not re-pushed as a source and defeat the
-/// exclusion.
-fn collect_static_member_source_path(
-    expr: &Expression<'_>,
-    member: &StaticMemberExpression<'_>,
-    out: &mut Vec<String>,
-) {
-    if let Some(path) = flatten_member_path(expr) {
-        if fallow_types::extract::is_public_env_path(&path) {
-            return;
-        }
-        push_member_source_paths(&path, out);
-    }
-    collect_source_paths_into(&member.object, out);
-}
-
-fn collect_source_paths_into(expr: &Expression<'_>, out: &mut Vec<String>) {
-    match expr {
-        Expression::ParenthesizedExpression(paren) => {
-            collect_source_paths_into(&paren.expression, out);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            collect_source_paths_into(&ts_as.expression, out);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            collect_source_paths_into(&ts_sat.expression, out);
-        }
-        Expression::TSNonNullExpression(ts_non_null) => {
-            collect_source_paths_into(&ts_non_null.expression, out);
-        }
-        Expression::StaticMemberExpression(member) => {
-            collect_static_member_source_path(expr, member, out);
-        }
-        Expression::ComputedMemberExpression(member) => {
-            collect_source_paths_into(&member.object, out);
-            collect_source_paths_into(&member.expression, out);
-        }
-        Expression::BinaryExpression(bin) => collect_binary_source_paths(bin, out),
-        Expression::LogicalExpression(logical) => collect_logical_source_paths(logical, out),
-        Expression::ConditionalExpression(cond) => collect_conditional_source_paths(cond, out),
-        Expression::SequenceExpression(seq) => collect_sequence_source_paths(seq, out),
-        Expression::TemplateLiteral(tpl) => collect_template_source_paths(tpl, out),
-        Expression::AwaitExpression(await_expr) => {
-            collect_source_paths_into(&await_expr.argument, out);
-        }
-        Expression::UnaryExpression(unary) => collect_source_paths_into(&unary.argument, out),
-        Expression::CallExpression(call) => collect_call_source_paths(call, out),
-        Expression::ObjectExpression(obj) => collect_object_source_paths(obj, out),
-        Expression::ArrayExpression(array) => collect_array_source_paths(array, out),
-        Expression::ChainExpression(chain) => {
-            if let Some(path) = flatten_member_path(expr) {
-                push_member_source_paths(&path, out);
-            }
-            for_each_request_chain_operand(chain, |operand| {
-                collect_source_paths_into(operand, out);
-            });
-        }
-        _ => {}
-    }
-}
-
-fn collect_binary_source_paths(bin: &BinaryExpression<'_>, out: &mut Vec<String>) {
-    collect_source_paths_into(&bin.left, out);
-    collect_source_paths_into(&bin.right, out);
-}
-
-fn collect_logical_source_paths(logical: &LogicalExpression<'_>, out: &mut Vec<String>) {
-    collect_source_paths_into(&logical.left, out);
-    collect_source_paths_into(&logical.right, out);
-}
-
-fn collect_conditional_source_paths(cond: &ConditionalExpression<'_>, out: &mut Vec<String>) {
-    collect_source_paths_into(&cond.test, out);
-    collect_source_paths_into(&cond.consequent, out);
-    collect_source_paths_into(&cond.alternate, out);
-}
-
-fn collect_sequence_source_paths(seq: &SequenceExpression<'_>, out: &mut Vec<String>) {
-    for expr in &seq.expressions {
-        collect_source_paths_into(expr, out);
-    }
-}
-
-fn collect_template_source_paths(tpl: &TemplateLiteral<'_>, out: &mut Vec<String>) {
-    for expr in &tpl.expressions {
-        collect_source_paths_into(expr, out);
-    }
-}
-
-fn collect_call_source_paths(call: &CallExpression<'_>, out: &mut Vec<String>) {
-    collect_source_paths_into(&call.callee, out);
-    for arg in &call.arguments {
-        if let Some(arg_expr) = arg.as_expression() {
-            collect_source_paths_into(arg_expr, out);
-        }
-    }
-}
-
-fn collect_object_source_paths(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
-    for prop in &obj.properties {
-        if let ObjectPropertyKind::ObjectProperty(prop) = prop {
-            collect_source_paths_into(&prop.value, out);
-        }
-    }
-}
-
-fn collect_array_source_paths(array: &ArrayExpression<'_>, out: &mut Vec<String>) {
-    for element in &array.elements {
-        if let Some(element_expr) = element.as_expression() {
-            collect_source_paths_into(element_expr, out);
-        }
     }
 }
 
@@ -827,7 +700,9 @@ impl ModuleInfoExtractor {
             callee_path: "RegExp.redos".to_string(),
             arg_index: 0,
             arg_is_non_literal: true,
-            arg_kind: classify_arg_kind(input_expr),
+            arg_kind: classify_arg_kind(input_expr, &|root, props| {
+                self.is_allowed_optional_source_read(root, props)
+            }),
             arg_literal: None,
             regex_pattern: Some(pattern),
             object_properties: Vec::new(),
@@ -971,7 +846,9 @@ impl ModuleInfoExtractor {
             arg_index,
             arg_is_non_literal,
             arg_kind: if arg_is_non_literal {
-                classify_arg_kind(arg_expr)
+                classify_arg_kind(arg_expr, &|root, props| {
+                    self.is_allowed_optional_source_read(root, props)
+                })
             } else {
                 SinkArgKind::Literal
             },
@@ -991,7 +868,9 @@ impl ModuleInfoExtractor {
             },
             arg_reads_only_identifiers: arg_is_non_literal
                 && is_log_method_call(callee_path)
-                && reads_only_identifier_values(arg_expr),
+                && reads_only_identifier_values(arg_expr, &|root, props| {
+                    self.is_allowed_optional_source_read(root, props)
+                }),
             regex_pattern: None,
             span_start: span.start,
             span_end: span.end,
@@ -1789,7 +1668,9 @@ impl ModuleInfoExtractor {
             arg_index: 0,
             arg_is_non_literal,
             arg_kind: if arg_is_non_literal {
-                classify_arg_kind(&expr.right)
+                classify_arg_kind(&expr.right, &|root, props| {
+                    self.is_allowed_optional_source_read(root, props)
+                })
             } else {
                 SinkArgKind::Literal
             },
@@ -1841,7 +1722,7 @@ impl ModuleInfoExtractor {
         let mut arg_source_paths: Vec<String> = Vec::new();
         for substitution in &expr.quasi.expressions {
             collect_idents_into(substitution, &mut arg_idents);
-            collect_source_paths_into(substitution, &mut arg_source_paths);
+            self.collect_source_paths_with_params_into(substitution, &mut arg_source_paths);
         }
         self.apply_param_object_sources(&mut arg_source_paths);
         self.security_sinks.push(SinkSite {
@@ -1978,7 +1859,9 @@ impl ModuleInfoExtractor {
             callee_path: name.to_string(),
             arg_index: 0,
             arg_is_non_literal: true,
-            arg_kind: classify_arg_kind(value_expr),
+            arg_kind: classify_arg_kind(value_expr, &|root, props| {
+                self.is_allowed_optional_source_read(root, props)
+            }),
             arg_literal: None,
             object_properties: object_literal_properties(value_expr),
             object_property_keys: object_keys.keys,

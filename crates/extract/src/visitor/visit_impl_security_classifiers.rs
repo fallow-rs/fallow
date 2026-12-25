@@ -5,7 +5,7 @@ use oxc_ast::ast::{
 
 use fallow_types::extract::{SecurityUrlShape, SinkArgKind, SinkLiteralValue, SinkObjectProperty};
 
-use super::visit_source_paths::is_request_call;
+use super::visit_source_paths::is_allowed_call;
 use super::{ModuleInfoExtractor, flatten_callee_path, unwrap_parens, unwrap_static_expr};
 use crate::js_text::JsText;
 
@@ -357,7 +357,10 @@ fn is_static_header_primitive(expr: &Expression<'_>) -> bool {
 /// and exclude safe ones (object literal, the parameterized form). Static
 /// TypeScript wrappers are unwrapped first; a `+` `BinaryExpression` is treated
 /// as a string concatenation.
-pub(super) fn classify_arg_kind(expr: &Expression<'_>) -> SinkArgKind {
+pub(super) fn classify_arg_kind(
+    expr: &Expression<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+) -> SinkArgKind {
     match unwrap_static_expr(expr) {
         Expression::TemplateLiteral(_) => SinkArgKind::TemplateWithSubst,
         Expression::BinaryExpression(bin) if bin.operator == BinaryOperator::Addition => {
@@ -365,7 +368,9 @@ pub(super) fn classify_arg_kind(expr: &Expression<'_>) -> SinkArgKind {
         }
         Expression::ObjectExpression(_) => SinkArgKind::Object,
         Expression::CallExpression(_) => SinkArgKind::Call,
-        Expression::ChainExpression(chain) if is_request_call(chain) => SinkArgKind::Call,
+        Expression::ChainExpression(chain) if is_allowed_call(chain, allow_optional) => {
+            SinkArgKind::Call
+        }
         _ => SinkArgKind::Other,
     }
 }
