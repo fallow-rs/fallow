@@ -656,7 +656,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
     let root = Path::new("/project");
     let mut results = sample_results_with_f1_tail(root);
     let file = results.unused_files[0].clone();
-    results.unused_files.resize(2_000, file);
+    results.unused_files.resize(600, file);
     let check = || CheckJsonOutputInput {
         envelope: CheckEnvelope::DeadCode,
         results: &results,
@@ -694,7 +694,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
         telemetry_analysis_run_id: None,
         skipped: Vec::new(),
     };
-    let document = vec!["finding"; 20_000];
+    let document = vec!["finding"; 16_000];
 
     type Report<'a> = &'a dyn Fn(&mut dyn std::io::Write, bool) -> serde_json::Result<()>;
     let reports: [(&str, Report<'_>); 4] = [

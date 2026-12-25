@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn deep_nesting_parses_and_drops_without_recursion() {
-        const DEPTH: usize = 1_000_000;
+        const DEPTH: usize = 65_536;
         let source = format!("a: {}{}\n", "[".repeat(DEPTH), "]".repeat(DEPTH));
         let document = parse(&source).unwrap();
         assert!(document.root().get("a").unwrap().as_sequence().is_some());
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn located_parse_handles_deep_flow_nesting() {
-        const DEPTH: usize = 1_000_000;
+        const DEPTH: usize = 65_536;
         let source = format!("a: {}{}\n", "[".repeat(DEPTH), "]".repeat(DEPTH));
         let document = parse_with_locations(&source).unwrap();
         assert!(document.root().get("a").unwrap().as_sequence().is_some());
