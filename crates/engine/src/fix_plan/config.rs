@@ -211,11 +211,13 @@ fn preview_edit(
         "dry_run": true,
     });
     if !matches!(write.output, OutputFormat::Json) {
-        write.plan.messages.push(format!(
+        write.plan.message(format!(
             "Would append {} ignoreExports rule(s) to {config_file}:",
             entries.len()
         ));
-        write.plan.messages.push(diff);
+        for line in diff.lines() {
+            write.plan.message(line);
+        }
     }
     write.fixes.push(entry);
 }
@@ -267,11 +269,13 @@ fn apply_create_dry_run(
 ) {
     let diff = render_create_diff(target_display, proposed);
     if !matches!(write.output, OutputFormat::Json) {
-        write.plan.messages.push(format!(
+        write.plan.message(format!(
             "Would create {target_display} with {} ignoreExports rule(s):",
             entries.len()
         ));
-        write.plan.messages.push(diff.clone());
+        for line in diff.lines() {
+            write.plan.message(line);
+        }
     }
     write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",

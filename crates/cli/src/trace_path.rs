@@ -15,7 +15,7 @@ use fallow_engine::trace::{ImportPathEndpoint, ImportPathTrace};
 use crate::error::emit_input_error;
 use crate::exit_codes::INVALID_INPUT;
 use crate::report;
-use crate::report::sink::outln;
+use crate::report::sink::{outln, textln};
 
 /// Options for `fallow trace --path`.
 pub struct TracePathOptions<'a> {
@@ -116,8 +116,8 @@ fn print_human(trace: &ImportPathTrace, quiet: bool, eager_only: bool) {
         outln!("Shortest import path (syntactic; OFF the ranked path)");
     }
     outln!();
-    outln!("  from:      {}", trace.from);
-    outln!("  to:        {}", trace.to);
+    textln!("  from:      {}", trace.from);
+    textln!("  to:        {}", trace.to);
     // `hops: 0` means "same module" AND "no route exists", so the hop count
     // cannot carry the answer this command exists to give. The payload has
     // always separated the two on `reachable`; the header printed only the
@@ -147,7 +147,7 @@ fn print_human(trace: &ImportPathTrace, quiet: bool, eager_only: bool) {
         let line = hop
             .import_line
             .map_or_else(String::new, |line| format!(":{line}"));
-        outln!(
+        textln!(
             "  [{}] {}{} -> {}{}",
             index + 1,
             hop.from,
@@ -166,6 +166,6 @@ fn print_human(trace: &ImportPathTrace, quiet: bool, eager_only: bool) {
     // human output while the JSON payload keeps it either way.
     if !quiet {
         outln!();
-        outln!("{}", trace.reason);
+        textln!("{}", trace.reason);
     }
 }

@@ -538,6 +538,31 @@ macro_rules! outln {
 
 pub use crate::outln;
 
+/// Write one line of plain text, with the control characters of its values
+/// escaped (see [`crate::display_text`]). Use it in place of [`outln!`] for a
+/// line without colors that holds a value from the analyzed project.
+#[macro_export]
+macro_rules! textln {
+    ($($arg:tt)*) => {
+        $crate::host::sink::write_fmt_line(::std::format_args!(
+            "{}",
+            $crate::display_text(&::std::format!($($arg)*))
+        ))
+    };
+}
+
+pub use crate::textln;
+
+/// The form of [`textln!`] for stderr.
+#[macro_export]
+macro_rules! etextln {
+    ($($arg:tt)*) => {
+        ::std::eprintln!("{}", $crate::display_text(&::std::format!($($arg)*)))
+    };
+}
+
+pub use crate::etextln;
+
 /// Write a line to stdout through the sink, also when `--output-file` is set.
 /// Drop-in replacement for `println!` on large command output that does not
 /// use the file sink. Unlike `println!`, it writes the full line to a

@@ -24,7 +24,7 @@ pub use fallow_output::{
 use rustc_hash::FxHashMap;
 
 use crate::audit::AuditResult;
-use crate::report::sink::outln;
+use crate::report::sink::{etextln, outln, textln};
 
 pub type ReviewBriefOutput = fallow_output::StandardReviewBriefOutput;
 
@@ -180,7 +180,7 @@ fn print_brief_human(
         // The decision surface is the apex; it LEADS (collapse-by-default).
         print_decision_surface_human(&brief.decisions);
         // The upstream stages are the decision surface's drill-down derivation.
-        errln!(
+        etextln!(
             "Review brief (drill-down): {} changed file{} vs {} \u{00b7} risk {} \u{00b7} effort {}",
             result.changed_files_count,
             crate::report::plural(result.changed_files_count),
@@ -189,7 +189,7 @@ fn print_brief_human(
             effort_label(brief.triage.review_effort),
         );
         if !brief.graph_facts.boundaries_touched.is_empty() {
-            errln!(
+            etextln!(
                 "  boundaries touched: {}",
                 brief.graph_facts.boundaries_touched.join(", ")
             );
@@ -199,10 +199,10 @@ fn print_brief_human(
         print_partition_human(&brief.partition);
         print_impact_closure_human(&brief.impact_closure);
         for line in crate::audit::critical_entries::human_lines(brief.critical_entries.as_ref()) {
-            errln!("{line}");
+            etextln!("{line}");
         }
         for line in test_reach_lines(brief.test_reach.as_ref()) {
-            errln!("{line}");
+            etextln!("{line}");
         }
         print_focus_human(&brief.focus, show_deprioritized);
         print_deltas_human(&brief.deltas);
@@ -249,7 +249,7 @@ fn print_partition_human(partition: &PartitionFacts) {
     );
     if !partition.order.is_empty() {
         let labeled: Vec<String> = partition.order.iter().map(|dir| unit_label(dir)).collect();
-        errln!("  review order: {}", labeled.join(" \u{2192} "));
+        etextln!("  review order: {}", labeled.join(" \u{2192} "));
     }
     if partition.independent_slices.len() >= 2 {
         let slices: Vec<String> = partition
@@ -260,7 +260,7 @@ fn print_partition_human(partition: &PartitionFacts) {
                 format!("[{}]", labeled.join(", "))
             })
             .collect();
-        errln!(
+        etextln!(
             "  independent slices: {} (no import edge between them) {}",
             partition.independent_slices.len(),
             slices.join(" ")
@@ -547,16 +547,16 @@ fn co_change_gap_lines(closure: &ImpactClosureFacts) -> Vec<String> {
 /// inter-module attention pointer). Caller has already gated on `!quiet`.
 fn print_impact_closure_human(closure: &ImpactClosureFacts) {
     for line in affected_lines(closure) {
-        errln!("{line}");
+        etextln!("{line}");
     }
     for line in coordination_gap_lines(&closure.coordination_gap) {
-        errln!("{line}");
+        etextln!("{line}");
     }
     for line in co_change_gap_lines(closure) {
-        errln!("{line}");
+        etextln!("{line}");
     }
     for line in search_gap_lines(closure.search_gap.as_ref()) {
-        errln!("{line}");
+        etextln!("{line}");
     }
 }
 
@@ -881,7 +881,7 @@ fn focus_lines(focus: &crate::audit_focus::FocusMap, show_deprioritized: bool) -
 /// gated on `!quiet`. Renders nothing when no unit was scored.
 fn print_focus_human(focus: &crate::audit_focus::FocusMap, show_deprioritized: bool) {
     for line in focus_lines(focus, show_deprioritized) {
-        errln!("{line}");
+        etextln!("{line}");
     }
 }
 
@@ -895,7 +895,7 @@ fn print_weakening_human(signals: &[crate::audit::weakening::WeakeningSignal]) {
         signals.len()
     );
     for signal in signals {
-        errln!(
+        etextln!(
             "    {}: {} in {}",
             crate::audit::weakening::human_label(signal.kind),
             signal.evidence,
@@ -915,7 +915,7 @@ fn print_routing_human(routing: &fallow_output::RoutingFacts) {
         } else {
             ""
         };
-        errln!(
+        etextln!(
             "  review {}: ask {}{bus}",
             unit.file,
             unit.expert.join(", "),
@@ -1053,7 +1053,7 @@ fn slice_owner_phrase(owners: &[String]) -> String {
 /// section.
 fn print_ownership_human(ownership: Option<&fallow_output::OwnershipFacts>) {
     for line in ownership_lines(ownership) {
-        errln!("{line}");
+        etextln!("{line}");
     }
 }
 
@@ -1199,7 +1199,7 @@ fn decision_surface_lines(surface: &fallow_output::DecisionSurface) -> Vec<Strin
 /// Print the decision surface of the brief on stderr. The caller checks `--quiet`.
 fn print_decision_surface_human(surface: &fallow_output::DecisionSurface) {
     for line in decision_surface_lines(surface) {
-        errln!("{line}");
+        etextln!("{line}");
     }
 }
 
@@ -1275,7 +1275,7 @@ pub fn print_decision_surface_result(
         }
         _ => {
             for line in decision_surface_lines(&surface) {
-                outln!("{line}");
+                textln!("{line}");
             }
             ExitCode::SUCCESS
         }
@@ -1326,7 +1326,7 @@ pub fn print_walkthrough_file_result(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let contents = std::fs::read_to_string(path).unwrap_or_else(|error| {
-        errln!(
+        etextln!(
             "fallow: cannot read walkthrough file '{}': {error}",
             path.display()
         );

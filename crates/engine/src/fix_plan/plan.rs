@@ -46,7 +46,9 @@ impl SkipReason {
 
     /// Explain a file skip to a user.
     pub fn human_message(self, path: &Path) -> String {
-        let display = path.to_string_lossy().replace('\\', "/");
+        let display =
+            fallow_types::display_text::display_text(&path.to_string_lossy().replace('\\', "/"))
+                .into_owned();
         match self {
             Self::ContentChanged => format!(
                 "Skipping {display}: file content changed since `fallow dead-code` ran. Re-run `fallow fix` to refresh the analysis first.",
@@ -148,9 +150,19 @@ impl<'r> FixPlan<'r> {
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
     }
 
+    /// Record one stderr line for the host, with control characters escaped.
+    pub(super) fn message(&mut self, text: impl AsRef<str>) {
+        self.messages
+            .push(fallow_types::display_text::display_text(text.as_ref()).into_owned());
+    }
+
     /// Keep `text`, a stderr line about the planned edit on the 1-based
     /// `line` of `path`, until the post-edit check decides on the edit.
     pub(super) fn preview(&mut self, path: &Path, line: usize, text: String) {
+        let text = match fallow_types::display_text::display_text(&text) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(escaped) => escaped,
+        };
         self.previews.push(PreviewLine {
             path: path.to_path_buf(),
             line,
@@ -162,6 +174,10 @@ impl<'r> FixPlan<'r> {
     /// Keep `text`, a stderr line about text on the 1-based `line` of `path`
     /// that the run keeps, such as a withheld removal.
     pub(super) fn note(&mut self, path: &Path, line: usize, text: String) {
+        let text = match fallow_types::display_text::display_text(&text) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(escaped) => escaped,
+        };
         self.previews.push(PreviewLine {
             path: path.to_path_buf(),
             line,
@@ -281,7 +297,11 @@ impl<'r> FixPlan<'r> {
             files: self.files,
             creations: self.creations,
             skipped: self.skipped,
-            previews: self.messages,
+            previews: self
+                .messages
+                .into_iter()
+                .map(|message| fallow_types::display_text::display_text(&message).into_owned())
+                .collect(),
             ..EditPlan::default()
         }
     }

@@ -960,7 +960,7 @@ fn ownership_md_cells(
     let owner = o
         .declared_owner
         .as_deref()
-        .map_or_else(|| "\u{2013}".to_string(), str::to_string);
+        .map_or_else(|| "\u{2013}".to_string(), crate::markdown_table_text);
     let mut notes: Vec<&str> = Vec::new();
     if o.unowned == Some(true) {
         notes.push("**unowned**");
@@ -992,7 +992,7 @@ fn write_hotspots_section(out: &mut String, report: &crate::HealthReport, root: 
             format!(
                 "### Hotspots ({count} file{}, since {})\n",
                 plural(count),
-                summary.since,
+                crate::display_text(&summary.since),
             )
         },
     );

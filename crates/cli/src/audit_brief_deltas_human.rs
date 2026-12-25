@@ -1,16 +1,17 @@
 //! The human lines of the diff-aware deltas of the review brief.
 
 use super::ReviewDeltas;
+use crate::report::sink::etextln;
 
 /// Print the diff-aware deltas (6.A): boundary/cycle introduced and the
 /// exports-aware public-API surface delta (batch-consolidated per R1). Caller
 /// has already gated on `!quiet`.
 pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
     for edge in &deltas.boundary_introduced {
-        errln!("  new boundary edge: {edge} (not present at base)");
+        etextln!("  new boundary edge: {edge} (not present at base)");
     }
     for cycle in &deltas.cycle_introduced {
-        errln!("  new circular dependency: {cycle} (not present at base)");
+        etextln!("  new circular dependency: {cycle} (not present at base)");
     }
     if !deltas.public_api_added.is_empty() {
         errln!(
@@ -27,9 +28,9 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         );
         for removal in &deltas.public_api_removed {
             if removal.consumers.is_empty() {
-                errln!("    removed {}", removal.export);
+                etextln!("    removed {}", removal.export);
             } else {
-                errln!(
+                etextln!(
                     "    removed {} (imported at base by {})",
                     removal.export,
                     removal.consumers.join(", ")
@@ -44,12 +45,12 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
             crate::report::plural(deltas.public_api_changed.len()),
         );
         for key in &deltas.public_api_changed {
-            errln!("    changed {key}");
+            etextln!("    changed {key}");
         }
     }
     if let Some(coverage) = &deltas.public_api_signature_coverage {
         for line in signature_coverage_lines(coverage) {
-            errln!("{line}");
+            etextln!("{line}");
         }
     }
     if let Some(contracts) = &deltas.contract_deltas {
@@ -59,10 +60,10 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         &deltas.workspace_package_added,
         &deltas.workspace_dependency_added,
     ) {
-        errln!("{line}");
+        etextln!("{line}");
     }
     if !deltas.dependency_added.is_empty() {
-        errln!(
+        etextln!(
             "  new third-party dependenc{}: {}",
             if deltas.dependency_added.len() == 1 {
                 "y"
@@ -73,7 +74,7 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         );
     }
     if !deltas.dependency_major_bumped.is_empty() {
-        errln!(
+        etextln!(
             "  major version bump{}: {}",
             crate::report::plural(deltas.dependency_major_bumped.len()),
             crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_major_bumped)
@@ -96,7 +97,7 @@ pub fn print_contract_deltas_human(contracts: &fallow_output::ContractDeltas) {
             crate::report::plural(contracts.changed.len()),
         );
         for item in contracts.changed.iter().take(10) {
-            errln!(
+            etextln!(
                 "    changed {}::{} ({} consumer{})",
                 item.file,
                 item.export_name,

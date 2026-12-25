@@ -60,7 +60,10 @@ pub fn render(bundle: &InspectOutput) -> String {
         cloud_status_line(cloud)
     });
     fit(
-        &format!("fallow {}", cut_text(file, HEADER_PATH_MAX_BYTES)),
+        &format!(
+            "fallow {}",
+            cut_text(&crate::display_text(file), HEADER_PATH_MAX_BYTES)
+        ),
         &lines,
         status_line.as_deref(),
     )
@@ -130,10 +133,12 @@ fn dead_code_text(kind: &str, item: &Value) -> String {
         .iter()
         .find_map(|field| item.get(*field).and_then(Value::as_str));
     match (kind, subject) {
-        ("unused-export" | "unused-type", Some(name)) => format!("`{name}` is never imported"),
+        ("unused-export" | "unused-type", Some(name)) => {
+            format!("`{}` is never imported", crate::display_text(name))
+        }
         ("unused-file", _) => "file is not reachable from an entry point".to_owned(),
-        (_, Some(name)) => format!("`{name}`"),
-        (_, None) => kind.to_owned(),
+        (_, Some(name)) => format!("`{}`", crate::display_text(name)),
+        (_, None) => crate::display_text(kind).into_owned(),
     }
 }
 
@@ -152,7 +157,12 @@ fn dead_code_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String> 
         for item in items.iter().filter(|item| item_in_file(item, file)) {
             let kind = dead_code_kind(item, key);
             let text = dead_code_text(&kind, item);
-            lines.push(format!("finding {kind} {file}:{} {text}", item_line(item)));
+            lines.push(format!(
+                "finding {} {}:{} {text}",
+                crate::display_text(&kind),
+                crate::display_text(file),
+                item_line(item)
+            ));
         }
     }
     lines
@@ -169,14 +179,18 @@ fn complexity_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String>
         .iter()
         .map(|item| {
             let name = item.get("name").and_then(Value::as_str).unwrap_or("?");
-            let mut text = name.to_owned();
+            let mut text = crate::display_text(name).into_owned();
             if let Some(cyclomatic) = item.get("cyclomatic").and_then(Value::as_u64) {
                 let _ = write!(text, " cyclomatic {cyclomatic}");
             }
             if let Some(cognitive) = item.get("cognitive").and_then(Value::as_u64) {
                 let _ = write!(text, " cognitive {cognitive}");
             }
-            format!("finding complexity {file}:{} {text}", item_line(item))
+            format!(
+                "finding complexity {}:{} {text}",
+                crate::display_text(file),
+                item_line(item)
+            )
         })
         .collect()
 }
@@ -207,7 +221,13 @@ fn duplication_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String
             let other = instances
                 .iter()
                 .find(|instance| !std::ptr::eq(*instance, own))
-                .and_then(|instance| Some(format!("{}:{}", file_of(instance)?, start(instance)?)));
+                .and_then(|instance| {
+                    Some(format!(
+                        "{}:{}",
+                        crate::display_text(&file_of(instance)?),
+                        start(instance)?
+                    ))
+                });
             let line = start(own).unwrap_or(1);
             let span = own
                 .get("end_line")
@@ -217,7 +237,10 @@ fn duplication_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String
                 Some(other) => format!("{span} lines duplicated at {other}"),
                 None => format!("{span} lines duplicated"),
             };
-            lines.push(format!("finding duplication {file}:{line} {text}"));
+            lines.push(format!(
+                "finding duplication {}:{line} {text}",
+                crate::display_text(file)
+            ));
         }
     }
     lines
@@ -239,7 +262,12 @@ fn security_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String> {
                 .or_else(|| item.get("kind"))
                 .and_then(Value::as_str)
                 .unwrap_or("security candidate");
-            format!("finding security {file}:{} {text}", item_line(item))
+            format!(
+                "finding security {}:{} {}",
+                crate::display_text(file),
+                item_line(item),
+                crate::display_text(text)
+            )
         })
         .collect()
 }
@@ -262,7 +290,7 @@ fn prod_lines(cloud: &InspectCloudEvidence) -> Vec<String> {
                 function.line,
                 format!(
                     "prod {}:{} {}",
-                    function.name,
+                    crate::display_text(&function.name),
                     function.line,
                     prod_text(function, period)
                 ),
@@ -272,7 +300,12 @@ fn prod_lines(cloud: &InspectCloudEvidence) -> Vec<String> {
             (
                 RANK_UNPAIRED,
                 function.line,
-                format!("prod {}:{} {}", function.name, function.line, function.note),
+                format!(
+                    "prod {}:{} {}",
+                    crate::display_text(&function.name),
+                    function.line,
+                    crate::display_text(&function.note)
+                ),
             )
         }))
         .collect();
@@ -351,7 +384,13 @@ fn production_callers_text(callers: &[crate::InspectCloudCaller]) -> String {
     let named: Vec<String> = callers
         .iter()
         .take(PROD_LINE_CALLERS)
-        .map(|caller| format!("{} ({})", caller.function, caller.file))
+        .map(|caller| {
+            format!(
+                "{} ({})",
+                crate::display_text(&caller.function),
+                crate::display_text(&caller.file)
+            )
+        })
         .collect();
     let rest = callers.len().saturating_sub(PROD_LINE_CALLERS);
     let more = if rest > 0 {
@@ -387,7 +426,7 @@ fn cloud_status_line(cloud: &InspectCloudEvidence) -> Option<String> {
     Some(format!(
         "cloud {}: {}",
         cloud.status.as_str(),
-        cut_text(message, STATUS_MESSAGE_MAX_BYTES)
+        cut_text(&crate::display_text(message), STATUS_MESSAGE_MAX_BYTES)
     ))
 }
 

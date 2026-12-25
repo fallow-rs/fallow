@@ -276,7 +276,7 @@ fn print_human(bundle: &InspectOutput, quiet: bool) {
     if !bundle.warnings.is_empty() && !quiet {
         outln!();
         for warning in &bundle.warnings {
-            outln!("  warning: {warning}");
+            crate::report::sink::textln!("  warning: {warning}");
         }
     }
 }
@@ -292,7 +292,7 @@ fn print_cloud_summary(cloud: &fallow_output::InspectCloudEvidence) {
         ),
         (None, None) => String::new(),
     };
-    outln!("  cloud: {} [file]{detail}", cloud.status.as_str());
+    crate::report::sink::textln!("  cloud: {} [file]{detail}", cloud.status.as_str());
 }
 
 /// Print a serialized block as a `label:` heading with one `key: value` line
@@ -303,10 +303,10 @@ fn print_fields(label: &str, value: &impl serde::Serialize) {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::Object(fields)) => {
             for (key, field) in &fields {
-                outln!("    {key}: {}", field_display(field));
+                crate::report::sink::textln!("    {key}: {}", field_display(field));
             }
         }
-        Ok(other) => outln!("    {}", field_display(&other)),
+        Ok(other) => crate::report::sink::textln!("    {}", field_display(&other)),
         Err(_) => outln!("    <unprintable>"),
     }
 }
@@ -329,7 +329,7 @@ fn print_evidence_summary(name: &str, section: &InspectEvidenceSection) {
     let detail = evidence_detail(section)
         .map(|detail| format!(" ({detail})"))
         .unwrap_or_default();
-    outln!(
+    crate::report::sink::textln!(
         "  {name}: {status} [{}]{detail}",
         evidence_scope_label(section.scope)
     );

@@ -1528,14 +1528,14 @@ pub(crate) fn print_impact_closure_trace(
     match format {
         OutputFormat::Json => json::print_trace_json(trace, json_style),
         _ => {
-            outln!("Impact closure for {}", trace.seed);
+            sink::textln!("Impact closure for {}", trace.seed);
             outln!(
                 "  affected beyond the diff: {} file{}",
                 trace.affected_not_shown.len(),
                 plural(trace.affected_not_shown.len())
             );
             for gap in &trace.coordination_gap {
-                outln!(
+                sink::textln!(
                     "  coordination gap: {} consumes {}{}",
                     gap.consumer_file,
                     gap.consumed_symbols.join(", "),

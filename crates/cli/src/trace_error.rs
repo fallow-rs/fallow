@@ -18,7 +18,7 @@ use fallow_types::trace_error::{ErrorTrace, FrameResolution};
 use crate::error::emit_input_error;
 use crate::exit_codes::INVALID_INPUT;
 use crate::report;
-use crate::report::sink::outln;
+use crate::report::sink::{outln, textln};
 
 /// The stdin sentinel, matching `--diff-file -`.
 const STDIN_SENTINEL: &str = "-";
@@ -189,9 +189,9 @@ const TRIM_HINT: &str =
 fn print_human(trace: &ErrorTrace, quiet: bool) {
     outln!("Stack-trace frames (syntactic; OFF the ranked path)");
     outln!();
-    outln!("  source: {}", trace.source);
+    textln!("  source: {}", trace.source);
     if let Some(header) = &trace.header {
-        outln!("  error:  {header}");
+        textln!("  error:  {header}");
     }
     outln!();
     if trace.frames.is_empty() {
@@ -210,7 +210,7 @@ fn print_human(trace: &ErrorTrace, quiet: bool) {
             (Some(file), None) => file.clone(),
             (None, _) => "<no location>".to_string(),
         };
-        outln!(
+        textln!(
             "  [{}] {} {} [{}/{}]",
             frame.index,
             frame.function.as_deref().unwrap_or("<anonymous>"),
@@ -228,7 +228,7 @@ fn print_human(trace: &ErrorTrace, quiet: bool) {
             let line = candidate
                 .line
                 .map_or_else(String::new, |line| format!(":{line}"));
-            outln!(
+            textln!(
                 "        -> {}{} {}{} ({})",
                 candidate.file,
                 line,
@@ -249,7 +249,7 @@ fn print_human(trace: &ErrorTrace, quiet: bool) {
         if (frame.resolution != FrameResolution::Resolved || frame.line_mismatch)
             && last_reason != Some(frame.reason.as_str())
         {
-            outln!("        {}", frame.reason);
+            textln!("        {}", frame.reason);
             last_reason = Some(&frame.reason);
         }
     }
@@ -259,7 +259,7 @@ fn print_human(trace: &ErrorTrace, quiet: bool) {
     // human output while the JSON payload keeps it either way.
     if !quiet {
         outln!();
-        outln!("{}", trace.reason);
+        textln!("{}", trace.reason);
     }
 }
 

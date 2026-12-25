@@ -783,7 +783,7 @@ fn print_list_human(input: &ListHumanInput<'_>) {
     {
         errln!("Active plugins:");
         for name in pr.active_plugins() {
-            errln!("  - {name}");
+            crate::report::sink::etextln!("  - {name}");
         }
     }
 
@@ -1016,7 +1016,7 @@ fn print_workspace_data_human(root: &std::path::Path, ws: &WorkspaceData, explic
             if diagnostics.len() == 1 { "" } else { "s" }
         );
         for d in diagnostics {
-            errln!("  - {}", d.message);
+            crate::report::sink::etextln!("  - {}", d.message);
         }
         errln!(
             "Read and parse failures of source files are not in this list. `fallow dead-code` reports them."
@@ -1075,22 +1075,22 @@ fn print_boundary_zones(zones: &[fallow_engine::programmatic::ZoneInfo]) {
     }
     crate::report::sink::stdoutln!("\nZones:");
     for zone in zones {
-        let root = zone
-            .root
-            .as_deref()
-            .map_or_else(String::new, |root| format!(" (root {root})"));
+        let root = zone.root.as_deref().map_or_else(String::new, |root| {
+            format!(" (root {})", display_text(root))
+        });
+        let patterns = zone.patterns.join(", ");
         crate::report::sink::stdoutln!(
             "  {:<20} {} {}  {}{root}",
-            zone.name,
+            display_text(&zone.name),
             zone.file_count,
             pluralize("file", zone.file_count),
-            zone.patterns.join(", ")
+            display_text(&patterns),
         );
         if !zone.public_files.is_empty() {
             crate::report::sink::stdoutln!(
                 "  {:<20} public files: {}",
                 "",
-                zone.public_files.join(", ")
+                display_text(&zone.public_files.join(", "))
             );
         }
     }
@@ -1104,9 +1104,16 @@ fn print_boundary_rules(rules: &[fallow_engine::programmatic::RuleInfo]) {
     crate::report::sink::stdoutln!("\nRules:");
     for rule in rules {
         if rule.allow.is_empty() {
-            crate::report::sink::stdoutln!("  {:<20} (isolated, no imports allowed)", rule.from);
+            crate::report::sink::stdoutln!(
+                "  {:<20} (isolated, no imports allowed)",
+                display_text(&rule.from)
+            );
         } else {
-            crate::report::sink::stdoutln!("  {:<20} → {}", rule.from, rule.allow.join(", "));
+            crate::report::sink::stdoutln!(
+                "  {:<20} → {}",
+                display_text(&rule.from),
+                display_text(&rule.allow.join(", "))
+            );
         }
     }
 }
@@ -1149,13 +1156,13 @@ fn print_logical_group_row(g: &fallow_engine::programmatic::LogicalGroupInfo) {
     };
     crate::report::sink::stdoutln!(
         "  {:<20} {}  autoDiscover: {}{}",
-        g.name,
+        display_text(&g.name),
         file_count_render,
-        g.auto_discover.join(", "),
+        display_text(&g.auto_discover.join(", ")),
         status_suffix
     );
     if !g.children.is_empty() {
-        crate::report::sink::stdoutln!("    children: {}", g.children.join(", "));
+        crate::report::sink::stdoutln!("    children: {}", display_text(&g.children.join(", ")));
     }
 }
 

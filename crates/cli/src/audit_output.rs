@@ -23,7 +23,7 @@ use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
-use crate::report::sink::outln;
+use crate::report::sink::{etextln, outln, textln};
 use crate::report::{self, ci::pr_comment::RunEvidence, plural};
 
 use super::keys::{
@@ -418,7 +418,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
     if !quiet {
         let scope = format_scope_line(result);
         errln!();
-        errln!("{scope}");
+        etextln!("{scope}");
     }
 
     // Preamble, not epilogue: check and the combined run both print these
@@ -532,7 +532,7 @@ fn print_audit_diff_risk_section(result: &AuditResult, show_headers: bool) {
             for line in
                 fallow_output::compact_output::build_diff_risk_compact_lines(&result.diff_risk)
             {
-                outln!("{line}");
+                textln!("{line}");
             }
         }
         OutputFormat::Markdown => {
@@ -547,7 +547,7 @@ fn print_audit_diff_risk_section(result: &AuditResult, show_headers: bool) {
                 "── Diff risk ──────────────────────────────────────",
             );
             for line in diff_risk_lines(&result.diff_risk) {
-                outln!("{line}");
+                textln!("{line}");
             }
         }
     }
@@ -569,7 +569,7 @@ fn print_audit_workspace_changes_section(result: &AuditResult, show_headers: boo
         &changes.workspace_package_added,
         &changes.workspace_dependency_added,
     ) {
-        outln!("{line}");
+        textln!("{line}");
     }
 }
 
@@ -789,7 +789,7 @@ fn print_audit_styling_summary(result: &AuditResult, show_headers: bool) {
         "── Styling ────────────────────────────────────────",
     );
     if let Some(clause) = unchecked_keyframes {
-        outln!("  @keyframes: {clause}");
+        textln!("  @keyframes: {clause}");
     }
     if findings.is_empty() && descriptive == 0 {
         return;

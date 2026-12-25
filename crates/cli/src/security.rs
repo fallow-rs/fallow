@@ -650,16 +650,23 @@ fn push_survivor_group(
         let _ = writeln!(
             out,
             "- {}:{} ({}) [{}]",
-            path, line, category, survivor.finding_id
+            fallow_output::display_text(&path),
+            line,
+            fallow_output::display_text(category),
+            fallow_output::display_text(&survivor.finding_id)
         );
         if let Some(reason) = survivor.reason.as_ref().or(survivor.rationale.as_ref()) {
-            let _ = writeln!(out, "  reason: {reason}");
+            let _ = writeln!(out, "  reason: {}", fallow_output::display_text(reason));
         }
         if let Some(impact) = &survivor.impact {
-            let _ = writeln!(out, "  impact: {impact}");
+            let _ = writeln!(out, "  impact: {}", fallow_output::display_text(impact));
         }
         if let Some(fix_direction) = &survivor.fix_direction {
-            let _ = writeln!(out, "  fix direction: {fix_direction}");
+            let _ = writeln!(
+                out,
+                "  fix direction: {}",
+                fallow_output::display_text(fix_direction)
+            );
         }
         out.push_str("  Next: review the original candidate evidence before editing code.\n");
     }
@@ -721,9 +728,18 @@ fn render_blind_spots_human(output: &SecurityBlindSpotsOutput) -> String {
             plural(group.sampled_count)
         );
         for file in group.files.iter().take(3) {
-            let _ = writeln!(out, "  {} ({})", file.path, file.sampled_count);
+            let _ = writeln!(
+                out,
+                "  {} ({})",
+                fallow_output::display_text(&file.path),
+                file.sampled_count
+            );
         }
-        let _ = writeln!(out, "  Next: {}", group.suggestion);
+        let _ = writeln!(
+            out,
+            "  Next: {}",
+            fallow_output::display_text(&group.suggestion)
+        );
     }
 
     out

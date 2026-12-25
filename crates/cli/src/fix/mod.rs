@@ -166,7 +166,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
     .map_err(|error| crate::error::emit_programmatic_error(&error, opts.output, opts.json_style))?;
     *fix_count = result.fixes.len();
     for message in &result.messages {
-        errln!("{message}");
+        crate::report::sink::etextln!("{message}");
     }
     if !opts.flags.contains(FixFlags::QUIET)
         && !matches!(opts.output, OutputFormat::Json)
@@ -193,7 +193,7 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
     request.mode = FixMode::PreviewForApproval;
     let preview = programmatic::fix::run(&request)?;
     for message in &preview.messages {
-        errln!("{message}");
+        crate::report::sink::etextln!("{message}");
     }
     let Some(plan) = preview.plan else {
         return Err(ProgrammaticError::new(
@@ -364,7 +364,7 @@ fn emit_created_config_messages(fixes: &[serde_json::Value]) {
             .get("entries")
             .and_then(serde_json::Value::as_array)
             .map_or(0, Vec::len);
-        errln!(
+        crate::report::sink::etextln!(
             "Created {target} with {entry_count} ignoreExports rule(s). Check it in alongside the source edits."
         );
     }
@@ -546,7 +546,7 @@ fn print_blocking_diagnostics(
         }
     );
     for entry in blocking.iter().take(HUMAN_LIST_CAP) {
-        errln!(
+        crate::report::sink::etextln!(
             "  - {} ({}): {}",
             display(&entry.diagnostic.path),
             entry.diagnostic.kind.id(),
