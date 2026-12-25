@@ -31357,6 +31357,13 @@ env: EnvView
  * failed.
  */
 fell_back: boolean
+/**
+ * The effective severity of each rule for this run, keyed by canonical
+ * rule code.
+ */
+rules: {
+[k: string]: ResolvedRuleView
+}
 protocol_version: 1
 type_aware: {
 enabled: boolean
@@ -31524,6 +31531,31 @@ read: string[]
  * run rejects, such as a production variable that is not a bool.
  */
 ignored: string[]
+}
+/**
+ * The effective severity of one rule for this run.
+ */
+export interface ResolvedRuleView {
+severity: Severity
+configured?: Severity
+/**
+ * Why the run uses a different severity than `configured`.
+ */
+reason?: string
+/**
+ * Conditions under which a finding of this rule can get another severity.
+ */
+exceptions?: RuleSeverityExceptionView[]
+}
+/**
+ * A condition under which a finding of a rule gets another severity.
+ */
+export interface RuleSeverityExceptionView {
+/**
+ * The finding or runtime condition that changes the severity.
+ */
+when: string
+severity: Severity
 }
 /**
  * Per-file guard report for one or more requested paths.

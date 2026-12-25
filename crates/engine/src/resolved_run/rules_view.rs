@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use fallow_config::{
-    AnalysisSelection, CommandKind, FallowConfig, SEMANTIC_REFINABLE_KINDS, Severity,
+    AnalysisSelection, AuditGate, CommandKind, FallowConfig, SEMANTIC_REFINABLE_KINDS, Severity,
 };
 use fallow_output::{ResolvedRuleView, RuleSeverityExceptionView};
 use fallow_types::rules::{Rule, RuleSurface};
@@ -132,11 +132,22 @@ fn resolve_introduced_clone_group(ctx: &RuleContext<'_>) -> ResolvedRuleView {
     if !ctx.duplication_runs() {
         return disabled_or_same(configured, "duplication analysis does not run");
     }
+    let mut exceptions = Vec::new();
+    for entry in &ctx.config().overrides {
+        if let Some(override_sev) = entry.rules.introduced_clone_group
+            && override_sev != configured
+        {
+            exceptions.push(RuleSeverityExceptionView {
+                when: format!("file matches overrides entry: {}", entry.files.join(", ")),
+                severity: override_sev,
+            });
+        }
+    }
     ResolvedRuleView {
         severity: configured,
         configured: None,
         reason: None,
-        exceptions: Vec::new(),
+        exceptions,
     }
 }
 
@@ -201,10 +212,15 @@ fn command_scope_disable(
                 "architecture rules do not run for this command",
             ))
         }
-        Some(RuleSurface::DeadCode) if !ctx.dead_code_runs() => Some(disabled_or_same(
-            configured,
-            "dead-code analysis does not run",
-        )),
+        Some(RuleSurface::DeadCode)
+            if !(ctx.dead_code_runs()
+                || (rule == Rule::StaleSuppression && ctx.duplication_runs())) =>
+        {
+            Some(disabled_or_same(
+                configured,
+                "dead-code analysis does not run",
+            ))
+        }
         Some(RuleSurface::Duplication) if !ctx.duplication_runs() => Some(disabled_or_same(
             configured,
             "duplication analysis does not run",
@@ -305,12 +321,44 @@ fn collect_rule_exceptions(
         });
     }
 
+    if rule == Rule::StaleSuppression
+        && !ctx.dead_code_runs()
+        && ctx.duplication_runs()
+        && severity != Severity::Off
+    {
+        exceptions.push(RuleSeverityExceptionView {
+            when: "suppression marker is not for code-duplication while dead-code analysis does not run"
+                .to_owned(),
+            severity: Severity::Off,
+        });
+    }
+
+    collect_override_exceptions(ctx, rule, severity, exceptions);
+
     if rule == Rule::PolicyViolation && severity != Severity::Off {
         collect_policy_exceptions(ctx, severity, exceptions);
     }
 
     if ctx.command() == CommandKind::Audit {
         collect_audit_exceptions(ctx, rule, severity, exceptions);
+    }
+}
+
+fn collect_override_exceptions(
+    ctx: &RuleContext<'_>,
+    rule: Rule,
+    severity: Severity,
+    exceptions: &mut Vec<RuleSeverityExceptionView>,
+) {
+    for entry in &ctx.config().overrides {
+        if let Some(override_sev) = entry.rules.severity_for_kind(rule)
+            && override_sev != severity
+        {
+            exceptions.push(RuleSeverityExceptionView {
+                when: format!("file matches overrides entry: {}", entry.files.join(", ")),
+                severity: override_sev,
+            });
+        }
     }
 }
 
@@ -387,7 +435,11 @@ fn collect_audit_exceptions(
             severity: Severity::Warn,
         });
     }
-    if ctx.health_runs() && rule == Rule::HighCrapScore && severity == Severity::Error {
+    if ctx.health_runs()
+        && rule == Rule::HighCrapScore
+        && severity == Severity::Error
+        && ctx.config().audit.gate == AuditGate::NewOnly
+    {
         exceptions.push(RuleSeverityExceptionView {
             when: "new-only gate finding has only an estimated CRAP score".to_owned(),
             severity: Severity::Warn,

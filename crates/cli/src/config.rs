@@ -86,62 +86,106 @@ fn type_aware_active(input: RunConfigInput<'_>, config: &FallowConfig) -> bool {
         .any(|settings| *settings.enabled.value())
 }
 
+struct SeverityNoteContext<'a> {
+    config: &'a FallowConfig,
+    type_aware: bool,
+    dead_code_prod: bool,
+}
+
+type SeverityNoteRule = (fn(&SeverityNoteContext<'_>) -> bool, &'static str);
+
+const SEVERITY_NOTE_RULES: &[SeverityNoteRule] = &[
+    (
+        |ctx| ctx.type_aware && !ctx.config.rules.unused_class_members_configured,
+        CONFIRMED_CLASS_MEMBER_NOTE,
+    ),
+    (
+        |ctx| {
+            ctx.type_aware
+                && ctx.config.rules.private_type_leaks == Severity::Off
+                && !ctx.config.rules.private_type_leaks_configured
+        },
+        "note: type-aware analysis enables `private-type-leak` as `warn` by default. Set `rules.private-type-leak` to `off` to keep it disabled.",
+    ),
+    (
+        |ctx| ctx.type_aware && has_error_refinable_rule(ctx.config),
+        "note: when the type-aware companion is unavailable, `error` on refinable rules (`unused-export`, `unused-type`, `unused-class-member`, `test-only-export`, `private-type-leak`) is lowered to `warn`.",
+    ),
+    (
+        |ctx| ctx.dead_code_prod && has_production_disabled_rule(ctx.config),
+        "note: production mode disables `unused-dev-dependency`, `unused-optional-dependency`, `test-only-dependency`, and `test-only-export`.",
+    ),
+    (
+        |ctx| !ctx.dead_code_prod && ctx.config.rules.type_only_dependencies != Severity::Off,
+        "note: `type-only-dependency` is reported only when production mode is active.",
+    ),
+    (
+        |ctx| {
+            ctx.config.rules.complexity_file_lines != Severity::Off
+                && !ctx.config.health.file_lines_check_enabled()
+        },
+        "note: `long-file` is inactive until `health.maxFileLines` is set.",
+    ),
+    (
+        |ctx| !ctx.config.overrides.is_empty(),
+        "note: `overrides` can change rule severities for matching file globs.",
+    ),
+    (
+        |ctx| {
+            !ctx.config.banned_dependencies.is_empty()
+                && ctx.config.rules.policy_violation != Severity::Off
+        },
+        "note: `bannedDependencies` reports `policy-violation` as `error` by default (or each entry's severity) instead of `rules.policy-violation`.",
+    ),
+    (
+        |ctx| {
+            !ctx.config.rule_packs.is_empty() && ctx.config.rules.policy_violation != Severity::Off
+        },
+        "note: `rulePacks` can set a per-rule severity for `policy-violation` findings instead of `rules.policy-violation`.",
+    ),
+    (
+        |ctx| {
+            !ctx.config.audit.gate_test_files.unwrap_or(false)
+                && has_error_complexity_rule(ctx.config)
+        },
+        "note: `fallow audit` lowers complexity `error` findings in test files to `warn` when `audit.gateTestFiles` is off.",
+    ),
+];
+
+fn has_error_refinable_rule(config: &FallowConfig) -> bool {
+    SEMANTIC_REFINABLE_KINDS
+        .iter()
+        .any(|&rule| config.rules.severity_for_kind(rule) == Severity::Error)
+}
+
+const fn has_production_disabled_rule(config: &FallowConfig) -> bool {
+    let rules = &config.rules;
+    !matches!(rules.unused_dev_dependencies, Severity::Off)
+        || !matches!(rules.unused_optional_dependencies, Severity::Off)
+        || !matches!(rules.test_only_dependencies, Severity::Off)
+        || !matches!(rules.test_only_exports, Severity::Off)
+}
+
+const fn has_error_complexity_rule(config: &FallowConfig) -> bool {
+    let rules = &config.rules;
+    matches!(rules.complexity_cyclomatic, Severity::Error)
+        || matches!(rules.complexity_cognitive, Severity::Error)
+        || matches!(rules.complexity_crap, Severity::Error)
+        || matches!(rules.complexity_file_lines, Severity::Error)
+}
+
 /// Collect stderr notes for rules whose runtime severity can differ from the
 /// JSON printed by `fallow config show`.
 fn config_severity_notes(input: RunConfigInput<'_>, config: &FallowConfig) -> Vec<&'static str> {
-    let mut notes = Vec::new();
-    let type_aware = type_aware_active(input, config);
-    if type_aware && !config.rules.unused_class_members_configured {
-        notes.push(CONFIRMED_CLASS_MEMBER_NOTE);
-    }
-    if type_aware
-        && config.rules.private_type_leaks == Severity::Off
-        && !config.rules.private_type_leaks_configured
-    {
-        notes.push(
-            "note: type-aware analysis enables `private-type-leak` as `warn` by default. Set `rules.private-type-leak` to `off` to keep it disabled.",
-        );
-    }
-    if type_aware
-        && SEMANTIC_REFINABLE_KINDS
-            .iter()
-            .any(|&rule| config.rules.severity_for_kind(rule) == Severity::Error)
-    {
-        notes.push(
-            "note: when the type-aware companion is unavailable, `error` on refinable rules (`unused-export`, `unused-type`, `unused-class-member`, `test-only-export`, `private-type-leak`) is lowered to `warn`.",
-        );
-    }
-    let dead_code_prod = config.production.for_analysis(ProductionAnalysis::DeadCode);
-    if dead_code_prod
-        && (config.rules.unused_dev_dependencies != Severity::Off
-            || config.rules.unused_optional_dependencies != Severity::Off
-            || config.rules.test_only_dependencies != Severity::Off
-            || config.rules.test_only_exports != Severity::Off)
-    {
-        notes.push(
-            "note: production mode disables `unused-dev-dependency`, `unused-optional-dependency`, `test-only-dependency`, and `test-only-export`.",
-        );
-    }
-    if !config.banned_dependencies.is_empty() && config.rules.policy_violation != Severity::Off {
-        notes.push(
-            "note: `bannedDependencies` reports `policy-violation` as `error` by default (or each entry's severity) instead of `rules.policy-violation`.",
-        );
-    }
-    if !config.rule_packs.is_empty() && config.rules.policy_violation != Severity::Off {
-        notes.push(
-            "note: `rulePacks` can set a per-rule severity for `policy-violation` findings instead of `rules.policy-violation`.",
-        );
-    }
-    if !config.audit.gate_test_files.unwrap_or(false)
-        && (config.rules.complexity_cyclomatic == Severity::Error
-            || config.rules.complexity_cognitive == Severity::Error
-            || config.rules.complexity_crap == Severity::Error
-            || config.rules.complexity_file_lines == Severity::Error)
-    {
-        notes.push(
-            "note: `fallow audit` lowers complexity `error` findings in test files to `warn` when `audit.gateTestFiles` is off.",
-        );
-    }
+    let ctx = SeverityNoteContext {
+        config,
+        type_aware: type_aware_active(input, config),
+        dead_code_prod: config.production.for_analysis(ProductionAnalysis::DeadCode),
+    };
+    let mut notes: Vec<&'static str> = SEVERITY_NOTE_RULES
+        .iter()
+        .filter_map(|&(matches, note)| matches(&ctx).then_some(note))
+        .collect();
     if !notes.is_empty() {
         notes.push(
             "note: run `fallow config show --resolved --for <command>` to see the effective severity of every rule.",

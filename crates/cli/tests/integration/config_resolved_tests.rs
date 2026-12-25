@@ -852,3 +852,103 @@ fn plain_config_notes_other_severity_differences_on_stderr() {
         output.stderr
     );
 }
+
+#[test]
+fn resolved_view_keeps_stale_suppression_active_for_duplication() {
+    let tmp = project(&[(
+        ".fallowrc.json",
+        r#"{
+            "rules": {
+                "stale-suppression": "error"
+            }
+        }"#,
+    )]);
+    let output = config(&tmp, &["--resolved", "--for", "duplication"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    let rule = &view["rules"]["stale-suppression"];
+    assert_eq!(rule["severity"], "error", "{rule:#}");
+    assert!(rule.get("configured").is_none(), "{rule:#}");
+    let exceptions = rule["exceptions"].as_array().unwrap();
+    assert!(
+        exceptions.iter().any(|item| {
+            item["severity"] == "off"
+                && item["when"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("code-duplication")
+        }),
+        "{rule:#}"
+    );
+}
+
+#[test]
+fn resolved_view_and_plain_config_report_override_and_gate_exceptions() {
+    let tmp = project(&[(
+        ".fallowrc.json",
+        r#"{
+            "rules": {
+                "unused-file": "warn",
+                "high-crap-score": "error",
+                "long-file": "warn"
+            },
+            "audit": {
+                "gate": "all"
+            },
+            "overrides": [
+                {
+                    "files": ["src/orphan.ts"],
+                    "rules": { "unused-file": "error" }
+                }
+            ]
+        }"#,
+    )]);
+
+    let resolved = config(&tmp, &["--resolved", "--for", "audit"], &[]);
+    assert_eq!(resolved.code, 0, "{}", resolved.stderr);
+    let view = parse_json(&resolved);
+    let unused_file = &view["rules"]["unused-file"];
+    assert_eq!(unused_file["severity"], "warn", "{unused_file:#}");
+    let uf_exceptions = unused_file["exceptions"].as_array().unwrap();
+    assert!(
+        uf_exceptions.iter().any(|item| {
+            item["severity"] == "error"
+                && item["when"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("src/orphan.ts")
+        }),
+        "{unused_file:#}"
+    );
+
+    let crap_exceptions = view["rules"]["high-crap-score"]["exceptions"]
+        .as_array()
+        .unwrap();
+    assert!(
+        !crap_exceptions.iter().any(|item| {
+            item["when"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("new-only gate")
+        }),
+        "{crap_exceptions:#?}"
+    );
+
+    let plain = config(&tmp, &[], &[]);
+    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    assert!(
+        plain.stderr.contains("`overrides`"),
+        "expected overrides note: {}",
+        plain.stderr
+    );
+    assert!(
+        plain.stderr.contains("`long-file`"),
+        "expected long-file note: {}",
+        plain.stderr
+    );
+    assert!(
+        plain.stderr.contains("`type-only-dependency`"),
+        "expected type-only-dependency note: {}",
+        plain.stderr
+    );
+}
