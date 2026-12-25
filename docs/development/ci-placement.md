@@ -377,8 +377,8 @@ The slowest `CI` jobs have parts that run in parallel:
 - `Miri` runs `cargo miri test` for `fallow-types`, `fallow-io`, `fallow-graph` and
   `fallow-extract` as parallel processes in one step. The Miri interpreter
   uses one core, so the job takes as long as the slowest process.
-  `fallow-graph` runs as three shards with test name filters. The last shard
-  skips every filter of the other two, so each test runs exactly once.
+  `fallow-graph` runs as four shards with test name filters. The last shard
+  skips every filter of the other three, so each test runs exactly once.
   Do not use `cargo miri nextest run`: it starts a new Miri process for each
   test, and each start costs seconds. A test that only checks safe logic at
   scale gets `#[cfg_attr(miri, ignore = "too slow under Miri: ...")]`. Miri
