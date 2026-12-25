@@ -149,8 +149,14 @@ fn import_meta_glob_negative_entries_become_excludes() {
     assert_eq!(
         patterns,
         vec![
-            ("./pages/*.ts", vec!["./pages/skip.ts", "**/draft.ts"]),
-            ("./layouts/*.ts", vec!["./pages/skip.ts", "**/draft.ts"]),
+            (
+                "./pages/*.ts",
+                vec!["./pages/skip.ts", "**/draft.ts", "lib/x.ts"]
+            ),
+            (
+                "./layouts/*.ts",
+                vec!["./pages/skip.ts", "**/draft.ts", "lib/x.ts"]
+            ),
         ]
     );
 }
@@ -188,6 +194,24 @@ fn import_meta_glob_double_star_exclude_starts_at_the_common_base() {
 }
 
 #[test]
+fn import_meta_glob_double_star_exclude_keeps_a_root_or_alias_start() {
+    for (patterns, exclude) in [
+        ("['/src/*.js', '!**/x.js']", "/src/**/x.js"),
+        ("['/*.js', '/src/*.js', '!**/x.js']", "/**/x.js"),
+        ("['@/a/*.js', '@/b/*.js', '!**/x.js']", "@/**/x.js"),
+    ] {
+        assert_eq!(
+            glob_excludes(&format!("import.meta.glob({patterns});")),
+            vec![exclude]
+        );
+    }
+    assert_eq!(
+        glob_excludes("import.meta.glob(['@/a/*.js', '~/b/*.js', '!**/x.js']);"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn import_meta_glob_double_star_exclude_drops_without_a_known_base() {
     // The common base of `./a` and `../b` depends on the name of the importing
     // directory, so the exclude has no known start and gives no exclude.
@@ -195,7 +219,7 @@ fn import_meta_glob_double_star_exclude_drops_without_a_known_base() {
         glob_excludes("import.meta.glob(['./a/*.js', '../b/*.js', '!**/x.js', '!./a/y.js']);"),
         vec!["./a/y.js"]
     );
-    // Only the resolver of Vite knows the base of an alias entry.
+    // Only the resolver knows where `@` is relative to the importing file.
     assert_eq!(
         glob_excludes("import.meta.glob(['./a/*.js', '@/b/*.js', '!**/x.js']);"),
         Vec::<String>::new()

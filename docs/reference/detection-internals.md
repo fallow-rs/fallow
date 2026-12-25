@@ -1894,6 +1894,16 @@ to the same base. An exclude that starts above that base removes no file. A
 base outside the project root matches no file. With canonical file paths, the
 root check uses the canonical root.
 
+An `import.meta.glob` entry can also start with `/` or with a path alias, as in
+Vite. `project_glob_starts` in `crates/graph/src/resolve/glob_starts.rs` gives the base
+directories. A `/` entry starts at the application roots of the importer
+(`application_roots`), then at the analysis root. An alias entry starts at the
+targets of the nearest tsconfig `paths` entry, then at the plugin path aliases.
+The first base with a match gives the files. An exclude can start above the
+base of such an entry. The base then moves up to the common directory, so the
+exclude still removes its files. An alias that the project does not declare
+matches no file.
+
 ### Workspace sources
 
 `collect_workspaces_and_diagnostics` in `crates/config/src/workspace/mod.rs`
