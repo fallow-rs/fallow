@@ -1,6 +1,6 @@
 ---
 name: sweep
-description: Audit the current Fallow session for missed work, incomplete verification, stale documentation, companion drift, or cleanup before final completion.
+description: Audit the current Fallow session for missed work, incomplete verification, stale documentation, companion drift, or cleanup before final completion. Use when finishing a Fallow objective as its final step.
 ---
 
 # Sweep

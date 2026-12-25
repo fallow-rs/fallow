@@ -1,6 +1,6 @@
 ---
 name: binary-loop
-description: Iteratively reduce Fallow binary size using cargo-bloat and release-build measurements while preserving features, performance, and compatibility.
+description: Iteratively reduce Fallow binary size using cargo-bloat and release-build measurements while preserving features, performance, and compatibility. Use when asked to shrink or optimize Fallow binary size.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

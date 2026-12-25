@@ -1,6 +1,6 @@
 ---
 name: team-assembly
-description: Select the minimum complete reviewer team for a Fallow change based on touched paths, contracts, integrations, and risk.
+description: Select the minimum complete reviewer team for a Fallow change based on touched paths, contracts, integrations, and risk. Use when assembling reviewers for a pre-merge review.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

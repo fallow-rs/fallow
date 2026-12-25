@@ -1,6 +1,6 @@
 ---
 name: rust-reviewer
-description: Reviews Rust code changes for correctness, performance, and project conventions
+description: Reviews Rust code changes for correctness, performance, and project conventions. Use when changes touch Rust crates in the workspace.
 tools: Glob, Grep, Read, Bash
 ---
 

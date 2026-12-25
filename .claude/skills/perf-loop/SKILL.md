@@ -1,6 +1,6 @@
 ---
 name: perf-loop
-description: Iteratively optimize Fallow performance with stable benchmarks, before-and-after evidence, and correctness gates.
+description: Iteratively optimize Fallow performance with stable benchmarks, before-and-after evidence, and correctness gates. Use when asked to profile or speed up Fallow analysis.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

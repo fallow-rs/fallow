@@ -1,6 +1,6 @@
 ---
 name: sig-audit
-description: Measure Fallow maintainability using the repository's SIG system properties and update the evidence-backed audit report.
+description: Measure Fallow maintainability using the repository's SIG system properties and update the evidence-backed audit report. Use when running a SIG maintainability audit.
 ---
 
 # SIG audit

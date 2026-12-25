@@ -157,6 +157,34 @@ test("refuses a Codex agent description that is not a plain YAML scalar", () => 
   }
 });
 
+test("rejects unquoted YAML hazards in skill and agent descriptions", () => {
+  const repoRoot = createRepo();
+  const agentSource = join(repoRoot, ".agents", "agents", "rust-reviewer.md");
+  writeFileSync(
+    agentSource,
+    "---\nname: rust-reviewer\ndescription: Reviews CI (action/, ci/): shell safety.\n---\n\nReview.\n",
+  );
+  assert.throws(
+    () => generateAgentAdapters({ repoRoot }),
+    /invalid YAML description \(unquoted ': ' starts a nested YAML mapping\)/,
+  );
+
+  writeFileSync(
+    agentSource,
+    "---\nname: rust-reviewer\ndescription: Reviews Rust changes.\n---\n\nReview.\n",
+  );
+  const skillSource = join(repoRoot, ".agents", "skills", "review", "SKILL.md");
+  for (const [frontmatter, pattern] of [
+    ["description: Review changes # comment trap.", /unquoted ' #' starts a YAML comment/],
+    ["description: [Reviews changes]", /starts with a YAML indicator character/],
+    ["description:\nlicense: MIT", /empty description/],
+    ["description: Review changes\n  continuation: line", /description must be a single line/],
+  ]) {
+    writeFileSync(skillSource, `---\nname: review\n${frontmatter}\n---\n\n# Review\n`);
+    assert.throws(() => generateAgentAdapters({ repoRoot }), pattern, frontmatter);
+  }
+});
+
 test("refuses a Codex agent body with a control character", () => {
   const repoRoot = createRepo();
   writeFileSync(

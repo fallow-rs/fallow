@@ -1,6 +1,6 @@
 ---
 name: conformance-loop
-description: Iteratively improve Fallow analysis accuracy by comparing it with competing tools and verified source truth across a stable real-world corpus.
+description: Iteratively improve Fallow analysis accuracy by comparing it with competing tools and verified source truth across a stable real-world corpus. Use when running a conformance audit or accuracy improvement loop.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

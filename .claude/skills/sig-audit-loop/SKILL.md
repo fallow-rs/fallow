@@ -1,6 +1,6 @@
 ---
 name: sig-audit-loop
-description: Iteratively improve Fallow maintainability using measured SIG audit deltas, retaining only changes that improve the targeted property without regressions.
+description: Iteratively improve Fallow maintainability using measured SIG audit deltas, retaining only changes that improve the targeted property without regressions. Use when running a multi-round SIG maintainability improvement loop.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

@@ -1,6 +1,6 @@
 ---
 name: panel-review-loop
-description: Iteratively review and improve a Fallow user-facing surface across representative real-world projects until the panel has no blocking concerns.
+description: Iteratively review and improve a Fallow user-facing surface across representative real-world projects until the panel has no blocking concerns. Use when asked to run a multi-round user panel review loop.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 

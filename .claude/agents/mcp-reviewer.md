@@ -1,6 +1,6 @@
 ---
 name: mcp-reviewer
-description: Reviews MCP server tool definitions, parameter design, response structure, and AI agent ergonomics
+description: Reviews MCP server tool definitions, parameter design, response structure, and AI agent ergonomics. Use when changes touch crates/mcp/ or the MCP manifest.
 tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->

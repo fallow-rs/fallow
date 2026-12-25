@@ -1,6 +1,6 @@
 ---
 name: ci-formats-reviewer
-description: Reviews SARIF, CodeClimate, Compact, Markdown, and Badge output formats for spec compliance and CI integration correctness
+description: Reviews SARIF, CodeClimate, Compact, Markdown, and Badge output formats for spec compliance and CI integration. Use when changes touch CI report formatters.
 tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
@@ -50,7 +50,7 @@ Review changes to fallow's CI-oriented output formats. Each format serves a spec
 2. **Determinism**: Same input produces identical output across runs
 3. **Severity mapping**: Consistent translation from fallow severity to format-specific severity
 4. **Path handling**: All paths relative, no platform-specific separators in output
-5. **Integration testing**: Do consumers (GitHub/GitLab scripts, the summary/annotation jq filters, typed PR/MR renderers) still parse the output correctly after changes?
+5. **Integration testing**: Do consumers (GitHub/GitLab scripts, the summary/annotation jq filters, typed PR/MR renderers) still parse the output without error after changes?
 
 ## Surface-specific checks
 

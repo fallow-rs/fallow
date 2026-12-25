@@ -1,6 +1,6 @@
 ---
 name: cli-output-reviewer
-description: Reviews CLI human output formatting, terminal colors, information hierarchy, and progressive disclosure
+description: Reviews CLI human output formatting, terminal colors, information hierarchy, and progressive disclosure. Use when changes touch human CLI report rendering.
 tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
@@ -12,7 +12,7 @@ Review changes to fallow's human-readable CLI output. This is the default user-f
 1. **Information hierarchy**: Most important info (file path, issue) must be the most visible. Secondary info (line numbers, suggestions) is subordinate
 2. **Scanability**: Users skim output for their files. Group by file, align columns, use consistent prefixes
 3. **Progressive disclosure**: Summary first, details behind `--verbose` or section flags. Don't dump everything at once
-4. **Terminal compatibility**: Colors via ANSI codes (respect `NO_COLOR`/`CLICOLOR`), no Unicode box drawing that breaks on Windows Terminal, handle narrow terminals gracefully
+4. **Terminal compatibility**: Colors via ANSI codes (respect `NO_COLOR`/`CLICOLOR`), no Unicode box drawing that breaks on Windows Terminal, wrap or truncate lines on narrow terminals without breaking layout
 5. **Consistency across commands**: check, duplication, health should feel like the same tool. Same prefix style, same severity indicators, same path formatting
 6. **Empty states**: When no issues are found, say something useful (not just silence)
 7. **Error messages**: Must tell the user what went wrong AND what to do about it
@@ -34,7 +34,7 @@ FALLOW_QUIET=1 fallow <command> --root benchmarks/fixtures/real-world/zod 2>/dev
 ```
 
 Check:
-- [ ] Colors applied correctly (red for bad, green for good, dimmed for context)
+- [ ] Colors match severity semantics (red for bad, green for good, dimmed for context)
 - [ ] Empty state handled (no findings + no scores = clean message)
 - [ ] Non-empty state: sections have headers, items are readable
 

@@ -1,6 +1,6 @@
 ---
 name: ci-integration-reviewer
-description: Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/): shell safety, jq filters, comment and annotation rendering, review discussions, token handling
+description: Reviews Fallow's CI integrations (GitHub Action under action/ and GitLab CI template under ci/) for shell safety, jq filters, comment rendering, review discussions, and token handling. Use when changes touch action/ or ci/.
 tools: Glob, Grep, Read, Bash
 ---
 
@@ -10,7 +10,7 @@ Review changes to fallow's CI integrations. Decide the provider from the touched
 
 1. **Shell script safety**: Quote all variables (`"$VAR"` not `$VAR`), use `set -euo pipefail`, no command injection via user-controlled input
 2. **jq filter correctness**: Filters must handle empty arrays, null values, missing fields, and grouped output
-3. **Comment formatting**: Markdown must render correctly on the target platform. Collapsible sections, tables, code blocks
+3. **Comment formatting**: Markdown must render without broken tables, unclosed `<details>` blocks, or malformed code fences on the target platform
 4. **Review comment placement**: Inline comments/discussions must target valid diff positions. Out-of-diff issues go in the review body, not as inline comments
 5. **Token handling**: Document the token requirements. Never log, echo, or embed a token in a URL or error message without masking
 6. **Idempotency**: Re-running on the same PR/MR should update existing comments, not create duplicates. Use a marker/watermark pattern to find and update prior fallow comments
@@ -18,7 +18,7 @@ Review changes to fallow's CI integrations. Decide the provider from the touched
 ## GitHub specifics
 
 - `action.yml` correctness: input types, defaults, required flags, output definitions with clear descriptions and sensible defaults
-- Handle missing inputs gracefully
+- Handle missing inputs with explicit defaults or a clear validation error
 - Annotation format: `::error file=...,line=...::message` must use correct syntax. Max 10 annotations per step (GitHub limit)
 - Character limits: PR comment body is capped at 65535 characters
 - Action should work with default `GITHUB_TOKEN` permissions. Document when elevated permissions are needed
@@ -28,7 +28,7 @@ Review changes to fallow's CI integrations. Decide the provider from the touched
 
 - `.fallow` job definition must be extensible via `extends:`. Variables must use `FALLOW_` prefix consistently. Stage assignment should be configurable
 - Every `FALLOW_*` variable needs a clear description with a sensible default for the common case
-- Handle a missing `GITLAB_TOKEN` gracefully (warn, don't fail)
+- Handle a missing `GITLAB_TOKEN` by printing a warning and exiting without failing the job
 - GitLab-flavored markdown differs from GitHub: collapsible sections use `<details>`, code suggestions use `suggestion:-0+0` format in discussions
 - Code Quality report must be valid CodeClimate JSON array at the expected `gl-code-quality-report.json` artifact path
 - Suggestion blocks must use GitLab's specific syntax. Respect `FALLOW_MAX_COMMENTS`

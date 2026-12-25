@@ -1468,6 +1468,7 @@ jobs:
             'skills/fallow/references/gotchas.md',
             'skills/fallow/references/patterns.md',
             'skills/fallow/references/similar-code.md',
+            'skills/fallow/references/workflows.md',
             'skills/fallow-setup/SKILL.md',
             'skills/fallow-setup/agents/openai.yaml',
             'skills/fallow-setup/references/ci-gate.md',

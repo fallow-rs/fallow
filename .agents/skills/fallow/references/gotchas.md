@@ -579,7 +579,7 @@ This is preferable to adding inline suppression comments to every dynamically lo
 
 ## Class Instance Members Are Tracked
 
-Fallow tracks class member usage through instance variables. If you instantiate a class and call methods on the instance, those members are correctly marked as used.
+Fallow tracks class member usage through instance variables. If you instantiate a class and call methods on the instance, those members are marked as used.
 
 ```typescript
 class MyService {

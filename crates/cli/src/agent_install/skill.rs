@@ -40,7 +40,7 @@ pub const RELEASED_SKILLS: &[ReleasedSkill] = &[
     ReleasedSkill {
         name: "fallow",
         title: "Fallow",
-        references: "CLI reference, MCP tools, patterns, gotchas",
+        references: "CLI reference, workflows, MCP tools, patterns, gotchas",
         task_map: true,
     },
     ReleasedSkill {

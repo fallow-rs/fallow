@@ -6,7 +6,7 @@ description: Investigate and fix failing GitHub Actions checks for this repo or 
 
 # Fix GitHub Actions
 
-Use GitHub metadata, local repo inspection, and local reproduction where possible.
+Use GitHub metadata, local repo inspection, and local reproduction when the failing job can run locally.
 
 Workflow:
 1. Identify the failing workflow, job, and step.
