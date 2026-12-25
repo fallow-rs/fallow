@@ -29,6 +29,7 @@ const {
   isPrivateIdentifier,
   isQualifiedName,
   isSourceFile,
+  isTypeQueryNode,
 } = ast;
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
@@ -49,17 +50,21 @@ const skipTypeReferenceNode = (declaration, node) => {
   return node !== declaration && isDeclaration(node) && isPrivateMember(node);
 };
 
+const isTypeofNode = (node) => isTypeQueryNode(node) || (isImportTypeNode(node) && node.isTypeOf);
+
 const scanTypeReferenceNode = (declaration, nodes, node) => {
   if (skipTypeReferenceNode(declaration, node)) return;
-  if (isIdentifier(node) && isTypePosition(node)) nodes.push(node);
+  if (isIdentifier(node) && isTypePosition(node)) nodes.typeNames.push(node);
+  if (isTypeofNode(node)) nodes.typeofNodes.push(node);
   node.forEachChild((child) => {
     scanTypeReferenceNode(declaration, nodes, child);
     return undefined;
   });
 };
 
+/** The type names of a signature, and the `typeof` nodes that read the type of a value. */
 const typeReferenceNodes = (declaration) => {
-  const nodes = [];
+  const nodes = { typeNames: [], typeofNodes: [] };
   scanTypeReferenceNode(declaration, nodes, declaration);
   return nodes;
 };
@@ -84,6 +89,14 @@ const isUnresolvedTypeName = (declaration, node, target) =>
   !isInInitializer(declaration, node) &&
   (target ? isUnresolvedAlias(target) : isImportTypeName(node));
 
+/** Whether a `typeof` in the signature reads a value that the checker cannot type. */
+const hasUntypedTypeof = (project, declaration, typeofNodes) => {
+  const nodes = typeofNodes.filter((node) => !isInInitializer(declaration, node));
+  return (
+    nodes.length > 0 && project.checker.getTypeAtLocation(nodes).some((type) => type?.isErrorType())
+  );
+};
+
 // The names behind `export * from` a module that does not resolve are not in
 // the exports of the entry point.
 const recordUnresolvedStarExports = (project, entryPoint, untypedExports) => {
@@ -91,7 +104,8 @@ const recordUnresolvedStarExports = (project, entryPoint, untypedExports) => {
   for (const sourceFile of seen) {
     const specifiers = sourceFile.statements
       .filter((statement) => isExportDeclaration(statement) && !statement.exportClause)
-      .map((statement) => statement.moduleSpecifier);
+      .map((statement) => statement.moduleSpecifier)
+      .filter(Boolean);
     if (specifiers.length === 0) continue;
     project.checker.getSymbolAtLocation(specifiers).forEach((symbol, index) => {
       if (!symbol) {
@@ -298,9 +312,9 @@ const scanCheckerType = (root, project, state, exported) => {
 };
 
 const scanPublicExport = (root, project, state, exported) => {
-  const nodes = typeReferenceNodes(exported.declaration);
-  const symbols = project.checker.getSymbolAtLocation(nodes);
-  nodes.forEach((node, index) => {
+  const { typeNames, typeofNodes } = typeReferenceNodes(exported.declaration);
+  const symbols = project.checker.getSymbolAtLocation(typeNames);
+  typeNames.forEach((node, index) => {
     const target = resolveAlias(project.checker, symbols[index]);
     if (isUnresolvedTypeName(exported.declaration, node, target)) {
       state.untypedExports.add(exported.key);
@@ -311,6 +325,9 @@ const scanPublicExport = (root, project, state, exported) => {
         recordPublicApiEdge(root, project, state, exported, declaration, location(root, node)),
       );
   });
+  if (hasUntypedTypeof(project, exported.declaration, typeofNodes)) {
+    state.untypedExports.add(exported.key);
+  }
   scanCheckerType(root, project, state, exported);
 };
 

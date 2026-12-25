@@ -271,3 +271,44 @@ pub(super) fn build(
     }
     metas
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn summary_json(input_gaps: Option<serde_json::Value>) -> serde_json::Value {
+        let mut wire = json!({
+            "query_id": 7,
+            "operation": "symbol-use",
+            "assertion": "confirmed-no-static-references",
+            "status": "complete",
+            "reason_code": null,
+            "actions": [],
+            "evidence": [],
+            "total_evidence_count": 0,
+            "truncated": false,
+            "omissions": [],
+            "data": {}
+        });
+        if let Some(gaps) = input_gaps {
+            wire["input_gaps"] = gaps;
+        }
+        let response: SemanticQueryResponse =
+            serde_json::from_value(wire).expect("the wire result is valid");
+        serde_json::to_value(query_summary(&response)).expect("the summary serializes")
+    }
+
+    #[test]
+    fn query_summary_forwards_input_gaps_and_omits_an_empty_list() {
+        let gaps = json!([
+            { "kind": "unresolved-module-request", "count": 3 },
+            { "kind": "untyped-member-read", "count": 2 },
+            { "kind": "untyped-heritage", "count": 1 },
+            { "kind": "untyped-public-signature", "count": 4 }
+        ]);
+        assert_eq!(summary_json(Some(gaps.clone()))["input_gaps"], gaps);
+        assert!(summary_json(None).get("input_gaps").is_none());
+    }
+}

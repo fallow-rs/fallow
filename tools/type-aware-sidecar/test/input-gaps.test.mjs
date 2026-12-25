@@ -9,8 +9,8 @@ import { analyzeSemanticQueries } from "../src/semantic.mjs";
 
 const STORE = "export class Store {\n  flush(): number {\n    return 2;\n  }\n}\n";
 
-/** The wire result of one `query` on a project with `files`. */
-const analyze = (files, query) => {
+/** The wire result of one `query` on `files`, with a project for each of `configs`. */
+const analyze = (files, query, configs = ["tsconfig.json"]) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "fallow-input-gaps-"));
   try {
     const layout = {
@@ -27,7 +27,7 @@ const analyze = (files, query) => {
     }
     const { results } = analyzeSemanticQueries({
       root,
-      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      projects: configs.map((config) => ({ absolutePath: path.join(root, config) })),
       evidenceLimit: 40,
       queries: [{ id: 0, ...query(root) }],
     });
@@ -86,6 +86,31 @@ test("a negative symbol-use result counts each kind of input gap", () => {
   assert.deepEqual(result.data.edit_blockers, ["unresolved-types"]);
 });
 
+test("projects that share files count each input gap one time", () => {
+  const files = {
+    "src/store.ts": `import { Base } from "absent";\n${STORE}`.replace(
+      "Store {",
+      "Store extends Base {",
+    ),
+    "src/use.ts": 'import { wrap } from "absent";\nexport * from "own/other";\nwrap().flush();\n',
+    "tsconfig.test.json": JSON.stringify({ extends: "./tsconfig.json" }),
+  };
+  const result = analyze(
+    files,
+    (root) => {
+      const query = flushQuery(root);
+      return { ...query, symbol: { ...query.symbol, line: 3 } };
+    },
+    ["tsconfig.json", "tsconfig.test.json"],
+  );
+  assert.deepEqual(result.projects, ["tsconfig.json", "tsconfig.test.json"]);
+  assert.deepEqual(result.input_gaps, [
+    { kind: "unresolved-module-request", count: 3 },
+    { kind: "untyped-member-read", count: 1 },
+    { kind: "untyped-heritage", count: 1 },
+  ]);
+});
+
 test("a symbol-use result with a use has no input gap", () => {
   const result = analyze(
     {
@@ -110,6 +135,12 @@ const SIGNATURES = [
   ],
   ["a type alias", 1, "export type A = { b: Foo };"],
   ["an import type", 1, 'export type A = import("absent").Foo;'],
+  ["a typeof query", 1, "export type A = ReturnType<typeof wrap>;"],
+  ["a typeof query in an interface", 1, "export interface A {\n  b: typeof wrap;\n}"],
+  ["a typeof query of a local value", 1, "const b = wrap();\nexport type A = typeof b;"],
+  ["a typeof import", 1, 'export type A = typeof import("absent");'],
+  ["a typeof query of a typed value", 0, "const b: number = wrap();\nexport type A = typeof b;"],
+  ["a typeof query of an explicit any", 0, "const b: any = 1;\nexport type A = typeof b;"],
   ["a base class", 1, "export class A extends wrap {}"],
   ["an inferred class member", 1, "export class A {\n  b = wrap();\n}"],
   ["a private class member", 0, "export class A {\n  private b = wrap();\n  c = 1;\n}"],

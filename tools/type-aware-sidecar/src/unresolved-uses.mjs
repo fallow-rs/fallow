@@ -7,6 +7,7 @@ import { isBuiltin } from "node:module";
 import path from "node:path";
 
 import { ast } from "./backend.mjs";
+import { canonicalFileIdentity } from "./file-identity.mjs";
 import { hasUntypedHeritage } from "./heritage-provenance.mjs";
 import { isInPackage, realPath } from "./package-lookup.mjs";
 import { ownerDeclaration, sourceFileIdentity } from "./semantic-identity.mjs";
@@ -81,27 +82,31 @@ const createRequestReach = (root, packages) => {
 };
 
 /**
- * The number of unresolved requests of `states` that can name the module of a
- * file. The states include the projects that Fallow did not scan.
+ * The number of distinct unresolved requests of `states` that can name the
+ * module of a file. The states include the projects that Fallow did not scan.
+ * Projects that share a file can resolve its request to different `paths`, so
+ * each project has its own reach, and the count joins them on the request.
  */
 const createModuleGapCount = (root, states, packages) => {
   const requests = states.flatMap((state) => state._hiddenRequests ?? []);
   if (requests.length === 0) return () => 0;
-  const reaches = requests.map(createRequestReach(root, packages).reach);
+  const { reach } = createRequestReach(root, packages);
+  const reaches = requests.map((request) => ({
+    ...reach(request),
+    key: `${canonicalFileIdentity(request.fileName)}\0${request.specifier}`,
+  }));
   const results = new Map();
   return (file) => {
     const { names, nearest, dirs } = packages.holders(file);
     if (!results.has(nearest)) {
-      results.set(
-        nearest,
-        reaches.filter(
-          ({ any, paths, name, dir }) =>
-            any ||
-            names.has(name) ||
-            (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
-            paths.some((target) => isInPackage(nearest, target)),
-        ).length,
+      const matched = reaches.filter(
+        ({ any, paths, name, dir }) =>
+          any ||
+          names.has(name) ||
+          (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
+          paths.some((target) => isInPackage(nearest, target)),
       );
+      results.set(nearest, new Set(matched.map(({ key }) => key)).size);
     }
     return results.get(nearest);
   };
