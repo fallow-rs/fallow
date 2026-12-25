@@ -15,8 +15,8 @@ use crate::discover::SOURCE_EXTENSIONS;
 
 use super::super::{PathRule, Plugin, PluginResult, PluginUsedExportRule, UsedExportRule};
 use super::{
-    AggregatedPluginResult, PluginRegexValidationError, PluginRegexValidationErrorInput,
-    VirtualModuleMatch, VirtualModuleProviderRule,
+    AggregatedPluginResult, ConfigMatchers, PluginRegexValidationError,
+    PluginRegexValidationErrorInput, VirtualModuleMatch, VirtualModuleProviderRule,
 };
 
 /// The effect of `replace_entry_patterns` when a config gives no entry pattern.
@@ -662,7 +662,7 @@ fn count_dir_check() {
 /// already checked, so Phase 3b skips only those files and still discovers
 /// sibling configs of the same plugin at other search roots.
 pub fn discover_config_files<'a>(
-    config_matchers: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    config_matchers: &[(&'a dyn Plugin, ConfigMatchers)],
     resolved_configs: &FxHashSet<(&Path, &str)>,
     roots: &[&Path],
     production_mode: bool,
@@ -1325,7 +1325,7 @@ fn merge_plugin_result_fields(
 /// The files of `relative_files` that are a config file of `plugin`.
 pub fn config_files_of<'a>(
     plugin: &'a dyn Plugin,
-    config_matchers: &'a [(&dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    config_matchers: &'a [(&dyn Plugin, ConfigMatchers)],
     relative_files: &'a [(PathBuf, String)],
 ) -> impl Iterator<Item = &'a Path> {
     config_matchers

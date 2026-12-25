@@ -5,16 +5,21 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::{Plugin, PluginResult, config_scope, project_read};
+use super::{ConfigMatchers, Plugin, PluginResult, config_scope, project_read};
 use crate::plugins::config_parser::ParsedConfigAst;
 
 pub(super) fn matching_files<'a>(
-    plugins: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    plugins: &[(&'a dyn Plugin, ConfigMatchers)],
     files: &'a [(PathBuf, String)],
 ) -> Vec<(&'a Path, &'a dyn Plugin)> {
+    if files.is_empty() {
+        return Vec::new();
+    }
     plugins
         .par_iter()
         .flat_map(|(plugin, matchers)| {
+            // One worker compiles the matchers before the files fan out.
+            let matchers: &[fallow_config::PathMatcher] = matchers;
             files.par_iter().filter_map(move |(path, relative)| {
                 matchers
                     .iter()

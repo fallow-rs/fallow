@@ -3,8 +3,9 @@
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use fallow_config::{
     AutoImportRule, EntryPointRole, ExternalPluginDef, JsxImportSourceRule, PackageJson,
@@ -136,9 +137,7 @@ fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
     )
 }
 
-fn compile_config_matchers<'a>(
-    active: &[&'a dyn Plugin],
-) -> Vec<(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)> {
+fn active_config_matchers<'a>(active: &[&'a dyn Plugin]) -> Vec<(&'a dyn Plugin, ConfigMatchers)> {
     active
         .iter()
         .filter(|plugin| !plugin.config_patterns().is_empty())
@@ -146,9 +145,8 @@ fn compile_config_matchers<'a>(
         .collect()
 }
 
-fn compile_plugin_config_matchers(plugin: &dyn Plugin) -> Vec<fallow_config::PathMatcher> {
-    plugin
-        .config_patterns()
+fn compile_config_patterns(patterns: &[&str]) -> Vec<fallow_config::PathMatcher> {
+    patterns
         .iter()
         .filter_map(|pattern| {
             let prepared = prepare_config_pattern(pattern);
@@ -159,59 +157,81 @@ fn compile_plugin_config_matchers(plugin: &dyn Plugin) -> Vec<fallow_config::Pat
         .collect()
 }
 
-struct CachedPluginConfigMatchers {
+/// The matchers of the config patterns of one plugin.
+///
+/// All runs of a process share them. The first read compiles them, because a
+/// regex is expensive to compile and most plugins are inactive in a project.
+#[derive(Clone)]
+pub(crate) struct ConfigMatchers(Arc<LazyConfigMatchers>);
+
+struct LazyConfigMatchers {
     patterns: &'static [&'static str],
-    matchers: Vec<fallow_config::PathMatcher>,
+    compiled: OnceLock<Vec<fallow_config::PathMatcher>>,
+}
+
+impl ConfigMatchers {
+    fn new(patterns: &'static [&'static str]) -> Self {
+        Self(Arc::new(LazyConfigMatchers {
+            patterns,
+            compiled: OnceLock::new(),
+        }))
+    }
+}
+
+impl Deref for ConfigMatchers {
+    type Target = [fallow_config::PathMatcher];
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+            .compiled
+            .get_or_init(|| compile_config_patterns(self.0.patterns))
+    }
 }
 
 #[derive(Default)]
 struct PluginConfigMatcherCache {
-    by_name: RwLock<FxHashMap<&'static str, Vec<CachedPluginConfigMatchers>>>,
+    by_name: RwLock<FxHashMap<&'static str, Vec<ConfigMatchers>>>,
 }
 
 impl PluginConfigMatcherCache {
-    fn get_or_compile(&self, plugin: &dyn Plugin) -> Vec<fallow_config::PathMatcher> {
+    fn get(&self, plugin: &dyn Plugin) -> ConfigMatchers {
         let patterns = plugin.config_patterns();
+        let find = |variants: &Vec<ConfigMatchers>| {
+            variants
+                .iter()
+                .find(|matchers| matchers.0.patterns == patterns)
+                .cloned()
+        };
         let cached = self
             .by_name
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(plugin.name())
-            .and_then(|variants| {
-                variants
-                    .iter()
-                    .find(|entry| entry.patterns == patterns)
-                    .map(|entry| entry.matchers.clone())
-            });
+            .and_then(find);
         if let Some(matchers) = cached {
             return matchers;
         }
 
-        let matchers = compile_plugin_config_matchers(plugin);
-        {
-            let mut by_name = self
-                .by_name
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let variants = by_name.entry(plugin.name()).or_default();
-            if let Some(entry) = variants.iter().find(|entry| entry.patterns == patterns) {
-                return entry.matchers.clone();
-            }
-            variants.push(CachedPluginConfigMatchers {
-                patterns,
-                matchers: matchers.clone(),
-            });
-            drop(by_name);
-        }
+        let mut by_name = self
+            .by_name
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let variants = by_name.entry(plugin.name()).or_default();
+        let matchers = find(variants).unwrap_or_else(|| {
+            let matchers = ConfigMatchers::new(patterns);
+            variants.push(matchers.clone());
+            matchers
+        });
+        drop(by_name);
         matchers
     }
 }
 
-fn cached_plugin_config_matchers(plugin: &dyn Plugin) -> Vec<fallow_config::PathMatcher> {
+fn cached_plugin_config_matchers(plugin: &dyn Plugin) -> ConfigMatchers {
     static MATCHERS: OnceLock<PluginConfigMatcherCache> = OnceLock::new();
     MATCHERS
         .get_or_init(PluginConfigMatcherCache::default)
-        .get_or_compile(plugin)
+        .get(plugin)
 }
 
 /// Emit one info-level line naming every active plugin.
@@ -230,7 +250,7 @@ fn log_active_plugins(active: &[&dyn Plugin]) {
 /// active plugin needs config matching or a package.json config key. Returns an
 /// empty vec otherwise to skip the per-file path work.
 fn compute_relative_files(
-    config_matchers: &[(&dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    config_matchers: &[(&dyn Plugin, ConfigMatchers)],
     active: &[&dyn Plugin],
     discovered_files: &[PathBuf],
     root: &Path,
@@ -290,8 +310,7 @@ pub(crate) struct WorkspacePluginRunInput<'a> {
     /// them, so a workspace script can call their binaries without its own
     /// declaration.
     pub(crate) root_dependencies: &'a [String],
-    pub(crate) precompiled_config_matchers:
-        &'a [(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    pub(crate) config_matchers: &'a [(&'a dyn Plugin, ConfigMatchers)],
     pub(crate) relative_files: &'a [(PathBuf, String)],
     pub(crate) skip_config_plugins: &'a FxHashSet<&'a str>,
     pub(crate) production_mode: bool,
@@ -1004,7 +1023,7 @@ impl PluginRegistry {
             candidate_index,
         );
 
-        let config_matchers = compile_config_matchers(&active);
+        let config_matchers = active_config_matchers(&active);
         let relative_files =
             compute_relative_files(&config_matchers, &active, discovered_files, root);
 
@@ -1098,7 +1117,7 @@ impl PluginRegistry {
 
     /// Test convenience wrapper for the fast workspace plugin path.
     ///
-    /// Reuses pre-compiled config matchers and pre-computed relative files from the root
+    /// Reuses the config matchers and pre-computed relative files from the root
     /// project run, avoiding repeated glob compilation and path computation per workspace.
     #[cfg(test)]
     fn run_workspace_fast(&self, input: &WorkspacePluginRunInput<'_>) -> AggregatedPluginResult {
@@ -1108,7 +1127,7 @@ impl PluginRegistry {
 
     /// Fast variant of `try_run()` for workspace packages.
     ///
-    /// Reuses pre-compiled config matchers and pre-computed relative files from the root
+    /// Reuses the config matchers and pre-computed relative files from the root
     /// project run, avoiding repeated glob compilation and path computation per workspace.
     /// Reads the inline tool config of the workspace `package.json` for each active
     /// plugin with a [`Plugin::package_json_config_key`] and no config file in the workspace.
@@ -1183,7 +1202,7 @@ impl PluginRegistry {
             process_package_json_inline_configs(
                 &InlineConfigInput {
                     active: &active,
-                    config_matchers: input.precompiled_config_matchers,
+                    config_matchers: input.config_matchers,
                     relative_files: input.relative_files,
                     pkg: input.pkg,
                     root: input.root,
@@ -1201,12 +1220,10 @@ impl PluginRegistry {
         }
     }
 
-    /// Pre-compile config pattern glob matchers for all plugins that have config patterns.
-    /// Returns a vec of (plugin, matchers) pairs that can be reused across multiple `run_workspace_fast` calls.
+    /// The config matchers of all plugins that have config patterns, for the
+    /// `try_run_workspace_fast` calls of one run.
     #[must_use]
-    pub(crate) fn precompile_config_matchers(
-        &self,
-    ) -> Vec<(&dyn Plugin, Vec<fallow_config::PathMatcher>)> {
+    pub(crate) fn config_matchers(&self) -> Vec<(&dyn Plugin, ConfigMatchers)> {
         self.plugins
             .iter()
             .filter(|p| !p.config_patterns().is_empty())
@@ -1360,11 +1377,8 @@ fn resolve_workspace_plugin_configs(
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
-    let workspace_matchers = select_workspace_matchers(
-        input.precompiled_config_matchers,
-        active,
-        input.skip_config_plugins,
-    );
+    let workspace_matchers =
+        select_workspace_matchers(input.config_matchers, active, input.skip_config_plugins);
 
     let matched = matching_files(&workspace_matchers, input.relative_files);
     let resolved_ws_configs = matched
@@ -1538,15 +1552,15 @@ fn plugin_warn_dedupe() -> &'static std::sync::Mutex<FxHashSet<String>> {
     WARNED.get_or_init(|| std::sync::Mutex::new(FxHashSet::default()))
 }
 
-/// Filter pre-compiled matchers down to active plugins, keeping a config-skipped
+/// Filter the config matchers down to active plugins, keeping a config-skipped
 /// plugin only when it must still parse its workspace config while root-active.
 fn select_workspace_matchers<'a>(
-    precompiled_config_matchers: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    config_matchers: &[(&'a dyn Plugin, ConfigMatchers)],
     active: &[&dyn Plugin],
     skip_config_plugins: &FxHashSet<&str>,
-) -> Vec<(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)> {
+) -> Vec<(&'a dyn Plugin, ConfigMatchers)> {
     let active_names: FxHashSet<&str> = active.iter().map(|p| p.name()).collect();
-    precompiled_config_matchers
+    config_matchers
         .iter()
         .filter(|(p, _)| {
             active_names.contains(p.name())
@@ -1558,7 +1572,7 @@ fn select_workspace_matchers<'a>(
 }
 
 struct WorkspaceFsConfigInput<'a, 'b> {
-    workspace_matchers: &'a [(&'b dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    workspace_matchers: &'a [(&'b dyn Plugin, ConfigMatchers)],
     resolved_ws_configs: &'a FxHashSet<(&'b Path, &'b str)>,
     root: &'a Path,
     project_root: &'a Path,
@@ -1615,7 +1629,7 @@ type PreparedRootConfigs<'a> = (
 );
 
 fn prepare_root_config_files<'a>(
-    config_matchers: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    config_matchers: &[(&'a dyn Plugin, ConfigMatchers)],
     relative_files: &'a [(PathBuf, String)],
     config_search_roots: &[&Path],
     production_mode: bool,

@@ -1223,7 +1223,7 @@ fn run_workspace_plugins(
     file_paths: &[std::path::PathBuf],
     candidate_index: Option<&plugins::registry::ConfigCandidateIndex>,
 ) -> Vec<WorkspacePluginResult> {
-    let precompiled_matchers = registry.precompile_config_matchers();
+    let config_matchers = registry.config_matchers();
     let workspace_relative_files = bucket_files_by_workspace(workspace_pkgs, file_paths);
 
     workspace_pkgs
@@ -1236,7 +1236,7 @@ fn run_workspace_plugins(
                     root: &ws.root,
                     project_root: &config.root,
                     root_dependencies: &root.dependencies,
-                    precompiled_config_matchers: &precompiled_matchers,
+                    config_matchers: &config_matchers,
                     relative_files,
                     skip_config_plugins: &root.active_plugins,
                     production_mode: config.production(),

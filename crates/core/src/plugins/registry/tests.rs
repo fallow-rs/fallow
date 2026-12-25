@@ -1017,10 +1017,10 @@ fn process_config_result_replace_used_export_rules_noop_when_empty() {
 #[test]
 fn config_files_of_finds_a_matching_file() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let has_next = matchers.iter().any(|(p, _)| p.name() == "nextjs");
-    assert!(has_next, "nextjs should be in precompiled matchers");
+    assert!(has_next, "nextjs should be in the config matchers");
 
     let next_plugin: &dyn Plugin = &super::super::nextjs::NextJsPlugin;
     let abs = PathBuf::from("/project/next.config.ts");
@@ -1037,7 +1037,7 @@ fn config_files_of_finds_a_matching_file() {
 #[test]
 fn config_files_of_skips_other_files() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let next_plugin: &dyn Plugin = &super::super::nextjs::NextJsPlugin;
     let abs = PathBuf::from("/project/src/index.ts");
@@ -1054,7 +1054,7 @@ fn config_files_of_skips_other_files() {
 #[test]
 fn config_files_of_finds_no_file_for_plugin_without_config_patterns() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let msw_plugin: &dyn Plugin = &super::super::msw::MswPlugin;
     let abs = PathBuf::from("/project/something.ts");
@@ -1080,7 +1080,7 @@ fn discover_config_files_skips_exact_resolved_configs_and_keeps_siblings() {
     std::fs::write(&pkg_vite, "export default {};").unwrap();
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> =
         std::iter::once((pkg_vite.as_path(), "vite")).collect();
 
@@ -1105,7 +1105,7 @@ fn discover_config_files_skips_exact_resolved_configs_and_keeps_siblings() {
 #[test]
 fn discover_config_files_returns_empty_for_nonexistent_root() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let json_configs = discover_config_files(
@@ -1181,7 +1181,7 @@ fn external_plugin_multiple_used_exports() {
 #[test]
 fn run_workspace_fast_returns_empty_for_no_active_plugins() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let pkg = PackageJson::default();
     let relative_files = vec![];
     let result = registry.run_workspace_fast(&WorkspacePluginRunInput {
@@ -1189,7 +1189,7 @@ fn run_workspace_fast_returns_empty_for_no_active_plugins() {
         root: Path::new("/workspace/pkg"),
         project_root: Path::new("/workspace"),
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &relative_files,
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1218,7 +1218,7 @@ fn run_workspace_fast_returns_empty_for_no_active_plugins() {
 #[test]
 fn run_workspace_fast_eslint_config_parsed_when_eslint_active_at_root() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let tmp = tempfile::tempdir().unwrap();
     let monorepo_root = tmp.path();
@@ -1269,7 +1269,7 @@ fn run_workspace_fast_eslint_config_parsed_when_eslint_active_at_root() {
         root: &app_dir,
         project_root: monorepo_root,
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &workspace_relative,
         skip_config_plugins: &skip_config_plugins,
         production_mode: false,
@@ -1294,7 +1294,7 @@ fn run_workspace_fast_with_manifest(
     extra_files: &[&str],
 ) -> (AggregatedPluginResult, PathBuf, PathBuf) {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let tmp = tempfile::tempdir().unwrap();
     let ws_dir = tmp.path().join("apps/web");
     std::fs::create_dir_all(&ws_dir).unwrap();
@@ -1309,7 +1309,7 @@ fn run_workspace_fast_with_manifest(
         root: &ws_dir,
         project_root: tmp.path(),
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &relative_files,
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1440,7 +1440,7 @@ fn package_json_keeps_the_inline_config_key_of_every_builtin_plugin() {
 #[test]
 fn run_workspace_fast_detects_script_activated_plugins() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let pkg = make_pkg_with_script("opennextjs-cloudflare build");
     let relative_files = vec![];
     let result = registry.run_workspace_fast(&WorkspacePluginRunInput {
@@ -1448,7 +1448,7 @@ fn run_workspace_fast_detects_script_activated_plugins() {
         root: Path::new("/workspace/pkg"),
         project_root: Path::new("/workspace"),
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &relative_files,
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1471,7 +1471,7 @@ fn run_workspace_with_root_deps(
     root_dependencies: &[String],
 ) -> AggregatedPluginResult {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let json = script.map_or_else(
         || serde_json::json!({}),
         |script| serde_json::json!({ "scripts": { "test": script } }),
@@ -1482,7 +1482,7 @@ fn run_workspace_with_root_deps(
         root: Path::new("/workspace/packages/a"),
         project_root: Path::new("/workspace"),
         root_dependencies,
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &[],
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1539,7 +1539,7 @@ fn run_workspace_fast_does_not_activate_a_script_binary_without_a_dependency() {
 #[test]
 fn run_workspace_fast_filters_matchers_to_active_plugins() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let pkg = make_pkg(&["next"]);
     let relative_files = vec![];
@@ -1548,7 +1548,7 @@ fn run_workspace_fast_filters_matchers_to_active_plugins() {
         root: Path::new("/workspace/pkg"),
         project_root: Path::new("/workspace"),
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &relative_files,
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1564,7 +1564,7 @@ fn run_workspace_fast_filters_matchers_to_active_plugins() {
 #[test]
 fn run_workspace_fast_resolves_config_from_workspace_relative_paths() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let pkg = make_pkg(&["vite"]);
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1586,7 +1586,7 @@ fn run_workspace_fast_resolves_config_from_workspace_relative_paths() {
         root: &workspace_root,
         project_root,
         root_dependencies: &[],
-        precompiled_config_matchers: &matchers,
+        config_matchers: &matchers,
         relative_files: &workspace_relative,
         skip_config_plugins: &FxHashSet::default(),
         production_mode: false,
@@ -1793,7 +1793,7 @@ fn discover_config_files_finds_in_subdirectory() {
     std::fs::write(subdir.join("project.json"), r#"{"name": "app"}"#).unwrap();
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let json_configs =
@@ -1814,7 +1814,7 @@ fn discover_config_files_expands_root_brace_patterns_for_dotfile_configs() {
     std::fs::write(root.join(".babelrc.json"), "{}").unwrap();
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let configs = discover_config_files(&matchers, &resolved, &[root], false, None);
@@ -1851,7 +1851,7 @@ fn in_memory_config_discovery_matches_filesystem() {
     }
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
     let pkg_a = root.join("packages/a");
     let prisma = root.join("prisma");
@@ -1905,7 +1905,7 @@ fn discover_config_files_reads_an_indexed_file_of_a_resolved_plugin_once() {
     }
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> =
         std::iter::once((storybook_main.as_path(), "storybook")).collect();
     // `.rnstorybook` is a discovery hidden directory, so Phase 3a indexed its
@@ -1935,7 +1935,7 @@ fn discover_config_files_skips_source_ext_root_patterns() {
     std::fs::write(root.join("vite.config.ts"), "export default {};").unwrap();
 
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
     let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let configs = discover_config_files(&matchers, &resolved, &[root], false, None);
@@ -2050,9 +2050,9 @@ fn full_stack_project_activates_expected_plugins() {
 }
 
 #[test]
-fn precompile_config_matchers_all_have_non_empty_matchers() {
+fn config_matchers_all_have_non_empty_matchers() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     for (plugin, matcher_list) in &matchers {
         assert!(
@@ -2064,15 +2064,15 @@ fn precompile_config_matchers_all_have_non_empty_matchers() {
 }
 
 #[test]
-fn precompile_config_matchers_match_nested_source_ext_configs() {
+fn config_matchers_match_nested_source_ext_configs() {
     let registry = PluginRegistry::default();
-    let matchers = registry.precompile_config_matchers();
+    let matchers = registry.config_matchers();
 
     let webpack_matchers = matchers
         .iter()
         .find(|(p, _)| p.name() == "webpack")
         .map(|(_, m)| m)
-        .expect("webpack plugin should have precompiled matchers");
+        .expect("webpack plugin should have config matchers");
 
     let nested = "apps/web/webpack.config.ts";
     let nested_matched = webpack_matchers.iter().any(|m| m.is_match(nested));
@@ -2106,7 +2106,7 @@ impl Plugin for ConfigPatternPlugin {
 }
 
 #[test]
-fn config_matcher_cache_compiles_plugins_lazily_and_keeps_pattern_variants_distinct() {
+fn config_matcher_cache_compiles_on_first_read_and_keeps_pattern_variants_distinct() {
     let cache = PluginConfigMatcherCache::default();
     let first = ConfigPatternPlugin {
         name: "test-config-cache",
@@ -2117,11 +2117,19 @@ fn config_matcher_cache_compiles_plugins_lazily_and_keeps_pattern_variants_disti
         patterns: &["other.config.ts"],
     };
 
-    let first_matchers = cache.get_or_compile(&first);
+    let first_matchers = cache.get(&first);
+    assert!(
+        first_matchers.0.compiled.get().is_none(),
+        "a plugin whose matchers no run reads must not compile them"
+    );
     assert!(
         first_matchers
             .iter()
             .any(|matcher| matcher.is_match("first.config.ts"))
+    );
+    assert!(
+        Arc::ptr_eq(&first_matchers.0, &cache.get(&first).0),
+        "a later run must share the compiled matchers"
     );
     let cached = cache
         .by_name
@@ -2139,7 +2147,7 @@ fn config_matcher_cache_compiles_plugins_lazily_and_keeps_pattern_variants_disti
         name: first.name(),
         patterns: &["second.config.ts"],
     };
-    let second_matchers = cache.get_or_compile(&same_name_other_patterns);
+    let second_matchers = cache.get(&same_name_other_patterns);
     assert!(
         second_matchers
             .iter()
@@ -3237,13 +3245,13 @@ fn adapter_in_a_workspace_manifest_counts_for_that_workspace() {
 
     let run = || {
         let registry = PluginRegistry::default();
-        let matchers = registry.precompile_config_matchers();
+        let matchers = registry.config_matchers();
         registry.run_workspace_fast(&WorkspacePluginRunInput {
             pkg: &pkg,
             root: &workspace,
             project_root: root,
             root_dependencies: &[],
-            precompiled_config_matchers: &matchers,
+            config_matchers: &matchers,
             relative_files: &[],
             skip_config_plugins: &FxHashSet::default(),
             production_mode: false,
