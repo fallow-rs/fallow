@@ -5,10 +5,12 @@
 use std::path::Path;
 
 use super::super::config_parser::{
-    ParsedConfigAst, collect_shallow_string_values, get_nested_expression,
+    ParsedConfigAst, collect_shallow_path_values, get_nested_expression,
 };
-use super::super::module_request::{has_source_extension, push_local_module, resolve_local_module};
-use super::{PluginResult, inline_project_root, is_path_source};
+use super::super::module_request::{
+    has_source_extension, is_local_module_specifier, push_local_module, resolve_local_module,
+};
+use super::{PluginResult, inline_project_root};
 
 /// A `test` option that names modules.
 struct ModuleOption {
@@ -71,17 +73,29 @@ pub(super) fn credit_module_options(
         if !option.path.iter().all(|key| ast.source.contains(key)) {
             continue;
         }
-        ast.visit_config_objects(|config, _| {
+        ast.visit_config_objects(|config, program| {
             if let Some(value) = get_nested_expression(config, option.path) {
-                credit_values(result, option, value, root, vitest_root);
+                let ctx = CreditContext {
+                    program,
+                    config_path: ast.path,
+                    root,
+                    vitest_root,
+                };
+                credit_values(result, option, value, &ctx);
             }
         });
         if ast.source.contains("projects") {
-            ast.visit_config_array_objects(&["test", "projects"], |project, _| {
+            ast.visit_config_array_objects(&["test", "projects"], |project, program| {
                 let project_root = inline_project_root(project, vitest_root);
+                let ctx = CreditContext {
+                    program,
+                    config_path: ast.path,
+                    root,
+                    vitest_root: &project_root,
+                };
                 for object in project {
                     if let Some(value) = get_nested_expression(object, option.path) {
-                        credit_values(result, option, value, root, &project_root);
+                        credit_values(result, option, value, &ctx);
                     }
                 }
             });
@@ -89,12 +103,18 @@ pub(super) fn credit_module_options(
     }
 }
 
+struct CreditContext<'a> {
+    program: &'a oxc_ast::ast::Program<'a>,
+    config_path: &'a Path,
+    root: &'a Path,
+    vitest_root: &'a Path,
+}
+
 fn credit_values(
     result: &mut PluginResult,
     option: &ModuleOption,
     value: &oxc_ast::ast::Expression<'_>,
-    root: &Path,
-    vitest_root: &Path,
+    ctx: &CreditContext<'_>,
 ) {
     // An object, such as inline `diff` options, names no module.
     if matches!(
@@ -103,17 +123,17 @@ fn credit_values(
     ) {
         return;
     }
-    for module in collect_shallow_string_values(value) {
+    for module in collect_shallow_path_values(value, ctx.program, ctx.config_path) {
         if option
             .builtins
             .is_some_and(|names| names.contains(&module.as_str()))
         {
             continue;
         }
-        let path = resolve_local_module(vitest_root, &module);
-        if is_path_source(&module) || (has_source_extension(&module) && path.is_file()) {
-            if path.starts_with(root) {
-                push_local_module(result, vitest_root, &module);
+        let path = resolve_local_module(ctx.vitest_root, &module);
+        if is_local_module_specifier(&module) || (has_source_extension(&module) && path.is_file()) {
+            if path.starts_with(ctx.root) {
+                push_local_module(result, ctx.vitest_root, &module);
             }
         } else if option.builtins.is_some() {
             result
@@ -176,6 +196,48 @@ mod tests {
                 .referenced_dependencies
                 .iter()
                 .any(|dependency| dependency.contains("./") || dependency == "forks")
+        );
+    }
+
+    #[test]
+    fn path_expressions_resolve_to_local_setup_files() {
+        let root = std::env::temp_dir().join("fallow-vitest-module-options");
+        let result = super::super::VitestPlugin.resolve_fixture(
+            &root.join("vitest.config.mts"),
+            r#"
+            import path from "node:path";
+            import { fileURLToPath } from "node:url";
+
+            const __dirname = fileURLToPath(new URL(".", import.meta.url));
+
+            export default {
+                test: {
+                    snapshotSerializers: [path.resolve(__dirname, "src/test-utils/custom-serializer.ts")],
+                    environment: fileURLToPath(new URL("./test/env.ts", import.meta.url)),
+                    benchmark: {
+                        reporters: [[path.join(__dirname, "test/bench-reporter.ts"), { outputFile: "out.json" }]],
+                    },
+                },
+            };
+            "#,
+            &root,
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("test/env.ts"),
+                root.join("src/test-utils/custom-serializer.ts"),
+                root.join("test/bench-reporter.ts"),
+            ]
+        );
+        assert!(
+            !result.referenced_dependencies.iter().any(|dependency| {
+                dependency.contains("custom-serializer")
+                    || dependency.contains("env.ts")
+                    || dependency.contains("bench-reporter")
+            }),
+            "path expressions must not become dependencies: {:?}",
+            result.referenced_dependencies
         );
     }
 }
