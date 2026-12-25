@@ -1418,7 +1418,7 @@ fn bucket_files_by_workspace_roots(
                 .ancestors()
                 .filter_map(|ancestor| workspace_by_root.get(ancestor).copied())
                 .min()?;
-            let relative = file_path.strip_prefix(workspace_roots[idx]).ok()?;
+            let relative = fallow_types::strip_path_prefix(file_path, workspace_roots[idx])?;
             Some((
                 idx,
                 file_path.clone(),

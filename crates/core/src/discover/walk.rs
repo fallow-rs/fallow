@@ -1080,10 +1080,8 @@ fn build_source_walk_builder(
     let ignore_workspaces = ignore_workspaces.clone();
     let file_types = walk_file_types();
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
-        let relative = entry
-            .path()
-            .strip_prefix(&root)
-            .unwrap_or_else(|_| entry.path());
+        let relative =
+            fallow_types::strip_path_prefix(entry.path(), &root).unwrap_or_else(|| entry.path());
         if entry.file_type().is_some_and(|ft| ft.is_dir())
             && ignore_workspaces.is_prunable_relative(relative)
         {

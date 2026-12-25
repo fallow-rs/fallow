@@ -85,11 +85,11 @@ pub fn apply_default_fallback(
     let mut entries = Vec::new();
     for file in files {
         if let Some(ws_root) = ws_filter
-            && file.path.strip_prefix(ws_root).is_err()
+            && fallow_types::strip_path_prefix(&file.path, ws_root).is_none()
         {
             continue;
         }
-        let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
+        let relative = fallow_types::strip_path_prefix(&file.path, root).unwrap_or(&file.path);
         let relative_str = relative.to_string_lossy();
         if default_matchers.is_match(relative_str.as_ref()) {
             entries.push(EntryPoint {

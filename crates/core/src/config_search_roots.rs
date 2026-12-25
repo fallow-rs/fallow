@@ -35,7 +35,7 @@ fn search_roots<'a>(
     for file_path in file_paths {
         let mut current = file_path.parent();
         while let Some(dir) = current {
-            if !dir.starts_with(root) || roots.contains(dir) {
+            if fallow_types::strip_path_prefix(dir, root).is_none() || roots.contains(dir) {
                 break;
             }
             roots.insert(dir.to_path_buf());

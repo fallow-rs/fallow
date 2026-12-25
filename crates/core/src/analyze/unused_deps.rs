@@ -1595,10 +1595,8 @@ fn is_production_module(module: &crate::graph::ModuleNode, config: &ResolvedConf
     if !module.is_runtime_reachable() || is_config_file(&module.path) {
         return false;
     }
-    let relative = module
-        .path
-        .strip_prefix(&config.root)
-        .unwrap_or(&module.path);
+    let relative =
+        fallow_types::strip_path_prefix(&module.path, &config.root).unwrap_or(&module.path);
     !production_exclude_globset().is_some_and(|test_globs| test_globs.is_match(relative))
 }
 

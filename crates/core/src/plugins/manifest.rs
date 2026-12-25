@@ -47,7 +47,7 @@ fn manifest_json_candidates(root: &Path, discovered_files: &[PathBuf]) -> Vec<Pa
     for file in discovered_files {
         let mut current = file.parent();
         while let Some(dir) = current {
-            if !dir.starts_with(root) || !seen.insert(dir) {
+            if fallow_types::strip_path_prefix(dir, root).is_none() || !seen.insert(dir) {
                 break;
             }
             candidates.push(dir.join("manifest.json"));

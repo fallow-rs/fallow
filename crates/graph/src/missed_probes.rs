@@ -134,7 +134,7 @@ impl MissRecorder {
         };
         let discovered: FxHashSet<&Path> = files
             .iter()
-            .filter_map(|file| file.path.strip_prefix(&active.scopes[0]).ok())
+            .filter_map(|file| fallow_types::strip_path_prefix(&file.path, &active.scopes[0]))
             .collect();
         let mut key = ProbeKey::default();
         let paths = active
@@ -392,7 +392,7 @@ pub(crate) fn note(path: &Path) {
         let Some(relative) = active
             .scopes
             .iter()
-            .find_map(|scope| path.strip_prefix(scope).ok())
+            .find_map(|scope| fallow_types::strip_path_prefix(path, scope))
             .filter(|relative| !relative.as_os_str().is_empty())
         else {
             if INSTALLED.get() {
@@ -619,7 +619,7 @@ fn plain_directory(root: &Path, relative: &str) -> bool {
 
 /// Keep only project paths outside the install that the lockfiles cover.
 pub(crate) fn project_relative<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
-    let relative = path.strip_prefix(root).ok()?;
+    let relative = fallow_types::strip_path_prefix(path, root)?;
     (!relative.as_os_str().is_empty() && !covered_by_install(relative)).then_some(relative)
 }
 

@@ -530,7 +530,7 @@ impl ConfigCandidateIndex {
             .iter()
             .take_while(move |dir| {
                 count_dir_check();
-                dir.starts_with(root)
+                fallow_types::strip_path_prefix(dir, root).is_some()
             })
             .filter_map(|dir| Some((dir.as_path(), self.dirs.get(dir)?)))
     }

@@ -212,7 +212,8 @@ fn matchers_for_module<'a>(
     if ignore_matchers.is_empty() && plugin_matchers.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let relative_path = module_path.strip_prefix(config_root).unwrap_or(module_path);
+    let relative_path =
+        fallow_types::strip_path_prefix(module_path, config_root).unwrap_or(module_path);
     let file_str = relative_path.to_string_lossy();
     let mi: Vec<&[String]> = ignore_matchers
         .iter()
@@ -246,7 +247,8 @@ fn is_js_like_source(path: &std::path::Path) -> bool {
 }
 
 fn has_route_path_segment(module_path: &std::path::Path, config_root: &std::path::Path) -> bool {
-    let relative_path = module_path.strip_prefix(config_root).unwrap_or(module_path);
+    let relative_path =
+        fallow_types::strip_path_prefix(module_path, config_root).unwrap_or(module_path);
     relative_path
         .to_string_lossy()
         .replace('\\', "/")
@@ -362,7 +364,8 @@ pub(super) fn ignore_matchers_for_module<'a>(
     if ignore_matchers.is_empty() {
         return Vec::new();
     }
-    let relative_path = module_path.strip_prefix(config_root).unwrap_or(module_path);
+    let relative_path =
+        fallow_types::strip_path_prefix(module_path, config_root).unwrap_or(module_path);
     let file_str = relative_path.to_string_lossy();
     ignore_matchers
         .iter()

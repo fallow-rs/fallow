@@ -102,6 +102,8 @@ pub mod output_format;
 pub mod output_health;
 mod path_cmp;
 pub use path_cmp::cmp_paths;
+mod path_prefix;
+pub use path_prefix::strip_path_prefix;
 /// Cross-platform path classification helpers.
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.
