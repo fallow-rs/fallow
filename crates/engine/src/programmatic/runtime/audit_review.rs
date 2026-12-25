@@ -173,6 +173,7 @@ fn brief_weakening_signals(
             base_ref: &output.base_ref,
             config: Some(config),
             changed_files,
+            lost_proof_rule: output.diff_risk.lost_proof_rule.as_ref(),
         }),
     )
 }

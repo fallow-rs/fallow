@@ -459,6 +459,301 @@ fn removing_the_proof_rule_pack_from_the_config_gives_a_trusted_signal() {
     );
 }
 
+/// The other package has its own config, so its rule pack does not apply to
+/// the audited package.
+#[test]
+fn a_package_audit_reports_the_proof_rule_pack_of_the_repository_config() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    let app = tmp.path().join("packages/app");
+    let other = tmp.path().join("packages/other");
+    for dir in [&app, &other] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("package.json"), r#"{"name": "member"}"#).unwrap();
+    }
+    fs::write(
+        other.join(".fallowrc.json"),
+        r#"{"rulePacks": ["proofs.json"]}"#,
+    )
+    .unwrap();
+    fs::write(other.join("proofs.json"), PROOF_PACK).unwrap();
+    commit_all(tmp.path(), "packages");
+    let replaced = r#"{"version":1,"name":"proofs","rules":[{"id":"no-call","kind":"banned-call","callees":["call"]}]}"#;
+    fs::write(tmp.path().join("proofs.json"), replaced).unwrap();
+    fs::write(other.join("proofs.json"), replaced).unwrap();
+
+    let files: Vec<String> = trusted_signals(&app)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    assert_eq!(files, ["../../proofs.json"]);
+}
+
+/// The new package config takes the place of the repository config, so the
+/// proof producer rule no longer applies to the package.
+#[test]
+fn a_new_package_config_that_hides_a_proof_rule_pack_gives_a_trusted_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    let app = tmp.path().join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("package.json"), r#"{"name": "member"}"#).unwrap();
+    commit_all(tmp.path(), "package");
+    fs::write(app.join(".fallowrc.json"), "{}").unwrap();
+
+    assert_eq!(
+        trusted_signals(&app),
+        [(
+            ".fallowrc.json".to_owned(),
+            "Fallow config that replaces a config with a proof producer rule".to_owned()
+        )]
+    );
+}
+
+/// Discovery reads one config for the root. A new file is a signal only when
+/// discovery reads it in place of the config with the proof rule.
+#[test]
+fn a_new_config_gives_a_trusted_signal_only_when_discovery_reads_it() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    let app = tmp.path().join("packages/app");
+    let own = tmp.path().join("packages/own");
+    let toml = tmp.path().join("packages/toml");
+    for dir in [&app, &own, &toml] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("package.json"), r#"{"name": "member"}"#).unwrap();
+    }
+    let plain = r#"{"includeEntryExports": true}"#;
+    fs::write(own.join(".fallowrc.json"), plain).unwrap();
+    fs::write(toml.join("fallow.toml"), "rulePacks = [\"proofs.json\"]\n").unwrap();
+    fs::write(toml.join("proofs.json"), PROOF_PACK).unwrap();
+    commit_all(tmp.path(), "packages");
+
+    // The existing `.fallowrc.json` has priority over the new file.
+    fs::write(own.join("fallow.toml"), "").unwrap();
+    assert_eq!(trusted_signals(&own), []);
+
+    // The new file has priority over the existing `fallow.toml`.
+    fs::write(toml.join(".fallowrc.json"), "{}").unwrap();
+    // A moved config is new for the package.
+    fs::rename(own.join(".fallowrc.json"), app.join(".fallowrc.json")).unwrap();
+    for dir in [&toml, &app] {
+        assert_eq!(
+            trusted_signals(dir),
+            [(
+                ".fallowrc.json".to_owned(),
+                "Fallow config that replaces a config with a proof producer rule".to_owned()
+            )]
+        );
+    }
+}
+
+type Files<'a> = &'a [(&'a str, &'a str)];
+/// The name, the base files, the change (an empty text deletes the file),
+/// the extra arguments and the exit code.
+type Case<'a> = (&'a str, Files<'a>, Files<'a>, &'a [&'a str], i32);
+
+/// Audit the package of `case`. Returns the result when it is not the
+/// expected one.
+fn wrong_exit((name, base, change, extra, expected): &Case<'_>) -> Option<String> {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    let write = |files: Files<'_>| {
+        for (path, text) in files {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if text.is_empty() {
+                fs::remove_file(file).unwrap();
+            } else {
+                fs::write(file, text).unwrap();
+            }
+        }
+    };
+    write(&[
+        (
+            "package.json",
+            r#"{"private": true, "workspaces": ["packages/*"]}"#,
+        ),
+        (
+            "packages/app/package.json",
+            r#"{"name": "app", "main": "src/index.ts"}"#,
+        ),
+        ("packages/app/src/index.ts", "export const a = 1;\n"),
+        ("proofs.json", PROOF_PACK),
+    ]);
+    write(base);
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    write(change);
+
+    let config = extra
+        .get(1)
+        .map(|file| root.join(file).display().to_string());
+    let mut args = vec!["--fail-on-weakening"];
+    if let Some(config) = &config {
+        args.extend(["--config", config]);
+    }
+    let (code, json) = audit_json(&root.join("packages/app"), &args);
+    let gate = json["gate_outcomes"]["guardrail-weakening"]["status"].clone();
+    let failed = gate == "fail";
+    let wrong = failed != (*expected != 0) || code != *expected;
+    wrong.then(|| {
+        format!(
+            "{name}: exit {code}, gate {gate}, {}",
+            json["policy_changes"]
+        )
+    })
+}
+
+/// The gate of a package run reads the resolved config of both sides. Each
+/// case has the base files, the change and the exit code.
+#[test]
+fn a_package_run_compares_the_resolved_config_of_both_sides() {
+    const LISTS_PACK: &str = r#"{"rulePacks": ["proofs.json"]}"#;
+    const EXTENDS: &str = r#"{"extends": "./shared.json"}"#;
+    const EDIT: (&str, &str) = ("packages/app/src/index.ts", "export const b = 2;\n");
+    const BAN: &str = r#"{"version":1,"name":"ban","rules":[{"id":"no-fs","kind":"banned-import","specifiers":["node:fs"],"severity":"error"}]}"#;
+    const EMPTY: &str = r#"{"version":1,"name":"ban","rules":[{"id":"no-net","kind":"banned-import","specifiers":["node:net"],"severity":"error"}]}"#;
+    const FS: (&str, &str) = ("packages/app/src/index.ts", "import \"node:fs\";\n");
+    let cases: &[Case<'_>] = &[
+        (
+            "a new package config hides a pack that `extends` loads",
+            &[(".fallowrc.json", EXTENDS), ("shared.json", LISTS_PACK)],
+            &[("packages/app/.fallowrc.json", "{}")],
+            &[],
+            1,
+        ),
+        (
+            "an untracked config above the root hides the pack",
+            &[(".fallowrc.json", LISTS_PACK)],
+            &[("packages/.fallowrc.json", "{}"), EDIT],
+            &[],
+            1,
+        ),
+        (
+            "an extended config drops the pack",
+            &[(".fallowrc.json", EXTENDS), ("shared.json", LISTS_PACK)],
+            &[("shared.json", "{}")],
+            &[],
+            1,
+        ),
+        (
+            "an extended config switches the rule off",
+            &[
+                (
+                    ".fallowrc.json",
+                    r#"{"extends": "./shared.json", "rulePacks": ["proofs.json"]}"#,
+                ),
+                ("shared.json", "{}"),
+            ],
+            &[("shared.json", r#"{"rules": {"policy-violation": "off"}}"#)],
+            &[],
+            1,
+        ),
+        (
+            "the run does not read the new package config",
+            &[(".fallowrc.json", LISTS_PACK), ("other.json", "{}")],
+            &[("packages/app/.fallowrc.json", "{}")],
+            &["--config", "other.json"],
+            0,
+        ),
+        (
+            "the same text in another directory lists another pack",
+            &[(".fallowrc.json", LISTS_PACK), ("proofs.json", BAN), FS],
+            &[
+                ("packages/.fallowrc.json", LISTS_PACK),
+                ("packages/proofs.json", EMPTY),
+                (
+                    "packages/app/src/index.ts",
+                    "import \"node:fs\";\nexport {};\n",
+                ),
+            ],
+            &[],
+            1,
+        ),
+        (
+            "the base has no config",
+            &[],
+            &[(".fallowrc.json", LISTS_PACK), EDIT],
+            &[],
+            0,
+        ),
+        (
+            "the change deletes the config",
+            &[(".fallowrc.json", LISTS_PACK)],
+            &[(".fallowrc.json", "")],
+            &[],
+            1,
+        ),
+        (
+            "the change edits only a package file",
+            &[(".fallowrc.json", LISTS_PACK)],
+            &[EDIT],
+            &[],
+            0,
+        ),
+    ];
+    let wrong: Vec<String> = cases.iter().filter_map(wrong_exit).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The proof rule of the fixture has no severity of its own, so it takes the
+/// severity of `policy-violation`, with `warn` as the default.
+#[test]
+fn a_package_run_compares_the_severity_of_the_proof_rule() {
+    const CONFIG: &str = r#"{"extends": "./shared.json", "rulePacks": ["proofs.json"]}"#;
+    const ERROR: &str =
+        r#"{"overrides": [{"files": ["src/proofs/**"], "rules": {"policy-violation": "error"}}]}"#;
+    const AB: &str = r#"{"overrides": [{"files": ["a.ts"], "rules": {"policy-violation": "error"}}, {"files": ["b.ts"], "rules": {"policy-violation": "error"}}]}"#;
+    const BA: &str = r#"{"overrides": [{"files": ["b.ts"], "rules": {"policy-violation": "error"}}, {"files": ["a.ts"], "rules": {"policy-violation": "error"}}]}"#;
+    let case = |name, base, head, expected| {
+        let files = [(".fallowrc.json", CONFIG), ("shared.json", base)];
+        wrong_exit(&(name, &files, &[("shared.json", head)], &[], expected))
+    };
+    let wrong: Vec<String> = [
+        case("an override with `error` goes away", ERROR, "{}", 1),
+        case("an override with `error` is new", "{}", ERROR, 0),
+        case("two overrides with one severity change places", AB, BA, 0),
+        case(
+            "the config writes the default severity",
+            "{}",
+            r#"{"rules": {"policy-violation": "warn"}}"#,
+            0,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A side without a resolved config cannot prove that the guardrails hold,
+/// so the gate fails with exit code 2.
+#[test]
+fn a_package_run_fails_when_the_base_config_does_not_resolve() {
+    let cases: &[Case<'_>] = &[
+        (
+            "the base config does not parse",
+            &[("packages/app/.fallowrc.json", r#"{"rulePacks": "#)],
+            &[("packages/app/.fallowrc.json", "{}")],
+            &[],
+            2,
+        ),
+        (
+            "the base does not have the extended file",
+            &[
+                (".fallowrc.json", r#"{"extends": "./local.json"}"#),
+                (".gitignore", "local.json\n"),
+            ],
+            &[
+                ("local.json", "{}"),
+                ("packages/app/src/index.ts", "export const b = 2;\n"),
+            ],
+            &[],
+            2,
+        ),
+    ];
+    let wrong: Vec<String> = cases.iter().filter_map(wrong_exit).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_renamed_and_emptied_rule_pack_gives_a_trusted_signal() {
     let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);

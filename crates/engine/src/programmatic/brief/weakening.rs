@@ -24,6 +24,8 @@ use fallow_output::{
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::diff_risk::{PROOF_PRODUCER_KIND, rel_path};
+
 /// Project the findings of a diff-risk report onto weakening signals.
 ///
 /// - `weakened-test` maps to `test-weakened`, except a less strict coverage
@@ -115,6 +117,9 @@ pub struct TrustedScan<'a> {
     pub base_ref: &'a str,
     /// Absolute paths in the comparison.
     pub changed_files: &'a FxHashSet<PathBuf>,
+    /// The signal of the config comparison
+    /// ([`DiffRiskReport::lost_proof_rule`]).
+    pub lost_proof_rule: Option<&'a WeakeningSignal>,
 }
 
 struct TrustedRule {
@@ -188,16 +193,18 @@ fn trusting_rules<'r>(
 #[must_use]
 pub fn trusted_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
     if !needs_trusted_scan(scan) {
-        return Vec::new();
+        return scan.lost_proof_rule.cloned().into_iter().collect();
     }
+    let policy_dir = policy_dir(scan);
     let renamed_from: FxHashMap<PathBuf, PathBuf> =
         crate::changed_files::try_get_renamed_files(scan.root, scan.base_ref)
             .unwrap_or_default()
             .into_iter()
             .map(|rename| (rename.to, rename.from))
             .collect();
-    let mut signals = rule_pack_edit_signals(scan, &renamed_from);
+    let mut signals = rule_pack_edit_signals(scan, &policy_dir, &renamed_from);
     signals.extend(allowed_file_signals(scan, &renamed_from));
+    signals.extend(scan.lost_proof_rule.cloned());
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals.dedup_by(|a, b| a.file == b.file);
     signals
@@ -211,7 +218,7 @@ fn needs_trusted_scan(scan: TrustedScan<'_>) -> bool {
         || scan
             .changed_files
             .iter()
-            .any(|path| is_rule_pack_candidate(scan.root, path))
+            .any(|path| is_rule_pack_candidate(scan, &policy_dir(scan), path))
 }
 
 fn has_proof_rules(config: &ResolvedConfig) -> bool {
@@ -221,10 +228,48 @@ fn has_proof_rules(config: &ResolvedConfig) -> bool {
         .any(|pack| pack.rules.iter().any(|rule| rule.kind.is_proof_producer()))
 }
 
-/// Whether `path` is a file under `root` with a config or rule pack
-/// extension.
-fn is_rule_pack_candidate(root: &Path, path: &Path) -> bool {
-    path.starts_with(root)
+/// The directory of the config that gives the policy of the run: the config
+/// base of the head. A change can also remove the config of a directory above
+/// the root, and the head config then no longer names that directory.
+fn policy_dir(scan: TrustedScan<'_>) -> PathBuf {
+    let base = scan.config.map_or(scan.root, |config| config.config_base());
+    if base != scan.root {
+        return base.to_path_buf();
+    }
+    scan.changed_files
+        .iter()
+        .filter(|path| is_config_file(path) && !path.exists())
+        .filter_map(|path| path.parent())
+        .filter(|dir| scan.root.starts_with(dir) && !has_nearer_config(scan, scan.root, dir))
+        .max_by_key(|dir| dir.components().count())
+        .unwrap_or(scan.root)
+        .to_path_buf()
+}
+
+/// Whether a directory from `from` up to `top`, without `top`, has a config
+/// file that the change does not touch. That config applies to the files
+/// below it, in place of the config in `top`.
+fn has_nearer_config(scan: TrustedScan<'_>, from: &Path, top: &Path) -> bool {
+    from.ancestors()
+        .take_while(|dir| *dir != top)
+        .flat_map(|dir| {
+            fallow_types::config_file_names::CONFIG_FILE_NAMES
+                .iter()
+                .map(move |name| dir.join(name))
+        })
+        .any(|file| !scan.changed_files.contains(&file) && file.exists())
+}
+
+/// Whether `path` has a config or rule pack extension and can hold a rule of
+/// the run: a file under the root, or a file under `policy_dir` that no other
+/// config is nearer to.
+fn is_rule_pack_candidate(scan: TrustedScan<'_>, policy_dir: &Path, path: &Path) -> bool {
+    let in_scope = path.starts_with(scan.root)
+        || (path.starts_with(policy_dir)
+            && path
+                .parent()
+                .is_some_and(|dir| !has_nearer_config(scan, dir, policy_dir)));
+    in_scope
         && path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -233,9 +278,6 @@ fn is_rule_pack_candidate(root: &Path, path: &Path) -> bool {
 
 /// The config and rule pack extensions that can hold a proof producer rule.
 const RULE_PACK_EXTENSIONS: [&str; 6] = ["json", "jsonc", "json5", "toml", "yaml", "yml"];
-
-/// The rule kind text that both proof producer kinds contain.
-const PROOF_PRODUCER_KIND: &str = "proof-producer";
 
 /// One signal for each changed config or rule pack file that can define a
 /// proof producer rule. A change can remove, narrow or switch off such a rule
@@ -248,18 +290,19 @@ const PROOF_PRODUCER_KIND: &str = "proof-producer";
 ///   when its base version loads a rule pack whose base text names one.
 fn rule_pack_edit_signals(
     scan: TrustedScan<'_>,
+    policy_dir: &Path,
     renamed_from: &FxHashMap<PathBuf, PathBuf>,
 ) -> Vec<WeakeningSignal> {
     let candidates: Vec<(&PathBuf, String, String)> = scan
         .changed_files
         .iter()
-        .filter(|path| is_rule_pack_candidate(scan.root, path))
+        .filter(|path| is_rule_pack_candidate(scan, policy_dir, path))
         .map(|path| {
             let base_path = renamed_from.get(path).unwrap_or(path);
             (
                 path,
-                fallow_types::path_util::display_relative(scan.root, path),
-                fallow_types::path_util::display_relative(scan.root, base_path),
+                rel_path(path, scan.root),
+                rel_path(base_path, scan.root),
             )
         })
         .collect();
@@ -674,6 +717,7 @@ mod tests {
             root,
             base_ref: "main",
             changed_files: &changed,
+            lost_proof_rule: None,
         };
         let signals = trusted_file_signals(scan(Some(&config)));
         assert_eq!(signals.len(), 1);
@@ -696,6 +740,7 @@ mod tests {
             root,
             base_ref: "main",
             changed_files,
+            lost_proof_rule: None,
         };
         assert!(!needs_trusted_scan(scan(&sources)));
         assert!(needs_trusted_scan(scan(&packs)));

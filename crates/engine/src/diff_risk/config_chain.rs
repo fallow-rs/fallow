@@ -89,13 +89,17 @@ impl ConfigChain {
 
     /// Resolve the chain of the config file that the loader finds: the first
     /// name in priority order, in `root` and then in each parent directory up
-    /// to `stop`. Returns `None` when that file does not parse or cannot be
-    /// read, so that no comparison uses a wrong value.
+    /// to `stop`.
+    ///
+    /// # Errors
+    ///
+    /// The path of that file when it does not parse or cannot be read, so
+    /// that no comparison uses a wrong value.
     pub fn resolve(
         root: &Path,
         stop: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
-    ) -> Option<Self> {
+    ) -> Result<Self, PathBuf> {
         let mut dir = Some(root);
         while let Some(current) = dir {
             for name in fallow_config::CONFIG_FILE_NAMES {
@@ -103,23 +107,30 @@ impl ConfigChain {
                 match read(&abs) {
                     ConfigRead::Content(text) => return Self::from_root(abs, text, read),
                     ConfigRead::Missing => {}
-                    ConfigRead::Unreadable => return None,
+                    ConfigRead::Unreadable => return Err(abs),
                 }
             }
             dir = (current != stop && current.starts_with(stop))
                 .then(|| current.parent())
                 .flatten();
         }
-        Some(Self::empty())
+        Ok(Self::empty())
     }
 
     /// Resolve the chain of a config file that the run names explicitly
     /// (`--config`). A side without the file has no config file.
-    pub fn resolve_file(abs: &Path, read: &mut dyn FnMut(&Path) -> ConfigRead) -> Option<Self> {
+    ///
+    /// # Errors
+    ///
+    /// The path of the file, as for [`Self::resolve`].
+    pub fn resolve_file(
+        abs: &Path,
+        read: &mut dyn FnMut(&Path) -> ConfigRead,
+    ) -> Result<Self, PathBuf> {
         match read(abs) {
             ConfigRead::Content(text) => Self::from_root(abs.to_path_buf(), text, read),
-            ConfigRead::Missing => Some(Self::empty()),
-            ConfigRead::Unreadable => None,
+            ConfigRead::Missing => Ok(Self::empty()),
+            ConfigRead::Unreadable => Err(abs.to_path_buf()),
         }
     }
 
@@ -127,13 +138,15 @@ impl ConfigChain {
         abs: PathBuf,
         text: String,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
-    ) -> Option<Self> {
+    ) -> Result<Self, PathBuf> {
         let mut chain = Self::empty();
-        let value = parse_object(&text)?;
+        let Some(value) = parse_object(&text) else {
+            return Err(abs);
+        };
         chain.texts.insert(abs.clone(), text);
         chain.root = Some(abs.clone());
-        chain.order = chain.file_order(abs, value, read, 0)?;
-        Some(chain)
+        chain.order = chain.file_order(abs.clone(), value, read, 0).ok_or(abs)?;
+        Ok(chain)
     }
 
     /// A chain of one config text at `abs`. Every `extends` entry is opaque.
@@ -527,8 +540,8 @@ mod tests {
     #[test]
     fn a_root_that_does_not_parse_gives_no_chain() {
         let mut read = reader(&[("/r/.fallowrc.json", "{ not json")]);
-        assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_none());
+        assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_err());
         let mut read = reader(&[("/r/.fallowrc.json", r#"{"extends": 3}"#)]);
-        assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_none());
+        assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_err());
     }
 }

@@ -24,5 +24,6 @@ pub(super) fn trusted_file_signals_of(
         root: input.opts.root,
         base_ref: input.base_ref,
         changed_files: input.changed_files,
+        lost_proof_rule: input.diff_risk.lost_proof_rule.as_ref(),
     })
 }

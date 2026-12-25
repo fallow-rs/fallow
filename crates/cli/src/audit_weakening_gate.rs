@@ -160,6 +160,7 @@ pub(super) fn evaluate(
                 root: scan.root,
                 base_ref: scan.base_ref,
                 changed_files: scan.changed_files,
+                lost_proof_rule: diff_risk.lost_proof_rule.as_ref(),
             },
         ));
     }

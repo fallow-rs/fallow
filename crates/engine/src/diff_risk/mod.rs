@@ -23,6 +23,7 @@ mod config_change;
 mod npm_source;
 mod policy_change;
 pub mod policy_witness;
+mod proof_config;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -45,6 +46,8 @@ use crate::audit::audit_run::{BaseFileReader, BaseRead};
 use clones::{BaseCloneGroup, CloneSpan, CloneTexts};
 use config_chain::{ConfigChain, ConfigRead};
 use config_change::ConfigSides;
+pub use config_change::rel_path;
+pub use proof_config::PROOF_PRODUCER_KIND;
 
 /// Extensions of files that hold JavaScript-style comments, where an added
 /// suppression or a test-only branch is meaningful.
@@ -234,7 +237,7 @@ pub(crate) fn detect_with_policy(
             &mut raw,
         );
     }
-    let (policy_changes, policy_plan) = detect_config_changes(input, &mut base, &mut raw);
+    let config = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
@@ -243,9 +246,10 @@ pub(crate) fn detect_with_policy(
     let findings = finalize(input, &files, raw);
     let report = DiffRiskReport {
         findings,
-        policy_changes,
+        policy_changes: config.policy_changes,
+        lost_proof_rule: config.lost_proof_rule,
     };
-    (report, policy_plan)
+    (report, config.policy_plan)
 }
 
 /// Base-side text access: one `git cat-file --batch` reader at the merge
@@ -448,6 +452,14 @@ fn is_tool_config(rel: &str) -> bool {
     name.contains(".config.") || name.contains(".conf.") || dot_rc
 }
 
+/// What the change does to the Fallow config of the run.
+#[derive(Default)]
+struct ConfigChanges {
+    policy_changes: Vec<fallow_output::PolicyChange>,
+    policy_plan: Option<policy_witness::PolicyPlan>,
+    lost_proof_rule: Option<fallow_output::WeakeningSignal>,
+}
+
 /// Changes of the Fallow config chain that make the analysis less strict.
 /// The finding keeps the base `weakened-test` severity as its lowest
 /// severity, so a change that turns off `weakened-test` still reports.
@@ -463,10 +475,7 @@ fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
     raw: &mut Vec<RawFinding>,
-) -> (
-    Vec<fallow_output::PolicyChange>,
-    Option<policy_witness::PolicyPlan>,
-) {
+) -> ConfigChanges {
     // The config chain can reach above the analysis root, up to the git root.
     let git_root = source.git_root.clone();
     let mut read_head = |abs: &Path| match read_head(&git_root, abs) {
@@ -487,18 +496,35 @@ fn detect_config_changes(
         Some(file) => ConfigChain::resolve_file(file, read),
         None => ConfigChain::resolve(&root, &stop, read),
     };
-    let Some(head) = resolve(&mut read_head) else {
-        return (Vec::new(), None);
+    let head = match resolve(&mut read_head) {
+        Ok(head) => head,
+        Err(file) => {
+            return ConfigChanges {
+                policy_changes: policy_witness::unresolved(None, "head", &file, &root),
+                ..ConfigChanges::default()
+            };
+        }
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
         BaseRead::Missing => ConfigRead::Missing,
         BaseRead::Error => ConfigRead::Unreadable,
     };
-    let Some(base) = resolve(&mut read_base) else {
-        let mut changes = policy_change::unresolved_base(&head, &root);
-        changes.extend(policy_witness::unresolved_base(&head, &root));
-        return (changes, None);
+    let base = match resolve(&mut read_base) {
+        Ok(base) => base,
+        Err(file) => {
+            let mut policy_changes = policy_change::unresolved_base(&head, &root);
+            policy_changes.extend(policy_witness::unresolved(
+                Some(&head),
+                "base",
+                &file,
+                &root,
+            ));
+            return ConfigChanges {
+                policy_changes,
+                ..ConfigChanges::default()
+            };
+        }
     };
     let packages: Vec<&str> = base
         .opaque_entries()
@@ -509,6 +535,12 @@ fn detect_config_changes(
     let packages_changed = manifests_name_a_package(input, source, &packages)
         || npm_source::linked_package_changed(&root, &git_root, &packages, input.changed_files);
     let policy_changes = policy_change::policy_changes(&base, &head, &root, packages_changed);
+    let mut read_base_text = |abs: &Path| match source.read(abs) {
+        BaseRead::Content(text) => Some(text),
+        BaseRead::Missing | BaseRead::Error => None,
+    };
+    let lost_proof_rule =
+        proof_config::lost_proof_rule(&base, &head, &root, &git_root, &mut read_base_text);
     let policy_plan = policy_witness::plan(
         &policy_witness::PlanInput {
             base: &base,
@@ -518,22 +550,20 @@ fn detect_config_changes(
             changed_files: input.changed_files,
             packages_changed,
         },
-        &mut |abs| match source.read(abs) {
-            BaseRead::Content(text) => Some(text),
-            BaseRead::Missing | BaseRead::Error => None,
-        },
+        &mut read_base_text,
     );
+    let changes = ConfigChanges {
+        policy_changes,
+        policy_plan,
+        lost_proof_rule,
+    };
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {
-        return (policy_changes, policy_plan);
+        return changes;
     }
     // An opaque base source can set `weakened-test`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
     let min_severity = rule_severity::weakened_tests_severity(&sides.base).unwrap_or(Severity::Off);
-    let mut read_base_text = |abs: &Path| match source.read(abs) {
-        BaseRead::Content(text) => Some(text),
-        BaseRead::Missing | BaseRead::Error => None,
-    };
     for hit in sides.hits(&root, &mut read_base_text) {
         raw.push(RawFinding {
             rule: DiffRiskRule::WeakenedTest,
@@ -546,7 +576,7 @@ fn detect_config_changes(
             min_severity: Some(min_severity),
         });
     }
-    (policy_changes, policy_plan)
+    changes
 }
 
 /// Whether a changed file can install other content for one of `packages`

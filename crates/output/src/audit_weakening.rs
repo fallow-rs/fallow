@@ -7,7 +7,7 @@ pub use fallow_config::WeakeningKind;
 /// One weakening signal: a category, the file it was detected in, and a short
 /// human-readable evidence string. The review brief never gates on it. The
 /// opt-in `guardrail-weakening` gate of `fallow audit` counts it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeakeningSignal {
     /// What kind of guardrail was weakened.
