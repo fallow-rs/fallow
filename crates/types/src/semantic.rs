@@ -413,6 +413,9 @@ pub enum SemanticEditBlocker {
     /// Virtual or structural dispatch in files outside the active analysis
     /// scope may still call the member.
     OutOfScopeVirtualDispatch,
+    /// A module request of a selected project does not resolve, so the type
+    /// checker cannot see a use of the declaration behind that request.
+    UnresolvedTypes,
 }
 
 impl SemanticEditBlocker {
@@ -424,6 +427,7 @@ impl SemanticEditBlocker {
             Self::OutOfScopeDynamicBehavior => "out-of-scope-dynamic-behavior",
             Self::OutOfScopeDynamicMemberAccess => "out-of-scope-dynamic-member-access",
             Self::OutOfScopeVirtualDispatch => "out-of-scope-virtual-dispatch",
+            Self::UnresolvedTypes => "unresolved-types",
         }
     }
 }

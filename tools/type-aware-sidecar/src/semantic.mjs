@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
+import { declarationEditGuard } from "./edit-guard.mjs";
 import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
@@ -27,6 +27,7 @@ import { loadedSources, loadingStates, ownerStates } from "./project-ownership.m
 import { projectResult, projectState } from "./project-state.mjs";
 import { refusedPackageNames, refusedPackageWarnings } from "./refused-packages.mjs";
 import { unresolvedRequestWarnings } from "./unresolved-requests.mjs";
+import { createUnresolvedUses } from "./unresolved-uses.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -590,6 +591,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   });
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
+  state.unresolvedUses.recordMemberReads(project, nodes, references.symbols, state);
   references.unresolved.forEach((node) =>
     recordNameUncertainty(state, projectEntries, node, inScope),
   );
@@ -678,8 +680,12 @@ const batchSymbolUseEvidence = (
   scanProjects,
   evidenceLimit,
   scopeFileIdentities,
+  unresolvedUses,
 ) => {
-  const state = symbolUseBatchState(resolvedQueries, evidenceLimit, scopeFileIdentities);
+  const state = {
+    ...symbolUseBatchState(resolvedQueries, evidenceLimit, scopeFileIdentities),
+    unresolvedUses,
+  };
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
   const sourceScanCount = scanSymbolUseProjects(root, state, scanProjects, names);
@@ -693,6 +699,7 @@ const batchSymbolUseEvidence = (
     contractRelationsByQuery: state.contractRelationsByQuery,
     uncertaintiesByQuery: state.uncertaintiesByQuery,
     outOfScopeUncertaintiesByQuery: state.outOfScopeUncertaintiesByQuery,
+    unresolvedUses,
     sourceScanCount,
   };
 };
@@ -906,18 +913,6 @@ const contractRelationsFor = (root, project, declaration, memberName) => {
   return { relations: uniqueSorted(relations), optionalContractDeclarations };
 };
 
-const declarationEditGuard = (declaration) => {
-  const sourceFile = declaration.getSourceFile();
-  const start = declaration.getStart(sourceFile);
-  const end = declaration.end;
-  const text = sourceFile.text.slice(start, end);
-  return {
-    start: Buffer.byteLength(sourceFile.text.slice(0, start), "utf8"),
-    end: Buffer.byteLength(sourceFile.text.slice(0, end), "utf8"),
-    declaration_sha256: createHash("sha256").update(text).digest("hex"),
-  };
-};
-
 const resolvedOwnerContext = (query, owner) => {
   const anchor = symbolQueryAnchor(owner.project, query);
   const target = resolvedAnchorTarget(owner.project, anchor, query.symbol);
@@ -1066,6 +1061,7 @@ const analyzeSymbolUse = (
   totalEvidenceCount,
   batchUncertainties,
   batchOutOfScopeUncertainties,
+  unresolvedUses,
 ) => {
   const uncertainties = new Set([...resolved.declarationUncertainties, ...batchUncertainties]);
   const requiredContracts = resolved.contractRelations.filter(
@@ -1079,17 +1075,15 @@ const analyzeSymbolUse = (
     ...resolved.omissions,
     ...[...uncertainties].map((reason_code) => ({ reason_code, count: 1 })),
   ];
+  const isNegative =
+    totalEvidenceCount === 0 && requiredContracts.length === 0 && frameworkContracts.length === 0;
   const editBlockers = mergeOutOfScopeEditBlockers(
-    resolved.editBlockers,
+    [...resolved.editBlockers, ...(isNegative ? unresolvedUses.editBlockers(query, resolved) : [])],
     uncertainties,
     batchOutOfScopeUncertainties,
     compareText,
   );
-  const closedWorldEligible =
-    totalEvidenceCount === 0 &&
-    requiredContracts.length === 0 &&
-    frameworkContracts.length === 0 &&
-    omissions.every((omission) => omission.count === 0);
+  const closedWorldEligible = isNegative && omissions.every((omission) => omission.count === 0);
   const assertion =
     totalEvidenceCount > 0
       ? "confirmed-used"
@@ -1643,6 +1637,7 @@ const runSymbolUseBatch = (
   semanticProjects,
   evidenceLimit,
   scopeFileIdentities,
+  unresolvedUses,
 ) => {
   const resolvedSymbolUses = queries
     .filter((query) => query.symbol)
@@ -1668,6 +1663,7 @@ const runSymbolUseBatch = (
     semanticProjects,
     evidenceLimit,
     scopeFileIdentities,
+    unresolvedUses,
   );
 };
 
@@ -1701,6 +1697,7 @@ const analyzeSymbolUseQuery = (root, query, resolved, evidenceLimit, symbolUseBa
     total === undefined ? 0 : total,
     symbolUseBatch.uncertaintiesByQuery.get(query.id) ?? new Set(),
     symbolUseBatch.outOfScopeUncertaintiesByQuery.get(query.id) ?? new Set(),
+    symbolUseBatch.unresolvedUses,
   );
 };
 
@@ -1878,6 +1875,7 @@ const executeSemanticAnalysis = ({
     semanticProjects,
     evidenceLimit,
     scopeFileIdentities,
+    createUnresolvedUses(root, states),
   );
   const context = {
     root,

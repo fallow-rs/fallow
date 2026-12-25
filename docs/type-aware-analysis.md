@@ -139,7 +139,8 @@ production runs scope scan-time uncertainty recorders to reachable production
 files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
 `projects` on every `symbol-use` query result and drops raw decision counters
 from wire `projects[]` entries so Fallow computes all global and per-project
-counts from final reconciled decisions. `fallow setup type-aware cleanup` removes every install except
+counts from final reconciled decisions. Wire protocol 23 adds the
+`unresolved-types` edit blocker. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -720,6 +721,28 @@ scan-time uncertainties that occur solely in out-of-scope files emit
 `out-of-scope-dynamic-behavior`, `out-of-scope-dynamic-member-access`, or
 `out-of-scope-virtual-dispatch` in `edit_blockers` instead of downgrading
 semantic completeness.
+
+A module request that does not resolve can hide a use from the checker. A
+common cause is a workspace package without its build output. The query stays
+`complete` and records `unresolved-types` in `edit_blockers`, so Fallow does
+not remove the declaration. A declaration without a visible use gets this
+blocker in these cases:
+
+- An unresolved request can name the package that holds the declaration. The
+  request can be an import, a re-export, a dynamic `import()`, an import type,
+  or a `require()` call in JavaScript. It can use the package name, a path into
+  the package, a `paths` alias, or a `#` import. A name that no manifest
+  declares can be a bundler alias, so it counts for the package that holds the
+  importing file.
+- A project with an unresolved request reads a class member with the same name
+  from a value without a known type.
+- A project with an unresolved request holds a class whose base class or
+  interface has no known type. Each member of that class gets the blocker.
+
+An unresolved side-effect import and a missing dependency that nothing reads
+the member from do not give the blocker. A request that resolves to the
+declaration files of a built workspace package also does not give it. The
+checker then sees the build output, not the source declaration.
 
 An optional member of an interface or base class that a dependency or the
 platform declares is a hook: code of the dependency can call it, and that

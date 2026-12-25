@@ -44,7 +44,7 @@ const bindingKeyPattern = (node) => {
 
 // The checker already resolves an identifier key that renames, such as `name`
 // in `{ name: local }`, to the property.
-const isRenamingKey = (node) =>
+export const isRenamingKey = (node) =>
   isIdentifier(node) && isBindingElement(node.parent) && node.parent.propertyName === node;
 
 const assignmentKeyProperty = (node) => {

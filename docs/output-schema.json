@@ -47328,6 +47328,11 @@
           "type": "string",
           "const": "out-of-scope-virtual-dispatch",
           "description": "Virtual or structural dispatch in files outside the active analysis\nscope may still call the member."
+        },
+        {
+          "type": "string",
+          "const": "unresolved-types",
+          "description": "A module request of a selected project does not resolve, so the type\nchecker cannot see a use of the declaration behind that request."
         }
       ],
       "description": "Stable reason why a semantically confirmed finding is withheld from\nautomatic source edits while remaining semantically complete."
