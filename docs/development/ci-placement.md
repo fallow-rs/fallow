@@ -359,13 +359,13 @@ size of its entry.
 
 The slowest `CI` jobs have parts that run in parallel:
 
-- `Check (1/3)`, `Check (2/3)` and `Check (3/3)` each build every test binary
-  and run a third of the nextest suite (`--partition hash:N/3`). The build
-  takes about 3 minutes, and the suite uses about 48 CPU-minutes. With two
-  partitions, the slowest `Check` job was the last job of most pull request
-  runs. `Check (1/3)` also runs the coverage producer conformance check,
-  `Check (2/3)` the runtime-coverage feature tests, and `Check (3/3)` the
-  schema drift gate.
+- `Check (1/4)` through `Check (4/4)` each build every test binary and run a
+  quarter of the nextest suite (`--partition hash:N/4`). `Check (1/4)` also
+  runs the coverage producer conformance check.
+- `Minimal CLI and signed mutation` runs the `--no-default-features` build and
+  signed mutation extension checks in parallel with `Check`.
+- `Feature-gated checks` runs the runtime-coverage stub sidecar tests and the
+  schema drift gate in parallel with `Check`.
 - `Lint and contracts` runs both Clippy passes, `cargo fmt --check`, the
   contract bundle drift gate and the staged subgenerator tests.
 - `NAPI package` runs the NAPI build and smoke test. On `main` the build uses

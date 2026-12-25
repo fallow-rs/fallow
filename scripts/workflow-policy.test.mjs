@@ -4658,6 +4658,11 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
       "Run tests",
       "Upload test report",
       "Run coverage producer conformance",
+    ],
+    "check-minimal-cli": [
+      "Check the minimal CLI, signed mutation extension and optional command errors",
+    ],
+    "check-features": [
       "Run runtime-coverage integration tests (feature-gated stub sidecar)",
       "Run schema drift gate (feature-gated schema-emit binary)",
     ],
@@ -4693,36 +4698,28 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
   }
   assert.equal(
     indentedBlock(workflow, "check", 2).match(/^    name: (.+)$/m)?.[1],
-    "Check (${{ matrix.partition }}/3)",
+    "Check (${{ matrix.partition }}/4)",
   );
   assert.equal(
     indentedBlock(workflow, "windows-rust", 2).match(/^    name: (.+)$/m)?.[1],
     "Windows path and subprocess handling",
   );
   const check = indentedBlock(workflow, "check", 2);
+  const checkMinimalCli = indentedBlock(workflow, "check-minimal-cli", 2);
+  const checkFeatures = indentedBlock(workflow, "check-features", 2);
   const lint = indentedBlock(workflow, "check-lint", 2);
   assert.doesNotMatch(check, /cargo clippy|cargo fmt|napi build/);
   assert.doesNotMatch(lint, /cargo nextest run|cargo test /);
   const napi = indentedBlock(workflow, "napi", 2);
   assert.doesNotMatch(lint, /napi build/);
-  assert.match(check, /--partition hash:\$\{\{ matrix\.partition \}\}\/3/);
-  // Each partition runs one extra step: partition 1 the producer check,
-  // partition 2 the runtime-coverage tests and partition 3 the schema drift
-  // gate.
-  for (const [step, partition] of [
-    ["Run coverage producer conformance", 1],
-    ["Run runtime-coverage integration tests (feature-gated stub sidecar)", 2],
-    ["Run schema drift gate (feature-gated schema-emit binary)", 3],
-  ]) {
-    const escaped = escapeRegExp(step);
-    assert.match(
-      check,
-      new RegExp(`name: ${escaped}\\n\\s+if: matrix\\.partition == ${partition}\\n`, "u"),
-      `"${step}" must run in partition ${partition}`,
-    );
-  }
-  assert.match(check, /partition: \[1, 2, 3\]/);
-  for (const job of [check, lint, napi]) {
+  assert.match(check, /--partition hash:\$\{\{ matrix\.partition \}\}\/4/);
+  assert.match(
+    check,
+    /name: Run coverage producer conformance\n\s+if: matrix\.partition == 1\n/u,
+    '"Run coverage producer conformance" must run in partition 1',
+  );
+  assert.match(check, /partition: \[1, 2, 3, 4\]/);
+  for (const job of [check, checkMinimalCli, checkFeatures, lint, napi]) {
     assert.match(job, /^    needs: changes$/m);
     assert.equal(job.match(/^    if: (.+)$/m)?.[1], check.match(/^    if: (.+)$/m)?.[1]);
   }
@@ -4736,6 +4733,16 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
     napi,
     /^    runs-on: ubuntu-26\.04$/m,
     "NAPI is outside the Blacksmith credit model",
+  );
+  assert.match(
+    checkMinimalCli,
+    /^    runs-on: ubuntu-26\.04$/m,
+    "Minimal CLI check is outside the Blacksmith credit model",
+  );
+  assert.match(
+    checkFeatures,
+    /^    runs-on: ubuntu-26\.04$/m,
+    "Feature-gated checks are outside the Blacksmith credit model",
   );
 });
 

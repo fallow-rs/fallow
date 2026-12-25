@@ -654,7 +654,7 @@ jobs:
   # contracts, so only partition 1 and Lint and contracts may use the runner
   # that the heavy-runner step selects.
   check:
-    name: Check (${{ matrix.partition }}/3)
+    name: Check (${{ matrix.partition }}/4)
     needs: changes
     if: always() && !cancelled() && (needs.changes.outputs.rust == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false'))
     runs-on: ${{ matrix.partition == 1 && github.run_attempt == 1 && needs.changes.outputs.heavy-runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
@@ -664,7 +664,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3]
+        partition: [1, 2, 3, 4]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -715,7 +715,7 @@ jobs:
         # and not only on a developer machine.
         env:
           FALLOW_MUTATION_E2E_REQUIRED: '1'
-        run: bash scripts/hostile-host.sh -- cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/3
+        run: bash scripts/hostile-host.sh -- cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/4
 
       - name: Upload test report
         if: always()
@@ -736,10 +736,29 @@ jobs:
         # the `git diff --exit-code` step at the end of this job checks.
         run: npm run check:coverage-producers
 
-      # The producer check uses the default binary. Build the minimal CLI
-      # only after that check has finished.
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  check-minimal-cli:
+    name: Minimal CLI and signed mutation
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.outputs.rust == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+
       - name: Check the minimal CLI, signed mutation extension and optional command errors
-        if: matrix.partition == 1
         env:
           CARGO_BUILD_JOBS: 8
         run: |
@@ -750,12 +769,28 @@ jobs:
           cargo check -p fallow-coverage-runner --no-default-features --bin fallow-coverage
           cargo test -p fallow-cli --no-default-features --lib --test integration optional_commands_explain_how_to_rebuild_before_any_io
 
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  check-features:
+    name: Feature-gated checks
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.outputs.rust == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+
       - name: Run runtime-coverage integration tests (feature-gated stub sidecar)
-        if: matrix.partition == 2
         run: cargo test -p fallow-coverage-runner --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Run schema drift gate (feature-gated schema-emit binary)
-        if: matrix.partition == 3
         run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
 
       - name: Check for uncommitted changes
@@ -2369,7 +2404,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-clippy, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, instrument, linux-keychain, cache-replay]
+    needs: [changes, docker, check, check-minimal-cli, check-features, check-lint, napi, drift, windows-rust, windows-clippy, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, instrument, linux-keychain, cache-replay]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
