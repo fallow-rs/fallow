@@ -616,9 +616,12 @@ When a plugin is active at the root, its root run also reads the configs of the
 packages below the root. `registry/nested_aliases.rs` gives each path alias of
 such a config the scope of its package. A plugin can set a smaller scope with
 `scoped_path_aliases`. A file outside the scope can also use the alias, for
-example a shared source file that the package bundles. Two cases prevent this:
-a root config declares the same prefix, or the plugin sets the scope and also
-gives the root a default alias with that prefix.
+example a shared source file that the package bundles. Three cases prevent this:
+
+- A root config declares the same prefix.
+- The plugin sets the scope and also gives the root a default alias with that
+  prefix.
+- The prefix is `/`, which names the root directory of one site.
 
 An entry pattern is a glob while a config value is a literal path, so escape a
 value before pushing it as a pattern. Bracketed route filenames and `*` in a

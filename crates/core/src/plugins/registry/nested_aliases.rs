@@ -95,6 +95,10 @@ impl NestedConfigAliases {
                 replacement,
                 ..
             } = &nested.alias;
+            // A `/` alias names the root directory of one site.
+            if prefix == "/" {
+                continue;
+            }
             let root_owns_prefix = self.root_prefixes.contains(prefix)
                 || nested.has_plugin_scope
                     && result.path_aliases.iter().any(|(root, _)| root == prefix);

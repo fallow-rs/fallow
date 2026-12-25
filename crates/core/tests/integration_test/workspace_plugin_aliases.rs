@@ -563,3 +563,64 @@ fn shared_source_file_reports_a_missing_layer_target() {
         )]
     );
 }
+
+/// The `/` alias of a Mintlify site names the root directory of that site. In a
+/// component outside the site, `/` keeps its meaning in the app.
+#[test]
+fn site_root_alias_does_not_apply_outside_the_site() {
+    let dir = tempfile::tempdir().expect("project");
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"repro","private":true,"type":"module","main":"src/main.ts","devDependencies":{"vite":"^6.0.0"}}"#,
+    );
+    write(
+        dir.path(),
+        "docs/docs.json",
+        r#"{"$schema":"https://mintlify.com/docs.json"}"#,
+    );
+    write(
+        dir.path(),
+        "src/main.ts",
+        "import App from './App.vue';\nApp;\n",
+    );
+    write(
+        dir.path(),
+        "src/App.vue",
+        "<script setup>\nimport { label } from '/src/label.ts';\n</script>\n<template>{{ label }}</template>\n",
+    );
+    for file in ["src/label.ts", "docs/src/label.ts"] {
+        write(dir.path(), file, "export const label = 'label';\n");
+    }
+
+    assert_eq!(
+        imports_of(dir.path(), "src/App.vue"),
+        vec!["src/label.ts".to_string()]
+    );
+}
+
+/// Vite serves the source directory of the app at `/`, also for the components
+/// of a layer.
+#[test]
+fn root_relative_import_of_a_layer_component_starts_at_the_app() {
+    let dir = tempfile::tempdir().expect("project");
+    write(dir.path(), "package.json", NUXT_ROOT_PACKAGE);
+    for config in ["nuxt.config.ts", "layers/ui/nuxt.config.ts"] {
+        write(dir.path(), config, "export default defineNuxtConfig({});\n");
+    }
+    write(
+        dir.path(),
+        "app/assets/label.ts",
+        "export const label = 'label';\n",
+    );
+    write(
+        dir.path(),
+        "layers/ui/components/Label.vue",
+        "<script setup>\nimport { label } from '/assets/label.ts';\n</script>\n<template>{{ label }}</template>\n",
+    );
+
+    assert_eq!(
+        imports_of(dir.path(), "layers/ui/components/Label.vue"),
+        vec!["app/assets/label.ts".to_string()]
+    );
+}
