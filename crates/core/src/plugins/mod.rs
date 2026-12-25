@@ -1564,6 +1564,7 @@ macro_rules! define_plugin {
         $(, used_exports: [$( ($pat:expr, $exports:expr) ),* $(,)?])?
         , resolve_config($ast:ident, $root:ident) $body:block
         $(, resolve_config_in_project($past:ident, $proot:ident, $pproj:ident) $pbody:block)?
+        $(, resolve_script_config($sast:ident, $sroot:ident, $sproj:ident) $sbody:block)?
         $(,)?
     ) => {
         pub struct $name;
@@ -1619,6 +1620,16 @@ macro_rules! define_plugin {
                     $pproj: &std::path::Path,
                 ) -> PluginResult
                 $pbody
+            )?
+
+            $(
+                fn resolve_script_config(
+                    &self,
+                    $sast: &crate::plugins::config_parser::ParsedConfigAst<'_, '_>,
+                    $sroot: &std::path::Path,
+                    $sproj: &std::path::Path,
+                ) -> PluginResult
+                $sbody
             )?
         }
     };
@@ -1928,6 +1939,7 @@ mod vscode;
 mod waku;
 mod webdriverio;
 mod webpack;
+mod webpack_config_imports;
 mod webpack_rules;
 pub(crate) mod wrangler;
 mod wuchale;

@@ -22,7 +22,7 @@ mod multi_config;
 use multi_config::find_default_export_array;
 #[path = "config_parser_string_values.rs"]
 mod string_values;
-pub(crate) use multi_config::find_config_objects;
+pub(crate) use multi_config::{DeclaredBase, find_config_objects};
 use string_values::{join_path_segments, path_argument, string_or_array_in};
 #[path = "config_parser_alias_constant.rs"]
 mod alias_constant;
@@ -781,7 +781,7 @@ fn find_returned_object_in_statement<'a>(
 }
 
 /// Check if an assignment target is `module.exports`.
-pub(super) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
+pub(crate) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
     if let AssignmentTarget::StaticMemberExpression(member) = target
         && let Expression::Identifier(obj) = &member.object
     {
@@ -1069,7 +1069,7 @@ fn path_string_in(expr: &Expression, scope: PathScope<'_>) -> Option<String> {
 /// A string literal, or the helper parameter that stands for one.
 fn scoped_string(expr: &Expression, scope: PathScope<'_>) -> Option<String> {
     match (expr, scope) {
-        (Expression::Identifier(id), PathScope::Param { name, value }) if id.name == name => {
+        (Expression::Identifier(id), PathScope::Param { name, value, .. }) if id.name == name => {
             Some(value.to_string())
         }
         _ => expression_to_string(expr),
@@ -1077,10 +1077,7 @@ fn scoped_string(expr: &Expression, scope: PathScope<'_>) -> Option<String> {
 }
 
 fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -> Option<String> {
-    if let PathScope::Program(program) = scope
-        && let Expression::Identifier(id) = &call.callee
-        && let Some(path) = local_helper_call_path(program, &id.name, call)
-    {
+    if let Some(path) = local_helper_call_path(call, scope) {
         return Some(path);
     }
 
@@ -1103,11 +1100,13 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
     }
 
     let mut segments = Vec::new();
+    let mut below_dir = false;
     for (index, arg) in call.arguments.iter().enumerate() {
         let expr = arg.as_expression()?;
 
         if is_dirname_anchor(expr) || is_dirname_constant(expr, scope) {
             if index == 0 {
+                below_dir = !matches!(expr, Expression::CallExpression(_));
                 continue;
             }
             return None;
@@ -1118,7 +1117,7 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
         segments.push(path_argument(callee_name, anchored, &segments, segment));
     }
 
-    (!segments.is_empty()).then(|| join_path_segments(&segments))
+    (!segments.is_empty()).then(|| scope.anchored(below_dir, join_path_segments(&segments)))
 }
 
 /// True when an expression is a "current directory" anchor (`__dirname`,
@@ -1157,7 +1156,7 @@ fn new_expression_to_path_string(new_expr: &NewExpression, scope: PathScope<'_>)
         .arguments
         .get(1)
         .and_then(Argument::as_expression)?;
-    is_import_meta_url_expression(base).then_some(source)
+    is_import_meta_url_expression(base).then(|| scope.anchored(true, source))
 }
 
 fn is_import_meta_url_expression(expr: &Expression) -> bool {

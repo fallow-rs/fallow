@@ -64,9 +64,7 @@ fn collect_alias_pairs_kinded(
 /// [`MAX_ALIAS_RESOLVE_DEPTH`] hops. An array value gives no replacement, so
 /// that a constant that holds itself (`const A = [A]`) can not recurse.
 pub(super) fn constant_replacement(name: &str, scope: PathScope<'_>) -> Option<(String, bool)> {
-    let PathScope::Program(program) = scope else {
-        return None;
-    };
+    let program = scope.program()?;
     let mut name = name;
     for _ in 0..MAX_ALIAS_RESOLVE_DEPTH {
         let init = find_stable_binding_init(program, name, false)?;

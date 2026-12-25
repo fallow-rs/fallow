@@ -83,8 +83,10 @@ pub(super) fn push_local_module(result: &mut PluginResult, dir: &Path, specifier
 }
 
 /// Resolve a local module the way Node resolves a request: the file itself,
-/// the file with a source extension, then the index file of a directory.
-/// Without a match, the joined path is returned.
+/// the file with a source extension, then the index file of a directory. A
+/// missing JavaScript file can name its TypeScript source, as in
+/// `./webpack.common.js` for `webpack.common.ts`. Without a match, the joined
+/// path is returned.
 pub(super) fn resolve_local_module(config_dir: &Path, specifier: &str) -> PathBuf {
     let base = config_parser::lexical_normalize(&config_dir.join(specifier));
     if base.is_file() {
@@ -102,8 +104,23 @@ pub(super) fn resolve_local_module(config_dir: &Path, specifier: &str) -> PathBu
             crate::discover::SOURCE_EXTENSIONS
                 .iter()
                 .map(|ext| base.join(format!("index.{ext}"))),
-        );
-    candidates.find(|path| path.is_file()).unwrap_or(base)
+        )
+        .chain(typescript_sources(&base));
+    let found = candidates.find(|path| path.is_file());
+    drop(candidates);
+    found.unwrap_or(base)
+}
+
+/// The TypeScript files that compile to the JavaScript file `path`.
+fn typescript_sources(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let extensions: &[&str] = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("js") => &["ts", "tsx"],
+        Some("jsx") => &["tsx"],
+        Some("mjs") => &["mts"],
+        Some("cjs") => &["cts"],
+        _ => &[],
+    };
+    extensions.iter().map(|ext| path.with_extension(ext))
 }
 
 /// Whether an extensionless value names a file under `root`: the value itself,

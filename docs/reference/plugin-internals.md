@@ -217,6 +217,7 @@ A plugin with more detail also has its own section in this file.
 - **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
   - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
   - `nextjs_modules.rs` reads the loaders in `turbopack.rules` and in each `module.rules` change of a `webpack()` hook, also of a hook that the file assigns to `config.webpack`. `webpack_rules.rs` holds the rule reader that the webpack plugin also uses. A package is a used dependency, and a local loader is a used file.
+  - The request config path in a `createNextIntlPlugin` call of `next-intl/plugin` is a used file.
   - The string plugins of the `@next/mdx` factory are used dependencies with `@mdx-js/loader`. They get no credit when `experimental.mdxRs` is on or not static, because the Rust compiler loads no JavaScript plugin. A package in `options.providerImportSource` is a used dependency. Without that option, `@mdx-js/react` gets credit when the project has no `mdx-components` file.
   - `experimental.adapterPath` replaces `adapterPath`. A string names a package. A local file needs an absolute path, such as `path.join(__dirname, "adapter.js")`. The modules in `instrumentationClientInject` and `instrumentationInject` are used packages or files.
 - **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.
@@ -611,8 +612,29 @@ config only when it exports a configuration: an object with at least one webpack
 config key, an array of configurations, or a `merge(...)` call. A helper module
 such as `config/webpack.paths.js` stays reportable. The generic keys `name`
 and `dependencies` do not count, and a `merge(...)` call counts only for the
-`webpack-merge` functions. The `build/` directory also holds build output, so a
-`webpack.config.*` file there is not read, because it can be compiled or stale.
+`webpack-merge` functions. The `build/` directory also holds build output, so automatic
+discovery does not read a `webpack.config.*` file there, because it can be
+compiled or stale. The plugin also reads `.webpack/webpack.config.*` and
+`.webpack/webpackfile.*`, as `webpack-cli` does.
+
+A script can name a config with `webpack --config`. The plugin reads that file,
+whatever its name or directory. A `webpack.<target>` file in the package root
+that no script and no config loads is not read.
+
+`webpack_config_imports.rs` finds the local files that a loaded config is built
+from. It follows the exported expression through merge calls, spreads, arrays,
+functions and local variables. Each such file, for example `webpack.common.js`,
+is a used file, and its entries and loaders are in use. An import with another
+purpose, such as `webpack.paths.js`, is not read as a config.
+
+- A relative entry resolves against the `context` of the whole configuration,
+  which any of its files can set. Without a `context`, it resolves against the
+  package root.
+- When two files set different values, the plugin credits no relative entry of
+  an imported file, because it does not read the order of the merge.
+- Each element of an exported array has its own `context`.
+- A path below `__dirname` always resolves against the directory of its file.
+
 A built-in ignore pattern excludes `build/` from source discovery, so config
 discovery probes the filesystem for a pattern under it. It probes such a
 pattern also for a plugin that already resolved a config, because the first

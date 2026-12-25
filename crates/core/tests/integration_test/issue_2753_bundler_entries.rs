@@ -73,6 +73,171 @@ fn webpack_config_under_config_directory_is_read() {
     );
 }
 
+/// The layout of the webpack production guide: a script loads
+/// `webpack.prod.js`, which merges `webpack.common.js`. A config that nothing
+/// loads gives no credit.
+#[test]
+fn a_loaded_webpack_config_reads_the_configs_that_it_imports() {
+    let unused = unused_files(
+        "",
+        &[
+            (
+                "package.json",
+                r#"{ "name": "app", "private": true,
+                    "scripts": { "build": "webpack --config webpack.prod.js", "dev": "webpack serve -c build/webpack.config.js" },
+                    "devDependencies": { "webpack": "5.98.0", "webpack-merge": "6.0.0" } }"#,
+            ),
+            (
+                "webpack.prod.js",
+                r#"const { merge } = require("webpack-merge");
+                   module.exports = merge(require("./webpack.common.js"), { mode: "production" });"#,
+            ),
+            (
+                "webpack.common.js",
+                r#"const paths = require("./webpack.paths.js");
+                   module.exports = { entry: "./lib/app.js" };"#,
+            ),
+            (
+                "webpack.paths.js",
+                r#"module.exports = { entry: "./lib/x.js", output: "./dist" };"#,
+            ),
+            (
+                "webpack.old.js",
+                r#"module.exports = { entry: "./lib/old.js" };"#,
+            ),
+            (
+                ".webpack/webpackfile.js",
+                r#"module.exports = { entry: "./lib/hidden.js" };"#,
+            ),
+            (
+                "build/webpack.config.js",
+                r#"const base = require("../webpack.base");
+                   module.exports = { ...base, entry: "./lib/dev.js" };"#,
+            ),
+            (
+                "webpack.base.js",
+                r#"module.exports = { entry: { base: "./lib/base.js" } };"#,
+            ),
+            ("lib/base.js", "export const base = 1;"),
+            ("lib/dev.js", "export const dev = 1;"),
+            ("lib/app.js", "export const app = 1;"),
+            ("lib/hidden.js", "export const hidden = 1;"),
+            ("lib/old.js", "export const old = 1;"),
+            ("lib/x.js", "export const x = 1;"),
+        ],
+    );
+    assert_used(
+        "webpack --config webpack.prod.js",
+        &unused,
+        &[
+            "lib/app.js",
+            "lib/base.js",
+            "lib/dev.js",
+            "lib/hidden.js",
+            "webpack.prod.js",
+            "webpack.common.js",
+            "webpack.base.js",
+            "webpack.paths.js",
+        ],
+    );
+    for stale in ["webpack.old.js", "lib/old.js", "lib/x.js"] {
+        assert!(
+            unused.iter().any(|path| path.ends_with(stale)),
+            "nothing loads {stale}, got {unused:?}"
+        );
+    }
+}
+
+/// A relative entry resolves against the `context` of the whole configuration,
+/// also when another file sets it. A path below `__dirname` ignores `context`.
+/// With two different values the plugin credits no relative entry.
+#[test]
+fn a_merged_webpack_config_shares_its_context() {
+    let package = (
+        "package.json",
+        r#"{ "name": "app", "private": true,
+            "scripts": { "build": "webpack --config build/webpack.prod.js" },
+            "devDependencies": { "webpack": "5.98.0", "webpack-merge": "6.0.0" } }"#,
+    );
+    let prod = r#"const { merge } = require("webpack-merge");
+        module.exports = merge(require("./common"), { context: path.resolve(__dirname, "../app") });"#;
+    let common = r#"const resolve = (dir) => path.join(__dirname, "..", dir);
+        module.exports = {
+            entry: { main: "./view.js", admin: resolve("tools/admin.js") },
+        };"#;
+    let files = |prod, common| {
+        unused_files(
+            "",
+            &[
+                package,
+                ("build/webpack.prod.js", prod),
+                ("build/common.js", common),
+                ("app/view.js", "export const view = 1;"),
+                ("view.js", "export const wrong = 1;"),
+                ("tools/admin.js", "export const admin = 1;"),
+            ],
+        )
+    };
+    let unused = files(prod, common);
+    assert_used(
+        "context in webpack.prod.js",
+        &unused,
+        &["app/view.js", "tools/admin.js"],
+    );
+    assert!(
+        unused
+            .iter()
+            .any(|path| path.ends_with("/view.js") && !path.ends_with("app/view.js")),
+        "the root view.js is not an entry, got {unused:?}"
+    );
+
+    let other = common.replace("entry:", "context: __dirname, entry:");
+    let unused = files(prod, &other);
+    assert_used("two contexts", &unused, &["tools/admin.js"]);
+    assert_eq!(
+        unused
+            .iter()
+            .filter(|path| path.ends_with("/view.js"))
+            .count(),
+        2,
+        "the order of the merge is not read, got {unused:?}"
+    );
+}
+
+/// A workspace package can merge a config from outside its directory, and an
+/// import can name the JavaScript output of a TypeScript config.
+#[test]
+fn a_workspace_webpack_config_reads_a_shared_config() {
+    let unused = unused_files(
+        "",
+        &[
+            (
+                "package.json",
+                r#"{ "name": "root", "private": true, "workspaces": ["apps/*"] }"#,
+            ),
+            (
+                "apps/web/package.json",
+                r#"{ "name": "web", "private": true, "devDependencies": { "webpack": "5.98.0" } }"#,
+            ),
+            (
+                "apps/web/webpack.config.mts",
+                r#"import base from "../../shared/webpack.base.mjs";
+                   export default { ...base, mode: "production" };"#,
+            ),
+            (
+                "shared/webpack.base.mts",
+                r#"export default { entry: "./lib/app.ts" };"#,
+            ),
+            ("apps/web/lib/app.ts", "export const app = 1;"),
+        ],
+    );
+    assert_used(
+        "shared/webpack.base.mts",
+        &unused,
+        &["apps/web/lib/app.ts", "shared/webpack.base.mts"],
+    );
+}
+
 /// Item 4: rspack resolves a relative entry against `context`.
 #[test]
 fn rspack_entry_resolves_against_context() {
