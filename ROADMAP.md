@@ -1,71 +1,72 @@
 # Fallow Roadmap
 
-> This roadmap covers planned work. The maintainers review it from time to time. It was last reviewed for release 3.54.0. For shipped capabilities, see the [changelog](CHANGELOG.md), the [releases](https://github.com/fallow-rs/fallow/releases) and the [documentation](https://fallow.tools/docs/).
+> This roadmap covers planned work. The maintainers review it from time to time. It was last reviewed for release 4.0.1. For shipped capabilities, see the [changelog](CHANGELOG.md), the [releases](https://github.com/fallow-rs/fallow/releases), and the [documentation](https://fallow.tools/docs/).
 
 ---
 
-## Recently shipped
+## Shipped in v4.0.1
 
-Large capabilities from releases 3.32.0 to 3.54.0. The [changelog](CHANGELOG.md) has the full list.
+Release 4.0.1 ships the v4 platform across CLI, editor, and programmatic surfaces. The [changelog](CHANGELOG.md) has the full list.
 
-- **Mutation testing** -- `fallow mutation` reports the code changes that no test detects. It supports resume, CI runs, replay and an HTML export. See [mutation testing](docs/mutation-testing.md).
-- **Architecture checks** -- `fallow architecture` reports import cycles and boundary violations. The MCP server runs architecture checks through the `analyze` tool. `architecture --shared-state` gives an inventory of shared state. See [shared-state inventory](docs/shared-state-inventory.md).
-- **Type-aware companion** -- `fallow setup type-aware setup` installs the optional companion for each install method. The companion adds checker evidence to the syntactic analysis. See [type-aware analysis](docs/type-aware-analysis.md).
-- **Audit gates** -- `fallow audit` can fail on a new clone group (`introduced-clone-group`) and on counted `warn` findings (`--fail-on-findings`). The `baselines` config section holds dead-code, health and duplication baselines.
-- **New rules** -- `constant-parameter` reports a parameter that each call passes in one way. `namespace-escape` reports namespace imports that hide exports from the unused-export check.
-- **Explain and feedback** -- `fallow explain` prints a tested code example for each rule. `fallow feedback` files a report as a GitHub issue, from the CLI or from MCP.
-- **Saved reports** -- `--json-file` writes the JSON report next to the human output. `fallow report --from` renders a saved report again.
-- **Editor and agent surfaces** -- the VS Code and Grok Build (formerly Cursor) extension shows one status bar item. The MCP server supports the tasks and skills extensions and has a Rust route.
-
----
-
-## Next
-
-Concrete work scoped to the next one or two minor releases.
-
-### Richer MCP responses
-
-The `inspect` tool (`kind: "target"`) already combines re-export chains, importers, duplicate siblings, and optional recent churn into one evidence bundle. The remaining work is to include the same context in broader MCP analysis responses that currently require a separate inspection call.
-
-### Coverage sidecar ergonomics
-
-Coverage setup works end to end, and sidecar discovery now handles Yarn PnP and global installs. Installation still requires users to trust a download. Planned improvements include reproducible sidecar pinning, simpler framework recipe generation, and clearer failure messages when the sidecar cannot attach.
-
-### Post-fix formatter integration
-
-`fallow fix` leaves the project formatter to clean up whitespace after removals. Invoke the project's configured formatter automatically when running in-place.
+- **v4 architecture**: Protocol version 1 JSON reports, a unified rule registry, precision-calibrated rule defaults, exact-by-default duplication, and a dedicated `fallow architecture` command.
+- **Streaming output**: Incremental result output for large runs and long-running pipelines.
+- **Type-aware completeness gates**: The optional `--type-aware` companion adds bounded checker evidence and completeness gates. See [type-aware analysis](docs/type-aware-analysis.md).
+- **Mutation testing**: `fallow mutation` reports code changes that no test detects, with resume, CI runs, replay, and HTML export. See [mutation testing](docs/mutation-testing.md).
+- **Security analysis**: `fallow security` reports reachable security findings with source evidence across four default categories, plus opt-in candidate rules. See [security corpus](docs/security-corpus.md).
+- **180+ built-in plugins**: Framework and tooling plugins cover modern JS and TS stacks out of the box.
+- **Editor and programmatic surfaces**: Native support spans MCP, LSP, VS Code, Zed, and NAPI bindings.
 
 ---
 
-## Vision
+## Next (P0)
 
-Broader bets, still being scoped.
+Top priorities scoped for the next releases.
 
-### Agent-driven cleanup loop
+### Realistic monorepo benchmark corpus and performance gate
 
-Safe removals (unused exports, enum members, dependencies) are already auto-fixable, and `fallow fix` checks each edit before it writes. Deleting files, consolidating duplicates, and restructuring modules still need review. The proposal is to use structured MCP output so an agent can suggest these changes, a human can approve the PR, and fallow can check for regressions.
+Build a realistic monorepo benchmark corpus that exercises `node_modules`, workspaces, framework plugins, `--production`, and token-cache pressure. Add a performance cliff regression gate to catch slowdowns before they ship. See [benchmarking](docs/benchmarking.md).
 
-### Health score calibration and adoption
+### Persistent MCP cache, in-process inspect, and off-thread LSP reads
 
-Shipped today: `fallow health` provides a 0-100 score, an A-F letter grade,
-badge output, saved vital-sign snapshots, and trend comparisons.
-`--complexity-breakdown` shows the contributions to the complexity of a
-function, and the `baselines.health` config key holds a health baseline.
-Planned work focuses on calibration against a broad real-world corpus and
-multi-signal explainability: showing how each signal contributes to the score
-and grade.
-Teams should be able to choose thresholds that fit their projects.
+Keep a persistent session cache in `fallow-mcp` and run `inspect` in-process. This removes repeated subprocess spawns and cold `ts.Program` reloads. Move LSP `codeLens` disk reads off the main thread so editor responses stay fast.
+
+### Single-pass and changed-scope defaults
+
+Configure single-pass analysis and changed-scope gating by default in `fallow init`, hooks, and skills. Add a `fallow doctor` warning when project scripts or CI workflows invoke `fallow` repeatedly in sequence.
+
+### Graph-decidable test-integrity rules (`preview`)
+
+Add preview rules that detect weak tests from the module graph and AST:
+
+- Empty test bodies such as `() => {}`.
+- Tests with zero assertions.
+- Discarded test results.
+- Tests that reach zero production modules.
+
+The loop-without-non-empty-guard rule stays opt-in under `preview`.
 
 ---
 
-## Ongoing
+## Planned (P1)
 
-Continuous work across releases.
+Work planned after the P0 priorities ship.
 
-- **Incremental analysis** -- finer-grained caching for faster watch mode and CI on large monorepos
-- **Plugin ecosystem** -- more framework coverage, better external plugin authoring, community-contributed plugins
-- **Health intelligence** -- structured fix suggestions, HTML report cards, richer regression diffing
-- **Agent integration** -- expanded MCP coverage, new editor surfaces beyond VS Code, Grok Build and Zed
+- **Test-only reachability and private workspace exports**: Report code that is reachable only from tests, and report unconsumed exports in private workspace `package.json#exports` maps.
+- **Drifted-clone ranking and test-harness duplication profile**: Rank diverged copies of a helper above exact clones. Add a report-only, non-gating duplication profile for test harnesses.
+- **Test cost vs protection report**: Join CI test durations, the static test-reach graph, and mutation kills to show where test time buys real protection.
+- **Lightweight OpenAPI and contract-consumer credits**: Scan non-JS client files for generated operation calls to credit backend contracts. This requires no non-JS language parser and no polyglot kernel.
+- **Polyglot Phase 0 protocol types**: Define `REPORT_PROTOCOL_VERSION` and shared finding types in `fallow-report-protocol`.
+
+---
+
+## Out of scope and deferred
+
+Maintainers keep the open-source scope focused so core JS and TS analysis stays fast and accurate.
+
+- **Swift frontend (cut)**: The Swift frontend is cut from open-source `fallow`.
+- **Polyglot frontends and kernel extraction (deferred)**: Python, Go, Java, Kotlin, and Elixir frontends and polyglot kernel extraction are deferred. Maintainers will revisit them only if paying pilots request a language after P0 ships. Cross-language liveness uses lightweight contract-consumer credits instead.
+- **General lint rules and CI sharding (out of scope)**: Exhaustive-switch, wrapper, and comment lint rules are out of scope for open-source `fallow`. Performance, cost, and security-bug lints are out of scope. A CI-sharding optimizer is out of scope.
+- **Health score calibration (deferred)**: Corpus-wide health score calibration stays deferred.
 
 ---
 
@@ -73,14 +74,11 @@ Continuous work across releases.
 
 Acknowledged gaps. Fixes land opportunistically.
 
-- **Syntactic by default** -- the fast Rust-native path does not require
-  TypeScript. The optional `--type-aware` companion adds bounded checker
-  evidence for exact symbol use, API leaks, targeted tests, and public type
-  coupling. It does not replace compiler diagnostics or general typed linting.
-- **Config parsing ceiling** -- AST-based extraction handles static configs. Computed values and conditionals are out of reach without JS eval.
-- **Svelte export false negatives** -- props (`export let`) can't be distinguished from utility exports without Svelte compiler semantics.
-- **NestJS/DI class members** -- abstract methods consumed via DI are not tracked syntactically. `--type-aware` keeps a member that implements an abstract member or an interface of a dependency. Without it, use `unused-class-member = "off"` for DI-heavy projects.
+- **Syntactic by default**: The fast Rust-native path does not require TypeScript. The optional `--type-aware` companion adds bounded checker evidence for exact symbol use, API leaks, targeted tests, and public type coupling. It does not replace compiler diagnostics or general typed linting.
+- **Config parsing ceiling**: AST-based extraction handles static configs. Computed values and conditionals are out of reach without JS evaluation.
+- **Svelte export false negatives**: Fallow cannot distinguish props (`export let`) from utility exports without Svelte compiler semantics.
+- **NestJS and DI class members**: Syntactic analysis does not track abstract methods that dependency injection consumes. `--type-aware` keeps a member that implements an abstract member or an interface of a dependency. Without it, set `unused-class-member` to `"off"` in DI-heavy projects.
 
 ---
 
-[Open an issue](https://github.com/fallow-rs/fallow/issues) to request a feature or report a bug. PRs welcome: check the [contributing guide](CONTRIBUTING.md) and the [open issues](https://github.com/fallow-rs/fallow/issues).
+[Open an issue](https://github.com/fallow-rs/fallow/issues) to request a feature or report a bug. PRs are welcome: check the [contributing guide](CONTRIBUTING.md) and the [open issues](https://github.com/fallow-rs/fallow/issues).
