@@ -136,7 +136,7 @@ fn verdicts(outcome: &ScheduleOutcome) -> Vec<(String, MutantStatus)> {
     let mut verdicts: Vec<_> = outcome
         .results
         .iter()
-        .map(|(id, result)| (id.clone(), result.status))
+        .map(|(id, result)| (id.clone(), result.status()))
         .collect();
     verdicts.sort();
     verdicts
@@ -251,7 +251,7 @@ fn a_taken_test_that_fails_in_the_control_run_leaves_the_companion() {
         MutantStatus::Killed,
         "m3 runs again without the dropped test, and its other test kills it"
     );
-    assert_ne!(outcome.results["m3"].killed_by.as_ref(), Some(dropped[0]));
+    assert_ne!(outcome.results["m3"].killed_by(), Some(dropped[0]));
 }
 
 /// A watchdog timeout gets the doubled retry, also when the control run of

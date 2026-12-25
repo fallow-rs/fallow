@@ -40,9 +40,14 @@ trait GateText {
 impl GateText for GateLine {
     /// The trailing `(85 against 90)` clause, when the gate compared something.
     fn measured_clause(&self) -> String {
-        match self.observed_text() {
-            Some(_) => format!(" ({})", self.row_observed()),
-            None => String::new(),
+        match (self.observed_text(), self.observed_adjustment) {
+            (Some(_), Some(adjustment)) => format!(
+                " ({}; {})",
+                self.row_observed(),
+                fallow_output::gate_adjustment_text(adjustment)
+            ),
+            (Some(_), None) => format!(" ({})", self.row_observed()),
+            (None, _) => String::new(),
         }
     }
 

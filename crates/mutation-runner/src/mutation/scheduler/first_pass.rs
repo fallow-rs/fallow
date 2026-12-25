@@ -30,6 +30,11 @@ pub(super) fn record_first_runs(
     let mut first_runs = FxHashMap::default();
     for (job, mut attempt) in attempts {
         outcome.lost_coverage.note_run(&job, &attempt);
+        let first_kill = attempt.settle_first_kill(&job, memo);
+        if !matches!(first_kill, super::error_proof::FirstKill::Kept) {
+            attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
+        }
+        let is_void = matches!(first_kill, super::error_proof::FirstKill::Void);
         let mut suspect = match retry_of(
             config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
             &job,
@@ -50,16 +55,23 @@ pub(super) fn record_first_runs(
                 }
             }),
             Retry::Same => Some(Job {
-                flags: job.flags.with_value(
-                    JobFlags::ERROR_KILL_RETRY,
-                    attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
-                ),
+                flags: job
+                    .flags
+                    .with_value(
+                        JobFlags::ERROR_KILL_RETRY,
+                        !is_void && attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
+                    )
+                    .with_value(JobFlags::REPLACES_VOID_KILL, is_void),
                 ..job.clone()
             }),
             Retry::None => None,
         };
         if let Some(suspect) = &mut suspect {
             suspect.flags = suspect.flags.without(JobFlags::SHARE_PROCESS);
+            if is_void && job.flags.contains(JobFlags::PARTIAL_STAGES) {
+                // The key covers the tests of the stages that did not run.
+                suspect.cache_key = None;
+            }
         }
         if let Some(suspect) = &mut suspect
             && matches!(
@@ -131,7 +143,7 @@ pub(super) fn run_first_pass(
 ) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
     let config = runner.config;
     let finished = |job: &Job, attempt: &Attempt| {
-        journal_first_run(config, job, attempt);
+        journal_first_run((config, runner.memo), job, attempt);
     };
     let start = CompanionStart::new(
         outcome.timings.setup,

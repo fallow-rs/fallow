@@ -16,17 +16,22 @@
 //! have the same problem.
 
 use std::collections::BTreeMap;
+use std::sync::{MutexGuard, PoisonError};
+use std::time::Instant;
 
 use fallow_output::{MutantStatus, UNRELIABLE_BASELINE_CODE};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::protocol::{RunResult, TestStatus};
+use super::clock::Clock;
 use super::control::{ControlMemo, FailedTest, TestFailure, first_line};
+use super::error_proof::settle_error_kills;
+use super::kill::UnprovenKill;
 use super::overlay::static_test_files_for;
 use super::retry_set::whole_files;
 use super::{
-    Attempt, BaselineFailure, DryRunFacts, Job, JobContext, JobFlags, MutantOutcome,
-    MutantOutcomeFlags, ScheduleFinding, ScheduleOutcome, SchedulePlan, Worker, covering_tests,
+    Attempt, BaselineFailure, DryRunFacts, Job, JobContext, JobFlags, MutantOutcome, MutantVerdict,
+    ScheduleConfig, ScheduleFinding, ScheduleOutcome, SchedulePlan, Worker, covering_tests,
 };
 
 /// The number of contradicted tests that makes a run not reliable. One flaky
@@ -36,6 +41,16 @@ const UNRELIABLE_TESTS: usize = 5;
 
 /// The tests that contradict the dry run, each with its failure.
 pub(super) type ContradictedTests = BTreeMap<String, TestFailure>;
+
+/// The contradictions of the dry run. The journal reads the clock and the times
+/// under the lock of this value, and so does the writer. So a contradiction
+/// that the journal does not see gets a later time than the read.
+#[derive(Debug, Default, Clone)]
+pub(super) struct Contradictions {
+    pub(super) tests: ContradictedTests,
+    /// The time of each run that contradicts the dry run.
+    pub(super) times: Vec<Instant>,
+}
 
 /// The covering tests of each mutant that ran without one of them, from the
 /// dry run. The lost test can be the test that detects the mutant.
@@ -111,21 +126,22 @@ impl DryRunFacts {
 impl ControlMemo {
     /// Each test that contradicts the dry run.
     pub(super) fn contradicted_tests(&self) -> Vec<String> {
-        self.contradicted
-            .lock()
-            .map(|contradicted| contradicted.keys().cloned().collect())
-            .unwrap_or_default()
+        self.contradictions().tests.keys().cloned().collect()
     }
 
     /// Adds the contradicted and the repeated tests of `other`, the memo of a
     /// later phase of the same run.
     pub(super) fn add_baseline_evidence(&self, other: &Self) {
-        if let (Ok(mut to), Ok(from)) = (self.contradicted.lock(), other.contradicted.lock()) {
-            for (test, failure) in from.iter() {
-                to.entry(test.clone()).or_insert_with(|| failure.clone());
+        let from = other.contradictions().clone();
+        if let Ok(mut to) = self.contradictions.lock() {
+            for (test, failure) in from.tests {
+                to.tests.entry(test).or_insert(failure);
             }
+            to.times.extend(from.times);
         }
-        if let (Ok(mut to), Ok(from)) = (self.repeated.lock(), other.repeated.lock()) {
+        if let Ok(mut to) = self.repeated.lock()
+            && let Ok(from) = other.repeated.lock()
+        {
             to.extend(from.iter().cloned());
         }
     }
@@ -133,45 +149,72 @@ impl ControlMemo {
     /// The tests that contradict the dry run and that can pass more than one
     /// time.
     fn unreliable_tests(&self) -> ContradictedTests {
-        let (Ok(contradicted), Ok(repeated)) = (self.contradicted.lock(), self.repeated.lock())
-        else {
+        let contradictions = self.contradictions();
+        let Ok(repeated) = self.repeated.lock() else {
             return ContradictedTests::new();
         };
-        contradicted
+        contradictions
+            .tests
             .iter()
             .filter(|(test, _)| repeated.contains(*test))
             .map(|(test, failure)| (test.clone(), failure.clone()))
             .collect()
     }
+
+    /// The contradictions so far. The lock stays until the guard ends.
+    pub(super) fn contradictions(&self) -> MutexGuard<'_, Contradictions> {
+        self.contradictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes each failed test of a run with no active mutant that contradicts
+    /// the dry run of `facts`. `tests` has each test of the report of the run,
+    /// in the order of that report, which is the order of the dry-run report.
+    /// The cause of a contradiction can also give an `error` under a mutant, so
+    /// the next `error` kills need a control run, as under host load.
+    pub(super) fn note_contradictions<'t>(
+        &self,
+        (facts, clock): (&DryRunFacts, &dyn Clock),
+        reason: &'static str,
+        tests: impl IntoIterator<Item = (&'t str, TestStatus, Option<&'t str>)>,
+    ) {
+        let mut contradictions = self.contradictions();
+        let mut contradicts = false;
+        let mut ran = FxHashSet::default();
+        for (test, status, error) in tests {
+            if status == TestStatus::Fail
+                && facts.runs_in_dry_run_order(&ran, test, &contradictions.tests)
+            {
+                contradictions
+                    .tests
+                    .entry(test.to_owned())
+                    .or_insert_with(|| (reason, error.map(str::to_owned)));
+                contradicts = true;
+            }
+            if matches!(status, TestStatus::Pass | TestStatus::Fail) {
+                ran.insert(test);
+            }
+        }
+        if contradicts {
+            let now = clock.now();
+            contradictions.times.push(now);
+            drop(contradictions);
+            self.load.note(now);
+        }
+    }
 }
 
 impl Worker<'_> {
-    /// Notes each failed test of a run with no active mutant that contradicts
-    /// the dry run. `tests` has each test of the report of the run, in the
-    /// order of that report, which is the order of the dry-run report. The
-    /// cause of a contradiction can also give an `error` under a mutant, so
-    /// the next `error` kills need a control run, as under host load.
+    /// [`ControlMemo::note_contradictions`] with the facts of this worker.
     pub(super) fn note_contradictions<'t>(
         &self,
         reason: &'static str,
         tests: impl IntoIterator<Item = (&'t str, TestStatus, Option<&'t str>)>,
     ) {
-        let Some(facts) = self.facts else { return };
-        let Ok(mut contradicted) = self.memo.contradicted.lock() else {
-            return;
-        };
-        let mut ran = FxHashSet::default();
-        for (test, status, error) in tests {
-            if status == TestStatus::Fail && facts.runs_in_dry_run_order(&ran, test, &contradicted)
-            {
-                contradicted
-                    .entry(test.to_owned())
-                    .or_insert_with(|| (reason, error.map(str::to_owned)));
-                self.memo.load.note(self.config.clock.now());
-            }
-            if matches!(status, TestStatus::Pass | TestStatus::Fail) {
-                ran.insert(test);
-            }
+        if let Some(facts) = self.facts {
+            let clock = self.config.clock.as_ref();
+            self.memo.note_contradictions((facts, clock), reason, tests);
         }
     }
 
@@ -262,23 +305,27 @@ pub(super) fn note_self_check(
     }
 }
 
-/// True when `result` says that no test detects the mutant. A run without a
-/// covering test does not prove that.
+/// True when `result` says that no test detects the mutant, or that the mutant
+/// did not run. A run without a covering test does not prove that.
 fn is_undetected(result: &MutantOutcome) -> bool {
-    matches!(
-        result.status,
-        MutantStatus::NoCoverage | MutantStatus::Survived | MutantStatus::NotKilledByTarget
-    ) || (result.status == MutantStatus::Pruned
-        && result.prune_reason == Some(crate::mutation::report::NO_TARGET_COVERAGE))
+    result.verdict == MutantVerdict::NoTest
+        || matches!(
+            result.status(),
+            MutantStatus::NoCoverage | MutantStatus::Survived | MutantStatus::NotKilledByTarget
+        )
+        || (result.status() == MutantStatus::Pruned
+            && result.prune_reason == Some(crate::mutation::report::NO_TARGET_COVERAGE))
 }
 
 /// Gives a run with a baseline that is not reliable its finding, and marks
 /// each mutant without a detection that lost a covering test as
-/// `runtime_error`. A mutant that the plan did not run gets no result, so it
-/// stays `pending`. Each contradicted test is a baseline failure, so the
-/// report of the run is `partial` and `--compare` does not accept it.
+/// `runtime_error`. A mutant that only an unproven kill detects has the same
+/// status, see [`settle_error_kills`]. A mutant that the plan did not run gets
+/// no result, so it stays `pending`. Each contradicted test is a baseline
+/// failure, so the report of the run is `partial` and `--compare` does not
+/// accept it.
 pub(super) fn mark_unreliable_run(
-    plan: &SchedulePlan,
+    (plan, config): (&SchedulePlan, &ScheduleConfig),
     facts: &DryRunFacts,
     outcome: &mut ScheduleOutcome,
     memo: &ControlMemo,
@@ -286,8 +333,11 @@ pub(super) fn mark_unreliable_run(
     let lost = std::mem::take(&mut outcome.lost_coverage);
     let contradicted = memo.unreliable_tests();
     if contradicted.len() < UNRELIABLE_TESTS {
+        settle_error_kills((plan, config), outcome, memo, None);
         return;
     }
+    let times = memo.contradictions().times.clone();
+    let unproven_kills = settle_error_kills((plan, config), outcome, memo, Some(&times));
     note_contradicted_failures(outcome, facts, &contradicted);
     let mut unproven = 0;
     for mutant in plan
@@ -297,7 +347,7 @@ pub(super) fn mark_unreliable_run(
         .chain(&plan.sampled_out)
     {
         if outcome.results.get(&mutant.id).is_some_and(|result| {
-            is_undetected(result) && lost.of(&mutant.id, result.status).is_some()
+            is_undetected(result) && lost.of(&mutant.id, result.status()).is_some()
         }) {
             outcome.results.remove(&mutant.id);
         }
@@ -313,15 +363,18 @@ pub(super) fn mark_unreliable_run(
         }
     }
     for (id, result) in &mut outcome.results {
-        let Some(hits) = lost.of(id, result.status).filter(|_| is_undetected(result)) else {
+        let Some(hits) = lost.of(id, result.status()) else {
             continue;
         };
+        if result.verdict == MutantVerdict::Unproven(UnprovenKill::Refuted) {
+            add_hits(&mut result.covering_tests, hits);
+        }
+        if !is_undetected(result) {
+            continue;
+        }
         unproven += 1;
-        result.status = MutantStatus::RuntimeError;
+        result.verdict = MutantVerdict::without_killer(MutantStatus::RuntimeError);
         result.prune_reason = None;
-        result.flags = result
-            .flags
-            .without(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
         add_hits(&mut result.covering_tests, hits);
         outcome.cache_keys.remove(id);
         outcome.unretried.retain(|unretried| unretried != id);
@@ -336,19 +389,19 @@ pub(super) fn mark_unreliable_run(
         }
         if let Some(result) = outcome.overlay_results.get_mut(&overlay.key)
             && matches!(
-                result.status,
+                result.status(),
                 MutantStatus::NoCoverage | MutantStatus::Survived
             )
         {
             unproven += 1;
-            result.status = MutantStatus::RuntimeError;
+            result.verdict = MutantVerdict::without_killer(MutantStatus::RuntimeError);
             result.cache_key = None;
             add_hits(&mut result.covering_tests, hits);
         }
     }
     outcome
         .findings
-        .push(unreliable_finding(&contradicted, unproven));
+        .push(unreliable_finding(&contradicted, unproven, unproven_kills));
 }
 
 /// Adds each test of `contradicted` that is not a baseline failure yet, for
@@ -386,7 +439,11 @@ fn add_hits(covering_tests: &mut Vec<String>, hits: &[String]) {
     covering_tests.dedup();
 }
 
-fn unreliable_finding(contradicted: &ContradictedTests, unproven: usize) -> ScheduleFinding {
+fn unreliable_finding(
+    contradicted: &ContradictedTests,
+    unproven: usize,
+    unproven_kills: usize,
+) -> ScheduleFinding {
     let example = contradicted
         .iter()
         .next()
@@ -404,10 +461,17 @@ fn unreliable_finding(contradicted: &ContradictedTests, unproven: usize) -> Sche
             format!(" {count} mutants lost a covering test and have the status `runtime_error`.")
         }
     };
+    let kills = match unproven_kills {
+        0 => String::new(),
+        1 => " 1 mutant has only a kill that no control run proves, and has the status `runtime_error`.".to_owned(),
+        count => format!(
+            " {count} mutants have only a kill that no control run proves, and have the status `runtime_error`."
+        ),
+    };
     ScheduleFinding {
         code: UNRELIABLE_BASELINE_CODE,
         message: format!(
-            "this run is not reliable: {} tests passed in the dry run and in a later run, and also failed in the same order with no active mutant. The host can have no free network ports, or another resource can be used up.{lost} A `killed` mutant of this run can also come from this cause. Run again, for example with a lower --concurrency. Fallow gives this error only when control runs fail, so a run without it can have the same problem.{example}",
+            "this run is not reliable: {} tests passed in the dry run and in a later run, and also failed in the same order with no active mutant. The host can have no free network ports, or another resource can be used up.{lost}{kills} Fallow does not check a kill by an assertion failure, and such a kill can also come from this cause. Run again, for example with a lower --concurrency. Fallow gives this error only when control runs fail, so a run without it can have the same problem.{example}",
             contradicted.len()
         ),
         mutant_id: None,

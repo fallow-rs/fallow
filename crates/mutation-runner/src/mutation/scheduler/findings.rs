@@ -16,15 +16,15 @@ pub(super) fn static_map_miss_finding(mutant: &ScheduledMutant) -> ScheduleFindi
     }
 }
 
-/// The longest test name that [`no_covering_test_message`] shows.
+/// The longest test name that [`lost_kill_message`] shows.
 const MAX_TEST_NAME_CHARS: usize = 60;
 const ELLIPSIS: &str = "...";
 
-/// The `runtime_error` message for a mutant with no covering test left after
-/// the dry run of a respawned companion. It gives the count and the first
+/// The message for a mutant whose killing test does not pass any more, and
+/// that has no other covering test. It gives the count and the first
 /// test only: `baseline_failures` holds the full list. The message leaves out
 /// the mutant id because the finding carries it.
-pub(super) fn no_covering_test_message(dropped: &[String]) -> String {
+pub(super) fn lost_kill_message(dropped: &[String]) -> String {
     let first = dropped.first().map_or_else(String::new, |name| {
         if name.chars().count() <= MAX_TEST_NAME_CHARS {
             return name.clone();
@@ -40,7 +40,9 @@ pub(super) fn no_covering_test_message(dropped: &[String]) -> String {
     } else {
         format!("{} tests, first: {first}", dropped.len())
     };
-    format!("no covering test passed in the dry run of the restarted companion ({tests})")
+    format!(
+        "a test killed the mutant, and no covering test passes with no active mutant any more ({tests})"
+    )
 }
 
 /// The finding for static test files that the runner does not list. Their

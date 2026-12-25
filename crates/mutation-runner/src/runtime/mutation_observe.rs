@@ -57,7 +57,7 @@ pub(super) fn observe_pass(
     if !outcome
         .results
         .values()
-        .any(|result| result.status == MutantStatus::Survived)
+        .any(|result| result.status() == MutantStatus::Survived)
     {
         return Some(ObservePass::failed(None));
     }

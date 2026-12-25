@@ -38,7 +38,7 @@ fn ignore_static_skips_covered_static_mutants_without_running_tests() {
         "no test run starts for static m0"
     );
     let m0 = &outcome.results["m0"];
-    assert_eq!(m0.status, MutantStatus::Pruned);
+    assert_eq!(m0.status(), MutantStatus::Pruned);
     assert_eq!(m0.prune_reason, Some(fallow_output::IGNORED_STATIC_REASON));
     assert!(m0.flags.contains(MutantOutcomeFlags::STATIC_MUTANT));
     assert_eq!(m0.covering_tests, vec![tid("t1"), tid("t2")]);
@@ -63,7 +63,7 @@ fn ignore_static_reports_pruned_instead_of_reusing_a_cached_static_result() {
     };
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("schedule runs");
     let m1 = &outcome.results["m1"];
-    assert_eq!(m1.status, MutantStatus::Pruned);
+    assert_eq!(m1.status(), MutantStatus::Pruned);
     assert_eq!(m1.prune_reason, Some(fallow_output::IGNORED_STATIC_REASON));
     assert!(
         !m1.flags.contains(MutantOutcomeFlags::CACHED),
@@ -104,7 +104,7 @@ fn ignore_static_frees_max_mutants_slots_and_prunes_pending_static_mutants() {
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
     for id in ["m0", "m3"] {
         let result = &outcome.results[id];
-        assert_eq!(result.status, MutantStatus::Pruned, "{id}");
+        assert_eq!(result.status(), MutantStatus::Pruned, "{id}");
         assert_eq!(
             result.prune_reason,
             Some(fallow_output::IGNORED_STATIC_REASON),
@@ -131,7 +131,7 @@ fn ignore_static_skips_unreached_static_map_miss_and_keeps_the_finding() {
     with_unreached.known_ids.insert("m0".to_owned());
     let outcome = run_schedule(&spawner, &with_unreached, &ignore_static_config(1)).expect("run");
     assert_eq!(executed_ids(&spawner), vec!["m1".to_owned()]);
-    assert_eq!(outcome.results["m0"].status, MutantStatus::Pruned);
+    assert_eq!(outcome.results["m0"].status(), MutantStatus::Pruned);
     assert_eq!(
         outcome.results["m0"].prune_reason,
         Some(fallow_output::IGNORED_STATIC_REASON)
@@ -168,7 +168,7 @@ fn ignore_static_keeps_no_coverage_for_uncovered_static_mutant() {
     ));
     let outcome =
         run_schedule(&spawner, &plan(&["m0"]), &ignore_static_config(1)).expect("schedule runs");
-    assert_eq!(outcome.results["m0"].status, MutantStatus::NoCoverage);
+    assert_eq!(outcome.results["m0"].status(), MutantStatus::NoCoverage);
     assert_eq!(outcome.results["m0"].prune_reason, None);
     assert!(
         outcome.results["m0"]
@@ -254,14 +254,14 @@ fn target_filter_takes_precedence_over_ignore_static_for_planned_and_pending_mut
     let outcome = run_schedule(&spawner, &target_plan, &cfg).expect("target run");
 
     for id in ["m0", "m3"] {
-        assert_eq!(outcome.results[id].status, MutantStatus::Pruned, "{id}");
+        assert_eq!(outcome.results[id].status(), MutantStatus::Pruned, "{id}");
         assert_eq!(
             outcome.results[id].prune_reason,
             Some(crate::mutation::report::NO_TARGET_COVERAGE),
             "non-target static mutant {id} must be pruned as no-target-coverage, not ignored-static"
         );
     }
-    assert_eq!(outcome.results["m4"].status, MutantStatus::Pruned);
+    assert_eq!(outcome.results["m4"].status(), MutantStatus::Pruned);
     assert_eq!(
         outcome.results["m4"].prune_reason,
         Some(fallow_output::IGNORED_STATIC_REASON),

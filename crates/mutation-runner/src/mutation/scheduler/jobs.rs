@@ -16,7 +16,9 @@ use super::split;
 use super::stored::{job_key, record_stored};
 use super::targets::job_targets;
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
-use super::{Job, JobContext, MutantOutcome, ScheduleOutcome, SchedulePlan, ScheduledMutant};
+use super::{
+    Job, JobContext, MutantOutcome, MutantVerdict, ScheduleOutcome, SchedulePlan, ScheduledMutant,
+};
 
 /// Flags describing a mutant evaluated by [`record_unrun`].
 #[derive(Clone, Copy)]
@@ -51,7 +53,7 @@ pub(super) fn record_unrun(
         {
             let base = MutantOutcome::no_coverage();
             MutantOutcome {
-                status: MutantStatus::Pruned,
+                verdict: MutantVerdict::without_killer(MutantStatus::Pruned),
                 prune_reason: Some(crate::mutation::report::NO_TARGET_COVERAGE),
                 covering_tests: tests.iter().cloned().collect(),
                 flags: base
@@ -70,7 +72,7 @@ pub(super) fn record_unrun(
         {
             let base = MutantOutcome::no_coverage();
             MutantOutcome {
-                status: MutantStatus::Pruned,
+                verdict: MutantVerdict::without_killer(MutantStatus::Pruned),
                 prune_reason: Some(fallow_output::IGNORED_STATIC_REASON),
                 covering_tests: tests.iter().cloned().collect(),
                 flags: base

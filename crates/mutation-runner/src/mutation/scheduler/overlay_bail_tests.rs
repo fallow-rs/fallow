@@ -186,9 +186,9 @@ fn overlay_adopts_index_and_runs_fastest_first_with_bail() {
     let p = plan(vec![overlay(0, "a", "src/a.ts", "export const A = 2;\n")]);
     let outcome = run_schedule(&spawner, &p, &overlay_config(dir.path())).expect("schedule");
 
-    assert_eq!(outcome.overlay_results["a"].status, MutantStatus::Killed);
+    assert_eq!(outcome.overlay_results["a"].status(), MutantStatus::Killed);
     assert_eq!(
-        outcome.overlay_results["a"].killed_by.as_deref(),
+        outcome.overlay_results["a"].killed_by().map(String::as_str),
         Some(tid("fast").as_str())
     );
     assert_eq!(*tracker.overlay_dry_runs.lock().expect("lock"), 0);
@@ -229,7 +229,7 @@ fn adopted_overlay_timeout_retries_with_doubled_timeout_ms() {
     let p = plan(vec![overlay(0, "a", "src/a.ts", "export const A = 2;\n")]);
     let outcome = run_schedule(&spawner, &p, &overlay_config(dir.path())).expect("schedule");
 
-    assert_eq!(outcome.overlay_results["a"].status, MutantStatus::Timeout);
+    assert_eq!(outcome.overlay_results["a"].status(), MutantStatus::Timeout);
     assert!(outcome.overlay_results["a"].retried);
     let runs = tracker.run_requests.lock().expect("lock");
     assert_eq!(runs.len(), 2);
@@ -268,7 +268,7 @@ fn overlay_falls_back_to_dry_run_on_adopt_rejection_or_no_adopt_capability() {
     let p = plan(vec![overlay(0, "a", "src/a.ts", "export const A = 2;\n")]);
     let fallback =
         run_schedule(&reject_spawner, &p, &overlay_config(dir.path())).expect("schedule");
-    assert_eq!(fallback.overlay_results["a"].status, MutantStatus::Killed);
+    assert_eq!(fallback.overlay_results["a"].status(), MutantStatus::Killed);
     assert_eq!(*tracker.overlay_dry_runs.lock().expect("lock"), 1);
 
     // 2. Runner without `adopt` capability (node:test) uses `dry_run` directly.
@@ -299,7 +299,7 @@ fn overlay_falls_back_to_dry_run_on_adopt_rejection_or_no_adopt_capability() {
         _ => Err(LinkFault::Protocol("unexpected".to_owned())),
     });
     let node_out = run_schedule(&node_spawner, &p, &overlay_config(dir.path())).expect("schedule");
-    assert_eq!(node_out.overlay_results["a"].status, MutantStatus::Killed);
+    assert_eq!(node_out.overlay_results["a"].status(), MutantStatus::Killed);
     assert_eq!(*node_tracker.overlay_dry_runs.lock().expect("lock"), 1);
 }
 
@@ -361,7 +361,7 @@ fn adopted_overlay_unattributed_error_beats_failed_test_and_skips_journal_while_
     unattr_cfg.journal = Some(Arc::clone(&unattr_journal) as Arc<dyn OutcomeJournal>);
     let unattr = run_schedule(&make_spawner(None, true), &p, &unattr_cfg).expect("schedule");
     assert_eq!(
-        unattr.overlay_results["a"].status,
+        unattr.overlay_results["a"].status(),
         MutantStatus::RuntimeError
     );
     assert_eq!(unattr.overlay_results["a"].cache_key, None);
@@ -373,8 +373,8 @@ fn adopted_overlay_unattributed_error_beats_failed_test_and_skips_journal_while_
     load_cfg.journal = Some(Arc::clone(&load_journal) as Arc<dyn OutcomeJournal>);
     let load_err =
         run_schedule(&make_spawner(Some(TEST_FILE), false), &p, &load_cfg).expect("schedule");
-    assert_eq!(load_err.overlay_results["a"].status, MutantStatus::Killed);
-    assert_eq!(load_err.overlay_results["a"].killed_by, None);
+    assert_eq!(load_err.overlay_results["a"].status(), MutantStatus::Killed);
+    assert_eq!(load_err.overlay_results["a"].killed_by().cloned(), None);
     assert!(load_err.overlay_results["a"].cache_key.is_some());
     assert_eq!(load_journal.ids().len(), 1);
 }
@@ -425,9 +425,9 @@ fn adopted_overlay_identity_shift_falls_back_to_dry_run_on_same_companion() {
 
     let p = plan(vec![overlay(0, "a", "src/a.ts", "export const A = 2;\n")]);
     let outcome = run_schedule(&spawner, &p, &overlay_config(dir.path())).expect("schedule");
-    assert_eq!(outcome.overlay_results["a"].status, MutantStatus::Killed);
+    assert_eq!(outcome.overlay_results["a"].status(), MutantStatus::Killed);
     assert_eq!(
-        outcome.overlay_results["a"].killed_by.as_deref(),
+        outcome.overlay_results["a"].killed_by().map(String::as_str),
         Some(tid("t1").as_str())
     );
     assert_eq!(*tracker.overlay_dry_runs.lock().expect("lock"), 1);

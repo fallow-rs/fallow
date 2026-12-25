@@ -26,7 +26,10 @@ pub mod exit_code;
 mod gate;
 
 pub use error_envelope::{ErrorOutput, InfoKind, InfoOutput, TypeAwareStatus};
-pub use gate::{GateFile, GateFileReason, GateOutcome, GateOutcomes, GateStatus};
+pub use gate::{
+    GateAdjustment, GateAdjustmentReason, GateFile, GateFileReason, GateOutcome, GateOutcomes,
+    GateStatus,
+};
 
 /// The version of the wire contract that this crate describes.
 ///

@@ -23,13 +23,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::protocol::{RunResult, TestStatus};
 use super::control::ControlOutcome;
+use super::error_proof::RunErrors;
 use super::partial_kill::PartialCheck;
 use super::window::TIMEOUT_BASE_MS;
 use super::{Attempt, Capabilities, DryRunFacts, Job, ScheduleError, Worker, reserve};
 
 /// How long an unsettled timeout or slow run keeps load pressure active for
 /// error-kill confirmation.
-const RECENT_LOAD_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const RECENT_LOAD_WINDOW: Duration = Duration::from_secs(60);
 
 /// Tracks recent host load or timeout pressure across workers of a run.
 #[derive(Default)]
@@ -138,11 +139,17 @@ fn control_context(
         .collect()
 }
 
-/// The outcome of confirming a load-era non-assertion error kill.
+/// The outcome of the checks of a kill.
 pub(super) enum ErrorKillCheck {
     /// Keep this attempt (possibly flagged for a confirmation retry, or turned
     /// into a `runtime_error` / `pending` when the control run did not pass).
+    /// An `error` kill of it still needs its proof.
     Kept(Attempt),
+    /// The killing test passed in a new control run after the kill, so an
+    /// `error` kill of this attempt has its proof (issue #7324).
+    Proven(Attempt),
+    /// The attempt of another run of the mutant, which had each of its checks.
+    Checked(Attempt),
     /// The control run reproduced the test failure and marked the test as a
     /// baseline failure: rerun the job without it.
     Rerun,
@@ -156,10 +163,30 @@ impl Worker<'_> {
         }
     }
 
+    /// Checks the kill of `attempt`, a run of `tests`. `None` when a killer
+    /// fails with no active mutant, so the job must run again without it.
+    pub(super) fn check_kill(
+        &mut self,
+        (job, caps): (&Job, Capabilities),
+        tests: &[String],
+        attempt: Attempt,
+        run: (bool, bool, bool),
+        (taken, errors): (&FxHashMap<String, String>, &RunErrors),
+    ) -> Result<Option<Attempt>, ScheduleError> {
+        let check = self.confirm_kill((job, caps), tests, attempt, run, taken)?;
+        let (attempt, is_proven) = match check {
+            ErrorKillCheck::Kept(attempt) => (attempt, false),
+            ErrorKillCheck::Proven(attempt) => (attempt, true),
+            ErrorKillCheck::Checked(attempt) => return Ok(Some(attempt)),
+            ErrorKillCheck::Rerun => return Ok(None),
+        };
+        self.prove_error_kill((job, caps), tests, (attempt, is_proven), errors)
+    }
+
     /// Runs the post-attempt kill confirmation checks (load kill, new
     /// confirmation killer, kill in a run of part of a test file, or
     /// load-era non-assertion error kill).
-    pub(super) fn confirm_kill(
+    fn confirm_kill(
         &mut self,
         (job, caps): (&Job, Capabilities),
         tests: &[String],
@@ -180,7 +207,7 @@ impl Worker<'_> {
                 ErrorKillCheck::Kept(attempt) => {
                     ErrorKillCheck::Kept(self.flag_error_kill(job, attempt, has_error_killer))
                 }
-                ErrorKillCheck::Rerun => ErrorKillCheck::Rerun,
+                decided => decided,
             });
         }
         if attempt.status == MutantStatus::Killed && job.is_new_killer(attempt.killed_by.as_ref()) {
@@ -193,7 +220,7 @@ impl Worker<'_> {
         }
         let attempt = match self.confirm_partial_kill((job, caps), tests, attempt, bail)? {
             PartialCheck::Kept(attempt) => attempt,
-            PartialCheck::Rerun(attempt) => return Ok(ErrorKillCheck::Kept(attempt)),
+            PartialCheck::Rerun(attempt) => return Ok(ErrorKillCheck::Checked(attempt)),
             PartialCheck::Dropped => return Ok(ErrorKillCheck::Rerun),
         };
         if self.should_confirm_error_kill(job, &attempt, has_error_killer) {
@@ -257,33 +284,27 @@ impl Worker<'_> {
         // test in `control_tests` was an unproven taken test of this attempt.
         if control_tests.iter().all(|test| taken.contains_key(test)) {
             attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
-            return Ok(ErrorKillCheck::Kept(attempt));
+            return Ok(ErrorKillCheck::Proven(attempt));
         }
         if reserve::expired(self.config) {
-            return Ok(ErrorKillCheck::Kept(Attempt::decided(
-                MutantStatus::Pending,
-                None,
-                None,
-            )));
+            return Ok(ErrorKillCheck::Kept(Attempt::unchecked_kill()));
         }
         let dropped_tests = attempt.dropped_tests.clone();
         let failed = |detail: &str, settled: bool| {
-            let mut fault = Attempt::runtime_error(
+            Attempt::refuted_kill(
                 job,
                 format!(
                     "a non-assertion error killed the mutant under load, and the control run of the failing test did not pass: {detail}"
                 ),
-                None,
-            );
-            fault.dropped_tests.clone_from(&dropped_tests);
-            fault.flags = fault.flags.with_value(AttemptFlags::SETTLED, settled);
-            fault
+                dropped_tests.clone(),
+                settled,
+            )
         };
         let (outcome, _) = self.control_run(&control_tests, job, caps)?;
         Ok(match outcome {
             ControlOutcome::Passed => {
                 attempt.flags = attempt.flags.with(AttemptFlags::ERROR_KILL_UNCONFIRMED);
-                ErrorKillCheck::Kept(attempt)
+                ErrorKillCheck::Proven(attempt)
             }
             ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {
                 ErrorKillCheck::Rerun

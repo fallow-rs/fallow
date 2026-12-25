@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
-use fallow_mutation_runner::mutation::{gate_measurements, split_control_run_failure};
+use fallow_mutation_runner::mutation::split_control_run_failure;
 use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
@@ -27,7 +27,7 @@ use fallow_output::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::report::{HumanStatus, Level, build_section_header, format_path, human_status_line};
+use crate::report::{Level, build_section_header, format_path};
 
 /// The `reason` of an unmatched path that does not exist.
 const UNMATCHED_NOT_FOUND: &str = "not-found";
@@ -360,6 +360,20 @@ fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
                     line,
                     " ({} over the mutant time cap)",
                     report.summary.mutant_time_capped
+                );
+            }
+            if label == "pending" && report.summary.unchecked_kills > 0 {
+                let _ = write!(
+                    line,
+                    " ({} with a kill that had no check)",
+                    report.summary.unchecked_kills
+                );
+            }
+            if label == "pending" && report.summary.no_passing_test > 0 {
+                let _ = write!(
+                    line,
+                    " ({} whose tests no longer pass without the mutant)",
+                    report.summary.no_passing_test
                 );
             }
         }
@@ -784,29 +798,6 @@ fn render_footer_lines(out: &mut String, report: &MutationReport) {
     }
 }
 
-/// Writes one threshold status line (`met`, `missed`, or `not measured`).
-fn write_minimum_line(out: &mut String, label: &str, measured: Option<f64>, minimum: f64) {
-    let minimum = if minimum == 0.0 { 0.0 } else { minimum };
-    let line = match measured {
-        Some(fraction) if fraction * 100.0 < minimum => {
-            human_status_line(HumanStatus::Failure, format!("{label} {minimum}%: missed"))
-                .red()
-                .bold()
-                .to_string()
-        }
-        Some(_) => human_status_line(HumanStatus::Ok, format!("{label} {minimum}%: met"))
-            .green()
-            .to_string(),
-        None => human_status_line(
-            HumanStatus::Inactive,
-            format!("{label} {minimum}%: not measured"),
-        )
-        .dimmed()
-        .to_string(),
-    };
-    let _ = writeln!(out, "{line}");
-}
-
 const NO_TESTS_LINE: &str = "No tests: Fallow found no test files, so no mutant can be killed.";
 
 /// The settings that select the test files of a run or a plan.
@@ -815,7 +806,6 @@ const NO_TESTS_HINT: &str = "  hint: name the test runner in `mutation.runner`. 
 /// The lines under the score line: the coverage, the empty states, the
 /// minimums and the runner facts.
 fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunReportOptions<'_>) {
-    let min_score = options.min_score;
     let min_coverage = options.min_coverage;
     let concurrency_source = options.concurrency_source;
     let counts = &report.summary.counts;
@@ -858,13 +848,7 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             let _ = writeln!(out, "{}", result.text(counts));
         }
     }
-    let (gate_score, gate_coverage) = gate_measurements(report);
-    if let Some(min_score) = min_score {
-        write_minimum_line(out, "Minimum score", gate_score, min_score);
-    }
-    if let Some(min_coverage) = min_coverage {
-        write_minimum_line(out, "Minimum coverage", gate_coverage, min_coverage);
-    }
+    minimums::write_minimums(out, report, options);
     let typecheck_not_run = report.runner.as_ref().is_some_and(|runner| {
         runner
             .notes
@@ -1543,6 +1527,8 @@ fn render_kill_matrix(out: &mut String, matrix: &MutationKillMatrix) {
 
 #[path = "mutation_human_header.rs"]
 mod header;
+#[path = "mutation_human_minimums.rs"]
+mod minimums;
 
 /// Renders the human report of a run.
 pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> String {
@@ -1964,13 +1950,5 @@ fn write_replay(out: &mut String, replay: &MutationReplayOutput) {
 }
 
 #[cfg(test)]
-mod reason_order_tests {
-    #[test]
-    fn the_reason_texts_follow_the_order_of_the_report() {
-        let codes: Vec<&str> = super::KEPT_REASON_TEXTS
-            .iter()
-            .map(|(code, _)| *code)
-            .collect();
-        assert_eq!(codes, fallow_output::MUTATION_KEEP_REASONS);
-    }
-}
+#[path = "mutation_human_tests.rs"]
+mod reason_order_tests;

@@ -20,7 +20,7 @@ fn only_the_retry_of_a_survivor_asks_for_runs_of_each_file_alone() {
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Survived);
     assert_eq!(isolate_flags(&spawner, "m1"), [false, true]);
 }
 
@@ -34,7 +34,7 @@ fn a_static_survivor_runs_once_without_runs_of_each_file_alone() {
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Survived);
     // The runs of each file alone of a static survivor cost as much as its
     // first run again, and the static survivor gets no retry (issue #5607).
     assert_eq!(isolate_flags(&spawner, "m1"), [false]);
@@ -96,7 +96,7 @@ fn survivor_then_isolated_kill(
 #[test]
 fn a_retry_kill_in_runs_of_each_file_alone_is_a_kill_after_a_control_of_its_file() {
     let (spawner, result) = survivor_then_isolated_kill(|_, run| Ok(default_control(run)));
-    assert_eq!(result.status, MutantStatus::Killed);
+    assert_eq!(result.status(), MutantStatus::Killed);
     assert!(
         result
             .flags
@@ -119,7 +119,7 @@ fn a_kill_in_runs_of_each_file_alone_that_its_file_control_repeats_is_no_kill() 
             Ok(default_control(run))
         }
     });
-    assert_eq!(result.status, MutantStatus::Survived);
+    assert_eq!(result.status(), MutantStatus::Survived);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn a_pass_in_a_shared_process_never_decides_a_mutant() {
     ] {
         let (runs, result) =
             shared_survivor(&config(1), move |run| run_result(run, status, killer));
-        assert_eq!(result.status, expected);
+        assert_eq!(result.status(), expected);
         assert_eq!(runs.len(), 2, "{expected:?}");
         assert_eq!(runs[0].shared_pass, SharedPass::IsolatedInRetry);
         assert_eq!(runs[1].shared_pass, SharedPass::IsolatedNow);
@@ -228,7 +228,7 @@ fn a_slow_error_kill_after_a_shared_pass_must_repeat() {
                 run_result(run, RunStatus::Survived, None)
             }
         });
-        assert_eq!(result.status, expected);
+        assert_eq!(result.status(), expected);
         assert_eq!(runs.len(), 3, "{expected:?}");
     }
 }

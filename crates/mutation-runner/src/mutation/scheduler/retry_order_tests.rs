@@ -53,7 +53,7 @@ fn a_clean_wide_retry_of_one_survivor_does_not_narrow_the_retry_of_another() {
     assert_eq!(retry_tests(&spawner, "m2"), vec![wide]);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn pending_under_budget(scope: RetryScope) -> usize {
     let outcome = run_schedule(&spawner, &plan(&refs), &config).expect("run");
     assert!(outcome.unretried.is_empty(), "{:?}", outcome.unretried);
     ids.iter()
-        .filter(|id| outcome.results[*id].status == MutantStatus::Pending)
+        .filter(|id| outcome.results[*id].status() == MutantStatus::Pending)
         .count()
 }
 

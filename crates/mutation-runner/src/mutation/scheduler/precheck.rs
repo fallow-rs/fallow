@@ -45,7 +45,7 @@ fn compile_error(job: Job) -> MutantOutcome {
         flags: fallow_types::flag_set!(MutantOutcomeFlags {
             STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
         }),
-        status: MutantStatus::CompileError,
+        verdict: super::MutantVerdict::without_killer(MutantStatus::CompileError),
         covering_tests,
         ..MutantOutcome::no_coverage()
     }

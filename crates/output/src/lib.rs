@@ -384,9 +384,9 @@ pub use fix::{
     serialize_fix_json_output,
 };
 pub use gate_outcomes::{
-    GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus,
-    duplication_threshold_outcome, error_severity_count, error_severity_outcome,
-    health_findings_outcome, with_gate_outcome_names,
+    GateAdjustment, GateAdjustmentReason, GateFile, GateFileReason, GateName, GateOutcome,
+    GateOutcomes, GateStatus, duplication_threshold_outcome, error_severity_count,
+    error_severity_outcome, health_findings_outcome, with_gate_outcome_names,
 };
 pub use grouped_output::{ResultGroup, health_signal_header_part};
 pub use health::{
@@ -527,33 +527,35 @@ pub use markdown_prose::{
     unwrap_code_spans,
 };
 pub use mutation::{
-    DUPLICATE_TEST_IDS_CODE, IGNORED_STATIC_REASON, MUTANT_TIME_CAP_REASON, MUTATION_ID_EPOCH,
-    MUTATION_INSPECT_SCHEMA_VERSION, MUTATION_KEEP_REASONS, MUTATION_PLAN_SCHEMA_VERSION,
-    MUTATION_SCHEMA_VERSION, MUTATION_TASKS_SCHEMA_VERSION, MutantAttempt, MutantChange,
-    MutantEquivalenceHint, MutantFailureKind, MutantLocation, MutantResult, MutantStatus,
-    MutantTestReach, MutantTimeoutCause, MutationBaselineFailure, MutationCacheOutput,
-    MutationCompare, MutationCompareChange, MutationCompareMutant, MutationCompletion,
-    MutationCompletionStatus, MutationFunctionResult, MutationIncompleteReason,
-    MutationInspectCode, MutationInspectOutput, MutationInspectSchemaVersion,
-    MutationInspectStatus, MutationKeptByOutput, MutationKillMatrix, MutationKillMatrixStatus,
-    MutationKillMatrixTarget, MutationKillMatrixTargetMode, MutationKillMatrixTargetStatus,
-    MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile, MutationPlanMutant,
-    MutationPlanOutput, MutationPlanRunner, MutationPlanSchemaVersion, MutationReachAudit,
-    MutationReachSelectionMode, MutationReachSelectionOutput, MutationReachSelectionSource,
-    MutationReachViolation, MutationRecheck, MutationRecheckMutant, MutationRecheckOutcome,
-    MutationReport, MutationResumeOutput, MutationRetryScopeOutput, MutationRunFinding,
-    MutationRunnerOutput, MutationRuntimeOutput, MutationSchemaVersion, MutationScopeKind,
-    MutationScopeOutput, MutationSkippedFile, MutationSourceKey, MutationStaleReason,
-    MutationStatusCounts, MutationSummary, MutationTargetOnlyKill, MutationTask,
-    MutationTaskCoveringFile, MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope,
-    MutationTasksSummary, MutationTestKillRow, MutationTestRunFactsOutput, MutationTimings,
-    MutationTypecheckOutput, MutationTypecheckSkip, MutationTypecheckSkipReason,
-    MutationUnmatchedPath, MutationUnplannedEdge, MutationVerdict, MutationVerdictInput,
-    MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion, MutationWorkerChecks,
-    MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck, SAMPLED_OUT_REASON,
-    SKIPPED_TESTS_CODE, UNRELIABLE_BASELINE_CODE, mutation_run_has_no_result,
-    serialize_mutation_inspect_json_output, serialize_mutation_json_output,
-    serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
+    DUPLICATE_TEST_IDS_CODE, IGNORED_STATIC_REASON, INTERRUPTED_REASON, MUTANT_TIME_CAP_REASON,
+    MUTATION_ID_EPOCH, MUTATION_INSPECT_SCHEMA_VERSION, MUTATION_KEEP_REASONS,
+    MUTATION_PLAN_SCHEMA_VERSION, MUTATION_SCHEMA_VERSION, MUTATION_TASKS_SCHEMA_VERSION,
+    MutantAttempt, MutantChange, MutantEquivalenceHint, MutantFailureKind, MutantLocation,
+    MutantResult, MutantStatus, MutantTestReach, MutantTimeoutCause, MutationBaselineFailure,
+    MutationCacheOutput, MutationCompare, MutationCompareChange, MutationCompareMutant,
+    MutationCompletion, MutationCompletionStatus, MutationFunctionResult, MutationGateMeasurements,
+    MutationIncompleteReason, MutationInspectCode, MutationInspectOutput,
+    MutationInspectSchemaVersion, MutationInspectStatus, MutationKeptByOutput, MutationKillMatrix,
+    MutationKillMatrixStatus, MutationKillMatrixTarget, MutationKillMatrixTargetMode,
+    MutationKillMatrixTargetStatus, MutationPlanCountsOutput, MutationPlanDisposition,
+    MutationPlanFile, MutationPlanMutant, MutationPlanOutput, MutationPlanRunner,
+    MutationPlanSchemaVersion, MutationReachAudit, MutationReachSelectionMode,
+    MutationReachSelectionOutput, MutationReachSelectionSource, MutationReachViolation,
+    MutationRecheck, MutationRecheckMutant, MutationRecheckOutcome, MutationReport,
+    MutationResumeOutput, MutationRetryScopeOutput, MutationRunFinding, MutationRunnerOutput,
+    MutationRuntimeOutput, MutationSchemaVersion, MutationScopeKind, MutationScopeOutput,
+    MutationSkippedFile, MutationSourceKey, MutationStaleReason, MutationStatusCounts,
+    MutationSummary, MutationTargetOnlyKill, MutationTask, MutationTaskCoveringFile,
+    MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
+    MutationTestKillRow, MutationTestRunFactsOutput, MutationTimings, MutationTypecheckOutput,
+    MutationTypecheckSkip, MutationTypecheckSkipReason, MutationUnmatchedPath,
+    MutationUnplannedEdge, MutationVerdict, MutationVerdictInput, MutationVerdictJoin,
+    MutationVerdictKind, MutationVerdictSchemaVersion, MutationWorkerChecks, MutationWorkerModeUse,
+    MutationWorkerModes, MutationWorktreeCheck, NO_PASSING_TEST_REASON, SAMPLED_OUT_REASON,
+    SKIPPED_TESTS_CODE, TIME_BUDGET_REASON, UNPROVEN_KILL_CODE, UNRELIABLE_BASELINE_CODE,
+    mutation_run_has_no_result, serialize_mutation_inspect_json_output,
+    serialize_mutation_json_output, serialize_mutation_plan_json_output,
+    serialize_mutation_tasks_json_output,
 };
 pub use mutation_cause::{
     MutantCause, MutantCauseKind, MutantCauseWanted, MutationSurvivorCausesOutput,
@@ -699,8 +701,9 @@ pub use type_aware_envelopes::{
 };
 pub use unified_diff::{DiffEvent, DiffFileHeader, UnifiedDiffEvents, unified_diff_events};
 pub use verdict_facts::{
-    BaselineVerdict, EmptyScope, GateVerdict, GateVerdictFile, RequestVerdict, gate_number_text,
-    read_baseline_verdict, read_gate_verdicts, read_request_verdicts,
+    BaselineVerdict, EmptyScope, GateVerdict, GateVerdictFile, RequestVerdict,
+    gate_adjustment_text, gate_number_text, read_baseline_verdict, read_gate_adjustment,
+    read_gate_verdicts, read_request_verdicts,
 };
 pub use walkthrough_render::{
     MAX_CONTRACT_MEMBERS, WalkthroughAccounting, cap_member_list, cap_names, clean_decision_fact,

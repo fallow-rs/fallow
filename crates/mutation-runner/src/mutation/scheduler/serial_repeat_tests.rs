@@ -127,7 +127,7 @@ impl Case {
     fn check(&self, id: &str, status: MutantStatus, runs: usize) {
         assert!(self.reran_from_journal.is_empty());
         let result = &self.outcome.results[id];
-        assert_eq!(result.status, status, "{id}");
+        assert_eq!(result.status(), status, "{id}");
         assert_eq!(self.runs[id], runs, "{id}");
         let kept = matches!(status, Killed | Survived) && {
             // A survivor that lost a late kill is no stored result.
@@ -136,7 +136,7 @@ impl Case {
         assert_eq!(self.journaled.iter().any(|entry| entry == id), kept, "{id}");
         assert_eq!(self.outcome.cache_keys.contains_key(id), kept, "{id}");
         if status == Killed {
-            assert!(result.killed_by.is_some(), "{id}");
+            assert!(result.killed_by().is_some(), "{id}");
         }
     }
 }
@@ -216,7 +216,7 @@ fn an_error_kill_that_does_not_repeat_makes_the_other_kills_of_its_file_doubtful
         2,
         &[("m1", &[ErrorKill(T1), Pass]), ("m2", &[Kill(T1), Pass])],
     );
-    assert_eq!(case.outcome.results["m1"].status, Flaky);
+    assert_eq!(case.outcome.results["m1"].status(), Flaky);
     case.check("m2", Flaky, 2);
 }
 
@@ -238,7 +238,7 @@ fn a_doubtful_kill_of_a_retry_with_no_time_for_its_repeat_is_unretried() {
         }
     });
     let m2 = &case.outcome.results["m2"];
-    assert_eq!(m2.status, Killed);
+    assert_eq!(m2.status(), Killed);
     assert!(!m2.flags.contains(MutantOutcomeFlags::RETRIED));
     assert_eq!(case.outcome.unretried, ["m2"]);
     assert!(!case.journaled.contains(&"m2".to_owned()));

@@ -20,11 +20,12 @@ use std::time::{Duration, Instant};
 use fallow_output::MutantStatus;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::kill::KillState;
 use super::kill_order::KillOrder;
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
 use super::{
-    Attempt, DryRunFacts, Job, Phase, ScheduleConfig, ScheduleError, ScheduleOutcome, SchedulePlan,
-    Worker, split,
+    Attempt, DryRunFacts, Job, MutantVerdict, Phase, ScheduleConfig, ScheduleError,
+    ScheduleOutcome, SchedulePlan, Worker, split,
 };
 
 /// What the cap left out of the run of one mutant.
@@ -47,8 +48,9 @@ pub struct CappedMutant {
 struct TimeCap {
     cap_ms: u64,
     /// The covering tests of each staged job that ended before its last
-    /// stage. The phase records such a job with the tests that ran.
-    covering: Mutex<FxHashMap<String, Vec<String>>>,
+    /// stage, and what its run left out. The phase records such a job with the
+    /// tests that ran.
+    covering: Mutex<FxHashMap<String, (Vec<String>, CappedMutant)>>,
 }
 
 impl TimeCap {
@@ -57,17 +59,36 @@ impl TimeCap {
         job.estimate_ms > self.cap_ms && job.part.is_none() && job.targets.is_empty()
     }
 
+    /// What a run of only `tests_run` tests of `job` leaves out.
+    const fn left_out(&self, job: &Job, tests_run: usize) -> CappedMutant {
+        CappedMutant {
+            covering_tests: job.tests.len(),
+            tests_run,
+            estimated_test_ms: job.estimate_ms,
+            cap_ms: self.cap_ms,
+        }
+    }
+
     /// Lists each covering test of a staged job that ended early in the
     /// report, also after the retry of a timeout, which runs the tests that
     /// ran.
+    ///
+    /// The retry of a kill that is no evidence (issue #7324) also runs only
+    /// these tests. When they detect nothing, the mutant is `pending`, because
+    /// the other covering tests did not run.
     fn restore_covering(&self, outcome: &mut ScheduleOutcome) {
         let Ok(covering) = self.covering.lock() else {
             return;
         };
-        for (id, tests) in covering.iter() {
+        for (id, (tests, capped)) in covering.iter() {
             if let Some(result) = outcome.results.get_mut(id) {
                 result.covering_tests.clone_from(tests);
                 result.covering_tests.sort_unstable();
+                if continues(result.status()) {
+                    result.verdict = MutantVerdict::without_killer(MutantStatus::Pending);
+                    outcome.capped.insert(id.clone(), *capped);
+                    outcome.cache_keys.remove(id);
+                }
             }
         }
     }
@@ -235,19 +256,14 @@ impl Phase<'_> {
             ran.extend(stage_job.tests);
             merged = merge(merged, attempt);
             survived |= merged.status == MutantStatus::Survived;
-            if !continues(merged.status) || rest.is_empty() {
+            if !(continues(merged.status) || merged.is_not_run()) || rest.is_empty() {
                 break;
             }
             let ran_estimate = narrowed(self.facts, job, ran.clone()).estimate_ms;
             match stage_budget(cap.cap_ms, spent_ms, ran_estimate) {
                 Some(next) => budget_ms = next,
                 None => {
-                    capped = Some(CappedMutant {
-                        covering_tests: job.tests.len(),
-                        tests_run: ran.len(),
-                        estimated_test_ms: job.estimate_ms,
-                        cap_ms: cap.cap_ms,
-                    });
+                    capped = Some(cap.left_out(job, ran.len()));
                     break;
                 }
             }
@@ -258,13 +274,14 @@ impl Phase<'_> {
             // journal and the retry reserve see `pending` instead of a
             // partial survivor (#6118).
             merged.status = MutantStatus::Pending;
+            merged.kill = KillState::NONE;
             merged.dropped_tests.clear();
             merged.flags = merged.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
             merged.flags = merged.flags.without(AttemptFlags::SETTLED);
             merged.capped = Some(Box::new(facts));
             return Ok((job.clone(), merged));
         }
-        if survived && continues(merged.status) {
+        if survived && (continues(merged.status) || merged.is_not_run()) {
             merged.status = MutantStatus::Survived;
             merged.flags = merged.flags.without(AttemptFlags::SETTLED);
         }
@@ -273,7 +290,8 @@ impl Phase<'_> {
         }
         merged.flags = merged.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
         if let Ok(mut covering) = cap.covering.lock() {
-            covering.insert(job.id.clone(), job.tests.clone());
+            let left_out = cap.left_out(job, ran.len());
+            covering.insert(job.id.clone(), (job.tests.clone(), left_out));
         }
         let mut partial = narrowed(self.facts, job, ran);
         partial.flags = partial
@@ -299,6 +317,13 @@ impl Phase<'_> {
 /// status and the killer come from the last stage, the finding from the last
 /// stage that has one.
 fn merge(merged: Attempt, stage: Attempt) -> Attempt {
+    // A stage whose tests each fail with no active mutant does not make up for
+    // a stage whose tests did not run.
+    let status = if merged.is_not_run() && stage.kill == KillState::NoTest {
+        MutantStatus::Pending
+    } else {
+        stage.status
+    };
     let mut killing_tests = merged.killing_tests;
     killing_tests.extend(stage.killing_tests);
     killing_tests.sort_unstable();
@@ -306,6 +331,7 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
     let mut dropped_tests = merged.dropped_tests;
     dropped_tests.extend(stage.dropped_tests);
     Attempt {
+        status,
         killing_tests,
         dropped_tests,
         flags: stage

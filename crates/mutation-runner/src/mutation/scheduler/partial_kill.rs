@@ -133,11 +133,7 @@ impl Worker<'_> {
             return Ok(PartialCheck::Dropped);
         }
         if reserve::expired(self.config) {
-            return Ok(PartialCheck::Rerun(Attempt::decided(
-                MutantStatus::Pending,
-                None,
-                None,
-            )));
+            return Ok(PartialCheck::Rerun(Attempt::unchecked_kill()));
         }
         let wide = widened(facts, job, missing);
         self.attempt_tests(&wide, caps, bail)

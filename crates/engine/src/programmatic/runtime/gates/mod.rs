@@ -256,6 +256,7 @@ pub fn regression_outcome(
             // A pass records no tolerance, matching `regression.tolerance`,
             // which is null on the same outcome.
             threshold: None,
+            observed_adjustment: None,
             threshold_label: None,
             files: Vec::new(),
         },
@@ -274,6 +275,7 @@ pub fn regression_outcome(
             // the reader cannot make. `allowed_delta` mirrors the gate's own
             // rule, so the two numbers are the ones the gate compared.
             threshold: Some(tolerance.allowed_delta(*baseline_total)),
+            observed_adjustment: None,
             // The spelling the user passed, so the unit survives onto the
             // grouped envelope, which carries no `regression` object to read
             // `tolerance_kind` from.

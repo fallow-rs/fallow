@@ -309,13 +309,13 @@ fn overlay_entry(
     }
     match context.results {
         Some(results) => match results.get(spec_id) {
-            Some(result) => match run_status(result.status) {
+            Some(result) => match run_status(result.status()) {
                 Ok(status) => (
                     status,
                     None,
                     Some(overlay_facts(
                         overlay,
-                        result.killed_by.clone(),
+                        result.killed_by().cloned(),
                         result.covering_tests.clone(),
                     )),
                 ),
@@ -423,6 +423,7 @@ pub fn split<'p>(
 
 #[cfg(test)]
 mod tests {
+    use super::super::scheduler::{Killers, MutantVerdict, SettledVerdict};
     use super::*;
 
     fn entry(id: &str, source: &str) -> String {
@@ -515,8 +516,13 @@ mod tests {
 
     fn overlay_outcome(status: MutantStatus, killed_by: Option<&str>) -> OverlayOutcome {
         OverlayOutcome {
-            status,
-            killed_by: killed_by.map(str::to_owned),
+            verdict: MutantVerdict::Settled(SettledVerdict::from_store(
+                status,
+                Killers {
+                    killed_by: killed_by.map(str::to_owned),
+                    ..Killers::default()
+                },
+            )),
             covering_tests: vec!["test/limit.test.ts::checks".to_owned()],
             cached: false,
             resumed: false,

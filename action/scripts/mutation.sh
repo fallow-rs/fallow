@@ -97,6 +97,14 @@ report_score() {
     then (.summary.score * 1000 | round) / 10 | tostring else "" end' "$1" 2> /dev/null || true
 }
 
+# Prints the value in percent that the gate entry $1 of the report $2 compared
+# with its minimum, or nothing. This value can be lower than the summary score.
+# It rounds down, so a value below the minimum does not look equal to it.
+gate_observed() {
+  jq -r --arg gate "$1" '.gate_outcomes[$gate].observed
+    | if type == "number" then (. * 10 | floor) / 10 | tostring else "" end' "$2" 2> /dev/null || true
+}
+
 run_step() {
   export FALLOW_MUTATION_OUT_DIR="${FALLOW_ARTIFACTS_DIR:-.}"
   fallow_mutation_check_artifacts "$FALLOW_MUTATION_OUT_DIR" || return 2
@@ -208,8 +216,8 @@ gate_step() {
     gate-failed)
       local score="" coverage="" score_failed=false coverage_failed=false
       if [ -n "${FALLOW_MUTATION_RESULTS_FILE:-}" ] && [ -f "$FALLOW_MUTATION_RESULTS_FILE" ]; then
-        score=$(report_score "$FALLOW_MUTATION_RESULTS_FILE")
-        coverage=$(jq -r 'if (.summary.coverage | type) == "number" then ((.summary.coverage * 1000 | floor) / 10 | tostring) else "" end' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)
+        score=$(gate_observed mutation-min-score "$FALLOW_MUTATION_RESULTS_FILE")
+        coverage=$(gate_observed mutation-min-coverage "$FALLOW_MUTATION_RESULTS_FILE")
         [ "$(jq -r '.gate_outcomes["mutation-min-score"].status // ""' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)" = "fail" ] && score_failed=true
         [ "$(jq -r '.gate_outcomes["mutation-min-coverage"].status // ""' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)" = "fail" ] && coverage_failed=true
       fi

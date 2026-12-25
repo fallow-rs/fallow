@@ -107,7 +107,7 @@ fn an_unsettled_timeout_whose_doubled_retry_survives_confirms_as_survived() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
 
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Survived);
+    assert_eq!(result.status(), MutantStatus::Survived);
     assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     let statuses: Vec<MutantStatus> = result.attempts.iter().map(|a| a.status).collect();
     assert_eq!(
@@ -163,8 +163,11 @@ fn a_watchdog_timeout_whose_retry_survives_widens_confirmation_and_can_kill_with
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
 
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killed_by.as_deref(), Some(tid("t2_extra").as_str()));
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(
+        result.killed_by().map(String::as_str),
+        Some(tid("t2_extra").as_str())
+    );
     assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     let runs = spawner.runs();
     assert_eq!(runs.len(), 3);
@@ -293,7 +296,7 @@ fn an_error_kill_under_load_whose_control_reproduces_failure_is_not_killed() {
     cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
-    assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
     assert!(
         outcome
             .baseline_failures
@@ -661,7 +664,7 @@ fn an_assertion_kill_by_another_test_confirms_an_error_kill() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert_eq!(outcome.results["m2"].killed_by().cloned(), Some(tid("t2")));
     assert_eq!(m2_runs.load(Ordering::SeqCst), 2, "no added run");
     assert!(journal.ids().contains(&"m2".to_owned()));
 }
@@ -704,8 +707,8 @@ fn a_repeated_error_of_one_of_two_killers_confirms_the_kill() {
         let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
         let result = &outcome.results["m2"];
-        assert_eq!(result.status, MutantStatus::Killed, "{repeated}");
-        assert_eq!(result.killed_by, Some(tid(repeated)));
+        assert_eq!(result.status(), MutantStatus::Killed, "{repeated}");
+        assert_eq!(result.killed_by().cloned(), Some(tid(repeated)));
         assert_eq!(result.covering_tests, [tid("t1"), tid("t2"), tid("t3")]);
         assert_eq!(result.attempts.len(), 3);
         let last_run = m2_runs.lock().expect("runs").pop();
@@ -823,7 +826,7 @@ fn two_error_killers_without_a_deciding_run_keep_both_runs() {
     let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
 
     let result = &outcome.results["m2"];
-    assert_eq!(result.status, MutantStatus::Flaky);
+    assert_eq!(result.status(), MutantStatus::Flaky);
     assert_eq!(result.duration_ms, Some(3000));
     assert_eq!(result.attempts.len(), 2);
     assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
@@ -865,11 +868,7 @@ fn incomplete_first_matrix_error_kill_is_not_journaled_as_complete_on_retry() {
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
 
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
-    assert!(
-        !outcome.results["m2"]
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    );
+    assert!(!outcome.results["m2"].is_matrix_complete());
     assert!(
         !journal.ids().contains(&"m2".to_owned()),
         "incomplete first matrix run must not be journaled as complete"
@@ -1093,7 +1092,7 @@ fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_o
     let reloaded_ok = open_cache(tmp_ok.path());
     let key = &outcome_ok.cache_keys["m1"];
     let cached = reloaded_ok.get("m1", key).expect("cached survivor");
-    assert_eq!(cached.status, MutantStatus::Survived);
+    assert_eq!(cached.status(), MutantStatus::Survived);
 }
 
 /// A request lists the fast test `t2` before the slow test `t1`, and the runner
@@ -1147,6 +1146,6 @@ fn the_control_run_of_an_error_kill_has_no_later_test_of_its_file() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
     assert_eq!(spawner.runs()[0].1.test_ids, ["t3", "t2", "t1"].map(tid));
     let controls = spawner.controls();
-    let (_, control) = controls.last().expect("a control run");
+    let (_, control) = controls.get(1).expect("a control run after the self-check");
     assert_eq!(control.test_ids, ["t2", "t1"].map(tid));
 }

@@ -48,6 +48,9 @@ pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
 /// The code of the run finding for a run whose tests failed with no active
 /// mutant after they passed in the dry run.
 pub const UNRELIABLE_BASELINE_CODE: &str = "unreliable-baseline";
+/// The code of the run finding for a mutant whose killing test also fails with
+/// no active mutant, so the kill is no evidence.
+pub const UNPROVEN_KILL_CODE: &str = "unproven-kill";
 
 crate::wire::report_version!(MutationSchemaVersion);
 
@@ -97,6 +100,18 @@ pub enum MutantStatus {
 /// The `pending_reason` of a mutant that the `--mutants-per-line` limit left
 /// out of the plan.
 pub const SAMPLED_OUT_REASON: &str = "sampled-out";
+
+/// The `pending_reason` of a mutant that a test killed with an error, when the
+/// time budget ended before a control run of the test.
+pub const TIME_BUDGET_REASON: &str = "time-budget";
+
+/// The `pending_reason` of a mutant that a test killed with an error, when a
+/// signal ended the run before a control run of the test.
+pub const INTERRUPTED_REASON: &str = "interrupted";
+
+/// The `pending_reason` of a mutant that did not run, because no covering test
+/// passes with no active mutant any more.
+pub const NO_PASSING_TEST_REASON: &str = "no-passing-test";
 
 /// The `pending_reason` of a mutant that reached `--mutant-time-cap` with no
 /// kill.
@@ -258,6 +273,25 @@ impl MutationStatusCounts {
         let executed = detected.saturating_add(self.survived);
         (executed > 0).then(|| detected as f64 / executed as f64)
     }
+
+    /// [`Self::score`] with `more` survivors.
+    #[must_use]
+    pub fn score_with_survivors(mut self, more: usize) -> Option<f64> {
+        self.survived = self.survived.saturating_add(more);
+        self.score()
+    }
+}
+
+/// The values that the mutation gates compare, each a fraction from 0 to 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MutationGateMeasurements {
+    /// The score, with each mutant of `unproven_kills` as a survivor.
+    pub score: Option<f64>,
+    /// The coverage.
+    pub coverage: Option<f64>,
+    /// The mutants with an `unproven-kill` error. [`MutationSummary::score`]
+    /// leaves them out.
+    pub unproven_kills: usize,
 }
 
 /// Whether the result is conclusive.
@@ -489,9 +523,13 @@ pub struct MutantResult {
     /// the plan. `mutant-time-cap`: the measured test time of the mutant
     /// reached `--mutant-time-cap` before each covering test ran, and the
     /// tests that ran did not kill the mutant; `tests_run`,
-    /// `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A
-    /// mutant that the mutant limit or the time budget left out has no
-    /// reason.
+    /// `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost.
+    /// `time-budget` and `interrupted`: a test killed the mutant with an error
+    /// that is no assertion failure, and the time budget or a signal ended the
+    /// run before a control run showed that the test passes without the mutant.
+    /// `no-passing-test`: the mutant did not run, because no covering test
+    /// passes with no active mutant any more. A mutant that the mutant limit
+    /// or the time budget left out has no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_reason: Option<String>,
     /// The covering tests that ran for a `mutant-time-cap` mutant: the first
@@ -839,6 +877,17 @@ pub struct MutationSummary {
     /// The `pending` mutants that reached `--mutant-time-cap` with no kill.
     /// They are part of `counts.pending`.
     pub mutant_time_capped: usize,
+    /// The `pending` mutants with the `pending_reason` `time-budget` or
+    /// `interrupted`: a test killed each of them with an error, and no control
+    /// run shows that the test passes without the mutant. They are part of
+    /// `counts.pending`, so they are not in `score`. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchecked_kills: usize,
+    /// The `pending` mutants with the `pending_reason` `no-passing-test`. They
+    /// are part of `counts.pending`, so they are not in `score`. Absent when
+    /// zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub no_passing_test: usize,
     /// The `timeout` mutants with the `timeout_cause` `clock`. They are part
     /// of `counts.timeout` and count as detected in `score`. Host load can
     /// cause a clock timeout, so this count shows how much of the score
@@ -874,6 +923,7 @@ impl MutationSummary {
         let mut counts = MutationStatusCounts::default();
         let (mut covered, mut uncovered) = (0usize, 0usize);
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
+        let (mut unchecked_kills, mut no_passing_test) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
         let mut killed_by_error = 0usize;
         let mut crashes = 0usize;
@@ -904,6 +954,8 @@ impl MutationSummary {
                 match result.pending_reason.as_deref() {
                     Some(SAMPLED_OUT_REASON) => sampled_out += 1,
                     Some(MUTANT_TIME_CAP_REASON) => mutant_time_capped += 1,
+                    Some(TIME_BUDGET_REASON | INTERRUPTED_REASON) => unchecked_kills += 1,
+                    Some(NO_PASSING_TEST_REASON) => no_passing_test += 1,
                     _ => {}
                 }
             }
@@ -931,6 +983,8 @@ impl MutationSummary {
             coverage: ratio(covered, covered + uncovered),
             sampled_out,
             mutant_time_capped,
+            unchecked_kills,
+            no_passing_test,
             clock_timeouts,
             crashes,
             killed_by_error,
@@ -1027,7 +1081,8 @@ pub struct MutationRunFinding {
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
     /// `static-map-miss`, `test-files-not-discovered`,
     /// `typecheck-before-tests-failed`, `typecheck-failed`,
-    /// `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
+    /// `unproven-kill`, `unreliable-baseline`, `worktree-changed` or
+    /// `worktree-check-failed`.
     pub code: String,
     /// A description.
     pub message: String,
@@ -1039,37 +1094,9 @@ pub struct MutationRunFinding {
     pub stderr_tail: Option<String>,
 }
 
-/// The wall time of each phase, and the summed worker time of the wide
-/// survivor retries, in milliseconds.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationTimings {
-    /// The analysis and the plan.
-    pub plan_ms: u64,
-    /// The companion install, the run directory, and the first `init`.
-    pub setup_ms: u64,
-    /// The first dry run: the test files without dry-run facts in the
-    /// cache. Near zero when each file had stored facts.
-    pub dry_run_ms: u64,
-    /// The mutant runs. The type check before the tests
-    /// (`--typecheck=all`) counts in `typecheck_ms` only.
-    pub mutants_ms: u64,
-    /// The second runs of survived and timed-out mutants.
-    pub retry_ms: u64,
-    /// Summed worker time, not wall time. It covers the survivor retries
-    /// that ran each passing test of their test files, not only the
-    /// covering tests. It can be larger than `retry_ms` when more than one
-    /// worker runs retries. A retry that ran as parts on more workers
-    /// counts its wall time. Zero when no such retry ran.
-    pub retry_wide_worker_ms: u64,
-    /// The overlay pass for authored edits without a switch host. Zero when
-    /// no overlay run happened.
-    #[serde(default)]
-    pub overlay_ms: u64,
-    /// The type check of the mutants, before and after their tests. Zero
-    /// when the run did not check them.
-    pub typecheck_ms: u64,
-}
+#[path = "mutation_timings.rs"]
+mod mutation_timings;
+pub use mutation_timings::{MutationTimings, MutationTypecheckSkip};
 
 /// Why the type check did not check a survivor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1088,16 +1115,6 @@ pub enum MutationTypecheckSkipReason {
     /// The checker cannot read the file type: a Vue, Svelte or Astro
     /// component file.
     UnsupportedFile,
-}
-
-/// The number of survivors with one skip reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationTypecheckSkip {
-    /// Why the type check did not check these survivors.
-    pub reason: MutationTypecheckSkipReason,
-    /// The number of survivors.
-    pub count: usize,
 }
 
 /// The type check of the mutants (`--typecheck`).

@@ -9,6 +9,7 @@ use super::super::super::protocol::{
     TestStatus, UnhandledError,
 };
 use super::super::clock::Clock as _;
+use super::super::kill::{Killers, SettledVerdict};
 use super::super::stored::overlay_entry_id;
 use super::{
     CachedResult, FakeClock, FakeJournal, FakeSpawner, MutantStatus, OutcomeJournal, ResultLookup,
@@ -245,8 +246,8 @@ fn overlay_runs_after_last_switch_retry_and_removes_file() {
     );
 
     let result = &outcome.overlay_results["a-first"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killed_by, Some(tid("t1")));
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(result.killed_by().cloned(), Some(tid("t1")));
     assert_eq!(result.covering_tests, vec![tid("t1"), tid("t2")]);
 }
 
@@ -320,7 +321,7 @@ fn overlay_pass_respects_concurrency_and_entry_id_order() {
         outcome
             .overlay_results
             .values()
-            .all(|r| r.status == MutantStatus::Killed)
+            .all(|r| r.status() == MutantStatus::Killed)
     );
 
     // With concurrency 1, order is strictly 0, 1, 2.
@@ -390,7 +391,7 @@ fn deadline_and_mutant_time_cap_give_pending_without_spawning() {
 
     let outcome = run_schedule(&spawner, &p, &cfg).expect("schedule");
     assert_eq!(tracker.count(), 0);
-    assert_eq!(outcome.overlay_results["a"].status, MutantStatus::Pending);
+    assert_eq!(outcome.overlay_results["a"].status(), MutantStatus::Pending);
 
     // Mutant time cap lower than estimate also gives pending with 0 overlay spawns.
     let cap_tracker = Arc::new(OverlayTracker::default());
@@ -411,7 +412,7 @@ fn deadline_and_mutant_time_cap_give_pending_without_spawning() {
     let cap_outcome = run_schedule(&cap_spawner, &p, &cap_cfg).expect("schedule");
     assert_eq!(cap_tracker.count(), 0);
     assert_eq!(
-        cap_outcome.overlay_results["a"].status,
+        cap_outcome.overlay_results["a"].status(),
         MutantStatus::Pending
     );
 }
@@ -452,7 +453,7 @@ fn unfinished_confirmation_and_budget_timeout_become_pending() {
     cfg.clock = clock;
     let outcome = run_schedule(&spawner, &p, &cfg).expect("schedule");
     assert_eq!(tracker.count(), 1);
-    assert_eq!(outcome.overlay_results["a"].status, MutantStatus::Pending);
+    assert_eq!(outcome.overlay_results["a"].status(), MutantStatus::Pending);
 
     // Global deadline expiry during overlay dry_run returns Pending, NOT Timeout.
     let clock2 = FakeClock::new();
@@ -479,7 +480,10 @@ fn unfinished_confirmation_and_budget_timeout_become_pending() {
     cfg2.clock = clock2;
     let outcome2 = run_schedule(&budget_timeout_spawner, &p, &cfg2).expect("schedule");
     assert_eq!(track2.count(), 1, "no doubled retry on budget expiry");
-    assert_eq!(outcome2.overlay_results["a"].status, MutantStatus::Pending);
+    assert_eq!(
+        outcome2.overlay_results["a"].status(),
+        MutantStatus::Pending
+    );
 }
 
 #[test]
@@ -507,7 +511,7 @@ fn watchdog_timeout_retries_with_doubled_limit_then_reports_timeout() {
     let outcome = run_schedule(&spawner, &p, &overlay_config(1, dir.path())).expect("schedule");
 
     let result = &outcome.overlay_results["a"];
-    assert_eq!(result.status, MutantStatus::Timeout);
+    assert_eq!(result.status(), MutantStatus::Timeout);
     assert!(result.retried);
     assert_eq!(result.cache_key, None);
     let overlay_waits: Vec<Duration> = spawner
@@ -561,7 +565,7 @@ fn survivor_retry_confirms_or_marks_flaky() {
     cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
     let outcome = run_schedule(&agree_spawner, &p, &cfg).expect("schedule");
     let res = &outcome.overlay_results["a"];
-    assert_eq!(res.status, MutantStatus::Survived);
+    assert_eq!(res.status(), MutantStatus::Survived);
     assert!(res.retried);
     assert!(res.cache_key.is_some());
     assert_eq!(
@@ -604,7 +608,7 @@ fn survivor_retry_confirms_or_marks_flaky() {
     flaky_cfg.journal = Some(Arc::clone(&flaky_journal) as Arc<dyn OutcomeJournal>);
     let flaky_outcome = run_schedule(&flaky_spawner, &p, &flaky_cfg).expect("schedule");
     let flaky_res = &flaky_outcome.overlay_results["a"];
-    assert_eq!(flaky_res.status, MutantStatus::Flaky);
+    assert_eq!(flaky_res.status(), MutantStatus::Flaky);
     assert!(flaky_res.retried);
     assert_eq!(flaky_res.cache_key, None);
     assert!(flaky_journal.ids().is_empty());
@@ -624,10 +628,13 @@ fn cache_hit_resume_and_non_cacheable_import_change() {
         (
             key,
             CachedResult {
-                status: MutantStatus::Killed,
-                killed_by: Some(tid("t1")),
-                killing_tests: Vec::new(),
-                kill_matrix_complete: false,
+                verdict: SettledVerdict::from_store(
+                    MutantStatus::Killed,
+                    Killers {
+                        killed_by: Some(tid("t1")),
+                        ..Killers::default()
+                    },
+                ),
                 duration_ms: None,
                 retried: false,
                 timeout_cause: None,
@@ -655,7 +662,7 @@ fn cache_hit_resume_and_non_cacheable_import_change() {
     let outcome = run_schedule(&cache_spawner, &p, &cfg).expect("schedule");
     assert_eq!(cache_track.count(), 0);
     let cached = &outcome.overlay_results["a"];
-    assert_eq!(cached.status, MutantStatus::Killed);
+    assert_eq!(cached.status(), MutantStatus::Killed);
     assert!(cached.cached);
     assert!(!cached.resumed);
 
@@ -703,10 +710,13 @@ fn resume_journal_skips_completed_overlays() {
         (
             key,
             CachedResult {
-                status: MutantStatus::Survived,
-                killed_by: None,
-                killing_tests: Vec::new(),
-                kill_matrix_complete: false,
+                verdict: SettledVerdict::from_store(
+                    MutantStatus::Survived,
+                    Killers {
+                        killed_by: None,
+                        ..Killers::default()
+                    },
+                ),
                 duration_ms: None,
                 retried: true,
                 timeout_cause: None,
@@ -742,11 +752,11 @@ fn resume_journal_skips_completed_overlays() {
     assert_eq!(res_track.count(), 1, "only second overlay spawns");
     assert!(resume_outcome.overlay_results["a"].resumed);
     assert_eq!(
-        resume_outcome.overlay_results["a"].status,
+        resume_outcome.overlay_results["a"].status(),
         MutantStatus::Survived
     );
     assert_eq!(
-        resume_outcome.overlay_results["b"].status,
+        resume_outcome.overlay_results["b"].status(),
         MutantStatus::Killed
     );
     assert_eq!(journal.ids(), vec![overlay_entry_id(&ov2.patch_sha256)]);
@@ -788,8 +798,11 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_findings() {
     });
     let load_fail =
         run_schedule(&load_fail_spawner, &p, &overlay_config(1, dir.path())).expect("schedule");
-    assert_eq!(load_fail.overlay_results["a"].status, MutantStatus::Killed);
-    assert_eq!(load_fail.overlay_results["a"].killed_by, None);
+    assert_eq!(
+        load_fail.overlay_results["a"].status(),
+        MutantStatus::Killed
+    );
+    assert_eq!(load_fail.overlay_results["a"].killed_by().cloned(), None);
 
     // Node child killed by signal -> RuntimeError (NOT cached kill).
     let sig_track = Arc::new(OverlayTracker::default());
@@ -817,7 +830,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_findings() {
     let sig_outcome =
         run_schedule(&sig_spawner, &p, &overlay_config(1, dir.path())).expect("schedule");
     assert_eq!(
-        sig_outcome.overlay_results["a"].status,
+        sig_outcome.overlay_results["a"].status(),
         MutantStatus::RuntimeError
     );
     assert_eq!(sig_outcome.overlay_results["a"].cache_key, None);
@@ -848,7 +861,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_findings() {
     let unattr_outcome =
         run_schedule(&unattr_spawner, &p, &overlay_config(1, dir.path())).expect("schedule");
     assert_eq!(
-        unattr_outcome.overlay_results["a"].status,
+        unattr_outcome.overlay_results["a"].status(),
         MutantStatus::RuntimeError
     );
 }
@@ -886,7 +899,7 @@ fn overlay_fault_findings_sanitize_remote_error_text() {
     let leak_outcome =
         run_schedule(&leak_spawner, &p, &overlay_config(1, dir.path())).expect("schedule");
     assert_eq!(
-        leak_outcome.overlay_results["a"].status,
+        leak_outcome.overlay_results["a"].status(),
         MutantStatus::RuntimeError
     );
     assert!(!leak_outcome.findings.is_empty());
@@ -987,10 +1000,12 @@ fn overlay_only_failing_test_does_not_pollute_switch_baseline_and_kill_matrix_sk
         "overlay-only test failure must not pollute switch baseline: {:?}",
         outcome.baseline_failures
     );
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Killed);
-    assert_eq!(outcome.overlay_results["ov"].status, MutantStatus::Killed);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Killed);
+    assert_eq!(outcome.overlay_results["ov"].status(), MutantStatus::Killed);
     assert_eq!(
-        outcome.overlay_results["ov"].killed_by.as_deref(),
+        outcome.overlay_results["ov"]
+            .killed_by()
+            .map(String::as_str),
         Some("test/ov.test.ts::passes")
     );
 }

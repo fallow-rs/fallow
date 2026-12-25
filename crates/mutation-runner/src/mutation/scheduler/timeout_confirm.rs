@@ -12,7 +12,7 @@ use super::reserve::PhaseDeadline;
 use super::retry_set::{WideTime, retry_order, whole_files};
 use super::split::{estimate_ms_of, files_of};
 use super::stored::journal_verdict;
-use super::verdict::{ConfirmKind, FirstRun, KillEvidence, PendingConfirm, RetryDecision};
+use super::verdict::{ConfirmKind, FirstRun, PendingConfirm, RetryDecision};
 use super::window::{TIMEOUT_BASE_MS, loop_budget_ms};
 use super::{
     Attempt, Capabilities, DryRunFacts, Job, MutationProgress, PhaseRunner, ScheduleError,
@@ -117,18 +117,13 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FxHashMap<Strin
         .iter()
         .filter_map(|job| {
             let first = outcome.results.get(&job.id)?;
+            let (status, killers) = first.verdict.observed_run();
             Some((
                 job.id.clone(),
                 FirstRun {
-                    status: first.status,
+                    status,
                     duration_ms: first.duration_ms,
-                    kill: KillEvidence {
-                        killed_by: first.killed_by.clone(),
-                        killing_tests: first.killing_tests.clone(),
-                        kill_matrix_complete: first
-                            .flags
-                            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-                    },
+                    kill: killers.clone(),
                 },
             ))
         })
@@ -156,7 +151,7 @@ pub(super) fn retry_suspects(
         outcome
             .results
             .get(&job.id)
-            .is_some_and(|first| first.status == MutantStatus::Timeout)
+            .is_some_and(|first| first.status() == MutantStatus::Timeout)
     });
     let retry_files = phase_test_files(facts, &suspects);
     let firsts = first_runs_of(&suspects, outcome);
@@ -172,7 +167,7 @@ pub(super) fn retry_suspects(
                 attempt,
             )
         {
-            journal_verdict(runner.config, job, attempt, verdict);
+            journal_verdict((runner.config, runner.memo), job, attempt, verdict);
         }
     };
     let (retries, workers) = run_phase(
@@ -185,8 +180,16 @@ pub(super) fn retry_suspects(
     )?;
     note_control_failures(outcome, facts, runner.memo);
     let mut confirm = TimeoutConfirmQueue::default();
-    for (job, attempt) in retries {
-        if attempt.status == MutantStatus::Pending {
+    for (job, mut attempt) in retries {
+        let keep_for_either_killer = firsts.get(&job.id).is_some_and(|first| {
+            first.status == MutantStatus::Killed
+                && first.kill.other_error_killer(&job, &attempt).is_some()
+        });
+        attempt.settle_retry_kill(&job, runner.memo, keep_for_either_killer);
+        if attempt.status == MutantStatus::Pending
+            && !attempt.is_not_run()
+            && attempt.kill != super::kill::KillState::Unchecked
+        {
             if !job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS) {
                 outcome.unretried.push(job.id);
             }
@@ -199,6 +202,14 @@ pub(super) fn retry_suspects(
         let id = job.id.clone();
         let mut attempts = first_runs.remove(&id).unwrap_or_default();
         attempts.extend(attempt.records());
+        if attempt.kill == super::kill::KillState::Unchecked {
+            record(workers, outcome, facts, runner.memo, job, attempt);
+            if let Some(result) = outcome.results.get_mut(&id) {
+                result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
+                result.attempts = attempts;
+            }
+            continue;
+        }
         let verdict = match first.retry(&job, &attempt) {
             RetryDecision::Confirm(kind) => {
                 let memo = (facts, runner.memo);
@@ -314,7 +325,7 @@ fn confirm_retries(
                 attempt,
             )
         {
-            journal_verdict(runner.config, job, attempt, verdict);
+            journal_verdict((runner.config, runner.memo), job, attempt, verdict);
         }
     };
     let (confirmed, workers) = run_phase(
@@ -327,8 +338,12 @@ fn confirm_retries(
     )?;
     note_control_failures(outcome, facts, runner.memo);
     let mut next = TimeoutConfirmQueue::default();
-    for (job, attempt) in confirmed {
-        if attempt.status == MutantStatus::Pending {
+    for (job, mut attempt) in confirmed {
+        attempt.settle_retry_kill(&job, runner.memo, false);
+        if attempt.status == MutantStatus::Pending
+            && !attempt.is_not_run()
+            && attempt.kill != super::kill::KillState::Unchecked
+        {
             if has_result(outcome, &job.id) {
                 outcome.unretried.push(job.id);
             }
@@ -338,6 +353,16 @@ fn confirm_retries(
             continue;
         };
         outcome.lost_coverage.note_run(&job, &attempt);
+        if attempt.kill == super::kill::KillState::Unchecked {
+            let id = job.id.clone();
+            entry.attempts.extend(attempt.records());
+            record(workers, outcome, facts, runner.memo, job, attempt);
+            if let Some(result) = outcome.results.get_mut(&id) {
+                result.flags = result.flags.with(MutantOutcomeFlags::RETRIED);
+                result.attempts = entry.attempts;
+            }
+            continue;
+        }
         let decision = entry.confirm(&job, &attempt);
         let id = job.id.clone();
         entry.attempts.extend(attempt.records());
@@ -382,5 +407,5 @@ fn has_result(outcome: &ScheduleOutcome, id: &str) -> bool {
     outcome
         .results
         .get(id)
-        .is_some_and(|result| result.status != MutantStatus::Pending)
+        .is_some_and(|result| result.verdict.observed_run().0 != MutantStatus::Pending)
 }

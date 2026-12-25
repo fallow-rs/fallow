@@ -66,7 +66,7 @@ fn a_test_that_fails_in_the_second_dry_run_decides_no_mutant() {
     );
     assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
     assert_eq!(
-        outcome.results["m2"].killed_by.as_deref(),
+        outcome.results["m2"].killed_by().map(String::as_str),
         Some(tid("t2").as_str())
     );
 }
@@ -84,7 +84,7 @@ fn a_test_that_loses_a_mutant_in_the_second_dry_run_decides_no_mutant() {
     );
     assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
     assert_eq!(
-        outcome.results["m2"].killed_by.as_deref(),
+        outcome.results["m2"].killed_by().map(String::as_str),
         Some(tid("t2").as_str())
     );
 }
@@ -336,7 +336,7 @@ fn a_cached_kill_by_a_dropped_test_runs_again() {
         !m1.flags.contains(MutantOutcomeFlags::CACHED),
         "t2 no longer passes, so its kill is no evidence"
     );
-    assert_eq!(m1.killed_by, Some(tid("t1")));
+    assert_eq!(m1.killed_by().cloned(), Some(tid("t1")));
 }
 
 #[test]

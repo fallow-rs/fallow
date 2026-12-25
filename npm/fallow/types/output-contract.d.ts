@@ -807,6 +807,13 @@ export type AuditWorsened = ("warn" | "error" | "off")
  */
 export type GateStatus = ("pass" | "warn" | "fail" | "skipped")
 /**
+ * Why a gate counts an item in another way than the report does.
+ *
+ * Serialized as kebab-case and published as an open set: a later version can
+ * add a reason. A consumer that does not know a reason can still use `count`.
+ */
+export type GateAdjustmentReason = "unproven-kill"
+/**
  * Why a file counts for a parse gate, other than a parser error.
  */
 export type GateFileReason = "nesting-too-deep"
@@ -5076,6 +5083,11 @@ observed?: (number | null)
  */
 threshold?: (number | null)
 /**
+ * Why `observed` differs from the value that the report publishes for the
+ * same measurement. Absent when the gate compared the published value.
+ */
+observed_adjustment?: (GateAdjustment | null)
+/**
  * How the limit was spelled, for a gate whose `threshold` number does not
  * carry its unit. Examples are a severity floor such as `high`, the rule
  * severity that the gate counts such as `error`, or a tolerance as the
@@ -5089,6 +5101,16 @@ threshold_label?: (string | null)
  * empty.
  */
 files?: GateFile[]
+}
+/**
+ * Items that a gate counts in another way than the report does.
+ */
+export interface GateAdjustment {
+reason: GateAdjustmentReason
+/**
+ * The number of these items.
+ */
+count: number
 }
 /**
  * One file that a file-judging gate names, with the reason that the gate
@@ -27814,6 +27836,19 @@ sampled_out: number
  */
 mutant_time_capped: number
 /**
+ * The `pending` mutants with the `pending_reason` `time-budget` or
+ * `interrupted`: a test killed each of them with an error, and no control
+ * run shows that the test passes without the mutant. They are part of
+ * `counts.pending`, so they are not in `score`. Absent when zero.
+ */
+unchecked_kills?: number
+/**
+ * The `pending` mutants with the `pending_reason` `no-passing-test`. They
+ * are part of `counts.pending`, so they are not in `score`. Absent when
+ * zero.
+ */
+no_passing_test?: number
+/**
  * The `timeout` mutants with the `timeout_cause` `clock`. They are part
  * of `counts.timeout` and count as detected in `score`. Host load can
  * cause a clock timeout, so this count shows how much of the score
@@ -27919,9 +27954,13 @@ prune_reason?: (string | null)
  * the plan. `mutant-time-cap`: the measured test time of the mutant
  * reached `--mutant-time-cap` before each covering test ran, and the
  * tests that ran did not kill the mutant; `tests_run`,
- * `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A
- * mutant that the mutant limit or the time budget left out has no
- * reason.
+ * `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost.
+ * `time-budget` and `interrupted`: a test killed the mutant with an error
+ * that is no assertion failure, and the time budget or a signal ended the
+ * run before a control run showed that the test passes without the mutant.
+ * `no-passing-test`: the mutant did not run, because no covering test
+ * passes with no active mutant any more. A mutant that the mutant limit
+ * or the time budget left out has no reason.
  */
 pending_reason?: (string | null)
 /**
@@ -28360,7 +28399,8 @@ export interface MutationRunFinding {
  * `reach-selection-violation`, `runtime-error`, `skipped-tests`,
  * `static-map-miss`, `test-files-not-discovered`,
  * `typecheck-before-tests-failed`, `typecheck-failed`,
- * `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
+ * `unproven-kill`, `unreliable-baseline`, `worktree-changed` or
+ * `worktree-check-failed`.
  */
 code: string
 /**

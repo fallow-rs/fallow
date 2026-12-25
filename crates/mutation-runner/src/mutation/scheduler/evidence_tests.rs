@@ -47,10 +47,10 @@ fn two_silent_watchdogs_require_a_passing_control_after_the_retry() {
         assert_eq!(result.attempts.len(), 2);
         assert!(result.attempts.iter().all(|attempt| attempt.watchdog));
         if matches!(control, Control::Pass) {
-            assert_eq!(result.status, MutantStatus::Timeout);
+            assert_eq!(result.status(), MutantStatus::Timeout);
             assert!(!result.flags.contains(MutantOutcomeFlags::CLOCK_UNCONFIRMED));
         } else {
-            assert_eq!(result.status, MutantStatus::Pending);
+            assert_eq!(result.status(), MutantStatus::Pending);
             assert!(result.flags.contains(MutantOutcomeFlags::CLOCK_UNCONFIRMED));
             assert_eq!(cache.record(&outcome).stored, 0);
             assert_eq!(result.timeout_cause, None);
@@ -103,7 +103,7 @@ fn a_worker_failure_needs_an_isolated_retry_and_only_a_repeat_needs_a_control() 
         let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
         let result = &outcome.results["m1"];
         assert_eq!(spawner.runs().len(), 2);
-        assert_eq!((result.status, result.failure_kind), (status, kind));
+        assert_eq!((result.status(), result.failure_kind), (status, kind));
         assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
         assert_eq!(result.attempts.len(), 2);
         assert_eq!(result.attempts[0].status, RuntimeError);

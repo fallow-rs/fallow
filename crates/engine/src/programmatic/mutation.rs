@@ -1,6 +1,9 @@
 //! Mutation run inputs shared across the process boundary.
 use super::AnalysisOptions;
-use fallow_output::{GateName, GateOutcome, GateOutcomes, GateStatus, MutationReport};
+use fallow_output::{
+    GateAdjustment, GateAdjustmentReason, GateName, GateOutcome, GateOutcomes, GateStatus,
+    MutationGateMeasurements, MutationReport,
+};
 pub use fallow_types::mutation_typecheck::TypecheckMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -350,27 +353,33 @@ fn mutation_percent_gate(measured: Option<f64>, minimum: Option<f64>) -> Option<
 
 /// The gates of a `fallow mutation` run, `None` when no minimum applies.
 ///
-/// `score` is the fraction of `summary.score`, `coverage` is the fraction of
-/// `summary.coverage`, and `min_score` / `min_coverage` are the minimums in
-/// percent. Each gate compares `fraction * 100` with its minimum, which is the
-/// rule that `run_exit_code` of the mutation command reads off these entries.
+/// `min_score` and `min_coverage` are the minimums in percent. When
+/// `measured` counts unproven kills, the score entry gives their number in
+/// `observed_adjustment`, because its `observed` is not `summary.score`. Each
+/// gate compares `fraction * 100` with its minimum, which is the rule that
+/// `run_exit_code` of the mutation command reads off these entries.
 /// A run with no measured value reports `skipped` and keeps the minimum as its
 /// `threshold`. Each gate is always enforced: a recheck drops the minimums and
 /// gets no entries.
 pub fn mutation_gate_outcomes(
-    score: Option<f64>,
+    measured: MutationGateMeasurements,
     min_score: Option<f64>,
-    coverage: Option<f64>,
     min_coverage: Option<f64>,
 ) -> Option<GateOutcomes> {
     let mut gates = GateOutcomes::new();
     gates.insert_if(
         GateName::MutationMinScore,
-        mutation_percent_gate(score, min_score),
+        mutation_percent_gate(measured.score, min_score).map(|gate| GateOutcome {
+            observed_adjustment: (measured.unproven_kills > 0).then_some(GateAdjustment {
+                reason: GateAdjustmentReason::UnprovenKill,
+                count: measured.unproven_kills,
+            }),
+            ..gate
+        }),
     );
     gates.insert_if(
         GateName::MutationMinCoverage,
-        mutation_percent_gate(coverage, min_coverage),
+        mutation_percent_gate(measured.coverage, min_coverage),
     );
     gates.into_option()
 }

@@ -47,7 +47,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::protocol::Ready;
-use super::scheduler::{CachedResult, ResultLookup, ScheduleOutcome, ScheduledMutant};
+use super::scheduler::{
+    CachedResult, Killers, MutantVerdict, ResultLookup, ScheduleOutcome, ScheduledMutant,
+    SettledVerdict,
+};
 use lockfile::lockfile_digest;
 use manifest::{MANIFEST, manifest_hash};
 
@@ -639,15 +642,17 @@ impl ResultCache {
             let Some(result) = outcome.results.get(id) else {
                 continue;
             };
+            let MutantVerdict::Settled(verdict) = &result.verdict else {
+                continue;
+            };
+            let killers = verdict.killers();
             if result.flags.contains(MutantOutcomeFlags::CACHED)
-                || !is_cacheable(result.status, result.timeout_cause)
+                || !is_cacheable(verdict.status(), result.timeout_cause)
                 || outcome.unretried.contains(id)
                 || ((key.starts_with("matrix:")
                     || key.starts_with("targets:")
                     || key.starts_with("targets-first:"))
-                    && !result
-                        .flags
-                        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE))
+                    && !killers.is_matrix_complete)
             {
                 continue;
             }
@@ -655,17 +660,15 @@ impl ResultCache {
                 id.clone(),
                 Entry {
                     key: key.clone(),
-                    status: result.status,
-                    killing_tests: result.killing_tests.clone(),
-                    kill_matrix_complete: result
-                        .flags
-                        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-                    killed_by: result.killed_by.clone(),
+                    status: verdict.status(),
+                    killing_tests: killers.killing_tests.clone(),
+                    kill_matrix_complete: killers.is_matrix_complete,
+                    killed_by: killers.killed_by.clone(),
                     duration_ms: result.duration_ms,
                     retried: result.flags.contains(MutantOutcomeFlags::RETRIED),
                     timeout_cause: result
                         .timeout_cause
-                        .filter(|_| result.status == MutantStatus::Timeout),
+                        .filter(|_| verdict.status() == MutantStatus::Timeout),
                     not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
                     generation,
                 },
@@ -673,11 +676,12 @@ impl ResultCache {
             counts.stored += 1;
         }
         for result in outcome.overlay_results.values() {
-            let Some(key) = &result.cache_key else {
+            let (Some(key), MutantVerdict::Settled(verdict)) = (&result.cache_key, &result.verdict)
+            else {
                 continue;
             };
-            let cacheable = result.status == MutantStatus::Killed
-                || (result.status == MutantStatus::Survived && result.retried);
+            let cacheable = verdict.status() == MutantStatus::Killed
+                || (verdict.status() == MutantStatus::Survived && result.retried);
             if result.cached || !cacheable {
                 continue;
             }
@@ -685,10 +689,10 @@ impl ResultCache {
                 super::scheduler::overlay_entry_id(&result.patch_sha256),
                 Entry {
                     key: key.clone(),
-                    status: result.status,
+                    status: verdict.status(),
                     killing_tests: Vec::new(),
                     kill_matrix_complete: false,
-                    killed_by: result.killed_by.clone(),
+                    killed_by: verdict.killers().killed_by.clone(),
                     duration_ms: None,
                     retried: result.retried,
                     timeout_cause: None,
@@ -825,10 +829,14 @@ impl ResultLookup for ResultCache {
             .map(|entry| {
                 entry.generation = generation;
                 CachedResult {
-                    status: entry.status,
-                    killing_tests: entry.killing_tests.clone(),
-                    kill_matrix_complete: entry.kill_matrix_complete,
-                    killed_by: entry.killed_by.clone(),
+                    verdict: SettledVerdict::from_store(
+                        entry.status,
+                        Killers {
+                            killed_by: entry.killed_by.clone(),
+                            killing_tests: entry.killing_tests.clone(),
+                            is_matrix_complete: entry.kill_matrix_complete,
+                        },
+                    ),
                     duration_ms: entry.duration_ms,
                     retried: entry.retried,
                     timeout_cause: entry
