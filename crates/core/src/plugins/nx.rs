@@ -171,9 +171,10 @@ const COLLECTION_KEYS: &[&str] = &["executors", "builders", "generators", "schem
 const COLLECTION_MODULE_FIELDS: &[&str] =
     &["implementation", "batchImplementation", "factory", "hasher"];
 
-/// Make the files of each entry in an `executors.json` or `generators.json`
-/// collection entry points. The paths are relative to the collection file.
-fn resolve_collection(
+/// Make the files of each entry in a collection entry points. The collection
+/// is an `executors.json` or `generators.json` file of Nx, or a schematics,
+/// migrations or builders file of the Angular CLI. The paths are relative to the collection file.
+pub(super) fn resolve_collection(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     result: &mut PluginResult,
@@ -332,8 +333,8 @@ impl<'p, 'a> LocalCollections<'p, 'a> {
     }
 }
 
-/// Register a module path that Nx loads with `require`. Nx does not expand
-/// globs, so a value with glob syntax names no file and must not become a
+/// Register a module path that Nx or the Angular CLI loads with
+/// `require`. They do not expand globs, so a value with glob syntax names no file and must not become a
 /// pattern that makes many files entry points.
 fn push_module_path(path: String, result: &mut PluginResult) {
     if !super::module_request::has_glob_syntax(&path) {

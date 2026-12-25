@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use super::PluginResult;
-use super::config_parser::ParsedConfigAst;
+use super::config_parser::{ParsedConfigAst, is_inside_root};
 use super::installed_packages::declared_dependencies;
 use super::module_request::{is_local_module_specifier, push_local_module};
-use crate::discover::project_read::config_project_root;
+use crate::discover::project_read::{config_project_root, read_project_file};
 
 /// Read the config of `ast`. A YAML config is converted to JSON first, so one
 /// reader serves every data format. A config without an extension, such as
@@ -34,11 +34,29 @@ pub(super) fn read_yaml_config<R: Send>(
     read: impl for<'p, 'a> FnMut(&ParsedConfigAst<'p, 'a>) -> R + Send,
 ) -> Option<R> {
     let json = yaml_config_as_json(source)?;
-    Some(ParsedConfigAst::with(
-        &json,
-        &path.with_extension("json"),
-        read,
-    ))
+    Some(read_source(&json, &path.with_extension("json"), read))
+}
+
+/// Read the config file `path` that another config or a manifest names.
+/// Returns `None` for a file outside `root` or a file that does not load.
+pub(super) fn read_named_config<R: Send>(
+    path: &Path,
+    root: &Path,
+    read: impl for<'p, 'a> FnMut(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> Option<R> {
+    if !is_inside_root(path, root) {
+        return None;
+    }
+    let source = read_project_file(root, path)?;
+    Some(read_source(&source, path, read))
+}
+
+fn read_source<R: Send>(
+    source: &str,
+    path: &Path,
+    read: impl for<'p, 'a> FnMut(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> R {
+    ParsedConfigAst::with(source, path, read)
 }
 
 /// Convert a YAML config to JSON text, so the JSON path of the config

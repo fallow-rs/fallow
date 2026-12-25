@@ -1761,6 +1761,7 @@ mod alchemy;
 mod alias_replacement;
 mod analog;
 mod angular;
+mod angular_collections;
 mod astro;
 mod auto;
 mod ava;
