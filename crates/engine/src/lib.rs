@@ -164,6 +164,8 @@ mod git_identity;
 pub mod guard;
 #[cfg(feature = "analysis")]
 pub mod health;
+#[cfg(feature = "coverage")]
+pub mod instrumented_inventory;
 #[cfg(feature = "analysis")]
 pub mod list_inventory;
 #[cfg(feature = "analysis")]
@@ -185,6 +187,8 @@ pub mod programmatic;
 pub mod project_analysis;
 #[cfg(feature = "analysis")]
 pub mod project_config;
+/// Bounded reads of the project files that a change names.
+pub mod project_text;
 #[cfg(feature = "analysis")]
 mod public_api;
 #[cfg(feature = "analysis")]

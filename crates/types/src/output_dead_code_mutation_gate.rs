@@ -245,6 +245,31 @@ fn a_gated_mutation_keeps_the_note_it_already_had() {
     );
 }
 
+#[test]
+fn peer_dependency_caveat_marks_dependency_removal_manual_with_peer_note() {
+    let mut dep = UnusedDependencyFinding::with_actions(dependency("esbuild"));
+    dep.set_reachability_caveats(vec![ReachabilityCaveat::IncompletePeerDependencies]);
+
+    assert!(!dep.may_auto_apply_mutation());
+    let FindingAction::Fix(fix) = &dep.actions[0] else {
+        panic!("position 0 stays the fix action");
+    };
+    assert!(!fix.auto_fixable);
+    assert_eq!(fix.note.as_deref(), Some(INCOMPLETE_PEER_EVIDENCE_NOTE));
+
+    let mut both = UnusedDevDependencyFinding::with_actions(dependency("esbuild"));
+    both.set_reachability_caveats(vec![
+        ReachabilityCaveat::IncompleteImportGraph,
+        ReachabilityCaveat::IncompletePeerDependencies,
+    ]);
+    let FindingAction::Fix(both_fix) = &both.actions[0] else {
+        panic!("position 0 stays the fix action");
+    };
+    let note = both_fix.note.as_deref().expect("combined note");
+    assert!(note.contains(INCOMPLETE_EVIDENCE_NOTE), "{note}");
+    assert!(note.contains(INCOMPLETE_PEER_EVIDENCE_NOTE), "{note}");
+}
+
 /// Store members expose no fix action because syntactic analysis cannot see
 /// reflective access through a Pinia plugin or `$onAction`. They still carry caveats.
 ///

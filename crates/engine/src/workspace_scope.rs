@@ -164,6 +164,14 @@ fn resolve_workspace_filter(
     patterns: &[String],
     workspaces: &[WorkspaceInfo],
 ) -> Result<WorkspaceScope, WorkspaceScopeError> {
+    let (positive, negative) = split_workspace_patterns(patterns);
+    if positive.is_empty() && negative.is_empty() {
+        return Err(WorkspaceScopeError::InvalidPattern {
+            pattern: patterns.join(","),
+            message: "workspace selector cannot be empty".to_owned(),
+        });
+    }
+
     if workspaces.is_empty() {
         return Err(WorkspaceScopeError::NoWorkspaces {
             mode: WorkspaceScopeMode::Workspace,
@@ -173,7 +181,6 @@ fn resolve_workspace_filter(
     }
 
     let rel_paths = workspace_relative_paths(root, workspaces);
-    let (positive, negative) = split_workspace_patterns(patterns);
     let mut matched = match_positive_workspace_patterns(&positive, workspaces, &rel_paths)?;
 
     let mut excluded_indices = FxHashSet::default();
@@ -492,6 +499,33 @@ mod tests {
                 PathBuf::from("/project/apps/web")
             ]
         );
+    }
+
+    #[test]
+    fn workspace_filter_rejects_blank_and_empty_selectors() {
+        let workspaces = vec![ws("web", "apps/web"), ws("docs", "apps/docs")];
+        for patterns in [
+            vec![String::new()],
+            vec!["   ".to_owned()],
+            vec![String::new(), "  ".to_owned()],
+            vec!["!".to_owned()],
+            vec!["!   ".to_owned()],
+        ] {
+            let err = resolve_workspace_filter(Path::new("/project"), &patterns, &workspaces)
+                .expect_err("blank workspace selector must fail");
+            assert!(
+                matches!(err, WorkspaceScopeError::InvalidPattern { .. }),
+                "{patterns:?}: {err:?}"
+            );
+        }
+
+        let trailing = resolve_workspace_filter(
+            Path::new("/project"),
+            &["apps/web".to_owned(), String::new()],
+            &workspaces,
+        )
+        .expect("trailing comma stays valid");
+        assert_eq!(trailing.roots(), vec![PathBuf::from("/project/apps/web")]);
     }
 
     #[test]

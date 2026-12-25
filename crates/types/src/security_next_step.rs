@@ -31,11 +31,12 @@ const SERVER_ONLY_STEP: &str = "Next: check whether this server-only code is mea
     top-level \"use server\" directive.";
 
 const DIRECT_READ_STEP: &str = "Next: check whether the env read on this line runs in code \
-    that ships to the browser. If only server code runs it, or a build step removes it, mark \
-    it as a false positive.";
+    that ships to the browser. If only server code runs it, a build step removes it, or the \
+    value is not sensitive (for example a package version), mark it as a false positive.";
 
 const IMPORT_STEP: &str = "Next: check whether this import can ship a secret to the browser. \
-    If it is type-only, server-only, or removed at build time, mark it as a false positive.";
+    If it is type-only, server-only, or removed at build time, or the value is not sensitive \
+    (for example a package version), mark it as a false positive.";
 
 /// The `Next:` step of a `client-server-leak` candidate.
 ///

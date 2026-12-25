@@ -96,6 +96,24 @@ pub fn emit_report_json_with_exit(
     }
 }
 
+/// Serialize one typed report with its `kind` and `exit_code`, and return that
+/// code for the process.
+pub fn emit_kind_json<T: Serialize>(
+    report: &T,
+    kind: &'static str,
+    style: JsonStyle,
+    exit_code: u8,
+) -> std::process::ExitCode {
+    match crate::root_envelopes::render_model(report, kind) {
+        Ok(value) => emit_report_json_with_exit(value, kind, style, exit_code),
+        Err(e) => error_emit::emit_input_error_with_style(
+            &format!("failed to serialize {kind} output: {e}"),
+            OutputFormat::Json,
+            style,
+        ),
+    }
+}
+
 /// Random local correlation handle for an analysis report.
 #[must_use]
 pub fn new_analysis_run_id() -> String {

@@ -631,10 +631,15 @@ impl<'a> SuppressionContext<'a> {
     /// layer rather than through this context, so capturing presence here is the
     /// single uniform mechanism that covers all three impact categories.
     #[must_use]
-    pub(crate) fn all_suppressions(&self, graph: &ModuleGraph) -> Vec<ActiveSuppression> {
+    pub(crate) fn all_suppressions(
+        &self,
+        graph: &ModuleGraph,
+        config: &ResolvedConfig,
+    ) -> Vec<ActiveSuppression> {
         let mut active = Vec::new();
         for (&file_id, supps) in &self.by_file {
             let path = &graph.modules()[file_id.0 as usize].path;
+            let file_rules = config.resolve_rules_for_path(path);
             for s in *supps {
                 active.push(ActiveSuppression {
                     path: path.clone(),
@@ -644,8 +649,24 @@ impl<'a> SuppressionContext<'a> {
                     comment_line: s.comment_line,
                     range_end_line: s.range_end_line(),
                     range_problem: None,
+                    kind_known: true,
+                    stale_unchecked: is_skipped_security_suppression(&file_rules, s),
                 });
             }
+        }
+        for (&file_id, unknowns) in &self.unknown_kinds {
+            let path = &graph.modules()[file_id.0 as usize].path;
+            active.extend(unknowns.iter().map(|u| ActiveSuppression {
+                path: path.clone(),
+                kind: Some(u.token.clone()),
+                is_file_level: u.is_file_level,
+                reason: u.reason.clone(),
+                comment_line: u.comment_line,
+                range_end_line: None,
+                range_problem: None,
+                kind_known: false,
+                stale_unchecked: false,
+            }));
         }
         for (&file_id, problems) in &self.range_problems {
             let path = &graph.modules()[file_id.0 as usize].path;
@@ -657,9 +678,51 @@ impl<'a> SuppressionContext<'a> {
                 comment_line: problem.line,
                 range_end_line: None,
                 range_problem: Some(problem.kind),
+                kind_known: range_problem_kind_known(problem),
+                stale_unchecked: false,
             }));
         }
         active
+    }
+}
+
+/// Whether the token on a malformed range marker parses to a known suppression target.
+fn range_problem_kind_known(problem: &RangeMarkerProblem) -> bool {
+    match problem.kind {
+        RangeMarkerProblemKind::UnsupportedKind => problem
+            .token
+            .as_deref()
+            .is_some_and(|token| fallow_types::suppress::parse_suppression_target(token).is_some()),
+        _ => true,
+    }
+}
+
+/// Whether dead-code stale detection skips this suppression because its target
+/// is a security rule or security-only rule group that is `off` for the file.
+fn is_skipped_security_suppression(file_rules: &RulesConfig, s: &Suppression) -> bool {
+    use fallow_types::rules::RuleSurface;
+    use fallow_types::suppress::SuppressionTarget;
+
+    match &s.target {
+        Some(SuppressionTarget::Finding(rule)) => {
+            matches!(rule.descriptor().surface(), Some(RuleSurface::Security))
+                && file_rules.severity_for_kind(*rule) == Severity::Off
+        }
+        Some(SuppressionTarget::Group(group)) => {
+            let members = group.members();
+            !members.is_empty()
+                && members
+                    .iter()
+                    .all(|rule| matches!(rule.descriptor().surface(), Some(RuleSurface::Security)))
+                && !members.iter().any(|rule| {
+                    !rule.is_non_core_stale_kind()
+                        && rule.descriptor().suppress.is_some()
+                        && (s.scope == SuppressionScope::File
+                            || !rule.descriptor().suppress_file_level())
+                        && file_rules.severity_for_kind(rule) != Severity::Off
+                })
+        }
+        _ => false,
     }
 }
 

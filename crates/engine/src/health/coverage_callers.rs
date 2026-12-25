@@ -17,7 +17,9 @@ use std::path::Path;
 
 use crate::module_graph::RetainedModuleGraph;
 use fallow_types::discover::FileId;
-use fallow_types::extract::{FunctionComplexity, ModuleInfo, is_synthetic_module_unit};
+use fallow_types::extract::{
+    FunctionComplexity, ModuleInfo, is_synthetic_module_unit, is_synthetic_template_unit,
+};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -44,7 +46,7 @@ struct ModuleCallers {
     /// when two inventory entries with different ids share the key.
     local_key_by_source: FxHashMap<(u32, String), Option<String>>,
     /// Count for every function of a file that the inventory walker cannot
-    /// parse (for example a Vue file). The cloud has no inventory function
+    /// parse (for example an MDX file). The cloud has no inventory function
     /// for such a file, so its rows get no count from the cloud.
     file_level: Option<u32>,
 }
@@ -108,6 +110,20 @@ impl CallerIndex {
     }
 }
 
+/// Whether the inventory has a function of the component at `path`. The
+/// complexity units of a component also hold template functions and the
+/// functions of an Astro client `<script>`, which are not in the inventory.
+/// Each other file type gives `true`: its units are its inventory functions.
+fn component_has_inventory_function(path: &Path) -> bool {
+    let is_component = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "vue" | "svelte" | "astro"));
+    !is_component
+        || std::fs::read_to_string(path)
+            .is_ok_and(|source| !crate::source::inventory::walk_source(path, &source).is_empty())
+}
+
 fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
     let mut paths = FxHashMap::default();
     let mut production = FxHashSet::default();
@@ -117,11 +133,12 @@ fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
         };
         let relative = posix(path.strip_prefix(input.root).unwrap_or(path));
         let in_inventory = inventory_walks_extension(path)
-            && module
-                .complexity
-                .iter()
-                .any(|function| !is_synthetic_module_unit(&function.name));
-        if in_inventory && !is_cloud_test_path(&relative) {
+            && module.complexity.iter().any(|function| {
+                !is_synthetic_module_unit(&function.name)
+                    && !is_synthetic_template_unit(&function.name)
+            });
+        if in_inventory && !is_cloud_test_path(&relative) && component_has_inventory_function(path)
+        {
             production.insert(relative.clone());
         }
         paths.insert(module.file_id, relative);

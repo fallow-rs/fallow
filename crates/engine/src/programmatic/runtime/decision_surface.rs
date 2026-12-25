@@ -5,7 +5,9 @@ use crate::repo_refs::{self, TemporaryBaseWorktree};
 use fallow_output::ReviewDeltas;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit::audit_run::{AuditKeySnapshot, renamed_files};
+use crate::audit::audit_run::{
+    AuditKeySnapshot, AuditManifestDeltas, ManifestReadInput, renamed_files,
+};
 use crate::programmatic::analysis_context::{
     ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
     workspace_roots_for_session,
@@ -32,7 +34,10 @@ pub fn run_decision_surface(
     options: &DecisionSurfaceOptions,
 ) -> ProgrammaticResult<DecisionSurfaceProgrammaticOutput> {
     let start = Instant::now();
-    let (surface, exit_code) = match compare(options, false)? {
+    let base = super::audit_base_ref::resolve_audit_base_ref(&audit_options_for_decision_surface(
+        options,
+    ))?;
+    let (surface, exit_code) = match compare(options, &base, Purpose::DecisionSurface)? {
         Compared::Changes(comparison) => (comparison.surface, EXIT_OK),
         Compared::NoChanges => (fallow_output::DecisionSurface::default(), EXIT_OK),
         Compared::NoBase => (
@@ -46,6 +51,13 @@ pub fn run_decision_surface(
         elapsed: start.elapsed(),
         telemetry_analysis_run_id: None,
     })
+}
+
+/// The caller of a comparison.
+enum Purpose {
+    DecisionSurface,
+    /// The brief gives the manifests that its audit read.
+    Brief(AuditManifestDeltas),
 }
 
 /// What a comparison with the base found.
@@ -65,9 +77,12 @@ struct Comparison {
     base: AuditKeySnapshot,
 }
 
-fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<Compared> {
-    let audit_options = audit_options_for_decision_surface(options);
-    let resolved_base = super::audit_base_ref::resolve_audit_base_ref(&audit_options)?;
+fn compare(
+    options: &DecisionSurfaceOptions,
+    resolved_base: &repo_refs::ResolvedAuditBase,
+    purpose: Purpose,
+) -> ProgrammaticResult<Compared> {
+    let brief = matches!(purpose, Purpose::Brief(_));
     let analysis = AnalysisOptions {
         changed_since: Some(resolved_base.git_ref.clone()),
         ..options.analysis.clone()
@@ -83,44 +98,41 @@ fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<
     }
     let head =
         resolved.install(|| analyze(&resolved, &analysis, Some(&changed_files), None, brief))?;
-    let manifests = changed_manifests(&resolved.root, &changed_files);
-    let renames = renamed_files(&resolved.root, &resolved_base.git_ref);
+    let compare_commit = resolved_base.compare_commit(&resolved.root);
+    let renames = renamed_files(&resolved.root, &compare_commit);
     let old_paths = renamed_old_paths(&resolved.root, &renames);
     let mut base = compute_base_decision_snapshot(
         options,
         &resolved.root,
-        &resolved_base.git_ref,
-        &BaseManifests {
-            manifests: &manifests,
-            old_paths: &old_paths,
-        },
+        &compare_commit,
         &head.config,
         brief,
     )?;
-    base.keys.remap_for_renames(&renames, &resolved.root);
+    base.remap_for_renames(&renames, &resolved.root);
     absorb_inherited_bases(
         options,
         &resolved.root,
         &resolved_base.inherited_refs,
         &head.config,
-        &mut base.keys,
+        &mut base,
     );
-    let manifest_pairs = manifest_pairs(&resolved.root, &manifests, &base);
-    let workspaces = crate::programmatic::dependency_deltas::WorkspaceLookup::new(
-        &head.workspaces,
-        &resolved.root,
-    );
-    let dependency_anchors =
-        crate::programmatic::dependency_deltas::dependency_anchors_from_manifests_with_workspaces(
-            &manifest_pairs,
-            head.package_importers.as_ref(),
-            Some(&workspaces),
-        );
-    let workspace_packages =
-        crate::programmatic::dependency_deltas::workspace_package_deltas_from_manifests(
-            &manifest_pairs,
-            Some(&workspaces),
-        );
+    let manifests = match purpose {
+        Purpose::Brief(manifests) => manifests,
+        Purpose::DecisionSurface => AuditManifestDeltas::read(
+            &ManifestReadInput {
+                root: &resolved.root,
+                base_ref: &compare_commit,
+                changed_files: &changed_files,
+                renames: &renames,
+                shared_diff: None,
+            },
+            || head.config.workspace_patterns.clone(),
+            || head.config.ignore_workspaces.clone(),
+            |_, _| head.workspace_roots.clone(),
+        ),
+    };
+    let dependency_anchors = manifests.dependency_anchors(head.package_importers.as_ref());
+    let workspace_packages = manifests.workspace_packages_added();
     let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
     let surface = build_surface(
         options,
@@ -132,11 +144,11 @@ fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<
     );
 
     Ok(Compared::Changes(Box::new(Comparison {
+        surface,
         head,
         deltas,
-        surface,
         changed_files,
-        base: base.keys,
+        base,
     })))
 }
 
@@ -159,6 +171,9 @@ pub(super) struct DecisionAnalysis {
     branching: fallow_output::BranchingSnapshot,
     root: PathBuf,
     pub(super) results: fallow_types::results::AnalysisResults,
+    /// Unfiltered unresolved imports captured before `changed_files` scoping so
+    /// deleted files still surface unchanged callers importing them.
+    pub(super) all_unresolved_imports: Vec<fallow_types::output_dead_code::UnresolvedImportFinding>,
     public_api: FxHashSet<String>,
     public_api_consumers: FxHashMap<String, Vec<String>>,
     impact_closure: Option<crate::module_graph::ImpactClosurePaths>,
@@ -166,7 +181,6 @@ pub(super) struct DecisionAnalysis {
     internal_consumers: Option<FxHashMap<String, u64>>,
     package_importers: Option<FxHashMap<String, crate::module_graph::PackageImporters>>,
     routing: fallow_output::RoutingFacts,
-    workspaces: Vec<fallow_config::WorkspaceInfo>,
     /// The configuration the analysis session loaded, kept so the base
     /// snapshot can resolve rule severity against the head configuration.
     pub(super) config: fallow_config::ResolvedConfig,
@@ -179,19 +193,6 @@ struct DecisionGraphSignals {
     export_lines: Option<FxHashMap<String, Vec<(String, u32)>>>,
     internal_consumers: Option<FxHashMap<String, u64>>,
     package_importers: Option<FxHashMap<String, crate::module_graph::PackageImporters>>,
-}
-
-/// Root-relative, forward-slashed paths of the changed `package.json`
-/// manifests, sorted.
-fn changed_manifests(root: &Path, changed_files: &FxHashSet<PathBuf>) -> Vec<String> {
-    let mut manifests: Vec<String> = changed_files
-        .iter()
-        .filter_map(|abs| abs.strip_prefix(root).ok())
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .filter(|rel| crate::programmatic::dependency_deltas::is_manifest_path(rel))
-        .collect();
-    manifests.sort();
-    manifests
 }
 
 /// The base-relative path of each file that the change renamed, keyed by its
@@ -209,33 +210,6 @@ fn renamed_old_paths(
             )
         })
         .filter(|(to, from)| to != from)
-        .collect()
-}
-
-/// The changed manifests, by head path, and the base path of each renamed one.
-struct BaseManifests<'a> {
-    manifests: &'a [String],
-    old_paths: &'a FxHashMap<String, String>,
-}
-
-/// Pair each changed manifest's head text with the base text captured from the
-/// base worktree. A manifest unreadable at head is skipped; one absent at base
-/// reads as new.
-fn manifest_pairs(
-    root: &Path,
-    manifests: &[String],
-    base: &DecisionSnapshot,
-) -> Vec<crate::programmatic::dependency_deltas::ManifestPair> {
-    manifests
-        .iter()
-        .filter_map(|manifest| {
-            let head = std::fs::read_to_string(root.join(manifest)).ok()?;
-            Some(crate::programmatic::dependency_deltas::ManifestPair {
-                manifest: manifest.clone(),
-                base: base.manifests.get(manifest).cloned(),
-                head,
-            })
-        })
         .collect()
 }
 
@@ -287,6 +261,11 @@ fn analyze(
     let severity = severity_config.unwrap_or_else(|| session.config());
     crate::dead_code::apply_rule_severities(&mut output.results, severity);
 
+    let all_unresolved_imports = if brief {
+        output.results.unresolved_imports.clone()
+    } else {
+        Vec::new()
+    };
     let workspace_roots = workspace_roots_for_session(resolved, &session)?;
     filter_decision_results(&mut output.results, workspace_roots.as_ref(), changed_files);
 
@@ -316,6 +295,7 @@ fn analyze(
         branching,
         root,
         results: output.results,
+        all_unresolved_imports,
         public_api: graph_signals.public_api,
         public_api_consumers: graph_signals.public_api_consumers,
         impact_closure: graph_signals.impact_closure,
@@ -323,7 +303,6 @@ fn analyze(
         internal_consumers: graph_signals.internal_consumers,
         package_importers: graph_signals.package_importers,
         routing,
-        workspaces: session.workspaces().to_vec(),
         config: session.config().clone(),
     })
 }
@@ -417,22 +396,16 @@ fn absorb_inherited_bases(
     head_config: &fallow_config::ResolvedConfig,
     base: &mut AuditKeySnapshot,
 ) {
-    let no_manifests = BaseManifests {
-        manifests: &[],
-        old_paths: &FxHashMap::default(),
-    };
     for inherited_ref in inherited_refs {
-        let Ok(inherited) = compute_base_decision_snapshot(
+        let Ok(mut keys) = compute_base_decision_snapshot(
             options,
             current_root,
             inherited_ref,
-            &no_manifests,
             head_config,
             false,
         ) else {
             continue;
         };
-        let mut keys = inherited.keys;
         keys.remap_for_renames(&renamed_files(current_root, inherited_ref), current_root);
         base.absorb_inherited(keys);
     }
@@ -442,10 +415,9 @@ fn compute_base_decision_snapshot(
     options: &DecisionSurfaceOptions,
     current_root: &Path,
     base_ref: &str,
-    manifests: &BaseManifests<'_>,
     head_config: &fallow_config::ResolvedConfig,
     brief: bool,
-) -> ProgrammaticResult<DecisionSnapshot> {
+) -> ProgrammaticResult<AuditKeySnapshot> {
     let worktree =
         TemporaryBaseWorktree::create(current_root, base_ref, &head_config.workspace_patterns)
             .map_err(|err| {
@@ -456,24 +428,10 @@ fn compute_base_decision_snapshot(
     let base_root = match repo_refs::resolve_base_analysis_root(current_root, worktree.path()) {
         repo_refs::BaseAnalysisRoot::Present(root) => root,
         // A root the base commit does not contain has an empty base snapshot:
-        // no boundary edges, no cycles, no public API and no manifests, so the
-        // whole surface reads as new in this change.
-        repo_refs::BaseAnalysisRoot::NewInHead(_) => return Ok(DecisionSnapshot::default()),
+        // no boundary edges, no cycles and no public API, so all of them read
+        // as new in this change.
+        repo_refs::BaseAnalysisRoot::NewInHead(_) => return Ok(AuditKeySnapshot::default()),
     };
-    // The base manifests are read while the worktree still exists; a manifest
-    // absent at base stays absent (it is new in this change). A renamed
-    // manifest is read under its base path and keyed by its head path, so a
-    // move compares the same dependencies.
-    let base_manifests: FxHashMap<String, String> = manifests
-        .manifests
-        .iter()
-        .filter_map(|manifest| {
-            let base_path = manifests.old_paths.get(manifest).unwrap_or(manifest);
-            std::fs::read_to_string(base_root.join(base_path))
-                .ok()
-                .map(|text| (manifest.clone(), text))
-        })
-        .collect();
     let base_analysis = AnalysisOptions {
         root: Some(base_root),
         config_path: options.analysis.config_path.clone(),
@@ -484,49 +442,35 @@ fn compute_base_decision_snapshot(
     let resolved = resolve_programmatic_analysis_context(&base_analysis)?;
     let base =
         resolved.install(|| analyze(&resolved, &base_analysis, None, Some(head_config), brief))?;
-    let mut snapshot = snapshot_from_decision_analysis(&base);
-    snapshot.manifests = base_manifests;
-    Ok(snapshot)
+    Ok(snapshot_from_decision_analysis(&base))
 }
 
-#[derive(Default)]
-struct DecisionSnapshot {
-    /// The boundary-edge, cycle and public-export keys, with the public-export
-    /// consumers. These use the audit snapshot type, so an inherited base
-    /// merges by the same rules as in the audit. The other key sets stay empty.
-    keys: AuditKeySnapshot,
-    /// Base text of each changed manifest, keyed by root-relative path. Only
-    /// the primary base supplies these, as in the audit.
-    manifests: FxHashMap<String, String>,
-}
-
-fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnapshot {
-    DecisionSnapshot {
-        keys: AuditKeySnapshot {
-            branching: analysis.branching.clone(),
-            boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
-                &analysis.results.boundary_violations,
-            ),
-            cycles: crate::programmatic::review_deltas::cycle_keys(
-                &analysis.results.circular_dependencies,
-                &analysis.root,
-            ),
-            public_api: analysis.public_api.clone(),
-            public_api_consumers: analysis.public_api_consumers.clone(),
-            ..AuditKeySnapshot::default()
-        },
-        manifests: FxHashMap::default(),
+/// The boundary-edge, cycle and public-export keys, with the public-export
+/// consumers. These use the audit snapshot type, so an inherited base merges
+/// by the same rules as in the audit. The other key sets stay empty.
+fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> AuditKeySnapshot {
+    AuditKeySnapshot {
+        branching: analysis.branching.clone(),
+        boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
+            &analysis.results.boundary_violations,
+        ),
+        cycles: crate::programmatic::review_deltas::cycle_keys(
+            &analysis.results.circular_dependencies,
+            &analysis.root,
+        ),
+        public_api: analysis.public_api.clone(),
+        public_api_consumers: analysis.public_api_consumers.clone(),
+        ..AuditKeySnapshot::default()
     }
 }
 
 fn build_decision_deltas(
     head: &DecisionAnalysis,
-    base: &DecisionSnapshot,
+    base: &AuditKeySnapshot,
     dependency_anchors: &[crate::programmatic::decision_surface::DependencyAnchor],
     workspace_packages: Vec<String>,
 ) -> ReviewDeltas {
-    let head_snapshot = snapshot_from_decision_analysis(head).keys;
-    let base = &base.keys;
+    let head_snapshot = snapshot_from_decision_analysis(head);
     let mut deltas = fallow_output::ReviewDeltas {
         boundary_introduced: crate::programmatic::review_deltas::introduced_keys(
             &head_snapshot.boundary_edges,
@@ -551,6 +495,7 @@ fn build_decision_deltas(
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
+        contract_deltas: None,
     };
     crate::programmatic::dependency_deltas::fill_dependency_delta_keys(
         &mut deltas,
@@ -588,7 +533,10 @@ fn build_surface(
         .as_ref()
         .map_or(0, |closure| closure.affected_not_shown.len() as u64);
     let root = head.root.clone();
-    let head_source = move |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
+    let max_file_size_bytes = head.config.max_file_size_bytes;
+    let head_source = move |rel: &str| {
+        crate::project_text::read_project_text(&root, Path::new(rel), max_file_size_bytes).ok()
+    };
     let rename_old_path = |rel: &str| old_paths.get(rel).cloned();
     // A consumer path is a base path. A renamed file is in the diff under its
     // head path, so its base path counts too.
@@ -851,6 +799,83 @@ mod tests {
         assert!(
             inherited.is_empty() && emitted.is_empty(),
             "the inherited base must absorb the default-branch work: {inherited:?}"
+        );
+    }
+
+    #[test]
+    fn audit_brief_treats_the_changes_of_an_inherited_base_as_inherited() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        branch_that_merged_the_default_branch(root);
+        let brief = super::super::run_audit_brief(crate::programmatic::AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            ..crate::programmatic::AuditOptions::default()
+        })
+        .expect("brief should run");
+        // The change set is not empty, so the empty deltas come from the compare.
+        assert_eq!(brief["changed_files_count"], 1, "{brief}");
+        for key in ["public_api_added", "public_api_removed"] {
+            let rows = brief["deltas"][key].as_array();
+            assert!(rows.is_none_or(Vec::is_empty), "{key}: {brief}");
+        }
+    }
+
+    /// After the fork, `main` removed the unused export `dead` and added the
+    /// public export `fresh`. The branch did neither.
+    #[test]
+    fn typed_runs_compare_with_the_merge_base_of_a_named_base() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        let write = |path: &str, text: &str| {
+            std::fs::write(root.join(path), text).expect("write fixture file");
+        };
+        let util = "export const used = (n: number) => n + 1;\n";
+        let dead = "\n\n\nexport const dead = 1;\n";
+        let index = "import { used } from \"./util\";\nexport const kept = used(1);\n";
+        write(
+            "package.json",
+            r#"{"name": "lib", "version": "1.0.0", "exports": {".": "./index.ts"}}"#,
+        );
+        write(".fallowrc.json", r#"{"publicPackages": ["lib"]}"#);
+        write("index.ts", index);
+        write("util.ts", &format!("{util}{dead}"));
+        git(root, &["init", "-b", "main"]);
+        git(root, &["add", "."]);
+        commit(root, "fork point");
+        git(root, &["checkout", "-b", "feature"]);
+        write("util.ts", &format!("{}{dead}", util.replace("+ 1", "+ 2")));
+        git(root, &["add", "."]);
+        commit(root, "feature");
+        git(root, &["checkout", "main"]);
+        write("util.ts", util);
+        write("index.ts", &format!("{index}export const fresh = 2;\n"));
+        git(root, &["add", "."]);
+        commit(root, "main moves");
+        git(root, &["checkout", "feature"]);
+
+        let audit = crate::programmatic::run_audit(&crate::programmatic::AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            base: Some("main".to_owned()),
+            ..crate::programmatic::AuditOptions::default()
+        })
+        .expect("audit should run");
+        assert_eq!(audit.base_ref, "main");
+        assert_eq!(audit.attribution.dead_code_introduced, 0);
+        assert_eq!(audit.attribution.dead_code_inherited, 1);
+
+        let (keys, _) = decision_signals(root, Some("main".to_owned()));
+        assert!(!keys.is_empty(), "the edit of a used export is a decision");
+        assert!(
+            keys.iter().all(|key| !key.starts_with("removed:")),
+            "{keys:?}"
         );
     }
 

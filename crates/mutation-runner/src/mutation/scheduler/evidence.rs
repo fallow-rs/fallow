@@ -19,6 +19,20 @@ struct Observation {
     stderr: Option<String>,
 }
 
+impl Job {
+    /// What confirms a pass of this job in a process of more test files.
+    /// `retried` is true when a survivor of the run can get a retry.
+    pub(super) const fn shared_pass(&self, retried: bool) -> SharedPass {
+        if self.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES) {
+            SharedPass::IsolatedNow
+        } else if retried && self.flags.contains(JobFlags::SHARE_PROCESS) {
+            SharedPass::IsolatedInRetry
+        } else {
+            SharedPass::Unconfirmed
+        }
+    }
+}
+
 impl Worker<'_> {
     fn observe(
         &mut self,
@@ -35,7 +49,8 @@ impl Worker<'_> {
             bail,
             worker_mode: mode.mode,
             confirm_reused_kills: mode.confirm_reused_kills,
-            isolate_passing_batches: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
+            // A survivor of the isolated retry of a host failure is final.
+            shared_pass: job.shared_pass(bail && mode.mode != Some(RunWorkerMode::Isolated)),
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let reply = self
@@ -45,6 +60,7 @@ impl Worker<'_> {
         let mut stderr = None;
         let evidence = match reply {
             Some(Ok(Response::Run(result))) => {
+                self.note_repeated(&result);
                 let evidence = self.memo.modes.classified(job, tests, &result);
                 if matches!(evidence, AttemptEvidence::Fault(_)) {
                     self.reset();

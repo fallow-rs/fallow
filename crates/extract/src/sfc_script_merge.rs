@@ -49,6 +49,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),
     );
     extractor.visit_program(&parser_return.program);
+    crate::iconify::IconClassNames::of_script(&parser_return.program).add_to(input.combined);
     let empty_template_used = FxHashSet::default();
     let mut semantic_usage = crate::parse::compute_semantic_usage_for_extractor_with_mode(
         &parser_return.program,
@@ -104,7 +105,6 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // script, never the module script (`<script context="module">` /
     // `<script module>`).
     if input.kind == SfcKind::Svelte && is_template_visible_script(input.kind, input.script) {
-        extractor.extend_template_factories(input.script_binding_context);
         merge_svelte_props_into(
             input.combined,
             &parser_return.program,
@@ -114,7 +114,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
 
     if shares_template_scope(input.kind, input.script, input.has_setup_script) {
         harvest_template_visible_bindings(input, &extractor);
-        extractor.extend_script_binding_context(input.script_binding_context);
+        extend_binding_context(input, &extractor, &parser_return.program);
     }
 
     // Dispatched events recorded by the visitor carry body-relative spans, like
@@ -141,6 +141,19 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
             event.span_start += input.script.byte_offset as u32;
         }
     });
+}
+
+/// Add the bindings of one script block that markup can use. A name that the
+/// block declares again hides the same name of an earlier block.
+fn extend_binding_context(
+    input: &mut SfcScriptMergeInput<'_>,
+    extractor: &ModuleInfoExtractor,
+    program: &oxc_ast::ast::Program<'_>,
+) {
+    let context = &mut *input.script_binding_context;
+    context.drop_redeclared_factories(program);
+    extractor.extend_template_factories(context);
+    extractor.extend_script_binding_context(context);
 }
 
 /// Parse the script block, record its parse degradation on the merged

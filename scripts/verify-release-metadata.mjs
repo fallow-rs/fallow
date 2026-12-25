@@ -19,6 +19,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FRAGMENT_DIR, fragmentNames } from "./changelog-fragments.mjs";
+import { compareReleases, parseReleaseVersion, releaseChannel } from "./release-channel.mjs";
 
 const EM_DASH = "—";
 
@@ -40,15 +41,10 @@ const RELEASE_HEADING = /^## \[(?<version>[^\]]+)\](?: - (?<date>\S+))?\s*$/u;
 
 const CODE_FENCE = /^\s*(?:```|~~~)/u;
 
-const SEMVER = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/u;
-
 const ISO_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u;
 
 /** `v3.21.0` to `3.21.0`, rejecting anything the release workflow would refuse. */
-export const versionOfTag = (tag) => {
-  assert.match(tag ?? "", /^v\d+\.\d+\.\d+$/u, `release tag must match vMAJOR.MINOR.PATCH: ${tag}`);
-  return tag.slice(1);
-};
+export const versionOfTag = (tag) => releaseChannel(tag).version;
 
 /** A real calendar date, so a transposed `2026-31-08` cannot pass as a shape. */
 const isCalendarDate = (value) => {
@@ -65,17 +61,8 @@ const isCalendarDate = (value) => {
   );
 };
 
-const versionOrder = (version) => {
-  const { major, minor, patch } = version.match(SEMVER).groups;
-  return [Number(major), Number(minor), Number(patch)];
-};
-
-const isNewerVersion = (candidate, reference) => {
-  const left = versionOrder(candidate);
-  const right = versionOrder(reference);
-  const differing = left.findIndex((value, index) => value !== right[index]);
-  return differing !== -1 && left[differing] > right[differing];
-};
+const isNewerVersion = (candidate, reference) =>
+  compareReleases(parseReleaseVersion(candidate), parseReleaseVersion(reference)) > 0;
 
 /**
  * Every `## [...]` section in document order, each carrying the raw body that
@@ -144,10 +131,17 @@ const hasContent = (body) => body.split(/\r?\n/u).some((line) => line.trim() !==
 /**
  * The released section directly below `version`, which is the tag the compare
  * link must span back to. Sections must descend, or a rebase artifact would
- * produce a backwards compare link that the gate then demands.
+ * produce a backwards compare link that the gate then demands. A release
+ * candidate compares to the section below it. A stable release compares to the
+ * previous stable release, because its section also holds the entries of its
+ * release candidates.
  */
 export const previousReleasedVersion = (sections, version) => {
-  const released = sections.filter((section) => SEMVER.test(section.version));
+  const { prerelease } = parseReleaseVersion(version);
+  const released = sections.filter((section) => {
+    const release = parseReleaseVersion(section.version);
+    return release && (prerelease || !release.prerelease);
+  });
   const position = released.findIndex((section) => section.version === version);
   assert.notEqual(position, -1, `CHANGELOG.md has no released section for ${version}`);
   const previous = released[position + 1];
@@ -166,10 +160,10 @@ export const previousReleasedVersion = (sections, version) => {
  */
 export const changelogLinks = (changelog) =>
   new Map(
-    Array.from(
-      changelog.matchAll(/^\[(?<version>\d+\.\d+\.\d+)\]:\s*(?<url>\S+)\s*$/gmu),
-      (match) => [match.groups.version, match.groups.url],
-    ),
+    Array.from(changelog.matchAll(/^\[(?<version>[^\]]+)\]:\s*(?<url>\S+)\s*$/gmu), (match) => [
+      match.groups.version,
+      match.groups.url,
+    ]).filter(([version]) => parseReleaseVersion(version)),
   );
 
 /**
@@ -213,6 +207,15 @@ export const assertChangelogRelease = (changelog, tag) => {
       `CHANGELOG.md: the ${version} section repeats ${where.join("; ")}, so merge each into one heading`,
     );
   }
+
+  const { coreVersion, prerelease } = releaseChannel(tag);
+  const candidates = sections
+    .map((entry) => parseReleaseVersion(entry.version))
+    .filter((release) => release?.prerelease && release.coreVersion === coreVersion);
+  assert.ok(
+    prerelease || candidates.length === 0,
+    `CHANGELOG.md: merge the ${candidates.map((release) => release.version).join(", ")} entries into the ${version} section, so its readers see every change since the previous stable release`,
+  );
 
   const previous = previousReleasedVersion(sections, version);
   const expected = `${COMPARE_URL_PREFIX}v${previous}...v${version}`;
@@ -262,10 +265,14 @@ export const assertNoFragments = (root) => {
  * `compareUrl` comes from the changelog gate above.
  */
 export const assertPublishedRelease = (release, tag, compareUrl) => {
-  versionOfTag(tag);
+  const { prerelease } = releaseChannel(tag);
 
   assert.equal(release.isDraft, false, `${tag} is still a draft`);
-  assert.equal(release.isPrerelease, false, `${tag} is marked as a prerelease`);
+  assert.equal(
+    release.isPrerelease,
+    prerelease,
+    prerelease ? `${tag} is not marked as a prerelease` : `${tag} is marked as a prerelease`,
+  );
 
   const title = release.name ?? "";
   const prefix = `${tag}: `;
@@ -308,7 +315,7 @@ export const parseArguments = (argv) => {
   }
   assert.ok(
     options.tag,
-    "usage: node scripts/verify-release-metadata.mjs --tag vX.Y.Z [--release-json <file>]",
+    "usage: node scripts/verify-release-metadata.mjs --tag vX.Y.Z[-rc.N] [--release-json <file>]",
   );
   return options;
 };

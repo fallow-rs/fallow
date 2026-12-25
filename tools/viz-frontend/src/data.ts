@@ -394,6 +394,31 @@ export const findingsForAnalysis = (
   return analysisFindings(data, id).map(findingView);
 };
 
+/** Dependency kinds for a package entry that no source file imports. */
+const UNUSED_PACKAGE_KINDS: ReadonlySet<string> = new Set([
+  "unused-dependency",
+  "unused-dev-dependency",
+  "unused-optional-dependency",
+]);
+
+/** Whether a Dependencies finding is an unused `package.json` entry. */
+export const isUnusedPackageFinding = (finding: GenericFindingView): boolean =>
+  UNUSED_PACKAGE_KINDS.has(finding.kind);
+
+/** The package name of a Dependencies finding, or null when it names no package. */
+export const findingPackageName = (finding: GenericFindingView): string | null =>
+  finding.metrics.find(([label]) => label === "Package Name")?.[1] ?? null;
+
+/**
+ * Unused `package.json` entries. A manifest is not a source file, so these
+ * findings carry a manifest path and line but no file index, and the Unused
+ * file count leaves them out.
+ */
+export const unusedPackageFindings = (data: VizData): GenericFindingView[] =>
+  data.dependencies.availability.state === "complete"
+    ? findingsForAnalysis(data, "dependencies").filter(isUnusedPackageFinding)
+    : [];
+
 export const findingsForFile = (
   data: VizData,
   id: Exclude<AnalysisId, "unused" | "duplication" | "security">,

@@ -252,6 +252,124 @@ fn a_runner_that_cannot_load_components_leaves_them_out_of_the_plan() {
     assert!(plan.skipped_files.is_empty());
 }
 
+/// The default test files of the configured runner apply when no script and
+/// no dependency names the runner. Without them the plan has no test file,
+/// and a complete run with exit code 0 hides the setup error (#7306).
+#[test]
+fn a_configured_runner_plans_its_default_test_files() {
+    const MANIFEST: (&str, &str) = ("package.json", r#"{"name":"p","main":"index.js"}"#);
+    const CHECKS_CONFIG: &str = "export default { test: { include: [\"checks/*.js\"] } };\n";
+    // The `mutation` config, the other files, the test files, and the test
+    // files that the plan must use.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let cases: &[Case] = &[
+        (
+            r#""runner":"node-test""#,
+            &[MANIFEST],
+            &["checks/c.js", "lib/a-test.js", "test/b.js"],
+            &["lib/a-test.js", "test/b.js"],
+        ),
+        // A project without a manifest.
+        (
+            r#""runner":"node-test""#,
+            &[],
+            &["lib/a.test.js"],
+            &["lib/a.test.js"],
+        ),
+        (
+            r#""runner":"node-test""#,
+            &[MANIFEST],
+            &["checks/c.js"],
+            &[],
+        ),
+        // A script that names the test files decides alone.
+        (
+            r#""runner":"node-test""#,
+            &[(
+                "package.json",
+                r#"{"name":"p","main":"index.js","scripts":{"test":"node --test ignored/a.js"}}"#,
+            )],
+            &["ignored/a.js", "lib/a.test.js"],
+            &[],
+        ),
+        (
+            r#""runner":"bun-test""#,
+            &[MANIFEST],
+            &["lib/a-test.js", "lib/a_test.js"],
+            &["lib/a_test.js"],
+        ),
+        // The root `bunfig.toml` sets the test directory of the root only.
+        (
+            r#""runner":"bun-test""#,
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"p","main":"index.js","workspaces":["packages/*"]}"#,
+                ),
+                ("packages/w/package.json", r#"{"name":"w"}"#),
+                ("bunfig.toml", "[test]\nroot = \"[abc]\"\n"),
+            ],
+            &[
+                "[abc]/a.test.js",
+                "a/a.test.js",
+                "packages/w/[abc]/a.test.js",
+            ],
+            &["[abc]/a.test.js"],
+        ),
+        (
+            r#""runner":"vitest""#,
+            &[MANIFEST],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["lib/a.spec.js"],
+        ),
+        (
+            r#""runner":"vitest""#,
+            &[("vitest.config.js", CHECKS_CONFIG)],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["checks/c.js"],
+        ),
+        (
+            r#""runner":"vitest","runnerConfig":"alt.config.js""#,
+            &[MANIFEST, ("alt.config.js", CHECKS_CONFIG)],
+            &["checks/c.js", "lib/a.spec.js"],
+            &["checks/c.js"],
+        ),
+        (r#""runner":"auto""#, &[MANIFEST], &["lib/a.test.js"], &[]),
+    ];
+    for &(config, files, tests, expected) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let write = |path: &str, text: &str| {
+            let target = dir.path().join(path);
+            fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+            fs::write(target, text).expect("write");
+        };
+        write("index.js", "exports.add = (a, b) => a + b;\n");
+        write(
+            ".fallowrc.json",
+            &format!(
+                r#"{{"entry":["index.js"],"ignorePatterns":["ignored/**"],"mutation":{{{config}}}}}"#
+            ),
+        );
+        for (path, text) in files {
+            write(path, text);
+        }
+        for path in tests {
+            let up = "../".repeat(path.matches('/').count());
+            write(path, &format!("require(\"{up}index.js\").add(1, 2);\n"));
+        }
+        let plan = plan_mutation(&options(dir.path(), MutationRunScope::All)).expect("plan");
+        let case = format!("{config} {tests:?}");
+        assert_eq!(plan.test_files, expected, "{case}");
+        assert_eq!(plan.no_test_files, expected.is_empty(), "{case}");
+        assert_eq!(plan.counts.planned > 0, !expected.is_empty(), "{case}");
+    }
+}
+
 /// A type test (`tsd`, Vitest `*.test-d.ts`) is checked by a compiler, not
 /// run by a test runner. It must not count as a test file of the plan.
 #[test]
@@ -798,7 +916,9 @@ pub(super) mod end_to_end {
     }
 
     /// The project of issue #5542: `b` waits forever when `a` ran before it
-    /// in the same worker and set a global. Each file passes alone.
+    /// in the same worker and set a global. Each file passes alone. A check
+    /// starts only when it can save setup time, so each file loads slowly. The
+    /// time of the tests is then small in comparison, also on a slow machine.
     fn waiting_pair_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
         let project = tempfile::tempdir().expect("dir");
         let root = dunce::canonicalize(project.path()).expect("root");
@@ -817,11 +937,11 @@ pub(super) mod end_to_end {
             ),
             (
                 "src/a.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
             ),
             (
                 "src/b.test.ts",
-                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\nawait new Promise((done) => setTimeout(done, 500));\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
             ),
             (".gitignore", "node_modules\n"),
         ];
@@ -840,52 +960,53 @@ pub(super) mod end_to_end {
         (project, root)
     }
 
+    /// The wait of the check comes from the dry run and not from the setup
+    /// timeout. The run has no time budget, because a slow machine can use a fixed
+    /// budget before the check starts. The scheduler tests cover the budget
+    /// with a clock that they control.
     #[test]
-    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_near_the_budget() {
+    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_long_before_the_setup_timeout() {
+        const SETUP_TIMEOUT: Duration = Duration::from_secs(300);
         let Some(package) = companion_fixture() else {
             return;
         };
         let (_project, root) = waiting_pair_project(&package);
-        let scope = || MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]);
-
-        let started = std::time::Instant::now();
         let report = run_mutation(&crate::mutation::MutationRunOptions {
-            runner_timeout: Some(Duration::from_secs(120)),
-            time_budget: Some(Duration::from_secs(20)),
-            ..options(&root, scope())
+            runner_timeout: Some(SETUP_TIMEOUT),
+            ..options(
+                &root,
+                MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]),
+            )
         })
         .expect("the run completes");
-        let elapsed = started.elapsed();
 
         assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        assert!(
-            elapsed < Duration::from_secs(60),
-            "the check ends with the test timeout of the dry run, not the setup timeout: {elapsed:?}"
-        );
         let modes = report
             .runner
             .as_ref()
             .and_then(|runner| runner.worker_modes)
             .expect("the runs state a worker mode");
         assert!(modes.checks.requests > 0, "{modes:?}");
+        let checked = Duration::from_millis(modes.checks.duration_ms);
+        assert!(
+            checked < SETUP_TIMEOUT / 2,
+            "the check ends with the test timeout of the dry run, not the setup timeout: {modes:?}"
+        );
         assert_eq!(
             modes.shared.runs + modes.reused.runs,
             0,
             "the pair runs isolated: {modes:?}"
         );
-
-        let isolated = run_mutation(&options(&root, scope())).expect("the run completes");
-        let verdict = |report: &fallow_output::MutationReport| -> Vec<(String, MutantStatus)> {
-            report
-                .mutants
-                .iter()
-                .filter(|mutant| mutant.status != MutantStatus::Pending)
-                .map(|mutant| (mutant.location.mutant_id.clone(), mutant.status))
-                .collect()
-        };
-        let expected: std::collections::BTreeMap<_, _> = verdict(&isolated).into_iter().collect();
-        for (id, status) in verdict(&report) {
-            assert_eq!(Some(&status), expected.get(&id), "{id}");
+        // No call of the two tests gives another result with `>=`.
+        assert!(!report.mutants.is_empty());
+        for mutant in &report.mutants {
+            let change = mutant.location.change.as_ref().expect("a change");
+            let expected = if (change.from.as_str(), change.to.as_str()) == (">", ">=") {
+                MutantStatus::Survived
+            } else {
+                MutantStatus::Killed
+            };
+            assert_eq!(mutant.status, expected, "{mutant:#?}");
         }
     }
 

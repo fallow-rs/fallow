@@ -1,4 +1,7 @@
+use std::sync::Arc;
 use std::time::Duration;
+
+use fallow_engine::programmatic::{FixApproval, WriteGate};
 
 use crate::params::FixParams;
 
@@ -13,23 +16,42 @@ use super::fix_confirm::{self, Answer, ConfirmRoute, FixPlan, NotApplied, confir
 
 pub async fn run_fix_preview(params: FixParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
-    super::embedded::call("fix_preview", (params, None), limit, fix_report).await
+    let call = FixCall {
+        params,
+        approval: None,
+        write_gate: None,
+    };
+    super::embedded::call("fix_preview", call, limit, fix_report).await
 }
 
-fn fix_report(
-    input: &(FixParams, Option<fallow_engine::programmatic::FixApproval>),
-    token: super::embedded::Token,
-) -> super::embedded::Report {
+/// The inputs of one fix run.
+struct FixCall {
+    params: FixParams,
+    /// The approved preview. `None` for a preview.
+    approval: Option<FixApproval>,
+    /// Decides whether a stop comes before the first write.
+    write_gate: Option<Arc<WriteGate>>,
+}
+
+fn fix_report(call: &FixCall, token: super::embedded::Token) -> super::embedded::Report {
     use super::embedded::{analysis, invalid, serialization};
     use fallow_engine::programmatic::{self as api, FixMode, FixRequest, run::ProgrammaticEntry};
     use fallow_engine::resolved_run::AnalysisSlot;
-    let (params, approval) = input;
-    let options = analysis(
+    let FixCall {
+        params,
+        approval,
+        write_gate,
+    } = call;
+    let mut options = analysis(
         super::api_runtime::shared_params!(params),
         params.production,
         params.workspace.as_deref(),
         token,
     );
+    options.ambient_diff_file = options
+        .host
+        .as_ref()
+        .and_then(|host| super::api_runtime::env_diff_file(&host.env));
     let context = api::analysis_context::resolve_programmatic_analysis_context(&options)?;
     let reload = || {
         let run = api::run::resolve_programmatic_run(&options, &ProgrammaticEntry::DeadCode)?;
@@ -81,20 +103,25 @@ fn fix_report(
         no_create_config: params.no_create_config.unwrap_or(false),
         scope: &scope,
         workspace,
-        diff: None,
+        diff: context.diff_with_text(),
         changed_since: |root, base| fallow_engine::changed_files::changed_files(root, base).ok(),
         report_baselines: |_| {},
-        baselines: &fallow_engine::change_scope::PackageBaselineCache::new(),
+        baselines: context.package_baselines(),
         seed: |root| {
             use api::runtime::config_seed;
             config_seed::build_json_config(&config_seed::detect_project(root))
         },
         reload: &reload,
         refine: fallow_type_aware::fix::refine,
+        stop: api::FixStop {
+            cancellation: context.cancellation(),
+            write_gate: write_gate.as_deref(),
+        },
     };
-    context.ensure_not_cancelled("fix")?;
     let output = api::fix::run(&request)?;
-    let mut report = output.report().into_envelope().map_err(serialization)?;
+    let mut report = output.report();
+    report.request_outcomes = context.request_outcomes();
+    let mut report = report.into_envelope().map_err(serialization)?;
     if output.exit_code != 0 {
         report["exit_code"] = output.exit_code.into();
     }
@@ -119,10 +146,16 @@ async fn apply_plan(params: &FixParams, plan: &FixPlan) -> Result<CallToolResult
             )));
         }
     };
-    super::embedded::call(
+    let write_gate = Arc::new(WriteGate::default());
+    super::embedded::call_with_gate(
         "fix_apply",
-        (params.clone(), Some(approved)),
+        FixCall {
+            params: params.clone(),
+            approval: Some(approved),
+            write_gate: Some(Arc::clone(&write_gate)),
+        },
         params.max_output_bytes,
+        Some(write_gate),
         fix_report,
     )
     .await
@@ -175,8 +208,13 @@ pub async fn run_fix_apply_confirmed(
     };
     match answer {
         Ok(Answer::Accepted) => {
-            if route == ConfirmRoute::Request && !plan_is_current(&params, &plan).await? {
-                return Ok(fix_confirm::not_applied(NotApplied::PlanChanged, &plan));
+            // Only the plan that the person confirmed may apply.
+            if route == ConfirmRoute::Request {
+                match preview_plan(&params).await? {
+                    Ok(current) if current.digest == plan.digest => {}
+                    Ok(_) => return Ok(fix_confirm::not_applied(NotApplied::PlanChanged, &plan)),
+                    Err(error) => return Ok(error.into()),
+                }
             }
             apply_plan(&params, &plan).await.map(Into::into)
         }
@@ -192,20 +230,28 @@ pub async fn run_fix_apply_confirmed(
 /// `fallow fix --dry-run` exits 2 when it skips a `content_changed` or
 /// `mixed_line_endings` file. That result has `is_error` set but still holds
 /// the plan. The form shows the skipped files with the proposed edits.
+///
+/// The dry run is a step of `fix_apply`, so a timeout names that tool. The
+/// unused write gate makes the timeout say that no file was changed.
 async fn preview_plan(params: &FixParams) -> Result<Result<FixPlan, CallToolResult>, McpError> {
-    let preview = run_fix_preview(params.clone()).await?;
+    let call = FixCall {
+        params: params.clone(),
+        approval: None,
+        write_gate: None,
+    };
+    let preview = super::embedded::call_with_gate(
+        "fix_apply",
+        call,
+        params.max_output_bytes,
+        Some(Arc::new(WriteGate::default())),
+        fix_report,
+    )
+    .await?;
     let plan = fix_confirm::summarize_preview(&result_text(&preview));
     if plan.counts.is_none() {
         return Ok(Err(preview));
     }
     Ok(Ok(plan))
-}
-
-/// True when a fresh dry run gives the plan that the person confirmed.
-async fn plan_is_current(params: &FixParams, confirmed: &FixPlan) -> Result<bool, McpError> {
-    Ok(preview_plan(params)
-        .await?
-        .is_ok_and(|plan| plan.digest == confirmed.digest))
 }
 
 /// Send `elicitation/create` and wait for the answer, the timeout, or the
@@ -260,4 +306,57 @@ fn result_text(result: &CallToolResult) -> String {
         .iter()
         .filter_map(|block| block.as_text().map(|text| text.text.as_str()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    const LIBRARY: &str = "export const used = 1;\nexport const unused = 2;\n";
+
+    /// The cancellation must reach the analysis of the fix run, and the write
+    /// gate must reach its commit.
+    #[test]
+    fn a_stopped_apply_changes_no_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).expect("source dir");
+        for (path, text) in [
+            ("package.json", r#"{"name":"a","main":"src/index.ts"}"#),
+            (
+                "src/index.ts",
+                "import { used } from './lib';\nconsole.log(used);\n",
+            ),
+            ("src/lib.ts", LIBRARY),
+        ] {
+            std::fs::write(root.join(path), text).expect("write project");
+        }
+        let params = FixParams {
+            root: Some(root.to_string_lossy().into_owned()),
+            no_cache: Some(true),
+            no_create_config: Some(true),
+            ..Default::default()
+        };
+        let run = |approved: Option<&str>, cancelled: bool, stopped: bool| {
+            let write_gate = Arc::new(WriteGate::default());
+            assert!(!stopped || write_gate.stop());
+            let call = FixCall {
+                params: params.clone(),
+                approval: approved.map(|text| serde_json::from_str(text).expect("a preview")),
+                write_gate: Some(write_gate),
+            };
+            fix_report(&call, Some(Arc::new(AtomicBool::new(cancelled))))
+        };
+        let preview = run(None, false, false).expect("the preview").to_string();
+        let library = || std::fs::read_to_string(root.join("src/lib.ts")).expect("read library");
+        for (cancelled, stopped) in [(true, false), (false, true)] {
+            let error = run(Some(&preview), cancelled, stopped).expect_err("the run stops");
+            assert_eq!(error.code.as_deref(), Some("FALLOW_CANCELLED"));
+            assert_eq!(library(), LIBRARY);
+        }
+        run(Some(&preview), false, false).expect("the apply");
+        assert_ne!(library(), LIBRARY);
+    }
 }

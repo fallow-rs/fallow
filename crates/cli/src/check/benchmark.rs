@@ -77,6 +77,7 @@ pub fn benchmark_dead_code_json(
         config_fixable: result
             .flags
             .contains(crate::check::CheckResultFlags::CONFIG_FIXABLE),
+        production: result.config.production(),
         workspace_diagnostics: &result.workspace_diagnostics,
         json_style: crate::json_style::JsonStyle::Compact,
     })

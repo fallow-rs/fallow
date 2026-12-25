@@ -81,7 +81,7 @@ pub(super) fn run_setup_recipe_step(
         .map_err(|message| setup_error_exit(&message, INVALID_INPUT))?;
     let status = match recipe_action(setup_state, &path, &recipe) {
         RecipeAction::Keep => {
-            println!("{}", kept_step_line(root, &path, context.framework.label()));
+            fallow_output::stdoutln!("{}", kept_step_line(root, &path, context.framework.label()));
             return Ok(RecipeOutcome {
                 path,
                 status: RecipeStatus::Kept,
@@ -127,7 +127,7 @@ fn resumed_recipe_path(root: &Path, setup_state: &CoverageSetupState) -> PathBuf
         .recipe
         .as_ref()
         .map_or_else(|| recipe_path(root), |recipe| recipe.path.clone());
-    println!(
+    fallow_output::stdoutln!(
         "Step 3/4: Coverage recipe... ok ({}) (resumed).",
         display_relative(root, &path)
     );

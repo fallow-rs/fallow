@@ -10,7 +10,9 @@ use fallow_config::WorkspaceInfo;
 pub use fallow_output::grouped_output::ResultGroup;
 use fallow_types::results::AnalysisResults;
 
-use crate::codeowners::{self, CodeOwners, NO_SECTION_LABEL, RuleMatch, UNOWNED_LABEL};
+use crate::codeowners::{
+    self, CodeOwners, CodeOwnersPath, NO_SECTION_LABEL, RuleMatch, UNOWNED_LABEL,
+};
 use crate::health::HealthGroupResolver;
 use fallow_output::GroupByMode;
 
@@ -189,7 +191,7 @@ pub fn group_analysis_results(
 pub fn resolve_grouping(
     group_by: Option<GroupByMode>,
     root: &Path,
-    codeowners_path: Option<&str>,
+    codeowners: Option<CodeOwnersPath<'_>>,
     workspace_patterns: &[String],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
 ) -> Result<Option<OwnershipResolver>, String> {
@@ -197,11 +199,11 @@ pub fn resolve_grouping(
         return Ok(None);
     };
     match mode {
-        GroupByMode::Owner => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
+        GroupByMode::Owner => match crate::codeowners::CodeOwners::load(root, codeowners) {
             Ok(co) => Ok(Some(OwnershipResolver::Owner(co))),
             Err(e) => Err(e),
         },
-        GroupByMode::Section => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
+        GroupByMode::Section => match crate::codeowners::CodeOwners::load(root, codeowners) {
             Ok(co) => {
                 if co.has_sections() {
                     Ok(Some(OwnershipResolver::Section(co)))
@@ -250,7 +252,7 @@ pub(crate) fn for_config(
     resolve_grouping(
         Some(mode),
         &config.root,
-        config.codeowners.as_deref(),
+        CodeOwnersPath::of(config),
         &config.workspace_patterns,
         &config.ignore_workspaces,
     )
@@ -306,7 +308,7 @@ pub(crate) fn serialize_grouped(
     grouping: &fallow_output::runtime_output::CheckGrouping,
     telemetry_analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, ProgrammaticError> {
-    fallow_output::json_output::serialize_grouped_check_json(
+    fallow_output::json_output::serialize_grouped_check_json_for_mode(
         fallow_output::json_output::GroupedCheckJsonOutputInput {
             envelope,
             package_baselines: output.package_baselines,
@@ -325,6 +327,7 @@ pub(crate) fn serialize_grouped(
             next_steps: output.next_steps,
             telemetry_analysis_run_id,
         },
+        output.production,
     )
     .map_err(|error| ProgrammaticError::new(error.to_string(), 2).with_context("group_by"))
 }

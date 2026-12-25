@@ -106,7 +106,7 @@ fn parse_porcelain(output: &[u8]) -> Vec<(String, String)> {
 }
 
 fn digest(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = fallow_io::read_guard::read_regular_file(path).ok()?;
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(&bytes) {
         use std::fmt::Write as _;

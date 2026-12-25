@@ -857,6 +857,7 @@ fn dynamic_import_destructured_with_rest_is_namespace() {
     assert_eq!(info.dynamic_imports[0].source, "./module");
     assert!(info.dynamic_imports[0].local_name.is_none());
     assert!(info.dynamic_imports[0].destructured_names.is_empty());
+    assert!(info.dynamic_imports[0].value_escapes);
 }
 
 #[test]

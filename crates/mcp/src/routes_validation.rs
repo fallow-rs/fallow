@@ -1,5 +1,6 @@
 //! Parameter validation, error hints, and schema compaction for MCP tool groups.
 
+use fallow_types::unused_option;
 use serde_json::Value;
 
 use crate::nearest::nearest_names;
@@ -84,6 +85,9 @@ impl Group {
         self.validate_selection(kind, args)?;
         self.check_unknown_parameters(kind, schema, args)?;
         self.check_required_and_types(kind, schema, args, check_required)?;
+        if self.name == "code_execute" {
+            check_code_execute_args(args)?;
+        }
         Ok(kind)
     }
 
@@ -389,6 +393,7 @@ impl Group {
                 "findings_gate",
             ));
         }
+        check_unused_options(self.name, kind, args)?;
         if self.name == "fix_apply" && !args.get("plan").is_some_and(Value::is_object) {
             return Err(ValidationError::new(
                 "Pass the complete fix_preview report as plan.",
@@ -537,6 +542,48 @@ fn check_legacy_fields(
     Ok(())
 }
 
+/// Refuse an option that the selected report does not use. An option with its
+/// default value asks for nothing, so it passes.
+fn check_unused_options(tool: &str, kind: &str, args: &Arguments) -> Result<(), ValidationError> {
+    let flags = (tool, kind) == ("analyze", "flags");
+    if flags && args.get("fail_on_findings") == Some(&Value::Bool(true)) {
+        return Err(ValidationError::new(
+            unused_option::flags_findings_promotion("fail_on_findings", "`fail_on_findings`"),
+            "fail_on_findings",
+        ));
+    }
+    if (flags || (tool, kind) == ("audit", "decision-surface"))
+        && args.get("findings_gate") == Some(&Value::Bool(false))
+    {
+        return Err(ValidationError::new(
+            unused_option::findings_gate_off("findings_gate: false"),
+            "findings_gate",
+        ));
+    }
+    if (tool, kind) == ("audit", "brief")
+        && let Some(option) = ["only_analyses", "skip_analyses"]
+            .into_iter()
+            .find(|name| args.get(*name).is_some_and(|value| !value.is_null()))
+    {
+        return Err(ValidationError::new(
+            unused_option::not_read("audit --brief", option),
+            option,
+        ));
+    }
+    let filled = |name: &str| {
+        args.get(name)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    if (tool, kind) == ("analyze", "health") && filled("group") && !filled("group_by") {
+        return Err(ValidationError::new(
+            unused_option::group_without_grouping("group_by"),
+            "group",
+        ));
+    }
+    Ok(())
+}
+
 fn check_file_arguments(
     group: &Group,
     kind: &str,
@@ -644,23 +691,93 @@ fn check_value_against_schema(
     }
     if let Some(n) = value.as_i64()
         && let Some(min) = schema_minimum_i64(prop_schema, root)
-        && n < min
+        && min >= 0
+        && n < 0
     {
         return Some(format!(
             "Parameter '{field}' must be an integer >= {min}, got {n}."
         ));
     }
-    if let Some(items) = value.as_array()
-        && let Some(item_schema) = schema_items(prop_schema, root)
-    {
-        for item in items {
-            if let Some(expected) = check_primitive_type(item, item_schema, root) {
-                return Some(format!(
-                    "Parameter '{field}' items must be {expected}, got {}.",
-                    json_type_label(item)
-                ));
+    if let Some(items) = value.as_array() {
+        if let Some(min_items) = schema_min_items(prop_schema, root)
+            && items.len() < min_items
+        {
+            return Some(format!(
+                "Parameter '{field}' must contain at least {min_items} item{}, got {}.",
+                if min_items == 1 { "" } else { "s" },
+                items.len()
+            ));
+        }
+        if let Some(item_schema) = schema_items(prop_schema, root) {
+            for item in items {
+                if let Some(expected) = check_primitive_type(item, item_schema, root) {
+                    return Some(format!(
+                        "Parameter '{field}' items must be {expected}, got {}.",
+                        json_type_label(item)
+                    ));
+                }
             }
         }
+    }
+    None
+}
+
+fn check_code_execute_args(args: &Arguments) -> Result<(), ValidationError> {
+    const MAX_CODE_BYTES: usize = 20_000;
+    const MIN_TIMEOUT_MS: u64 = 1;
+    const MAX_TIMEOUT_MS: u64 = 30_000;
+    const MIN_OUTPUT_BYTES: u64 = 1_024;
+    const MAX_OUTPUT_BYTES: u64 = 4_000_000;
+
+    if let Some(code) = args.get("code").and_then(Value::as_str) {
+        if code.trim().is_empty() {
+            return Err(ValidationError::new(
+                "Parameter 'code' must not be empty.",
+                "code",
+            ));
+        }
+        if code.len() > MAX_CODE_BYTES {
+            return Err(ValidationError::new(
+                format!(
+                    "Parameter 'code' must be at most {MAX_CODE_BYTES} UTF-8 bytes, got {}.",
+                    code.len()
+                ),
+                "code",
+            ));
+        }
+    }
+    if let Some(value) = args.get("timeout_ms").filter(|v| !v.is_null())
+        && let Some(n) = value.as_u64()
+        && !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&n)
+    {
+        return Err(ValidationError::new(
+            format!(
+                "Parameter 'timeout_ms' must be an integer between {MIN_TIMEOUT_MS} and {MAX_TIMEOUT_MS}, got {n}."
+            ),
+            "timeout_ms",
+        ));
+    }
+    if let Some(value) = args.get("max_output_bytes").filter(|v| !v.is_null())
+        && let Some(n) = value.as_u64()
+        && !(MIN_OUTPUT_BYTES..=MAX_OUTPUT_BYTES).contains(&n)
+    {
+        return Err(ValidationError::new(
+            format!(
+                "Parameter 'max_output_bytes' must be an integer between {MIN_OUTPUT_BYTES} and {MAX_OUTPUT_BYTES}, got {n}."
+            ),
+            "max_output_bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn schema_min_items(node: &Value, root: &Value) -> Option<usize> {
+    let obj = node.as_object()?;
+    if let Some(min) = obj.get("minItems").and_then(Value::as_u64) {
+        return usize::try_from(min).ok();
+    }
+    if let Some(ref_path) = obj.get("$ref").and_then(Value::as_str) {
+        return schema_min_items(resolve_local_ref(ref_path, root)?, root);
     }
     None
 }

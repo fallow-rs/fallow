@@ -41,7 +41,7 @@ pub(super) fn post_check_run(
     let token = match github_token() {
         Ok(token) => token,
         Err(e) => {
-            return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+            return emit_input_error_with_style(&e, output, json_style);
         }
     };
     let agent = match crate::http::try_api_agent() {
@@ -65,7 +65,7 @@ pub(super) fn post_check_run(
                 }
             },
             Err(e) => {
-                return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+                return emit_error_with_style(e.message(), e.exit_code(), output, json_style);
             }
         }
     }

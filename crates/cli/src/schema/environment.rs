@@ -500,6 +500,7 @@ mod tests {
             "FALLOW_CI_FINDINGS",
             "FALLOW_CI_BASELINE",
             "FALLOW_CI_EMPTY_ANALYSIS",
+            "FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE",
             "FALLOW_MAX_COMMENTS",
         ];
         const SET_BY_THE_CLI: &[&str] = &[

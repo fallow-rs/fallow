@@ -319,7 +319,7 @@ fn read_store(path: &Path) -> Store {
     if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Store::default();
     }
-    std::fs::read(path)
+    fallow_io::read_guard::read_regular_file(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).ok())
         .filter(|store| store.format == STORE_FORMAT)

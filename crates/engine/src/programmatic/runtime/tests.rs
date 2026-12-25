@@ -183,6 +183,7 @@ fn health_engine_message_keeps_structured_programmatic_details() {
             message: "coverage: failed to parse coverage data from artifacts/coverage-final.json"
                 .to_string(),
             exit_code: 2,
+            code: None,
         },
     );
 
@@ -193,6 +194,21 @@ fn health_engine_message_keeps_structured_programmatic_details() {
     assert_eq!(error.exit_code, 2);
     assert_eq!(error.code.as_deref(), Some("FALLOW_HEALTH_FAILED"));
     assert_eq!(error.context.as_deref(), Some("fallow health"));
+}
+
+#[test]
+fn health_engine_message_retains_provider_error_code() {
+    let error = programmatic_health_error(
+        "health",
+        crate::health::HealthError::Message {
+            message: "No signed fallow-coverage extension was found.".to_string(),
+            exit_code: 2,
+            code: Some("FALLOW_EXTENSION".to_string()),
+        },
+    );
+
+    assert_eq!(error.code.as_deref(), Some("FALLOW_EXTENSION"));
+    assert_eq!(error.exit_code, 2);
 }
 
 fn canonical_root(root: &Path) -> PathBuf {
@@ -1107,6 +1123,30 @@ fn run_dead_code_hides_cascade_findings_only_when_the_file_is_reported() {
     assert_eq!(exports_only.results().cascade_hidden, 0);
 }
 
+/// Without the hidden findings, a combined run reports fewer dead exports than
+/// `health` for the same code (issue #7445).
+#[test]
+fn combined_health_counts_the_cascade_hidden_exports() {
+    let project = cascade_project();
+    let measure = |flags: CombinedFlags| {
+        let output = run_combined(&CombinedOptions {
+            analysis: analysis_at(project.path()),
+            flags,
+            ..CombinedOptions::default()
+        })
+        .expect("combined output");
+        let json = serialize_combined_programmatic_json(output).expect("combined json");
+        json["health"]["vital_signs"]["counts"]["dead_exports"].clone()
+    };
+
+    assert_eq!(measure(CombinedFlags::HEALTH), 2);
+    assert_eq!(measure(CombinedFlags::ALL_DOMAINS), 2);
+    assert_eq!(
+        measure(CombinedFlags::ALL_DOMAINS.with(CombinedFlags::SHOW_CASCADE)),
+        2
+    );
+}
+
 #[test]
 fn run_dead_code_honors_graph_preserving_finding_exclusions() {
     let project = finding_exclusion_project(&["src/hidden.ts"]);
@@ -1441,7 +1481,7 @@ fn serialized_dead_code_diff_file_filters_source_findings() {
     let root = project.path();
     std::fs::write(
         root.join("a.diff"),
-        "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+export const deadA = 1;\n",
+        "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1 @@\n+export const deadA = 1;\n",
     )
     .expect("diff");
 
@@ -1527,7 +1567,7 @@ fn a_readable_ambient_diff_applies_and_states_its_scope() {
     let root = project.path();
     std::fs::write(
         root.join("a.diff"),
-        "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+export const deadA = 1;\n",
+        "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1 @@\n+export const deadA = 1;\n",
     )
     .expect("diff");
 

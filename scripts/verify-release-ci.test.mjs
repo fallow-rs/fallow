@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { CHANNEL_SKIPS } from "./release-channel.mjs";
 import {
   REQUIRED_WORKFLOWS,
   classifyRun,
@@ -135,6 +136,7 @@ test("ignores pull request runs and the release workflows", () => {
     run("bench.yml", { event: "pull_request", conclusion: "failure" }),
     run("release.yml", { event: "workflow_dispatch", conclusion: "failure" }),
     run("release-published.yml", { event: "release", conclusion: "failure" }),
+    run("release-instrument.yml", { event: "workflow_dispatch", conclusion: "failure" }),
   ];
   assert.equal(evaluateRuns(runs, { required: REQUIRED }).state, "pass");
 });
@@ -417,6 +419,22 @@ test("each required workflow exists, runs on push to main, and has the right dis
   }
 });
 
+/** A job runs in every release, or only in the channel that does not skip it. */
+const allowedConditions = (name) => {
+  if (name === "release-ready") return ["${{ !cancelled() && !inputs.auth_check }}"];
+  for (const [skipping, channel] of [
+    ["rc", "stable"],
+    ["stable", "rc"],
+  ]) {
+    if (CHANNEL_SKIPS[skipping].includes(name)) {
+      return [
+        `\${{ !inputs.auth_check && needs.release-context.outputs.channel == '${channel}' }}`,
+      ];
+    }
+  }
+  return ["${{ !inputs.auth_check }}"];
+};
+
 const assertReleaseJobsGated = (jobs) => {
   // A job is safe when it is release-context, or when it needs at least one
   // job and every needed job is safe. The path set stops a cycle. The
@@ -468,7 +486,7 @@ const assertReleaseJobsGated = (jobs) => {
       );
       continue;
     }
-    assert.match(job, /^ {4}if: \$\{\{ !inputs.auth_check \}\}$/mu, name);
+    assert.ok(allowedConditions(name).includes(/^ {4}if: (.*)$/mu.exec(job)?.[1]), name);
     assert.ok(reachesContext(name), `job ${name} can start before release-context passes`);
   }
 };

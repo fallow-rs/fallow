@@ -290,6 +290,29 @@ impl TemplateComplexity {
         nesting: u16,
         depth: u16,
     ) -> Result<(), ScanError> {
+        let scope = ExprScope {
+            source,
+            base,
+            nesting,
+            depth,
+        };
+        self.scan_operand(scope, None).map(|_| ())
+    }
+
+    /// [`Self::scan_expression`] for an operand of the operator sequence
+    /// `previous`. Return the last operator of the sequence. A ternary is not
+    /// part of the sequence, so `previous` is still the last operator after it.
+    fn scan_operand(
+        &mut self,
+        scope: ExprScope<'_>,
+        previous: Option<LogicalOperator>,
+    ) -> Result<Option<LogicalOperator>, ScanError> {
+        let ExprScope {
+            source,
+            base,
+            nesting,
+            depth,
+        } = scope;
         if depth > MAX_TEMPLATE_EXPR_DEPTH {
             return Err(ScanError);
         }
@@ -297,7 +320,7 @@ impl TemplateComplexity {
         let base = base + leading;
         let source = source.trim();
         if source.is_empty() {
-            return Ok(());
+            return Ok(previous);
         }
         if let Some((question, colon)) = find_top_level_ternary(source)? {
             self.scan_expression(&source[..question], base, nesting, depth + 1)?;
@@ -319,15 +342,36 @@ impl TemplateComplexity {
                 nesting.saturating_add(1),
                 depth + 1,
             )?;
-            return Ok(());
+            return Ok(previous);
         }
-        self.scan_expression_without_ternary(ExprScope {
-            source,
-            base,
-            nesting,
-            depth,
-        })
+        self.scan_expression_without_ternary(
+            ExprScope {
+                source,
+                base,
+                nesting,
+                depth,
+            },
+            previous,
+        )
     }
+}
+
+/// True when an operand of a logical expression can start after `before`.
+fn starts_operand(before: &str) -> bool {
+    let before = before.trim_end();
+    before.is_empty()
+        || ["&&", "||", "??", ",", ";"]
+            .iter()
+            .any(|token| before.ends_with(token))
+}
+
+/// True when an operand of a logical expression can end before `after`.
+fn ends_operand(after: &str) -> bool {
+    let after = after.trim_start();
+    after.is_empty()
+        || ["&&", "||", "??", ",", ";"]
+            .iter()
+            .any(|token| after.starts_with(token))
 }
 
 /// Mutable scanning state shared across the `scan_expression_without_ternary`
@@ -341,9 +385,9 @@ struct ScanState {
 }
 
 impl ScanState {
-    fn new() -> Self {
+    fn new(last_logical_operator: Option<LogicalOperator>) -> Self {
         Self {
-            last_logical_operator: None,
+            last_logical_operator,
             needs_rhs: false,
             regex: RegexContext::expression_start(),
         }
@@ -363,9 +407,15 @@ struct ExprScope<'a> {
 }
 
 impl TemplateComplexity {
-    fn scan_expression_without_ternary(&mut self, scope: ExprScope<'_>) -> Result<(), ScanError> {
+    /// Scan an expression that continues the operator sequence `previous`.
+    /// Return the last operator of the sequence.
+    fn scan_expression_without_ternary(
+        &mut self,
+        scope: ExprScope<'_>,
+        previous: Option<LogicalOperator>,
+    ) -> Result<Option<LogicalOperator>, ScanError> {
         let ExprScope { source, base, .. } = scope;
-        let mut state = ScanState::new();
+        let mut state = ScanState::new(previous);
         let mut offset = 0;
 
         while offset < source.len() {
@@ -464,7 +514,7 @@ impl TemplateComplexity {
         if state.needs_rhs {
             Err(ScanError)
         } else {
-            Ok(())
+            Ok(state.last_logical_operator)
         }
     }
 
@@ -490,6 +540,11 @@ impl TemplateComplexity {
 
     /// Recurse into a bracketed sub-expression `( [ {` at `offset`, recording its
     /// contributions and returning the offset just past the closing bracket.
+    ///
+    /// Parentheses around a complete operand do not interrupt the operator
+    /// sequence, so `a && b && (c && d)` is one sequence. Every other `(` or
+    /// `[` holds sequences of its own, and the outer sequence goes on after it.
+    /// A `{` can open a block, so it ends the outer sequence.
     fn scan_bracket_group(
         &mut self,
         scope: ExprScope<'_>,
@@ -502,15 +557,25 @@ impl TemplateComplexity {
             nesting,
             depth,
         } = scope;
-        let close = matching_close_byte(source.as_bytes()[offset]).ok_or(ScanError)?;
-        let end = find_matching_delimiter(source, offset, source.as_bytes()[offset], close)?;
-        self.scan_expression(
-            &source[offset + 1..end],
-            base + offset + 1,
+        let open = source.as_bytes()[offset];
+        let close = matching_close_byte(open).ok_or(ScanError)?;
+        let end = find_matching_delimiter(source, offset, open, close)?;
+        let inner = ExprScope {
+            source: &source[offset + 1..end],
+            base: base + offset + 1,
             nesting,
-            depth + 1,
-        )?;
-        state.last_logical_operator = None;
+            depth: depth + 1,
+        };
+        let is_operand =
+            open == b'(' && starts_operand(&source[..offset]) && ends_operand(&source[end + 1..]);
+        if is_operand {
+            state.last_logical_operator = self.scan_operand(inner, state.last_logical_operator)?;
+        } else {
+            self.scan_operand(inner, None)?;
+            if open == b'{' {
+                state.last_logical_operator = None;
+            }
+        }
         state.needs_rhs = false;
         state.regex.after_value();
         Ok(end + 1)
@@ -977,6 +1042,26 @@ mod tests {
         // ternary count; the depth guard never fires for it.
         assert_eq!(expression_metrics("(a && b) ? c : (d || e)"), Some((3, 3)));
         assert_eq!(expression_metrics("(a && b)"), Some((1, 1)));
+    }
+
+    #[test]
+    fn operator_sequences_match_the_script_rule() {
+        for (source, cognitive) in [
+            ("a && !(b && c)", 2),
+            ("f(a && b) && c", 2),
+            ("a || (x ? p || q : r)", 3),
+            ("a || b && c || d", 3),
+            ("a && b && (c && d)", 1),
+            ("a && f(x) && b", 1),
+            ("a && x[0] && b", 1),
+            ("a && (b || c) && d", 3),
+            ("(a && b).c && d", 2),
+            ("a && b === (c && d)", 2),
+            ("[a && b, c && d]", 2),
+        ] {
+            let metrics = expression_metrics(source).expect("expression");
+            assert_eq!(metrics.1, cognitive, "{source}");
+        }
     }
 
     #[test]

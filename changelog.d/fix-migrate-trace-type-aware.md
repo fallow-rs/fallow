@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow migrate v4` checks the `type-aware` input against the report mode.** The GitHub Action input `type-aware` and the GitLab variable `FALLOW_TYPE_AWARE` had no effect in version 3 with `--trace-file`, `--trace-dependency` or `--impact-closure` in the extra arguments. Version 4 rejects this combination. The migration now removes the setting from such a job. It keeps the setting and prints a note when the setting, the command or the arguments are dynamic, inherited, conditional or shared. It also reads quoted input names. (Closes [#6903](https://github.com/fallow-rs/fallow/issues/6903))

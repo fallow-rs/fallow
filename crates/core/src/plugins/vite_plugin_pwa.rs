@@ -27,10 +27,11 @@ const CONFIG_PATTERNS: &[&str] = &[
 ];
 
 /// The strategy that builds the service worker from a source file.
-const INJECT_MANIFEST: &str = "injectManifest";
+pub(super) const INJECT_MANIFEST: &str = "injectManifest";
 
-/// The options that stop vite-plugin-pwa from building the source worker.
-/// `disable` skips the build, and `selfDestroying` writes a worker of its own.
+/// The options that, when true, stop vite-plugin-pwa from building the source
+/// worker. `disable` skips the build, and `selfDestroying` writes a worker of
+/// its own.
 const SKIP_BUILD_OPTIONS: &[&str] = &["disable", "selfDestroying"];
 
 const DEFAULT_SRC_DIR: &str = "public";
@@ -74,24 +75,7 @@ impl Plugin for VitePluginPwaPlugin {
             .unwrap_or_default();
         let config_dir = config_path.parent().unwrap_or(root);
         for segments in workers {
-            // vite-plugin-pwa resolves the worker with
-            // `path.resolve(root, srcDir, filename)`.
-            let worker = segments
-                .iter()
-                .fold(config_dir.to_path_buf(), |path, segment| {
-                    path.join(segment.replace('\\', "/"))
-                });
-            let worker = config_parser::lexical_normalize(&worker);
-            let rule = if let Ok(relative) = worker.strip_prefix(root) {
-                PathRule::new(globset::escape(&config_parser::path_to_config_string(
-                    relative,
-                )))
-            } else if let Some(parent_relative) = config_parser::parent_relative_path(&worker, root)
-            {
-                let mut rule = PathRule::new(globset::escape(&parent_relative));
-                rule.parent_relative = true;
-                rule
-            } else {
+            let Some(rule) = worker_entry_rule(config_dir, &segments, root) else {
                 continue;
             };
             if !result.entry_patterns.contains(&rule) {
@@ -102,6 +86,24 @@ impl Plugin for VitePluginPwaPlugin {
     }
 }
 
+/// The entry rule of the worker source. vite-plugin-pwa finds the file with
+/// `path.resolve(base, ...segments)`.
+pub(super) fn worker_entry_rule(base: &Path, segments: &[String], root: &Path) -> Option<PathRule> {
+    let worker = segments.iter().fold(base.to_path_buf(), |path, segment| {
+        path.join(segment.replace('\\', "/"))
+    });
+    let worker = config_parser::lexical_normalize(&worker);
+    if let Ok(relative) = worker.strip_prefix(root) {
+        return Some(PathRule::new(globset::escape(
+            &config_parser::path_to_config_string(relative),
+        )));
+    }
+    let parent_relative = config_parser::parent_relative_path(&worker, root)?;
+    let mut rule = PathRule::new(globset::escape(&parent_relative));
+    rule.parent_relative = true;
+    Some(rule)
+}
+
 /// The path segments of the source worker of one `VitePWA(...)` call: the
 /// Vite `root` when the config sets it, then `srcDir` and `filename`. Returns
 /// `None` when the call builds no source worker or when an option that
@@ -110,6 +112,22 @@ fn service_worker(
     config: &ObjectExpression<'_>,
     options: &ObjectExpression<'_>,
 ) -> Option<Vec<String>> {
+    if active_strategy(options)? != INJECT_MANIFEST {
+        return None;
+    }
+    let worker = src_dir_worker(options)?;
+    let mut segments = Vec::with_capacity(3);
+    if let Some(vite_root) = config_parser::find_property(config, "root") {
+        segments.push(config_parser::expression_to_string(&vite_root.value)?);
+    }
+    segments.extend(worker);
+    Some(segments)
+}
+
+/// The value of `strategies`. Returns `None` when the value is not static, or
+/// when the options always skip the build of the worker. An option such as
+/// `disable: isDev` can be false, so it does not hide the worker.
+pub(super) fn active_strategy(options: &ObjectExpression<'_>) -> Option<String> {
     // A spread can replace any option, so the options are unknown.
     if options
         .properties
@@ -118,28 +136,32 @@ fn service_worker(
     {
         return None;
     }
-    let strategies = config_parser::find_property(options, "strategies")?;
-    if config_parser::expression_to_string(&strategies.value)? != INJECT_MANIFEST {
+    let skips_build = SKIP_BUILD_OPTIONS.iter().any(|key| {
+        config_parser::find_property(options, key).is_some_and(
+            |property| {
+                matches!(property.value.get_inner_expression(), Expression::BooleanLiteral(value) if value.value)
+            },
+        )
+    });
+    if skips_build {
         return None;
     }
-    for key in SKIP_BUILD_OPTIONS {
-        if let Some(property) = config_parser::find_property(options, key)
-            && !matches!(&property.value, Expression::BooleanLiteral(value) if !value.value)
-        {
-            return None;
-        }
-    }
+    let strategies = config_parser::find_property(options, "strategies")?;
+    static_string(&strategies.value)
+}
+
+/// The text of a string, also inside parentheses, `as` or `satisfies`.
+pub(super) fn static_string(value: &Expression<'_>) -> Option<String> {
+    config_parser::expression_to_string(value.get_inner_expression())
+}
+
+/// The static `srcDir` and `filename` of the options, or their defaults.
+pub(super) fn src_dir_worker(options: &ObjectExpression<'_>) -> Option<[String; 2]> {
     let filename = string_option(options, "filename", DEFAULT_FILENAME)?;
     if filename.is_empty() {
         return None;
     }
-    let mut segments = Vec::with_capacity(3);
-    if let Some(vite_root) = config_parser::find_property(config, "root") {
-        segments.push(config_parser::expression_to_string(&vite_root.value)?);
-    }
-    segments.push(string_option(options, "srcDir", DEFAULT_SRC_DIR)?);
-    segments.push(filename);
-    Some(segments)
+    Some([string_option(options, "srcDir", DEFAULT_SRC_DIR)?, filename])
 }
 
 /// The static string of an option, or `default` when the call does not set
@@ -147,7 +169,7 @@ fn service_worker(
 fn string_option(options: &ObjectExpression<'_>, key: &str, default: &str) -> Option<String> {
     config_parser::find_property(options, key).map_or_else(
         || Some(default.to_string()),
-        |property| config_parser::expression_to_string(&property.value),
+        |property| static_string(&property.value),
     )
 }
 
@@ -266,7 +288,7 @@ mod tests {
             r#"{ strategies: "generateSW", filename: "sw.ts" }"#,
             r#"{ strategies: ["injectManifest"], filename: "sw.ts" }"#,
             r#"{ strategies: "injectManifest", disable: true }"#,
-            r#"{ strategies: "injectManifest", disable: isDev }"#,
+            r#"{ strategies: "injectManifest", disable: (true as const) }"#,
             r#"{ strategies: "injectManifest", selfDestroying: true }"#,
             r#"{ strategies: "injectManifest", filename: name }"#,
             r#"{ strategies: "injectManifest", filename: "" }"#,
@@ -275,8 +297,12 @@ mod tests {
         ] {
             assert!(entry_patterns(&pwa_config(options)).is_empty(), "{options}");
         }
-        let enabled = pwa_config(r#"{ strategies: "injectManifest", disable: false }"#);
-        assert_eq!(entry_patterns(&enabled), vec!["public/sw.js"]);
+        for disable in ["false", "isDev", "process.env.NODE_ENV === 'development'"] {
+            let enabled = pwa_config(&format!(
+                r#"{{ strategies: "injectManifest", disable: {disable} }}"#
+            ));
+            assert_eq!(entry_patterns(&enabled), vec!["public/sw.js"], "{disable}");
+        }
     }
 
     #[test]

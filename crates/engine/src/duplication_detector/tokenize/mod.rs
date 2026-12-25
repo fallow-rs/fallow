@@ -19,7 +19,7 @@ pub use super::token_stream::{TokenKindRef, TokenRef, TokenStream};
 #[cfg(test)]
 pub use super::token_types::KeywordType;
 pub use super::token_types::{
-    FileTokens, IdentifierRole, OperatorType, PunctuationType, SourceToken, TokenKind,
+    FileTokens, IdentifierRole, OperatorType, ParseStatus, PunctuationType, SourceToken, TokenKind,
     TypeStripping,
 };
 use super::token_visitor::TokenExtractor;
@@ -90,8 +90,14 @@ pub(crate) fn tokenize_file_with_role_tracking(
     skip_imports: bool,
     track_roles: bool,
 ) -> FileTokens {
-    let mut file_tokens =
-        tokenize_file_without_source(path, source, type_stripping, skip_imports, track_roles);
+    let mut file_tokens = tokenize_file_without_source(
+        path,
+        source,
+        type_stripping,
+        skip_imports,
+        track_roles,
+        |_| {},
+    );
     file_tokens.source = source.to_string();
     file_tokens
 }
@@ -100,6 +106,8 @@ pub(crate) fn tokenize_file_with_role_tracking(
 ///
 /// Strips a single leading UTF-8 byte order mark in place so spans, lines, and
 /// columns match [`tokenize_file_with_options`] on BOM-stripped slices.
+///
+/// `on_parse` gets the parse of a standard JS/TS file.
 #[must_use]
 pub(crate) fn tokenize_owned_with_options(
     path: &Path,
@@ -107,12 +115,19 @@ pub(crate) fn tokenize_owned_with_options(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     if source.starts_with('\u{feff}') {
         source.drain(..'\u{feff}'.len_utf8());
     }
-    let mut file_tokens =
-        tokenize_file_without_source(path, &source, type_stripping, skip_imports, track_roles);
+    let mut file_tokens = tokenize_file_without_source(
+        path,
+        &source,
+        type_stripping,
+        skip_imports,
+        track_roles,
+        on_parse,
+    );
     file_tokens.source = source;
     file_tokens
 }
@@ -123,6 +138,7 @@ fn tokenize_file_without_source(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     use fallow_extract::{extract_astro_frontmatter, is_sfc_file};
 
@@ -147,7 +163,14 @@ fn tokenize_file_without_source(
         if matches!(ext, "css" | "scss" | "sass" | "less") {
             return tokenize_style_source(source);
         }
-        tokenize_js_ts_without_source(path, source, type_stripping, skip_imports, track_roles)
+        tokenize_js_ts_without_source(
+            path,
+            source,
+            type_stripping,
+            skip_imports,
+            track_roles,
+            on_parse,
+        )
     })
     .unwrap_or_else(|| FileTokens {
         tokens: TokenStream::default(),
@@ -156,6 +179,7 @@ fn tokenize_file_without_source(
         literal_argument_spans: Vec::new(),
         source: String::new(),
         line_count: count_lines(source),
+        parse_status: ParseStatus::TooDeep,
     })
 }
 
@@ -210,6 +234,7 @@ fn tokenize_sfc(
         }
     }
 
+    let parse_status = sections_status(&sections);
     let (all_tokens, function_spans, atomic_invocation_spans, literal_argument_spans) =
         merge_sections(sections);
 
@@ -220,6 +245,7 @@ fn tokenize_sfc(
         literal_argument_spans,
         source: String::new(),
         line_count: count_lines(source),
+        parse_status,
     }
 }
 
@@ -257,6 +283,7 @@ fn tokenize_astro(
                 region.byte_offset,
             ));
         }
+        let parse_status = sections_status(&sections);
         let (tokens, function_spans, atomic_invocation_spans, literal_argument_spans) =
             merge_sections(sections);
         return FileTokens {
@@ -266,6 +293,7 @@ fn tokenize_astro(
             literal_argument_spans,
             source: String::new(),
             line_count: count_lines(source),
+            parse_status,
         };
     }
     let mut sections = Vec::new();
@@ -292,6 +320,7 @@ fn tokenize_astro(
         literal_argument_spans,
         source: String::new(),
         line_count: count_lines(source),
+        parse_status: ParseStatus::Clean,
     }
 }
 
@@ -303,7 +332,13 @@ fn tokenize_mdx(
     track_roles: bool,
 ) -> FileTokens {
     let statements = fallow_extract::extract_mdx_statements_mapped(source);
-    if !statements.body.is_empty() && fallow_extract::fragment_within_limits(&statements.body) {
+    if !statements.body.is_empty() {
+        if !fallow_extract::fragment_within_limits(&statements.body) {
+            return FileTokens {
+                parse_status: ParseStatus::TooDeep,
+                ..empty_tokens(source)
+            };
+        }
         let allocator = Allocator::default();
         let parser_return = Parser::new(&allocator, &statements.body, SourceType::tsx()).parse();
 
@@ -334,6 +369,7 @@ fn tokenize_mdx(
             literal_argument_spans: extractor.literal_argument_spans,
             source: String::new(),
             line_count: count_lines(source),
+            parse_status: ParseStatus::of(&parser_return),
         };
     }
     empty_tokens(source)
@@ -348,6 +384,7 @@ fn empty_tokens(source: &str) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source: String::new(),
         line_count: count_lines(source),
+        parse_status: ParseStatus::Clean,
     }
 }
 
@@ -362,6 +399,7 @@ fn tokenize_style_source(source: &str) -> FileTokens {
         literal_argument_spans: Vec::new(),
         source: String::new(),
         line_count: count_lines(source),
+        parse_status: ParseStatus::Clean,
     }
 }
 
@@ -372,6 +410,7 @@ struct TokenSection {
     function_spans: Vec<Span>,
     atomic_invocation_spans: Vec<Span>,
     literal_argument_spans: Vec<Span>,
+    parse_status: ParseStatus,
 }
 
 #[derive(Clone, Copy)]
@@ -398,6 +437,7 @@ fn tokenize_js_section(
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
+            parse_status: ParseStatus::TooDeep,
         };
     }
     let allocator = Allocator::default();
@@ -432,6 +472,7 @@ fn tokenize_js_section(
         function_spans: extractor.function_spans,
         atomic_invocation_spans: extractor.atomic_invocation_spans,
         literal_argument_spans: extractor.literal_argument_spans,
+        parse_status: ParseStatus::of(&parser_return),
     }
 }
 
@@ -446,10 +487,21 @@ fn tokenize_lexical_section(name: &'static str, source: &str, byte_offset: usize
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
+        parse_status: ParseStatus::Clean,
     }
 }
 
 type MergedSections = (TokenStream, Vec<Span>, Vec<Span>, Vec<Span>);
+
+/// The worst status of the sections. It includes the sections without tokens,
+/// which [`merge_sections`] drops.
+fn sections_status(sections: &[TokenSection]) -> ParseStatus {
+    sections
+        .iter()
+        .map(|section| section.parse_status)
+        .max()
+        .unwrap_or_default()
+}
 
 fn merge_sections(mut sections: Vec<TokenSection>) -> MergedSections {
     sections.retain(|section| !section.tokens.is_empty());
@@ -501,6 +553,7 @@ fn tokenize_js_ts_without_source(
     type_stripping: TypeStripping,
     skip_imports: bool,
     track_roles: bool,
+    on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     let source_type = js_ts_source_type(path);
     let stripped_glimmer_source = fallow_extract::is_glimmer_file(path)
@@ -509,18 +562,19 @@ fn tokenize_js_ts_without_source(
     let parser_source = stripped_glimmer_source.as_deref().unwrap_or(source);
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, parser_source, source_type).parse();
-    tokenize_js_ts_program_inner(
-        &ParsedScript {
-            source,
-            parser_source,
-            source_type,
-            program: &parser_return.program,
-        },
-        type_stripping,
-        skip_imports,
-        false,
-        track_roles,
-    )
+    let parsed = ParsedScript {
+        source,
+        parser_source,
+        source_type,
+        program: &parser_return.program,
+    };
+    on_parse(&parsed);
+    let tokens =
+        tokenize_js_ts_program_inner(&parsed, type_stripping, skip_imports, false, track_roles);
+    FileTokens {
+        parse_status: ParseStatus::of(&parser_return),
+        ..tokens
+    }
 }
 
 /// The parse of a standard JS/TS file.
@@ -538,7 +592,8 @@ pub(crate) struct ParsedScript<'p, 'a> {
 
 /// Tokenize the program of a standard JS/TS file. A file with fewer than 5
 /// tokens and more than 100 bytes gets a JSX parse too, and the parse with
-/// more tokens wins.
+/// more tokens wins. The caller knows the errors of the parse, so
+/// [`FileTokens::parse_status`] stays clean.
 pub(crate) fn tokenize_js_ts_program(
     parsed: &ParsedScript<'_, '_>,
     type_stripping: TypeStripping,
@@ -609,6 +664,7 @@ fn tokenize_js_ts_program_inner(
             String::new()
         },
         line_count: count_lines(source),
+        parse_status: ParseStatus::Clean,
     }
 }
 

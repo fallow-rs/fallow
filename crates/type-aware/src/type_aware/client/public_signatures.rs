@@ -9,6 +9,7 @@ use super::queries::MAX_REQUESTED_ENTRY_POINTS;
 use super::*;
 use fallow_engine::programmatic::public_signature_coverage::{EntryPointSignatures, SignatureGap};
 use rustc_hash::FxHashSet;
+use serde::Deserialize;
 
 /// The most items of each API-surface collection that the signature query
 /// returns. The companion accepts the same bound as for a type-coupling query.
@@ -121,10 +122,7 @@ pub(super) fn decode(
     let (rows, entries) = match decode_api_surface_data(query, result).ok()? {
         Some(data) => (data.entry_points, data.entries),
         None => (
-            serde_json::from_value::<Vec<ApiSurfaceEntryPointData>>(
-                result.data.get("entry_points")?.clone(),
-            )
-            .ok()?,
+            Vec::<ApiSurfaceEntryPointData>::deserialize(result.data.get("entry_points")?).ok()?,
             Vec::new(),
         ),
     };

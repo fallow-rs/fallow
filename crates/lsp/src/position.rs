@@ -17,7 +17,7 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 /// columns after it. Only the first U+FEFF is the mark. A second U+FEFF is
 /// text that the editor shows, so this function keeps it.
 pub fn read_document_text(path: &Path) -> Option<String> {
-    let mut text = std::fs::read_to_string(path).ok()?;
+    let mut text = fallow_engine::project_text::read_regular_text(path).ok()?;
     let mark_len = byte_order_mark_len(&text);
     text.drain(..mark_len);
     Some(text)

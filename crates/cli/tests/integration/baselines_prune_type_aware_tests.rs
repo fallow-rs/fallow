@@ -73,7 +73,7 @@ fn dead_code_file(json: &Value) -> &Value {
 
 #[test]
 fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
-    let dir = project(r#"{"entry":["src/entry.ts"],"baselines":{"dead_code":"dead.json"}}"#);
+    let dir = project(r#"{"entry":["src/entry.ts"],"baselines":{"deadCode":"dead.json"}}"#);
     let target = dir.path().join("dead.json");
     let save = run(
         &dir,
@@ -139,7 +139,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
 #[test]
 fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
     let dir = project(
-        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"baselines":{"dead_code":"files.json"}}"#,
+        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"baselines":{"deadCode":"files.json"}}"#,
     );
     write(dir.path(), "src/orphan.ts", "export const z = 1;\n");
     let target = dir.path().join("files.json");

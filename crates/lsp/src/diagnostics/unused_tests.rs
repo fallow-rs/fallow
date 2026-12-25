@@ -855,6 +855,7 @@ fn unused_catalog_entry_produces_warning_diagnostic() {
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 6,
                 hardcoded_consumers: vec![],
+                delegated: false,
             },
         ));
 
@@ -891,6 +892,7 @@ fn unused_catalog_entry_message_mentions_named_catalog() {
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 12,
                 hardcoded_consumers: vec![],
+                delegated: false,
             },
         ));
 
@@ -917,6 +919,7 @@ fn empty_catalog_group_produces_warning_diagnostic() {
             catalog_name: "legacy".to_string(),
             path: PathBuf::from("pnpm-workspace.yaml"),
             line: 9,
+            delegated: false,
         }));
 
     let duplication = empty_duplication();

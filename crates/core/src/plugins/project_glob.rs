@@ -117,7 +117,9 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         );
         return expansion;
     };
-    let max_depth = (!rest.contains(&"**")).then_some(rest.len());
+    // A brace group can hold a separator, as in `{apps/a,b}/*`. It then counts
+    // for more than one segment, so the limit is never too low.
+    let max_depth = (!rest.iter().any(|segment| segment.contains("**"))).then_some(rest.len());
 
     let mut builder = fallow_config::source_walk_builder(&walk_root, move |entry| {
         if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {

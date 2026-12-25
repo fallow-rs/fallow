@@ -156,7 +156,6 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
     for mode in [
         DetectionMode::Exact,
         DetectionMode::Structural,
-        DetectionMode::Weak,
         DetectionMode::Loose,
     ] {
         let config = DuplicationConfig {

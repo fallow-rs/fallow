@@ -857,7 +857,7 @@ fn toml_full_roundtrip_with_duplicates() {
                 "minLines": 5,
                 "threshold": 10.0,
                 "skipLocal": true,
-                "mode": "mild",
+                "mode": "exact",
                 "ignore": ["**/*.test.ts"]
             }
         }),

@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS download
 
-ARG FALLOW_VERSION=3.59.1
+ARG FALLOW_VERSION=4.0.1
 ARG TARGETARCH
 
 RUN apt-get update \
@@ -14,11 +14,11 @@ RUN set -eux; \
   case "${TARGETARCH}" in \
     amd64) \
       asset="fallow-linux-x64-musl"; \
-      sha256="fa7abf009b72f04272348c099d6344da894cab2520bb61301fd5a16513bfcc2e"; \
+      sha256="c3bc1c9e3ae71391d6dbdc0800a2894ba484f67b2be58d4db376dc43ccc46327"; \
       ;; \
     arm64) \
       asset="fallow-linux-arm64-musl"; \
-      sha256="d114bdbb878e17cb0274c166b346a1d42589b537ad5eb58dc9db8bcd8d59fd2c"; \
+      sha256="f5b671d00bf730c95741b47f9ea33bd8cc79d97b680efb91ef4b083373752631"; \
       ;; \
     *) \
       echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; \
@@ -45,6 +45,11 @@ RUN apt-get update \
 
 COPY --from=download /usr/local/bin/fallow /usr/local/bin/fallow
 
+# The image runs as root. On a Linux host, run it as the owner of the checkout,
+# or Git refuses the repository. That user has no home directory in the image,
+# so set HOME to a directory that it can write, for the Corepack cache:
+#   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+#     -v "$PWD:/workspace" fallow audit
 WORKDIR /workspace
 ENTRYPOINT ["fallow"]
 CMD ["--help"]

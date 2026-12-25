@@ -35,9 +35,9 @@
 //!    opt-in `name_callback_arguments` (which `@fallow-cli/beacon` enables).
 //!    Only parentheses may be between the call and the function: an array
 //!    element, an object property or a `??` operand inside an argument takes
-//!    no callee name. An optional call on a callee that is not a member access
-//!    (`foo?.(cb)`) gives no callee name, because the instrumenter wraps that
-//!    callee in its optional-chain helper. `a.b?.(cb)` still gives "b".
+//!    no callee name. An optional call names the callback as a plain call does
+//!    (`foo?.(cb)` -> "foo"), because the beacon turns off the optional-chain
+//!    helper of the instrumenter.
 //!
 //! 4. `(anonymous_N)` with the current counter value; counter then increments.
 //!    Only genuinely unnamed functions reach this: an immediately-invoked
@@ -48,7 +48,22 @@
 //! in the instrumenter's `inferred_names`, so a name never reaches a nested
 //! function.
 //!
-//! Counter scope is per-file. Reference implementation:
+//! The walk counts every function with a body. The instrumenter gives no entry
+//! to a `#private` method or to a function behind an ignore directive, so the
+//! two counters differ in a file with such a function. A consumer that joins
+//! production data removes these functions, through
+//! [`InventoryEntry::body_offset`].
+//!
+//! Counter scope is per-file, and per script in a component file.
+//!
+//! # Component files
+//!
+//! In a Vue, Svelte or Astro file the walk covers each inline `<script>` block,
+//! or the Astro frontmatter. Functions in the template and in an Astro
+//! `<script>` are not in the inventory. `@fallow-cli/beacon/coverage-plugin`
+//! reports the same functions with the same names and lines.
+//!
+//! Reference implementation:
 //! `oxc-coverage-instrument` `src/transform/names.rs` (`resolve_function_name`,
 //! `infer_name_for_value` and `callback_argument_name`).
 
@@ -57,12 +72,13 @@ use std::path::Path;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
+use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::ScopeFlags;
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::FxHashMap;
 
 use crate::js_text::JsText;
+use crate::sfc::{SfcScript, SfcScriptFlags};
 
 /// A single static-inventory entry for one function.
 ///
@@ -110,6 +126,11 @@ pub struct InventoryEntry {
     /// function expression passed as an argument. Differs from [`Self::name`],
     /// which follows the instrumenter naming rules.
     pub module_binding: Option<String>,
+    /// UTF-8 byte offset of the start of the function body, without the
+    /// parentheses around the body of a concise arrow. The instrumenter
+    /// writes the same position into `fnMap[N].loc.start`, so a consumer can
+    /// join an entry to its `fnMap` entry.
+    pub body_offset: u32,
 }
 
 /// Rolling state for [`InventoryVisitor::line_col_utf16`]: the last resolved
@@ -283,7 +304,7 @@ impl<'a> InventoryVisitor<'a> {
         self.module_bindings.entry(start).or_insert(name);
     }
 
-    fn record(&mut self, resolved: ResolvedName, span: Span) {
+    fn record(&mut self, resolved: ResolvedName, span: Span, body_offset: u32) {
         let module_binding = self.module_bindings.remove(&span.start);
         let mut start_cols = self.start_cols;
         let (line, start_column) = self.line_col_utf16(&mut start_cols, span.start);
@@ -305,6 +326,7 @@ impl<'a> InventoryVisitor<'a> {
             source_hash: None,
             is_callback: resolved.is_callback,
             module_binding,
+            body_offset,
         });
     }
 
@@ -380,10 +402,10 @@ impl<'a> InventoryVisitor<'a> {
 
 impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     fn visit_function(&mut self, func: &Function<'ast>, flags: ScopeFlags) {
-        if func.body.is_none() {
+        let Some(body) = &func.body else {
             walk::walk_function(self, func, flags);
             return;
-        }
+        };
         if func.is_declaration()
             && self.open.is_empty()
             && let Some(id) = &func.id
@@ -394,14 +416,18 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
         }
         let resolved =
             self.resolve_name(func.span.start, func.id.as_ref().map(|id| id.name.as_str()));
-        self.record(resolved, func.span);
+        self.record(resolved, func.span, body.span.start);
         walk::walk_function(self, func, flags);
         self.leave_function();
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'ast>) {
         let resolved = self.resolve_name(arrow.span.start, None);
-        self.record(resolved, arrow.span);
+        let body_span = arrow.body.as_expression().map_or_else(
+            || arrow.body.span(),
+            |body| body.without_parentheses().span(),
+        );
+        self.record(resolved, arrow.span, body_span.start);
         walk::walk_arrow_function_expression(self, arrow);
         self.leave_function();
     }
@@ -545,15 +571,11 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     /// argument function, so a chained call (`a.b().c(cb)`) never gives `b`
     /// to the callback of `c`.
     ///
-    /// An optional call on a callee that is not a member access (`foo?.(cb)`)
-    /// gives no name. The instrumenter wraps that callee in its optional-chain
-    /// helper (`enter_call_expression`), so its `callee_name` then sees a call.
-    /// A member callee (`a.b?.(cb)`, `a?.b?.(cb)`) stays native to keep `this`,
-    /// so it keeps its property name.
+    /// An optional call (`foo?.(cb)`) gives the same name as a plain call. The
+    /// beacon sets `trackOptionalChainBranches` to `false`, so the instrumenter
+    /// does not wrap the callee in its optional-chain helper.
     fn visit_call_expression(&mut self, call: &CallExpression<'ast>) {
-        if !(call.optional && call.callee.get_member_expr().is_none()) {
-            self.name_callback_arguments(&call.callee, &call.arguments);
-        }
+        self.name_callback_arguments(&call.callee, &call.arguments);
         walk::walk_call_expression(self, call);
     }
 
@@ -661,9 +683,8 @@ pub struct InventoryComplexity {
 
 /// Parse `source` at `path` and return every function as an [`InventoryEntry`].
 ///
-/// Only plain JS/TS/JSX/TSX sources are supported. Callers should skip SFC,
-/// Astro, MDX, CSS, HTML, and other non-JS inputs; those use different
-/// instrumentation paths and are out of scope for the first inventory release.
+/// Supports JS/TS/JSX/TSX sources and the scripts of Vue, Svelte and Astro
+/// components. Callers should skip MDX, CSS, HTML and other inputs.
 ///
 /// Errors are swallowed: the returned vector covers whatever could be parsed.
 /// This mirrors how the rest of the extract pipeline handles partial parse
@@ -689,8 +710,11 @@ pub fn walk_source_with_complexity(
     path: &Path,
     source: &str,
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
-    let source_type = SourceType::from_path(path).unwrap_or_default();
     let line_offsets = fallow_types::extract::compute_line_offsets(source);
+    if let Some(scripts) = component_scripts(path, source) {
+        return walk_component_scripts(source, &scripts, &line_offsets);
+    }
+    let source_type = SourceType::from_path(path).unwrap_or_default();
 
     let primary = walk_one_parse(source, source_type, &line_offsets);
     if primary.0.is_empty() && !source_type.is_jsx() {
@@ -708,6 +732,68 @@ pub fn walk_source_with_complexity(
     primary
 }
 
+/// A component has at most two scripts. More matches are script text in the
+/// markup. The limit bounds the cost of the padded parse of each script, and it
+/// is the same in `@fallow-cli/beacon/coverage-plugin`.
+const MAX_COMPONENT_SCRIPTS: usize = 8;
+
+/// The inline scripts of a Vue, Svelte or Astro component, or `None` for a file
+/// of another type.
+fn component_scripts(path: &Path, source: &str) -> Option<Vec<SfcScript>> {
+    if crate::astro::is_astro_file(path) {
+        return Some(
+            crate::astro::extract_astro_frontmatter(source)
+                .into_iter()
+                .collect(),
+        );
+    }
+    crate::sfc::is_sfc_file(path).then(|| {
+        let mut scripts = crate::sfc::extract_sfc_scripts(source);
+        scripts.retain(|script| script.src.is_none());
+        scripts.truncate(MAX_COMPONENT_SCRIPTS);
+        scripts
+    })
+}
+
+/// Walk each script of a component on its own. The parser gets the script with
+/// spaces in place of the text before it, so each span is an offset in the
+/// component file.
+fn walk_component_scripts(
+    source: &str,
+    scripts: &[SfcScript],
+    line_offsets: &[u32],
+) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
+    let mut entries = Vec::new();
+    let mut complexity = FxHashMap::default();
+    // Svelte reads every script as TypeScript when one of them has `lang="ts"`.
+    let is_typescript = scripts
+        .iter()
+        .any(|script| script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+    for script in scripts {
+        let mut source_type = crate::sfc::source_type_for_script(script);
+        if is_typescript && !source_type.is_jsx() {
+            source_type = SourceType::ts();
+        }
+        let mut padded = " ".repeat(script.byte_offset);
+        padded.push_str(&script.body);
+        let walked = crate::parse_bounded(&padded, || {
+            // Only Astro frontmatter can hold a top-level `return`. The option
+            // changes nothing for a script that has none.
+            walk_one_parse_unbounded(
+                &padded,
+                source,
+                source_type,
+                crate::parse_options::astro_frontmatter_parse_options(),
+                line_offsets,
+            )
+        });
+        let (script_entries, script_complexity) = walked.unwrap_or_default();
+        entries.extend(script_entries);
+        complexity.extend(script_complexity);
+    }
+    (entries, complexity)
+}
+
 /// Run both the inventory and complexity visitors over a single parse of
 /// `source` under `source_type`, pairing them by `source_hash`.
 fn walk_one_parse(
@@ -716,18 +802,31 @@ fn walk_one_parse(
     line_offsets: &[u32],
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
     crate::parse_bounded(source, || {
-        walk_one_parse_unbounded(source, source_type, line_offsets)
+        walk_one_parse_unbounded(
+            source,
+            source,
+            source_type,
+            ParseOptions::default(),
+            line_offsets,
+        )
     })
     .unwrap_or_default()
 }
 
+/// Parse `program_source` and walk it against `source`. Both texts have the
+/// same offsets: they differ only for a component script, where
+/// `program_source` holds spaces outside the script.
 fn walk_one_parse_unbounded(
+    program_source: &str,
     source: &str,
     source_type: SourceType,
+    options: ParseOptions,
     line_offsets: &[u32],
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
     let allocator = Allocator::default();
-    let parser_return = Parser::new(&allocator, source, source_type).parse();
+    let parser_return = Parser::new(&allocator, program_source, source_type)
+        .with_options(options)
+        .parse();
 
     let mut visitor = InventoryVisitor::new(source, line_offsets);
     visitor.visit_program(&parser_return.program);
@@ -972,11 +1071,11 @@ mod tests {
     }
 
     #[test]
-    fn optional_call_on_a_non_member_callee_gives_no_callee_name() {
-        // The instrumenter wraps a non-member callee of an optional call in its
-        // optional-chain helper, so the callback sees a call as its callee.
-        assert_eq!(walk("foo?.(() => 1);")[0].name, "(anonymous_0)");
-        assert_eq!(walk("(foo)?.(() => 1);")[0].name, "(anonymous_0)");
+    fn optional_call_on_a_non_member_callee_gives_the_callee_name() {
+        // A type assertion around the callee gives no name, also in a plain
+        // call.
+        assert_eq!(walk("foo?.(() => 1);")[0].name, "foo");
+        assert_eq!(walk("(foo)?.(() => 1);")[0].name, "foo");
         assert_eq!(walk("(foo as any)?.(() => 1);")[0].name, "(anonymous_0)");
         assert_eq!(walk("foo!?.(() => 1);")[0].name, "(anonymous_0)");
         assert_eq!(walk("a?.b?.c?.(() => 1);")[0].name, "c");
@@ -984,8 +1083,6 @@ mod tests {
 
     #[test]
     fn optional_call_on_a_member_callee_keeps_the_callee_name() {
-        // A receiver-bound optional call stays native in the instrumenter, so
-        // the callee keeps its property name.
         assert_eq!(walk("a.b?.(() => 1);")[0].name, "b");
         assert_eq!(walk("a?.b?.(() => 1);")[0].name, "b");
         assert_eq!(walk("a['k']?.(() => 1);")[0].name, "k");
@@ -995,11 +1092,10 @@ mod tests {
     }
 
     #[test]
-    fn optional_call_without_callee_name_still_names_a_nested_call_argument() {
-        // Only the direct arguments of the optional call lose the callee name.
+    fn optional_call_and_a_nested_call_each_name_their_own_argument() {
         let entries = walk("foo?.(() => 1, bar(() => 2));");
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["(anonymous_0)", "bar"]);
+        assert_eq!(names, vec!["foo", "bar"]);
     }
 
     #[test]
@@ -1521,5 +1617,124 @@ mod tests {
             original[0].source_hash, edited[0].source_hash,
             "an edited body must change the source_hash"
         );
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod component_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// `name:line` per function of a component fixture. The coverage plugin of
+    /// `@fallow-cli/beacon` tests the same component sources, compiled for a
+    /// server build, against the same names and lines.
+    fn component_functions(file: &str) -> Vec<String> {
+        let path =
+            PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the variable"))
+                .join("../../tests/fixtures/inventory-components")
+                .join(file);
+        let source = std::fs::read_to_string(&path).expect("fixture is readable");
+        let mut entries = walk_source(&path, &source);
+        entries.sort_by_key(|entry| (entry.line, entry.start_column));
+        entries
+            .into_iter()
+            .map(|entry| format!("{}:{}", entry.name, entry.line))
+            .collect()
+    }
+
+    #[test]
+    fn astro_inventory_holds_the_frontmatter_functions() {
+        // The frontmatter has a top-level `return`. The template and the
+        // client `<script>` have functions that are not in the inventory.
+        assert_eq!(
+            component_functions("component.astro"),
+            [
+                "alpha:5",
+                "beta:8",
+                "getStaticPaths:11",
+                "map:12",
+                "filter:15",
+                "map:16",
+                "open:24",
+                "(anonymous_7):26",
+                "never:27",
+                "inPage:28",
+                "(anonymous_10):29",
+            ]
+        );
+    }
+
+    #[test]
+    fn svelte_inventory_holds_the_functions_of_both_scripts() {
+        // `$effect` does not run in a server build, so only a browser build
+        // reports it.
+        assert_eq!(
+            component_functions("component.svelte"),
+            [
+                "shared:3",
+                "alpha:7",
+                "beta:10",
+                "by:20",
+                "map:21",
+                "bump:25",
+                "get twice:26",
+                "$effect:29",
+                "onMount:30",
+                "click:31",
+                "(anonymous_7):32",
+                "(anonymous_8):33",
+            ]
+        );
+    }
+
+    #[test]
+    fn vue_inventory_holds_the_functions_of_both_scripts() {
+        // The Vue compiler rewrites the `withDefaults` macro, so no build
+        // reports `make`.
+        assert_eq!(
+            component_functions("component.vue"),
+            [
+                "shared:6",
+                "make:15",
+                "computed:18",
+                "alpha:20",
+                "beta:23",
+                "onMounted:26",
+                "click:27",
+                "label:28",
+                "never:29",
+                "(anonymous_8):31",
+            ]
+        );
+    }
+
+    #[test]
+    fn component_function_spans_and_hashes_use_the_component_source() {
+        let source = "<p>\u{e9}\u{1F600}</p><script>const f = () => 1;</script>\n";
+        let (entries, complexity) = walk_source_with_complexity(Path::new("A.vue"), source);
+        let [entry] = entries.as_slice() else {
+            panic!("expected one function, got {entries:?}");
+        };
+        let start = source.find("() =>").expect("arrow present");
+        let column = source[..start].encode_utf16().count() as u32 + 1;
+        assert_eq!((entry.line, entry.start_column), (1, column));
+        let hash = entry.source_hash.as_deref().expect("hash present");
+        assert_eq!(hash, fallow_cov_protocol::source_hash_for(b"() => 1"));
+        assert!(complexity.contains_key(hash));
+    }
+
+    #[test]
+    fn one_typescript_script_makes_every_script_typescript() {
+        let source = "<script module lang=\"ts\"></script>\n\
+                      <script>const f = <T>(x: T): T => x;</script>";
+        let entries = walk_source(Path::new("A.svelte"), source);
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].name.as_str(), entries[0].line), ("f", 2));
+    }
+
+    #[test]
+    fn a_script_with_a_src_attribute_has_no_functions() {
+        let source = "<script src=\"./a.js\">const f = () => 1;</script>";
+        assert!(walk_source(Path::new("A.vue"), source).is_empty());
     }
 }

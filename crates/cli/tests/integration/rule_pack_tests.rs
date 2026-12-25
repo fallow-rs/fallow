@@ -141,6 +141,35 @@ fn rule_pack_init_creates_pack_and_updates_json_config() {
     );
 }
 
+/// The config loader reads `rulePacks` relative to the config directory, so
+/// the entry for a pack of a package holds the path of the package.
+#[test]
+fn rule_pack_init_in_a_package_writes_an_entry_that_the_repository_config_loads() {
+    let repo = tempfile::tempdir().expect("create repo dir");
+    std::fs::create_dir(repo.path().join(".git")).expect("create .git");
+    write_project(repo.path());
+    let app = repo.path().join("packages/app");
+    std::fs::create_dir_all(&app).expect("create package dir");
+    std::fs::write(app.join("package.json"), "{\"name\":\"app\"}\n").expect("write package.json");
+
+    let output = run_rule_pack(&app, &["init"]);
+
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let pack = std::fs::read_to_string(app.join("rule-packs/team-policy.jsonc")).expect("pack");
+    assert!(pack.contains("\"packages/app/scripts/**\""), "{pack}");
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.path().join(".fallowrc.json")).unwrap())
+            .expect("parse config");
+    assert_eq!(
+        config["rulePacks"],
+        serde_json::json!(["packages/app/rule-packs/team-policy.jsonc"])
+    );
+    for root in [repo.path(), app.as_path()] {
+        let output = run_rule_pack(root, &["list"]);
+        assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    }
+}
+
 #[test]
 fn rule_pack_init_refuses_to_overwrite_existing_pack() {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -534,4 +563,119 @@ fn rule_pack_init_edits_an_absolute_config_outside_the_project() {
             .unwrap()
             .contains("rulePacks")
     );
+}
+
+/// A package run warns when only the package has source files for the globs.
+/// Files that no analysis reads do not count, and `**` inside a name is not a
+/// path separator.
+#[test]
+fn a_package_run_warns_about_globs_relative_to_the_package() {
+    for (glob, ignore, warns) in [
+        ("src/foo**", "", false),
+        ("src/foo**", "/src/", true),
+        ("src/**", "", false),
+        ("src/**", "/src/", true),
+    ] {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        let app = root.join("packages/app");
+        for folder in [&root.join(".git"), &root.join("src"), &app.join("src")] {
+            std::fs::create_dir_all(folder).expect("create folder");
+        }
+        let pack = format!(
+            r#"{{"version":1,"name":"team","rules":[
+                {{"id":"app","kind":"banned-import","specifiers":["fs"],"files":["{glob}"]}}]}}"#
+        );
+        for (path, text) in [
+            (".gitignore", ignore),
+            (".fallowrc.json", r#"{"rulePacks":["pack.json"]}"#),
+            ("pack.json", &pack),
+            ("src/foobar.ts", "export const a = 1;\n"),
+            ("packages/app/package.json", r#"{"name":"app"}"#),
+            ("packages/app/src/foobar.ts", "export const b = 1;\n"),
+        ] {
+            std::fs::write(root.join(path), text).expect("write fixture");
+        }
+        let output = crate::common::run_fallow_raw_with_env(
+            &[
+                "architecture",
+                "--root",
+                app.to_str().expect("UTF-8 path"),
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            &[("RUST_LOG", "warn")],
+        );
+        assert_eq!(
+            output.stderr.contains("match only relative to"),
+            warns,
+            "{glob} with .gitignore {ignore:?}: {}",
+            output.stderr
+        );
+    }
+}
+
+/// The globs of a rule pack are relative to the config directory. A rule that
+/// scopes one package reports the same import from either root, and a rule for
+/// another package reports nothing.
+#[test]
+fn a_rule_pack_scope_gives_the_same_findings_from_the_package_root() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    let app = root.join("packages/app");
+    std::fs::create_dir(root.join(".git")).expect("create .git");
+    std::fs::create_dir_all(app.join("src")).expect("create src dir");
+    for (path, text) in [
+        (
+            "package.json",
+            r#"{"name":"repo","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (".fallowrc.json", r#"{"rulePacks":["pack.json"]}"#),
+        (
+            "pack.json",
+            r#"{"version":1,"name":"team","rules":[
+                {"id":"app","kind":"banned-import","specifiers":["fs"],"files":["packages/app/src/**"]},
+                {"id":"other","kind":"banned-import","specifiers":["fs"],"files":["packages/other/**"]},
+                {"id":"excluded","kind":"banned-import","specifiers":["fs"],"exclude":["packages/app/src/**"]}
+            ]}"#,
+        ),
+        (
+            "packages/app/package.json",
+            r#"{"name":"app","main":"src/index.ts"}"#,
+        ),
+        (
+            "packages/app/src/index.ts",
+            "import fs from \"fs\";\nconsole.log(fs);\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), text).expect("write fixture");
+    }
+
+    for (analysis_root, path) in [(&root, "packages/app/src/index.ts"), (&app, "src/index.ts")] {
+        let output = crate::common::run_fallow_in_root(
+            "architecture",
+            analysis_root,
+            &[
+                "--only-rules",
+                "policy-violation",
+                "--format",
+                "json",
+                "--quiet",
+            ],
+        );
+        let json = parse_json(&output);
+        let findings: Vec<(&str, &str)> = json["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .map(|finding| {
+                (
+                    finding["details"]["rule_id"].as_str().unwrap_or_default(),
+                    finding["details"]["path"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(findings, [("app", path)], "{json}");
+    }
 }

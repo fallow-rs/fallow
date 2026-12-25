@@ -1112,7 +1112,11 @@ fn write_sarif_file_creates_parent_dir_and_writes_valid_sarif() {
     let output = output_with(vec![finding], 0);
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("nested/out.sarif");
-    write_sarif_file(&output, root, &path).expect("write succeeds and creates parent dir");
+    crate::report::sarif::write_sarif_document_to_file(
+        &path,
+        true,
+        &sarif::sarif_document(&output, root),
+    );
     let written = std::fs::read_to_string(&path).expect("file exists");
     let sarif: serde_json::Value = serde_json::from_str(&written).expect("valid SARIF JSON");
     assert_eq!(sarif["version"], "2.1.0");
@@ -1333,5 +1337,215 @@ fn cli_and_typed_security_agree_on_workspace_and_path_scope() {
         let actual = engine::serialize_security_programmatic_json(embedded, None)
             .expect("engine report JSON");
         assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn security_help_lists_all_accepted_output_formats() {
+    let help = crate::security_help::render_security_help(
+        crate::security_help::SecurityHelpTarget::Parent,
+    );
+    let description = help
+        .split("\nUsage:")
+        .next()
+        .expect("security help should include description before Usage:");
+    for format in [
+        "human",
+        "json",
+        "sarif",
+        "codeclimate",
+        "github-annotations",
+        "github-summary",
+    ] {
+        assert!(
+            description.contains(format),
+            "security --help description must mention accepted format `{format}`:\n{description}"
+        );
+    }
+}
+
+#[test]
+fn live_security_github_formats_match_replay_and_preserve_exit_code() {
+    let root = leak_fixture_root();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let saved = dir.path().join("security.json");
+    let (json_text, json_code) =
+        crate::report::sink::capture(|| run(&run_opts(&root, OutputFormat::Json, true)));
+    assert_eq!(json_code, crate::exit_codes::exit_gate_failed());
+    std::fs::write(&saved, &json_text).expect("write saved report");
+
+    let (direct_annotations, ann_code) = crate::report::sink::capture(|| {
+        run(&run_opts(&root, OutputFormat::GithubAnnotations, true))
+    });
+    assert_eq!(ann_code, crate::exit_codes::exit_gate_failed());
+    let (replayed_annotations, replay_ann_code) = crate::report::sink::capture(|| {
+        crate::cli_report::run_report(
+            &saved,
+            OutputFormat::GithubAnnotations,
+            &root,
+            crate::runtime_support::ConfigFlags::default(),
+            true,
+            None,
+        )
+    });
+    assert_eq!(replay_ann_code, ExitCode::SUCCESS);
+    assert_eq!(direct_annotations, replayed_annotations);
+    assert!(
+        direct_annotations.starts_with("::notice::Fallow: Gates: failed security-advisory."),
+        "direct annotations must start with the gate verdict notice: {direct_annotations}"
+    );
+
+    let (direct_summary, sum_code) =
+        crate::report::sink::capture(|| run(&run_opts(&root, OutputFormat::GithubSummary, true)));
+    assert_eq!(sum_code, crate::exit_codes::exit_gate_failed());
+    let (replayed_summary, replay_sum_code) = crate::report::sink::capture(|| {
+        crate::cli_report::run_report(
+            &saved,
+            OutputFormat::GithubSummary,
+            &root,
+            crate::runtime_support::ConfigFlags::default(),
+            true,
+            None,
+        )
+    });
+    assert_eq!(replay_sum_code, ExitCode::SUCCESS);
+    assert_eq!(direct_summary, replayed_summary);
+    assert!(
+        direct_summary.contains("\n\nGates: failed security-advisory.\n"),
+        "direct summary must end with the gate verdict footer: {direct_summary}"
+    );
+}
+
+#[test]
+fn print_security_github_matches_replay_for_failed_passed_and_stood_down_gates() {
+    let root = leak_fixture_root();
+    let finding = relativize_finding(sample_finding(&root), &root);
+    let cases = [
+        (
+            "failed",
+            fallow_output::GateOutcome::new(fallow_output::GateStatus::Fail, true),
+            "Gates: failed security.",
+        ),
+        (
+            "passed",
+            fallow_output::GateOutcome::new(fallow_output::GateStatus::Pass, true),
+            "Gates: passed security.",
+        ),
+        (
+            "stood-down",
+            fallow_output::GateOutcome::new(fallow_output::GateStatus::Skipped, false),
+            "Gates: stood down security.",
+        ),
+    ];
+
+    for (label, outcome, expected_verdict) in cases {
+        let mut gates = fallow_output::GateOutcomes::new();
+        gates.insert(fallow_output::GateName::Security, outcome);
+        let mut output = output_with(vec![finding.clone()], 0);
+        output.gate_outcomes = gates.into_option();
+
+        let envelope = fallow_output::serialize_security_json_output(output.clone(), None)
+            .expect("security envelope serializes");
+
+        for format in [OutputFormat::GithubAnnotations, OutputFormat::GithubSummary] {
+            let opts = run_opts(&root, format, false);
+            let (direct, result) =
+                crate::report::sink::capture(|| print_security_github(&opts, &output));
+            assert!(result.is_ok(), "{label} {format:?} failed");
+
+            let (replayed, _) = crate::report::sink::capture(|| match format {
+                OutputFormat::GithubAnnotations => {
+                    crate::report::github_annotations::print_annotations(
+                        crate::report::github_annotations::EnvelopeKind::Security,
+                        &envelope,
+                        &root,
+                    )
+                }
+                OutputFormat::GithubSummary => crate::report::github_summary::print_summary(
+                    crate::report::github_annotations::EnvelopeKind::Security,
+                    &envelope,
+                    &root,
+                ),
+                _ => unreachable!(),
+            });
+            assert_eq!(direct, replayed, "{label} {format:?}");
+            assert!(
+                direct.contains(expected_verdict),
+                "{label} {format:?} missing `{expected_verdict}`: {direct}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_security_gate_new_emits_verdict_and_exits_eight() {
+    let dir = tempfile::tempdir().expect("temp git repo");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    let git = |args: &[&str]| {
+        fallow_engine::git_fixture::fixture_git(&root, args);
+    };
+    git(&["init", "-q"]);
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"gate-test","main":"src/app.tsx"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("src/app.tsx"),
+        "export function App() { return <div />; }\n",
+    )
+    .expect("write base app");
+    git(&["add", "."]);
+    git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
+
+    std::fs::write(
+        root.join("src/app.tsx"),
+        "export function App(props: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: props.html }} />;\n}\n",
+    )
+    .expect("write head app");
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "add sink",
+    ]);
+
+    let gate_opts = |format| {
+        let mut opts = run_opts(&root, format, false);
+        opts.flags.insert(SecurityFlags::CANDIDATES);
+        opts.gate = Some(SecurityGateMode::New);
+        opts.changed_since = Some("HEAD~1");
+        opts
+    };
+
+    let (json_text, json_code) =
+        crate::report::sink::capture(|| run(&gate_opts(OutputFormat::Json)));
+    assert_eq!(json_code, ExitCode::from(8));
+    let saved = root.join("security-gate.json");
+    std::fs::write(&saved, &json_text).expect("write saved json");
+
+    for format in [OutputFormat::GithubAnnotations, OutputFormat::GithubSummary] {
+        let (direct, code) = crate::report::sink::capture(|| run(&gate_opts(format)));
+        assert_eq!(code, ExitCode::from(8), "{format:?} must preserve exit 8");
+        let (replayed, replay_code) = crate::report::sink::capture(|| {
+            crate::cli_report::run_report(
+                &saved,
+                format,
+                &root,
+                crate::runtime_support::ConfigFlags::default(),
+                true,
+                None,
+            )
+        });
+        assert_eq!(replay_code, ExitCode::SUCCESS);
+        assert_eq!(direct, replayed, "{format:?} must match report --from");
+        assert!(
+            direct.contains("Gates: failed security; stood down security-advisory."),
+            "{format:?} must include failed security gate verdict: {direct}"
+        );
     }
 }

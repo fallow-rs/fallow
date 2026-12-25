@@ -53,19 +53,23 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
     sources.sort();
     let mut boundary_comments = 0;
     for path in sources {
-        let edit = Edit::read(&plan.root, &path)?;
-        if !edit.before.contains(MARKER) {
+        let Some(edit) = plan.read_optional(&path)? else {
+            continue;
+        };
+        if !edit.before().contains(MARKER) {
             continue;
         }
-        let rewrite = rewrite_source(&path, &edit.before);
+        let rewrite = rewrite_source(&path, edit.before());
         boundary_comments += add_rewrite(plan, edit, rewrite)?;
     }
     let mut workspaces = files.pnpm_workspaces;
     workspaces.sort();
     for path in workspaces {
-        let edit = Edit::read(&plan.root, &path)?;
-        if edit.before.contains(MARKER) {
-            let rewrite = rewrite_workspace(&edit.before);
+        let Some(edit) = plan.read_optional(&path)? else {
+            continue;
+        };
+        if edit.before().contains(MARKER) {
+            let rewrite = rewrite_workspace(edit.before());
             boundary_comments += add_rewrite(plan, edit, rewrite)?;
         }
     }
@@ -88,8 +92,8 @@ fn add_rewrite(plan: &mut Plan, mut edit: Edit, rewrite: Rewrite) -> Result<usiz
             .into_iter()
             .map(|note| format!("{display}:{note}")),
     );
-    let after = apply(&edit.before, rewrite.replacements);
-    if after != edit.before {
+    let after = apply(edit.before(), rewrite.replacements);
+    if after != edit.before() {
         let count = rewrite.changed_comments;
         let noun = if count == 1 { "comment" } else { "comments" };
         plan.notes

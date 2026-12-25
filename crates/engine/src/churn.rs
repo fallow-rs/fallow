@@ -239,7 +239,10 @@ pub struct ChurnCommitFile {
 /// Returns an error if the input is not a recognized duration format or ISO date,
 /// the numeric part is invalid, or the duration is zero.
 pub fn parse_since(input: &str) -> Result<SinceDuration, String> {
-    if is_iso_date(input) {
+    if crate::clock::is_iso_date(input) {
+        if !crate::clock::is_calendar_date(input) {
+            return Err(format!("--since is not a calendar date: {input}"));
+        }
         return Ok(SinceDuration {
             window: ChurnWindow::Date(input.to_string()),
             display: input.to_string(),
@@ -1296,15 +1299,6 @@ fn compute_trend(timestamps: &[u64]) -> ChurnTrend {
     }
 }
 
-fn is_iso_date(input: &str) -> bool {
-    input.len() == 10
-        && input.as_bytes().get(4) == Some(&b'-')
-        && input.as_bytes().get(7) == Some(&b'-')
-        && input[..4].bytes().all(|b| b.is_ascii_digit())
-        && input[5..7].bytes().all(|b| b.is_ascii_digit())
-        && input[8..10].bytes().all(|b| b.is_ascii_digit())
-}
-
 fn split_number_unit(input: &str) -> Result<(&str, &str), String> {
     let pos = input.find(|c: char| !c.is_ascii_digit()).ok_or_else(|| {
         format!("--since requires a unit suffix (e.g., 6m, 90d, 1y), got: {input}")
@@ -1439,25 +1433,6 @@ mod tests {
     fn trend_same_timestamp_is_stable() {
         let timestamps = vec![500, 500, 500];
         assert_eq!(compute_trend(&timestamps), ChurnTrend::Stable);
-    }
-
-    #[test]
-    fn iso_date_valid() {
-        assert!(is_iso_date("2025-06-01"));
-        assert!(is_iso_date("2025-12-31"));
-    }
-
-    #[test]
-    fn iso_date_with_time_rejected() {
-        assert!(!is_iso_date("2025-06-01T00:00:00"));
-    }
-
-    #[test]
-    fn iso_date_invalid() {
-        assert!(!is_iso_date("6months"));
-        assert!(!is_iso_date("2025"));
-        assert!(!is_iso_date("not-a-date"));
-        assert!(!is_iso_date("abcd-ef-gh"));
     }
 
     #[test]

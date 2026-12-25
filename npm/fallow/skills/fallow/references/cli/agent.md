@@ -17,7 +17,13 @@ With `--user`, both Grok Build interfaces use only `~/.agents/skills/`. Uninstal
 
 The guide is a starter `AGENTS.md` with the task map when the file is absent. An existing `AGENTS.md` gets a marked block with the commit and push gate and a pointer to the `fallow` skill, which has the task map.
 
-The step writes each released skill: `fallow` for analysis and `fallow-setup` for setting up code-quality tooling. Each skill is a small pointer to `node_modules/fallow/skills/<name>` when that copy exists (so it never drifts from the installed binary); otherwise the tree embedded in the binary is written. Each skill picks its source on its own, so an older npm package without `fallow-setup` still gets the embedded copy of that skill. The MCP command is probed before anything is written: `npx --no fallow-mcp` for an npm-installed project, `fallow-mcp` from `PATH`, or the running multicall binary. A user-level entry (`--user`) and the printed `codex mcp add` and `claude mcp add --scope user` commands never use `npx`, because a user-level server starts in every project: they use the absolute path of the first `fallow-mcp` on `PATH`, as found, that is outside the project and has no `node_modules` component, or of the running multicall binary under the same rule. `agent status` reports a user-level `npx` entry and a user-level gate script from an older fallow as `stale`. When no launcher exists the step is `skipped` with `mcp_entry_unavailable` rather than writing a config that cannot start.
+Install upgrades the files of an earlier version:
+
+- **Unmodified guide:** when nobody edited the `AGENTS.md` that fallow wrote, install replaces it with the guide of the current version. The import blocks in the file stay. Until then, `fallow setup agent status` reports the guide as `stale`.
+- **Edited guide:** install does not overwrite your text. It updates only the marked block. When your text has commands that v4 removed, the `next_actions` entry `update-agents-guide` lists the line numbers and names `fallow migrate v4`, which previews each replacement.
+- **Skill files:** install deletes the files of a fallow-managed skill that the current version does not ship, for example `references/cli/dupes.md`. Your own files in the skill directory stay.
+
+The step writes each released skill: `fallow` for analysis and `fallow-setup` for setting up code-quality tooling. Each skill is a small pointer to `node_modules/fallow/skills/<name>` when that copy exists (so it never drifts from the installed binary); otherwise the tree embedded in the binary is written. Each skill picks its source on its own, so an older npm package without `fallow-setup` still gets the embedded copy of that skill. The MCP command is probed before anything is written: `npx --no -- fallow-mcp` for an npm-installed project, `fallow-mcp` from `PATH`, or the running multicall binary. A user-level entry (`--user`) and the printed `codex mcp add` and `claude mcp add --scope user` commands never use `npx`, because a user-level server starts in every project: they use the absolute path of the first `fallow-mcp` on `PATH`, as found, that is outside the project and has no `node_modules` component, or of the running multicall binary under the same rule. `agent status` reports a user-level `npx` entry and a user-level gate script from an older fallow as `stale`. When no launcher exists the step is `skipped` with `mcp_entry_unavailable` rather than writing a config that cannot start.
 
 Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-running is byte-stable. An existing skill named `fallow` or `fallow-setup` without a marker is `refused` (`skill_name_taken`) unless `--force`; the other skill is still written. JSON and TOML cannot carry a marker, so a `fallow` MCP entry counts as fallow-managed only when its command is one fallow writes; any other entry is `refused` (`mcp_entry_foreign`) and never removed without `--force`. `--force` on an unparsable config file saves the old bytes as `<file>.fallow-bak` before rewriting. When only `opencode.jsonc` exists without `opencode.json`, fallow leaves it untouched even with `--force` and prints the `opencode mcp add` command. `uninstall` removes managed content, deletes a config file it emptied (and an emptied `.cursor/`, `.codex/`, or `.gemini/` directory), and deletes `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` only while the file still matches what fallow authored. A selective `--harness` uninstall preserves shared `AGENTS.md`, `.agents/skills/`, and `.mcp.json` while another harness in the same scope still relies on them.
 
@@ -44,8 +50,10 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 ```json
 {
   "kind": "agent-install",
-  "schema_version": 3,
-  "fallow_version": "3.59.1",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
+  "fallow_version": "4.0.1",
   "root": "/abs/path",
   "mode": "install",
   "dry_run": false,
@@ -56,11 +64,12 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
     {"harness": null, "step": "guide", "status": "written", "scope": "shared", "path": "AGENTS.md"},
     {"harness": "claude", "step": "mcp", "status": "skipped", "scope": "local", "path": ".claude/settings.local.json", "reason": "approval_not_requested"}
   ],
-  "next_actions": [{"id": "codex-mcp-add", "command": "codex mcp add fallow -- /usr/local/bin/fallow-mcp", "reason": "...", "mutating": true}]
+  "next_actions": [{"id": "codex-mcp-add", "command": "codex mcp add fallow -- /usr/local/bin/fallow-mcp", "reason": "...", "mutating": true}],
+  "exit_code": 0
 }
 ```
 
-`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `3`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
+`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Under `--dry-run`, `dry_run` is `true` and `written` or `removed` report the projected outcome for each step without modifying files on disk. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `protocol_version` is `1` and `schema_version` is `1`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
 
 ## Examples
 

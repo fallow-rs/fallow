@@ -6,6 +6,7 @@ use std::path::Path;
 
 use fallow_output::SecurityVerifierVerdict;
 use fallow_types::results::SecurityFinding;
+use serde::Deserialize;
 
 /// The candidates of one `fallow security --format json` report.
 pub struct CandidateInput {
@@ -66,7 +67,7 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     let workspace_diagnostics = value
         .get_mut("workspace_diagnostics")
         .map(serde_json::Value::take)
-        .map(serde_json::from_value)
+        .map(|value| Deserialize::deserialize(&value))
         .transpose()
         .map_err(|err| {
             format!(
@@ -87,8 +88,8 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     let mut candidates = BTreeMap::new();
     let mut stable_ids = BTreeMap::new();
     let mut group_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for finding in findings {
-        let finding: SecurityFinding = serde_json::from_value(finding).map_err(|err| {
+    for raw in findings {
+        let finding = SecurityFinding::deserialize(&raw).map_err(|err| {
             format!(
                 "Candidate file {} contains a malformed security finding: {err}",
                 path.display()
@@ -156,11 +157,11 @@ pub fn load_verdicts(path: &Path) -> Result<Vec<SecurityVerifierVerdict>, String
                 path.display()
             ));
         }
-        items.clone()
+        items
     } else {
-        value
+        &value
     };
-    serde_json::from_value::<Vec<SecurityVerifierVerdict>>(verdicts_value).map_err(|err| {
+    Vec::<SecurityVerifierVerdict>::deserialize(verdicts_value).map_err(|err| {
         format!(
             "Failed to parse verifier verdict file {}: {err}",
             path.display()

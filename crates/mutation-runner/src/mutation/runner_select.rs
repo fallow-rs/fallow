@@ -1,7 +1,6 @@
 //! The test runner of a mutation run: the `mutation.runner` config value, or
 //! a detection from the project files when the value is `auto`.
 
-use std::fs;
 use std::path::Path;
 
 use fallow_config::MutationRunner;
@@ -126,17 +125,50 @@ fn detect_runner(root: &Path, test_files: &[String]) -> Runner {
     Runner::Vitest
 }
 
+/// How a project manifest declares Vitest support.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclaredVitest {
+    /// `vitest` is declared directly with the given version specifier.
+    Package(String),
+    /// `vite-plus` is declared, which bundles its own Vitest when installed.
+    VitePlus,
+}
+
+/// Returns how `root/package.json` declares `vitest` or `vite-plus`, if at all.
+#[must_use]
+pub fn declared_vitest(root: &Path) -> Option<DeclaredVitest> {
+    let manifest = read_manifest(root)?;
+    if let Some(spec) = dependency_spec(&manifest, RUNNER_PACKAGE) {
+        return Some(DeclaredVitest::Package(spec.to_owned()));
+    }
+    if has_dependency(&manifest, VITE_PLUS_PACKAGE) {
+        return Some(DeclaredVitest::VitePlus);
+    }
+    None
+}
+
 /// True when the root `package.json` declares `vitest` or `vite-plus` as a
 /// dependency.
 pub fn declares_vitest(root: &Path) -> bool {
-    read_manifest(root).as_ref().is_some_and(|manifest| {
-        has_dependency(manifest, RUNNER_PACKAGE) || has_dependency(manifest, VITE_PLUS_PACKAGE)
-    })
+    declared_vitest(root).is_some()
 }
 
 fn read_manifest(root: &Path) -> Option<serde_json::Value> {
-    let text = fs::read_to_string(root.join("package.json")).ok()?;
+    let text = fallow_io::read_guard::read_to_string_bounded(
+        &root.join("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     serde_json::from_str(&text).ok()
+}
+
+fn dependency_spec<'a>(manifest: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    DEPENDENCY_FIELDS.iter().find_map(|field| {
+        manifest
+            .get(field)
+            .and_then(|deps| deps.get(name))
+            .and_then(serde_json::Value::as_str)
+    })
 }
 
 fn has_dependency(manifest: &serde_json::Value, name: &str) -> bool {
@@ -235,7 +267,7 @@ fn runner_by_imports(root: &Path, test_files: &[String]) -> Option<Runner> {
         (Runner::NodeTest, 0),
     ];
     for file in test_files.iter().take(MAX_SCANNED_TEST_FILES) {
-        let Ok(text) = fs::read_to_string(root.join(file)) else {
+        let Ok(text) = fallow_io::read_guard::read_regular_text(root.join(file)) else {
             continue;
         };
         for (runner, count) in &mut counts {
@@ -280,6 +312,7 @@ fn imports_specifier(text: &str, specifier: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("dir");

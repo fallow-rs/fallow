@@ -15,7 +15,7 @@ use super::layout::Layout;
 
 /// The start offsets of the side-effect sinks in the base text. `database`
 /// is `Some(direct)` when the head file reaches a database client, as
-/// [`super::database_write::starts`] reads it.
+/// [`super::side_effect_calls::sink_starts`] reads it.
 pub(super) fn base_sink_starts(
     path: &Path,
     base: &str,
@@ -23,15 +23,7 @@ pub(super) fn base_sink_starts(
     database: Option<bool>,
 ) -> Vec<u32> {
     let module = fallow_extract::parse_source_to_module(FileId(0), path, base, 0, false);
-    let mut starts: Vec<u32> = module
-        .security_sinks()
-        .iter()
-        .filter(|site| super::plan::is_side_effect_sink(&module, site))
-        .map(|site| site.span_start)
-        .collect();
-    if let Some(direct) = database {
-        starts.extend(super::database_write::starts(base, layout, direct));
-    }
+    let mut starts = super::side_effect_calls::sink_starts(&module, base, layout, database);
     starts.sort_unstable();
     starts.dedup();
     starts

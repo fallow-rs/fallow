@@ -114,7 +114,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         &config.ignore_workspaces,
         opts.output,
     )?;
-    if crate::requests::comparison_failed() {
+    if crate::requests::run_incomplete() {
         return Err(crate::error::emit_input_error(
             "Cannot limit fixes to the requested files. Fetch the base ref or correct the workspace baselines.",
             opts.output,
@@ -156,6 +156,7 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         seed: approval::config_seed,
         refine: approval::refine,
         reload: &reload,
+        stop: programmatic::FixStop::default(),
     };
     let result = if approved.is_none() && !opts.flags.contains(FixFlags::DRY_RUN) {
         confirm_and_apply(request)
@@ -231,14 +232,15 @@ fn confirm_and_apply(mut request: FixRequest<'_>) -> Result<FixOutput, Programma
 }
 
 fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), ExitCode> {
-    let report = result.report();
+    let mut report = result.report();
+    report.request_outcomes = crate::requests::request_outcomes();
     if matches!(
         opts.output,
         OutputFormat::Json | OutputFormat::GithubSummary
     ) {
         match report.into_envelope() {
             Ok(envelope) if matches!(opts.output, OutputFormat::GithubSummary) => {
-                let _ = crate::report::github_summary::print_fix_summary(&envelope);
+                let _ = crate::report::github_summary::print_fix_summary(&envelope, opts.root);
             }
             Ok(mut envelope) => {
                 if result.exit_code != 0 {
@@ -257,8 +259,6 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
                 return Err(exit_invalid_input());
             }
         }
-    } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
-        // A fix plan has no annotations.
     } else {
         let quiet = opts.flags.contains(FixFlags::QUIET);
         if result.has_findings || result.plan.is_some() || opts.plan.is_some() {
@@ -420,7 +420,7 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             prefix: "Kept ",
             singular: "declared package",
             plural: "declared packages",
-            suffix: " whose only import may sit in a file this run did not fully read. Resolve the paths listed below, then re-run `fallow fix`.",
+            suffix: " that a partly read file or a package script may still need. Run with `--format json` for the reason of each entry.",
         },
         SkipWarning {
             count: input.skipped_low_confidence_members,
@@ -455,7 +455,7 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",
-            suffix: " that a file still imports without a read of the binding, where fix cannot remove that import. Remove the import by hand (run with --format json for each entry), then re-run `fallow fix`.",
+            suffix: " that a file still imports without a read of the binding, where fix cannot remove that import. Remove the import, and each `export { }` entry that uses it, by hand (run with --format json for each entry), then re-run `fallow fix`.",
         },
     ]
 }
@@ -470,8 +470,20 @@ fn print_blocking_diagnostics(
     blocking: &[IncompleteAnalysisDiagnostic],
 ) {
     if blocking.is_empty() {
-        if fixes.iter().any(is_incomplete_analysis_skip) {
+        if fixes.iter().any(|fix| {
+            is_incomplete_analysis_skip(fix)
+                && fallow_engine::fix_plan::confidence::fix_has_source_caveat(fix)
+        }) {
             eprintln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
+        } else if let Some(help) = fixes
+            .iter()
+            .find(|fix| {
+                is_incomplete_analysis_skip(fix)
+                    && fallow_engine::fix_plan::confidence::fix_has_peer_caveat(fix)
+            })
+            .and_then(|fix| fix.get("help").and_then(serde_json::Value::as_str))
+        {
+            eprintln!("{help}");
         }
         return;
     }

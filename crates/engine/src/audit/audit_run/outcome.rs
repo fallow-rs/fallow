@@ -17,7 +17,8 @@ use super::{AuditAnalysesView, AuditKeySnapshot};
 use crate::audit::audit_keys::{
     AuditComparison, AuditDomainLedger, ChangedPaths, DeadCodeAuditLedger,
     classify_complexity_attribution_against_all_with_moves, complexity_ledger_keys,
-    dead_code_audit_ledger, dupe_group_key, styling_ledger_keys, styling_ledger_keys_with_diff,
+    dead_code_audit_ledger, dupe_group_key, styling_finding_is_introduced, styling_ledger_keys,
+    styling_ledger_keys_with_diff,
 };
 use crate::audit::audit_moved::{MovedDeadCode, moved_dead_code_keys};
 use crate::diff_risk::clones::{AcceptedCloneGroup, BaseCloneGroup};
@@ -125,7 +126,7 @@ fn added_line_names(
     else {
         return false;
     };
-    let Ok(source) = std::fs::read_to_string(&file) else {
+    let Ok(source) = fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX) else {
         return false;
     };
     source
@@ -235,11 +236,10 @@ pub fn compare(
         }),
         base.map(|snapshot| &snapshot.duplication),
     );
-    let styling = AuditDomainLedger::compare(
-        view.health
-            .iter()
-            .flat_map(|health| styling_ledger_keys(&health.report.styling_findings, health.root)),
+    let styling = compare_styling_ledger(
+        view.health.as_ref(),
         base.map(|snapshot| &snapshot.styling),
+        None,
     );
     AuditComparison {
         dead_code,
@@ -381,10 +381,35 @@ pub fn realign_styling_introductions(
     let Some(index) = change.diff_index() else {
         return;
     };
-    comparison.styling = AuditDomainLedger::compare(
-        styling_ledger_keys_with_diff(&health.report.styling_findings, health.root, Some(index)),
-        Some(&base.styling),
-    );
+    comparison.styling = compare_styling_ledger(Some(health), Some(&base.styling), Some(index));
+}
+
+fn compare_styling_ledger(
+    health: Option<&super::HealthView<'_>>,
+    base: Option<&FxHashSet<String>>,
+    diff: Option<&fallow_output::DiffIndex>,
+) -> AuditDomainLedger {
+    let Some(health) = health else {
+        return AuditDomainLedger::compare(std::iter::empty(), base);
+    };
+    let keys = match diff {
+        Some(index) => {
+            styling_ledger_keys_with_diff(&health.report.styling_findings, health.root, Some(index))
+        }
+        None => styling_ledger_keys(&health.report.styling_findings, health.root),
+    };
+    let introduced: Vec<bool> = health
+        .report
+        .styling_findings
+        .iter()
+        .zip(&keys)
+        .map(|(finding, key)| {
+            base.is_none_or(|snapshot| {
+                styling_finding_is_introduced(finding, key, health.root, snapshot)
+            })
+        })
+        .collect();
+    AuditDomainLedger::from_classified(keys.into_iter().zip(introduced), base.is_some())
 }
 
 /// Whether a styling finding escalates to `error` and so gates the verdict.
@@ -490,6 +515,8 @@ struct VerdictFlags {
 ///
 /// Under `new-only`, an introduced finding gates. A worsened finding gates
 /// under `audit.worsened: error`, and gives at least `warn` under `warn`.
+/// A finding with a `gate_exemption` gives at least `warn` and never fails the
+/// verdict.
 fn complexity_verdict_flags(
     gate: AuditGate,
     worsened: AuditWorsened,
@@ -513,14 +540,16 @@ fn complexity_verdict_flags(
             .get(index)
             .is_some_and(crate::audit::audit_keys::ComplexityClass::is_worsened);
         let counts = !new_only || introduced || (is_worsened && worsened == AuditWorsened::Error);
-        if counts {
+        if counts && finding.gate_exemption.is_none() {
             if finding.blocks() {
                 flags.errors = true;
             } else {
                 flags.counted_warnings = true;
                 flags.warnings = true;
             }
-        } else if is_worsened {
+        } else if counts || is_worsened {
+            // An exempt finding never fails the verdict, also not under
+            // `--fail-on-findings`. It still gives at least `warn`.
             flags.warnings = true;
         }
     }

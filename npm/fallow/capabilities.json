@@ -1,6 +1,6 @@
 {
   "name": "fallow",
-  "version": "3.59.1",
+  "version": "4.0.1",
   "manifest_version": "2",
   "description": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "global_flags": [
@@ -196,7 +196,230 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "init"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup ci-template"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "sarif",
+              "compact",
+              "markdown",
+              "codeclimate",
+              "pr-comment-github",
+              "pr-comment-gitlab",
+              "review-github",
+              "review-gitlab",
+              "github-annotations",
+              "github-summary"
+            ],
+            "message": "`fallow watch` does not support `--format badge`. Use `--format badge` with `fallow health`.",
+            "command": "watch"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "github-summary"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "fix"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup recommend"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config plugins"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config rule-pack list"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config cache"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "license"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "telemetry"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "feedback"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "cloud"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "ci"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json",
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "coverage"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage review-packet"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage deployment-changes"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow viz` supports only <formats> for `--format`. Use `--viz-format` to select `html`, `dot`, or `mermaid`.",
+            "command": "viz"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project info"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project workspaces"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project boundaries"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact enable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact disable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact default"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact reset"
+          }
+        ]
       }
     },
     {
@@ -212,7 +435,13 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "`fallow viz` does not emit a JSON payload, so `--pretty` has no effect. Remove `--pretty`.",
+            "command": "viz"
+          }
+        ]
       }
     },
     {
@@ -712,29 +941,137 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
           },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "supported",
+            "command": "report"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation verify-tests"
           }
         ],
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }
@@ -763,7 +1100,7 @@
       "name": "--baseline",
       "type": "string",
       "required": false,
-      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
+      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For `migrate v4`, it names a saved baseline to convert. Other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -814,6 +1151,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ],
         "mode_restrictions": {
@@ -2240,6 +2581,11 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -3527,6 +3873,11 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -4897,7 +5248,7 @@
           "name": "--mode",
           "type": "string",
           "required": false,
-          "description": "Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated",
+          "description": "Match exact tokens (default), local renames (structural) or all names and literals (loose)",
           "possible_values": [
             "exact",
             "structural",
@@ -4918,7 +5269,7 @@
           "name": "--min-tokens",
           "type": "string",
           "required": false,
-          "description": "Minimum token count for a clone group. Defaults to the config file value, or `50` if unset"
+          "description": "Minimum token count for a clone group, 1 or more. Defaults to the config file value, or `50` if unset"
         },
         {
           "name": "--min-lines",
@@ -5166,8 +5517,7 @@
           "name": "--ownership-emails",
           "type": "string",
           "required": false,
-          "description": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`",
-          "long_description": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`.\n\n`hash` is an older name for `anonymized` and still works. Set the default in `health.ownership.emailMode`.",
+          "description": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`. Set the default in `health.ownership.emailMode`",
           "possible_values": [
             "raw",
             "handle",
@@ -5459,7 +5809,7 @@
           "name": "--max-flag-age",
           "type": "string",
           "required": false,
-          "description": "Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled"
+          "description": "Exit with code 1 if any flag in scope is older than this many days. Requires `--retirement`, and a `--flag-age` other than `off`"
         }
       ]
     },
@@ -5553,7 +5903,7 @@
           "name": "--only-analyses",
           "type": "string",
           "required": false,
-          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
+          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. `dead-code` also selects the architecture report. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
           "possible_values": [
             "dead-code",
             "duplication",
@@ -5565,7 +5915,7 @@
           "name": "--skip-analyses",
           "type": "string",
           "required": false,
-          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. Review briefs (`--brief`) and walkthroughs reject this option",
+          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. `dead-code` also skips the architecture report. Review briefs (`--brief`) and walkthroughs reject this option",
           "possible_values": [
             "dead-code",
             "duplication",
@@ -5853,7 +6203,7 @@
           "type": "string",
           "required": false,
           "description": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`)",
-          "long_description": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2.\n\nOn a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`.",
+          "long_description": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the merge base of `HEAD` and `--changed-since <ref>`; a diff-only input exits with code 2.\n\nOn a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`.",
           "possible_values": [
             "new",
             "newly-reachable"
@@ -5899,7 +6249,7 @@
           "name": "--from",
           "type": "string",
           "required": true,
-          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, `fix`, or bare combined mode)"
+          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `audit-brief`, `security`, `fix`, or bare combined mode)"
         },
         {
           "name": "--changed-files",
@@ -6237,8 +6587,8 @@
             "name": "--affected-tests",
             "type": "bool",
             "required": false,
-            "description": "List the test files that reach a file changed since `--base <REF>` through imports",
-            "long_description": "List the test files that reach a file changed since `--base <REF>` through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--base`; the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
+            "description": "List the test files that reach a file changed since `--changed-since <REF>` (alias `--base <REF>`) through imports",
+            "long_description": "List the test files that reach a file changed since `--changed-since <REF>` (alias `--base <REF>`) through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--changed-since` (alias `--base`); the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
             "possible_values": [
               "true",
               "false"
@@ -7183,7 +7533,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line boundary-violation",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires configured boundary zones (boundaries config).",
@@ -7214,7 +7564,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-file boundary-coverage",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires boundaries.coverage.requireAllFiles.",
@@ -7245,7 +7595,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line boundary-call-violation",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires boundaries.calls.forbidden patterns.",
@@ -9063,7 +9413,7 @@
       "command": "security",
       "category": "Security",
       "description": "Client-bound code reaches a non-public env read",
-      "label": "Client code reads a server secret",
+      "label": "Client code may read a server secret",
       "registry_index": 58,
       "lsp": true,
       "only_rules": "client-server-leak",
@@ -11230,7 +11580,7 @@
       },
       {
         "id": "client-server-leak",
-        "title": "Client code reads a server secret",
+        "title": "Client code may read a server secret",
         "cwe": null,
         "include_required": false,
         "default_without_source": true
@@ -11961,11 +12311,12 @@
     ]
   },
   "plugins": {
-    "count": 168,
+    "count": 176,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
       "nuxt",
+      "nuxthub",
       "pinia",
       "remix",
       "astro",
@@ -11993,6 +12344,7 @@
       "gatsby",
       "sveltekit",
       "nitro",
+      "nitro-mcp-toolkit",
       "capacitor",
       "ionic",
       "kibana",
@@ -12008,6 +12360,7 @@
       "i18next",
       "qwik",
       "convex",
+      "liveblocks",
       "lit",
       "lexical",
       "ag-ui",
@@ -12018,6 +12371,8 @@
       "mintlify",
       "mkdocs",
       "velite",
+      "lunaria",
+      "markdoc",
       "ember",
       "eve",
       "vite",
@@ -12046,6 +12401,7 @@
       "tsd",
       "k6",
       "storybook",
+      "figma-code-connect",
       "stryker",
       "karma",
       "cucumber",
@@ -12085,6 +12441,8 @@
       "commitizen",
       "commit-and-tag-version",
       "semantic-release",
+      "auto",
+      "taze",
       "release-it",
       "danger",
       "hardhat",

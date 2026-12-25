@@ -90,7 +90,8 @@ pub struct FixJsonOutputInput<'a> {
     /// Export removals skipped because confidence was below the threshold.
     pub skipped_low_confidence_exports: usize,
     /// Dependency removals withheld because the finding carried a
-    /// reachability caveat.
+    /// reachability caveat, or because a package script names a binary of
+    /// the package.
     pub skipped_low_confidence_dependencies: usize,
     /// Enum- and class-member removals withheld because the finding carried a
     /// reachability caveat.
@@ -141,7 +142,8 @@ pub struct FixJsonOutput<'a> {
     /// Export removals skipped because confidence was below the threshold.
     pub skipped_low_confidence_exports: usize,
     /// Dependency removals withheld because the finding carried a
-    /// reachability caveat. Counted separately from the export withholding
+    /// reachability caveat, or because a package script names a binary of
+    /// the package. Counted separately from the export withholding
     /// so the two names stay honest; both are intentional and neither moves
     /// the exit code.
     pub skipped_low_confidence_dependencies: usize,
@@ -188,6 +190,12 @@ pub struct FixJsonOutput<'a> {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     #[cfg_attr(feature = "schema", schemars(default))]
     pub incomplete_analysis_diagnostics: &'a [IncompleteAnalysisDiagnostic],
+    /// Every narrowing request this run received, keyed by name, absent when
+    /// it was asked for nothing. An entry whose `status` is not `applied`
+    /// means that `fixes` covers a wider scope than the request. See
+    /// [`crate::RequestOutcomes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_outcomes: Option<crate::RequestOutcomes>,
 }
 
 /// Count fix entries whose `applied` flag is true.
@@ -247,6 +255,7 @@ pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_>
         skipped_test_importers: input.skipped_test_importers,
         skipped_kept_imports: input.skipped_kept_imports,
         incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
+        request_outcomes: None,
     }
 }
 

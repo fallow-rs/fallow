@@ -13,10 +13,18 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// Whether `ch` must not reach a text line as it is: a control character
-/// other than a tab, or a Unicode line or paragraph separator. A tab cannot
-/// end a line, and source text often holds one.
+/// other than a tab, a Unicode line or paragraph separator, or a
+/// bidirectional embedding, override or isolate. A tab cannot end a line, and
+/// source text often holds one. A bidirectional control can show a file name
+/// in another order than its characters have. The direction marks `U+200E` and
+/// `U+200F` pass: they change no order of letters, and names in right-to-left
+/// scripts hold them.
 fn needs_escape(ch: char) -> bool {
-    (ch.is_control() && ch != '\t') || matches!(ch, '\u{2028}' | '\u{2029}')
+    (ch.is_control() && ch != '\t')
+        || matches!(
+            ch,
+            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn push_escaped(out: &mut String, ch: char) {
@@ -30,8 +38,9 @@ fn push_escaped(out: &mut String, ch: char) {
 }
 
 /// A project string for a text line: each control character other than a tab,
-/// and each line or paragraph separator, becomes a visible escape (`\n`, `\r`
-/// or `\u{XXXX}`). A string without such a character is returned unchanged.
+/// each line or paragraph separator, and each bidirectional embedding, override
+/// or isolate becomes a visible escape (`\n`, `\r` or `\u{XXXX}`). A string
+/// without such a character is returned unchanged.
 ///
 /// Use this for a value from the analyzed project in the human, compact and
 /// Markdown formats and on stderr. JSON output keeps the raw value, because
@@ -101,9 +110,9 @@ pub fn display_line(line: &str) -> Cow<'_, str> {
 /// `value` as one POSIX shell word: unchanged when every character is plain,
 /// else in single quotes with each `'` written as `'\''`.
 ///
-/// Returns `None` for a value with a control character or a line separator:
-/// such a value cannot stay on one command line, so a caller skips the
-/// command.
+/// Returns `None` for a value with a control character, a line separator or a
+/// bidirectional control. Such a value can end the command line, or make it
+/// show another command than it runs. The caller then skips the command.
 #[must_use]
 pub fn shell_word(value: &str) -> Option<Cow<'_, str>> {
     if value.chars().any(needs_escape) {
@@ -140,6 +149,19 @@ mod tests {
             display_text("a\nb\rc\td\u{1B}]0;t\u{7}e\u{2028}f\u{85}"),
             "a\\nb\\rc\td\\u{001B}]0;t\\u{0007}e\\u{2028}f\\u{0085}"
         );
+    }
+
+    #[test]
+    fn bidirectional_controls_become_visible_escapes() {
+        for code in (0x202A..=0x202E).chain(0x2066..=0x2069) {
+            let ch = char::from_u32(code).expect("a scalar value");
+            let value = format!("src/a{ch}st.exe");
+            let expected = format!("src/a\\u{{{code:04X}}}st.exe");
+            assert_eq!(display_text(&value), expected);
+            assert_eq!(display_line(&value), expected);
+            assert_eq!(shell_word(&value), None);
+        }
+        assert_eq!(display_text("\u{200E}אב\u{200F}"), "\u{200E}אב\u{200F}");
     }
 
     #[test]

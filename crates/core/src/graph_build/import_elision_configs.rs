@@ -174,10 +174,7 @@ impl ImportElisionConfigs {
     /// a folder names the `tsconfig.json` in it. A reference outside the
     /// root is another project, so it does not decide for this file.
     fn references(&self, config: &Path) -> Option<Vec<PathBuf>> {
-        let value = match load_config(&self.sources, config) {
-            Some(value) => value,
-            None => Arc::new(parse_config(&std::fs::read_to_string(config).ok()?)?),
-        };
+        let value = load_config(&self.sources, config)?;
         let dir = config.parent()?;
         let paths = value
             .get("references")

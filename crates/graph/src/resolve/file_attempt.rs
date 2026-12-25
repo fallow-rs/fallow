@@ -7,7 +7,8 @@ use std::path::Path;
 use oxc_resolver::{Resolution, ResolveError};
 
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
-use super::specifier::{is_style_file, same_path};
+use super::specifier::same_path;
+use super::style_context::{StyleLookup, is_style_file};
 use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
 use super::types::ResolveContext;
 use crate::read_trace::Resolver;
@@ -47,21 +48,45 @@ pub(super) enum ResolveFileAttempt {
 
 /// Try `resolve_file` first (honors per-file tsconfig discovery); on a
 /// tsconfig-loading failure, retry with `resolve(dir, specifier)` which skips
-/// tsconfig entirely. Emits a single `tracing::warn!` per unique error message
-/// so users get one actionable hint per broken tsconfig without log spam.
+/// tsconfig entirely. Adds each unique error message to
+/// `ResolveContext::tsconfig_errors`, and the caller of the resolution logs them.
+///
+/// For a stylesheet import, `./theme` means `theme.css`, not a `theme.ts` next to it.
 pub(super) fn resolve_file_with_tsconfig_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    lookup: StyleLookup,
 ) -> ResolveFileAttempt {
-    if from_style || is_style_file(from_file) {
-        return resolve_file_with_resolver_and_tsconfig_fallback(
+    if let Some(resolver) = ctx
+        .style_resolvers
+        .for_extensionless(ctx.resolver, lookup, specifier)
+    {
+        let attempt =
+            resolve_file_with_resolver_and_tsconfig_fallback(ctx, resolver, from_file, specifier);
+        if let ResolveFileAttempt::Resolved { resolution, .. } = &attempt
+            && is_style_file(resolution.path())
+        {
+            return attempt;
+        }
+    }
+    if lookup != StyleLookup::Script {
+        return match resolve_file_with_resolver_and_tsconfig_fallback(
             ctx,
             ctx.resolver,
             from_file,
             specifier,
-        );
+        ) {
+            ResolveFileAttempt::Resolved {
+                resolution,
+                used_tsconfig_fallback,
+            } if !lookup.accepts_for_specifier(resolution.path(), specifier) => {
+                ResolveFileAttempt::Failed {
+                    used_tsconfig_fallback,
+                }
+            }
+            attempt => attempt,
+        };
     }
     // Most Node-protocol requests resolve externally. One broad attempt
     // preserves that path and tsconfig remaps, including implicit assets.
@@ -105,16 +130,16 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
     from_file: &Path,
     specifier: &str,
 ) -> ResolveFileAttempt {
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     match resolve_file_in_root(ctx, resolver, from_file, specifier) {
         Ok(resolution) => ResolveFileAttempt::Resolved {
             resolution,
             used_tsconfig_fallback: false,
         },
         Err(err) if is_tsconfig_error(&err) => {
-            warn_once_tsconfig(ctx, &err);
+            note_tsconfig_error(ctx, &err);
             let dir = from_file.parent().unwrap_or(from_file);
-            super::work::note_oxc_resolve();
+            super::work::note_oxc_resolve(specifier);
             match resolver.resolve(dir, specifier) {
                 Ok(resolution) => ResolveFileAttempt::Resolved {
                     resolution,
@@ -160,28 +185,10 @@ pub(super) fn resolve_file_in_root(
     }
 }
 
-/// Warn the first time a tsconfig error message is seen. The shared set in the
-/// resolver context dedupes across all threads for one analysis run.
-fn warn_once_tsconfig(ctx: &ResolveContext<'_>, err: &ResolveError) {
-    let message = err.to_string();
-    let should_warn = {
-        let Ok(mut seen) = ctx.tsconfig_warned.lock() else {
-            return;
-        };
-        seen.insert(message.clone())
-    };
-    if should_warn {
-        tracing::warn!(
-            target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
-            "tsconfig chain not fully loaded: {message}. Falling back to resolver-less \
-             resolution for the affected files. Relative imports, bare imports, and path \
-             aliases declared in a discovered root or workspace tsconfig still resolve (fallow \
-             applies those project-wide), so this is usually harmless and is common when \
-             analyzing before dependencies are installed. Only aliases declared solely in the \
-             unreadable inherited config are affected: if imports look misreported, install \
-             dependencies so the referenced config resolves, or fix the extends/references \
-             chain."
-        );
+/// Keep the tsconfig error for the caller of the resolver, which logs it.
+fn note_tsconfig_error(ctx: &ResolveContext<'_>, err: &ResolveError) {
+    if let Ok(mut seen) = ctx.tsconfig_errors.lock() {
+        seen.insert(err.to_string());
     }
 }
 
@@ -211,7 +218,7 @@ pub(super) fn skip_platform_self_resolution(
         .clone_with_options(without_platform_extensions(
             ctx.script_resolver.options().clone(),
         ));
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     let retry = if used_tsconfig_fallback {
         resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
     } else {

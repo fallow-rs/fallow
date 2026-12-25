@@ -12,7 +12,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             name: "Unused files",
             key: "unused_files",
             header: "Files not reachable from any entry point.\n\n| File |\n|------|\n",
-            row: |it| format!("| {}{} |", code_cell(it, "path"), caveat_cell_suffix(it)),
+            row: |it| format!("| {}{} |", path_cell(it, "path"), caveat_cell_suffix(it)),
         },
         SectionSpec {
             name: "Unused exports",
@@ -21,7 +21,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {}{}{} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "export_name"),
                     if b(it, "is_re_export") {
@@ -40,7 +40,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {}{} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "export_name"),
                     caveat_cell_suffix(it),
@@ -54,7 +54,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "export_name"),
                     code_cell(it, "type_name"),
@@ -68,7 +68,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "export_name"),
                     num(it, "consumer_count"),
@@ -145,7 +145,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "local_name"),
                     code_cell(it, "module"),
@@ -160,7 +160,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "export_name"),
                     if it["colocated_only"].as_bool() == Some(true) {
@@ -178,7 +178,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "category"),
                     code_cell(it, "evidence"),
@@ -198,7 +198,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     code_cell(it, "specifier"),
                 )
@@ -216,13 +216,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
                     let shown = sites
                         .iter()
                         .take(3)
-                        .map(|site| {
-                            markdown_table_code_span(&format!(
-                                "{}:{}",
-                                s(site, "path"),
-                                num(site, "line")
-                            ))
-                        })
+                        .map(|site| rel_path_line_cell(site, "path"))
                         .collect::<Vec<_>>()
                         .join(", ");
                     let more = if sites.len() > 3 {
@@ -244,13 +238,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
                 let shown = sites
                     .iter()
                     .take(3)
-                    .map(|site| {
-                        markdown_table_code_span(&format!(
-                            "{}:{}",
-                            s(site, "path"),
-                            num(site, "line")
-                        ))
-                    })
+                    .map(|site| rel_path_line_cell(site, "path"))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let more = if sites.len() > 3 {
@@ -270,13 +258,7 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
                 let shown = locations
                     .iter()
                     .take(3)
-                    .map(|location| {
-                        markdown_table_code_span(&format!(
-                            "{}:{}",
-                            s(location, "path"),
-                            num(location, "line")
-                        ))
-                    })
+                    .map(|location| rel_path_line_cell(location, "path"))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let more = if locations.len() > 3 {
@@ -294,11 +276,32 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: |it| {
                 let cycle = arr(it, "files")
                     .filter_map(Value::as_str)
-                    .map(markdown_table_code_span)
+                    .map(|file| markdown_table_code_span(&display_summary_path(file)))
                     .collect::<Vec<_>>()
                     .join(" \u{2192} ");
                 format!("| {cycle} | {} |", num(it, "length"))
             },
         },
     ]
+}
+
+pub(super) fn stale_suppression_description(it: &Value) -> String {
+    let origin = &it["origin"];
+    if s(origin, "type") == "jsdoc_tag" {
+        return format!("`@expected-unused` on {}", code_cell(origin, "export_name"));
+    }
+    let Some(kind) = origin["finding_kind"].as_str() else {
+        return "blanket".to_owned();
+    };
+    let cell = markdown_table_code_span(kind);
+    if origin["kind_known"] != false {
+        return cell;
+    }
+    match fallow_types::suppress::suppression_suggestion(kind) {
+        Some(hint) => format!(
+            "unknown kind {cell}. Did you mean {}?",
+            markdown_table_code_span(&hint)
+        ),
+        None => format!("unknown kind {cell}"),
+    }
 }

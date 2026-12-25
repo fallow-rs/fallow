@@ -12,7 +12,8 @@ import {
   resolvesInside,
 } from "../src/read-scope.mjs";
 import { parseRequest } from "../src/protocol.mjs";
-import { analyzeSemanticQueries } from "../src/semantic.mjs";
+import { refusedPackageWarnings } from "../src/refused-packages.mjs";
+import { analyzeSemanticQueries, createSemanticSession } from "../src/semantic.mjs";
 import { ANALYSIS_OPERATION, WIRE_PROTOCOL_VERSION } from "../src/generated-protocol.mjs";
 
 const OUTSIDE_TEXT = 'export const value = "text-of-the-other-file";\n';
@@ -28,7 +29,7 @@ const withLayout = (callback) => {
   symlinkSync(path.join(outside, "other.ts"), path.join(root, "src", "linked.ts"));
   writeFileSync(path.join(root, "src", "own.ts"), "export const own = 1;\n");
   try {
-    callback({ base, root, outside });
+    return callback({ base, root, outside });
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -414,4 +415,171 @@ test("a base snapshot maps a resolved checkout path back into the snapshot", () 
     assert.equal(realpath(path.join(root, "missing.ts")), undefined);
     assert.equal(createReadScope(root, [], "", null).realpath, null);
   });
+});
+
+const COMPILER_OPTIONS = { module: "esnext", moduleResolution: "bundler" };
+
+const TYPE_COUPLING = {
+  projects: [],
+  queries: [{ id: "1", operation: "type-coupling", entryPoints: [] }],
+  evidenceLimit: 10,
+};
+
+const writeConfig = (root, config) =>
+  writeFileSync(path.join(root, "tsconfig.json"), JSON.stringify(config));
+
+/** A project that imports `dep`, a link to a package in `dependencyDir`. */
+const withLinkedDependency = (dependencyDir, callback) =>
+  withLayout(({ base, root, outside }) => {
+    const target = path.join(dependencyDir === "outside" ? outside : root, "store", "dep");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(path.join(target, "package.json"), '{"name":"dep","types":"index.d.ts"}');
+    writeFileSync(path.join(target, "index.d.ts"), "export declare const dep: string;\n");
+    mkdirSync(path.join(root, "node_modules"));
+    symlinkSync(target, path.join(root, "node_modules", "dep"), "junction");
+    const file = path.join(root, "src", "own.ts");
+    writeFileSync(file, 'import { dep } from "dep";\nexport const own = dep;\n');
+    writeConfig(root, { compilerOptions: COMPILER_OPTIONS, files: ["src/own.ts"] });
+    return callback({ base, root, target, file });
+  });
+
+const analyze = (root) => analyzeSemanticQueries({ ...TYPE_COUPLING, root });
+
+const withSession = (root, callback) => {
+  const session = createSemanticSession(root);
+  let revision = 0;
+  try {
+    return callback((fileChanges) => {
+      revision += 1;
+      return session.analyze({ ...TYPE_COUPLING, root }, { revision, fileChanges });
+    });
+  } finally {
+    session.close();
+  }
+};
+
+const namedPackages = ({ warnings }) => {
+  assert.ok(warnings.length <= 1);
+  return warnings.map((warning) => /Packages: (.*)\.$/u.exec(warning)?.[1]);
+};
+
+test("the result names a package whose types the read scope refused", () => {
+  withLinkedDependency("outside", ({ root }) => {
+    const result = analyze(root);
+    assert.equal(result.projectResults[0].status, "complete");
+    assert.match(result.warnings[0], /types of 1 package outside the project/u);
+    assert.deepEqual(namedPackages(result), ["dep"]);
+  });
+});
+
+test("a dependency link that stays inside the project gives no warning", () => {
+  withLinkedDependency("inside", ({ root }) => {
+    assert.deepEqual(analyze(root).warnings, []);
+    withSession(root, (next) => {
+      assert.deepEqual(next().warnings, []);
+      assert.deepEqual(next().warnings, []);
+    });
+  });
+});
+
+test("a session names a refused package as long as a program can use it", () => {
+  withLinkedDependency("outside", ({ root, file }) => {
+    withSession(root, (next) => {
+      assert.deepEqual(namedPackages(next()), ["dep"]);
+      assert.deepEqual(namedPackages(next()), ["dep"], "no new request for the file");
+      writeFileSync(file, "export const own = 1;\n");
+      assert.deepEqual(namedPackages(next({ changed: [file] })), []);
+      writeFileSync(file, 'export { dep } from "dep";\n');
+      assert.deepEqual(namedPackages(next({ changed: [file] })), ["dep"]);
+      writeFileSync(file, "export const own = import(`dep`);\n");
+      assert.deepEqual(namedPackages(next({ changed: [file] })), ["dep"]);
+      assert.deepEqual(namedPackages(next()), ["dep"], "a dynamic import");
+    });
+  });
+});
+
+test("a session names a refused package that only the compiler options name", () => {
+  withLinkedDependency("outside", ({ root, file }) => {
+    writeFileSync(file, "export const own = 1;\n");
+    writeConfig(root, {
+      compilerOptions: { ...COMPILER_OPTIONS, types: ["dep"] },
+      files: ["src/own.ts"],
+    });
+    withSession(root, (next) => {
+      assert.deepEqual(namedPackages(next()), ["dep"]);
+      assert.deepEqual(namedPackages(next()), ["dep"]);
+    });
+  });
+});
+
+test("a path mapping to a linked package gives the path of the refused file", () => {
+  withLinkedDependency("outside", ({ root, target }) => {
+    writeConfig(root, {
+      compilerOptions: { ...COMPILER_OPTIONS, paths: { dep: ["./node_modules/dep/index.d.ts"] } },
+      files: ["src/own.ts"],
+    });
+    const refused = path.relative(
+      realpathSync(root),
+      path.join(realpathSync(target), "index.d.ts"),
+    );
+    assert.deepEqual(namedPackages(analyze(realpathSync(root))), [
+      refused.replaceAll(path.sep, "/"),
+    ]);
+  });
+});
+
+test("a config without files names the package that it extends", () => {
+  withLinkedDependency("outside", ({ root, target }) => {
+    writeFileSync(path.join(target, "tsconfig.json"), "{}");
+    writeConfig(root, { extends: "dep/tsconfig.json", files: [] });
+    assert.deepEqual(namedPackages(analyze(root)), ["dep"]);
+  });
+});
+
+test("a base snapshot names a refused package, but not a source file of the checkout", () => {
+  withLinkedDependency("outside", ({ base, root }) => {
+    const snapshot = path.join(base, "snapshot");
+    mkdirSync(snapshot);
+    const links = [
+      { snapshot: path.join(snapshot, "node_modules"), checkout: path.join(root, "node_modules") },
+    ];
+    symlinkSync(links[0].checkout, links[0].snapshot, "junction");
+    const write = (...names) => {
+      const file = path.join(root, ...names);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "export {};\n");
+      return file;
+    };
+    const headOnly = write("packages", "a", "index.ts");
+    const stored = write("store", "entry", "node_modules", "stored", "index.d.ts");
+    symlinkSync(path.dirname(stored), path.join(root, "node_modules", "stored"), "junction");
+    const scope = createReadScope(snapshot, [], "", {
+      links,
+      tree: { snapshot, checkout: realpathSync(root) },
+    });
+    assert.equal(scope.readable(headOnly), false);
+    for (const name of ["dep", "stored"]) {
+      assert.equal(scope.readable(path.join(snapshot, "node_modules", name, "index.d.ts")), false);
+    }
+    assert.deepEqual(
+      scope.refusedFiles().map(({ name }) => name),
+      ["dep", "stored"],
+    );
+  });
+});
+
+test("a manifest above the project is not a refused package", () => {
+  withLayout(({ base, root }) => {
+    writeFileSync(path.join(base, "package.json"), "{}");
+    const scope = createReadScope(root, [], "", null);
+    assert.equal(scope.readable(path.join(base, "package.json")), false);
+    assert.deepEqual(scope.refusedFiles(), []);
+  });
+});
+
+test("the warning names five packages and counts the rest", () => {
+  assert.deepEqual(refusedPackageWarnings([]), []);
+  const [warning] = refusedPackageWarnings(["a", "b", "c", "d", "e", "f", "g"]);
+  assert.match(warning, /types of 7 packages .* Packages: a, b, c, d, e, and 2 more\.$/u);
+  assert.match(warning, /install the packages inside the project/u);
 });

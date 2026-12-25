@@ -495,6 +495,7 @@ fn graph_boundary_catalog_override_results(root: &std::path::Path) -> AnalysisRe
                 path: workspace.clone(),
                 line: 3,
                 hardcoded_consumers: Vec::new(),
+                delegated: false,
             },
         ));
     results
@@ -503,6 +504,7 @@ fn graph_boundary_catalog_override_results(root: &std::path::Path) -> AnalysisRe
             catalog_name: "react17".to_string(),
             path: workspace.clone(),
             line: 7,
+            delegated: false,
         }));
     results
         .unused_dependency_overrides

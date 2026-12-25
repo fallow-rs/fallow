@@ -16,7 +16,10 @@ mod agents_guide_tests;
 mod hook_script_tests;
 #[path = "init_project_files.rs"]
 mod project_files;
-use project_files::{display_hook_path, ensure_gitignore, refuse_config_link, refuse_outside_link};
+use project_files::{
+    check_outside_link, display_hook_path, ensure_gitignore, refuse_config_link,
+    refuse_outside_link,
+};
 
 const AGENTS_GUIDE_FILENAME: &str = "AGENTS.md";
 /// Static template used as the ground truth for the empty-project case and
@@ -26,7 +29,7 @@ const AGENTS_GUIDE_TEMPLATE: &str = include_str!("init_agents_guide_template.md"
 
 pub use fallow_engine::programmatic::runtime::config_seed::{
     ProjectInfo, ProjectInfoFlags, build_json_config, detect_project,
-    detect_project_with_dependencies, has_local_schema_file,
+    detect_project_with_dependencies, has_local_schema_file, init_seed_adjustments,
 };
 
 /// Build an AGENTS.md guide string tailored to the detected project.
@@ -259,7 +262,8 @@ fn build_toml_config(info: &ProjectInfo) -> String {
 
     lines.push("[duplication]".to_string());
     lines.push(
-        "# Hide pair-only clones; focus on widespread copy-paste worth refactoring.".to_string(),
+        "# Seed override: changed from default 2 to 3 to hide pair-only clones on a first run."
+            .to_string(),
     );
     lines.push("# Lower to 2 to report every duplicate pair.".to_string());
     lines.push("minOccurrences = 3".to_string());
@@ -280,7 +284,11 @@ fn build_toml_config(info: &ProjectInfo) -> String {
             .to_string(),
     );
     lines.push("[rules]".to_string());
-    if info.test_framework.is_some() {
+    if let Some(framework) = &info.test_framework {
+        lines.push(format!(
+            "# Seed override: lowered from default \"error\" to \"warn\" because {framework} was detected."
+        ));
+        lines.push("# Remove this override to restore the default \"error\" severity.".to_string());
         lines.push("unused-dependency = \"warn\"".to_string());
     }
 
@@ -288,20 +296,18 @@ fn build_toml_config(info: &ProjectInfo) -> String {
     lines.join("\n")
 }
 
-/// Print a summary of what was detected.
+/// Print a summary of what was detected and any non-default seed adjustments.
 fn print_detection_summary(info: &ProjectInfo) {
-    let mut detections = Vec::new();
-
     let type_label = if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         "TypeScript"
     } else {
         "JavaScript"
     };
     if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) {
-        let tool = info.workspace_tool.as_deref().unwrap_or("unknown");
-        detections.push(format!("{type_label} monorepo ({tool})"));
+        let tool = info.workspace_label().unwrap_or("workspace");
+        eprintln!("  Detected: {type_label} monorepo ({tool})");
     } else {
-        detections.push(type_label.to_string());
+        eprintln!("  Detected: {type_label}");
     }
 
     let mut frameworks = Vec::new();
@@ -315,11 +321,7 @@ fn print_detection_summary(info: &ProjectInfo) {
         frameworks.push("Storybook");
     }
     if !frameworks.is_empty() {
-        detections.push(frameworks.join(", "));
-    }
-
-    for detection in &detections {
-        eprintln!("  Detected: {detection}");
+        eprintln!("  Detected: {}", frameworks.join(", "));
     }
 
     let mut customizations = Vec::new();
@@ -334,6 +336,17 @@ fn print_detection_summary(info: &ProjectInfo) {
     }
     if !customizations.is_empty() {
         eprintln!("  Config includes {}", customizations.join(" and "));
+    }
+
+    let adjustments = init_seed_adjustments(info);
+    if !adjustments.is_empty() {
+        eprintln!("  Seed adjustments from defaults:");
+        for adj in adjustments {
+            eprintln!(
+                "    - {} = {} (default: {}): {}",
+                adj.setting, adj.seed_value, adj.default_value, adj.reason
+            );
+        }
     }
 }
 
@@ -407,7 +420,7 @@ fn run_init_decline(root: &Path, quiet: bool) -> ExitCode {
         }
     };
     if !quiet {
-        println!(
+        crate::report::sink::stdoutln!(
             "{}",
             if newly {
                 "Fallow setup hints disabled for this project."
@@ -548,15 +561,37 @@ fi
 run_fallow audit --staged --quiet --gate-marker pre-commit
 "#;
 
+/// Hint message when an existing pre-commit hook prevents installation.
+fn existing_hook_conflict_message(
+    hook_path: &str,
+    existing: &[u8],
+    prune_baselines: bool,
+) -> String {
+    if std::str::from_utf8(existing).is_ok_and(is_managed_git_hook) {
+        let prune = if prune_baselines {
+            " --prune-baselines"
+        } else {
+            ""
+        };
+        return format!(
+            "{hook_path} already exists, and Fallow generated it. Run `fallow setup hooks install --target git{prune} --force` to replace it. This removes your edits in the file."
+        );
+    }
+    let body = indent_block(&hook_body(prune_baselines), "  ");
+    format!(
+        "{hook_path} already exists. Add the following block to your existing hook:\n\n{}",
+        body.trim_end()
+    )
+}
+
 /// Hint printed when an existing pre-commit hook prevents installation.
 /// Mirrors the resolution block emitted by [`run_git_hooks_install`] so the
 /// caller can paste it into their existing hook by hand.
+#[cfg(test)]
 fn existing_hook_hint(hook_path: &str, prune_baselines: bool) -> String {
-    let body = hook_body(prune_baselines);
-    let body = indent_block(&body, "  ");
     format!(
-        "Error: {hook_path} already exists. Add the following block to your existing hook:\n\n{}",
-        body.trim_end()
+        "Error: {}",
+        existing_hook_conflict_message(hook_path, b"", prune_baselines)
     )
 }
 
@@ -621,39 +656,64 @@ fn indent_block(block: &str, indent: &str) -> String {
     indented
 }
 
-pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
+pub use fallow_output::{GitHookManager, GitHookOutcome};
+
+/// Structured outcome of a Git hook install or uninstall operation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct GitHookReport {
+    pub manager: GitHookManager,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub outcome: GitHookOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+/// Execute `setup hooks install --target git` and return a structured report.
+pub fn execute_git_hooks_install(
+    opts: &GitHooksInstallOptions<'_>,
+) -> Result<GitHookReport, String> {
     let root = opts.root;
-
     let hook_content = build_pre_commit_hook_content(opts.prune_baselines);
-
-    let target = match detect_hook_target(root, false) {
-        Ok(target) => target,
-        Err(code) => return code,
-    };
-
-    match target {
+    match detect_hook_target(root, false)? {
         HookTarget::Husky(hook_path) => {
-            if let Err(code) = refuse_outside_link(root, &hook_path) {
-                return code;
-            }
-            if let Err(code) =
-                install_hook_file(&hook_path, ".husky/pre-commit", &hook_content, opts)
-            {
-                return code;
-            }
+            check_outside_link(root, &hook_path)?;
+            install_hook_file(
+                &hook_path,
+                ".husky/pre-commit",
+                GitHookManager::Husky,
+                &hook_content,
+                opts,
+            )
         }
-        HookTarget::Lefthook => {
-            eprintln!("{}", lefthook_hint(opts.prune_baselines));
-            return ExitCode::SUCCESS;
-        }
+        HookTarget::Lefthook => Ok(GitHookReport {
+            manager: GitHookManager::Lefthook,
+            path: None,
+            outcome: GitHookOutcome::Manual,
+            hint: Some(lefthook_hint(opts.prune_baselines)),
+        }),
         HookTarget::GitHooks(hook_path) => {
-            let label = display_hook_path(root, &hook_path);
-            if let Err(code) = install_hook_file(&hook_path, &label, &hook_content, opts) {
-                return code;
-            }
+            let label = display_hook_path(root, &hook_path).replace('\\', "/");
+            install_hook_file(&hook_path, &label, GitHookManager::Git, &hook_content, opts)
         }
     }
+}
 
+/// Print the human summary for a completed Git hook install.
+pub fn print_git_hooks_install_summary(report: &GitHookReport, opts: &GitHooksInstallOptions<'_>) {
+    if let Some(hint) = &report.hint {
+        eprintln!("{hint}");
+        return;
+    }
+    let label = report.path.as_deref().unwrap_or("pre-commit");
+    match (report.outcome, opts.dry_run) {
+        (GitHookOutcome::Unchanged, _) => eprintln!("{label} unchanged (already installed)"),
+        (GitHookOutcome::Created, true) => eprintln!("Would create {label}"),
+        (GitHookOutcome::Created, false) => eprintln!("Created {label}"),
+        (GitHookOutcome::Updated, true) => eprintln!("Would overwrite {label}"),
+        (GitHookOutcome::Updated, false) => eprintln!("Updated {label}"),
+        _ => {}
+    }
     eprintln!(
         "\nThe hook runs `fallow audit --staged`: it audits the staged changes against HEAD \
          (gate=new-only by default). Unstaged edits and untracked files do not affect the verdict."
@@ -666,7 +726,19 @@ pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
         );
     }
     eprintln!("To skip the hook on a single commit: git commit --no-verify");
-    ExitCode::SUCCESS
+}
+
+pub fn run_git_hooks_install(opts: &GitHooksInstallOptions<'_>) -> ExitCode {
+    match execute_git_hooks_install(opts) {
+        Ok(report) => {
+            print_git_hooks_install_summary(&report, opts);
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("Error: {msg}");
+            exit_invalid_input()
+        }
+    }
 }
 
 /// Render the managed pre-commit hook script.
@@ -696,99 +768,164 @@ fn build_pre_commit_hook_content(prune_baselines: bool) -> String {
     )
 }
 
-/// Write (or preview) the managed hook at `hook_path`, refusing to clobber
-/// an existing hook unless `--force`. `label` is the user-facing path shown
-/// in messages. Returns `Err(exit_code)` on a conflict or write failure.
+/// Returns whether `bytes` exactly match an unmodified Fallow-managed Git hook template.
+pub fn is_unmodified_managed_git_hook(bytes: &[u8]) -> bool {
+    [false, true].into_iter().any(|prune| {
+        let current = build_pre_commit_hook_content(prune);
+        if bytes == current.as_bytes() {
+            return true;
+        }
+        let v3 = current.replacen(GIT_HOOK_MARKER, V3_GIT_HOOK_MARKER, 1);
+        if bytes == v3.as_bytes() {
+            return true;
+        }
+        if prune {
+            let v3_prune = v3.replacen(
+                "elif run_fallow config baselines prune --quiet; then",
+                "elif run_fallow baselines prune --quiet; then",
+                1,
+            );
+            if bytes == v3_prune.as_bytes() {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// Write (or preview) the managed hook at `hook_path`. An existing executable
+/// file whose bytes match the managed script returns `Unchanged`; a missing
+/// executable bit on Unix is repaired as `Updated`, and differing hooks still
+/// require `--force`.
 fn install_hook_file(
     hook_path: &Path,
     label: &str,
+    manager: GitHookManager,
     hook_content: &str,
     opts: &GitHooksInstallOptions<'_>,
-) -> Result<(), ExitCode> {
+) -> Result<GitHookReport, String> {
     let existed = hook_path.exists();
-    if existed && !opts.force {
-        eprintln!("{}", existing_hook_hint(label, opts.prune_baselines));
-        return Err(exit_invalid_input());
-    }
-    if opts.dry_run {
-        if existed {
-            eprintln!("Would overwrite {label}");
-        } else {
-            eprintln!("Would create {label}");
+    if existed {
+        let existing =
+            std::fs::read(hook_path).map_err(|e| format!("Failed to read {label}: {e}"))?;
+        if existing == hook_content.as_bytes() {
+            if git_hook_location::is_hook_executable(hook_path) {
+                return Ok(GitHookReport {
+                    manager,
+                    path: Some(label.to_owned()),
+                    outcome: GitHookOutcome::Unchanged,
+                    hint: None,
+                });
+            }
+        } else if !opts.force {
+            return Err(existing_hook_conflict_message(
+                label,
+                &existing,
+                opts.prune_baselines,
+            ));
         }
-    } else if let Err(e) = write_hook(hook_path, hook_content) {
-        eprintln!("Error: Failed to write {label}: {e}");
-        return Err(exit_invalid_input());
-    } else {
-        eprintln!("{} {label}", if existed { "Updated" } else { "Created" });
     }
-    Ok(())
+    if !opts.dry_run {
+        write_hook(hook_path, hook_content).map_err(|e| format!("Failed to write {label}: {e}"))?;
+    }
+    Ok(GitHookReport {
+        manager,
+        path: Some(label.to_owned()),
+        outcome: if existed {
+            GitHookOutcome::Updated
+        } else {
+            GitHookOutcome::Created
+        },
+        hint: None,
+    })
 }
 
-pub fn run_git_hooks_uninstall(opts: &GitHooksUninstallOptions<'_>) -> ExitCode {
-    let target = match detect_hook_target(opts.root, true) {
-        Ok(target) => target,
-        Err(code) => return code,
-    };
-
-    let hook_path = match target {
+/// Execute `setup hooks uninstall --target git` and return a structured report.
+pub fn execute_git_hooks_uninstall(
+    opts: &GitHooksUninstallOptions<'_>,
+) -> Result<GitHookReport, String> {
+    let (manager, hook_path) = match detect_hook_target(opts.root, true)? {
         HookTarget::Husky(path) => {
-            if let Err(code) = refuse_outside_link(opts.root, &path) {
-                return code;
-            }
-            path
+            check_outside_link(opts.root, &path)?;
+            (GitHookManager::Husky, path)
         }
-        HookTarget::GitHooks(path) => path,
+        HookTarget::GitHooks(path) => (GitHookManager::Git, path),
         HookTarget::Lefthook => {
-            eprintln!(
-                "Lefthook detected. Remove the fallow command from your lefthook.yml manually."
-            );
-            return ExitCode::SUCCESS;
+            return Ok(GitHookReport {
+                manager: GitHookManager::Lefthook,
+                path: None,
+                outcome: GitHookOutcome::Manual,
+                hint: Some(
+                    "Lefthook detected. Remove the fallow command from your lefthook.yml manually."
+                        .to_string(),
+                ),
+            });
         }
     };
-
+    let label = display_hook_path(opts.root, &hook_path).replace('\\', "/");
     if !hook_path.exists() {
-        eprintln!(
-            "{} unchanged (not present)",
-            display_hook_path(opts.root, &hook_path)
-        );
-        return ExitCode::SUCCESS;
+        return Ok(GitHookReport {
+            manager,
+            path: Some(label),
+            outcome: GitHookOutcome::NotPresent,
+            hint: None,
+        });
     }
-
-    let content = match std::fs::read_to_string(&hook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!(
-                "Error: Failed to read {}: {e}",
-                display_hook_path(opts.root, &hook_path)
-            );
-            return exit_invalid_input();
+    if !opts.force {
+        let bytes =
+            std::fs::read(&hook_path).map_err(|e| format!("Failed to read {label}: {e}"))?;
+        if !is_unmodified_managed_git_hook(&bytes) {
+            let reason = if std::str::from_utf8(&bytes).is_ok_and(is_managed_git_hook) {
+                "was modified after fallow generated it"
+            } else {
+                "was not generated by fallow"
+            };
+            return Err(format!(
+                "{label} {reason}. Re-run with --force to remove it anyway."
+            ));
         }
-    };
-
-    if !is_managed_git_hook(&content) && !opts.force {
-        eprintln!(
-            "Error: {} was not generated by fallow. Re-run with --force to remove it anyway.",
-            display_hook_path(opts.root, &hook_path)
-        );
-        return exit_invalid_input();
     }
-
-    if opts.dry_run {
-        eprintln!("Would remove {}", display_hook_path(opts.root, &hook_path));
-        return ExitCode::SUCCESS;
+    if !opts.dry_run {
+        std::fs::remove_file(&hook_path).map_err(|e| format!("Failed to remove {label}: {e}"))?;
     }
+    Ok(GitHookReport {
+        manager,
+        path: Some(label),
+        outcome: GitHookOutcome::Removed,
+        hint: None,
+    })
+}
 
-    if let Err(e) = std::fs::remove_file(&hook_path) {
-        eprintln!(
-            "Error: Failed to remove {}: {e}",
-            display_hook_path(opts.root, &hook_path)
-        );
-        return exit_invalid_input();
+/// Print the human summary for a completed Git hook uninstall.
+pub fn print_git_hooks_uninstall_summary(
+    report: &GitHookReport,
+    opts: &GitHooksUninstallOptions<'_>,
+) {
+    if let Some(hint) = &report.hint {
+        eprintln!("{hint}");
+        return;
     }
+    let label = report.path.as_deref().unwrap_or("pre-commit");
+    match (report.outcome, opts.dry_run) {
+        (GitHookOutcome::NotPresent, _) => eprintln!("{label} unchanged (not present)"),
+        (GitHookOutcome::Removed, true) => eprintln!("Would remove {label}"),
+        (GitHookOutcome::Removed, false) => eprintln!("Removed {label}"),
+        _ => {}
+    }
+}
 
-    eprintln!("Removed {}", display_hook_path(opts.root, &hook_path));
-    ExitCode::SUCCESS
+#[cfg(test)]
+fn run_git_hooks_uninstall(opts: &GitHooksUninstallOptions<'_>) -> ExitCode {
+    match execute_git_hooks_uninstall(opts) {
+        Ok(report) => {
+            print_git_hooks_uninstall_summary(&report, opts);
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("Error: {msg}");
+            exit_invalid_input()
+        }
+    }
 }
 
 pub fn run_config_schema(json_style: crate::json_style::JsonStyle) -> ExitCode {
@@ -1283,72 +1420,6 @@ mod tests {
         std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
         let exit = run_init(&hooks_opts(root));
         assert_eq!(exit, exit_invalid_input());
-    }
-
-    #[test]
-    fn git_hooks_uninstall_removes_managed_hook() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
-        assert_eq!(
-            run_git_hooks_install(&GitHooksInstallOptions {
-                root,
-                dry_run: false,
-                force: false,
-                prune_baselines: false,
-            }),
-            ExitCode::SUCCESS
-        );
-
-        let hook_path = root.join(".git/hooks/pre-commit");
-        assert!(hook_path.exists());
-        assert_eq!(
-            run_git_hooks_uninstall(&GitHooksUninstallOptions {
-                root,
-                dry_run: false,
-                force: false,
-            }),
-            ExitCode::SUCCESS
-        );
-        assert!(!hook_path.exists());
-    }
-
-    #[test]
-    fn git_hooks_uninstall_preserves_user_hook_without_force() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
-        let hook_path = root.join(".git/hooks/pre-commit");
-        std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
-
-        assert_eq!(
-            run_git_hooks_uninstall(&GitHooksUninstallOptions {
-                root,
-                dry_run: false,
-                force: false,
-            }),
-            exit_invalid_input()
-        );
-        assert!(hook_path.exists());
-    }
-
-    #[test]
-    fn git_hooks_uninstall_force_removes_user_hook() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
-        let hook_path = root.join(".git/hooks/pre-commit");
-        std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
-
-        assert_eq!(
-            run_git_hooks_uninstall(&GitHooksUninstallOptions {
-                root,
-                dry_run: false,
-                force: true,
-            }),
-            ExitCode::SUCCESS
-        );
-        assert!(!hook_path.exists());
     }
 
     #[test]

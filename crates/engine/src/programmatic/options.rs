@@ -276,8 +276,9 @@ pub struct DuplicationOptions {
     /// Minimum number of occurrences before a clone group is reported.
     /// Values below 2 are silently treated as 2 by the engine-facing adapter.
     pub min_occurrences: Option<usize>,
-    /// Maximum allowed duplication percentage before the gate fails; 0 means
-    /// no limit. `None` defers to the project config.
+    /// Maximum allowed duplication percentage (0 to 100) before the gate fails.
+    /// Zero fails the gate for any positive percentage. `None` defers to the
+    /// project config.
     pub threshold: Option<f64>,
     /// Report only the clone groups with instances in two or more directories. `None` defers to the project
     /// config.
@@ -436,8 +437,6 @@ pub enum OwnershipEmailMode {
     Handle,
     /// Show a stable non-cryptographic pseudonym derived from the raw email.
     Anonymized,
-    /// Legacy spelling retained for embedders that already pass `hash`.
-    Hash,
 }
 
 /// Effort filter for refactoring targets.
@@ -643,17 +642,16 @@ pub struct ComplexityRunOptions<'a> {
 }
 
 /// Build the process-global Rayon pool with the [`crate::thread_pool::WORKER_STACK_SIZE`] stack
-/// and `threads` workers. Zero threads selects the Rayon default count, which
-/// honors `RAYON_NUM_THREADS`.
+/// and `threads` workers, bounded by [`crate::thread_pool::MAX_THREADS`]. Zero threads selects
+/// the bounded host parallelism (`1..=MAX_THREADS`).
 ///
 /// A process that runs analysis outside
 /// [`super::ProgrammaticAnalysisContext::install`] calls this once at startup, before
-/// any parallel work. Returns `false` when the global pool already exists or
+/// any parallel work. Returns `false` when `threads` exceeds
+/// [`crate::thread_pool::MAX_THREADS`], when the global pool already exists, or
 /// when a worker thread cannot start. Rayon then keeps its default pool.
 pub fn configure_global_analysis_pool(threads: usize) -> bool {
-    crate::thread_pool::worker_pool_builder(threads)
-        .build_global()
-        .is_ok()
+    crate::thread_pool::try_init_rayon_pool(threads).is_ok()
 }
 
 /// Derive effective programmatic health / complexity section flags.
@@ -733,6 +731,34 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
             coverage_root: options.coverage_root.as_deref(),
             coverage_relocated: options.flags.contains(ComplexityFlags::COVERAGE_RELOCATED),
         },
+    }
+}
+
+/// Validate a duplication `threshold` percentage at the programmatic boundary.
+///
+/// Rejects non-finite values and values outside `0.0..=100.0`, and normalizes
+/// `-0.0` to `0.0`.
+///
+/// # Errors
+///
+/// Returns a structured programmatic error with exit code 2 when `threshold` is
+/// non-finite or outside `0.0..=100.0`.
+pub fn validate_duplication_threshold(
+    threshold: Option<f64>,
+) -> Result<Option<f64>, ProgrammaticError> {
+    match threshold {
+        Some(value) if !value.is_finite() || !(0.0..=100.0).contains(&value) => {
+            Err(ProgrammaticError::new(
+                format!(
+                    "Invalid duplication threshold: must be a finite number between 0 and 100 (got {value})"
+                ),
+                2,
+            )
+            .with_code("FALLOW_INVALID_THRESHOLD")
+            .with_context("duplication.threshold"))
+        }
+        Some(0.0) => Ok(Some(0.0)),
+        other => Ok(other),
     }
 }
 
@@ -828,7 +854,7 @@ pub(super) const fn coverage_inputs_to_engine(
         coverage: coverage_inputs.coverage,
         coverage_root: coverage_inputs.coverage_root,
         coverage_relocated: coverage_inputs.coverage_relocated,
-        crap_coverage: None,
+        crap_coverage: crate::health::CrapCoverageChoice::Config,
     }
 }
 
@@ -837,7 +863,6 @@ pub(super) const fn ownership_email_mode_to_config(mode: OwnershipEmailMode) -> 
         OwnershipEmailMode::Raw => EmailMode::Raw,
         OwnershipEmailMode::Handle => EmailMode::Handle,
         OwnershipEmailMode::Anonymized => EmailMode::Anonymized,
-        OwnershipEmailMode::Hash => EmailMode::Hash,
     }
 }
 
@@ -909,7 +934,7 @@ mod tests {
             top: Some(7),
             sort: ComplexitySort::Severity,
             flags: ComplexityFlags::COMPLEXITY_BREAKDOWN,
-            ownership_emails: Some(OwnershipEmailMode::Hash),
+            ownership_emails: Some(OwnershipEmailMode::Anonymized),
             effort: Some(TargetEffort::High),
             coverage: Some(PathBuf::from("coverage/coverage-final.json")),
             coverage_root: Some(PathBuf::from("/ci/workspace")),
@@ -931,7 +956,7 @@ mod tests {
         assert!(run.sections.contains(DerivedComplexityOptions::TARGETS));
         assert!(matches!(
             run.ownership_emails,
-            Some(OwnershipEmailMode::Hash)
+            Some(OwnershipEmailMode::Anonymized)
         ));
         assert!(matches!(run.effort, Some(TargetEffort::High)));
         assert_eq!(run.since, Some("30d"));
@@ -1074,5 +1099,12 @@ mod tests {
         assert!(derived.contains(crate::health::DerivedHealthSections::HOTSPOTS));
         assert!(derived.contains(crate::health::DerivedHealthSections::SCORE));
         assert!(derived.contains(crate::health::DerivedHealthSections::FORCE_FULL));
+    }
+
+    #[test]
+    fn configure_global_analysis_pool_rejects_threads_above_ceiling() {
+        assert!(!configure_global_analysis_pool(
+            crate::thread_pool::MAX_THREADS + 1
+        ));
     }
 }

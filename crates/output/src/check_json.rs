@@ -95,6 +95,9 @@ impl Serialize for Report<'_> {
         if let Some(entries) = &output.entry_points {
             map.serialize_entry("entry_points", entries)?;
         }
+        if output.production {
+            map.serialize_entry("production", &true)?;
+        }
         if self.lean {
             let mut summary = serde_json::to_value(&output.summary).map_err(S::Error::custom)?;
             if let Value::Object(counts) = &mut summary {

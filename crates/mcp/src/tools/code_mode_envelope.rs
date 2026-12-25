@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use fallow_output::wire::REPORT_PROTOCOL_VERSION;
 use serde_json::json;
 
 use crate::params::CodeExecuteParams;
@@ -13,6 +14,12 @@ use super::{
     MAX_HOST_CALLS, MAX_OUTPUT_BYTES, MAX_RECORDED_CALLS, MAX_REJECTED_HOST_CALLS, MAX_TIMEOUT_MS,
     clamp_utf8,
 };
+
+/// The `kind` of the response.
+const KIND: &str = "code-execute";
+
+/// The version of the response fields. A breaking change increments it.
+const SCHEMA_VERSION: u32 = 1;
 
 /// The limits of one snippet run, from its params.
 pub(super) struct SnippetLimits {
@@ -48,13 +55,16 @@ impl SnippetLimits {
     }
 }
 
-/// Refuse a snippet that must not start: an oversized snippet, or a snippet
-/// on a Rust root.
+/// Refuse a snippet that must not start: an empty or oversized snippet, or a
+/// snippet on a Rust root.
 pub(super) fn refuse_before_run(
     params: &CodeExecuteParams,
     limits: &SnippetLimits,
     cwd: &Path,
 ) -> Result<(), String> {
+    if params.code.trim().is_empty() {
+        return Err(limits.error("code mode snippet must not be empty"));
+    }
     if params.code.len() > MAX_CODE_BYTES {
         return Err(limits.error(&format!(
             "code mode snippet exceeded {MAX_CODE_BYTES} bytes"
@@ -72,6 +82,22 @@ pub(super) fn omitted_field(calls_omitted: usize) -> Option<usize> {
     (calls_omitted > 0).then_some(calls_omitted)
 }
 
+/// Add the header fields that each Fallow report has to `fields`.
+pub(super) fn response_envelope(mut fields: serde_json::Value) -> serde_json::Value {
+    fields["kind"] = json!(KIND);
+    fields["protocol_version"] = json!(REPORT_PROTOCOL_VERSION);
+    fields["schema_version"] = json!(SCHEMA_VERSION);
+    fields
+}
+
+/// Check the header fields of a response.
+#[cfg(test)]
+pub(super) fn assert_header(response: &serde_json::Value) {
+    assert_eq!(response["kind"], "code-execute");
+    assert_eq!(response["protocol_version"], 1);
+    assert_eq!(response["schema_version"], 1);
+}
+
 /// Build a failed code-mode response, clamping `error` so a thrown message
 /// cannot push megabytes into the calling agent's context the way an oversized
 /// result would. The `truncated` and `error_bytes` fields appear only when the
@@ -83,14 +109,13 @@ pub(super) fn error_envelope(
     limits: &serde_json::Value,
     max_error_bytes: usize,
 ) -> String {
-    let mut envelope = json!({
-        "schema_version": "mcp-code-execute/v1",
+    let mut envelope = response_envelope(json!({
         "ok": false,
         "error": clamp_utf8(error, max_error_bytes),
         "calls": calls,
         "calls_omitted": omitted_field(calls_omitted),
         "limits": limits
-    });
+    }));
     if error.len() > max_error_bytes
         && let Some(fields) = envelope.as_object_mut()
     {

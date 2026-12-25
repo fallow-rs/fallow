@@ -6,7 +6,7 @@ Keep TypeScript and JavaScript codebases clean in your editor. Real-time diagnos
 
 - **Real-time diagnostics** via the fallow LSP server: unused files, exports, types, dependencies, enum/class members, unresolved imports, unlisted deps, duplicate exports, circular dependencies, and code duplication
 - **Component health hints** (opt-in): when you turn on the `prop-drilling`, `thin-wrapper` or `duplicate-prop-shape` rule in your Fallow config, each finding shows as a hint on the component and in the sidebar tree. The hints do not add to the finding count.
-- **Config pattern checks**: an `ignoreDependencies` glob or an `ignoreFindings` pattern that matched nothing gets an information diagnostic on its entry in the config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or the file in the `extends` chain that declares the list)
+- **Config pattern checks**: an `ignoreDependencies` glob or an `ignoreFindings` pattern that matched nothing gets an information diagnostic on its entry in the config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`, or the file in the `extends` chain that declares the list)
 - **Quick-fix code actions**: remove unused exports, delete unused files
 - **Refactor code actions**: extract duplicate code into a shared function
 - **Code Lens**: the number of importing files above each used export declaration, with click-to-navigate (opens Peek References panel)
@@ -51,14 +51,14 @@ code --install-extension fallow-rs.fallow-vscode
 | `Fallow: Load Runtime Coverage` | Analyze a local runtime-coverage capture and populate the Runtime Coverage view with hot paths and cleanup candidates. Prompts for a capture when `fallow.coverage.capturePath` is empty. Requires the fallow-cov sidecar (`fallow coverage setup`). |
 | `Fallow: Reload Runtime Coverage` | Re-run the runtime-coverage analysis against the current capture |
 | `Fallow: Clear Runtime Coverage` | Clear the Runtime Coverage view back to its empty state |
-| `Fallow: Auto-Fix Unused Exports & Dependencies` | Review the proposed edits, then confirm to apply the selected plan |
+| `Fallow: Auto-Fix (unexport unused, remove unused deps)` | Review the proposed edits, then confirm to apply the selected plan |
 | `Fallow: Preview Fixes (Dry Run)` | Inspect the proposed fixes or open the read-only JSON preview. You can apply the preview after confirmation |
 | `Fallow: Restart Language Server` | Restart the fallow-lsp process |
 | `Fallow: Show Output Channel` | Open the Fallow output panel for debugging |
-| `Fallow: Toggle Mute Code-Duplication Findings` | Hide or restore Fallow's duplicate-code squiggles in the editor |
-| `Fallow: Toggle Mute All Findings` | Hide or restore every Fallow finding in the editor |
-| `Fallow: Manage Diagnostic Mutes...` | Multi-select picker for individual categories |
-| `Fallow: Show All Findings (Clear Mutes)` | Reset all editor mutes |
+| `Fallow: Toggle Hide Code-Duplication Findings` | Hide or restore Fallow's duplicate-code squiggles in the editor |
+| `Fallow: Toggle Hide All Findings` | Hide or restore every Fallow finding in the editor |
+| `Fallow: Manage Hidden Findings...` | Multi-select picker for individual categories |
+| `Fallow: Show All Findings` | Restore all hidden findings |
 | `Fallow: Activate License` | Activate a Fallow license by pasting a token, picking a file, or starting a 30-day trial. The token is passed to the CLI via stdin, never on the command line. |
 | `Fallow: Show License Status` | Show the active license tier, seats, features, and days remaining |
 | `Fallow: Refresh License` | Fetch a fresh license token from `api.fallow.cloud` and persist it locally |
@@ -68,17 +68,17 @@ code --install-extension fallow-rs.fallow-vscode
 
 A dead-code squiggle has a **Quick Fix** "Copy Fallow finding id". It copies the stable `finding_id` of the finding (for example `dc1:unused-export:0123456789abcdef`) to the clipboard. The id is the same as the `finding_id` field in `fallow dead-code --format json`, so you can find the same finding in a report. The id does not change when code above the finding moves. A security candidate squiggle has the same Quick Fix. Its id is the `finding_id` field in `fallow security --format json` (16 hex digits). A security id contains the line and column, so it changes when code above the finding moves.
 
-### Muting Fallow's editor squiggles
+### Hide findings in the editor
 
 Duplicate-code findings can span many lines and drown out TypeScript / ESLint diagnostics in the editor. Fallow gives these ways to mute them locally without disabling the underlying rule:
 
-- A right-click **Quick Fix** on any Fallow squiggle: "Mute Fallow `<category>` findings in this workspace."
+- A right-click **Quick Fix** on any Fallow squiggle: "Hide Fallow `<category>` findings in this workspace"
 - The filter icon in the Fallow sidebar title bar opens the diagnostic mute manager.
 - The four commands above; bind a keyboard shortcut to `fallow.toggleMuteDuplication` for one-keystroke noise control.
 - **Hide findings in the editor** in the menu of the Fallow status bar item hides every Fallow squiggle with one click; the item then shows a closed-eye icon.
 - The Fallow language status item (right gutter of the status bar) appears with a yellow indicator whenever anything is muted; click it to open the manage picker.
 
-Mute state is stored in the workspace, so it survives reload but does not bleed across projects. Precedence: rules in your `fallow.config.json` and the `fallow.rules` setting take effect server-side; muting is a **local view filter only**, applied client-side. CI and `fallow dead-code` still report every finding.
+The editor saves hidden categories in the workspace. The language server applies the project rules and the `fallow.rules` setting. Fallow accepts `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml` and `.fallow.toml` as project config files. The editor filter does not affect CI or `fallow dead-code`.
 
 ### Reviewing fixes
 
@@ -95,27 +95,27 @@ approved to `fallow fix --plan -`.
 | `fallow.lspPath` | `""` | Path to the `fallow-lsp` binary. Leave empty for auto-detection. |
 | `fallow.configPath` | `""` | Path to a Fallow config file. Relative paths are resolved from the workspace root (the first folder, in multi-root workspaces). Mirrors the CLI's `--config`; empty uses config auto-discovery. |
 | `fallow.autoDownload` | `true` | Automatically download managed `fallow-lsp` and `fallow` CLI binaries if not found. |
-| `fallow.rules` | all enabled | Toggle individual rules on/off. |
-| `fallow.duplication.threshold` | `0` | Maximum allowed duplication percentage before the analysis is marked as failing. `0` (the default) means no limit. |
+| `fallow.rules` | all shown | Show or hide the findings of each rule in the editor only. `false` hides a rule. `true` does not turn on an opt-in rule: set its severity in the `rules` section of the project config. |
+| `fallow.duplication.threshold` | Unset | Set the maximum duplication percentage. Leave it unset to use the project config. `0` permits no duplication. |
 | `fallow.duplication.minTokens` | `50` | Minimum token count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minOccurrences` | `2` | Minimum number of occurrences before a clone group is reported. Defaults to `2` (every duplicated pair). Raise to `3`+ to focus on widespread duplication and skip context-sensitive pairs. |
-| `fallow.duplication.mode` | `"mild"` | Detection mode: `strict`, `mild`, `weak`, or `semantic`. |
+| `fallow.duplication.mode` | `"exact"` | Select `exact`, `structural` or `loose`. |
 | `fallow.duplication.skipLocal` | `false` | Report only the clone groups with instances in two or more directories. |
 | `fallow.duplication.crossLanguage` | `false` | Compare TypeScript and JavaScript files after stripping TypeScript type annotations. |
 | `fallow.duplication.ignoreImports` | `true` | Exclude imports, re-exports and top-level static `require` bindings from duplicate-code detection. When unset, the project config decides. |
-| `fallow.duplication.ignoreSymlinks` | `false` | Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config decides. |
+| `fallow.duplication.ignoreSymlinks` | `true` | Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config decides. |
 | `fallow.health.enabled` | `true` | Show the Fallow Health view (score and grade, complexity findings, hotspot candidates, refactoring candidates). When off, the Health view stays empty and no extra analysis runs. |
 | `fallow.health.hotspots` | `true` | Show git churn hotspots in the Health view. Refactoring targets still use git history when this is disabled. Hotspots require a git repository. |
 | `fallow.health.topFindings` | `20` | Maximum number of complexity findings shown in the Health view (passed to `fallow health --top`). |
 | `fallow.health.statusBar` | `true` | Show the project health score and grade in the Fallow status bar item. |
-| `fallow.health.inlineComplexity` | `false` | Show LSP code lenses above functions that exceed Fallow Health cyclomatic or cognitive thresholds. Off by default to keep editor chrome unchanged. |
+| `fallow.health.inlineComplexity` | `true` | Show CodeLens above functions that exceed the cyclomatic or cognitive complexity threshold. |
 | `fallow.security.enabled` | `false` | Show the Security Candidates view and surface local `client-server-leak` and tainted-sink CWE findings from `fallow security`. Off by default. Findings are UNVERIFIED candidates to verify, never confirmed vulnerabilities. When enabled, the scan runs only when the view is opened. |
 | `fallow.coverage.capturePath` | `""` | Path to a local runtime-coverage capture (a file or directory) for the Runtime Coverage view. Relative paths resolve from the workspace root. Local-only and offline. Requires the fallow-cov sidecar (run `fallow coverage setup` first). Empty prompts you to pick a capture on first load. |
 | `fallow.coverage.top` | `0` | Show only the top N hot paths and findings in the Runtime Coverage view (mirrors the CLI's `--top`). `0` (the default) means no limit. |
 | `fallow.license.showStatusBar` | `true` | Show the license state on the Fallow status bar item when license material is present. Disable to remove it and skip the license status probe on activation. |
 | `fallow.license.refreshOnStartup` | `false` | Probe license status once when the extension activates. When off, the indicator updates only when you run a Fallow license command. |
-| `fallow.production` | `false` | Production mode: exclude test/dev files, only production scripts. |
+| `fallow.production` | `"auto"` | Use the project config with `auto`. Select `on` or `off` to override production mode for the sidebar and editor diagnostics. |
 | `fallow.packageBaselines` | `true` | Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope, mirroring the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set. |
 | `fallow.changedSince` | `""` | Git ref (tag, branch, or SHA) to scope the Problems panel and sidebar to files changed since that ref, mirroring the CLI's `--changed-since`. Run **Fallow: Set Baseline at HEAD** in a single-folder workspace to create and configure `fallow-baseline` safely. |
 | `fallow.audit.gate` | `"new-only"` | Which findings affect the audit verdict. `new-only` fails only on findings introduced by the current change set (runs an extra base-snapshot pass); `all` fails on every finding in changed files. Mirrors `fallow audit --gate`. |
@@ -124,6 +124,26 @@ approved to `fallow fix --plan -`.
 | `fallow.audit.runOnSave` | `false` | Re-run the audit verdict automatically when a JS/TS file is saved. Off by default to avoid added latency; the **Fallow: Audit Changed Files** command and the status-bar item run it on demand. |
 | `fallow.typeAware.timeoutSeconds` | `0` | Wall clock in seconds allowed for one semantic request when `fallow.typeAware.enabled` is on, forwarded to the CLI as `FALLOW_TYPE_AWARE_TIMEOUT_SECS`. A semantic query scans the whole TypeScript program, so a very large program can need more than the 120-second default. `0` keeps the CLI default and any value already set in the environment. |
 | `fallow.trace.server` | `"off"` | LSP trace level: `off`, `messages`, or `verbose`. |
+
+### Upgrade from version 3
+
+Version 4 renames one setting and one command:
+
+| Version 3 | Version 4 |
+|-----------|-----------|
+| `fallow.issueTypes` setting | `fallow.rules` setting |
+| `fallow.toggleMuteDuplicates` command | `fallow.toggleMuteDuplication` command |
+
+To update the setting, do these steps:
+
+1. Open your user `settings.json` and the `.vscode/settings.json` file of the project.
+2. Rename `fallow.issueTypes` to `fallow.rules`.
+3. Change each key to its rule code. For example, change `unused-exports` to `unused-export`.
+4. For `boundary-violation`, set `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` to keep the same effect.
+
+Until you rename the setting, the extension shows one warning per session and applies the old values. When `fallow.rules` is set, the extension ignores `fallow.issueTypes`.
+
+If `keybindings.json` contains `fallow.toggleMuteDuplicates`, change it to `fallow.toggleMuteDuplication`. The old command no longer exists.
 
 ## Binary resolution
 

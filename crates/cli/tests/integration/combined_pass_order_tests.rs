@@ -89,7 +89,7 @@ fn two_malformed_baselines_report_one_json_error_and_one_text_error() {
     std::fs::write(dir.path().join("malformed.json"), "{bad").expect("baseline");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"baselines":{"dead_code":"malformed.json","duplication":"malformed.json"}}"#,
+        r#"{"baselines":{"deadCode":"malformed.json","duplication":"malformed.json"}}"#,
     )
     .expect("config");
     let output = run_fallow_raw(&[

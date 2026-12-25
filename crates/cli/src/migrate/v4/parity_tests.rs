@@ -1,6 +1,6 @@
 //! Pin the plan before the CLI adds its common report envelope.
 
-use super::{json_plan, parity_cases, plan};
+use super::{NamedFiles, REPORT_READERS_NOTE, json_plan, parity_cases, plan};
 use serde_json::json;
 use std::fs;
 
@@ -8,16 +8,18 @@ use std::fs;
 fn shared_v4_migration_plans() {
     parity_cases::check(|root, preserve, expected, name| {
         let output = &expected["output"];
-        match plan(root, None, None, preserve) {
+        match plan(root, None, &NamedFiles::default(), preserve) {
             Ok(plan) => {
                 assert_eq!(expected["exit"], 0, "{name}");
+                let mut notes = output["notes"].as_array().unwrap().clone();
+                notes.insert(plan.notes.len(), REPORT_READERS_NOTE.into());
                 assert_eq!(
-                    json_plan(&plan, false),
+                    json_plan(&plan, false).unwrap(),
                     json!({
                         "kind": output["kind"],
                         "dry_run": output["dry_run"],
                         "changes": output["changes"],
-                        "notes": output["notes"],
+                        "notes": notes,
                     }),
                     "{name}"
                 );
@@ -88,7 +90,7 @@ fn downgrade_note_uses_project_rules_after_inheritance_and_renames() {
     )
     .unwrap();
 
-    let preview = plan(root, None, None, false).unwrap();
+    let preview = plan(root, None, &NamedFiles::default(), false).unwrap();
     let note = preview
         .notes
         .iter()
@@ -104,7 +106,7 @@ fn downgrade_note_uses_project_rules_after_inheritance_and_renames() {
         assert!(!note.contains(code), "{note}");
     }
     preview.apply().unwrap();
-    let second = plan(root, None, None, false).unwrap();
+    let second = plan(root, None, &NamedFiles::default(), false).unwrap();
     assert!(second.changes().is_empty());
     assert!(second.notes.contains(note));
 }

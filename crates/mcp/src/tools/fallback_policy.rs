@@ -5,7 +5,150 @@
 use fallow_engine::programmatic::extensions;
 use fallow_output::{OutputFormat, ProgrammaticError, host::HostContext};
 use std::ffi::OsString;
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+/// Hidden flag that makes the server executable run a bundled provider in an
+/// isolated child process with the same `FALLOW_HOST_CONTEXT` contract as a
+/// signed sibling.
+const BUNDLED_PROVIDER_FLAG: &str = "--internal-bundled-provider";
+/// Multicall subcommand prefix. The standalone `fallow-mcp` binary ignores it
+/// while the multicall `fallow` binary routes it to the MCP entry point.
+const MCP_SERVER_SUBCOMMAND: &str = "mcp-server";
+
+/// Detect an internal bundled-provider invocation from process arguments
+/// (excluding `argv[0]`), returning `(provider_name, provider_args)`.
+pub fn bundled_provider_invocation(args: &[OsString]) -> Option<(&str, Vec<OsString>)> {
+    let rest = match args.first().and_then(|arg| arg.to_str()) {
+        Some(MCP_SERVER_SUBCOMMAND) => &args[1..],
+        _ => args,
+    };
+    if rest.first().and_then(|arg| arg.to_str()) != Some(BUNDLED_PROVIDER_FLAG) {
+        return None;
+    }
+    let provider = rest.get(1).and_then(|arg| arg.to_str()).unwrap_or("");
+    let provider_args = rest.get(2..).unwrap_or_default().to_vec();
+    Some((provider, provider_args))
+}
+
+/// Run a bundled provider inside the isolated child process.
+pub fn run_bundled_provider(provider: &str, args: Vec<OsString>) -> ExitCode {
+    #[cfg(feature = "coverage")]
+    if provider == "fallow-coverage" && args.len() == 1 && args[0] == "--wire" {
+        return match fallow_coverage_runner::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(), "{err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let host = std::env::var("FALLOW_HOST_CONTEXT")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HostContext>(&raw).ok());
+    let Some(host) = host.filter(|host| {
+        host.protocol == fallow_process::extension::PROTOCOL_VERSION
+            && host.core_version == env!("CARGO_PKG_VERSION")
+            && host.core_path.is_absolute()
+            && host.root.is_absolute()
+    }) else {
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"Missing or incompatible FALLOW_HOST_CONTEXT. Run this command through fallow.\n",
+        );
+        return fallow_output::exit_code::exit_invalid_input();
+    };
+    #[cfg(not(any(feature = "connect", feature = "coverage")))]
+    let _ = (args, host);
+    match provider {
+        #[cfg(feature = "connect")]
+        "fallow-connect" => {
+            fallow_output::host::sink::finish_stdout(fallow_connect::main_from_args(args, host))
+        }
+        #[cfg(feature = "coverage")]
+        "fallow-coverage" => fallow_output::host::sink::finish_stdout(
+            fallow_coverage_runner::main_from_args(args, host),
+        ),
+        _ => {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"Unsupported bundled provider.\n",
+            );
+            fallow_output::exit_code::exit_invalid_input()
+        }
+    }
+}
+
+/// Return the bundled local runtime coverage provider for standard builds,
+/// deferring to signed sibling discovery when a build omits the `coverage`
+/// feature or when an integration test installs a private extension directory.
+#[cfg(feature = "coverage")]
+pub(super) fn bundled_runtime_coverage_provider()
+-> Option<fallow_engine::programmatic::RuntimeCoverageAnalyze> {
+    if extensions::has_test_installation() {
+        return None;
+    }
+    Some(run_bundled_runtime_coverage)
+}
+
+#[cfg(feature = "coverage")]
+fn run_bundled_runtime_coverage(
+    request: &fallow_output::runtime_coverage_wire::RuntimeCoverageRequest,
+    cancellation: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<
+    fallow_output::RuntimeCoverageReport,
+    fallow_output::runtime_coverage_wire::RuntimeCoverageFailure,
+> {
+    let program = bundled_program().map_err(|err| {
+        fallow_output::runtime_coverage_wire::RuntimeCoverageFailure {
+            message: err.message,
+            exit_code: err.exit_code,
+            code: err.code,
+        }
+    })?;
+    let prefix = [
+        OsString::from(MCP_SERVER_SUBCOMMAND),
+        OsString::from(BUNDLED_PROVIDER_FLAG),
+        OsString::from("fallow-coverage"),
+    ];
+    extensions::bundled_runtime_coverage_exchange(&program, &prefix, request, cancellation)
+}
+
+#[cfg(not(feature = "coverage"))]
+pub(super) fn bundled_runtime_coverage_provider()
+-> Option<fallow_engine::programmatic::RuntimeCoverageAnalyze> {
+    None
+}
+
+fn provider_bundled(binary: &str) -> bool {
+    if extensions::has_test_installation() {
+        return false;
+    }
+    (binary == "fallow-connect" && cfg!(feature = "connect"))
+        || (binary == "fallow-coverage" && cfg!(feature = "coverage"))
+}
+
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "non-Linux platforms call std::env::current_exe() which is fallible"
+    )
+)]
+fn bundled_program() -> Result<PathBuf, ProgrammaticError> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(PathBuf::from("/proc/self/exe"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::env::current_exe().map_err(extensions::failure)
+    }
+}
 
 fn extension_args(args: &[String]) -> Result<(HostContext, Vec<OsString>), ProgrammaticError> {
     let mut host = HostContext {
@@ -48,7 +191,19 @@ fn extension_args(args: &[String]) -> Result<(HostContext, Vec<OsString>), Progr
             "--root" => host.root = host.root.join(value()?),
             "--config" => host.config_path = Some(value()?.into()),
             "--no-cache" => host.no_cache = true,
-            "--threads" => host.threads = value()?.parse().map_err(extensions::failure)?,
+            "--threads" => {
+                let parsed: usize = value()?.parse().map_err(extensions::failure)?;
+                let max_threads = fallow_engine::thread_pool::MAX_THREADS;
+                if parsed == 0 || parsed > max_threads {
+                    return Err(ProgrammaticError::new(
+                        format!("threads must be between 1 and {max_threads}, got {parsed}"),
+                        2,
+                    )
+                    .with_code("FALLOW_INVALID_THREADS")
+                    .with_context("analysis.threads"));
+                }
+                host.threads = parsed;
+            }
             "--allow-remote-extends" => host.allow_remote_extends = true,
             // A filter value that starts with a dash still belongs to the filter.
             "--repo"
@@ -96,6 +251,15 @@ fn signed_command(args: &[String]) -> Result<Command, ProgrammaticError> {
         }
     };
     let (host, argv) = extension_args(args)?;
+    if provider_bundled(binary) {
+        let program = bundled_program()?;
+        let prefix = [
+            OsString::from(MCP_SERVER_SUBCOMMAND),
+            OsString::from(BUNDLED_PROVIDER_FLAG),
+            OsString::from(binary),
+        ];
+        return extensions::prepare_bundled_command(&program, &prefix, binary, &argv, &host);
+    }
     let extension = extensions::find(binary, name)?;
     extensions::prepare_command(&extension, &argv, &host)
 }

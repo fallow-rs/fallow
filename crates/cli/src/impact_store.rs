@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::state_file::{Existing, load_existing, load_existing_inside};
+use serde::Deserialize;
 
 /// Path to the per-project store file in the user's private config dir, or
 /// `None` when no config dir is resolvable (e.g. stripped CI env), in which
@@ -265,7 +266,7 @@ fn decode_store<T: serde::de::DeserializeOwned>(content: &str) -> Result<T, Stri
             }
         }
     }
-    serde_json::from_value(store).map_err(|e| e.to_string())
+    T::deserialize(&store).map_err(|e| e.to_string())
 }
 
 fn upgrade_counts(record: &mut serde_json::Value, field: &str) -> Result<(), String> {

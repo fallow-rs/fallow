@@ -98,6 +98,55 @@ fn fix_plan_applies_exact_preview_and_rechecks_ids() {
     assert_eq!(apply(root, &[]).code, 0);
 }
 
+fn with_byte_order_mark(text: &str, encoding: &str) -> Vec<u8> {
+    let text = format!("\u{feff}{text}");
+    let units = text.encode_utf16();
+    match encoding {
+        "UTF-16LE" => units.flat_map(u16::to_le_bytes).collect(),
+        "UTF-16BE" => units.flat_map(u16::to_be_bytes).collect(),
+        _ => text.into_bytes(),
+    }
+}
+
+/// Windows PowerShell 5.1 writes the output of `>` as UTF-16 with a byte order
+/// mark, and other editors add one to UTF-8 (issue #7399).
+#[test]
+fn fix_plan_accepts_a_byte_order_mark() {
+    for encoding in ["UTF-8", "UTF-16LE", "UTF-16BE"] {
+        let dir = project();
+        let root = dir.path();
+        // A character outside the basic plane is two units in UTF-16.
+        fs::write(root.join("\u{1F600}.js"), "export const extra = 1;\n").unwrap();
+        let entry = format!("import './\u{1F600}.js';\n{ENTRY}");
+        fs::write(root.join("index.js"), entry).unwrap();
+        preview(root);
+        let path = root.join("plan.json");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains('\u{1F600}'), "{text}");
+        fs::write(&path, with_byte_order_mark(&text, encoding)).unwrap();
+        let result = apply(root, &[]);
+        assert_eq!(result.code, 0, "{encoding}: {}", result.stdout);
+        assert_eq!(parse_json(&result)["total_fixed"], 3);
+    }
+}
+
+#[test]
+fn fix_plan_refuses_a_truncated_utf16_file() {
+    let dir = project();
+    let root = dir.path();
+    preview(root);
+    let path = root.join("plan.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut bytes = with_byte_order_mark(&text, "UTF-16LE");
+    bytes.pop();
+    fs::write(&path, bytes).unwrap();
+    let error = reject(root, &[]);
+    assert!(
+        error["message"].as_str().unwrap().contains("UTF-16"),
+        "{error}"
+    );
+}
+
 #[test]
 fn fix_plan_refuses_a_byte_change_with_the_same_findings_before_any_write() {
     let dir = project();

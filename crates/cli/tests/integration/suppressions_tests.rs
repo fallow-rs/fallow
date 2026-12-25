@@ -439,3 +439,226 @@ fn a_group_has_one_marker_and_only_checked_members_can_make_it_stale() {
         );
     }
 }
+
+#[test]
+fn unknown_tokens_appear_in_inventory_and_join_stale_counts() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"unknown-tokens","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "import { used } from './mod';\nconsole.log(used);\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/mod.ts"),
+        "export const used = 1;\n\
+         // fallow-ignore-next-line unused-exports -- typo one\n\
+         export const a = 1;\n\
+         // fallow-ignore-next-line unused_exports\n\
+         export const b = 2;\n\
+         // fallow-ignore-next-line unused-export, bogus-kind -- mixed reason\n\
+         export const c = 3;\n",
+    )
+    .unwrap();
+
+    let out = run_fallow_in_root(
+        "project suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["summary"]["total"], 4, "{json}");
+    assert_eq!(json["summary"]["files"], 1, "{json}");
+    assert_eq!(json["summary"]["without_reason"], 1, "{json}");
+    assert_eq!(json["summary"]["stale"], 3, "{json}");
+
+    let entries = json["files"][0]["suppressions"].as_array().unwrap();
+    assert_eq!(entries.len(), 4, "{json}");
+    let find_entry = |kind: &str| {
+        entries
+            .iter()
+            .find(|e| e["kind"].as_str() == Some(kind))
+            .unwrap_or_else(|| panic!("missing entry for {kind}: {json}"))
+    };
+
+    let e1 = find_entry("unused-exports");
+    assert_eq!(e1["line"], 2);
+    assert_eq!(e1["level"], "line");
+    assert_eq!(e1["reason"], "typo one");
+    assert_eq!(e1["reason_present"], true);
+    assert_eq!(e1["kind_known"], false);
+
+    let e2 = find_entry("unused_exports");
+    assert_eq!(e2["line"], 4);
+    assert_eq!(e2["level"], "line");
+    assert!(e2["reason"].is_null());
+    assert_eq!(e2["reason_present"], false);
+    assert_eq!(e2["kind_known"], false);
+
+    let e_known = find_entry("unused-export");
+    assert_eq!(e_known["line"], 6);
+    assert_eq!(e_known["reason"], "mixed reason");
+    assert!(e_known.get("kind_known").is_none(), "{e_known}");
+
+    let e_unknown = find_entry("bogus-kind");
+    assert_eq!(e_unknown["line"], 6);
+    assert_eq!(e_unknown["reason"], "mixed reason");
+    assert_eq!(e_unknown["kind_known"], false);
+}
+
+#[test]
+fn off_by_default_security_marker_discloses_stale_unchecked_kind() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"security-unchecked","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "// fallow-ignore-next-line weak-crypto -- legacy hash\nexport const answer = 42;\n",
+    )
+    .unwrap();
+
+    let json_out = run_fallow_in_root(
+        "project suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(json_out.code, 0, "stderr: {}", json_out.stderr);
+    let json = parse_json(&json_out);
+    assert_eq!(json["summary"]["total"], 1, "{json}");
+    assert_eq!(json["summary"]["stale"], 0, "{json}");
+    assert_eq!(
+        json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["weak-crypto"]),
+        "off-by-default security marker must disclose stale_unchecked_kinds: {json}"
+    );
+
+    let human_out = run_fallow_in_root("project suppressions", root, &["--no-cache"]);
+    assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
+    assert!(
+        human_out.stderr.contains("weak-crypto"),
+        "human stderr should mention weak-crypto: {}",
+        human_out.stderr
+    );
+    assert!(
+        !human_out.stderr.contains("type-aware staleness"),
+        "off-by-default security marker must not emit a type-aware staleness warning: {}",
+        human_out.stderr
+    );
+
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"weak-crypto":"warn"}}"#,
+    )
+    .unwrap();
+    let enabled_out = run_fallow_in_root(
+        "project suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(enabled_out.code, 0, "stderr: {}", enabled_out.stderr);
+    let enabled_json = parse_json(&enabled_out);
+    assert_eq!(enabled_json["summary"]["stale"], 1, "{enabled_json}");
+    assert!(
+        enabled_json["summary"]
+            .get("stale_unchecked_kinds")
+            .is_none(),
+        "enabled security rule must not appear in stale_unchecked_kinds: {enabled_json}"
+    );
+}
+
+#[test]
+fn per_file_override_disabling_global_security_rule_discloses_stale_unchecked_kind() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"override-security-off","main":"index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        serde_json::json!({
+            "rules": { "security-sinks": "warn" },
+            "overrides": [
+                { "files": ["index.ts"], "rules": { "security-sinks": "off" } }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("index.ts"),
+        "// fallow-ignore-next-line security-sinks -- reviewed\nexport function show(el: HTMLElement, text: string) { el.innerHTML = text; }\n",
+    )
+    .unwrap();
+
+    let out = run_fallow_in_root(
+        "project suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["summary"]["total"], 1, "{json}");
+    assert_eq!(json["summary"]["stale"], 0, "{json}");
+    assert_eq!(
+        json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["security-sinks"]),
+        "per-file override disabling security-sinks must disclose stale_unchecked_kinds: {json}"
+    );
+}
+
+#[test]
+fn malformed_range_unsupported_kind_distinguishes_known_and_unknown_tokens() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"range-unsupported-kind","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "// fallow-ignore-start unused-exprt, unused-export\n\
+         export const a = 1;\n\
+         // fallow-ignore-end code-duplication\n",
+    )
+    .unwrap();
+
+    let out = run_fallow_in_root(
+        "project suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["summary"]["stale"], 0, "{json}");
+
+    let entries = json["files"][0]["suppressions"].as_array().unwrap();
+    let typo = entries
+        .iter()
+        .find(|e| e["kind"].as_str() == Some("unused-exprt"))
+        .unwrap_or_else(|| panic!("missing unused-exprt entry: {json}"));
+    assert_eq!(typo["problem"], "unsupported_kind");
+    assert_eq!(typo["kind_known"], false);
+
+    let known = entries
+        .iter()
+        .find(|e| e["kind"].as_str() == Some("unused-export"))
+        .unwrap_or_else(|| panic!("missing unused-export entry: {json}"));
+    assert_eq!(known["problem"], "unsupported_kind");
+    assert!(known.get("kind_known").is_none(), "{known}");
+}

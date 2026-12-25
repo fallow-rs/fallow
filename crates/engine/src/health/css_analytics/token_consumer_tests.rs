@@ -783,6 +783,108 @@ fn lazy_styling_candidates_preserve_css_deep_near_duplicates() {
     }));
 }
 
+fn compute_css_analytics_report_with_depth(
+    files: &[fallow_types::discover::DiscoveredFile],
+    modules: &[fallow_types::extract::ModuleInfo],
+    ctx: HealthScanCtx<'_>,
+    css_deep: bool,
+) -> Option<CssAnalyticsComputation> {
+    compute_css_analytics_report_with_delta(CssAnalyticsReportInput {
+        files,
+        modules,
+        ctx,
+        css_deep,
+        workspaces: None,
+        styling_artifacts: None,
+        delta_mode: None,
+    })
+}
+
+#[test]
+fn explicit_css_deep_controls_full_scan_near_duplicate_tokens() {
+    let tw_dir = tempfile::tempdir().unwrap();
+    let tw_root = tw_dir.path();
+    std::fs::write(
+        tw_root.join("package.json"),
+        r#"{"dependencies":{"tailwindcss":"4.0.0"}}"#,
+    )
+    .unwrap();
+    let theme = write_file(
+        tw_root,
+        0,
+        "src/theme.css",
+        "@theme {\n  --color-zbrand: #f05a28;\n  --color-abrand: rgb(240 90 41);\n}\n",
+    );
+    let tw_config = config_at(tw_root);
+    let tw_ctx = HealthScanCtx {
+        config: &tw_config,
+        ignore_set: &globset::GlobSet::empty(),
+        changed_files: None,
+        output_changed_files: None,
+        ws_roots: None,
+    };
+
+    let tw_deep =
+        compute_css_analytics_report_with_depth(std::slice::from_ref(&theme), &[], tw_ctx, true)
+            .unwrap();
+    assert_eq!(tw_deep.report.near_duplicate_theme_tokens.len(), 1);
+    assert_eq!(tw_deep.report.summary.near_duplicate_theme_tokens, 1);
+
+    let tw_shallow =
+        compute_css_analytics_report_with_depth(std::slice::from_ref(&theme), &[], tw_ctx, false)
+            .unwrap();
+    assert!(tw_shallow.report.near_duplicate_theme_tokens.is_empty());
+    assert_eq!(tw_shallow.report.summary.near_duplicate_theme_tokens, 0);
+
+    let sx_dir = tempfile::tempdir().unwrap();
+    let sx_root = sx_dir.path();
+    std::fs::write(
+        sx_root.join("package.json"),
+        r#"{"dependencies":{"@stylexjs/stylex":"0.1.0"}}"#,
+    )
+    .unwrap();
+    let base = write_file(
+        sx_root,
+        0,
+        "src/base-tokens.stylex.ts",
+        "import * as stylex from '@stylexjs/stylex';\n\
+         export const vars = stylex.unstable_defineVarsNested({ color: { brand: '#33679a' } });\n",
+    );
+    let feature = write_file(
+        sx_root,
+        1,
+        "src/feature-tokens.stylex.ts",
+        "import * as stylex from '@stylexjs/stylex';\n\
+         export const featureVars = stylex.unstable_defineVarsNested({ color: { accent: '#33679b' } });\n",
+    );
+    let sx_files = vec![base, feature];
+    let sx_modules: Vec<fallow_types::extract::ModuleInfo> = sx_files
+        .iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(&file.path).unwrap();
+            fallow_extract::parse_source_to_module(file.id, &file.path, &source, 0, true)
+        })
+        .collect();
+    let sx_config = config_at(sx_root);
+    let sx_ctx = HealthScanCtx {
+        config: &sx_config,
+        ignore_set: &globset::GlobSet::empty(),
+        changed_files: None,
+        output_changed_files: None,
+        ws_roots: None,
+    };
+
+    let sx_deep =
+        compute_css_analytics_report_with_depth(&sx_files, &sx_modules, sx_ctx, true).unwrap();
+    assert_eq!(sx_deep.report.near_duplicate_css_in_js_tokens.len(), 1);
+    assert_eq!(sx_deep.report.summary.near_duplicate_css_in_js_tokens, 1);
+
+    let sx_shallow =
+        compute_css_analytics_report_with_depth(&sx_files, &sx_modules, sx_ctx, false).unwrap();
+    assert!(sx_shallow.report.near_duplicate_css_in_js_tokens.is_empty());
+    assert_eq!(sx_shallow.report.summary.near_duplicate_css_in_js_tokens, 0);
+}
+
 // --- CSS program Phase 3d: CSS-in-JS design-token blast-radius ---
 
 /// Like [`css_computation`] but parses each file into a `ModuleInfo` so the

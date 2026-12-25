@@ -290,7 +290,11 @@ fn print_suppression_footer(results: &AnalysisResults) {
 /// rule filter also empties it. So the line names a stale count only
 /// when the count is above zero.
 fn suppression_footer(results: &AnalysisResults) -> Option<String> {
-    let stale = results.stale_suppressions.len();
+    let stale = results
+        .stale_suppressions
+        .iter()
+        .filter(|s| !s.missing_reason)
+        .count();
     if results.suppression_count == 0 && stale == 0 {
         return None;
     }
@@ -318,6 +322,10 @@ use check_human_footer::print_human_footer;
 #[path = "check_boundary.rs"]
 mod boundary_render;
 use boundary_render::build_boundary_violations_section;
+
+#[path = "check_suppressions.rs"]
+mod check_suppressions;
+use check_suppressions::build_suppression_sections;
 
 #[cfg(test)]
 fn build_human_lines(
@@ -527,6 +535,10 @@ fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleD
         ("Boundary violations", "fallow/boundary-violation"),
         ("Policy violations", "fallow/policy-violation"),
         ("Stale suppressions", "fallow/stale-suppression"),
+        (
+            "Missing suppression reasons",
+            "fallow/missing-suppression-reason",
+        ),
         ("Unused catalog entries", "fallow/unused-catalog-entry"),
         ("Empty catalog groups", "fallow/empty-catalog-group"),
         (
@@ -2219,10 +2231,10 @@ fn build_maintenance_section(
         get_path: |e| e.export.path.as_path(),
         format_detail: &format_deprecated_export_in_use,
     });
-    build_stale_suppressions_section(
+    build_suppression_sections(
         lines,
         &results.stale_suppressions,
-        severity_to_level(rules.stale_suppressions),
+        rules,
         root,
         total_findings,
     );
@@ -2961,42 +2973,6 @@ fn build_boundary_call_violations_section(
     lines.push(String::new());
 }
 
-fn build_stale_suppressions_section(
-    lines: &mut Vec<String>,
-    items: &[fallow_types::results::StaleSuppression],
-    level: Level,
-    root: &Path,
-    total_findings: usize,
-) {
-    if items.is_empty() {
-        return;
-    }
-    let title = "Stale suppressions";
-    lines.push(build_section_header(title, items.len(), level));
-
-    let shown = items.len().min(MAX_FLAT_ITEMS);
-    for s in &items[..shown] {
-        let path_str = format_display_path(&s.path, root);
-        lines.push(format!(
-            "  {}:{}:{} {} {}",
-            path_str,
-            s.line,
-            s.col,
-            s.description().bold(),
-            format!("({})", s.explanation()).dimmed(),
-        ));
-    }
-    if items.len() > MAX_FLAT_ITEMS {
-        let remaining = items.len() - MAX_FLAT_ITEMS;
-        lines.push(format!(
-            "  {}",
-            truncation_hint(remaining, total_findings).dimmed()
-        ));
-    }
-    push_section_footer_with_count(lines, title, items.len());
-    lines.push(String::new());
-}
-
 /// Collect the unique CODEOWNERS patterns that matched files in a result set.
 ///
 /// Returns up to 3 sorted patterns. Only meaningful for `Owner` mode.
@@ -3463,318 +3439,14 @@ pub(in crate::report) fn print_grouped_human(input: &PrintGroupedHumanInput<'_>)
     }
 }
 
-/// The layout of a `--summary` table.
-#[derive(Clone, Copy)]
-pub(in crate::report) struct SummaryStyle<'a> {
-    /// The bold heading above the rows, or `None` for no heading.
-    pub(in crate::report) heading: Option<&'a str>,
-    /// `Split` puts the architecture rows under their own label.
-    pub(in crate::report) layout: ArchitectureLayout,
-}
-
-/// The gate result that picks the final status line of a run.
-#[derive(Clone, Copy)]
-pub(in crate::report) struct RunStatus {
-    /// Whether a gate of this run fails it.
-    pub(in crate::report) run_fails: bool,
-    /// Files an armed `parse-error` gate failed on; see [`clean_status_line`].
-    pub(in crate::report) failed_parse_files: usize,
-}
-
-/// Print a concise summary showing only category counts, no individual items.
-pub(in crate::report) fn print_check_summary(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-    elapsed: Duration,
-    quiet: bool,
-    style: SummaryStyle<'_>,
-    status: RunStatus,
-) {
-    let SummaryStyle { heading, layout } = style;
-    let RunStatus {
-        run_fails,
-        failed_parse_files,
-    } = status;
-    let total = results.total_findings();
-    if total == 0 {
-        if !quiet {
-            eprintln!("{}", clean_status_line(elapsed, failed_parse_files));
-        }
-        return;
-    }
-
-    if let Some(heading) = heading {
-        print_check_summary_heading(heading);
-    }
-
-    if layout == ArchitectureLayout::Split {
-        let (dead_code, architecture) = split_summary_categories(results, rules);
-        print_check_summary_rows(&dead_code);
-        let has_dead_code_rows = dead_code.iter().any(|(_, count, _)| *count > 0);
-        print_architecture_summary_rows(&architecture, has_dead_code_rows);
-    } else {
-        print_check_summary_rows(&check_summary_categories(results, rules));
-    }
-    print_check_summary_total(total);
-    print_check_summary_caveat_note(results);
-
-    if !quiet {
-        print_check_summary_status(total, elapsed, run_fails);
-    }
-}
-
-/// Count the caveated findings across every array the analysis pass stamps,
-/// and collect which caveats occur, for the `--summary` footnote.
-///
-/// `--summary` prints category counts with no per-finding lines to hang a
-/// suffix on, so the run-level fact is stated once instead. Everything else is
-/// counted per finding, so this is too: "3 of these" is checkable against the
-/// full report, where "some" would not be.
-fn summary_caveat_rollup(results: &AnalysisResults) -> (usize, Vec<ReachabilityCaveat>) {
-    let per_finding: Vec<&[ReachabilityCaveat]> = results
-        .unused_files
-        .iter()
-        .map(|f| f.reachability_caveats.as_slice())
-        .chain(
-            results
-                .unused_exports
-                .iter()
-                .map(|e| e.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_types
-                .iter()
-                .map(|e| e.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_enum_members
-                .iter()
-                .map(|m| m.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_class_members
-                .iter()
-                .map(|m| m.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_store_members
-                .iter()
-                .map(|m| m.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_namespace_members
-                .iter()
-                .map(|m| m.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_protected_class_members
-                .iter()
-                .map(|m| m.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_dependencies
-                .iter()
-                .map(|d| d.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_dev_dependencies
-                .iter()
-                .map(|d| d.reachability_caveats.as_slice()),
-        )
-        .chain(
-            results
-                .unused_optional_dependencies
-                .iter()
-                .map(|d| d.reachability_caveats.as_slice()),
-        )
-        .filter(|caveats| !caveats.is_empty())
-        .collect();
-    let mut present: Vec<ReachabilityCaveat> =
-        per_finding.iter().flat_map(|c| c.iter().copied()).collect();
-    present.sort_unstable();
-    present.dedup();
-    (per_finding.len(), present)
-}
-
-/// State the caveat once under the `--summary` totals.
-///
-/// A CI job that captures `--summary` stdout is a surface that reports a
-/// finding without ever printing the finding, so without this the caveat the
-/// full report carries is dropped on the floor. Silent when nothing degraded,
-/// which keeps a clean run's summary byte-identical.
-fn print_check_summary_caveat_note(results: &AnalysisResults) {
-    let Some(note) = check_summary_caveat_note(results) else {
-        return;
-    };
-    outln!();
-    outln!("  {}", note.dimmed());
-}
-
-/// The note's text, split out so it can be asserted without capturing the
-/// process-global report sink.
-fn check_summary_caveat_note(results: &AnalysisResults) -> Option<String> {
-    let (caveated, present) = summary_caveat_rollup(results);
-    if caveated == 0 {
-        return None;
-    }
-    let labels = caveat_labels(&present)?;
-    Some(format!("({caveated} of these carry a caveat: {labels})"))
-}
-
-fn print_check_summary_heading(heading: &str) {
-    outln!("{}", heading.bold());
-    outln!();
-}
-
-fn check_summary_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    let mut categories = check_summary_core_categories(results, rules);
-    categories.extend(check_summary_dependency_categories(results, rules));
-    categories.extend(check_summary_framework_categories(results, rules));
-    categories
-}
-
-fn check_summary_core_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    let mut categories = check_summary_unused_export_categories(results, rules);
-    categories.extend(check_summary_member_categories(results, rules));
-    categories
-}
-
-fn check_summary_unused_export_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    vec![
-        (
-            "Unused files",
-            results.unused_files.len(),
-            severity_to_level(rules.unused_files),
-        ),
-        (
-            "Unused exports",
-            results.unused_exports.len(),
-            severity_to_level(rules.unused_exports),
-        ),
-        (
-            "Unused types",
-            results.unused_types.len(),
-            severity_to_level(rules.unused_types),
-        ),
-        (
-            "Private type leaks",
-            results.private_type_leaks.len(),
-            severity_to_level(rules.private_type_leaks),
-        ),
-        (
-            "Deprecated exports in use",
-            results.deprecated_exports_in_use.len(),
-            severity_to_level(rules.deprecated_exports_in_use),
-        ),
-        (
-            "Unused dependencies",
-            results.unused_dependencies.len(),
-            severity_to_level(rules.unused_dependencies),
-        ),
-        (
-            "Unused dev dependencies",
-            results.unused_dev_dependencies.len(),
-            severity_to_level(rules.unused_dev_dependencies),
-        ),
-        (
-            "Unused optional dependencies",
-            results.unused_optional_dependencies.len(),
-            severity_to_level(rules.unused_optional_dependencies),
-        ),
-    ]
-}
-
-fn check_summary_member_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    members::check_summary_member_categories(results, rules)
-}
-
-fn check_summary_dependency_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    vec![
-        (
-            "Unlisted dependencies",
-            results.unlisted_dependencies.len(),
-            severity_to_level(rules.unlisted_dependencies),
-        ),
-        (
-            "Unlisted binaries",
-            results.unlisted_binaries.len(),
-            severity_to_level(rules.unlisted_binaries),
-        ),
-        (
-            "Duplicate exports",
-            results.duplicate_exports.len(),
-            severity_to_level(rules.duplicate_exports),
-        ),
-        (
-            "Duplicate export aliases",
-            results.duplicate_export_aliases.len(),
-            severity_to_level(rules.duplicate_export_aliases),
-        ),
-        (
-            "Type-only dependencies",
-            results.type_only_dependencies.len(),
-            severity_to_level(rules.type_only_dependencies),
-        ),
-        (
-            "Test-only dependencies",
-            results.test_only_dependencies.len(),
-            severity_to_level(rules.test_only_dependencies),
-        ),
-        (
-            "Dev dependencies in production",
-            results.dev_dependencies_in_production.len(),
-            severity_to_level(rules.dev_dependencies_in_production),
-        ),
-        (
-            "Circular dependencies",
-            results.circular_dependencies.len(),
-            severity_to_level(rules.circular_dependencies),
-        ),
-        (
-            "Re-export cycles",
-            results.re_export_cycles.len(),
-            severity_to_level(rules.re_export_cycle),
-        ),
-        (
-            "Package cycles",
-            results.package_cycles.len(),
-            severity_to_level(rules.package_cycle),
-        ),
-        (
-            "Boundary violations",
-            results.boundary_violations.len(),
-            severity_to_level(rules.boundary_violation),
-        ),
-        (
-            "Policy violations",
-            results.policy_violations.len(),
-            policy_violations_level(&results.policy_violations),
-        ),
-    ]
-}
+#[path = "check_summary.rs"]
+mod check_summary;
+#[cfg(test)]
+use check_summary::{
+    ARCHITECTURE_SUMMARY_ROWS, check_summary_categories, check_summary_caveat_note,
+    split_summary_categories,
+};
+pub(in crate::report) use check_summary::{RunStatus, SummaryStyle, print_check_summary};
 
 /// The level of the rule-pack policy findings: error when any finding is an
 /// error, because a rule-level `severity` overrides the `policy-violation` rule.
@@ -3791,160 +3463,6 @@ fn policy_violations_level(
     } else {
         Level::Warn
     }
-}
-
-fn check_summary_framework_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> Vec<(&'static str, usize, Level)> {
-    vec![
-        (
-            "Unprovided injects",
-            results.unprovided_injects.len(),
-            severity_to_level(rules.unprovided_injects),
-        ),
-        (
-            "Unrendered components",
-            results.unrendered_components.len(),
-            severity_to_level(rules.unrendered_components),
-        ),
-        (
-            "Unused component props",
-            results.unused_component_props.len(),
-            severity_to_level(rules.unused_component_props),
-        ),
-        (
-            "Absent optional component props",
-            results.absent_component_props.len(),
-            severity_to_level(rules.absent_component_props),
-        ),
-        (
-            "Constant parameters",
-            results.constant_parameters.len(),
-            severity_to_level(rules.constant_parameters),
-        ),
-        (
-            "Unused component emits",
-            results.unused_component_emits.len(),
-            severity_to_level(rules.unused_component_emits),
-        ),
-        (
-            "Unused component inputs",
-            results.unused_component_inputs.len(),
-            severity_to_level(rules.unused_component_inputs),
-        ),
-        (
-            "Unused component outputs",
-            results.unused_component_outputs.len(),
-            severity_to_level(rules.unused_component_outputs),
-        ),
-        (
-            "Unused Svelte events",
-            results.unused_svelte_events.len(),
-            severity_to_level(rules.unused_svelte_events),
-        ),
-        (
-            "Unused Effect layers",
-            results.unused_effect_layers.len(),
-            severity_to_level(rules.unused_effect_layers),
-        ),
-        (
-            "Unused tagged errors",
-            results.unused_tagged_errors.len(),
-            severity_to_level(rules.unused_tagged_errors),
-        ),
-        (
-            "Unproduced catch tags",
-            results.unproduced_catch_tags.len(),
-            severity_to_level(rules.unproduced_catch_tags),
-        ),
-        (
-            "Unused server actions",
-            results.unused_server_actions.len(),
-            severity_to_level(rules.unused_server_actions),
-        ),
-        (
-            "Unused load data keys",
-            results.unused_load_data_keys.len(),
-            severity_to_level(rules.unused_load_data_keys),
-        ),
-        (
-            "Stale suppressions",
-            results.stale_suppressions.len(),
-            severity_to_level(rules.stale_suppressions),
-        ),
-    ]
-}
-
-fn print_check_summary_rows(categories: &[(&str, usize, Level)]) {
-    for (name, count, level) in categories {
-        if *count > 0 {
-            outln!("  {}  {name}", colored_summary_count(*count, *level));
-        }
-    }
-}
-
-/// The rows of the architecture findings in a `--summary` table.
-const ARCHITECTURE_SUMMARY_ROWS: [&str; 5] = [
-    "Circular dependencies",
-    "Re-export cycles",
-    "Package cycles",
-    "Boundary violations",
-    "Policy violations",
-];
-
-/// One `--summary` row: the label, the count and the level of the count.
-type SummaryRow = (&'static str, usize, Level);
-
-/// Split the summary rows into the dead-code rows and the architecture rows,
-/// each in the order of [`check_summary_categories`].
-fn split_summary_categories(
-    results: &AnalysisResults,
-    rules: &RulesConfig,
-) -> (Vec<SummaryRow>, Vec<SummaryRow>) {
-    check_summary_categories(results, rules)
-        .into_iter()
-        .partition(|(name, _, _)| !ARCHITECTURE_SUMMARY_ROWS.contains(name))
-}
-
-/// Print the architecture rows under their own "Architecture" label, like the
-/// "Architecture" category of the bare `fallow` report. Prints nothing without
-/// a row. A blank line separates the label from dead-code rows above it.
-fn print_architecture_summary_rows(categories: &[(&str, usize, Level)], after_rows: bool) {
-    if categories.iter().all(|(_, count, _)| *count == 0) {
-        return;
-    }
-    if after_rows {
-        outln!();
-    }
-    outln!("  {}", "Architecture".bold());
-    print_check_summary_rows(categories);
-}
-
-fn colored_summary_count(count: usize, level: Level) -> String {
-    let count_str = format!("{count:>6}");
-    match level {
-        Level::Error => count_str.red().bold().to_string(),
-        Level::Warn => count_str.yellow().to_string(),
-        Level::Info => count_str.dimmed().to_string(),
-    }
-}
-
-fn print_check_summary_total(total: usize) {
-    outln!();
-    let total_str = format!("{total:>6}");
-    outln!("  {}  {}", total_str.bold(), "Total".bold());
-}
-
-fn print_check_summary_status(total: usize, elapsed: Duration, run_fails: bool) {
-    super::print_check_status_line(
-        &format!(
-            "{total} finding{} ({:.2}s)",
-            plural(total),
-            elapsed.as_secs_f64()
-        ),
-        run_fails,
-    );
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 //! Jest test runner plugin.
 //!
 //! Detects Jest projects and marks test files as entry points.
-//! Parses jest.config to extract setupFiles, testMatch, transform,
-//! reporters, testEnvironment, preset, globalSetup/Teardown, watchPlugins,
-//! resolver, snapshotSerializers, testRunner, and runner as referenced dependencies.
+//! Parses jest.config to extract setupFiles, testMatch, preset and
+//! globalSetup/Teardown. `jest_modules.rs` reads the options that name a
+//! module, such as transform, reporters and testEnvironment.
 //!
 //! Monorepo Jest configs that delegate test discovery to per-project
 //! configs via the `projects` field are followed in two shapes:
@@ -28,11 +28,10 @@ use super::{Plugin, PluginResult};
 
 #[path = "jest_module_name_mapper.rs"]
 mod module_name_mapper;
+#[path = "jest_modules.rs"]
+mod modules;
 #[path = "jest_preset.rs"]
 mod preset;
-
-/// Built-in Jest reporter names that should not be treated as dependencies.
-const BUILTIN_REPORTERS: &[&str] = &["default", "verbose", "summary"];
 
 /// The package Jest uses to load a TypeScript config file when the file names
 /// no other loader.
@@ -213,7 +212,11 @@ fn extract_jest_config(
                 .push(crate::resolve::extract_package_name(&imp));
         }
         extract_jest_setup_files(ast, root, walk.preset_root_dir.as_deref(), result);
-        extract_jest_dependencies(ast, result);
+        let root_dir = walk
+            .preset_root_dir
+            .clone()
+            .unwrap_or_else(|| jest_root_dir(ast, root));
+        modules::credit_config_modules(ast, &root_dir, result);
         preset::follow_relative_preset(ast, root, result, walk, depth);
         if depth < MAX_PROJECTS_DEPTH {
             extract_jest_inline_projects(ast, root, result);
@@ -283,83 +286,24 @@ fn extract_package_json_jest_value(source: &str) -> Option<String> {
     serde_json::to_string(jest_val).ok()
 }
 
-/// Credit referenced dependencies and setup files for inline
-/// `ProjectConfig` objects in a `projects: [...]` array, e.g.
+/// Credit the modules and setup files of the inline `ProjectConfig` objects
+/// in a `projects: [...]` array, such as
 /// `projects: [{ preset: "ts-jest", runner: "jest-runner-eslint" }]`.
 ///
-/// Each field follows the same rules as the top-level extraction
-/// (`extract_jest_setup_files` / `extract_jest_dependencies`): built-in
-/// runners / environments are filtered, relative-path resolvers are
-/// dropped, and the `BUILTIN_REPORTERS` list applies. Only the top-level
-/// config supplies `transform` packages.
-///
-/// `array_nested_string_or_array` reads object elements. The path expansion
+/// Each field follows the rules of the top-level config. The path expansion
 /// step handles strings such as `"<rootDir>/packages/*"`.
 fn extract_jest_inline_projects(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     result: &mut PluginResult,
 ) {
-    let read =
-        |key: &str| -> Vec<String> { ast.array_nested_string_or_array(&["projects"], &[key]) };
-
-    credit_inline_project_runner_fields(&read, result);
+    for value in ast.array_nested_string_or_array(&["projects"], &["preset"]) {
+        result
+            .referenced_dependencies
+            .push(crate::resolve::extract_package_name(&value));
+    }
     credit_inline_project_setup_files(ast, root, result);
-    credit_inline_project_plugin_fields(&read, result);
-}
-
-/// Credit preset / resolver / testRunner / runner / testEnvironment fields of
-/// an inline `ProjectConfig`, applying the same built-in filtering as the
-/// top-level extraction.
-fn credit_inline_project_runner_fields(
-    read: &impl Fn(&str) -> Vec<String>,
-    result: &mut PluginResult,
-) {
-    for value in read("preset") {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&value));
-    }
-
-    for value in read("resolver") {
-        if value.starts_with('.') || value.starts_with('/') {
-            continue;
-        }
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&value));
-    }
-
-    for value in read("testRunner") {
-        if !matches!(
-            value.as_str(),
-            "jest-jasmine2" | "jest-circus" | "jest-circus/runner"
-        ) {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&value));
-        }
-    }
-
-    for value in read("runner") {
-        if value != "jest-runner" {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&value));
-        }
-    }
-
-    for value in read("testEnvironment") {
-        super::credit_environment_optional_peers(&value, result);
-        // The bare built-in names resolve inside jest and name no package; every
-        // other value, including the fully qualified `jest-environment-jsdom`,
-        // is a package the project has to declare.
-        if !matches!(value.as_str(), "node" | "jsdom") {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&value));
-        }
-    }
+    modules::credit_inline_project_modules(ast, jest_config_dir(ast.path, root), result);
 }
 
 /// Keys of an inline `ProjectConfig` that name setup entry points.
@@ -416,31 +360,6 @@ fn inline_project_root_dir(raw: Option<&String>, config_dir: &Path) -> PathBuf {
             config_parser::lexical_normalize(&config_dir.join(relative))
         },
     )
-}
-
-/// Credit snapshotSerializers / watchPlugins / reporters package fields of an
-/// inline `ProjectConfig`, filtering built-in reporters.
-fn credit_inline_project_plugin_fields(
-    read: &impl Fn(&str) -> Vec<String>,
-    result: &mut PluginResult,
-) {
-    for value in read("snapshotSerializers") {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&value));
-    }
-    for value in read("watchPlugins") {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&value));
-    }
-    for value in read("reporters") {
-        if !BUILTIN_REPORTERS.contains(&value.as_str()) {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&value));
-        }
-    }
 }
 
 /// Resolve a `projects:` entry to one or more concrete Jest config files.
@@ -721,101 +640,6 @@ fn literal_suffix_glob(regex: &str) -> Option<String> {
         return None;
     }
     Some(format!("**/*.{}", segments.join(".")))
-}
-
-/// Extract referenced dependencies from Jest config (transform, reporters, environment, etc.).
-fn extract_jest_dependencies(
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
-    result: &mut PluginResult,
-) {
-    extract_jest_array_dependencies(ast, result);
-    extract_jest_scalar_dependencies(ast, result);
-}
-
-/// Credit dependencies from Jest's array/object config fields (transform,
-/// reporters, watchPlugins, snapshotSerializers).
-fn extract_jest_array_dependencies(
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
-    result: &mut PluginResult,
-) {
-    let transform_values = ast.shallow_strings("transform");
-    for val in &transform_values {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(val));
-    }
-
-    let reporters = ast.shallow_strings("reporters");
-    for reporter in &reporters {
-        if !BUILTIN_REPORTERS.contains(&reporter.as_str()) {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(reporter));
-        }
-    }
-
-    let watch_plugins = ast.shallow_strings("watchPlugins");
-    for plugin in &watch_plugins {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(plugin));
-    }
-
-    let serializers = ast.string_array(&["snapshotSerializers"]);
-    for s in &serializers {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(s));
-    }
-}
-
-/// Credit dependencies from Jest's scalar config fields (testEnvironment,
-/// resolver, testRunner, runner), applying built-in filtering.
-fn extract_jest_scalar_dependencies(
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
-    result: &mut PluginResult,
-) {
-    if let Some(env) = ast.string(&["testEnvironment"]) {
-        super::credit_environment_optional_peers(&env, result);
-        // The bare built-in names resolve inside jest and name no package. Every
-        // other value is a package the project declares, and the unprefixed form
-        // additionally resolves through jest's `jest-environment-` shorthand.
-        if !matches!(env.as_str(), "node" | "jsdom") {
-            result.referenced_dependencies.push(format!(
-                "jest-environment-{}",
-                super::canonical_test_environment(&env)
-            ));
-            result.referenced_dependencies.push(env);
-        }
-    }
-
-    if let Some(resolver) = ast.string(&["resolver"])
-        && !resolver.starts_with('.')
-        && !resolver.starts_with('/')
-    {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&resolver));
-    }
-
-    if let Some(runner) = ast.string(&["testRunner"])
-        && !matches!(
-            runner.as_str(),
-            "jest-jasmine2" | "jest-circus" | "jest-circus/runner"
-        )
-    {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&runner));
-    }
-
-    if let Some(runner) = ast.string(&["runner"])
-        && runner != "jest-runner"
-    {
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(&runner));
-    }
 }
 
 #[cfg(test)]

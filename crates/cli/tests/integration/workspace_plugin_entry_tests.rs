@@ -254,3 +254,56 @@ fn a_negated_item_fails_config_load() {
     let output = run_fallow_in_root("dead-code", dir.path(), &["--format", "json"]);
     assert_eq!(output.code, 2, "stdout: {}", output.stdout);
 }
+
+/// A config names a Nitro default by its exact text, so that text must not
+/// change. The Vite config keeps the defaults in `web`, where `serverEntry`
+/// makes the plugin register them again.
+#[test]
+fn nitro_default_patterns_keep_their_names() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "mono", "private": true, "workspaces": ["packages/*"] }"#,
+    );
+    for (name, dependency) in [("api", "nitropack"), ("web", "nitro")] {
+        write(
+            root,
+            &format!("packages/{name}/package.json"),
+            &format!(
+                r#"{{ "name": "@mono/{name}", "devDependencies": {{ "{dependency}": "*" }} }}"#
+            ),
+        );
+        write(
+            root,
+            &format!("packages/{name}/routes/leftover.ts"),
+            "export default () => 'ok';\n",
+        );
+    }
+    write(root, "packages/web/vite.config.ts", "export default {};\n");
+    write(
+        root,
+        "packages/web/nitro.config.ts",
+        "export default { serverEntry: false };\n",
+    );
+    let leftovers = [
+        "packages/api/routes/leftover.ts",
+        "packages/web/routes/leftover.ts",
+    ];
+    let reported = || {
+        let mut unused = unused_files(root);
+        unused.retain(|path| leftovers.contains(&path.as_str()));
+        unused
+    };
+    assert!(reported().is_empty(), "{:?}", reported());
+
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{ "workspaces": { "settings": { "packages/*": {
+            "ignorePluginEntries": ["routes/**/*.{ts,js}"]
+        } } } }"#,
+    );
+    assert_eq!(reported(), leftovers);
+}

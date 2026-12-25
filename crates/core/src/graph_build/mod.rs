@@ -197,5 +197,6 @@ pub fn build_module_graph(
     );
     graph.set_fixture_entries(&fixture_only_ids(&fixtures, entry_points, files));
     import_elision_configs::read_decorator_metadata_options(&mut graph, &config.root);
+    graph.log_re_export_cycles();
     graph
 }

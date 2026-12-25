@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::extract::{
     DynamicImportInfo, DynamicImportPattern, ImportInfo, ImportedName, ModuleLoadMechanism,
-    ReExportInfo, RequireCallInfo, SemanticFact, VitestModuleMockAction,
+    ReExportInfo, RequireCallInfo, SemanticFact, StyleImport, VitestModuleMockAction,
     VitestModuleMockOperationFact,
 };
 
@@ -42,20 +42,21 @@ fn dummy_span() -> Span {
 fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolver = specifier::create_resolver(&root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -66,11 +67,12 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -212,7 +214,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     .expect("write tsconfig");
 
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolver = specifier::create_resolver(&root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::from_iter([
         (test_file.as_path(), FileId(0)),
@@ -221,14 +223,15 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -239,11 +242,12 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -314,7 +318,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     std::fs::write(&dependency_file, "export const value = 1;").expect("write dependency");
 
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolver = specifier::create_resolver(&root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::from_iter([
         (aliased_source.as_path(), FileId(0)),
@@ -324,14 +328,15 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -342,11 +347,12 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -1374,8 +1380,12 @@ fn specifier_upgrade_preserves_actual_require_mechanism() {
 fn specifier_https_url_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result =
-            specifier::resolve_specifier(ctx, file, "https://cdn.example.com/lib.js", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "https://cdn.example.com/lib.js",
+            StyleImport::None,
+        );
 
         assert!(
             matches!(result, ResolveResult::ExternalFile(ref p) if p.to_str().unwrap() == "https://cdn.example.com/lib.js")
@@ -1391,7 +1401,7 @@ fn specifier_data_url_returns_external_file() {
             ctx,
             file,
             "data:text/javascript,export default 42",
-            false,
+            StyleImport::None,
         );
 
         assert!(
@@ -1404,7 +1414,8 @@ fn specifier_data_url_returns_external_file() {
 fn specifier_custom_protocol_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "vscode://extension/my-ext", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "vscode://extension/my-ext", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::ExternalFile(_)));
     });
@@ -1414,7 +1425,7 @@ fn specifier_custom_protocol_returns_external_file() {
 fn specifier_jsr_scheme_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "jsr:@std/path", false);
+        let result = specifier::resolve_specifier(ctx, file, "jsr:@std/path", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::ExternalFile(ref p) if p.to_str().unwrap() == "jsr:@std/path")
@@ -1426,7 +1437,12 @@ fn specifier_jsr_scheme_returns_external_file() {
 fn specifier_npm_scheme_scoped_credits_package() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "npm:@supabase/supabase-js@2", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "npm:@supabase/supabase-js@2",
+            StyleImport::None,
+        );
 
         assert!(
             matches!(result, ResolveResult::NpmPackage(ref name) if name == "@supabase/supabase-js"),
@@ -1439,7 +1455,7 @@ fn specifier_npm_scheme_scoped_credits_package() {
 fn specifier_bare_npm_scheme_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "npm:", false);
+        let result = specifier::resolve_specifier(ctx, file, "npm:", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::ExternalFile(_)));
     });
@@ -1470,20 +1486,21 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
     std::os::windows::fs::symlink_dir(&source_pkg, root.join("node_modules/unstorage")).unwrap();
 
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -1494,16 +1511,18 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
 
-    let result = specifier::resolve_specifier(&ctx, &root.join("app.ts"), "unstorage", false);
+    let result =
+        specifier::resolve_specifier(&ctx, &root.join("app.ts"), "unstorage", StyleImport::None);
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref name) if name == "unstorage"),
         "expected package usage to preserve declared import name, got {result:?}"
@@ -1535,20 +1554,21 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
     std::os::windows::fs::symlink_dir(&source_pkg, root.join("node_modules/@std/csv")).unwrap();
 
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -1559,17 +1579,22 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
 
-    let result =
-        specifier::resolve_specifier(&ctx, &root.join("app.ts"), "@std/csv/stringify", false);
+    let result = specifier::resolve_specifier(
+        &ctx,
+        &root.join("app.ts"),
+        "@std/csv/stringify",
+        StyleImport::None,
+    );
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref name) if name == "@std/csv"),
         "expected package usage to preserve declared import name, got {result:?}"
@@ -1580,7 +1605,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
 fn specifier_html_root_relative_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/public/index.html");
-        let result = specifier::resolve_specifier(ctx, file, "/src/main.tsx", false);
+        let result = specifier::resolve_specifier(ctx, file, "/src/main.tsx", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::Unresolvable(ref s) if s == "/src/main.tsx"),
@@ -1593,7 +1618,8 @@ fn specifier_html_root_relative_unresolvable() {
 fn specifier_root_relative_in_ts_file_unresolvable_when_missing() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "/usr/local/lib/something", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "/usr/local/lib/something", StyleImport::None);
 
         assert!(matches!(
             result,
@@ -1606,7 +1632,7 @@ fn specifier_root_relative_in_ts_file_unresolvable_when_missing() {
 fn specifier_path_alias_hash_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "#internal/utils", false);
+        let result = specifier::resolve_specifier(ctx, file, "#internal/utils", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::Unresolvable(ref s) if s == "#internal/utils"),
@@ -1619,7 +1645,7 @@ fn specifier_path_alias_hash_returns_unresolvable() {
 fn specifier_path_alias_at_slash_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@/components/Foo", false);
+        let result = specifier::resolve_specifier(ctx, file, "@/components/Foo", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "@/components/Foo"));
     });
@@ -1630,21 +1656,22 @@ fn specifier_path_alias_at_slash_returns_unresolvable() {
 fn specifier_plugin_alias_match_returns_unresolvable() {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolver = specifier::create_resolver(&root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("$lib/".to_string(), "src/lib/".to_string())];
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -1655,17 +1682,18 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
         path_aliases: &aliases,
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
 
     let file = Path::new("/project/src/app.ts");
-    let result = specifier::resolve_specifier(&ctx, file, "$lib/utils", false);
+    let result = specifier::resolve_specifier(&ctx, file, "$lib/utils", StyleImport::None);
 
     assert!(
         matches!(result, ResolveResult::Unresolvable(ref s) if s == "$lib/utils"),
@@ -1677,7 +1705,8 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
 fn specifier_bare_scoped_package_returns_npm_package() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@babel/core/transform", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "@babel/core/transform", StyleImport::None);
 
         assert!(
             matches!(result, ResolveResult::NpmPackage(ref pkg) if pkg == "@babel/core"),
@@ -1690,7 +1719,7 @@ fn specifier_bare_scoped_package_returns_npm_package() {
 fn specifier_invalid_package_name_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "$DIR", false);
+        let result = specifier::resolve_specifier(ctx, file, "$DIR", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "$DIR"));
     });
@@ -1700,8 +1729,12 @@ fn specifier_invalid_package_name_returns_unresolvable() {
 fn specifier_bundler_internal_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result =
-            specifier::resolve_specifier(ctx, file, "raw-loader?esModule=false!./data.csv", false);
+        let result = specifier::resolve_specifier(
+            ctx,
+            file,
+            "raw-loader?esModule=false!./data.csv",
+            StyleImport::None,
+        );
 
         assert!(matches!(result, ResolveResult::Unresolvable(_)));
     });
@@ -1711,7 +1744,8 @@ fn specifier_bundler_internal_returns_unresolvable() {
 fn specifier_relative_path_missing_is_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "./nonexistent/module", false);
+        let result =
+            specifier::resolve_specifier(ctx, file, "./nonexistent/module", StyleImport::None);
 
         assert!(matches!(result, ResolveResult::Unresolvable(_)));
     });
@@ -2081,21 +2115,22 @@ fn resolve_honors_user_supplied_conditions_before_baseline() {
 fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     let root = PathBuf::from("/project");
     let resolver = specifier::create_resolver(&root, &[], &[]);
-    let style_resolver = specifier::create_resolver(&root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("@".to_string(), "src".to_string())];
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -2106,11 +2141,12 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
         path_aliases: &aliases,
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -2119,7 +2155,8 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
 
     // A scoped npm package must NOT enter the alias branch and must resolve as
     // NpmPackage, not Unresolvable.
-    let result = specifier::resolve_specifier(&ctx, file, "@radix-ui/react-checkbox", false);
+    let result =
+        specifier::resolve_specifier(&ctx, file, "@radix-ui/react-checkbox", StyleImport::None);
     assert!(
         matches!(result, ResolveResult::NpmPackage(ref pkg) if pkg == "@radix-ui/react-checkbox"),
         "bare '@' alias must not capture @scope/pkg; got {result:?}"
@@ -2128,7 +2165,7 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     // "@/foo" DOES start with "@" and ends with a "/" continuation so it
     // should still enter the alias branch (and fail resolution since the file
     // does not exist, returning Unresolvable, not NpmPackage).
-    let result_alias = specifier::resolve_specifier(&ctx, file, "@/foo", false);
+    let result_alias = specifier::resolve_specifier(&ctx, file, "@/foo", StyleImport::None);
     assert!(
         matches!(result_alias, ResolveResult::Unresolvable(_)),
         "'@/foo' should enter the alias branch and return Unresolvable; got {result_alias:?}"
@@ -2210,6 +2247,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         auto_imports: &[],
         jsx_import_sources: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root,
@@ -2221,7 +2259,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
     let package_manifests =
         PackageManifests::new(super::build_package_manifests(&input, &canonical_ws_roots));
     let resolver = specifier::create_resolver(root, &[], &[]);
-    let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+    let style_resolvers = crate::resolve::style_context::StyleResolvers::new(&[], &[]);
     let extensions = react_native::build_extensions(&[]);
     let targets = [
         &root_exact,
@@ -2243,14 +2281,15 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         .collect();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
     let ctx = ResolveContext {
         resolver: &resolver,
         script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
+        style_resolvers: &style_resolvers,
+        stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
         extensions: &extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -2263,11 +2302,12 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         path_aliases: &[],
         scoped_path_aliases: &[],
         scss_include_paths: &[],
+        style_load_paths: &[],
         static_dir_mappings: &[],
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -2275,117 +2315,42 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
     let root_importer = root.join("app.ts");
     let member_importer = member.join("src/app.ts");
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &root_importer, "exact", false),
+        specifier::resolve_specifier(&ctx, &root_importer, "exact", StyleImport::None),
         ResolveResult::InternalModule(FileId(1))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "exact", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "exact", StyleImport::None),
         ResolveResult::InternalModule(FileId(1))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "member", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "member", StyleImport::None),
         ResolveResult::InternalModule(FileId(3))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "shared/value.ts", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "shared/value.ts", StyleImport::None),
         ResolveResult::InternalModule(FileId(4))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "shared/deep/value.ts", false),
+        specifier::resolve_specifier(
+            &ctx,
+            &member_importer,
+            "shared/deep/value.ts",
+            StyleImport::None
+        ),
         ResolveResult::InternalModule(FileId(2))
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "missing", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "missing", StyleImport::None),
         ResolveResult::Unresolvable(ref target) if target == "./wrong.ts"
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "std", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "std", StyleImport::None),
         ResolveResult::ExternalFile(ref path) if path == Path::new("jsr:@std/assert@1")
     ));
     assert!(matches!(
-        specifier::resolve_specifier(&ctx, &member_importer, "chalk", false),
+        specifier::resolve_specifier(&ctx, &member_importer, "chalk", StyleImport::None),
         ResolveResult::NpmPackage(ref name) if name == "chalk"
     ));
-}
-
-#[cfg(not(miri))]
-#[test]
-fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = &dunce::canonicalize(temp.path()).unwrap();
-    let base = root.join("Badge.tsx");
-    let ios = root.join("Badge.ios.tsx");
-    let android_only = root.join("Chip.android.tsx");
-    let index = root.join("index.ts");
-    for path in [&base, &ios, &android_only, &index] {
-        std::fs::write(path, "export const value = 1;").unwrap();
-    }
-
-    let plugins = vec!["react-native".to_string()];
-    let resolver = specifier::create_resolver(root, &plugins, &[]);
-    let script_resolver = specifier::create_script_resolver(&resolver);
-    let style_resolver = specifier::create_resolver(root, &plugins, &["style".to_string()]);
-    let extensions = react_native::build_extensions(&plugins);
-    let path_to_id: FxHashMap<&Path, FileId> = [
-        (base.as_path(), FileId(1)),
-        (ios.as_path(), FileId(2)),
-        (android_only.as_path(), FileId(3)),
-        (index.as_path(), FileId(4)),
-    ]
-    .into_iter()
-    .collect();
-    let raw_path_to_id = FxHashMap::default();
-    let workspace_roots = FxHashMap::default();
-    let condition_names = react_native::build_condition_names(&plugins, &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
-    let tsconfig_cache = TsconfigCache::default();
-    let canonicalize_cache = CanonicalizeCache::default();
-    let ctx = ResolveContext {
-        resolver: &resolver,
-        script_resolver: &script_resolver,
-        style_resolver: &style_resolver,
-        extensions: &extensions,
-        path_to_id: &path_to_id,
-        raw_path_to_id: &raw_path_to_id,
-        workspace_roots: &workspace_roots,
-        package_manifests: &PackageManifests::default(),
-        has_deno_import_maps: false,
-        condition_names: &condition_names,
-        path_aliases: &[],
-        scoped_path_aliases: &[],
-        scss_include_paths: &[],
-        static_dir_mappings: &[],
-        framework_static_dir_mappings: &[],
-        root,
-        canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
-        tsconfig_cache: &tsconfig_cache,
-        canonicalize_cache: &canonicalize_cache,
-    };
-
-    let resolve = |from: &Path, spec: &str| {
-        specifier::resolve_specifier(&ctx, from, spec, false).internal_file_id()
-    };
-    assert_eq!(
-        resolve(&ios, "./Badge"),
-        Some(FileId(1)),
-        "a platform variant that imports its own base specifier must reach the base file"
-    );
-    assert_eq!(
-        resolve(&index, "./Badge"),
-        Some(FileId(2)),
-        "other importers keep the Metro platform-extension resolution"
-    );
-    assert_eq!(
-        resolve(&ios, "./Badge.ios"),
-        Some(FileId(2)),
-        "a specifier that names the platform variant keeps its explicit target"
-    );
-    assert_eq!(
-        resolve(&android_only, "./Chip"),
-        Some(FileId(3)),
-        "without a base file the original resolution stays"
-    );
 }
 
 /// Only a statement that spans more than one line is recorded. A one-line

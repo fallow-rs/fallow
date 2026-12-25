@@ -30,6 +30,13 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>, ProgrammaticError> {
     Ok(bytes)
 }
 
+/// Sets the exit code of the process in `document`. The serializer reads the
+/// gates only, and a failed run or a failed check also has an exit code.
+fn with_exit_code(mut document: Value, exit_code: u8) -> Value {
+    document["exit_code"] = exit_code.into();
+    document
+}
+
 pub fn execute(payload: Value) -> Result<Response, ProgrammaticError> {
     let request: Request<MutationRunOptions> = serde_json::from_value(payload).map_err(invalid)?;
     let mut options = request.options;
@@ -99,6 +106,7 @@ pub fn execute(payload: Value) -> Result<Response, ProgrammaticError> {
             })?;
             exit_code = u8::from(!result.summary.passed && !request.report_only);
             serialize_mutation_verify_tests_json_output(result)
+                .map(|document| with_exit_code(document, exit_code))
         }
         Operation::PrepareTestRun => {
             serde_json::to_value(runner::prepare_mutation_test_run(&options)?)
@@ -132,17 +140,18 @@ fn run(
     if let Some(bytes) = &verdicts {
         runner::apply_mutation_verdicts(&mut report, bytes)?;
     }
-    report.gate_outcomes = mutation_gate_outcomes(
-        report.summary.score,
-        min_score,
-        report.summary.coverage,
-        min_coverage,
-    );
+    let (score, coverage) = runner::mutation::gate_measurements(&report);
+    report.gate_outcomes = mutation_gate_outcomes(score, min_score, coverage, min_coverage);
     if report_only && let Some(gates) = &mut report.gate_outcomes {
         gates.make_advisory();
     }
-    let exit_code = run_exit_code(&report);
-    let document = serialize_mutation_json_output(report.clone()).map_err(invalid)?;
+    let blocked = runner::mutation::unreliable_gate_error(&report).or(blocked);
+    let exit_code = blocked
+        .as_ref()
+        .map_or_else(|| run_exit_code(&report), |error| error.exit_code);
+    let document = serialize_mutation_json_output(report.clone())
+        .map(|document| with_exit_code(document, exit_code))
+        .map_err(invalid)?;
     if runner::mutation::save_last_mutation_report(&options.analysis, &document).is_ok() {
         let _ = runner::mutation::remove_finished_mutation_journal(&options.analysis, &report);
     }

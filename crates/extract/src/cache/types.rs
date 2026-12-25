@@ -12,12 +12,12 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4001;
+pub(super) const CACHE_VERSION: u32 = 4035;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4000;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4006;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -365,8 +365,8 @@ pub struct CachedImport<S = String> {
     /// Whether this whole-module import forwards type meanings only
     /// (`export type *` inside a `declare module '...'` body).
     pub(crate) is_type_only_star: bool,
-    /// Whether this import originated from an SFC `<style>` block / `<style src>` (CSS context).
-    pub(crate) from_style: bool,
+    /// The stylesheet syntax of this import.
+    pub(crate) style: fallow_types::extract::StyleImport,
     /// Import kind: 0=Named, 1=Default, 2=Namespace, 3=SideEffect.
     pub(crate) kind: u8,
     /// Byte offset of the import span start.
@@ -498,6 +498,8 @@ pub struct CachedMember<S = String> {
     /// True for a `dispose` method of a class that also declares
     /// `[Symbol.dispose]` or `[Symbol.asyncDispose]`.
     pub(crate) pairs_with_symbol_dispose: bool,
+    /// True for declaration-only class members (`declare class`, `abstract`, or bodyless).
+    pub(crate) is_declaration_only: bool,
 }
 
 /// Cached dynamic import pattern data (template literals, `import.meta.glob`).

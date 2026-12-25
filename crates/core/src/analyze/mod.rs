@@ -83,7 +83,7 @@ use member_detectors::run_member_detectors;
 #[cfg(test)]
 mod test_support;
 
-pub(crate) use jsx_runtime_credits::push_jsx_runtime_trace_credits;
+pub(crate) use jsx_runtime_credits::push_runtime_trace_credits;
 pub use predicates::is_builtin_module;
 pub(crate) use predicates::is_implicit_dependency;
 #[cfg(test)]
@@ -126,7 +126,9 @@ use unconfigured_check::record_unconfigured_check;
 
 use class_member_rules::ClassMemberRules;
 use component_health::{populate_duplicate_prop_shape_findings, populate_thin_wrapper_findings};
-use dependency_detectors::{DependencyDetectorInput, run_dependency_detectors};
+use dependency_detectors::{
+    DependencyDetectorInput, DependencyDetectorResults, run_dependency_detectors,
+};
 use dynamic_segment_name_conflict::find_dynamic_segment_name_conflicts;
 use invalid_client_exports::find_invalid_client_exports;
 use members::{UnusedMemberScanInput, find_unused_members_with_public_api_entry_points};
@@ -155,7 +157,7 @@ use unused_component_prop::{find_unused_component_props, find_unused_react_props
 use unused_deps::{
     UnlistedDependencyInput, find_dev_dependencies_in_production, find_test_only_dependencies,
     find_type_only_dependencies, find_unlisted_dependencies, find_unresolved_imports,
-    find_unused_dependencies,
+    find_unused_dependencies_with_peers,
 };
 use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
 use unused_files::find_unused_file_scan_with_exists_check;
@@ -313,13 +315,19 @@ fn add_package_public_api_entry_points(
     }
 }
 
-fn is_source_index_under_package(path: &std::path::Path, package_root: &std::path::Path) -> bool {
-    // The stem check is cheaper than the component walk of `strip_prefix`,
-    // and it rejects almost every module, so it runs first.
-    if path.file_stem().and_then(|stem| stem.to_str()) != Some("index") {
-        return false;
-    }
+/// The modules with the file stem `index`.
+///
+/// The package loop reads only these modules. A test of each module for each
+/// package costs packages times modules.
+fn index_modules(graph: &ModuleGraph) -> Vec<&crate::graph::ModuleNode> {
+    graph
+        .modules()
+        .iter()
+        .filter(|module| module.path.file_stem().is_some_and(|stem| stem == "index"))
+        .collect()
+}
 
+fn is_below_package_src(path: &std::path::Path, package_root: &std::path::Path) -> bool {
     let Ok(relative) = path.strip_prefix(package_root) else {
         return false;
     };
@@ -332,7 +340,7 @@ fn is_source_index_under_package(path: &std::path::Path, package_root: &std::pat
 
 fn add_exportless_package_source_indexes(
     public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
+    index_modules: &[&crate::graph::ModuleNode],
     package_root: &std::path::Path,
     package_json: &PackageJson,
 ) {
@@ -341,14 +349,16 @@ fn add_exportless_package_source_indexes(
     }
 
     let mut roots = vec![package_root.to_path_buf()];
-    if let Ok(canonical) = dunce::canonicalize(package_root) {
+    if let Ok(canonical) = dunce::canonicalize(package_root)
+        && canonical != package_root
+    {
         roots.push(canonical);
     }
 
-    for module in graph.modules() {
+    for module in index_modules {
         if roots
             .iter()
-            .any(|root| is_source_index_under_package(&module.path, root))
+            .any(|root| is_below_package_src(&module.path, root))
         {
             public_api_entry_points.insert(module.file_id);
         }
@@ -364,82 +374,19 @@ fn public_api_package_entry_points(
     root_pkg: Option<&PackageJson>,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> FxHashSet<FileId> {
+    let packages = public_packages::SurfaceBuilder::new(graph, config);
     let mut public_api_entry_points = FxHashSet::default();
-    let path_to_file_id = graph_file_ids_by_path(graph);
-    let canonical_project_root =
-        dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
-
-    add_root_public_api_entry_points(
-        &mut public_api_entry_points,
-        graph,
-        &path_to_file_id,
-        config,
-        root_pkg,
-        &canonical_project_root,
-    );
-    add_workspace_public_api_entry_points(
-        &mut public_api_entry_points,
-        graph,
-        &path_to_file_id,
-        workspaces,
-        &config.public_packages,
-        &canonical_project_root,
-    );
-
-    public_api_entry_points
-}
-
-fn add_root_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
-    path_to_file_id: &FxHashMap<&std::path::Path, FileId>,
-    config: &ResolvedConfig,
-    root_pkg: Option<&PackageJson>,
-    canonical_project_root: &std::path::Path,
-) {
     if let Some(pkg) = root_pkg {
-        add_package_public_api_entry_points(
-            public_api_entry_points,
-            graph,
-            path_to_file_id,
-            &config.root,
-            pkg,
-            canonical_project_root,
-        );
-        add_exportless_package_source_indexes(public_api_entry_points, graph, &config.root, pkg);
+        packages.add_entry_points(&mut public_api_entry_points, &config.root, pkg);
     }
-}
-
-fn add_workspace_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &ModuleGraph,
-    path_to_file_id: &FxHashMap<&std::path::Path, FileId>,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    public_packages: &[String],
-    canonical_project_root: &std::path::Path,
-) {
-    for workspace in workspaces
-        .iter()
-        .filter(|workspace| fallow_config::workspace_is_public(&workspace.name, public_packages))
-    {
-        let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) else {
-            continue;
-        };
-        add_package_public_api_entry_points(
-            public_api_entry_points,
-            graph,
-            path_to_file_id,
-            &workspace.root,
-            &pkg,
-            canonical_project_root,
-        );
-        add_exportless_package_source_indexes(
-            public_api_entry_points,
-            graph,
-            &workspace.root,
-            &pkg,
-        );
+    for workspace in workspaces.iter().filter(|workspace| {
+        fallow_config::workspace_is_public(&workspace.name, &config.public_packages)
+    }) {
+        if let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) {
+            packages.add_entry_points(&mut public_api_entry_points, &workspace.root, &pkg);
+        }
     }
+    public_api_entry_points
 }
 
 /// The cycles of `graph`, without the cycles that
@@ -684,7 +631,10 @@ pub(crate) fn find_dead_code_full(
     // compare finding keys only, so they skip the ignore-list check. The
     // detectors stay on this thread, as they record diagnostics.
     let mut override_read = None;
-    let mut results = rayon::in_place_scope(|scope| {
+    let setup_detect::SetupAndDetectOutput {
+        mut results,
+        incomplete_peer_manifests,
+    } = rayon::in_place_scope(|scope| {
         scope.spawn(|_| {
             override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
         });
@@ -725,6 +675,7 @@ pub(crate) fn find_dead_code_full(
         let mut diagnostics = fallow_config::registry_diagnostics_to_fold(config);
         diagnostics.extend_from_slice(source_diagnostics);
         graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
+            .with_incomplete_peer_manifests(incomplete_peer_manifests)
             .annotate(&mut results);
     }
 
@@ -822,7 +773,9 @@ fn populate_stale_suppression_findings(input: &mut PostDetectionInput<'_, '_>) {
             .extend(input.suppressions.find_missing_reasons(input.graph));
     }
     input.results.suppression_count = input.suppressions.used_count();
-    input.results.active_suppressions = input.suppressions.all_suppressions(input.graph);
+    input.results.active_suppressions = input
+        .suppressions
+        .all_suppressions(input.graph, input.config);
 }
 
 /// Run the framework-convention detectors that share the resolved-graph and
@@ -1361,6 +1314,7 @@ struct ParallelDeadCodeDetectorResults {
     export_results: AnalysisResults,
     member_results: AnalysisResults,
     dependency_results: AnalysisResults,
+    incomplete_peer_manifests: FxHashSet<std::path::PathBuf>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
     duplicate_exports: Vec<DuplicateExportFinding>,
     duplicate_export_aliases: Vec<DuplicateExportAliasFinding>,
@@ -1417,8 +1371,12 @@ impl ParallelDeadCodeDetectorResults {
     }
 }
 
-fn run_parallel_dead_code_detectors(input: DeadCodeDetectorInput<'_>) -> AnalysisResults {
-    collect_parallel_dead_code_detector_results(input).into_analysis_results()
+fn run_parallel_dead_code_detectors(
+    input: DeadCodeDetectorInput<'_>,
+) -> (AnalysisResults, FxHashSet<std::path::PathBuf>) {
+    let mut parallel = collect_parallel_dead_code_detector_results(input);
+    let incomplete_peer_manifests = std::mem::take(&mut parallel.incomplete_peer_manifests);
+    (parallel.into_analysis_results(), incomplete_peer_manifests)
 }
 
 fn run_file_and_export_detectors(
@@ -1444,7 +1402,7 @@ fn run_file_and_export_detectors(
 
 fn run_member_and_dependency_detectors(
     input: DeadCodeDetectorInput<'_>,
-) -> (AnalysisResults, AnalysisResults) {
+) -> (AnalysisResults, DependencyDetectorResults) {
     rayon::join(
         || {
             run_member_detectors(MemberDetectorInput {

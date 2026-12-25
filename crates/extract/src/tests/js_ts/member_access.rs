@@ -1185,3 +1185,333 @@ fn computed_read_with_unknown_key_uses_the_whole_namespace_import() {
     );
     assert!(info.whole_object_uses.contains(&"e".to_string()));
 }
+
+#[test]
+fn namespace_factory_call_emits_fact_and_plain_object_call_does_not() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         const obj = { string: () => ({ email() {} }) };\n\
+         export function run() {\n\
+           z.string().email();\n\
+           obj.string().email();\n\
+         }",
+    );
+    let facts: Vec<(&str, &str)> = info
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => {
+                Some((access.callee_name.as_str(), access.member.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        facts.contains(&("z.string", "email")),
+        "namespace factory call must emit FactoryFnMemberAccess, found: {facts:?}"
+    );
+    assert!(
+        !facts.iter().any(|(callee, _)| callee.starts_with("obj.")),
+        "non-namespace object method call must not emit FactoryFnMemberAccess, found: {facts:?}"
+    );
+}
+
+#[test]
+fn indexed_access_on_shadowing_type_parameter_does_not_credit_imported_class() {
+    let info = parse_source(
+        "import { A } from './a';\n\
+         export type T<A extends { handler: string }> = A['handler'];\n\
+         export interface I<A extends { onClick: () => void }> { fn: A['onClick']; }\n\
+         export type Real = A['live'];\n",
+    );
+    assert!(
+        !info
+            .member_accesses
+            .iter()
+            .any(|a| a.object == "A" && (a.member == "handler" || a.member == "onClick")),
+        "type parameter A must shadow imported class A in indexed access, found: {:?}",
+        info.member_accesses
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|a| a.object == "A" && a.member == "live"),
+        "unshadowed indexed access on A must still be recorded, found: {:?}",
+        info.member_accesses
+    );
+}
+
+#[test]
+fn factory_result_variable_does_not_leak_across_sibling_scopes() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         const obj = { string: () => ({ email() {} }) };\n\
+         export function f() {\n\
+           const s = z.string();\n\
+           s.trim();\n\
+         }\n\
+         export function g() {\n\
+           const s = obj.string();\n\
+           s.email();\n\
+         }\n",
+    );
+    let facts: Vec<(&str, &str)> = info
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => {
+                Some((access.callee_name.as_str(), access.member.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        facts.contains(&("z.string", "trim")),
+        "f() read on z.string() must be recorded, found: {facts:?}"
+    );
+    assert!(
+        !facts.contains(&("z.string", "email")),
+        "g() read on unrelated local s must not leak to f()'s z.string() binding, found: {facts:?}"
+    );
+}
+
+#[test]
+fn factory_result_passed_on_under_the_same_name_credits_the_reads() {
+    // A helper binds `store` to the imported factory result and passes it on.
+    // Each user gets that value through a declaration that does not show it
+    // (issue #7289).
+    let reads_open = |source: &str| {
+        let info = parse_source(&format!(
+            "import {{ createStore }} from './factory';\n{source}\n"
+        ));
+        info.semantic_facts.iter().any(|fact| {
+            matches!(
+                fact,
+                fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                    if access.callee_name == "createStore"
+                        && access.member == "open"
+                        && access.awaited
+            )
+        })
+    };
+    let setup = "async function setup() { const store = await createStore(); return { store }; }";
+    let get = "async function get() { const store = await createStore(); return store; }";
+    for (helper, user) in [
+        (setup, "const { store } = await setup(); store.open();"),
+        (setup, "const { store } = await setup(); store['open']();"),
+        (
+            setup,
+            "const { store } = await setup(); const { open } = store;",
+        ),
+        (
+            setup,
+            "function read() { store.open(); } const { store } = await setup();",
+        ),
+        (
+            setup,
+            "async function a() { const store = (await setup()).store; store.open(); }",
+        ),
+        (setup, "setup().then(({ store }) => store.open());"),
+        (
+            setup,
+            "function a({ store }: Awaited<ReturnType<typeof setup>>) { store.open(); }",
+        ),
+        (
+            setup,
+            "let store: any; ({ store } = await setup()); store.open();",
+        ),
+        (get, "const store = await get(); store.open();"),
+        (
+            get,
+            "const wrap = () => get(); const store = await wrap(); store.open();",
+        ),
+        (
+            "async function use(cb) { const store = await createStore(); await cb(store); }",
+            "use((store) => store.open());",
+        ),
+    ] {
+        assert!(
+            reads_open(&format!("{helper}\n{user}")),
+            "must credit the factory result: {user}"
+        );
+    }
+    let local = "async function f() { const store = await createStore(); store.close(); }";
+    for (helper, user) in [
+        (
+            setup,
+            "function a() { const store = new Other(); store.open(); }",
+        ),
+        (
+            setup,
+            "function a() { const store = { open() {} }; store.open(); }",
+        ),
+        (setup, "function a(store: Other) { store.open(); }"),
+        (
+            setup,
+            "function a({ store }: { store: Other }) { store.open(); }",
+        ),
+        (setup, "function a(other) { other.open(); }"),
+        // No scope gets the result of `f`, so the names are unrelated.
+        (local, "[{ open() {} }].forEach((store) => store.open());"),
+        (local, "const { store } = other(); store.open();"),
+    ] {
+        assert!(
+            !reads_open(&format!("{helper}\n{user}")),
+            "must not credit the factory result: {helper} {user}"
+        );
+    }
+}
+
+#[test]
+fn a_typed_factory_result_credits_its_property_class_when_the_name_repeats() {
+    // `ctx` has two bindings, so its reads resolve in lexical scope. The type
+    // of the factory result still gives the class of `ctx.admin` (issue #7489).
+    const NONE: (bool, bool) = (false, false);
+    const HIT: (bool, bool) = (true, false);
+    const WHOLE: (bool, bool) = (false, true);
+    let credit = |factory: &str, read: &str| {
+        let info = parse_source(&format!(
+            "import {{ Admin, Other }} from './admin';\n\
+             interface Ctx {{ admin: Admin }}\n\
+             class Box {{ admin = new Admin(); }}\n\
+             interface Port {{ hit(): void }}\n\
+             interface Ports {{ admin: Port }}\n\
+             {factory}\n\
+             async function run() {{ {read} }}\n\
+             function other(source: any) {{ const ctx = source.load(); return ctx; }}\n"
+        ));
+        let hit = info
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Admin" && access.member == "hit");
+        (
+            hit,
+            info.whole_object_uses.iter().any(|name| name == "Admin"),
+        )
+    };
+    let typed = "function make(): Ctx { return load(); }";
+    let promise = "async function make(): Promise<Ctx> { return load(); }";
+    let read = "const ctx = make(); ctx.admin.hit();";
+    let destructure = "const ctx = make(); const { hit } = ctx.admin;";
+    let opaque = "const ctx = make(); Object.keys(ctx.admin);";
+    for (factory, read, expected) in [
+        (typed, read, HIT),
+        (typed, destructure, HIT),
+        (typed, opaque, WHOLE),
+        (promise, "const ctx = await make(); ctx.admin.hit();", HIT),
+        ("function make() { return new Box(); }", read, HIT),
+        // A closure reads the local before its declaration.
+        (
+            typed,
+            "const go = () => ctx.admin.hit(); const ctx = make();",
+            HIT,
+        ),
+        // The function passes the result on under the same name.
+        (
+            typed,
+            "const ctx = make(); return { ctx }; }\n\
+             async function reader() { const { ctx } = await run(); ctx.admin.hit();",
+            HIT,
+        ),
+        // The object literal gives the class, and the type can differ from it.
+        (
+            "function make(): Ports { return { admin: new Admin() }; }",
+            read,
+            HIT,
+        ),
+        (
+            "function make(): Ctx { return { admin: new Other() }; }",
+            read,
+            NONE,
+        ),
+        // The literal does not give the final value, so the type also counts.
+        (
+            "function make(): Ctx { return { admin: new Other(), ...load() }; }",
+            read,
+            HIT,
+        ),
+        (
+            "function make(): Ctx { return { admin: new Other(), ...load() }; }",
+            opaque,
+            WHOLE,
+        ),
+        (
+            "function make(): Ctx {\n\
+             const r: Ctx = { admin: new Other() };\n\
+             if (x) r.admin = load().admin;\n\
+             return r;\n\
+             }",
+            read,
+            HIT,
+        ),
+        // The value is a promise or an iterator, not the result.
+        (promise, read, NONE),
+        (promise, opaque, NONE),
+        (
+            "async function make() { return { admin: new Admin() }; }",
+            destructure,
+            NONE,
+        ),
+        ("function* make() { return new Box(); }", read, NONE),
+        // The inner `ctx` is not the result.
+        (
+            typed,
+            "const ctx = make(); { const ctx = local(); const { hit } = ctx.admin; }",
+            NONE,
+        ),
+    ] {
+        assert_eq!(credit(factory, read), expected, "{factory} {read}");
+    }
+}
+
+#[test]
+fn catch_parameter_shadowing_namespace_import_does_not_emit_factory_fact() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         export function run() {\n\
+           try {\n\
+             throw new Error('boom');\n\
+           } catch (z: any) {\n\
+             z.string().email();\n\
+           }\n\
+         }\n",
+    );
+    let has_fact = info.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                if access.callee_name == "z.string" && access.member == "email"
+        )
+    });
+    assert!(
+        !has_fact,
+        "catch (z) must shadow namespace import z and emit no FactoryFnMemberAccess"
+    );
+}
+
+#[test]
+fn plain_object_calls_do_not_exhaust_factory_candidate_cap() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "import { store, string } from './zod';\nconst obj = { get: () => 1 };\nexport function run() {\n",
+    );
+    for i in 0..4100 {
+        let _ = writeln!(
+            source,
+            "  const v{i} = obj.get();\n  const {{ a: a{i}, b: b{i}, c: c{i} }} = store.get();"
+        );
+    }
+    source.push_str("  const s = string();\n  s.email();\n}\n");
+    let info = parse_source(&source);
+    let has_fact = info.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                if access.callee_name == "string" && access.member == "email"
+        )
+    });
+    assert!(
+        has_fact,
+        "plain object method calls must not fill the factory candidate cap before string()"
+    );
+}

@@ -26,7 +26,7 @@
 //! their own rules.
 
 #[path = "react_email.rs"]
-mod react_email;
+pub(super) mod react_email;
 
 use super::{
     borp, file_target_tool_loaded_files, is_file_target_tool, looks_like_file_path, node_test,
@@ -624,11 +624,15 @@ fn flag_width(runtime: &ScriptRuntime, token: &str) -> Option<usize> {
 mod tests {
     use super::super::parse_script;
 
+    /// A command wrapper also records the arguments of its child command, so
+    /// the repeated files count once, as in the script analysis.
     fn entries(script: &str) -> Vec<String> {
-        parse_script(script)
+        let mut files: Vec<String> = parse_script(script)
             .into_iter()
             .flat_map(|cmd| cmd.file_args)
-            .collect()
+            .collect();
+        super::super::retain_first_seen(&mut files);
+        files
     }
 
     #[test]

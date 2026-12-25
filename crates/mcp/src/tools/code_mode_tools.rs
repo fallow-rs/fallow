@@ -25,6 +25,7 @@ use super::super::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
         shared_params, typed_api_value, typed_type_aware, workspace_patterns_from_param,
     },
+    duplication_threshold_from_param,
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
     project_info::run_project_info_api_value,
@@ -134,7 +135,10 @@ impl CodeModeTool {
         )
     }
 
-    pub(super) fn resolve(name: &str, params: &serde_json::Value) -> Result<Self, String> {
+    /// Find the tool of a host call and check its params. Blank scopes leave
+    /// `params` here, so the root check, the memo key and the analysis read
+    /// the same call.
+    pub(super) fn resolve(name: &str, params: &mut serde_json::Value) -> Result<Self, String> {
         match name {
             "fix_apply" | "fix_preview" => {
                 return Err("Code Mode does not expose fix tools.".into());
@@ -162,10 +166,11 @@ impl CodeModeTool {
             );
         };
         let group = crate::routes::group(wire).ok_or("Unknown tool")?;
-        let args = params.as_object().ok_or("Expected an object.")?;
+        let args = params.as_object_mut().ok_or("Expected an object.")?;
         let kind = group
             .validate(args)
             .map_err(|error| format!("invalid tool params: {error}"))?;
+        crate::routes::drop_blank_scopes(args);
         let tool = Self::OPERATIONS
             .iter()
             .find(|(tool, op)| *op == kind && tool.name() == *wire)
@@ -232,7 +237,7 @@ impl CodeModeTool {
     }
     #[cfg(test)]
     pub(super) fn from_name(name: &str) -> Result<Self, String> {
-        Self::resolve(name, &serde_json::json!({}))
+        Self::resolve(name, &mut serde_json::json!({}))
     }
     /// Which of Code Mode's two execution paths this host call takes.
     pub(super) fn backing(self) -> CodeModeBacking {
@@ -542,7 +547,9 @@ pub(super) fn merge_default_root(
         return Err("fallow host call params must be an object".to_string());
     }
     if let Some(root) = default_root
-        && params.get("root").is_none()
+        && params
+            .get("root")
+            .is_none_or(|root| root.is_null() || crate::routes::is_blank(root))
         && let Some(object) = params.as_object_mut()
     {
         object.insert(
@@ -609,7 +616,21 @@ fn run_combined_api_value(
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
     let options = combined_options_from_params(params, cancellation, EnvSnapshot::capture())?;
-    typed_api_value(run_combined(&options).and_then(serialize_combined_programmatic_json))
+    typed_api_value(combined_typed_value(options))
+}
+
+fn combined_typed_value(
+    mut options: CombinedOptions,
+) -> Result<serde_json::Value, fallow_output::ProgrammaticError> {
+    let explicit = CoverageInputs {
+        coverage: options.health_options.coverage.take(),
+        coverage_root: options.health_options.coverage_root.take(),
+    };
+    let resolved =
+        resolve_typed_coverage_inputs(&options.analysis, explicit, None, "combined.coverage_root")?;
+    options.health_options.coverage = resolved.coverage;
+    options.health_options.coverage_root = resolved.coverage_root;
+    run_combined(&options).and_then(serialize_combined_programmatic_json)
 }
 
 fn combined_options_from_params(
@@ -637,16 +658,6 @@ fn combined_options_from_params(
         no_baseline: params.no_baseline.unwrap_or(false),
         ..call.analysis
     };
-    let coverage = resolve_typed_coverage_inputs(
-        &analysis,
-        CoverageInputs {
-            coverage: non_empty_path(params.coverage.as_deref()),
-            coverage_root: non_empty_path(params.coverage_root.as_deref()),
-        },
-        None,
-        "combined.coverage_root",
-    )
-    .map_err(|error| programmatic_error_body(&error))?;
     params.findings.apply(&mut analysis.gates);
     (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
         fallow_types::mcp_manifest::analysis_selection(
@@ -663,12 +674,12 @@ fn combined_options_from_params(
         duplication_options: DuplicationOptions {
             mode: combined_duplication_mode(params.duplication_mode.as_deref())?,
             near: params.duplication_near,
-            min_tokens: params.duplication_min_tokens.map(|value| value as usize),
+            min_tokens: super::super::min_tokens_from_param(params.duplication_min_tokens)?,
             min_lines: params.duplication_min_lines.map(|value| value as usize),
-            min_occurrences: params
-                .duplication_min_occurrences
-                .map(|value| value as usize),
-            threshold: params.duplication_threshold,
+            min_occurrences: super::super::min_occurrences_from_param(
+                params.duplication_min_occurrences,
+            )?,
+            threshold: duplication_threshold_from_param(params.duplication_threshold)?,
             skip_local: params.duplication_skip_local,
             ignore_symlinks: params.duplication_ignore_symlinks,
             cross_language: params.duplication_cross_language,
@@ -678,10 +689,10 @@ fn combined_options_from_params(
         health_options: ComplexityOptions {
             max_cyclomatic: params.max_cyclomatic,
             max_cognitive: params.max_cognitive,
-            max_crap: params.max_crap,
+            max_crap: super::super::max_crap_from_param(params.max_crap)?,
             max_file_lines: params.max_file_lines,
-            coverage: coverage.coverage,
-            coverage_root: coverage.coverage_root,
+            coverage: non_empty_path(params.coverage.as_deref()),
+            coverage_root: non_empty_path(params.coverage_root.as_deref()),
             flags: fallow_types::flag_set!(ComplexityFlags {
                 COMPLEXITY: params.complexity.unwrap_or(true),
                 FILE_SCORES: params.file_scores.unwrap_or(true),
@@ -698,14 +709,21 @@ fn combined_options_from_params(
 fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMode>, String> {
     match value {
         None | Some("") => Ok(None),
-        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("exact") => Ok(Some(DuplicationMode::Exact)),
         Some("structural") => Ok(Some(DuplicationMode::Structural)),
-        Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
-        Some(value) => Err(format!(
-            "Invalid duplication_mode '{value}'. Valid values: {}",
-            VALID_DUPLICATION_MODES.join(", ")
-        )),
+        Some("loose") => Ok(Some(DuplicationMode::Loose)),
+        Some(value) => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(value) {
+                Err(format!(
+                    "duplication_mode '{value}' was removed in v4. Use {replacement}."
+                ))
+            } else {
+                Err(format!(
+                    "Invalid duplication_mode '{value}'. Valid values: {}",
+                    VALID_DUPLICATION_MODES.join(", ")
+                ))
+            }
+        }
     }
 }
 
@@ -734,10 +752,7 @@ pub async fn run_combined_tool(
         Ok(options) => options,
         Err(error) => return Ok(crate::server::invalid_for_tool("analyze", error, "analyze")),
     };
-    let result = run_api_blocking("analyze", token, move || {
-        run_combined(&options).and_then(serialize_combined_programmatic_json)
-    })
-    .await?;
+    let result = run_api_blocking("analyze", token, move || combined_typed_value(options)).await?;
     Ok(typed_tool_result("analyze", result))
 }
 
@@ -1066,6 +1081,87 @@ mod tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn combined_tool_returns_typed_engine_errors_and_keeps_argument_errors_separate() {
+        let missing_dir = tempfile::tempdir().expect("temp dir");
+        let missing_root = missing_dir.path().join("does-not-exist");
+        let missing_args = serde_json::json!({
+            "root": missing_root.display().to_string(),
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let missing_res = run_combined_tool(missing_args).await.expect("mcp result");
+        assert_eq!(missing_res.is_error, Some(true));
+        let missing_body: serde_json::Value =
+            serde_json::from_str(&missing_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            missing_body["code"], "FALLOW_INVALID_ROOT",
+            "{missing_body}"
+        );
+        let missing_msg = missing_body["message"].as_str().expect("message");
+        assert!(
+            !missing_msg.trim_start().starts_with('{'),
+            "message must be plain text, not nested JSON: {missing_msg}"
+        );
+
+        let bad_config = tempfile::tempdir().expect("bad config dir");
+        std::fs::write(bad_config.path().join(".fallowrc.json"), "{ invalid json")
+            .expect("write malformed config");
+        let config_args = serde_json::json!({
+            "root": bad_config.path().display().to_string(),
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let config_res = run_combined_tool(config_args).await.expect("mcp result");
+        assert_eq!(config_res.is_error, Some(true));
+        let config_body: serde_json::Value =
+            serde_json::from_str(&config_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            config_body["code"], "FALLOW_CONFIG_LOAD_FAILED",
+            "{config_body}"
+        );
+        let config_msg = config_body["message"].as_str().expect("message");
+        assert!(
+            !config_msg.trim_start().starts_with('{'),
+            "message must be plain text, not nested JSON: {config_msg}"
+        );
+
+        let invalid_arg = serde_json::json!({
+            "duplication_mode": "not-a-mode",
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let invalid_res = run_combined_tool(invalid_arg).await.expect("mcp result");
+        assert_eq!(invalid_res.is_error, Some(true));
+        let invalid_body: serde_json::Value =
+            serde_json::from_str(&invalid_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            invalid_body["code"], "FALLOW_MCP_INVALID_ARGUMENT",
+            "{invalid_body}"
+        );
+    }
+
+    #[test]
+    fn code_mode_rejects_empty_guard_files_before_and_during_execution() {
+        let err = CodeModeTool::resolve("guard", &mut serde_json::json!({ "files": [] }))
+            .expect_err("Code Mode must reject empty guard.files at resolve");
+        assert!(err.contains("at least 1 item"), "{err}");
+
+        let err = run_api_tool(
+            CodeModeTool::Guard,
+            serde_json::json!({ "files": [] }),
+            None,
+        )
+        .expect_err("Code Mode guard execution must reject empty files");
+        assert!(err.contains("at least one path"), "{err}");
+    }
 }
 
 #[cfg(test)]
@@ -1104,5 +1200,32 @@ mod merge_default_root_tests {
     fn merge_default_root_invalid_json_returns_error() {
         let err = merge_default_root("{invalid", Some("/tmp/p")).unwrap_err();
         assert!(err.contains("invalid params JSON"), "error was: {err}");
+    }
+
+    #[test]
+    fn a_root_that_is_not_set_becomes_the_default_root() {
+        for params in [
+            "{}",
+            r#"{"root":""}"#,
+            r#"{"root":" "}"#,
+            r#"{"root":null}"#,
+        ] {
+            let merged = merge_default_root(params, Some("/tmp/project")).unwrap();
+            assert_eq!(merged["root"], "/tmp/project", "{params}");
+        }
+    }
+
+    #[test]
+    fn a_blank_scope_leaves_the_params_of_a_host_call() {
+        for blank in ["", " "] {
+            let mut params = serde_json::json!({
+                "kind": "dead-code", "root": blank, "config": blank, "changed_since": blank,
+            });
+            let tool = CodeModeTool::resolve("analyze", &mut params).unwrap();
+            assert_eq!(tool, CodeModeTool::Analyze);
+            assert_eq!(params, serde_json::json!({ "kind": "dead-code" }));
+        }
+        let mut unknown = serde_json::json!({ "files": ["a.ts"], "workspace": "" });
+        assert!(CodeModeTool::resolve("guard", &mut unknown).is_err());
     }
 }

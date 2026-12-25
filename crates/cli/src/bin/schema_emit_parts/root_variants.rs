@@ -23,7 +23,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         "`fallow explain <rule> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
     ),
     (
-        "inspect_target",
+        "inspect-target",
         &["InspectOutput"],
         "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`.",
     ),
@@ -104,8 +104,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "impact",
-        &["ImpactReport", "SemanticSymbolImpact"],
-        "Project-wide change impact or exact TypeScript symbol impact.",
+        &[
+            "ImpactReport",
+            "SemanticSymbolImpact",
+            "ImpactMutationOutput",
+        ],
+        "Project-wide change impact, exact TypeScript symbol impact, or an Impact mutation result.",
     ),
     (
         "impact-cross-repo",
@@ -242,33 +246,207 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         &["MutationVerifyTestsOutput"],
         "`fallow mutation verify-tests --format json`. The verdict of each test of the\ntest files that changed against a base ref: its runs on the head code and on\nthe base code with the head test file. Runs project code.",
     ),
+    (
+        "agent-install",
+        &["AgentSetupOutput"],
+        "`fallow setup agent install --format json`. One row per harness step in\n`steps`, plus the `next_actions` of the project. `--dry-run` prints the same fields.",
+    ),
+    (
+        "agent-uninstall",
+        &["AgentSetupOutput"],
+        "`fallow setup agent uninstall --format json`. The same fields as\n`agent-install`.",
+    ),
+    (
+        "agent-status",
+        &["AgentStatusOutput"],
+        "`fallow setup agent status --format json`. The state of each harness surface.",
+    ),
+    (
+        "hooks-status",
+        &["HooksStatusOutput"],
+        "`fallow setup hooks status --format json`. The state of each hook surface.\nThe only root envelope without `schema_version`, `protocol_version` and `type_aware`.",
+    ),
+    (
+        "hooks-install",
+        &["HooksActionOutput"],
+        "`fallow setup hooks install --format json`. The result for each changed file\nin `entries`.",
+    ),
+    (
+        "hooks-uninstall",
+        &["HooksActionOutput"],
+        "`fallow setup hooks uninstall --format json`. The same fields as\n`hooks-install`.",
+    ),
+    (
+        "recommendation",
+        &["RecommendationOutput"],
+        "`fallow setup recommend --format json`. The detected project facts, the\nproposed config and the decisions behind it.",
+    ),
+    (
+        "cache-status",
+        &["CacheStatusOutput"],
+        "`fallow config cache status --format json`. The number of reusable audit\ncaches of the project in `found`.",
+    ),
+    (
+        "audit-cache-remove",
+        &["AuditCacheRemoveOutput"],
+        "`fallow config cache clear --format json`. The number of reusable audit\ncaches that the command found, removed and skipped.",
+    ),
+    (
+        "audit-cache-prune",
+        &["AuditCachePruneOutput"],
+        "`fallow config cache prune --format json`. The effective limits and the\ndecision for each cache entry.",
+    ),
+    (
+        "baselines-prune",
+        &["BaselinesPruneOutput"],
+        "`fallow config baselines prune --format json`. The stale entries of each\nbaseline file.",
+    ),
+    (
+        "plugin-check",
+        &["PluginCheckOutput"],
+        "`fallow config plugins --format json`. The external plugins, whether each one\nis active, and the result of its `manifestEntries` rules.",
+    ),
+    (
+        "rule-pack-init",
+        &["RulePackInitOutput"],
+        "`fallow config rule-pack init --format json`. The new rule pack file and the\nconfig change.",
+    ),
+    (
+        "rule-pack-list",
+        &["RulePackListOutput"],
+        "`fallow config rule-pack list --format json`. The configured rule packs and\ntheir rules.",
+    ),
+    (
+        "rule-pack-test",
+        &["RulePackTestOutput"],
+        "`fallow config rule-pack test --format json`. The findings that each rule of a\npack reports.",
+    ),
+    (
+        "resolved-run",
+        &["ResolvedRunView"],
+        "`fallow config show --resolved --format json`. The settings that a run would\nuse.",
+    ),
+    (
+        "guard",
+        &["GuardReport"],
+        "`fallow guard <files> --format json`. The rules that apply to each file before\nan edit.",
+    ),
+    (
+        "migrate-v4",
+        &["MigrateV4Output"],
+        "`fallow migrate v4 --format json`. The config and command changes from version\n3 to version 4.",
+    ),
+    (
+        "license-status",
+        &["LicenseStatusOutput"],
+        "`fallow license status --format json`. The state of the active license.",
+    ),
+    (
+        "license-activate",
+        &["LicenseStatusOutput"],
+        "`fallow license activate --format json`. The state after the activation. The\nsame fields as `license-status`.",
+    ),
+    (
+        "license-refresh",
+        &["LicenseStatusOutput"],
+        "`fallow license refresh --format json`. The state after the refresh. The same\nfields as `license-status`.",
+    ),
+    (
+        "license-deactivate",
+        &["LicenseStatusOutput"],
+        "`fallow license deactivate --format json`. The same fields as\n`license-status`, plus `removed`.",
+    ),
+    (
+        "cloud-login",
+        &["CloudLoginOutput"],
+        "`fallow cloud login --format json`. The result of the sign-in. Never holds a\ncredential.",
+    ),
+    (
+        "cloud-logout",
+        &["CloudLogoutOutput"],
+        "`fallow cloud logout --format json`. The result of the removal of the stored\ncredentials.",
+    ),
+    (
+        "telemetry-status",
+        &["TelemetryStatusOutput"],
+        "`fallow telemetry status --format json`. The telemetry state and the input\nthat decides it.",
+    ),
+    (
+        "telemetry-enable",
+        &["TelemetrySettingOutput"],
+        "`fallow telemetry enable --format json`. The new setting and its config file.",
+    ),
+    (
+        "telemetry-disable",
+        &["TelemetrySettingOutput"],
+        "`fallow telemetry disable --format json`. The same fields as\n`telemetry-enable`.",
+    ),
+    (
+        "telemetry-inspect",
+        &["TelemetryInspectOutput"],
+        "`fallow telemetry inspect --format json`. How to print the event of a run\nwithout a send.",
+    ),
+    (
+        "telemetry-inspect-example",
+        &["TelemetryInspectExampleOutput"],
+        "`fallow telemetry inspect --example --format json`. A sample event in\n`example`. Its fields follow `docs/telemetry.md`.",
+    ),
+    (
+        "feedback",
+        &["FeedbackOutput"],
+        "`fallow feedback --format json`. The delivery status of the message.",
+    ),
 ];
 
 /// Name the `kind` discriminator in the definition of each root envelope, so
 /// that a reader of one definition sees the field that the command prints.
 /// The property stays optional: an envelope nested in another envelope, such
 /// as the `check` block of bare `fallow`, prints no `kind`.
+///
+/// A definition that several commands share lists the kind of each command.
+/// `ResolvedRunView` holds `kind` as a typed field, so its derived schema
+/// requires the property and keeps that requirement.
 pub fn add_kind_properties(definitions: &mut Map<String, Value>) -> Result<(), String> {
-    for (kind, names, _) in FALLOW_OUTPUT_VARIANTS {
+    for (_, names, _) in FALLOW_OUTPUT_VARIANTS {
         for name in *names {
             let properties = definitions
                 .get_mut(*name)
                 .and_then(|schema| schema.get_mut("properties"))
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| format!("derived schema has no properties for `{name}`"))?;
-            properties.insert(
-                "kind".to_string(),
-                serde_json::json!({
-                    "type": "string",
-                    "const": kind,
-                    "description": format!(
-                        "Output discriminator. The root envelope always has the value `{kind}`. An envelope nested in another envelope has no `kind`."
-                    ),
-                }),
-            );
+            properties.insert("kind".to_string(), kind_property(&definition_kinds(name)));
         }
     }
     Ok(())
+}
+
+/// Each kind whose root branch lists the definition `name`, in table order.
+pub fn definition_kinds(name: &str) -> Vec<&'static str> {
+    FALLOW_OUTPUT_VARIANTS
+        .iter()
+        .filter(|(_, names, _)| names.contains(&name))
+        .map(|(kind, _, _)| *kind)
+        .collect()
+}
+
+fn kind_property(kinds: &[&str]) -> Value {
+    let nested = "An envelope nested in another envelope has no `kind`.";
+    match kinds {
+        [kind] => serde_json::json!({
+            "type": "string",
+            "const": kind,
+            "description": format!(
+                "Output discriminator. The root envelope always has the value `{kind}`. {nested}"
+            ),
+        }),
+        _ => serde_json::json!({
+            "type": "string",
+            "enum": kinds,
+            "description": format!(
+                "Output discriminator. The value names the command that printed the envelope. {nested}"
+            ),
+        }),
+    }
 }
 
 pub fn fallow_output_variant_schema(kind: &str, definitions: &[&str], description: &str) -> Value {

@@ -16,7 +16,7 @@ use crate::runtime_support::{AnalysisKind, GroupBy};
 mod min_occurrences;
 use crate::{doctor, flags, mutation_cli, security, similar_code_cli, viz};
 use fallow_engine::programmatic::decision_surface as audit_decision_surface;
-use min_occurrences::parse_min_occurrences;
+use min_occurrences::{parse_min_occurrences, parse_min_tokens};
 
 #[path = "cli_args_root.rs"]
 mod root_args;
@@ -32,6 +32,11 @@ pub use analysis::*;
 #[path = "cli_args_metrics.rs"]
 mod metrics;
 pub use metrics::*;
+
+fn parse_non_negative_usize(s: &str) -> Result<usize, String> {
+    s.parse::<usize>()
+        .map_err(|_| format!("`{s}` is not a non-negative integer"))
+}
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -76,13 +81,23 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<similar_code_cli::SimilarCodeSubcommand>,
         /// Minimum cosine similarity score for a candidate pair.
-        #[arg(long, value_name = "0..1")]
+        #[arg(long, value_name = "0..1", allow_negative_numbers = true)]
         threshold: Option<f64>,
         /// Minimum source lines per extracted function.
-        #[arg(long, value_name = "N")]
+        #[arg(
+            long,
+            value_name = "N",
+            allow_negative_numbers = true,
+            value_parser = parse_non_negative_usize
+        )]
         min_lines: Option<usize>,
         /// Maximum number of candidate pairs to display.
-        #[arg(long, value_name = "N")]
+        #[arg(
+            long,
+            value_name = "N",
+            allow_negative_numbers = true,
+            value_parser = parse_non_negative_usize
+        )]
         top: Option<usize>,
         /// Only report pairs involving these project-relative files (repeatable).
         #[arg(long, value_name = "PATH")]
@@ -220,7 +235,8 @@ pub enum Command {
     /// Security findings appear only under `fallow security`, never under bare
     /// `fallow` or `fallow audit`. Build-config and test files are excluded,
     /// and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored.
-    /// Supports `--root`, `--format` (`human`, `json`, `sarif`),
+    /// Supports `--root`, `--format` (`human`, `json`, `sarif`, `codeclimate`,
+    /// `github-annotations`, `github-summary`),
     /// `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`,
     /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`,
     /// `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.
@@ -233,7 +249,7 @@ pub enum Command {
     Report {
         /// Path to a JSON results file produced by `--format json`
         /// (`dead-code`, `architecture`, `duplication`, `health`, `audit`,
-        /// `security`, `fix`, or bare combined mode).
+        /// `audit-brief`, `security`, `fix`, or bare combined mode).
         #[arg(long, value_name = "PATH")]
         from: PathBuf,
         /// Scope the saved report to a JSON array of root-relative file paths.
@@ -554,7 +570,7 @@ pub enum TraceCli {
 /// Baseline kind selected by `fallow config baselines prune --only-analyses`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
-    /// Dead-code baseline (`baselines.dead_code`).
+    /// Dead-code baseline (`baselines.deadCode`).
     DeadCode,
     /// Health baseline (`baselines.health`).
     Health,
@@ -577,7 +593,7 @@ pub enum BaselinesCli {
     /// Remove baseline entries that match no current finding and tighten
     /// downgraded health severity buckets.
     ///
-    /// Reads the files configured under `baselines.dead_code`,
+    /// Reads the files configured under `baselines.deadCode`,
     /// `baselines.health`, and `baselines.duplication`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
@@ -605,7 +621,7 @@ pub enum BaselinesCli {
         )]
         only: Vec<BaselineKindArg>,
 
-        /// Dead-code baseline file to prune. Overrides `baselines.dead_code`.
+        /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
         #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         dead_code_baseline: Option<PathBuf>,
 

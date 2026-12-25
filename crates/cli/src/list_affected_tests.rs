@@ -121,9 +121,9 @@ pub(super) fn print_human(affected: &AffectedTests) {
         }
     } else {
         eprintln!(
-            "{} test {} reach the files changed since {}",
+            "{} test {} the files changed since {}",
             listing.test_count,
-            plural(listing.test_count, "file", "files"),
+            plural(listing.test_count, "file reaches", "files reach"),
             listing.base
         );
         for test in &listing.tests {
@@ -168,6 +168,7 @@ const fn reason_label(reason: FullRunReason) -> &'static str {
         FullRunReason::PackageManifest => "package manifest",
         FullRunReason::RunnerConfig => "runner config",
         FullRunReason::SetupFile => "test setup file",
+        FullRunReason::TestAlias => "test alias file",
         FullRunReason::EnvFile => "env file",
         FullRunReason::DeletedSource => "deleted source file",
         FullRunReason::UnresolvedImport => "unresolved import",

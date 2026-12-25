@@ -1,6 +1,7 @@
 //! Clap flags of `fallow coverage setup` and their mapping to a subcommand.
 
 use clap::Args;
+use fallow_config::OutputFormat;
 
 use crate::coverage::{CloudSetupArgs, CoverageSubcommand, SetupArgs};
 
@@ -80,17 +81,20 @@ pub struct CoverageSetupCli {
 
 impl CoverageSetupCli {
     /// The local setup flow, or the Fallow Cloud plan with `--cloud`.
-    pub fn to_subcommand(&self, explain: bool) -> CoverageSubcommand {
+    ///
+    /// `--json` and a selected JSON `output` print the same report.
+    pub fn to_subcommand(&self, explain: bool, output: OutputFormat) -> CoverageSubcommand {
+        let json = self.json || matches!(output, OutputFormat::Json);
         if !self.cloud {
             return CoverageSubcommand::Setup(fallow_types::flag_set!(SetupArgs {
                 YES: self.yes,
-                NON_INTERACTIVE: self.non_interactive || self.json,
-                JSON: self.json,
+                NON_INTERACTIVE: self.non_interactive || json,
+                JSON: json,
                 EXPLAIN: explain,
             }));
         }
         CoverageSubcommand::SetupCloud(CloudSetupArgs {
-            json: self.json,
+            json,
             explain,
             wait: self.wait,
             wait_timeout_secs: self.wait_timeout,

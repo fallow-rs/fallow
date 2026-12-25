@@ -204,6 +204,7 @@ fn manifest_location<'p>(
 /// The `package.json` keys that hold the inline config of a built-in plugin
 /// ([`PackageJson::inline_tool_config`]).
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
+    "auto",
     "babel",
     "browserslist",
     "commit-and-tag-version",
@@ -213,6 +214,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "lingui",
     "mocha",
     "nodemonConfig",
+    "nyc",
     "prettier",
     "release-it",
     "stylelint",
@@ -329,6 +331,14 @@ pub struct PackageJson {
     /// `dist/` for `svelte-package` libraries).
     #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
     pub svelte: Option<String>,
+    /// The `style` field: the stylesheet that a bundler loads for a CSS or Sass
+    /// import of the package.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub style: Option<String>,
+    /// The `sass` field: the stylesheet that a bundler loads for a Sass import
+    /// of the package, before `style`.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub sass: Option<String>,
     /// The `files` field: publish allowlist patterns. Non-array values become
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]
@@ -909,16 +919,42 @@ fn workspace_alias_name(spec: &str) -> Option<&str> {
 }
 
 /// The package name in an `npm:<name>@<range>` or `npm:<name>` dependency
-/// spec.
+/// spec. Yarn also writes `npm:<range>`, which names no other package.
 #[must_use]
 fn npm_alias_name(spec: &str) -> Option<&str> {
     let rest = spec.trim().strip_prefix("npm:")?;
+    if is_version_range(rest) {
+        return None;
+    }
     let separator = if let Some(scoped) = rest.strip_prefix('@') {
         scoped.find('@').map_or(rest.len(), |at| at + 1)
     } else {
         rest.find('@').unwrap_or(rest.len())
     };
     valid_package_name(&rest[..separator])
+}
+
+/// Whether `text` starts with a semver version or comparator, such as `^7`,
+/// `7.25.0-beta.1`, `1.x` or `*`. A package name can start with a digit
+/// (`7zip-bin`, `3-way-merge`).
+fn is_version_range(text: &str) -> bool {
+    if text.starts_with(['^', '~', '<', '>', '=', '*']) {
+        return true;
+    }
+    // `name@range` starts with a name.
+    if text.contains('@') {
+        return false;
+    }
+    let version = text.split_whitespace().next().unwrap_or_default();
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    // Only a full version can have a prerelease or a build suffix.
+    if let Some((release, _)) = version.split_once(['-', '+']) {
+        return release.split('.').count() == 3 && release.split('.').all(is_number);
+    }
+    version.starts_with(|first: char| first.is_ascii_digit())
+        && version
+            .split('.')
+            .all(|part| matches!(part, "x" | "X" | "*") || is_number(part))
 }
 
 /// `name` when it has the shape of a package name: `name` or `@scope/name`.
@@ -1803,6 +1839,12 @@ mod tests {
                     "bare": "npm:eslint",
                     "same": "npm:same@1.0.0",
                     "path": "npm:./local",
+                    "caret": "npm:^7.25.0",
+                    "exact": "npm:7.25.0-beta.1",
+                    "digit": "npm:7zip-bin",
+                    "digit-dash": "npm:3-way-merge",
+                    "digit-dash-version": "npm:3-way-merge@1.0.0",
+                    "union": "npm:7 || 8",
                     "bad-scope": "npm:@scope@1.0.0",
                     "workspace": "workspace:@scope/core@*"
                 }
@@ -1814,6 +1856,9 @@ mod tests {
             [
                 ("@typescript/native", "typescript"),
                 ("bare", "eslint"),
+                ("digit", "7zip-bin"),
+                ("digit-dash", "3-way-merge"),
+                ("digit-dash-version", "3-way-merge"),
                 ("plain", "left-pad"),
                 ("typescript", "@typescript/typescript6"),
             ]

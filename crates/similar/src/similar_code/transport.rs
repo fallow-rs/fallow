@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use fallow_engine::companion_install;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -101,8 +102,17 @@ fn discover_provider_from(
             return Ok(canonical);
         }
     }
-    if fallow_engine::companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
+    if companion_install::is_standalone_fallow_binary(Some(&current_exe)) {
         return Err(standalone_missing_provider(install_dir));
+    }
+    if project_root.is_some_and(|root| {
+        companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
+    }) {
+        return Err(format!(
+            "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With a global package store of pnpm, a direct call of `node_modules/.bin/fallow` does not find it. Run `{} similar-code status` instead.",
+            env!("CARGO_PKG_VERSION"),
+            companion_install::PNPM_EXEC_FALLOW,
+        ));
     }
     Err(format!(
         "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. For a project that has `fallow` as a devDependency, add the companion at the same version: `{project_command}`. For a global `fallow`, run `npm install --global fallow-similar-code@{version}`. For npx, start both packages together: `npx -p fallow@{version} -p fallow-similar-code@{version} fallow similar-code status`. The `fallow` npm launcher passes the signed companion binary to Fallow. Project-local executables and PATH are never searched.",
@@ -188,7 +198,7 @@ fn run_command_json<Response: DeserializeOwned>(
     timeout_result?;
     let status = status?;
     if !status.success() {
-        return Err(provider_exit_error(&status.to_string(), &stdout, &stderr));
+        return Err(provider_exit_error(status, &stdout, &stderr));
     }
     serde_json::from_slice(&stdout)
         .map_err(|error| format!("failed to parse similar-code provider response: {error}"))
@@ -589,14 +599,36 @@ struct SidecarErrorDetail {
     message: String,
 }
 
-fn provider_exit_error(status: &str, stdout: &[u8], stderr: &[u8]) -> String {
+fn describe_exit_status(status: std::process::ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("exited with code {code}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(signal) = status.signal() {
+            return format!("terminated by signal {signal}");
+        }
+    }
+    format!("exited with {status}")
+}
+
+fn provider_exit_error(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> String {
+    provider_exit_error_with_description(&describe_exit_status(status), stdout, stderr)
+}
+
+fn provider_exit_error_with_description(
+    exit_description: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> String {
     if let Ok(envelope) = serde_json::from_slice::<SidecarErrorEnvelope>(stdout)
         && envelope.protocol_version == WIRE_PROTOCOL_VERSION
         && envelope.kind == "similar-code-sidecar-error"
         && !envelope.error.message.trim().is_empty()
     {
         return format!(
-            "similar-code provider exited with status {status} ({}): {}",
+            "similar-code provider {exit_description} ({}): {}",
             envelope.error.code, envelope.error.message
         );
     }
@@ -607,9 +639,9 @@ fn provider_exit_error(status: &str, stdout: &[u8], stderr: &[u8]) -> String {
         .trim()
         .to_owned();
     if detail.is_empty() {
-        format!("similar-code provider exited with status {status}")
+        format!("similar-code provider {exit_description}")
     } else {
-        format!("similar-code provider exited with status {status}: {detail}")
+        format!("similar-code provider {exit_description}: {detail}")
     }
 }
 
@@ -841,8 +873,40 @@ mod tests {
         let stdout = br#"{"protocol_version":2,"kind":"similar-code-sidecar-error","error":{"code":"sidecar-error","message":"response header timed out","retryable":false}}"#;
 
         assert_eq!(
-            provider_exit_error("exit status: 2", stdout, b"generic stderr"),
-            "similar-code provider exited with status exit status: 2 (sidecar-error): response header timed out"
+            provider_exit_error_with_description("exited with code 2", stdout, b"generic stderr"),
+            "similar-code provider exited with code 2 (sidecar-error): response header timed out"
+        );
+    }
+
+    #[test]
+    fn provider_exit_formats_code_and_stderr_without_duplicate_status_wording() {
+        assert_eq!(
+            provider_exit_error_with_description("exited with code 1", b"", b""),
+            "similar-code provider exited with code 1"
+        );
+        assert_eq!(
+            provider_exit_error_with_description("exited with code 1", b"", b"model cache corrupt"),
+            "similar-code provider exited with code 1: model cache corrupt"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn describe_exit_status_formats_exit_codes_and_signals_cleanly() {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        let exit_one = std::process::ExitStatus::from_raw(1 << 8);
+        assert_eq!(describe_exit_status(exit_one), "exited with code 1");
+        assert_eq!(
+            provider_exit_error(exit_one, b"", b"boom"),
+            "similar-code provider exited with code 1: boom"
+        );
+
+        let sigkill = std::process::ExitStatus::from_raw(9);
+        assert_eq!(describe_exit_status(sigkill), "terminated by signal 9");
+        assert_eq!(
+            provider_exit_error(sigkill, b"", b""),
+            "similar-code provider terminated by signal 9"
         );
     }
 }

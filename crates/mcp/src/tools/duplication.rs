@@ -17,7 +17,8 @@ use super::{
         call_cancellation, non_empty_string, run_api_blocking, shared_params, typed_tool_result,
         workspace_patterns_from_param,
     },
-    duplication_mode_from_param, min_occurrences_from_param,
+    duplication_mode_from_param, duplication_threshold_from_param, min_occurrences_from_param,
+    min_tokens_from_param,
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
 
@@ -77,10 +78,10 @@ pub(super) fn duplication_options_from_params(
         },
         mode: duplication_mode_from_param(params.mode.as_deref())?,
         near: params.near,
-        min_tokens: params.min_tokens.map(|value| value as usize),
+        min_tokens: min_tokens_from_param(params.min_tokens)?,
         min_lines: params.min_lines.map(|value| value as usize),
         min_occurrences: min_occurrences_from_param(params.min_occurrences)?,
-        threshold: params.threshold,
+        threshold: duplication_threshold_from_param(params.threshold)?,
         skip_local: params.skip_local,
         ignore_symlinks: params.ignore_symlinks,
         cross_language: params.cross_language,
@@ -102,7 +103,7 @@ mod tests {
         let params = FindDuplicationParams {
             root: Some(String::new()),
             config: Some(String::new()),
-            mode: Some("semantic".to_string()),
+            mode: Some("loose".to_string()),
             near: Some(true),
             workspace: Some("apps/web".to_string()),
             min_tokens: Some(12),
@@ -145,12 +146,25 @@ mod tests {
     #[test]
     fn api_path_reuses_cli_validation_for_bad_mode() {
         let params = FindDuplicationParams {
-            mode: Some("SEMANTIC".to_string()),
+            mode: Some("LOOSE".to_string()),
             ..FindDuplicationParams::default()
         };
         let err = duplication_options_from_params(&params, None, EnvSnapshot::capture())
             .expect_err("invalid mode");
-        assert!(err.contains("Invalid mode"));
+        assert!(err.contains("Invalid mode"), "{err}");
+
+        let removed = FindDuplicationParams {
+            mode: Some("SEMANTIC".to_string()),
+            ..FindDuplicationParams::default()
+        };
+        let err = duplication_options_from_params(&removed, None, EnvSnapshot::capture())
+            .expect_err("removed v3 mode");
+        assert!(
+            err.contains(
+                "was removed in v4. Use loose (set normalization.consistentIdentifiers: false to keep v3 matches)."
+            ),
+            "{err}"
+        );
     }
 
     #[test]
@@ -233,6 +247,34 @@ mod tests {
         };
         let json = typed_result_json(run_find_duplication(params).await);
         assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
+    }
+
+    #[test]
+    fn duplication_threshold_params_reject_non_finite_and_out_of_range() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 101.0] {
+            let params = FindDuplicationParams {
+                threshold: Some(invalid),
+                ..FindDuplicationParams::default()
+            };
+            let err = duplication_options_from_params(&params, None, EnvSnapshot::capture())
+                .expect_err(&format!("threshold {invalid:?} must fail"));
+            assert!(
+                err.contains("between 0 and 100"),
+                "unexpected error for {invalid:?}: {err}"
+            );
+        }
+
+        let neg_zero = duplication_options_from_params(
+            &FindDuplicationParams {
+                threshold: Some(-0.0),
+                ..FindDuplicationParams::default()
+            },
+            None,
+            EnvSnapshot::capture(),
+        )
+        .expect("-0.0 must succeed");
+        assert_eq!(neg_zero.threshold, Some(0.0));
+        assert!(!neg_zero.threshold.unwrap().is_sign_negative());
     }
 }
 

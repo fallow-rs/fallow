@@ -1,6 +1,6 @@
 {
   "name": "fallow-type-aware",
-  "version": "3.59.1",
+  "version": "4.0.1",
   "description": "Optional TypeScript-Go semantic refinement sidecar for Fallow",
   "license": "MIT",
   "repository": {

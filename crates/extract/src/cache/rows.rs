@@ -232,6 +232,7 @@ fn cached_exports_to_module(exports: Vec<CachedExport>) -> Vec<crate::ExportInfo
                         is_protected: member.is_protected,
                         is_static: member.is_static,
                         pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                        is_declaration_only: member.is_declaration_only,
                     })
                     .collect(),
             );
@@ -283,7 +284,7 @@ fn cached_imports_to_module(imports: Vec<CachedImport>) -> Vec<crate::ImportInfo
             )
             .with_type_only(import.is_type_only)
             .with_type_only_star(import.is_type_only_star)
-            .with_style(import.from_style)
+            .with_style(import.style)
         })
         .collect()
 }
@@ -557,6 +558,7 @@ fn module_exports_to_cached(exports: &[crate::ExportInfo]) -> Vec<CachedExport<&
                     is_protected: member.is_protected,
                     is_static: member.is_static,
                     pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                    is_declaration_only: member.is_declaration_only,
                 })
                 .collect(),
             super_class: export.super_class(),
@@ -575,7 +577,7 @@ fn module_imports_to_cached(imports: &[crate::ImportInfo]) -> Vec<CachedImport<&
                 local_name: import.explicit_local_name(),
                 is_type_only: import.is_type_only,
                 is_type_only_star: import.is_type_only_star,
-                from_style: import.from_style,
+                style: import.style,
                 kind,
                 span_start: import.span.start,
                 span_end: import.span.end,

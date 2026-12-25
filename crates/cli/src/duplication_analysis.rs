@@ -159,6 +159,23 @@ pub(super) fn unfiltered_for_health(
     })
 }
 
+pub(super) fn result_flags(
+    opts: &DuplicationOptions<'_>,
+    ignore_imports: bool,
+    reuses_files: bool,
+) -> super::DuplicationResultFlags {
+    fallow_types::flag_set!(super::DuplicationResultFlags {
+        IGNORE_IMPORTS: ignore_imports,
+        REUSES_FILES: reuses_files,
+        EXPLAIN_SKIPPED: opts.flags.contains(DuplicationFlags::EXPLAIN_SKIPPED),
+        INCLUDE_FRAGMENTS: opts.flags.contains(DuplicationFlags::INCLUDE_FRAGMENTS),
+        FAIL_ON_STALE_BASELINE: opts
+            .flags
+            .contains(DuplicationFlags::FAIL_ON_STALE_BASELINE),
+        FAIL_ON_FINDINGS: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
+    })
+}
+
 /// Count all errors before the display limit removes any groups.
 pub(super) fn measure_clones(
     report: &mut super::DuplicationReport,
@@ -183,12 +200,14 @@ pub(super) fn measure_clones(
     clones
 }
 
-/// The diagnostics of a duplication walk, with each `duplication.ignore` glob
-/// that matches no file. A run that reuses the discovery of the dead-code
-/// pass takes neither: the dead-code section states them.
-pub(super) fn session_workspace_diagnostics(
+/// The diagnostics of a duplication walk, with each file that the detector
+/// could not read or parse and each `duplication.ignore` glob that matches no
+/// file. A run that reuses the discovery of the dead-code pass takes none of
+/// them: the dead-code section states them.
+pub(super) fn session_diagnostics(
     session: &fallow_engine::programmatic::AnalysisSession,
     opts: &DuplicationOptions<'_>,
+    analysis: &fallow_engine::duplication::DuplicationAnalysis,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     let mut diagnostics = session.workspace_diagnostics().to_vec();
     diagnostics.extend(
@@ -204,6 +223,7 @@ pub(super) fn session_workspace_diagnostics(
             session.files(),
         ),
     );
+    diagnostics.extend(analysis.source_problems.report(session.config()));
     diagnostics
 }
 

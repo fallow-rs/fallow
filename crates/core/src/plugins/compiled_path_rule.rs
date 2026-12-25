@@ -15,11 +15,11 @@ struct CompiledExcludes {
     globs: Vec<fallow_config::PathMatcher>,
     regexes: Vec<Regex>,
     segment_regexes: Vec<Regex>,
+    required_globs: Vec<fallow_config::PathMatcher>,
 }
 
-/// The exclude lists of a path rule: globs, path regexes and segment
-/// regexes.
-type ExcludeKey = (Vec<String>, Vec<String>, Vec<String>);
+/// The exclude and required-glob lists of a path rule.
+type ExcludeKey = (Vec<String>, Vec<String>, Vec<String>, Vec<String>);
 
 /// Compiled exclude lists, by their text. One cache serves the rules of one
 /// compile pass, so each distinct exclude list compiles once.
@@ -34,6 +34,7 @@ impl ExcludeCache {
             rule.exclude_globs.clone(),
             rule.exclude_regexes.clone(),
             rule.exclude_segment_regexes.clone(),
+            rule.required_globs.clone(),
         );
         if let Some(compiled) = self.compiled.get(&key) {
             return Arc::clone(compiled);
@@ -46,6 +47,7 @@ impl ExcludeCache {
                 rule_kind,
                 &rule.pattern,
             ),
+            required_globs: compile_excluded_globs(&rule.required_globs, rule_kind, &rule.pattern),
         });
         self.compiled.insert(key, Arc::clone(&compiled));
         compiled
@@ -56,12 +58,13 @@ impl ExcludeCache {
     }
 
     pub(crate) fn empty_rule_excludes(&mut self) -> RuleExcludes {
-        let key: ExcludeKey = (Vec::new(), Vec::new(), Vec::new());
+        let key: ExcludeKey = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let compiled = self.compiled.entry(key).or_insert_with(|| {
             Arc::new(CompiledExcludes {
                 globs: Vec::new(),
                 regexes: Vec::new(),
                 segment_regexes: Vec::new(),
+                required_globs: Vec::new(),
             })
         });
         RuleExcludes(Arc::clone(compiled))
@@ -185,6 +188,7 @@ impl CompiledExcludes {
         self.globs.iter().any(|glob| glob.is_match(path))
             || self.regexes.iter().any(|regex| regex.is_match(path))
             || matches_segment_regex(path, &self.segment_regexes)
+            || !self.required_globs.iter().all(|glob| glob.is_match(path))
     }
 }
 

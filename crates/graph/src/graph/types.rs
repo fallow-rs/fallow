@@ -1315,6 +1315,7 @@ mod tests {
             is_protected: true,
             is_static: false,
             pairs_with_symbol_dispose: false,
+            is_declaration_only: false,
         }]);
         let tracked = ReferencePathId::from_index(0);
         export.push_reference(reference, Some(tracked));

@@ -168,6 +168,7 @@ impl DuplicationRequest for CrossReferenceDuplication<'_> {
 fn run_typed_duplication(
     options: &DuplicationOptions,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
+    crate::programmatic::validate_duplication_threshold(options.threshold)?;
     if options.top.is_some() && options.analysis.gates.group_by.is_some() {
         return Err(fallow_output::ProgrammaticError::new(
             "--top and --group-by cannot be combined on duplication",
@@ -190,7 +191,7 @@ fn run_typed_duplication(
                 explicit_dead_code: None,
             },
         )?;
-        run_duplication_inner(options, &resolved, &run, true)
+        run_duplication_inner(options, &resolved, &run)
     })
 }
 
@@ -201,16 +202,16 @@ pub(super) fn run_duplication_in_context(
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
-    resolved.install(|| run_duplication_inner(options, resolved, run, false))
+    resolved.install(|| run_duplication_inner(options, resolved, run))
 }
 
-/// With `standalone`, the output also states each `duplication.ignore` glob
-/// that matches no file. In an audit run, the dead-code section states them.
+/// Run duplication on its own session. The output also states each
+/// `duplication.ignore` glob that matches no file, because an audit or a
+/// combined run can have no dead-code section that states them (issue #7028).
 fn run_duplication_inner(
     options: &DuplicationOptions,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
-    standalone: bool,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -218,14 +219,9 @@ fn run_duplication_inner(
     super::dead_code::resolve_package_map_before_analysis(resolved, &session)?;
     let mut result =
         run_duplication_with_session(options, resolved, &session, run.command(), start)?;
-    if standalone {
-        result.output.workspace_diagnostics.extend(
-            crate::ignore_list_notes::duplication_ignore_diagnostics(
-                session.config(),
-                session.files(),
-            ),
-        );
-    }
+    result.output.workspace_diagnostics.extend(
+        crate::ignore_list_notes::duplication_ignore_diagnostics(session.config(), session.files()),
+    );
     Ok(result)
 }
 
@@ -237,7 +233,7 @@ pub(super) fn run_duplication_with_session(
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.ensure_not_cancelled("duplication detection")?;
-    let duplication_config = build_duplication_config(options, &session.config().duplication);
+    let duplication_config = build_duplication_config(options, &session.config().duplication)?;
     let changed_files = changed_files_for_run(resolved)?;
     let global_files = changed_files.as_ref();
     let change_scope =
@@ -267,6 +263,7 @@ pub(super) fn run_duplication_with_session(
             ignored_clone_groups: analysis.ignored_clone_groups,
             default_ignore_skips: analysis.default_ignore_skips,
             focused_on_changed_files: global_files.is_some(),
+            source_problems: analysis.source_problems,
         },
         &change_scope,
         start,
@@ -285,6 +282,8 @@ pub(super) struct DuplicationRunReport {
     pub default_ignore_skips: crate::duplication::DefaultIgnoreSkips,
     /// True when a changed-file set selected the focused detection.
     pub focused_on_changed_files: bool,
+    /// Files that the run could not read or fully parse.
+    pub source_problems: crate::results::DuplicationSourceProblems,
 }
 
 pub(super) fn run_duplication_report_with_session(
@@ -297,7 +296,7 @@ pub(super) fn run_duplication_report_with_session(
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let mut report = run_report.report;
     // Compare all detected groups before severity, scope and display filters.
-    let duplication_config = build_duplication_config(options, &session.config().duplication);
+    let duplication_config = build_duplication_config(options, &session.config().duplication)?;
     let baseline_staleness = apply_run_duplication_baseline(
         &mut report,
         resolved,
@@ -317,6 +316,7 @@ pub(super) fn run_duplication_report_with_session(
         session.root(),
     );
     let mut workspace_diagnostics = duplication_diagnostics(session, options);
+    workspace_diagnostics.extend(run_report.source_problems.report(session.config()));
     let clones = crate::duplication::measure_clones(
         &mut report,
         session.config(),
@@ -434,7 +434,7 @@ fn apply_run_duplication_baseline(
     focused_on_changed_files: bool,
     config: &fallow_config::DuplicationConfig,
 ) -> ProgrammaticResult<Option<fallow_output::BaselineStaleness>> {
-    use crate::baseline::{BaselineKind, LoadedBaselineFacts};
+    use crate::baseline::BaselineKind;
 
     let Some(baseline) = resolved.baseline(BaselineKind::Duplication) else {
         return Ok(None);
@@ -465,23 +465,24 @@ fn apply_run_duplication_baseline(
     .map_err(|position| {
         fallow_output::ProgrammaticError::new(
             format!(
-                "failed to apply duplication baseline {}: {position}",
-                path.display()
+                "failed to apply duplication baseline {}: {}",
+                path.display(),
+                crate::baseline::BaselineFile::with_migration_path(
+                    &position,
+                    path,
+                    session.root(),
+                    resolved.config_path().as_deref(),
+                )
             ),
             2,
         )
         .with_code("FALLOW_BASELINE_INVALID")
         .with_context("baseline")
     })?;
-    Ok(Some(applied.staleness.to_loaded_envelope(
+    Ok(Some(applied.staleness.to_envelope(
         0,
-        LoadedBaselineFacts {
-            scope_reasons: applied.scope_reasons,
-            unrecognised_format: false,
-            saved_by: None,
-            legacy_keys: false,
-            source: Some(baseline.source),
-        },
+        applied.scope_reasons,
+        Some(baseline.source),
     )))
 }
 
@@ -497,7 +498,7 @@ pub(super) fn load_duplication_session(
         duplication: Some(build_duplication_config(
             options,
             &duplication.config().duplication,
-        )),
+        )?),
         ..Default::default()
     });
     Ok(super::dead_code::attach_cancellation(session, resolved))
@@ -508,19 +509,22 @@ pub(super) fn load_duplication_session(
 pub(super) fn build_duplication_config(
     options: &DuplicationOptions,
     config: &DuplicationConfig,
-) -> DuplicationConfig {
-    config.merged_for_selected_run(&fallow_config::DuplicationInputs {
-        mode: options.mode,
-        near: options.near,
-        min_tokens: options.min_tokens,
-        min_lines: options.min_lines,
-        min_occurrences: options.min_occurrences,
-        threshold: options.threshold,
-        skip_local: options.skip_local,
-        cross_language: options.cross_language,
-        ignore_imports: options.ignore_imports,
-        ignore_symlinks: options.ignore_symlinks,
-    })
+) -> ProgrammaticResult<DuplicationConfig> {
+    let threshold = crate::programmatic::validate_duplication_threshold(options.threshold)?;
+    Ok(
+        config.merged_for_selected_run(&fallow_config::DuplicationInputs {
+            mode: options.mode,
+            near: options.near,
+            min_tokens: options.min_tokens,
+            min_lines: options.min_lines,
+            min_occurrences: options.min_occurrences,
+            threshold,
+            skip_local: options.skip_local,
+            cross_language: options.cross_language,
+            ignore_imports: options.ignore_imports,
+            ignore_symlinks: options.ignore_symlinks,
+        }),
+    )
 }
 
 fn duplication_groups(
@@ -619,9 +623,100 @@ mod tests {
             ..DuplicationOptions::default()
         };
 
-        let merged = build_duplication_config(&options, &config);
+        let merged = build_duplication_config(&options, &config).expect("valid config");
 
         assert!(!merged.near);
         assert_eq!(merged.ignored_clones, config.ignored_clones);
+    }
+
+    #[test]
+    fn programmatic_duplication_rejects_invalid_threshold_and_normalizes_neg_zero() {
+        let project = tempfile::tempdir().expect("project");
+        std::fs::write(
+            project.path().join("a.ts"),
+            "export function ok() { return 1; }\n",
+        )
+        .expect("write");
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 101.0] {
+            let options = DuplicationOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                threshold: Some(invalid),
+                ..Default::default()
+            };
+            let err =
+                run_duplication(&options).expect_err(&format!("threshold {invalid:?} must fail"));
+            assert_eq!(err.exit_code, 2, "threshold {invalid:?}: {err:?}");
+
+            let combined = crate::programmatic::CombinedOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                duplication_options: DuplicationOptions {
+                    threshold: Some(invalid),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let combined_err = crate::programmatic::run_combined(&combined)
+                .expect_err(&format!("combined threshold {invalid:?} must fail"));
+            assert_eq!(
+                combined_err.exit_code, 2,
+                "combined threshold {invalid:?}: {combined_err:?}"
+            );
+
+            let trace = crate::programmatic::TraceCloneOptions {
+                duplication: DuplicationOptions {
+                    analysis: crate::programmatic::AnalysisOptions {
+                        root: Some(project.path().to_owned()),
+                        ..Default::default()
+                    },
+                    threshold: Some(invalid),
+                    ..Default::default()
+                },
+                target: crate::programmatic::TraceCloneTarget::Location {
+                    file: "a.ts".to_owned(),
+                    line: 1,
+                },
+            };
+            let trace_err = crate::programmatic::run_trace_clone(&trace)
+                .expect_err(&format!("trace_clone threshold {invalid:?} must fail"));
+            assert_eq!(
+                trace_err.exit_code, 2,
+                "trace_clone threshold {invalid:?}: {trace_err:?}"
+            );
+        }
+
+        for valid in [0.0, -0.0, 100.0] {
+            let options = DuplicationOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                threshold: Some(valid),
+                ..Default::default()
+            };
+            let output = run_duplication(&options)
+                .unwrap_or_else(|err| panic!("threshold {valid:?} must succeed: {err:?}"));
+            let gate = output
+                .output
+                .gate_outcomes
+                .as_ref()
+                .expect("gate outcomes")
+                .get(&fallow_output::GateName::DuplicationThreshold)
+                .expect("duplication-threshold gate");
+            let expected = if valid == 0.0 { 0.0 } else { valid };
+            assert_eq!(gate.threshold, Some(expected));
+            if valid == 0.0 {
+                assert!(
+                    !gate.threshold.unwrap().is_sign_negative(),
+                    "-0.0 must normalize to 0.0"
+                );
+            }
+        }
     }
 }

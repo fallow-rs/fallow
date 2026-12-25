@@ -84,6 +84,7 @@ fn make_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(
         root,

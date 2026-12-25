@@ -9,7 +9,6 @@ use rustc_hash::FxHashSet;
 
 fn make_external(name: &str, enablers: &[&str], config_patterns: &[&str]) -> ExternalPluginDef {
     ExternalPluginDef {
-        schema: None,
         name: name.to_string(),
         detection: None,
         enablers: enablers.iter().map(|s| (*s).to_string()).collect(),
@@ -22,6 +21,7 @@ fn make_external(name: &str, enablers: &[&str], config_patterns: &[&str]) -> Ext
         tooling_dependencies: Vec::new(),
         used_exports: Vec::new(),
         used_class_members: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -237,7 +237,6 @@ fn discovery_hidden_dirs_empty_without_router_plugins() {
 #[test]
 fn external_plugin_detected_by_enablers() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "my-framework".to_string(),
         detection: None,
         enablers: vec!["my-framework".to_string()],
@@ -250,6 +249,7 @@ fn external_plugin_detected_by_enablers() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["my-framework"]);
@@ -271,7 +271,6 @@ fn external_plugin_detected_by_enablers() {
 #[test]
 fn external_plugin_not_detected_when_dep_missing() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "my-framework".to_string(),
         detection: None,
         enablers: vec!["my-framework".to_string()],
@@ -284,6 +283,7 @@ fn external_plugin_not_detected_when_dep_missing() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["react"]);
@@ -300,7 +300,6 @@ fn external_plugin_not_detected_when_dep_missing() {
 #[test]
 fn external_plugin_detection_any_combinator() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "any-plugin".to_string(),
         detection: Some(PluginDetection::Any {
             conditions: vec![
@@ -322,6 +321,7 @@ fn external_plugin_detection_any_combinator() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["pkg-b"]);
@@ -332,7 +332,6 @@ fn external_plugin_detection_any_combinator() {
 #[test]
 fn external_plugin_without_enablers_or_detection_stays_inactive() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "orphan-plugin".to_string(),
         detection: None,
         enablers: vec![],
@@ -345,6 +344,7 @@ fn external_plugin_without_enablers_or_detection_stays_inactive() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["anything"]);
@@ -394,7 +394,6 @@ fn sveltekit_contributes_path_aliases() {
 #[test]
 fn external_plugin_detection_overrides_enablers() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "priority-test".to_string(),
         detection: Some(PluginDetection::Dependency {
             package: "pkg-x".to_string(),
@@ -409,6 +408,7 @@ fn external_plugin_detection_overrides_enablers() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["pkg-y"]);
@@ -422,7 +422,6 @@ fn external_plugin_detection_overrides_enablers() {
 #[test]
 fn external_plugin_config_patterns_added_to_always_used() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "cfg-plugin".to_string(),
         detection: None,
         enablers: vec!["cfg-dep".to_string()],
@@ -435,6 +434,7 @@ fn external_plugin_config_patterns_added_to_always_used() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["cfg-dep"]);
@@ -455,7 +455,6 @@ fn external_plugin_config_patterns_added_to_always_used() {
 #[test]
 fn external_plugin_nested_any_inside_all() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "nested-plugin".to_string(),
         detection: Some(PluginDetection::All {
             conditions: vec![
@@ -484,6 +483,7 @@ fn external_plugin_nested_any_inside_all() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext.clone()]);
     let pkg = make_pkg(&["required-dep", "optional-b"]);
@@ -507,7 +507,6 @@ fn external_plugin_nested_any_inside_all() {
 #[test]
 fn external_plugin_detection_file_exists_against_discovered() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "file-check".to_string(),
         detection: Some(PluginDetection::FileExists {
             pattern: "src/special.ts".to_string(),
@@ -522,6 +521,7 @@ fn external_plugin_detection_file_exists_against_discovered() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = PackageJson::default();
@@ -536,7 +536,6 @@ fn external_plugin_detection_file_exists_against_discovered() {
 #[test]
 fn external_plugin_detection_file_exists_no_match() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "file-miss".to_string(),
         detection: Some(PluginDetection::FileExists {
             pattern: "src/nonexistent.ts".to_string(),
@@ -551,6 +550,7 @@ fn external_plugin_detection_file_exists_no_match() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = PackageJson::default();
@@ -602,10 +602,12 @@ fn check_plugin_detection_any_empty_conditions() {
 
 #[test]
 fn process_config_result_merges_all_fields() {
+    let self_contained = super::super::ProductionOutputBundling::SelfContained;
     let mut aggregated = AggregatedPluginResult::default();
     let config_result = PluginResult {
         entry_patterns: vec![path_rule("src/routes/**/*.ts")],
         replace_entry_patterns: false,
+        empty_entry_patterns: EmptyEntryPatterns::KeepDefaults,
         accumulate_config_entry_patterns: false,
         replace_used_export_rules: false,
         used_exports: vec![used_export_rule("src/routes/**/*.ts", &["loader"])],
@@ -616,11 +618,15 @@ fn process_config_result_merges_all_fields() {
         required_dependencies: vec![],
         always_used_files: vec!["setup.ts".to_string()],
         path_aliases: vec![],
+        scoped_path_aliases: vec![],
         wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],
+        marked_files: vec![],
+        test_alias_files: vec![PathBuf::from("/project/test/mock.ts")],
         fixture_patterns: vec![],
         scss_include_paths: vec![],
+        style_load_paths: vec![],
         static_dir_mappings: vec![],
         framework_static_dir_mappings: vec![],
         provided_dependencies: vec![],
@@ -631,10 +637,7 @@ fn process_config_result_merges_all_fields() {
         tsconfig_jsx_dirs: Vec::new(),
         tsconfig_references: Vec::new(),
         web_server_app_dirs: Vec::new(),
-        production_output_bundling: vec![(
-            String::new(),
-            super::super::ProductionOutputBundling::SelfContained,
-        )],
+        production_output_bundling: vec![(String::new(), self_contained)],
     };
     process_config_result("test-plugin", config_result, &mut aggregated, None).unwrap();
 
@@ -676,6 +679,13 @@ fn process_config_result_merges_all_fields() {
     assert_eq!(aggregated.discovered_always_used[0].0, "setup.ts");
     assert_eq!(aggregated.discovered_always_used[0].1, "test-plugin");
 
+    assert_eq!(
+        aggregated.test_alias_files,
+        [(
+            PathBuf::from("/project/test/mock.ts"),
+            "test-plugin".to_string()
+        )]
+    );
     assert_eq!(aggregated.setup_files.len(), 1);
     assert_eq!(
         aggregated.setup_files[0].0,
@@ -1120,7 +1130,6 @@ fn process_static_patterns_populates_all_fields() {
 #[test]
 fn external_plugin_multiple_used_exports() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "multi-ue".to_string(),
         detection: None,
         enablers: vec!["multi-dep".to_string()],
@@ -1142,6 +1151,7 @@ fn external_plugin_multiple_used_exports() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let registry = PluginRegistry::new(vec![ext]);
     let pkg = make_pkg(&["multi-dep"]);
@@ -1570,7 +1580,6 @@ fn run_workspace_fast_resolves_config_from_workspace_relative_paths() {
 #[test]
 fn process_external_plugins_prefix_enabler_requires_slash() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "prefix-strict".to_string(),
         detection: None,
         enablers: vec!["@org/".to_string()],
@@ -1583,6 +1592,7 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@organism".to_string()];
@@ -1596,7 +1606,6 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
 #[test]
 fn process_external_plugins_prefix_enabler_matches_scoped() {
     let ext = ExternalPluginDef {
-        schema: None,
         name: "prefix-match".to_string(),
         detection: None,
         enablers: vec!["@org/".to_string()],
@@ -1609,6 +1618,7 @@ fn process_external_plugins_prefix_enabler_matches_scoped() {
         used_class_members: vec![],
         entry_point_role: Some(fallow_config::EntryPointRole::Runtime),
         manifest_entries: Vec::new(),
+        ..Default::default()
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@org/core".to_string()];
@@ -2671,20 +2681,24 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../../outside/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../shared/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
     ];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &package,
-        &project,
-        "packages/web",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &package,
+        project_root: &project,
+        ws_prefix: "packages/web",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result
@@ -2723,15 +2737,18 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
     let config_files = [scripts::BinaryConfigFile {
         binary: "vitest".to_string(),
         path: "vitest.e2e.config.ts".to_string(),
+        tsc_emit_override: scripts::TscEmitOverride::None,
     }];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &project,
-        &project,
-        "",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &project,
+        project_root: &project,
+        ws_prefix: "",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result

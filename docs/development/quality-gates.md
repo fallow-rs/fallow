@@ -764,18 +764,19 @@ This is the line-count tolerance of `fallow audit`. A comment line and a blank
 line count as lines.
 
 `scripts/hook-file-length.sh` runs the audit. It uses
-`target/debug/fallow` when it exists, else a `fallow` on the `PATH`. When it
-finds no binary or no base ref, it prints a note and passes, because CI still
-runs the check:
+`target/debug/fallow` when it exists, else a `fallow` on the `PATH`. It uses
+the `fallow` on the `PATH` only when its major version is the major version in
+`Cargo.toml`. When it finds no usable binary or no base ref, it prints a note
+and passes, because CI still runs the check:
 
 ```bash
 fallow audit --config scripts/fallow-file-length.json --base <merge-base> --no-css --quiet
 ```
 
 The script gives the merge base of `HEAD` and the ref to `--base`, not the
-ref. `fallow audit` reads the base files at the commit that `--base` names.
-When the base branch removed lines from a long file after the branch started,
-a compare with the ref shows growth that the branch did not add.
+ref. An installed `fallow` of version 4.0.1 or older reads the base files at
+the ref itself. When the base branch removed lines from a long file after the
+branch started, such a compare shows growth that the branch did not add.
 
 - The `file-length` pre-commit step compares the working tree with `HEAD`.
   It reads the working tree, not the staged blob.

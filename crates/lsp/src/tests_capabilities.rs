@@ -175,3 +175,59 @@ fn client_capabilities_support_workspace_diagnostic_refresh() {
 
     assert!(client_supports_workspace_diagnostic_refresh(&capabilities));
 }
+
+#[test]
+fn default_client_capabilities_do_not_support_code_lens_refresh() {
+    assert!(!client_supports_code_lens_refresh(
+        &ClientCapabilities::default()
+    ));
+}
+
+#[test]
+fn client_capabilities_support_code_lens_refresh() {
+    let capabilities: ClientCapabilities = serde_json::from_value(json!({
+        "workspace": {
+            "codeLens": {
+                "refreshSupport": true
+            }
+        }
+    }))
+    .expect("workspace.codeLens.refreshSupport should deserialize");
+
+    assert!(client_supports_code_lens_refresh(&capabilities));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unadvertised_refresh_requests_are_not_sent() {
+    let (service, mut socket) = initialized_backend(json!({})).await;
+    let backend = service.inner();
+    backend.client_pulls.store(true, Ordering::SeqCst);
+
+    backend.spawn_code_lens_refresh();
+    backend.spawn_diagnostic_refresh();
+    backend
+        .refresh_diagnostics()
+        .await
+        .expect("refresh_diagnostics ok");
+
+    let messages = drain_client_messages(&mut socket).await;
+    assert_eq!(count_method(&messages, "workspace/codeLens/refresh"), 0);
+    assert_eq!(count_method(&messages, "workspace/diagnostic/refresh"), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn advertised_code_lens_refresh_is_sent_independently_of_diagnostics() {
+    let (service, mut socket) = initialized_backend(json!({
+        "workspace": { "codeLens": { "refreshSupport": true } }
+    }))
+    .await;
+    let backend = service.inner();
+    backend.client_pulls.store(true, Ordering::SeqCst);
+
+    backend.spawn_code_lens_refresh();
+    backend.spawn_diagnostic_refresh();
+
+    let messages = drain_client_messages(&mut socket).await;
+    assert_eq!(count_method(&messages, "workspace/codeLens/refresh"), 1);
+    assert_eq!(count_method(&messages, "workspace/diagnostic/refresh"), 0);
+}

@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{PathMatcher, ResolvedConfig, Severity};
+use fallow_config::{ConfigGlobs, ResolvedConfig, Severity};
 
 use fallow_output::{
     DiffRiskFinding, DiffRiskReport, DiffRiskRule, PolicyChangeClassification, WeakenedTestKind,
@@ -119,9 +119,9 @@ pub struct TrustedScan<'a> {
 
 struct TrustedRule {
     name: String,
-    allowed: Vec<PathMatcher>,
-    files: Vec<PathMatcher>,
-    exclude: Vec<PathMatcher>,
+    allowed: ConfigGlobs,
+    files: ConfigGlobs,
+    exclude: ConfigGlobs,
     zones: Vec<String>,
 }
 
@@ -135,28 +135,15 @@ impl TrustedRule {
                 .classify_zone(&text)
                 .is_some_and(|zone| self.zones.iter().any(|name| name == zone))
         };
-        self.allowed
-            .iter()
-            .any(|matcher| matcher.is_match(relative))
-            && (self.files.is_empty()
-                || self.files.iter().any(|matcher| matcher.is_match(relative)))
-            && !self
-                .exclude
-                .iter()
-                .any(|matcher| matcher.is_match(relative))
+        self.allowed.is_match(relative)
+            && (self.files.is_empty() || self.files.is_match(relative))
+            && !self.exclude.is_match(relative)
             && zone_ok
     }
 }
 
-fn compile_globs(patterns: &[String]) -> Vec<PathMatcher> {
-    patterns
-        .iter()
-        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
-        .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
-        .collect()
-}
-
 fn trusted_rules(config: &ResolvedConfig) -> Vec<TrustedRule> {
+    let below_base = &config.path_below_config_base();
     config
         .rule_packs
         .iter()
@@ -164,9 +151,9 @@ fn trusted_rules(config: &ResolvedConfig) -> Vec<TrustedRule> {
         .filter(|(_, rule)| rule.kind.is_proof_producer() && rule.severity != Some(Severity::Off))
         .map(|(pack, rule)| TrustedRule {
             name: format!("{}/{}", pack.name, rule.id),
-            allowed: compile_globs(&rule.allowed_files),
-            files: compile_globs(&rule.files),
-            exclude: compile_globs(&rule.exclude),
+            allowed: ConfigGlobs::compile(below_base, &rule.allowed_files),
+            files: ConfigGlobs::compile(below_base, &rule.files),
+            exclude: ConfigGlobs::compile(below_base, &rule.exclude),
             zones: rule.zones.clone(),
         })
         .collect()

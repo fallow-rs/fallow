@@ -120,20 +120,78 @@ fn combined() {
 }
 
 #[test]
-fn combined_architecture_lists_skipped_analyses() {
+fn combined_omits_the_section_of_each_skipped_analysis() {
+    let run = fixture();
+    for (selected, key, absent) in [
+        ("architecture", "architecture", ("dead-code", "dead_code")),
+        ("dead-code", "dead_code", ("architecture", "architecture")),
+    ] {
+        let report = compare(
+            &run,
+            &["--explain", "--only-analyses", selected],
+            "analyze",
+            json!({"kind":"combined","only_analyses":[selected]}),
+        );
+        assert_eq!(
+            report["skipped"],
+            json!([
+                {"analysis":absent.0,"reason":"not-requested"},
+                {"analysis":"duplication","reason":"not-requested"},
+                {"analysis":"health","reason":"not-requested"}
+            ])
+        );
+        assert!(report[key].is_object(), "{report}");
+        assert!(report.get(absent.1).is_none(), "{report}");
+    }
+}
+
+#[test]
+fn a_production_run_states_its_mode_in_each_dead_code_report() {
+    let run = fixture();
+    for (command, arguments, section) in [
+        (&["dead-code"][..], json!({"kind":"dead-code"}), ""),
+        (&["architecture"], json!({"kind":"architecture"}), ""),
+        (
+            &["dead-code", "--group-by", "directory"],
+            json!({"kind":"dead-code","group_by":"directory"}),
+            "",
+        ),
+        (&[], json!({"kind":"combined"}), "/dead_code"),
+        (
+            &["--only-analyses", "architecture"],
+            json!({"kind":"combined","only_analyses":["architecture"]}),
+            "/architecture",
+        ),
+    ] {
+        let mut arguments = arguments;
+        arguments["production"] = json!(true);
+        let report = compare(
+            &run,
+            &[command, &["--explain", "--production"]].concat(),
+            "analyze",
+            arguments,
+        );
+        assert_eq!(
+            report.pointer(&format!("{section}/production")),
+            Some(&json!(true)),
+            "{report}"
+        );
+    }
     let report = compare(
-        &fixture(),
-        &["--explain", "--only-analyses", "architecture"],
-        "analyze",
-        json!({"kind":"combined","only_analyses":["architecture"]}),
+        &run,
+        &[
+            "audit",
+            "--explain",
+            "--base",
+            &run.base,
+            "--only-analyses",
+            "architecture",
+            "--production",
+        ],
+        "audit",
+        json!({"base":run.base,"only_analyses":["architecture"],"production":true}),
     );
-    assert_eq!(
-        report["skipped"],
-        json!([
-            {"analysis":"duplication","reason":"not-requested"},
-            {"analysis":"health","reason":"not-requested"}
-        ])
-    );
+    assert_eq!(report["architecture"]["production"], true, "{report}");
 }
 
 #[test]
@@ -145,6 +203,41 @@ fn audit_verdict() {
         "audit",
         json!({"base":run.base}),
     );
+}
+
+#[test]
+fn audit_omits_the_section_of_each_skipped_analysis() {
+    let run = fixture();
+    for (filter, argument, selected, key, absent) in [
+        (
+            "--only-analyses",
+            "only_analyses",
+            "architecture",
+            "architecture",
+            "dead_code",
+        ),
+        (
+            "--skip-analyses",
+            "skip_analyses",
+            "architecture",
+            "dead_code",
+            "architecture",
+        ),
+    ] {
+        let report = compare(
+            &run,
+            &["audit", "--explain", "--base", &run.base, filter, selected],
+            "audit",
+            json!({"base":run.base,argument:[selected]}),
+        );
+        assert!(
+            report["skipped"].as_array().is_some_and(|rows| rows
+                .contains(&json!({"analysis":absent.replace('_', "-"),"reason":"not-requested"}))),
+            "{report}"
+        );
+        assert!(report[key].is_object(), "{report}");
+        assert!(report.get(absent).is_none(), "{report}");
+    }
 }
 
 #[test]

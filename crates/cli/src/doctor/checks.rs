@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo};
+use fallow_engine::companion_install;
 use fallow_engine::resolved_run::{ResolvedRun, resolve_run};
 use fallow_output::{
     DOCTOR_SCHEMA_VERSION, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
@@ -292,7 +293,11 @@ fn push_ready_project_checks<F>(
         }
         checks.push(check);
     }
-    checks.push(mutation_runner_check(root, project.config.mutation.runner));
+    checks.push(mutation_runner_check_with_workspaces(
+        root,
+        project.config.mutation.runner,
+        &project.workspaces,
+    ));
 }
 
 /// Report whether the project has an installed dependency tree.
@@ -432,7 +437,20 @@ fn graph_cache_check(config: &fallow_config::ResolvedConfig) -> DoctorCheck {
 /// The `node-test` and `bun-test` runners skip the check too: their range
 /// applies to the runtime that a run selects.
 #[cfg(feature = "mutation")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "unit tests call the single-root helper directly")
+)]
 fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner) -> DoctorCheck {
+    mutation_runner_check_with_workspaces(root, configured, &[])
+}
+
+#[cfg(feature = "mutation")]
+fn mutation_runner_check_with_workspaces(
+    root: &Path,
+    configured: fallow_config::MutationRunner,
+    workspaces: &[WorkspaceInfo],
+) -> DoctorCheck {
     use fallow_mutation_runner::mutation::runner_select::{Runner, declares_vitest, select_runner};
     use fallow_mutation_runner::mutation::runner_version::{
         check_runner_version, installs_package, runner_range, runner_version_help, supported_range,
@@ -447,8 +465,9 @@ fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner)
             "The mutation runner checks the version of its runtime when a run starts.",
         );
     }
+    let declares = declares_vitest(root) || workspaces.iter().any(|ws| declares_vitest(&ws.root));
     if configured == fallow_config::MutationRunner::Auto
-        && !declares_vitest(root)
+        && !declares
         && !installs_package(root, runner.name())
     {
         return skipped(
@@ -485,6 +504,17 @@ fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner)
             None,
         );
     }
+    if version.installed_version.is_none()
+        && let Some(declared_check) = uninstalled_declared_vitest_check(
+            root,
+            workspaces,
+            &range.package,
+            &supported_range(range),
+            |spec| range.declared_spec_may_satisfy(spec),
+        )
+    {
+        return declared_check;
+    }
     check(
         DoctorCheckId::MutationRunner,
         DoctorCheckCategory::Companion,
@@ -505,8 +535,48 @@ fn mutation_runner_check(root: &Path, configured: fallow_config::MutationRunner)
     )
 }
 
+/// When Vitest is not installed yet, return an install-dependencies warning if
+/// `package.json` already declares a supported Vitest range or `vite-plus`.
+#[cfg(feature = "mutation")]
+fn uninstalled_declared_vitest_check(
+    root: &Path,
+    workspaces: &[WorkspaceInfo],
+    package: &str,
+    supported: &str,
+    may_satisfy: impl Fn(&str) -> bool,
+) -> Option<DoctorCheck> {
+    use fallow_mutation_runner::mutation::runner_select::{DeclaredVitest, declared_vitest};
+
+    let declared = declared_vitest(root)
+        .or_else(|| workspaces.iter().find_map(|ws| declared_vitest(&ws.root)))?;
+    let message = match declared {
+        DeclaredVitest::Package(spec) if may_satisfy(&spec) => format!(
+            "{package} is declared ({spec}) but not installed; the supported range is {supported}. Install dependencies and re-run `fallow doctor` to verify the resolved version."
+        ),
+        DeclaredVitest::VitePlus => format!(
+            "{package} is not installed yet (`vite-plus` is declared); the supported range is {supported}. Install dependencies and re-run `fallow doctor` to verify the resolved version."
+        ),
+        DeclaredVitest::Package(_) => return None,
+    };
+    Some(check(
+        DoctorCheckId::MutationRunner,
+        DoctorCheckCategory::Companion,
+        DoctorCheckStatus::Warn,
+        false,
+        message,
+        Some(remediation(
+            &project_package_manager(root).install_command(),
+            true,
+        )),
+    ))
+}
+
 #[cfg(not(feature = "mutation"))]
-fn mutation_runner_check(_: &Path, _: fallow_config::MutationRunner) -> DoctorCheck {
+fn mutation_runner_check_with_workspaces(
+    _: &Path,
+    _: fallow_config::MutationRunner,
+    _: &[WorkspaceInfo],
+) -> DoctorCheck {
     skipped(
         DoctorCheckId::MutationRunner,
         DoctorCheckCategory::Companion,
@@ -564,7 +634,8 @@ fn plugin_check(
         );
     }
 
-    let configured = &project.config.external_plugins;
+    let configured: Vec<_> =
+        fallow_config::plugin_groups(&project.config.external_plugins).collect();
     if configured.is_empty() {
         return check(
             DoctorCheckId::Plugins,
@@ -578,7 +649,11 @@ fn plugin_check(
 
     let active = configured
         .iter()
-        .filter(|plugin| external_plugin_is_active(plugin, root, &project.workspaces))
+        .filter(|copies| {
+            copies
+                .iter()
+                .any(|plugin| external_plugin_is_active(plugin, root, &project.workspaces))
+        })
         .count();
     let configured_count = configured.len();
     let status = if active == configured_count {
@@ -787,13 +862,7 @@ where
                 },
                 required,
                 "Type-aware analysis is enabled, but no trusted companion is discoverable.",
-                Some(remediation(
-                    &fallow_config::PackageManager::suggested_add_dev_command(
-                        Some(root),
-                        &format!("fallow-type-aware@{}", env!("CARGO_PKG_VERSION")),
-                    ),
-                    true,
-                )),
+                Some(type_aware_companion_remediation(root)),
             )
         }
     }
@@ -804,6 +873,25 @@ where
 fn project_package_manager(root: &Path) -> fallow_config::PackageManager {
     fallow_config::PackageManager::detect_nearest(root)
         .unwrap_or(fallow_config::PackageManager::Npm)
+}
+
+/// A pnpm project that already has the companion needs another way to start
+/// Fallow, not an install.
+fn type_aware_companion_remediation(root: &Path) -> DoctorRemediation {
+    let version = env!("CARGO_PKG_VERSION");
+    if companion_install::pnpm_exec_finds(root, "fallow-type-aware", version) {
+        return remediation(
+            &format!("{} doctor", companion_install::PNPM_EXEC_FALLOW),
+            false,
+        );
+    }
+    remediation(
+        &fallow_config::PackageManager::suggested_add_dev_command(
+            Some(root),
+            &format!("fallow-type-aware@{version}"),
+        ),
+        true,
+    )
 }
 
 fn remediation(command: &str, mutating: bool) -> DoctorRemediation {

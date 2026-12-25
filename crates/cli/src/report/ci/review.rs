@@ -1,10 +1,11 @@
 use std::process::ExitCode;
 
 use fallow_output::CodeClimateFinding;
+use serde::Deserialize;
 
 use super::diff_filter::DiffIndex;
 use super::pr_comment::review_conclusion;
-use crate::exit_codes::exit_invalid_input;
+use crate::exit_codes::{EXIT_INVALID_INPUT, exit_invalid_input, run_incomplete};
 use crate::report::emit_json;
 use fallow_output::PrDecisionConclusion;
 use fallow_output::{
@@ -32,14 +33,23 @@ pub struct ReviewSummaryNotes<'a> {
     /// The gate policy of an audit run. The inline comments use it to say
     /// when the gate does not count a finding. `None` outside an audit.
     pub audit_gate: Option<AuditGatePolicy>,
+    /// The exit code that the gates of the run give. The envelope has no
+    /// `gate_outcomes`, so its serializer cannot compute this value.
+    pub exit_code: u8,
 }
 
-impl<'a> From<super::pr_comment::PrCommentStatus<'a>> for ReviewSummaryNotes<'a> {
-    fn from(status: super::pr_comment::PrCommentStatus<'a>) -> Self {
+impl<'a> ReviewSummaryNotes<'a> {
+    /// The notes that the review shares with the sticky comment, for a run
+    /// with `exit_code`.
+    pub(crate) const fn from_comment_status(
+        status: super::pr_comment::PrCommentStatus<'a>,
+        exit_code: u8,
+    ) -> Self {
         Self {
             message: status.message,
             config_patterns: status.config_patterns,
             audit_gate: status.audit_gate,
+            exit_code,
         }
     }
 }
@@ -61,12 +71,12 @@ impl AuditGatePolicy {
     pub(crate) fn from_audit_envelope(envelope: &serde_json::Value) -> Option<Self> {
         let attribution = envelope.get("attribution")?;
         let gate: fallow_config::AuditGate =
-            serde_json::from_value(attribution.get("gate")?.clone()).ok()?;
+            Deserialize::deserialize(attribution.get("gate")?).ok()?;
         // An audit JSON from a release before `--worsened` has no
         // `worsened` field. Those releases used the `warn` behavior.
         let worsened = attribution
             .get("worsened")
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .and_then(|value| Deserialize::deserialize(value).ok())
             .unwrap_or_default();
         Some(Self {
             new_only: matches!(gate, fallow_config::AuditGate::NewOnly),
@@ -342,13 +352,19 @@ fn print_review_envelope_from_ci_findings(
         )
         .map_err(|error| error.to_string()),
     };
-    let value = match value {
+    let mut value = match value {
         Ok(value) => value,
         Err(error) => {
             eprintln!("Error: failed to serialize review envelope: {error}");
             return exit_invalid_input();
         }
     };
+    value["exit_code"] = if run_incomplete() {
+        EXIT_INVALID_INPUT
+    } else {
+        notes.exit_code
+    }
+    .into();
     emit_json(&value, "review envelope")
 }
 
@@ -575,6 +591,7 @@ mod tests {
                 message: Some("Baseline advisory."),
                 config_patterns: &diagnostics,
                 audit_gate: None,
+                exit_code: 0,
             },
         ));
         let body = envelope["body"].as_str().expect("body is string");
@@ -637,6 +654,7 @@ mod tests {
                 message: None,
                 config_patterns: &diagnostics,
                 audit_gate: None,
+                exit_code: 0,
             },
             Some(&view),
         ));

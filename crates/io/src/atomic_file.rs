@@ -35,7 +35,7 @@ const DEFAULT_FILE_MODE: u32 = 0o666;
 /// Returns the IO error when `path` has no parent directory or file name, or
 /// when the temp file cannot be created, written, or renamed into place.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, false, false)
+    write_through_temp(path, data, TempWrite::Cache)
 }
 
 /// [`write_atomic`] with a best-effort `fsync` of the temp file before the
@@ -45,26 +45,46 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 ///
 /// Returns the errors of [`write_atomic`].
 pub fn write_atomic_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, true, false)
+    write_through_temp(path, data, TempWrite::Synced)
 }
 
 /// [`write_atomic_synced`] for a file that the user owns, such as a baseline
 /// or a config file. On Unix the new file gets the permission bits of the
-/// file it replaces, so a rewrite does not widen or narrow its access.
+/// file it replaces, so a rewrite does not widen or narrow its access. An
+/// access control list of the old file is lost.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`write_atomic`].
+/// Returns the errors of [`write_atomic`], and the error of a failed `fsync`.
+/// Some filesystems report a full disk only there, and the old file must stay.
 pub fn replace_user_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, true, true)
+    write_through_temp(path, data, TempWrite::UserFile)
 }
 
-fn write_through_temp(
-    path: &Path,
-    data: &[u8],
-    sync: bool,
-    keep_mode: bool,
-) -> std::io::Result<()> {
+/// What a write through a temp file guarantees.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TempWrite {
+    /// No `fsync`.
+    Cache,
+    /// A best-effort `fsync`.
+    Synced,
+    /// An `fsync` that must succeed, and the permission bits of the old file.
+    UserFile,
+}
+
+/// Whether a filesystem without `fsync` support gave this error.
+fn is_unsupported_sync(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::InvalidInput
+    )
+}
+
+/// The longest target name that the temp file name repeats. Most filesystems
+/// limit a name to 255 bytes, and the temp name adds a random part.
+const MAX_REPEATED_NAME: usize = 200;
+
+fn write_through_temp(path: &Path, data: &[u8], write: TempWrite) -> std::io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -76,7 +96,11 @@ fn write_through_temp(
     } else {
         dir
     };
-    let mut prefix = name.to_os_string();
+    let mut prefix = if name.len() > MAX_REPEATED_NAME {
+        std::ffi::OsString::from(".fallow")
+    } else {
+        name.to_os_string()
+    };
     prefix.push(".");
     let mut builder = tempfile::Builder::new();
     builder.prefix(&prefix).suffix(".tmp");
@@ -86,23 +110,41 @@ fn write_through_temp(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = keep_mode
-            .then(|| std::fs::metadata(path).ok())
-            .flatten()
-            .map_or(DEFAULT_FILE_MODE, |metadata| {
-                metadata.permissions().mode() & 0o7777
-            });
-        builder.permissions(std::fs::Permissions::from_mode(mode));
+        builder.permissions(std::fs::Permissions::from_mode(
+            old_mode(path, write).unwrap_or(DEFAULT_FILE_MODE),
+        ));
     }
-    #[cfg(not(unix))]
-    let _ = keep_mode;
     let mut tmp = builder.tempfile_in(dir)?;
+    // The umask applies to the mode of a new file, so set the old mode again.
+    #[cfg(unix)]
+    if let Some(mode) = old_mode(path, write) {
+        use std::os::unix::fs::PermissionsExt as _;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
     tmp.write_all(data)?;
-    if sync {
-        // Best effort: a filesystem without fsync support still gets the rename.
-        let _ = tmp.as_file().sync_all();
+    match write {
+        TempWrite::Cache => {}
+        // A filesystem without fsync support still gets the rename.
+        TempWrite::Synced => {
+            let _ = tmp.as_file().sync_all();
+        }
+        TempWrite::UserFile => match tmp.as_file().sync_all() {
+            Err(error) if !is_unsupported_sync(&error) => return Err(error),
+            _ => {}
+        },
     }
     persist(tmp, path)
+}
+
+/// The permission bits that a rewrite of the user file at `path` keeps.
+#[cfg(unix)]
+fn old_mode(path: &Path, write: TempWrite) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    (write == TempWrite::UserFile)
+        .then(|| std::fs::metadata(path).ok())
+        .flatten()
+        .map(|metadata| metadata.permissions().mode() & 0o7777)
 }
 
 /// How often a rename over `path` is tried when another writer holds it.

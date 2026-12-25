@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rquickjs::{Context, Ctx, Error as JsError, Exception, FromJs, Object, Runtime, Value};
+use rquickjs::{Context, Ctx, Exception, Object, Runtime, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -77,6 +77,8 @@ fn is_cancelled(request: Option<&CancellationToken>) -> bool {
 mod code_mode_api;
 #[path = "code_mode_envelope.rs"]
 mod code_mode_envelope;
+#[path = "code_mode_json.rs"]
+mod code_mode_json;
 #[path = "code_mode_rust.rs"]
 mod code_mode_rust;
 #[path = "code_mode_subprocess.rs"]
@@ -89,8 +91,9 @@ mod code_mode_worker;
 
 use code_mode_envelope::{
     SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
-    reject_file_write_params, rejected_before_dispatch,
+    reject_file_write_params, rejected_before_dispatch, response_envelope,
 };
+use code_mode_json::{Boundary, js_error_message, parse_result, replace_lone_surrogates};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -145,17 +148,17 @@ fn execute_code_mode_with(
 ) -> Result<String, String> {
     let snippet_limits = SnippetLimits::new(&params);
     refuse_before_run(&params, &snippet_limits, cwd)?;
+    let deadline = Instant::now() + Duration::from_millis(snippet_limits.timeout_ms);
+    let runtime = build_code_mode_runtime(deadline, request.clone())
+        .map_err(|error| snippet_limits.error(&error))?;
+    let context = Context::full(&runtime)
+        .map_err(|err| snippet_limits.error(&format!("failed to create JS context: {err}")))?;
     let SnippetLimits {
-        timeout_ms,
         max_output_bytes,
         envelope: limits,
         error_bytes: error_limit,
+        ..
     } = snippet_limits;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-
-    let runtime = build_code_mode_runtime(deadline, request.clone())?;
-    let context =
-        Context::full(&runtime).map_err(|err| format!("failed to create JS context: {err}"))?;
     let state = Rc::new(RefCell::new(CodeModeState::with_host(
         host,
         params.root,
@@ -171,8 +174,7 @@ fn execute_code_mode_with(
     let calls = &borrowed.calls;
     let calls_omitted = borrowed.calls_omitted;
     match result {
-        Ok(result_json) if result_json.len() > max_output_bytes => Err(json!({
-            "schema_version": "mcp-code-execute/v1",
+        Ok(result_json) if result_json.len() > max_output_bytes => Err(response_envelope(json!({
             "ok": false,
             "error": format!(
                 "code mode result exceeded {max_output_bytes} bytes ({} returned); \
@@ -185,18 +187,25 @@ fn execute_code_mode_with(
             "calls": calls,
             "calls_omitted": omitted_field(calls_omitted),
             "limits": limits
-        })
+        }))
         .to_string()),
-        Ok(result_json) => Ok(json!({
-            "schema_version": "mcp-code-execute/v1",
-            "ok": true,
-            "result": serde_json::from_str::<serde_json::Value>(&result_json)
-                .unwrap_or(serde_json::Value::Null),
-            "calls": calls,
-            "calls_omitted": omitted_field(calls_omitted),
-            "limits": limits
-        })
-        .to_string()),
+        Ok(result_json) => match parse_result(&result_json) {
+            Ok(value) => Ok(response_envelope(json!({
+                "ok": true,
+                "result": value,
+                "calls": calls,
+                "calls_omitted": omitted_field(calls_omitted),
+                "limits": limits
+            }))
+            .to_string()),
+            Err(error) => Err(error_envelope(
+                &error,
+                calls,
+                calls_omitted,
+                &limits,
+                error_limit,
+            )),
+        },
         Err(err) => Err(error_envelope(
             &normalize_code_mode_error(&err, deadline, borrowed.request.as_ref()),
             calls,
@@ -228,10 +237,8 @@ fn run_code_mode_eval(
     code: &str,
 ) -> Result<String, String> {
     context.with(|ctx| -> Result<String, String> {
-        install_globals(&ctx, state).map_err(|err| js_error_message(&ctx, &err))?;
-        let source = user_source(code);
-        ctx.eval::<Value, _>(source)
-            .and_then(|value| stringify_json(&ctx, value))
+        install_globals(&ctx, state)
+            .and_then(|boundary| boundary.execute(&ctx, code))
             .map_err(|err| js_error_message(&ctx, &err))
     })
 }
@@ -268,12 +275,17 @@ fn normalize_code_mode_error(
     err.to_string()
 }
 
-fn install_globals(ctx: &Ctx<'_>, state: &Rc<RefCell<CodeModeState>>) -> rquickjs::Result<()> {
+fn install_globals<'js>(
+    ctx: &Ctx<'js>,
+    state: &Rc<RefCell<CodeModeState>>,
+) -> rquickjs::Result<Boundary<'js>> {
     let globals = ctx.globals();
     harden_globals(&globals)?;
     ctx.eval::<(), _>(HARDEN_INTRINSICS)?;
 
-    globals.set("fallow", code_mode_api::host_api(ctx, state)?)
+    let boundary = Boundary::new(ctx)?;
+    globals.set("fallow", code_mode_api::host_api(ctx, state, &boundary)?)?;
+    Ok(boundary)
 }
 
 fn harden_globals(globals: &Object<'_>) -> rquickjs::Result<()> {
@@ -328,9 +340,9 @@ fn run_host_call<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<RefCell<CodeModeState>>,
     tool: &str,
-    params: Value<'js>,
+    params_json: String,
 ) -> rquickjs::Result<Value<'js>> {
-    let params_json = stringify_params(ctx, params)?;
+    let params_json = replace_lone_surrogates(params_json);
     let stdout = {
         let mut state = state.borrow_mut();
         state.run_tool(tool, &params_json)
@@ -359,10 +371,10 @@ struct BatchRequest {
 fn run_host_batch<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<RefCell<CodeModeState>>,
-    requests: Value<'js>,
+    requests_json: Option<String>,
 ) -> rquickjs::Result<Value<'js>> {
     let requests =
-        parse_batch_requests(ctx, requests).map_err(|err| Exception::throw_message(ctx, &err))?;
+        parse_batch_requests(requests_json).map_err(|err| Exception::throw_message(ctx, &err))?;
     let elements = {
         let mut state = state.borrow_mut();
         state.run_batch(&requests)
@@ -375,14 +387,10 @@ fn run_host_batch<'js>(
 /// Normalize the snippet's argument into `(tool name, params JSON)` pairs.
 /// Element shape is a whole-batch problem: nothing has run yet, so refusing
 /// the call is clearer than returning a batch of identical shape errors.
-fn parse_batch_requests<'js>(
-    ctx: &Ctx<'js>,
-    requests: Value<'js>,
-) -> Result<Vec<(String, String)>, String> {
-    if !requests.is_array() {
-        return Err(BATCH_SHAPE_ERROR.to_string());
-    }
-    let json = stringify_json(ctx, requests).map_err(|_| BATCH_SHAPE_ERROR.to_string())?;
+///
+/// `requests_json` is `None` when the argument is not an array.
+fn parse_batch_requests(requests_json: Option<String>) -> Result<Vec<(String, String)>, String> {
+    let json = replace_lone_surrogates(requests_json.ok_or(BATCH_SHAPE_ERROR)?);
     let parsed: Vec<BatchRequest> =
         serde_json::from_str(&json).map_err(|err| format!("{BATCH_SHAPE_ERROR}: {err}"))?;
 
@@ -396,68 +404,6 @@ fn parse_batch_requests<'js>(
             (request.tool, params)
         })
         .collect())
-}
-
-fn js_error_message(ctx: &Ctx<'_>, err: &JsError) -> String {
-    if err.is_exception() {
-        let caught = ctx.catch();
-        if let Ok(exception) = Exception::from_js(ctx, caught.clone())
-            && let Some(message) = exception.message()
-        {
-            return message;
-        }
-        if let Ok(json) = stringify_json(ctx, caught) {
-            return json;
-        }
-    }
-    err.to_string()
-}
-
-fn stringify_params<'js>(ctx: &Ctx<'js>, params: Value<'js>) -> rquickjs::Result<String> {
-    if params.is_undefined() || params.is_null() {
-        return Ok("{}".to_string());
-    }
-    stringify_json(ctx, params)
-}
-
-fn stringify_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<String> {
-    ctx.json_stringify(value)?
-        .ok_or_else(|| JsError::new_from_js_message("undefined", "json", "value is not JSON"))
-        .and_then(|value| value.to_string())
-}
-
-fn user_source(code: &str) -> String {
-    let trimmed = code.trim();
-    let function_expr = trimmed.starts_with('(')
-        || trimmed.starts_with("function")
-        || trimmed.starts_with("async ");
-    let user = if function_expr {
-        format!("({trimmed})")
-    } else {
-        format!(
-            "(({{
-                fallow,
-                root
-            }}) => {{
-                {trimmed}
-            }})"
-        )
-    };
-
-    format!(
-        r#"
-        "use strict";
-        const __codeModeUser = {user};
-        if (typeof __codeModeUser !== "function") {{
-            throw new Error("code must evaluate to a function or function body");
-        }}
-        const __codeModeResult = __codeModeUser({{ fallow: globalThis.fallow, root: globalThis.root }});
-        if (__codeModeResult && typeof __codeModeResult.then === "function") {{
-            throw new Error("async Code Mode snippets are not supported; use synchronous fallow host calls");
-        }}
-        __codeModeResult;
-        "#
-    )
 }
 
 /// The route of the host calls of a snippet.
@@ -568,8 +514,8 @@ impl CodeModeState {
         } else {
             self.default_root.as_deref()
         };
-        let params = merge_default_root(params_json, root)?;
-        let tool = CodeModeTool::resolve(tool, &params)?;
+        let mut params = merge_default_root(params_json, root)?;
+        let tool = CodeModeTool::resolve(tool, &mut params)?;
         if let HostDispatch::Server(link) = &self.host
             && !link.allows(tool.name())
         {
@@ -1214,11 +1160,15 @@ fn run_api_tool_with_deadline(
     run_api_tool_with_deadline_and_runner(
         tool,
         params,
-        deadline,
+        time_left_until(deadline),
         request,
         run_api_tool,
         &ABANDONED_API_CALLS,
     )
+}
+
+fn time_left_until(deadline: Instant) -> impl Fn() -> Option<Duration> {
+    move || deadline.checked_duration_since(Instant::now())
 }
 
 /// A timeout or client cancellation sets the token. Analysis can continue
@@ -1227,7 +1177,7 @@ fn run_api_tool_with_deadline(
 fn run_api_tool_with_deadline_and_runner<F>(
     tool: CodeModeTool,
     params: serde_json::Value,
-    deadline: Instant,
+    time_left: impl Fn() -> Option<Duration>,
     request: Option<&CancellationToken>,
     runner: F,
     abandoned: &'static AbandonedApiCalls,
@@ -1244,7 +1194,7 @@ where
     if tool.backing() == CodeModeBacking::Subprocess {
         return Ok(None);
     }
-    if deadline.checked_duration_since(Instant::now()).is_none() {
+    if time_left().is_none() {
         return Err("code mode execution timed out".to_string());
     }
     if abandoned.saturated() {
@@ -1267,7 +1217,7 @@ where
         if is_cancelled(request) {
             break CANCELLED_BY_CLIENT;
         }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        let Some(remaining) = time_left() else {
             break "code mode execution timed out while running fallow";
         };
         match rx.recv_timeout(remaining.min(CANCEL_POLL_INTERVAL)) {
@@ -1318,6 +1268,10 @@ impl CodeModeCall {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+#[cfg(test)]
+#[path = "code_mode_deadline_tests.rs"]
+mod deadline_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1387,25 +1341,6 @@ mod tests {
     fn non_object_params_are_rejected() {
         let err = merge_default_root("[]", Some("/tmp/project")).unwrap_err();
         assert!(err.contains("params must be an object"));
-    }
-
-    #[test]
-    fn statement_body_is_wrapped_as_function_body() {
-        let source = user_source("return { ok: true };");
-        assert!(source.contains("return { ok: true };"));
-        assert!(source.contains("__codeModeUser({ fallow: globalThis.fallow"));
-    }
-
-    #[test]
-    fn function_expression_is_preserved() {
-        let source = user_source("({ fallow }) => fallow.project({ sections: ['files'] })");
-        assert!(source.contains("({ fallow }) => fallow.project({ sections: ['files'] })"));
-    }
-
-    #[test]
-    fn async_snippets_are_rejected_explicitly() {
-        let source = user_source("async ({ fallow }) => fallow.project({ sections: ['files'] })");
-        assert!(source.contains("async Code Mode snippets are not supported"));
     }
 
     #[test]
@@ -1730,54 +1665,6 @@ mod tests {
         assert_eq!(err, "code mode execution timed out");
     }
 
-    /// The deadline is a stop signal, not only a response deadline: the work
-    /// the host abandons is told to cancel, and this asserts the abandoned
-    /// worker actually observed that and returned because of it.
-    #[test]
-    fn the_deadline_cancels_the_work_the_host_abandons() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let observed_cancellation = Arc::new(AtomicBool::new(false));
-        let worker_view = Arc::clone(&observed_cancellation);
-        let timed_out = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_millis(20),
-            None,
-            move |_tool, _params, cancellation| {
-                let cancellation =
-                    cancellation.expect("the host must hand its in-process work a token");
-                // Stand in for an analysis that checks its token at a stage
-                // boundary. The bounded wait means a token that never flips
-                // fails the assertion below instead of hanging the suite.
-                let give_up_at = Instant::now() + Duration::from_secs(10);
-                while !cancellation.load(Ordering::SeqCst) && Instant::now() < give_up_at {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                worker_view.store(cancellation.load(Ordering::SeqCst), Ordering::SeqCst);
-                Ok(Some(serde_json::json!({"ok": true})))
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            timed_out.expect_err("the slow host call must hit the deadline"),
-            "code mode execution timed out while running fallow"
-        );
-
-        let drained = Instant::now() + Duration::from_secs(10);
-        while ABANDONED.saturated() && Instant::now() < drained {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            observed_cancellation.load(Ordering::SeqCst),
-            "the abandoned work must have seen the deadline cancel it"
-        );
-        assert!(
-            !ABANDONED.saturated(),
-            "the cancelled worker must release its slot"
-        );
-    }
-
     /// Cancel `request` from another thread after a short delay.
     fn cancel_soon(request: &CancellationToken) -> thread::JoinHandle<()> {
         let request = request.clone();
@@ -1801,7 +1688,7 @@ mod tests {
         let cancelled = run_api_tool_with_deadline_and_runner(
             CodeModeTool::ProjectInfo,
             serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
+            time_left_until(Instant::now() + Duration::from_secs(30)),
             Some(&request),
             move |_tool, _params, cancellation| {
                 let cancellation =
@@ -1891,7 +1778,7 @@ mod tests {
         let result = run_api_tool_with_deadline_and_runner(
             CodeModeTool::ProjectInfo,
             serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
+            time_left_until(Instant::now() + Duration::from_secs(30)),
             None,
             |_tool, _params, cancellation| {
                 let cancellation = cancellation.expect("the host always supplies a token");
@@ -1905,56 +1792,6 @@ mod tests {
         assert_eq!(
             result.expect("host call"),
             Some(serde_json::json!({"cancelled": false}))
-        );
-    }
-
-    /// A timed-out in-process call is asked to stop but stops cooperatively, so
-    /// the next host call must not stack a second analysis on top of it.
-    #[test]
-    fn abandoned_work_refuses_new_analysis_until_the_worker_stops() {
-        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
-
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let timed_out = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_millis(1),
-            None,
-            move |_tool, _params, _cancellation| {
-                let _ = release_rx.recv();
-                Ok(Some(serde_json::json!({"ok": true})))
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            timed_out.expect_err("the slow host call must hit the deadline"),
-            "code mode execution timed out while running fallow"
-        );
-        assert!(ABANDONED.saturated(), "the abandoned call must be counted");
-
-        let declined = run_api_tool_with_deadline_and_runner(
-            CodeModeTool::ProjectInfo,
-            serde_json::json!({}),
-            Instant::now() + Duration::from_secs(30),
-            None,
-            |_tool, _params, _cancellation| {
-                panic!("a saturated host must not start in-process work")
-            },
-            &ABANDONED,
-        );
-        assert_eq!(
-            declined.unwrap_err(),
-            "The analysis queue is full. Retry this call."
-        );
-
-        drop(release_tx);
-        let drained = Instant::now() + Duration::from_secs(10);
-        while ABANDONED.saturated() && Instant::now() < drained {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            !ABANDONED.saturated(),
-            "the finished worker must release its slot"
         );
     }
 
@@ -2047,7 +1884,7 @@ mod tests {
         for (alias, name) in fallow_types::mcp_manifest::code_mode_allowlist() {
             let tool = CodeModeTool::resolve(
                 name,
-                &if name == "trace" {
+                &mut if name == "trace" {
                     serde_json::json!({"kind":"error"})
                 } else {
                     serde_json::json!({})
@@ -2115,14 +1952,6 @@ mod tests {
             .unwrap();
         let result = normalize_code_mode_error("some other error", past_deadline, None);
         assert_eq!(result, "some other error");
-    }
-
-    // ---- user_source -------------------------------------------------------
-
-    #[test]
-    fn function_keyword_expression_is_preserved() {
-        let source = user_source("function myFn() { return 42; }");
-        assert!(source.contains("function myFn()"), "source was: {source}");
     }
 
     // ---- normalize_output --------------------------------------------------
@@ -2258,7 +2087,7 @@ mod tests {
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["status"], "ok");
         assert_eq!(json["result"]["count"], 3);
-        assert_eq!(json["schema_version"], "mcp-code-execute/v1");
+        code_mode_envelope::assert_header(&json);
     }
 
     #[test]
@@ -2364,7 +2193,10 @@ mod tests {
 
     // ---- result cap ---------------------------------------------------------
 
-    fn run_snippet(code: &str, max_output_bytes: usize) -> (bool, serde_json::Value, usize) {
+    pub(super) fn run_snippet(
+        code: &str,
+        max_output_bytes: usize,
+    ) -> (bool, serde_json::Value, usize) {
         run_snippet_with_binary("fallow", code, max_output_bytes)
     }
 
@@ -2419,7 +2251,7 @@ mod tests {
             bytes < 2_000,
             "the whole response must stay bounded, got {bytes} bytes"
         );
-        assert_eq!(json["schema_version"], "mcp-code-execute/v1");
+        code_mode_envelope::assert_header(&json);
     }
 
     /// A result that fits is returned unchanged, so the cap does not turn into

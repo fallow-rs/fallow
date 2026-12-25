@@ -77,6 +77,11 @@ pub struct CloneGroup {
     /// when the group has instances of both kinds.
     #[serde(default)]
     pub location: CloneLocation,
+    /// The report handle (`dup:...`) of a group that the exact comparison of
+    /// `structural` mode added. It is stored, so that the group cannot change
+    /// the handle of another group. `None` when the report assigns the handle.
+    #[serde(skip)]
+    pub handle: Option<String>,
 }
 
 /// Where the instances of a clone group are.

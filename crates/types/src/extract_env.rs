@@ -50,6 +50,10 @@ fn env_name_has_token(name: &str, tokens: &[&str]) -> bool {
 
 /// Whether an env var name is public-by-convention (build-inlined into the
 /// client bundle), and therefore not a secret.
+///
+/// `false` says only that no convention covers the name. The value can still
+/// be harmless, for example a package version that a bundler `define` inlines.
+/// A consumer must report such a read as a candidate, not as a secret.
 #[must_use]
 pub fn is_public_env_var(name: &str) -> bool {
     if PUBLIC_ENV_EXACT.contains(&name) || PUBLIC_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {

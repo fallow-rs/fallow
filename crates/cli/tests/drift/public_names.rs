@@ -16,6 +16,10 @@ const RETIRED: &[&str] = &[
     "--skip",
 ];
 
+/// Fields of the `fallow feedback` report about a GitHub issue. They do not use
+/// "issue" as the retired word for a finding.
+const GITHUB_ISSUE_FIELDS: &[&str] = &["issue_url", "new_issue_url", "new_issue_url_truncated"];
+
 fn check_name(surface: &str, name: &str) {
     let lower = name.to_ascii_lowercase();
     for word in RETIRED {
@@ -29,6 +33,10 @@ fn check_name(surface: &str, name: &str) {
             lower
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|token| token == *word)
+        } else if *word == "issue" {
+            lower
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|token| token.contains(word) && !GITHUB_ISSUE_FIELDS.contains(&token))
         } else {
             lower.contains(word)
         };

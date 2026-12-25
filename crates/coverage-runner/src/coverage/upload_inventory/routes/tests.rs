@@ -211,6 +211,7 @@ fn function_in(file: &str, name: &str) -> InventoryFunction {
     let entry = InventoryEntry {
         name: name.to_owned(),
         line: 1,
+        declaration_line: 1,
         start_column: 1,
         end_line: 2,
         end_column: 1,

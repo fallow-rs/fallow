@@ -244,3 +244,149 @@ fn guard_json_reports_unrestricted_when_no_boundaries_or_packs_configured() {
             .is_some_and(|notes| !notes.is_empty())
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn guard_accepts_symlinked_root_alias_for_existing_and_future_targets() {
+    use std::os::unix::fs::symlink;
+
+    let outer = tempfile::tempdir().expect("tempdir");
+    let project = outer.path().join("project");
+    let alias = outer.path().join("project-link");
+    write_guard_project(&project);
+    symlink(&project, &alias).expect("symlink root alias");
+
+    let existing = alias.join("src/domain/user.ts");
+    let future = alias.join("src/domain/new/z.ts");
+    let existing_arg = existing.to_string_lossy().into_owned();
+    let future_arg = future.to_string_lossy().into_owned();
+
+    let output = run_guard(
+        &project,
+        &[&existing_arg, &future_arg, "--format", "json", "--quiet"],
+    );
+
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    let files = json["files"].as_array().expect("files array");
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["path"], "src/domain/user.ts");
+    assert_eq!(files[0]["exists"], true);
+    assert_eq!(files[0]["zone"]["name"], "domain");
+    assert_eq!(files[1]["path"], "src/domain/new/z.ts");
+    assert_eq!(files[1]["exists"], false);
+    assert_eq!(files[1]["zone"]["name"], "domain");
+}
+
+#[cfg(unix)]
+#[test]
+fn guard_rejects_outward_symlinks_and_parent_traversal() {
+    use std::os::unix::fs::symlink;
+
+    let outer = tempfile::tempdir().expect("tempdir");
+    let project = outer.path().join("project");
+    let outside = outer.path().join("outside");
+    write_guard_project(&project);
+    std::fs::create_dir_all(outside.join("src")).expect("create outside dir");
+    std::fs::write(outside.join("src/a.ts"), "export const a = 1;\n").expect("write outside file");
+
+    symlink(outside.join("src"), project.join("away")).expect("symlink outward dir");
+    symlink(outside.join("src/a.ts"), project.join("src/ext.ts")).expect("symlink outward file");
+    symlink(
+        outside.join("src/missing.ts"),
+        project.join("src/dangling.ts"),
+    )
+    .expect("symlink dangling");
+
+    let physical_project = std::fs::canonicalize(&project).expect("canonicalize project");
+    let abs_outward_dir = physical_project
+        .join("away/a.ts")
+        .to_string_lossy()
+        .into_owned();
+
+    for target in [
+        "away/a.ts",
+        "away/new.ts",
+        "src/ext.ts",
+        "src/dangling.ts",
+        "../outside/src/a.ts",
+        abs_outward_dir.as_str(),
+    ] {
+        let output = run_guard(&project, &[target, "--format", "json", "--quiet"]);
+        assert_eq!(
+            output.code, 2,
+            "target `{target}` should be rejected, got stdout: {}, stderr: {}",
+            output.stdout, output.stderr
+        );
+        let json = parse_json(&output);
+        assert_eq!(json["error"], true, "target `{target}` json: {json}");
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("outside project root")),
+            "target `{target}` message: {:?}",
+            json["message"]
+        );
+    }
+}
+
+#[test]
+fn threads_flag_rejects_excessive_values_and_accepts_bounded_ones() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_guard_project(dir.path());
+
+    for excessive in ["257", "999999"] {
+        let json_out = run_guard(
+            dir.path(),
+            &[
+                "src/domain/user.ts",
+                "--threads",
+                excessive,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+        );
+        assert_eq!(json_out.code, 2, "json stderr: {}", json_out.stderr);
+        let json = parse_json(&json_out);
+        assert_eq!(json["error"], true);
+        assert_eq!(json["code"], "FALLOW_INVALID_CLI_ARGUMENTS");
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("256")),
+            "json message: {:?}",
+            json["message"]
+        );
+
+        let human_out = run_guard(
+            dir.path(),
+            &["src/domain/user.ts", "--threads", excessive, "--quiet"],
+        );
+        assert_eq!(human_out.code, 2);
+        assert!(
+            human_out.stderr.contains("256"),
+            "human stderr: {}",
+            human_out.stderr
+        );
+    }
+
+    for valid in ["0", "1"] {
+        let output = run_guard(
+            dir.path(),
+            &[
+                "src/domain/user.ts",
+                "--threads",
+                valid,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+        );
+        assert_eq!(
+            output.code, 0,
+            "--threads {valid} failed: stdout={}, stderr={}",
+            output.stdout, output.stderr
+        );
+    }
+}

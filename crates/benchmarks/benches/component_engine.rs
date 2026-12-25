@@ -814,7 +814,7 @@ fn warm_istanbul_crap_options(fixture: &IstanbulCrapFixture) -> HealthExecutionO
                 coverage: Some(&fixture.coverage_path),
                 coverage_root: None,
                 coverage_relocated: false,
-                crap_coverage: None,
+                crap_coverage: fallow_engine::health::CrapCoverageChoice::Config,
             },
             ..base
         }

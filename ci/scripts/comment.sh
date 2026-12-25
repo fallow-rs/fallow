@@ -85,7 +85,9 @@ if FALLOW_PR_COMMENT_ENVELOPE_FILE="fallow-mr-comment-envelope.json" \
   # JSON format puts a failure on stdout as an error document with a code.
   POST_COMMENT_ARGS+=(--format json)
   POST_COMMENT_ARGS+=(--marker-id "$COMMENT_MARKER_ID")
-  if ! fallow "${POST_COMMENT_ARGS[@]}" > fallow-mr-comment-plan.json; then
+  # The body is final here. The diff has paths relative to the analysis root, and
+  # this command runs in the repository root, so it could not place the diff.
+  if ! FALLOW_DIFF_FILE="" fallow "${POST_COMMENT_ARGS[@]}" > fallow-mr-comment-plan.json; then
     if is_dedup_lookup_failure fallow-mr-comment-plan.json; then
       printf 'true\n' > fallow-dedup-lookup-failed.txt
       echo "WARNING: Skipped the MR comment: fallow could not read the existing notes, so a new note could be a duplicate"

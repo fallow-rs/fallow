@@ -53,8 +53,45 @@ is_safe_version_spec() {
     [[ ! "$spec" =~ [[:space:]]-[A-Za-z] ]]
 }
 
+SEMVER_RE='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
+
 is_exact_version() {
-  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$ ]]
+  local re="^${SEMVER_RE}$"
+  [[ "$1" =~ $re ]]
+}
+
+# Parse `fallow --version` stdout: one version line from a native binary, or
+# the version line plus the npm launcher's trailing `verified:` status line.
+# Expects the raw output with a trailing `.` sentinel so trailing blank lines
+# survive command substitution.
+parse_fallow_version() {
+  local raw="${1%.}" line
+  local -a lines=()
+  raw="${raw%$'\n'}"
+  [ -n "$raw" ] || return 1
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ "$line" == *[[:cntrl:]]* ]] && return 1
+    lines+=("$line")
+  done <<< "$raw"
+  if [ "${#lines[@]}" -lt 1 ] || [ "${#lines[@]}" -gt 2 ]; then
+    return 1
+  fi
+  local version_re="^fallow[[:space:]]+(${SEMVER_RE})$"
+  if [[ ! "${lines[0]}" =~ $version_re ]]; then
+    return 1
+  fi
+  installed_version="${lines[0]}"
+  installed_semver="${BASH_REMATCH[1]}"
+  installed_major="${BASH_REMATCH[2]}"
+  installed_verified=""
+  if [ "${#lines[@]}" -eq 2 ]; then
+    local verified_re="^verified: (yes|skipped) \(.+\)(; fallow ${SEMVER_RE} (signed|unsigned \(predates 2\.77\.0\)))?$"
+    if [[ ! "${lines[1]}" =~ $verified_re ]]; then
+      return 1
+    fi
+    installed_verified="${lines[1]}"
+  fi
 }
 
 resolved_type_aware_enabled() {
@@ -247,18 +284,25 @@ if [ "$(command -v fallow 2> /dev/null || true)" != "$shell_bin/fallow" ]; then
   echo "::notice::Put the npm global bin folder $(escape_command_data "$global_bin") first on PATH, so later steps run the fallow that npm installed"
 fi
 
-if ! installed_version=$(fallow --version) || ! [[ "$installed_version" =~ ^fallow[[:space:]]+([0-9]+)\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]; then
+if ! version_output="$(fallow --version; rc=$?; printf .; exit "$rc")" || ! parse_fallow_version "$version_output"; then
   echo "::error::Cannot read the installed Fallow version. Install Fallow 4."
   exit 2
 fi
-major=${BASH_REMATCH[1]}
-if [ "$major" != 4 ]; then
-  ref=v3
-  if [ "$major" -ge 5 ]; then ref=v5; fi
-  echo "::error::Fallow Action v4 needs fallow 4.0.0 or later, found ${installed_version#fallow }. Use fallow-rs/fallow@$ref or upgrade fallow."
+if [ "$installed_major" != 4 ]; then
+  case "$installed_major" in
+    0|1|2|3) ref=v3 ;;
+    *) ref=v5 ;;
+  esac
+  echo "::error::Fallow Action v4 needs fallow 4.0.0 or later, found ${installed_semver}. Use fallow-rs/fallow@$ref or upgrade fallow."
   exit 2
 fi
 echo "Installed $installed_version"
+if [ -n "$installed_verified" ]; then
+  stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  echo "::stop-commands::${stop_token}"
+  printf '%s\n' "$installed_verified"
+  echo "::${stop_token}::"
+fi
 
 if [ "$type_aware_input" = "auto" ] \
   && auto_type_aware_enabled "$root" "$(trim "${INPUT_CONFIG:-}")"; then
@@ -269,9 +313,9 @@ fi
 if [ "$sidecar_wanted" = "true" ]; then
   # The exact-version-match contract: the sidecar must be the SAME version as
   # the CLI the action just resolved, or the native binary rejects it.
-  sidecar_version="$installed_fallow_version"
+  sidecar_version="$installed_semver"
   if ! is_exact_version "$sidecar_version"; then
-    sidecar_version="$(printf '%s\n' "$installed_version" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?' | head -n 1 || true)"
+    sidecar_version="$installed_fallow_version"
   fi
   if ! is_exact_version "$sidecar_version"; then
     echo "::error::Cannot determine the installed fallow version, so the exact-version fallow-type-aware sidecar cannot be provisioned. Pin a fallow version with the version input."

@@ -138,7 +138,29 @@ fn human_output_prints_only_test_paths_on_stdout() {
     let output = list(tmp.path(), false);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert_eq!(output.stdout.trim(), "tests/other.test.ts");
+    assert!(
+        output
+            .stderr
+            .contains("1 test file reaches the files changed since main"),
+        "{}",
+        output.stderr
+    );
     assert!(output.stderr.contains("advisory"), "{}", output.stderr);
+
+    write(
+        tmp.path(),
+        "src/util.ts",
+        "export const double = (n: number) => n + n;\n",
+    );
+    let plural_output = list(tmp.path(), false);
+    assert_eq!(plural_output.code, 0, "stderr: {}", plural_output.stderr);
+    assert!(
+        plural_output
+            .stderr
+            .contains("2 test files reach the files changed since main"),
+        "{}",
+        plural_output.stderr
+    );
 }
 
 #[test]
@@ -263,6 +285,47 @@ fn a_module_that_a_setup_file_imports_requires_a_full_run() {
     assert_eq!(
         reasons(&listing),
         [("test/boot.ts", "setup-file")],
+        "{listing}"
+    );
+}
+
+#[test]
+fn a_test_alias_file_requires_a_full_run_with_its_own_reason() {
+    let tmp = project();
+    write(
+        tmp.path(),
+        "vitest.config.ts",
+        "export default { test: { include: ['tests/**/*.test.ts'], setupFiles: ['./test/both.ts'],\n\
+         alias: { vscode: './test/vscode.ts', both: './test/both.ts', settings: './test/mock-config.ts' } } };\n",
+    );
+    write(tmp.path(), "test/vscode.ts", "export const window = {};\n");
+    write(tmp.path(), "test/both.ts", "export const both = 1;\n");
+    write(
+        tmp.path(),
+        "test/mock-config.ts",
+        "export const port = 1;\n",
+    );
+    commit_all(tmp.path(), "alias");
+    write(
+        tmp.path(),
+        "test/vscode.ts",
+        "export const window = { active: true };\n",
+    );
+    write(tmp.path(), "test/both.ts", "export const both = 2;\n");
+    // The word `config` in the path does not make the file a runner config.
+    write(
+        tmp.path(),
+        "test/mock-config.ts",
+        "export const port = 2;\n",
+    );
+    let listing = listing(tmp.path());
+    assert_eq!(
+        reasons(&listing),
+        [
+            ("test/both.ts", "setup-file"),
+            ("test/mock-config.ts", "test-alias"),
+            ("test/vscode.ts", "test-alias")
+        ],
         "{listing}"
     );
 }

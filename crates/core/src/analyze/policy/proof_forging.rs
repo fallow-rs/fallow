@@ -134,11 +134,7 @@ pub(super) fn collect_proof_types(
         };
         let mut allowed: Vec<FileId> = files_by_path
             .iter()
-            .filter(|(path, _)| {
-                rule.allowed_files
-                    .iter()
-                    .any(|matcher| matcher.is_match(path.as_str()))
-            })
+            .filter(|(path, _)| rule.allowed_files.is_match(path.as_str()))
             .map(|(_, file_id)| *file_id)
             .collect();
         allowed.sort_unstable_by_key(|file_id| file_id.0);
@@ -158,7 +154,7 @@ pub(super) fn collect_proof_types(
             .sort_unstable_by_key(|file_id| file_id.0);
         types.package_star_hosts.dedup();
         for symbol in rule.rule.library_proof_types() {
-            add_library_type(&mut types, &symbol, origins, files_by_path);
+            add_library_type(&mut types, rule, &symbol, origins, files_by_path);
         }
         by_rule.insert(index, types);
     }
@@ -310,6 +306,7 @@ fn insert_known(set: &mut FxHashSet<Origin>, origin: Origin) {
 
 fn add_library_type(
     types: &mut RuleProofTypes,
+    rule: &CompiledRule<'_>,
     symbol: &RulePackSymbol,
     origins: &mut ProofOrigins<'_>,
     files_by_path: &FxHashMap<String, FileId>,
@@ -324,10 +321,7 @@ fn add_library_type(
         types
             .origins
             .insert(Origin::External(package.clone(), path));
-    } else if let Some(file_id) = symbol
-        .normalized_module()
-        .and_then(|module| files_by_path.get(&module).copied())
-    {
+    } else if let Some(file_id) = rule.module_file(symbol, files_by_path) {
         insert_known(
             &mut types.origins,
             origins.module_export_origin(file_id, &path),
@@ -362,11 +356,7 @@ pub(super) fn collect_forging_violations(
         let Some(types) = proof_types.by_rule.get(index) else {
             continue;
         };
-        if rule
-            .allowed_files
-            .iter()
-            .any(|matcher| matcher.is_match(relative))
-        {
+        if rule.allowed_files.is_match(relative) {
             continue;
         }
         let Some(severity) = wire_severity(rule.effective_severity(input.master)) else {

@@ -13,6 +13,7 @@ use super::{
     resolve_package_map_targets,
 };
 use crate::read_trace::TracedPath;
+use crate::resolve::style_context::StyleLookup;
 
 /// Outcome of attempting workspace resolution through a matching package
 /// manifest's `exports` map or source layout.
@@ -143,16 +144,19 @@ fn package_map_pattern_specificity(pattern: &str) -> (usize, usize) {
 
 fn workspace_export_conditions(
     condition_names: &[String],
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Cow<'_, [String]> {
-    if !style_context {
+    if lookup == StyleLookup::Script {
         return Cow::Borrowed(condition_names);
     }
-    let mut names = Vec::with_capacity(condition_names.len() + 2);
-    names.push("sass".to_string());
-    names.push("style".to_string());
-    names.extend_from_slice(condition_names);
-    Cow::Owned(names)
+    Cow::Owned(
+        lookup
+            .export_conditions()
+            .iter()
+            .map(ToString::to_string)
+            .chain(condition_names.iter().cloned())
+            .collect(),
+    )
 }
 
 /// The `exports` key that a package subpath matches: `.` for the package
@@ -165,34 +169,57 @@ fn export_key(subpath: &str) -> String {
     }
 }
 
+/// The stylesheet that the `sass` or `style` field of the manifest names for the
+/// package root.
+fn stylesheet_field_targets(manifest: &PackageManifestInfo, lookup: StyleLookup) -> Vec<String> {
+    let package_json = &manifest.package_json;
+    let fields: &[&Option<String>] = match lookup {
+        StyleLookup::Script => &[],
+        StyleLookup::Css => &[&package_json.style],
+        StyleLookup::Sass => &[&package_json.sass, &package_json.style],
+    };
+    fields
+        .iter()
+        .filter_map(|field| field.as_deref())
+        .map(|path| format!("./{}", path.trim_start_matches("./")))
+        .collect()
+}
+
 /// Return the paths that the `exports` map of a project package names for a
-/// bare `specifier` and that do not exist on disk.
+/// bare `specifier` and that do not exist on disk. Without an `exports` map,
+/// the `sass` and `style` fields name the paths of a stylesheet import.
 ///
 /// Generated code (`./src/generated/enums.ts`) does not exist before the
 /// generator runs, so such an import does not resolve. The unresolved-import
 /// check uses these paths to find out if the repository ignores the target.
 /// The result is `None` when the specifier does not name a project package,
-/// when the package has no `exports` map, when no `exports` key matches the
-/// subpath, or when no target inside the package root is missing.
+/// when no `exports` key matches the subpath, or when no target inside the
+/// package root is missing.
 pub(in crate::resolve) fn missing_package_export_paths(
     ctx: &ResolveContext<'_>,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<Vec<PathBuf>> {
     if !is_bare_specifier(specifier) {
         return None;
     }
     let pkg_name = extract_package_name(specifier);
     let manifest = find_package_manifest(ctx.package_manifests, &pkg_name)?;
-    let exports = manifest.package_json.exports.as_ref()?;
     let subpath = specifier
         .strip_prefix(pkg_name.as_str())
         .and_then(|s| s.strip_prefix('/'))
         .unwrap_or("");
-    let conditions = workspace_export_conditions(ctx.condition_names, style_context);
-    let PackageMapTarget::Targets(targets) =
-        package_map_target(exports, &export_key(subpath), &conditions)
-    else {
+    let targets = if let Some(exports) = manifest.package_json.exports.as_ref() {
+        let conditions = workspace_export_conditions(ctx.condition_names, lookup);
+        let PackageMapTarget::Targets(targets) =
+            package_map_target(exports, &export_key(subpath), &conditions)
+        else {
+            return None;
+        };
+        targets
+    } else if subpath.is_empty() {
+        stylesheet_field_targets(manifest, lookup)
+    } else {
         return None;
     };
     let paths: Vec<PathBuf> = targets
@@ -210,15 +237,17 @@ pub(super) fn try_manifest_exports_resolution(
     pkg_name: &str,
     subpath: &str,
     source_subpath: &Path,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> ManifestWorkspaceResolution {
     let Some(exports) = manifest.package_json.exports.as_ref() else {
         return ManifestWorkspaceResolution::Continue;
     };
-    let mut conditions = workspace_export_conditions(ctx.condition_names, style_context);
+    let mut conditions = workspace_export_conditions(ctx.condition_names, lookup);
     // `svelte-package` libraries publish their entry under the `svelte`
-    // condition, which a bundler with the Svelte plugin always matches.
-    if manifest.package_json.has_svelte_export_condition()
+    // condition, which a bundler with the Svelte plugin always matches for a
+    // script import.
+    if lookup == StyleLookup::Script
+        && manifest.package_json.has_svelte_export_condition()
         && !conditions.iter().any(|name| name == "svelte")
     {
         conditions.to_mut().push("svelte".to_string());
@@ -256,7 +285,7 @@ pub(in crate::resolve) fn try_workspace_package_exports_fallback(
     ctx: &ResolveContext<'_>,
     manifest: &PackageManifestInfo,
     specifier: &str,
-    style_context: bool,
+    lookup: StyleLookup,
 ) -> Option<ResolveResult> {
     if !is_bare_specifier(specifier) || manifest.package_json.exports.is_none() {
         return None;
@@ -273,7 +302,7 @@ pub(in crate::resolve) fn try_workspace_package_exports_fallback(
         &pkg_name,
         subpath,
         &source_subpath,
-        style_context,
+        lookup,
     ) {
         ManifestWorkspaceResolution::Resolved(result) => Some(result),
         ManifestWorkspaceResolution::Blocked | ManifestWorkspaceResolution::Continue => None,
@@ -491,7 +520,7 @@ mod tests {
             &[],
             |ctx, _, root| {
                 assert_eq!(
-                    super::super::missing_package_export_paths(ctx, "pkg/x", false),
+                    super::super::missing_package_export_paths(ctx, "pkg/x", StyleLookup::Script),
                     Some(vec![root.join("dist/x.mjs")])
                 );
             },

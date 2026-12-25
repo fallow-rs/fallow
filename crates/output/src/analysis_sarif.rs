@@ -7,7 +7,7 @@ use crate::{
     ExceededThreshold, FindingSeverity, HealthReport, RuntimeCoverageReport,
     RuntimeCoverageVerdict, SarifDocument, SarifDocumentInput, SarifFindingInput,
     SarifRelatedLocation, SarifResultSink, SarifSourceSnippetCache as SourceSnippetCache,
-    StylingFindingSeverity, build_sarif_document, normalize_uri,
+    StylingFindingSeverity, build_sarif_document, json_paths::encode_sarif_uri, normalize_uri,
     sarif::append_sarif_runs_with_category,
 };
 use fallow_types::duplication::{CloneGroup, DuplicationReport};
@@ -798,7 +798,7 @@ fn append_shallow_directory_sarif_results(
             dir.hidden_count,
         );
         let directory = normalize_uri(&dir.path.display().to_string());
-        let uri = normalize_uri(&dir.anchor_file.display().to_string());
+        let uri = encode_sarif_uri(&dir.anchor_file.display().to_string());
         // The fingerprint reads the directory, not the anchor file, so a new
         // first file of the directory keeps the alert identity.
         let fingerprint =
@@ -1006,7 +1006,7 @@ fn clone_related_locations(
 }
 
 fn relative_uri(path: &Path, root: &Path) -> String {
-    normalize_uri(
+    encode_sarif_uri(
         &path
             .strip_prefix(root)
             .unwrap_or(path)

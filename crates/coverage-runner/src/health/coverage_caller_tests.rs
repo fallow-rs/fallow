@@ -96,7 +96,7 @@ fn request_counts(files: &[(String, String)], callee: &str) -> Vec<(String, u32,
             changed_files: None,
             ws_roots: None,
             top: None,
-            codeowners_path: None,
+            codeowners: None,
             quiet: true,
 
             test_reach: None,
@@ -209,22 +209,42 @@ fn caller_count_uses_the_cloud_test_paths() {
     assert_eq!(count_of(&counts, "viaBench"), 1);
 }
 
-/// The inventory has no function of a Vue file, so a Vue importer is not a
-/// production file for Fallow Cloud.
+/// The inventory has the script functions of a Vue file, so a Vue importer with
+/// a script function is a production file for Fallow Cloud. A component with
+/// only a template expression, an Astro client script and an MDX file have no
+/// inventory function.
 #[test]
 fn caller_count_leaves_out_importers_outside_the_inventory() {
     let counts = request_counts(
         &project(&[
-            ("src/lib.ts", "export function fromVue() { return 1; }\n"),
+            (
+                "src/lib.ts",
+                "export function fromVue() { return 1; }\nexport function fromMdx() { return 2; }\n",
+            ),
             (
                 "src/Widget.vue",
                 "<script setup lang=\"ts\">\nimport { fromVue } from './lib';\n\
                  function onClick() { return fromVue(); }\n</script>\n",
             ),
+            (
+                "src/Plain.vue",
+                "<script setup lang=\"ts\">\nimport { fromVue } from './lib';\n</script>\n\
+                 <template><p v-if=\"a && b\">{{ fromVue() }}</p></template>\n",
+            ),
+            (
+                "src/client.astro",
+                "<script>\nimport { fromMdx } from './lib';\n\
+                 function run() { return fromMdx(); }\nrun();\n</script>\n",
+            ),
+            (
+                "src/page.mdx",
+                "import { fromMdx } from './lib';\n\n<p>{fromMdx()}</p>\n",
+            ),
         ]),
         "src/lib.ts",
     );
-    assert_eq!(count_of(&counts, "fromVue"), 0);
+    assert_eq!(count_of(&counts, "fromVue"), 1);
+    assert_eq!(count_of(&counts, "fromMdx"), 0);
 }
 
 /// Two functions on one line with one name share one inventory entry. The

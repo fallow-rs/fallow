@@ -15,6 +15,10 @@ mod process_command_credits;
 use common::analyze as run;
 #[path = "integration_test/fixture_file_exports.rs"]
 mod fixture_file_exports;
+#[path = "integration_test/hidden_dotdir_workspaces.rs"]
+mod hidden_dotdir_workspaces;
+#[path = "integration_test/pnpm_include_catalogs.rs"]
+mod pnpm_include_catalogs;
 
 #[path = "integration_test/ag_ui_agent_hooks.rs"]
 mod ag_ui_agent_hooks;
@@ -244,6 +248,8 @@ mod metro_extra_node_modules;
 mod mkdocs_extra_assets;
 #[path = "integration_test/module_dir_path_references.rs"]
 mod module_dir_path_references;
+#[path = "integration_test/module_object_escapes.rs"]
+mod module_object_escapes;
 #[path = "integration_test/n8n_plugin.rs"]
 mod n8n_plugin;
 #[path = "integration_test/nested_local_path_dependency.rs"]
@@ -670,6 +676,8 @@ mod lit_custom_element;
 mod scoped_used_class_members;
 #[path = "integration_test/scss_partials.rs"]
 mod scss_partials;
+#[path = "integration_test/style_load_paths.rs"]
+mod style_load_paths;
 #[path = "integration_test/super_method_calls.rs"]
 mod super_method_calls;
 #[path = "integration_test/vite_asset_query_imports.rs"]
@@ -781,6 +789,8 @@ mod playwright_fixture_new_receiver;
 mod playwright_reporter_global_setup;
 #[path = "integration_test/playwright_test_dir.rs"]
 mod playwright_test_dir;
+#[path = "integration_test/public_worker_urls.rs"]
+mod public_worker_urls;
 #[path = "integration_test/script_multiplexers.rs"]
 mod script_multiplexers;
 #[path = "integration_test/shell_command_substitution.rs"]
@@ -964,6 +974,8 @@ mod issue_6247_build_output_entry_unmapped;
 mod issue_6547_package_augmentation;
 #[path = "integration_test/issue_704_auto_import_components.rs"]
 mod issue_704_auto_import_components;
+#[path = "integration_test/issue_7239_tool_config_files.rs"]
+mod issue_7239_tool_config_files;
 #[path = "integration_test/issue_739_script_auto_imports.rs"]
 mod issue_739_script_auto_imports;
 #[path = "integration_test/issue_740_pinia_store_auto_imports.rs"]
@@ -972,6 +984,8 @@ mod issue_740_pinia_store_auto_imports;
 mod issue_744_tsdown_config;
 #[path = "integration_test/jasmine_plugin.rs"]
 mod jasmine_plugin;
+#[path = "integration_test/liveblocks_config.rs"]
+mod liveblocks_config;
 #[path = "integration_test/mise_plugin.rs"]
 mod mise_plugin;
 #[path = "integration_test/namespace_class_static_member.rs"]
@@ -986,6 +1000,8 @@ mod namespace_spy_call_member;
 mod new_url_node_modules_package;
 #[path = "integration_test/new_url_runtime_entry.rs"]
 mod new_url_runtime_entry;
+#[path = "integration_test/nitro.rs"]
+mod nitro;
 #[path = "integration_test/node_modules_bin_path.rs"]
 mod node_modules_bin_path;
 #[path = "integration_test/npm_alias_dependency_binaries.rs"]

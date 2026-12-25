@@ -1,6 +1,6 @@
 //! Suppression inventory output contracts (`fallow project suppressions`).
 
-use fallow_types::sort_rows;
+use fallow_types::{cmp_paths, sort_rows};
 use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
@@ -60,9 +60,11 @@ pub struct SuppressionInventorySummary {
     /// Markers without a human-authored `--` reason.
     pub without_reason: usize,
     /// Markers that also appear as stale-suppression findings in this run.
-    /// Joins against the dead-code stale-suppression detector by file and kind.
-    /// The dead-code stale check skips non-core marker kinds (such as
-    /// `code-duplication`, `complexity`, or dependency kinds), so this count
+    /// Joins against the dead-code stale-suppression detector by marker
+    /// identity (`path`, `line`, `kind`, `is_file_level`, `kind_known`),
+    /// excluding malformed range markers. The dead-code stale check skips
+    /// non-core marker kinds (such as `code-duplication`, `complexity`, or
+    /// dependency kinds) and off-by-default security kinds, so this count
     /// leaves them out and `stale_unchecked_kinds` lists every present skipped
     /// kind. `fallow duplication` reports stale `code-duplication` markers.
     pub stale: usize,
@@ -139,6 +141,25 @@ pub struct SuppressionInventoryEntry {
     pub reason: Option<String>,
     /// Whether a human-authored reason is present.
     pub reason_present: bool,
+    /// Whether `kind` parses to a known rule, rule group, or policy target.
+    /// Omitted when `true`; serialized as `false` for unknown tokens that have
+    /// no effect on suppression matching.
+    #[cfg_attr(feature = "schema", serde(default = "default_true"))]
+    #[serde(skip_serializing_if = "is_true")]
+    pub kind_known: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if takes a reference by contract"
+)]
+const fn is_true(b: &bool) -> bool {
+    *b
+}
+
+#[cfg(feature = "schema")]
+const fn default_true() -> bool {
+    true
 }
 
 /// Suppression marker scope.
@@ -189,10 +210,11 @@ pub fn build_suppression_inventory_output(
 ) -> SuppressionInventoryOutput {
     let mut sorted: Vec<&ActiveSuppression> = input.active.iter().collect();
     sort_rows(&mut sorted, |a, b| {
-        a.path
-            .cmp(&b.path)
+        cmp_paths(&a.path, &b.path)
             .then(a.comment_line.cmp(&b.comment_line))
             .then(a.kind.cmp(&b.kind))
+            .then(a.is_file_level.cmp(&b.is_file_level))
+            .then(a.kind_known.cmp(&b.kind_known))
     });
 
     let files = group_by_file(&sorted, input.root);
@@ -245,6 +267,7 @@ fn inventory_entry(supp: &ActiveSuppression) -> SuppressionInventoryEntry {
         origin: SuppressionInventoryOrigin::Comment,
         reason: supp.reason.clone(),
         reason_present: supp.reason.is_some(),
+        kind_known: supp.kind_known,
     }
 }
 
@@ -284,30 +307,31 @@ fn build_summary(
     }
 }
 
-/// Append unique canonical kebab-case names of non-core finding kinds present
+/// Append unique canonical kebab-case names of unchecked finding kinds present
 /// among effective active suppressions in scope. Dead-code stale detection
-/// skips `NON_CORE_KINDS`, and malformed range markers
-/// (`range_problem.is_some()`) have no effect.
+/// skips `NON_CORE_KINDS` and off-by-default security rules; malformed range
+/// markers (`range_problem.is_some()`) and unknown tokens (`!kind_known`) have
+/// no effect.
 fn extend_non_core_unchecked_kinds(
     sorted: &[&ActiveSuppression],
     stale_unchecked_kinds: &mut Vec<String>,
 ) {
     let mut seen: FxHashSet<&'static str> = FxHashSet::default();
     for supp in sorted {
-        if supp.range_problem.is_some() {
+        if supp.range_problem.is_some() || !supp.kind_known {
             continue;
         }
         let Some(token) = supp.kind.as_deref() else {
             continue;
         };
         if let Some(group) = fallow_types::suppress::RuleGroup::parse(token)
-            && group.members().iter().all(Rule::is_non_core_stale_kind)
+            && (supp.stale_unchecked || group.members().iter().all(Rule::is_non_core_stale_kind))
             && seen.insert(group.name())
         {
             stale_unchecked_kinds.push(group.name().to_owned());
         }
         if let Some(kind) = Rule::parse(token)
-            && kind.is_non_core_stale_kind()
+            && (supp.stale_unchecked || kind.is_non_core_stale_kind())
         {
             let canonical = finding_kind_to_kebab(kind);
             if seen.insert(canonical) {
@@ -317,24 +341,43 @@ fn extend_non_core_unchecked_kinds(
     }
 }
 
-/// Count this run's stale-suppression findings whose `(path, kind)` matches a
-/// scoped active marker. A JOIN against the stale detector's existing output,
-/// never a new detection: missing-reason findings and JSDoc-tag origins are
-/// excluded (the former are counted by `without_reason`, the latter do not
-/// flow through the active inventory in v1).
+/// Count this run's stale-suppression findings whose marker identity
+/// `(path, line, kind, is_file_level, kind_known)` matches a scoped inventory
+/// entry. A JOIN against the stale detector's existing output, never a new
+/// detection: missing-reason findings and JSDoc-tag origins are excluded (the
+/// former are counted by `without_reason`, the latter do not flow through the
+/// active inventory in v1).
 fn stale_join_count(sorted: &[&ActiveSuppression], stale: &[StaleSuppression]) -> usize {
-    let active_keys: FxHashSet<(&Path, Option<&str>)> = sorted
+    let active_keys: FxHashSet<(&Path, u32, Option<&str>, bool, bool)> = sorted
         .iter()
-        .map(|s| (s.path.as_path(), s.kind.as_deref()))
+        .filter(|s| s.range_problem.is_none())
+        .map(|s| {
+            (
+                s.path.as_path(),
+                s.comment_line,
+                s.kind.as_deref(),
+                s.is_file_level,
+                s.kind_known,
+            )
+        })
         .collect();
 
     stale
         .iter()
         .filter(|entry| !entry.missing_reason)
         .filter(|entry| match &entry.origin {
-            SuppressionOrigin::Comment { finding_kind, .. } => {
-                active_keys.contains(&(entry.path.as_path(), finding_kind.as_deref()))
-            }
+            SuppressionOrigin::Comment {
+                finding_kind,
+                is_file_level,
+                kind_known,
+                ..
+            } => active_keys.contains(&(
+                entry.path.as_path(),
+                entry.line,
+                finding_kind.as_deref(),
+                *is_file_level,
+                *kind_known,
+            )),
             SuppressionOrigin::JsdocTag { .. } => false,
         })
         .count()
@@ -375,6 +418,8 @@ mod tests {
             comment_line: line,
             range_end_line: None,
             range_problem: None,
+            kind_known: true,
+            stale_unchecked: false,
         }
     }
 
@@ -607,6 +652,8 @@ mod tests {
             comment_line: 1,
             range_end_line: None,
             range_problem: Some(fallow_types::suppress::RangeMarkerProblemKind::UnclosedStart),
+            kind_known: true,
+            stale_unchecked: false,
         }];
         let malformed_output =
             build_suppression_inventory_output(SuppressionInventoryOutputInput {
@@ -623,6 +670,76 @@ mod tests {
                 .get("stale_unchecked_kinds")
                 .is_none(),
             "range-problem markers have no effect and must not populate stale_unchecked_kinds"
+        );
+    }
+
+    #[test]
+    fn stale_join_matches_marker_identity_and_unknown_tokens() {
+        let mut unknown = active("/repo/a.ts", 6, Some("bogus-kind"), Some("mixed"), false);
+        unknown.kind_known = false;
+        let actives = vec![
+            active("/repo/a.ts", 6, Some("unused-export"), Some("mixed"), false),
+            unknown,
+            active("/repo/a.ts", 1, Some("unused-export"), None, true),
+        ];
+        let stales = vec![
+            // Same file and kind, different line: must not join.
+            stale("/repo/a.ts", 99, Some("unused-export"), false),
+            // Same file, line, and kind, wrong scope (line vs file): must not join.
+            stale("/repo/a.ts", 1, Some("unused-export"), false),
+            // Exact unknown token identity: joins.
+            StaleSuppression {
+                origin: SuppressionOrigin::Comment {
+                    finding_kind: Some("bogus-kind".to_owned()),
+                    reason: Some("mixed".to_owned()),
+                    is_file_level: false,
+                    is_range: false,
+                    kind_known: false,
+                },
+                ..stale("/repo/a.ts", 6, Some("bogus-kind"), false)
+            },
+        ];
+        let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
+            active: &actives,
+            stale: &stales,
+            root: Path::new("/repo"),
+            request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
+        });
+        assert_eq!(output.summary.total, 3);
+        assert_eq!(output.summary.stale, 1);
+
+        let value = serialize_suppression_inventory_json_output(output, None)
+            .expect("suppression inventory output should serialize");
+        let entries = value["files"][0]["suppressions"]
+            .as_array()
+            .expect("suppressions array");
+        let unknown_entry = entries
+            .iter()
+            .find(|e| e["kind"] == "bogus-kind")
+            .expect("unknown token entry");
+        assert_eq!(unknown_entry["kind_known"], false);
+        let known_entry = entries
+            .iter()
+            .find(|e| e["kind"] == "unused-export" && e["line"] == 6)
+            .expect("known token entry");
+        assert!(known_entry.get("kind_known").is_none());
+    }
+
+    #[test]
+    fn skipped_security_markers_populate_stale_unchecked_kinds() {
+        let mut skipped = active("/repo/a.ts", 2, Some("weak-crypto"), None, false);
+        skipped.stale_unchecked = true;
+        let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
+            active: &[skipped],
+            stale: &[],
+            root: Path::new("/repo"),
+            request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
+        });
+        assert_eq!(
+            output.summary.stale_unchecked_kinds,
+            vec!["weak-crypto".to_owned()]
         );
     }
 }

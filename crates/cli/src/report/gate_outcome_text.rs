@@ -332,10 +332,8 @@ pub fn annotation_line(envelope: &Value) -> Option<String> {
 /// gate a reviewer could not see (#2675), and building a row per entry covers
 /// the twelve others at the same cost, including any gate a later release adds.
 ///
-/// The surface `conclusion` is deliberately NOT derived from these rows. It is
-/// a documented non-blocker and moving it is a separate decision with its own
-/// blast radius, so a caller extends its `gates` array after computing its own
-/// conclusion.
+/// A failed row turns the surface `conclusion` from `success` into `neutral`,
+/// and never into `failure`, so an advisory check does not block a merge.
 pub fn gate_rows(envelope: &Value) -> Vec<fallow_output::PrDecisionGate> {
     read_gate_outcomes(envelope)
         .iter()

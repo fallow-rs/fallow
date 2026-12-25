@@ -2,7 +2,7 @@
 //
 // Usage:
 //   node pgo-profile-match.mjs --log <cargo-build.log> --functions <count>
-//     [--max-missing-ratio 0.2] [--title <text>] [--summary <file>]
+//     [--max-missing-ratio 0.01] [--title <text>] [--summary <file>]
 //
 // The build must pass `-Cllvm-args=-pgo-warn-missing-function`. LLVM then
 // prints one warning for each function that has no record in the profile.
@@ -22,7 +22,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 export const MISSING_FUNCTION = /no profile data available for function/u;
-const DEFAULT_MAX_MISSING_RATIO = "0.2";
+// All six PGO legs of v4.0.1 had 0 missing functions of ~153k profile functions.
+// A 1% ceiling leaves margin for minor toolchain drift while catching a single
+// mismatched crate.
+const DEFAULT_MAX_MISSING_RATIO = "0.01";
 
 /** Counts the LLVM warnings for functions without a profile record. */
 export const countMissingFunctions = (log) =>

@@ -283,7 +283,7 @@ fn inspect_query_errors_follow_dead_code_without_lowering_severity() {
                     target,
                     symbol_chain: false,
                     cloud: false,
-                    churn_cache_dir: None,
+                    include_churn: false,
                     max_file_size: None,
                     analysis_run_id: None,
                 },

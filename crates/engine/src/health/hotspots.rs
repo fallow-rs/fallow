@@ -562,7 +562,10 @@ fn load_ownership_codeowners(
     opts.flags
         .contains(HealthExecutionFlags::OWNERSHIP)
         .then(|| {
-            match crate::codeowners::CodeOwners::load(&config.root, config.codeowners.as_deref()) {
+            match crate::codeowners::CodeOwners::load(
+                &config.root,
+                crate::codeowners::CodeOwnersPath::of(config),
+            ) {
                 Ok(co) => Some(co),
                 Err(e) => {
                     // A project with no CODEOWNERS at all never asked for declared

@@ -193,16 +193,22 @@ pub fn model_download_bytes() -> u64 {
 /// `project_root` is the analysis root. It only selects the package manager
 /// that the install hint names when the companion is missing.
 pub(crate) fn ready_provider(project_root: &Path) -> Result<ReadyProvider, ProviderError> {
-    let path = transport::discover_provider(Some(project_root)).map_err(ProviderError::NotReady)?;
-    let status = transport::provider_status(&path).map_err(ProviderError::Failed)?;
-    validate_status(&status).map_err(ProviderError::Failed)?;
-    if !status.model_ready {
-        let problem = status.problem.unwrap_or_else(|| {
+    let provider = installed_provider(project_root)?;
+    if !provider.status.model_ready {
+        let problem = provider.status.problem.unwrap_or_else(|| {
             "the pinned local model is not installed; run `fallow similar-code setup --local`"
                 .to_owned()
         });
         return Err(ProviderError::NotReady(problem));
     }
+    Ok(provider)
+}
+
+/// Resolve and validate the companion. Its model can still be missing.
+fn installed_provider(project_root: &Path) -> Result<ReadyProvider, ProviderError> {
+    let path = transport::discover_provider(Some(project_root)).map_err(ProviderError::NotReady)?;
+    let status = transport::provider_status(&path).map_err(ProviderError::Failed)?;
+    validate_status(&status).map_err(ProviderError::Failed)?;
     Ok(ReadyProvider { path, status })
 }
 
@@ -450,22 +456,24 @@ fn clear_vector_cache(provider_cache_dir: &Path, project_root: &Path) -> Result<
 ///
 /// # Errors
 ///
-/// Returns an error when config resolution or cache removal fails.
+/// Returns an error when config resolution or cache removal fails. A missing
+/// companion has exit code 3, as in discovery.
 pub fn clear_project_cache(
     root: &Path,
     config_path: Option<&Path>,
     allow_remote_extends: bool,
-) -> Result<bool, String> {
+) -> crate::ProgrammaticResult<bool> {
     let analysis = fallow_engine::programmatic::AnalysisOptions {
         root: Some(root.to_path_buf()),
         config_path: config_path.map(Path::to_path_buf),
         allow_remote_extends,
         ..fallow_engine::programmatic::AnalysisOptions::default()
     };
-    let run = run::resolve_programmatic_run(&analysis, &run::ProgrammaticEntry::SimilarCode)
-        .map_err(|error| error.message)?;
-    let provider = status()?;
-    clear_vector_cache(Path::new(&provider.cache_dir), run.root().value())
+    let run = run::resolve_programmatic_run(&analysis, &run::ProgrammaticEntry::SimilarCode)?;
+    let root = run.root().value();
+    let provider = installed_provider(root).map_err(runtime::provider_error)?;
+    clear_vector_cache(Path::new(&provider.status.cache_dir), root)
+        .map_err(|message| runtime::provider_error(ProviderError::Failed(message)))
 }
 
 pub(crate) fn model_artifact_sha256() -> &'static str {

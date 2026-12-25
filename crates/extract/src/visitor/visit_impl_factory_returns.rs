@@ -396,16 +396,19 @@ pub(super) fn function_body_returns_call_of(
     if call.optional {
         return None;
     }
-    let Expression::Identifier(callee) = &call.callee else {
-        return None;
+    let callee = match &call.callee {
+        Expression::Identifier(callee) => callee.name.to_string(),
+        _ => super::visit_di::context_read_callee(call)?,
     };
-    let callee = callee.name.as_str();
-    if formal_params_bind_identifier(params, callee)
-        || statements_declare_identifier(body.statements(), callee)
+    let root = callee
+        .split_once('.')
+        .map_or(callee.as_str(), |(root, _)| root);
+    if formal_params_bind_identifier(params, root)
+        || statements_declare_identifier(body.statements(), root)
     {
         return None;
     }
-    Some(callee.to_string())
+    Some(callee)
 }
 
 /// The properties of an object literal a function returns, flattened to dotted
@@ -424,6 +427,29 @@ pub(super) fn function_body_returns_object_shape(
     let mut out = Vec::new();
     flatten_object_shape(object, "", &mut out);
     (!out.is_empty()).then_some(out)
+}
+
+/// Whether the object literal that a function returns gives the final value of
+/// each property. A spread or a computed key can replace a property, and the
+/// function can change a literal that it keeps in a local.
+pub(super) fn returned_object_literal_is_final(body: BodyRef<'_, '_>) -> bool {
+    let returned = match body {
+        BodyRef::Concise(expr) => Some(expr),
+        BodyRef::Block(body) => first_return_arg_in_statements(&body.statements),
+    };
+    returned
+        .and_then(object_expression_of)
+        .is_some_and(object_literal_is_final)
+}
+
+fn object_literal_is_final(object: &ObjectExpression<'_>) -> bool {
+    object.properties.iter().all(|property| match property {
+        ObjectPropertyKind::SpreadProperty(_) => false,
+        ObjectPropertyKind::ObjectProperty(property) => {
+            property.key.static_name().is_some()
+                && object_expression_of(&property.value).is_none_or(object_literal_is_final)
+        }
+    })
 }
 
 /// The object literal a function returns: the sole expression of an
@@ -579,7 +605,7 @@ pub(super) fn first_return_arg_in_statements<'b, 'a>(
 }
 
 /// Whether a parameter list binds `name` (including via destructuring / defaults).
-fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> bool {
+pub(super) fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> bool {
     let binds = |pattern: &BindingPattern<'_>| {
         pattern
             .get_binding_identifiers()
@@ -592,7 +618,7 @@ fn formal_params_bind_identifier(params: &FormalParameters<'_>, name: &str) -> b
 /// Whether any local declaration in `statements` (recursively through control
 /// flow, not into nested functions) binds `name`, a local that would shadow a
 /// module binding of the same name, making a `return name` untrustworthy. #1441.
-fn statements_declare_identifier(statements: &[Statement<'_>], name: &str) -> bool {
+pub(super) fn statements_declare_identifier(statements: &[Statement<'_>], name: &str) -> bool {
     statements
         .iter()
         .any(|stmt| statement_declares_identifier(stmt, name))

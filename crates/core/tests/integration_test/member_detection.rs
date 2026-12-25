@@ -1468,3 +1468,172 @@ fn map_iteration_credits_values_without_crediting_keys_or_other_receivers() {
         "Map iteration must bind the value position within its lexical scope"
     );
 }
+
+#[test]
+fn declare_and_abstract_class_declaration_slots_are_not_unused_class_members() {
+    let project = tempfile::tempdir().expect("create project");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"decl-abstract-test","private":true,"main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::create_dir_all(project.path().join("src")).expect("create src");
+    std::fs::write(
+        project.path().join("src/h3.ts"),
+        r"
+export declare class H3Core {
+  handler: string;
+  post(path: string): this;
+}
+export declare class H3 extends H3Core {
+  get(path: string): this;
+}
+",
+    )
+    .expect("write src/h3.ts");
+    std::fs::write(
+        project.path().join("src/h3-dts.d.ts"),
+        r"
+export class H3DtsCore {
+  handler: string;
+  post(path: string): this;
+}
+export class H3Dts extends H3DtsCore {
+  get(path: string): this;
+}
+",
+    )
+    .expect("write src/h3-dts.d.ts");
+    std::fs::write(
+        project.path().join("src/universal.ts"),
+        r"
+export abstract class UniversalRequest {
+  abstract url: string;
+  abstract clone(): this;
+  abstract execute(): void;
+  unusedConcreteProp: number = 1;
+  unusedConcreteMethod(): number {
+    return 42;
+  }
+}
+",
+    )
+    .expect("write src/universal.ts");
+    std::fs::write(
+        project.path().join("src/indexed.ts"),
+        r"
+export class ConcreteHost {
+  handler(): void {}
+  unusedMethod(): void {}
+}
+",
+    )
+    .expect("write src/indexed.ts");
+    std::fs::write(
+        project.path().join("src/index.ts"),
+        r"
+import { H3, H3Core } from './h3';
+import type { H3Dts, H3DtsCore } from './h3-dts';
+import { UniversalRequest } from './universal';
+import { ConcreteHost } from './indexed';
+
+export type Hook = ConcreteHost['handler'];
+export type UsedTypes = [H3Core, H3, H3DtsCore, H3Dts, UniversalRequest];
+export function keep(): [typeof H3Core, typeof H3, typeof UniversalRequest, typeof ConcreteHost] {
+  return [H3Core, H3, UniversalRequest, ConcreteHost];
+}
+",
+    )
+    .expect("write src/index.ts");
+
+    let config = create_config(project.path().to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut unused: Vec<String> = results
+        .unused_class_members
+        .iter()
+        .map(|m| format!("{}.{}", m.member.parent_name, m.member.member_name))
+        .collect();
+    unused.sort();
+    assert_eq!(
+        unused,
+        vec![
+            "ConcreteHost.unusedMethod".to_string(),
+            "UniversalRequest.unusedConcreteMethod".to_string(),
+            "UniversalRequest.unusedConcreteProp".to_string(),
+        ],
+        "declare class and abstract slots must be exempt while concrete unused members stay flagged"
+    );
+}
+
+#[test]
+fn namespace_factory_calls_credit_returned_class_members_and_ignore_plain_objects() {
+    let project = tempfile::tempdir().expect("create project");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"ns-factory-test","private":true,"main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::create_dir_all(project.path().join("src")).expect("create src");
+    std::fs::write(
+        project.path().join("src/zod.ts"),
+        r"
+export class ZodString {
+  email(): this { return this; }
+  min(): this { return this; }
+  fromLocal(): this { return this; }
+  unused(): this { return this; }
+}
+export function string(): ZodString {
+  return new ZodString();
+}
+export class PlainTarget {
+  email(): this { return this; }
+}
+export function other(): PlainTarget {
+  return new PlainTarget();
+}
+",
+    )
+    .expect("write src/zod.ts");
+    std::fs::write(
+        project.path().join("src/barrel.ts"),
+        r"export { string, ZodString } from './zod';
+",
+    )
+    .expect("write src/barrel.ts");
+    std::fs::write(
+        project.path().join("src/index.ts"),
+        r"
+import * as z from './zod';
+import * as zb from './barrel';
+
+export function run() {
+  z.string().email();
+  zb.string().min();
+  const s = z.string();
+  s.fromLocal();
+  const obj = { string: () => ({ email() {} }) };
+  obj.string().email();
+  return [z.ZodString, z.other];
+}
+",
+    )
+    .expect("write src/index.ts");
+
+    let config = create_config(project.path().to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut unused: Vec<String> = results
+        .unused_class_members
+        .iter()
+        .map(|m| format!("{}.{}", m.member.parent_name, m.member.member_name))
+        .collect();
+    unused.sort();
+    assert_eq!(
+        unused,
+        vec![
+            "PlainTarget.email".to_string(),
+            "ZodString.unused".to_string(),
+        ],
+        "namespace factory calls must credit returned class members directly and through barrels without crediting unrelated plain object methods"
+    );
+}

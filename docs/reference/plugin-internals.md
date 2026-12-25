@@ -124,8 +124,27 @@ only `api/package.json` declares `pm2`. `Plugin::project_root_always_used`
 holds the patterns for this case. The registry stores them in
 `AggregatedPluginResult::project_root_always_used`, and
 `apply_workspace_prefix` does not change them. Discovery matches them with
-the other always-used patterns. A config file in a sibling workspace that
-does not declare the tool stays unused. Only the PM2 plugin uses this hook.
+the other always-used patterns. A `used_exports` rule with the same pattern
+also keeps its path. A PM2 config file in a sibling workspace that does not
+declare the tool stays unused. The Liveblocks plugin uses this hook with a
+`**/` pattern, because a shared package often declares the Liveblocks packages
+and each app holds a config file.
+
+## Files that a tool selects by their source
+
+A glob of a tool config can match more files than the tool uses. For example,
+the default glob of Figma Code Connect matches each `.tsx` file, and the tool
+keeps the files with a `figma.connect()` call. The plugin stage runs beside the
+parse, so a plugin cannot see the calls, and it must not read or parse each
+matched file. The plugin returns a `MarkedFileRule` (`plugins/marked_files.rs`)
+in `PluginResult::marked_files`. `discover_marked_entry_points` applies the rule
+to the parsed modules and gives support entries. It compares the end of each
+callee path in `ModuleInfo::callee_uses`, so `figma['connect']()` counts and
+`get().figma.connect()` does not. It reads only the files with a template name.
+
+The entry points then depend on the text of source files. The in-memory base of
+`fallow audit` reuses the entry points of the head, so it stops when a changed
+file gains or loses such a call.
 
 ## An active plugin is not a bundled-app signal
 
@@ -165,32 +184,98 @@ the verdict.
 
 A plugin with more detail also has its own section in this file.
 
-- **ESLint**: Legacy plugin/extends/parser short-name resolution (top-level AND inside `overrides[*]`), flat config plugin keys, JSON config, shared config following (reads imported config packages' entry points one level deep to discover peer deps), relative-path `extends` chain following (`./config/base.js`, `../shared/eslintrc.json`) with cycle protection and depth cap, settings["import/resolver"] (string/array/object formats)
-- **Vite**: rollupOptions.input (top-level `build` and each `environments.<name>.build`), lib.entry, optimizeDeps include/exclude, ssr.external/noExternal, package replacements of regex `resolve.alias` entries
-- **Jest**: preset, setupFiles, globalSetup/Teardown, moduleNameMapper (`<rootDir>` file targets and package targets), testMatch, transform, reporters, testEnvironment, watchPlugins, resolver, snapshotSerializers, testRunner, runner, JSON config
-- **Storybook**: addons, framework (string/object), stories, core.builder, typescript.reactDocgen
+- **ESLint**: legacy short names of `extends`, `plugins` and `parser` resolve at the top level and inside `overrides[*]`.
+  - The `extends`, `plugins` and `config` calls of a `FlatCompat` instance use the same name rules.
+  - Flat config plugin keys, JSON configs and `settings["import/resolver"]` (string, array and object forms) are read.
+  - An imported shared config is followed one level deep, to find its peer dependencies.
+  - Relative `extends` chains, such as `./config/base.js`, are followed with cycle protection and a depth limit.
+- **Vite**: the plugin reads these keys:
+  - `rollupOptions.input` of the top-level `build` and of each `environments.<name>.build`, and `lib.entry`.
+  - The include and exclude lists of `optimizeDeps`, and `ssr.external` and `ssr.noExternal`.
+  - `resolve.alias`. Regex entries credit their replacement packages. See "Package and exact aliases".
+  - The load paths of `css.preprocessorOptions`: `loadPaths` and `includePaths` of the `scss` and `sass` blocks.
+    - `sass_options` in `style_load_paths.rs` selects the Sass option from the installed major version of Vite and the `api` option. Vite 7 and later read only `loadPaths`. Vite 6 also has the legacy API with `includePaths`, and Vite 5 uses it by default. The legacy API also reads the working directory. An unknown version reads both options.
+    - The same function reads the Vite options in a Vitest, Astro, Nuxt, VitePress and electron-vite config.
+    - A value that the plugin cannot read, or a Sass importer, sets `has_unknown_dirs`. The paragraph about `apply_config_load_paths` in the detection reference describes its effect.
+- **Jest**: the plugin reads `preset`, `setupFiles`, `globalSetup`, `globalTeardown` and `testMatch`, also from a JSON config.
+  - `moduleNameMapper` gives `<rootDir>` file targets and package targets.
+  - `jest_modules.rs` lists the options that name a module, such as `transform`, `reporters` and `resolver`. A `<rootDir>` or relative value is a used file. Another value is a package.
+- **Storybook**: `addons`, `framework` (string or object), `stories`, `core.builder` and `typescript.reactDocgen`.
+  - A resolver call in `addons`, `framework` and `core.builder` names the package. Examples are `getAbsolutePath("<package>")` and `require.resolve("<package>")`.
 - **Tailwind**: content globs, plugins (require/strings), presets
-- **Webpack**: entry (string/array/object/descriptor with context), resolve.alias mappings, plugins require(), externals, module.rules loader extraction
+- **Webpack**: `entry` (string, array, object, and descriptor with a context), `plugins` `require()` calls, `externals`, and the loaders in `module.rules`.
+  - `resolve.alias` gives path aliases. See "Package and exact aliases".
 - **TypeScript**: extends (string/array TS 5.0+), compilerOptions.types → @types/*, jsxImportSource, plugins, references, JSONC
 - **Babel**: presets/plugins with short-name resolution, extends, JSON/.babelrc
 - **Rollup**: input entries, external deps
 - **Electron**: electron-vite `main` / `preload` / `renderer` `build.rollupOptions.input` (string/array/object forms, path-helper calls resolved) seeded as entry points relative to `electron.vite.config.*`, so multi-window renderer HTML entries keep their `<script src>` trees reachable; static main/preload globs cover `{ts,tsx,js,jsx,mts,mjs}`
 - **Playwright**: `globalSetup` / `globalTeardown` and custom `reporter` paths (each branch of `a ? x : y`, `a || x`, `a ?? x`) credited as loaded modules with their default export used; reporter package names credited; `webServer.command` (object or array form, with `cwd`) analyzed for packages and entry files; `testDir` / `testMatch` of the top level and each `projects[]` element turned into test entry patterns, with `defineConfig(a, b, ...)` merge order; named `playwright.<name>.config.*` configs and configs passed with `--config` / `-c` in package scripts
 - **PostCSS**: plugins (object keys, require() calls, string arrays)
-- **Prettier**: plugins array (JSON/.prettierrc and JS configs)
-- **Nuxt**: modules, css, plugins, extends, postcss plugins; path aliases (`~`, `~~`, `#shared`)
+- **Prettier**: plugins array and `overrides[].options.plugins` (JSON, YAML, TOML and JS configs)
+- **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
+- **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
+  - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
+- **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.
+  - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
+  - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
+  - The `layout` in the frontmatter of a Markdown or MDX page is a used file. Without a config file, the package hook reads the pages in `src`.
+- **Markdoc for Astro** (`@astrojs/markdoc`): keeps `markdoc.config.{js,mjs,mts,ts}` used and credits the package imports of the config. A config below the package root is not read, because Astro does not load it.
+  - Each `component(path, name)` call of `@astrojs/markdoc/config` credits the export `name`, or the default export, of its file. Another export of that file is still reported. A `name` that is not a string literal credits each export.
+  - A path that is not relative is a `paths` alias of the tsconfig or a package. A Vite alias from the Astro config stays unread.
+  - A call in a file that the config imports stays unread, because the plugin reads only the config file.
+- **Lunaria** (`@lunariajs/core`): keeps `lunaria.config.{mjs,js,ts,mts,cjs,cts}` used, also when a script passes another file with `lunaria build --config <path>`.
+  - The files of `dashboard.customCss` are used files. Lunaria resolves them from its working directory. That is the package directory, also for a config in another directory that a script passes with `--config`.
+- **SvelteKit**: the imported packages, and `alias` and `files` below `kit` in `svelte.config.*` or in the `sveltekit(...)` call of `vite.config.*`.
+  - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
+  - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
+  - An alias with `/*` at the end of the name and the target maps each path below the target.
+  - SvelteKit 2 ignores an alias `$lib/*`, because `files.lib` comes first. The plugin uses that alias only for version 3 and later.
+- **Remix**: `appDirectory` in `remix.config.*` and in the `vitePlugin(...)` call of `@remix-run/dev` moves `app`.
+- **Nuxt**: modules, css, plugins, extends, PostCSS plugins, and the path aliases `~`, `~~` and `#shared`.
+  - `serverHandlers`, `devServerHandlers`, `nitro.plugins`, `nitro.handlers` and `nitro.errorHandler` name used files.
+  - The `pwa` key names the source of the service worker. See "vite-plugin-pwa service worker".
+  - A relative directory in `imports.dirs` resolves against the source directory.
+  - `nitro.imports.dirs` names used files too, by the rules of `imports.dirs` in a Nitro config. For `stores/*` in either option, the installed `unimport` version decides whether it loads only the files in `stores/` or also the files one level below. Fallow keeps both.
+  - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
+  - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
+- **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
+  - The nearest manifest gives the version. `nitropack` 2 scans the package root and has no server entry, so it keeps the static entry patterns. Nitro 3 (`nitro`) scans no directory by default.
+  - Nitro 2 loads each file below `api/`, `routes/`, `middleware/`, `plugins/` and `modules/`, and below `tasks/` with `experimental.tasks`. The `ignore` globs remove files, and test files count. It scans `srcDir`, and it resolves each `scanDirs` directory against `srcDir`.
+  - Nitro 2 imports the exports of `utils/` and of the `imports.dirs` directories where code names them, unless `imports` is `false`. An item that starts with `!` removes files. Nitro resolves a relative item against the directory that it runs in: `dirsScanOptions.cwd`, or else the directory of the nearest manifest. It expands no alias there.
+  - The scan of Nitro 2 needs an app. That is a Nitro config, or a package script that runs Nitro in a directory without a config that the plugin reads. A library can depend on `nitropack` without an app of its own.
+  - The static patterns stay for Nitro 3 when the plugin cannot read `serverDir`: a dynamic value, a spread, `extends`, an environment block such as `$production`, a `vite.config.*` or `rsbuild.config.*` file, `.nitrorc` or `.config/nitro.*`. The items of `ignorePluginEntries` name these patterns by exact text, so do not change that text.
+  - Only the first existing config file in the c12 order counts.
+  - `serverDir` replaces the static patterns. `false` or a directory outside the package scans nothing.
+  - Nitro 3 loads each file below `api/`, `routes/`, `middleware/` and `plugins/`, and below `tasks/` with `experimental.tasks`. It loads only direct files and one-level `index` files of `modules/`. Test, spec and declaration files do not count. The `ignore` globs also remove files, and each glob is relative to the scan directory.
+  - `detect_server_entry` finds `server.<ext>` or `server.node.<ext>` in `serverDir`, then in the package root. Without a config, the same function is evidence of bundled production output.
+  - `serverEntry`, `scanDirs`, `handlers`, `routes`, `plugins`, `tasks`, `errorHandler`, `renderer.handler` and relative `modules` name used files.
+  - A config below the root adds rules for its own directory and does not replace the defaults of the root.
+  - Nitro 3 loads its builder by name, so the plugin credits the builder package. The rule follows `src/config/resolvers/builder.ts` of `nitrojs/nitro` at `2fd58b9f`. The `--builder` flag of `nitro build` and `nitro deploy` wins over the `builder` option, and the option wins over `NITRO_BUILDER`.
+  - Without a choice, the builder is `rolldown`. It is `vite` when the app declares `vite` and a `vite.config.*` contains the text `nitro(`. `nitro dev` does not run Vite, so it still uses `rolldown`.
+  - `rolldown`, `rollup` and `rspack` credit `rolldown`, `rollup` and `@rspack/core`. `vite`, `bun` and `false` credit nothing. An option that the plugin cannot read credits all three packages: a dynamic value, a spread, `extends`, an environment block, `.nitrorc`, `.config/nitro.*`, or a JSON5, YAML or TOML config.
+  - The plugin reads the flag and the variable from the commands in the package scripts. An assignment before a command applies to that command only. An `export` applies to the commands after it. The plugin does not read `.env` files or CI variables.
+  - `nitro serve` and `nitro start` run the server from its sources, so they credit nothing. `vite build` and `vite dev` with the `nitro()` plugin use the `vite` builder, also when `nitro.config.*` sets another one.
+  - `--dir`, or else the first positional argument, names the app of a command. The config of that directory selects the builder. A package whose Nitro scripts all run other apps gets no credit as an app.
+  - The credit goes to the manifest of the app and to each manifest above it. A sibling package gets no credit.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
-- **Vitest**: test.include, setupFiles, globalSetup, environment, reporters, coverage.provider, typecheck.checker, browser.provider; projects[*] nested extraction
+- **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
+  - These options name local files or packages: `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`.
+  - The same options are read in each `projects[*]` element.
 - **Stryker**: documented default `stryker.conf.{json,js,mjs,cjs}` / `stryker.config.{json,js,mjs,cjs}` configs plus fallow-compatible `jsonc` and `ts` variants stay alive at the root or inside workspaces; static imports/requires are credited; `plugins` / `appendPlugins` credit explicit package names; `checkers: ["typescript"]` credits `@stryker-mutator/typescript-checker`; known `testRunner` short names credit their runner packages
 - **Nx**: project.json targets.*.executor → deps; targets.*.options.{main, browser, styles, scripts, tsConfig} → entry points; targets.*.options.stylePreprocessorOptions.includePaths → SCSS include paths (with `{projectRoot}`/`{workspaceRoot}` token expansion)
 - **Prisma**: `generator { provider = "..." }` extraction from default `schema.prisma` / `prisma/schema.prisma` files and the multi-file `prisma/schema/*.prisma` layout; credits custom-generator npm packages; skips `datasource` providers, shell-command form (`node ./gen.js`), relative-path form, and commented-out providers. Custom schema paths configured via `prisma.config.ts`'s `schema` field are out of scope (filesystem fallback is non-recursive); users with non-canonical layouts fall back to `ignoreDependencies`.
 - **AdonisJS**: v5 `.adonisrc.json` (`preloads`, `providers`, `commands`, `aceProviders` mixed string / `{ file, environment }` forms; `aliases` → path-alias table; `metaFiles[].pattern` → always-used; `types` declarations). v6 / v7 `adonisrc.ts` (walks `defineConfig({...})` for thunk-wrapped `() => import('SPEC')` in `preloads` / `providers` / `commands`, `directories.*` overrides → extra entry patterns, project `package.json#imports` → Node subpath path aliases). `@ioc:` v5 IoC virtual import prefix suppresses `unlisted-dependency` for runtime-resolved container imports.
 - **Fumadocs**: activates on `fumadocs-mdx`, `fumadocs-core`, `fumadocs-ui`, or a root/workspace `source.config.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` file. Keeps `source.config.*` and generated `.source/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}` modules alive, traverses the hidden `.source` directory when active, suppresses `fumadocs-mdx:*` virtual imports, credits packages imported by `source.config.*`, and extracts literal `dir` values from `defineCollections`, `defineDocs`, and direct `defineConfig({ collections })` object entries as Markdown/MDX/JSON/YAML content roots.
-- **Oxlint**: parses `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.json`, `oxlint.config.ts`, and `oxlint.config.mts`; `jsPlugins` string entries, tuple first-elements, and alias-object specifier values are credited as npm dependencies; relative/absolute plugin paths are recorded as support setup files; built-in Oxlint plugin names are ignored for dependency credit.
+- **Oxlint**: parses `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.json`, `oxlint.config.ts`, and `oxlint.config.mts`; `jsPlugins` string entries, tuple first-elements, and alias-object specifier values are credited as npm dependencies; relative/absolute plugin paths are recorded as support setup files; built-in Oxlint plugin names are ignored for dependency credit. A nested config in any directory of the project is a config file too, because Oxlint reads the config nearest to each file.
+- **markdownlint**: keeps `.markdownlint.*` and `.markdownlint-cli2.*` in each directory that has a source file. Credits the modules in `customRules`, `markdownItPlugins` and `outputFormatters` of `.markdownlint-cli2.{jsonc,yaml,cjs,mjs}`: a package, or a file relative to the config. Follows two rules of the tool: a directory uses only the first of its options files in that order, and `outputFormatters` counts only in the package root and in the file that a package script passes with `--config`. Does not read `modulePaths`.
 - **Oxfmt**: keeps `.oxfmtrc.{json,jsonc}` and `oxfmt.config.{ts,mts,cts,js,mjs,cjs}` alive at the root or inside workspaces; credits static package imports from TypeScript configs (usually `defineConfig` from `oxfmt` itself); treats `oxfmt` as a tooling dependency. Oxfmt configs carry formatting options only (no plugins, extends, or presets), so there is nothing else to extract. The `fmt` block of a Vite+ `vite.config.*` holds options only, so nothing reads it.
 - **Vite+**: activates on a `vite-plus` dependency or on a root `vite.config.*` that imports `vite-plus`. Reads `pack.entry` (one tsdown config or an array of them; string, array or object map) as runtime entry points, and the `lint` block as an Oxlint config through `oxlint::credit_oxlint_config`. The `vite-plus` dependency also enables the Vitest plugin, which reads the `test` block. The script layer reads the `staged` and `run.tasks` commands, the `.vite-hooks/` scripts, and the `vp`, `vpr` and `vpx` binaries (`crates/core/src/scripts/vite_plus.rs`).
 - **Strapi**: activates on `@strapi/strapi`. Makes the files that Strapi v5 loads by path entry points and credits their default export. Strapi reads only the top level of each convention directory: `config/*`, `config/env/*/*`, `src/index`, `src/api/*/index`, `src/api/*/{config,routes,controllers,services,policies,middlewares}/*`, `src/api/*/content-types/*/*`, `src/middlewares/*`, `src/policies/*` and `database/migrations/*`. Also marks `src/extensions/**/strapi-server.*`, `src/plugins/*/strapi-{server,admin}.*`, `src/admin/app.*` and `src/admin/vite.config.*`. Treats `@strapi/strapi`, its admin peer dependencies (`react`, `react-dom`, `react-router-dom`, `styled-components`) and the database clients `better-sqlite3`, `mysql2` and `pg` as tooling dependencies. Credits each declared Strapi plugin or provider package (`@strapi/plugin-*`, `@strapi/provider-*`, `@strapi-community/*`, and `strapi-plugin-*` or `strapi-provider-*` under any scope).
+- **Figma Code Connect**: activates on `@figma/code-connect`. Reads `codeConnect.include`, `codeConnect.exclude` and `codeConnect.parser` of `figma.config.json`. Without `parser`, the nearest `package.json` decides: `react` with a React dependency, else `html`. Without `include`, the default globs of the parser and of the templates apply, and an empty list matches no file. A matched file counts only when it has a `figma.connect()` call that the parser reads, or when it is a template such as `*.figma.ts` that starts with a `// url=`, `// component=` or `// source=` directive. So an unused component that a broad glob matches stays reported. A run without a config file does not add files below a directory that has its own config. A package without a config uses the config of a directory above, unless a script of the package runs `figma connect`.
+- **Liveblocks**: activates on a `@liveblocks/*` package in the project root or in any workspace. Keeps the TypeScript file `liveblocks.config.*` in each directory. The exports of the file stay reportable.
+- **auto**: activates on `auto` or a `@auto-it/*` package. Reads `plugins` and `extends` of the config that `auto` uses: the `auto` key of `package.json`, else the first file of `.autorc` (JSON or YAML), `.autorc.*` and `auto.config.*`. Follows `extends` to a local JSON file. A plugin name credits `auto-plugin-<name>`, `@auto-canary/<name>` and `@auto-it/<name>`, because `auto` tries them in this order. A local name credits the module relative to the config. A config without a `plugins` list credits `@auto-it/npm`, and so does an `auto` script without a config.
+- **taze**: activates on `taze` and keeps `taze.config.*`, `.tazerc` and `.tazerc.json` of the package and of the project root.
 - **Vite Ruby**: activates on `vite-plugin-ruby` or `vite-plugin-rails` in `package.json`, or on a root `vite.config.*` that imports or requires either package. Marks `config/vite.json` and `config/vite.rb` as used, and treats both enabler packages as tooling dependencies. Reads `config/vite.json` across `"all"` and environment blocks (`sourceCodeDir` default `app/frontend`, `entrypointsDir` default `entrypoints`, `additionalEntrypoints` default `~/{assets,fonts,icons,images}/**/*`, `ssrBuildEnabled` and `ssrEntrypoint` default `~/ssr/ssr.{js,ts,jsx,tsx}`), keeping defaults for omitted standard environments (`development`, `production`, `test`) and expanding `~/` against `sourceCodeDir`. Maps `~/` and `@/` path aliases to `sourceCodeDir` (using directory-scoped aliases when environments set distinct source trees). Static `build.ssr` overrides in `vite.config.*` stay unread.
 - **Eleventy**: activates on `@11ty/eleventy`. Keeps the one config file that Eleventy loads alive and follows its imports: the first of `.eleventy.js`, `eleventy.config.js`, `eleventy.config.mjs` and `eleventy.config.cjs` that exists in the directory. Makes global data files (`<input>/<data>/**/*.{js,cjs,mjs}`), template and directory data files (`<input>/**/*.11tydata.{js,cjs,mjs}`) and JavaScript templates (`<input>/**/*.11ty.{js,cjs,mjs}`, only when the template formats include `11ty.js`) entry points, and credits every export of these files under `includeEntryExports`. Reads `dir.input`, `dir.data` and `templateFormats` from the `config` export (ESM or CommonJS), the returned config object and the `set*Directory`, `setTemplateFormats` and `addTemplateFormats` calls, with the precedence of Eleventy `mergeConfig`. The values of a loaded config replace the static default patterns. An input that names a file uses its directory. Reads config calls only on the first parameter of a function. Makes each script that `addPassthroughCopy` copies an entry point, and credits the package of a copied `node_modules` path after lexical normalization. Skips the `html-relative` copy mode. Reads the static path of each `{% include "..." %}` tag in the `.njk` and `.liquid` files below the input and includes directories (`dir.includes` or `setIncludesDirectory`, default `_includes`), also in a project without a config file. Skips a page that `.eleventyignore` names or whose format the static `templateFormats` leave out. Skips comments (`{# #}` in Nunjucks only), output expressions, and `raw`, `verbatim` (Nunjucks) and `comment` (Liquid) blocks. Reads the lines of a Liquid `{% liquid %}` tag and both paths of a Nunjucks inline `if ... else`. Looks up a path in the includes directory, then the root (Nunjucks) or the input directory (Liquid); a `./` or `../` path starts next to the template. The first file that exists wins: a file in `node_modules` credits its package, another file becomes an entry point. Without an existing file, the first `node_modules` candidate credits its package. Treats `@11ty/eleventy` as a tooling dependency. A dynamic value, a dynamic include path, an extglob copy pattern and a custom `dataFileSuffixes` stay unread.
 - **Paraglide JS**: activates on `@inlang/paraglide-js`. Keeps `paraglide.config.{js,mjs,ts,cjs}` alive inside any `*.inlang` project directory, at the root or inside workspaces. The Vite plugin reads a static `project` option of the named `paraglideVitePlugin` export through `paraglide::credit_vite_project`, resolved against the Vite `root` option or the config directory, so a project directory without the `.inlang` suffix also keeps its config file. A Vite config is not tooling evidence for Paraglide JS. Credits package imports of the config file, and each package that the `modules` list of `settings.json` loads from a `node_modules` path component, for `project.inlang/settings.json` and for each known project directory. Treats `@inlang/paraglide-js` as a tooling dependency. A dynamic `project` value, a `--project` flag of `paraglide-js compile` that names a directory without the `.inlang` suffix, and other bundler plugins stay unread.
@@ -241,8 +326,8 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `browserslist`, `changesets`, `eslint`, `prettier` or
-`typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+A config file of the `auto`, `browserslist`, `changesets`, `eslint`, `lunaria`,
+`markdoc`, `prettier` or `typescript` plugin gets the same scope. `config_scope::scope_config_dependencies` finds
 the nearest `package.json` above the config file. When that manifest is not
 the root manifest, the packages that the config names count as used only in
 that manifest and in each manifest above it. A required dependency, such as a
@@ -643,7 +728,12 @@ A `PluginResult` with `replace_entry_patterns` removes the static
 the last replacing config of the plugin wins. With it, the first replacing
 config removes only the static defaults. The patterns that earlier configs
 added stay, also from a config that did not replace. The Jest, Playwright,
-Rstest, Jasmine and Vitest plugins accumulate.
+Rstest, Jasmine, Vitest and Nitro plugins accumulate.
+
+A replacing config with no entry pattern keeps the static defaults, because
+the reader can have missed a dynamic value. A plugin that knows that the tool
+loads no file by convention sets `EmptyEntryPatterns::RemoveDefaults`. Nitro 3
+uses it, because it scans no directory without `serverDir`.
 
 Vitest resolves `test.include` and a reporter path against the directory that
 it runs in. It finds a `vitest.config.<ext>` or `vite.config.<ext>` file in
@@ -792,7 +882,19 @@ its base config, gets its own `root` and `dir`, and runs the default include
 when it sets none. A project element `mergeConfig(a, b)` is one inline
 project, also inside parentheses, `as` or `satisfies`. The plugin reads each
 argument that resolves to an object, also through `defineProject(...)` or a
-local variable, and merges the arguments as Vite does:
+local variable, and merges the arguments as Vite does (see the list below).
+
+A project element can also be a call of another config helper, such as
+`await defineVitestProject({ ... })` of `@nuxt/test-utils/config`, or a
+variable that holds one. The plugin reads the config that the helper gets.
+The helper can add settings of its own, so such a scope is never complete.
+`@nuxt/test-utils` before 3.22 resolves a setup file from the Nuxt
+`srcDir`, and later versions resolve it from the project directory. The
+installed version decides which directory goes first. Without an installed
+version, that is the project directory. The other directory counts when the
+first one does not hold the file.
+
+The merge rules are:
 
 - `include` and `exclude` concatenate in argument order.
 - `setupFiles` and `globalSetup` concatenate when one side is a list. A
@@ -806,9 +908,40 @@ a merged project is never complete, and the default include stays. When the
 config exports `mergeConfig(...)`, the `test.projects` lists of all
 arguments concatenate.
 
-A project file with another name, such as
-`vitest.unit.config.ts`, is the root of its project: its includes and setup
-files are relative to its own directory.
+A `test.projects` string entry can name project config files by path or by
+glob, also with a brace group such as `vitest.config.{e2e,unit}.ts`. The entry
+is relative to the Vitest root, which `<rootDir>` also names. A negated glob
+removes matches of the other globs, and no path without a glob. Config
+discovery finds only `vitest.config.<ext>` and `vite.config.<ext>`. The plugin
+reads each other match, such as `vitest.unit.config.ts` or
+`vitest.config.browser.mts`. That file is the root of its project: its
+includes, setup files and module options are relative to its own directory.
+A `vitest.config.browser.mts` that no entry and no script names stays unread.
+
+## Source locations that a config moves
+
+Astro, SvelteKit and Remix load files by convention, and one config option can
+move a convention location. Examples are `srcDir`, `kit.files.params` and
+`appDirectory`. The plugin lists the default location of each option in
+`SourceLocations` (`crates/core/src/plugins/source_locations.rs`).
+`SourceLocations::apply` then writes the static entry patterns, used exports
+and always-used files again for the configured location. A new static pattern
+therefore needs no second list for the moved location.
+
+- A default below a moved location moves with it. `files.src: "app"` moves the
+  routes to `app/routes`, unless `files.routes` has a value.
+- A location can be a directory, a path without an extension or one source file.
+  A source file replaces only the patterns that name one file.
+- A value with a leading slash is a filesystem path.
+- `option_paths` gives each possible value of an option: both branches of a
+  conditional, both sides of `??` and `||`, and the default when the value is
+  not static or a later spread can replace it. The default patterns stay only
+  when the default stays possible.
+- `is_active_config` skips a config that the tool does not load, because another
+  config comes first in its search order.
+- A config in the plugin root replaces the static entry patterns and used
+  exports. An old module in the default location then becomes a finding. The
+  static always-used files stay. A config below the root only adds patterns.
 
 ## Entries that a source file declares
 
@@ -907,14 +1040,38 @@ workspace package named `docs` with the default `docs_dir` needs this. The
 flag matters only for a workspace pass that runs without the root pass, for
 example in production mode with no root config.
 
+## Mintlify sites
+
+The `mintlify` plugin reads `docs.json` and the older `mint.json`. It
+activates from a `mint` or `mintlify` dependency, from a config in the package
+root, and from a config in a folder below it whose `$schema` is a Mintlify
+schema. Other tools also use these file names. A config below the root
+therefore needs a Mintlify `$schema`, or a `navigation` object or list and no
+`$schema`. In production mode only a dependency or a config in the package root
+activates the plugin.
+
+Mintlify loads each `.css` and `.js` file of the site folder on every page. The
+plugin keeps these files alive, without the files that `.mintignore` excludes.
+It reads only the patterns after the last negated pattern. For a site in the
+package root it leaves out the `.js` files, because that folder also holds
+other code.
+
+Mintlify resolves an import such as `/snippets/note.mdx` from the folder of the
+config. For a config below the root, the plugin gives that folder a scoped path
+alias with the prefix `/`. `crates/graph/src/resolve/root_relative.rs` resolves
+such an import of an `.mdx`, `.jsx` or `.tsx` file only from the deepest site
+folder. A package below the site folder keeps its own root.
+
 ## VitePress `vite` block
 
 The `vitepress` plugin parses `.vitepress/config.*` and
-`.vitepress/config/index.*`, also below `docs/`. The `vite` key of the config
-object is a Vite config: `vite::credit_dependency_lists` credits its
-`optimizeDeps` and `ssr` lists with the prefix `["vite"]`, and its
-`resolve.alias` entries become path aliases. Imports in `<script setup>` of a
-Markdown page are not read.
+`.vitepress/config/index.*` in each directory, because `vitepress build <dir>`
+can name any directory as the site. Each theme file is an entry, because a
+Markdown page can use a theme component that no source file imports. The
+`vite` key of the config object is a Vite config:
+`vite::credit_dependency_lists` credits its `optimizeDeps` and `ssr` lists
+with the prefix `["vite"]`, and its `resolve.alias` entries become path
+aliases. Imports in `<script setup>` of a Markdown page are not read.
 
 ## Egg.js load units and tegg modules
 
@@ -960,7 +1117,9 @@ The plugin has no tooling dependencies. The Egg binaries (`egg-bin`,
 A Vite, Vitest or Vite+ config can export `mergeConfig(defaults, overrides)`.
 Each argument can be an object literal, a `defineConfig(...)` or
 `defineProject(...)` call, a local variable, or a nested `mergeConfig(...)`.
-The `extract_config_*` readers in `config_parser.rs` read every argument
+The call can also be the value that a config callback returns, and an argument
+can name a local of that callback. The `extract_config_*` readers in
+`config_parser.rs` read every argument
 that resolves to an object, as Vite merges them:
 
 - A list value concatenates in argument order.
@@ -974,11 +1133,39 @@ Before a reader runs, the constant inline pass replaces a list element
 `value` names a local constant.
 
 The same pass replaces a list element `...[a, b]` with `a, b`. A spread of
-`test ? [a] : [b]` gives `a, b`, because the reader cannot know the test. A
-branch that is not an array literal stays a spread. A `test.projects` list
+`test ? [a] : [b]` gives `a, b`, and `test && [a]` gives `a`, because the
+reader cannot know the test. A branch without a known array stays a spread. A `test.projects` list
 of `...(flag === false ? [] : [defineProject(value)])` then gives each
 project object. The rule applies to each list in a config, not only to
 `test.projects`.
+
+## Constants and functions in a script config
+
+A config can keep a part of its value under a name. Before a reader runs, the
+constant inline pass puts the literal value in each property value, list
+element and spread that names it. `config_parser_literals.rs` holds the rules:
+
+- A top-level `const` or `let`, or a local of an exported callback or of a
+  top-level function, gives its object, array or string literal. The name must
+  have one binding in the file and no writes.
+- An array that `push` and `unshift` statements extend gives its own entries
+  and the added entries, also from an `if` branch. When the file changes the
+  array in another way, for example through an alias, in a loop or with
+  `splice`, the array has no known value.
+- A call to a top-level function, such as `presets: makePresets()`, gives the
+  literal that the function returns. When the function has more than one
+  `return` with an array, the call gives the entries of each one. As a list
+  element, each `return` is an element of its own.
+- `[...].filter(Boolean)` gives the array.
+
+A list holds the entries of each run of the config. The pass does not follow
+the value of an argument or a condition, or the order of a `push` and a copy.
+
+The pass does not run code. A value that depends on a parameter, an import or
+a computed member stays as it is. A function that nothing calls gives no
+value. The pass limits the number of copied nodes and the nesting of copies.
+Copies for spreads and calls have their own limit, so an unused list does not
+stop the copies for a name in the config.
 
 The options object of another call, such as a plugin call, is not a config.
 An imported argument gives no object, because the parser does not follow
@@ -1081,6 +1268,55 @@ return exit code 2.
 For built-in changes, add a focused plugin test and an end-to-end fixture that
 proves entry points and usage crediting.
 
+## Package and exact aliases
+
+`crates/core/src/plugins/alias_replacement.rs` decides how an alias of Vite, Vitest,
+webpack, Rspack or Rsbuild is applied.
+
+- An alias from one package to another, such as `react: "preact/compat"`, credits
+  the replacement package. The original name is a provided dependency.
+- An exact key matches one import only. Examples are `react$` in webpack and
+  `/^react$/` in Vite.
+- The resolver matches each path alias as a prefix. An exact key of a declared or
+  installed package therefore gives no path alias. Its replacement file is an
+  entry point, and an import of a subpath still loads the package.
+- An exact key that names no package of the project stays a path alias.
+- A wildcard key such as `"@app/*": path.resolve(__dirname, "src/*")` in webpack gives
+  the prefix `@app/` and the directory `src`. The option `kit.alias` of SvelteKit has
+  the same form (`sveltekit.rs`). When a SvelteKit config has the key with and without
+  `/*`, the key without `/*` is exact.
+- An alias to the project root, such as `"@": path.resolve(__dirname)`, gives an empty
+  replacement.
+- Rspack and Rsbuild use the webpack reader (`webpack::push_path_aliases`). Rsbuild has
+  the aliases at `resolve.alias` and at `source.alias`.
+
+## Command wrappers in scripts
+
+`crates/core/src/scripts/command_wrappers.rs` holds two tables of commands that
+run another command. The child command gives the credits and the entry files. The options
+of the wrapper give neither.
+
+- `COMMAND_WRAPPERS`: the child is the argument list after `--`, as in
+  `percy exec -- <command>`, or after the options, as in
+  `c8 --reporter=text <command>`.
+- `INLINE_WRAPPERS`: the child is one quoted argument, as in
+  `nodemon --exec "<command>"`. The parser reads it as a script body.
+
+`lerna exec` runs its command in the packages that `--scope` and `--ignore`
+select. `--include-dependents` and `--include-dependencies` select every package.
+
+A new wrapper needs a row in one table. It also needs a row in
+`BINARY_TO_PACKAGE` when the binary and its package have different names.
+
+## Vercel commands
+
+`crates/core/src/scripts/vercel_commands.rs` reads `ignoreCommand`,
+`installCommand`, `buildCommand` and `devCommand` of the `vercel.json` or
+`vercel.ts` in the project root and in each workspace. The script layer reads
+them as `package.json` scripts. Production mode leaves out `devCommand`,
+because only `vercel dev` runs it. A config that `ignorePatterns` excludes gives
+no commands.
+
 ## dotenv CLI
 
 The `dotenv` plugin registers dotenv CLI usage for plugin discovery and Knip
@@ -1131,6 +1367,68 @@ first and from `@iconify/json` next. The credit applies to the whole project,
 the same as the markup credit, because a package can bundle the icon imports
 of another workspace package.
 
+## Nuxt module files
+
+`nuxt/module_files.rs` adds the files that a Nuxt module loads by convention
+from the app and from each of its layers. It merges the options of the module
+in this order: the inline options, the config key, and the configs of the
+local and the installed layers. The options of each environment block, such
+as `$production`, also add entry points. A module that the config imports has
+no name in `modules`. It counts when its config key is set and a manifest
+declares the package. The files start at the server directory, which
+`serverDir` moves. The convention files below that directory are entry points.
+
+`@nuxtjs/mcp-toolkit` (`nuxt/mcp.rs`):
+
+- The definition files below `server/mcp/` are entry points. `mcp.dir` and
+  `mcp.servers.<key>.dir` move the directory.
+- The declared version of the toolkit selects the files. Version 0 also has
+  the handler files and the Vue components in `mcp/` (`mcp.appsDir`) of the
+  source directory. Version 1 also has `events/`, `index.*` and
+  `extensions.*`. An unknown version has all of them.
+- A file in another folder below `server/mcp/` is a helper and needs an
+  import.
+
+`@nuxthub/core` (`nuxt/hub.rs` and `nuxthub.rs`):
+
+- `hub.db` selects the schema files in `server/db/`. A file with the name of
+  another dialect needs an import.
+- The module generates `@nuxthub/db`, `@nuxthub/kv` and `@nuxthub/blob`, and
+  their `hub:` aliases. The package that declares `@nuxthub/core` does not
+  have to list them. Another package of the `@nuxthub` scope is a normal
+  dependency.
+
+The `nitro-mcp-toolkit` plugin reads the same definition files for a Nitro
+project. Each `mcp({ dir })` call in the Nitro `modules` selects a directory,
+and the default is `server/mcp/`. The default patterns stay when the config
+shows no call or when `dir` is not static.
+
+## Iconify icon sets by name
+
+An icon name uses `@iconify-json/<set>` without an import. The extractor reads
+these forms, and `analyze/iconify.rs` credits the set when a manifest declares
+it:
+
+- An `icon` or `name` attribute with `<set>:<name>`, also as a template literal
+  in a binding, such as `` :name="`jam:${icon}`" ``.
+- An icon class `i-<set>-<name>` or `i-<set>:<name>` in any source file, as
+  Nuxt UI, UnoCSS and the Tailwind icon plugins use it. A class name with a
+  dynamic icon part, such as `` `i-circle-flags-${code}` ``, counts too.
+
+A hyphen does not show where the set name ends, so the longest declared set
+name wins. In a script, only string and template literals count, so a comment
+gives no credit. The value of a text key such as `label` or `title` does not
+count. In markup and stylesheets, the scan leaves out the comments.
+
+The config readers credit the names that a config holds:
+
+- A use of `presetIcons` of UnoCSS credits `@iconify/json`. The UnoCSS, Vite,
+  Astro and Nuxt configs share `unocss::credit_icon_collection`. The
+  `unocss.icons` option of a Nuxt config credits it too. An import without a
+  use gives no credit.
+- `icon.clientBundle.icons` and `icon.serverBundle.collections` of a Nuxt
+  config credit `@iconify-json/<set>`.
+
 ## vite-plugin-pages routes
 
 The `vite-plugin-pages` plugin activates on a `vite-plugin-pages` dependency
@@ -1145,10 +1443,20 @@ Each `dirs` entry (a string, or the `dir` of an object) becomes the glob
 the config directory. A dir that climbs out of the workspace package becomes
 a parent-relative entry pattern. A call without `dirs` uses `src/pages`. The
 default extensions are the union of the Vue, React and Solid resolver
-defaults. A call whose options argument is not an object literal, or whose
-`dirs` is not static, gives no entries. The `exclude` globs are relative to
+defaults. The options argument is an object literal or a top-level variable
+with one. Another argument, or a `dirs` that is not static, gives no entries.
+The `exclude` globs are relative to
 each page directory, and an excluded file is not an entry point. The plugin
 also marks `vite.config.*` as always used. The entries have the runtime role.
+
+## Wrangler config location
+
+A folder can hold only a Wrangler config, such as `workers/og/wrangler.jsonc`
+with the `main` `../../src/workers/og.ts`. `wrangler::plugin_file_paths` adds
+each discovered Wrangler config to the paths that the plugins match, also in
+production mode. These paths add no config search root. A search root applies to
+the configs of every plugin, and an example config in a fixture folder must not
+change the result of another plugin.
 
 ## vite-plugin-pwa service worker
 
@@ -1170,11 +1478,25 @@ that file. The plugin makes that file an entry point with the runtime role:
   entry pattern.
 
 The plugin gives no entry for a call that builds no source worker: another
-strategy, `disable` or `selfDestroying` not `false`, or `strategies` not a
-string. It also gives no entry when a value that decides the path is not
-static: a computed `root`, `srcDir` or `filename`, or a spread in the
-options. The plugin does not read the `pwa` key of a Nuxt config
-(`@vite-pwa/nuxt`).
+strategy, a literal `true` for `disable` or `selfDestroying`, or `strategies`
+not a string. A computed value such as `disable: isDev` can be false, so the
+worker keeps its entry. The plugin also gives no entry when a value that
+decides the path is not static: a computed `root`, `srcDir` or `filename`, or
+a spread in the options.
+
+The Nuxt plugin reads the same options from the `pwa` key of a Nuxt config
+(`nuxt/pwa.rs`). The value is an object or a constant. The config can import
+the constant from a relative module. The nearest manifest that declares
+`@vite-pwa/nuxt` or `vite-plugin-pwa` selects the options:
+
+- `vite-plugin-pwa` and `@vite-pwa/nuxt` 1 read `srcDir` and `filename`. The
+  path starts at the Nuxt source directory, which is the Vite root.
+- `@vite-pwa/nuxt` 2 reads `injectManifest.swSrc` and `buildSW.swSrc`. The path
+  starts at the Nuxt root directory or with a directory alias such as `~/`.
+- When the range gives no major, such as `catalog:`, `swSrc` wins over
+  `srcDir`.
+- When no manifest declares a package and `modules` does not name
+  `@vite-pwa/nuxt`, nothing reads the key, and the plugin gives no entry.
 
 ## GNOME Shell extensions
 

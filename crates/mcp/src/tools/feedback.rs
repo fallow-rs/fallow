@@ -6,7 +6,7 @@ use crate::params::SubmitFeedbackParams;
 
 /// A submit needs the digest of a preview, so the issue holds the text that
 /// the user saw.
-const MISSING_CONFIRM: &str = r#"{"error":true,"message":"submit: true needs confirm: call submit_feedback without submit, show the preview to the user, then pass its feedback.digest as confirm","exit_code":2}"#;
+const MISSING_CONFIRM: &str = r#"{"error":true,"message":"submit: true needs confirm: call feedback without submit, show the preview to the user, then pass its feedback.digest as confirm","exit_code":2}"#;
 
 /// Run `fallow feedback`. The CLI owns the report, the redaction and the
 /// GitHub CLI call, so the tool stays a thin wrapper.
@@ -20,7 +20,7 @@ pub async fn run_submit_feedback(
         )]));
     }
     let args = build_submit_feedback_args(&params);
-    run_tool_with_limit(binary, "submit_feedback", &args, None).await
+    run_tool_with_limit(binary, "feedback", &args, None).await
 }
 
 /// Build the `fallow feedback` arguments for the tool parameters.
@@ -92,6 +92,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.is_error, Some(true));
+        let text = result.content[0].as_text().expect("text error");
+        let body: serde_json::Value = serde_json::from_str(&text.text).expect("json error");
+        let message = body["message"].as_str().expect("error message");
+        assert!(
+            message.contains("call feedback without submit"),
+            "{message}"
+        );
+        assert!(!message.contains("submit_feedback"), "{message}");
     }
 
     #[test]

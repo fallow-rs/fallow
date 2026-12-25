@@ -146,8 +146,8 @@ fn run_viz(
         }
     };
     match opts.format {
-        VizFormat::Html => write_html(opts, &data, elapsed, &content),
-        VizFormat::Dot | VizFormat::Mermaid => write_text_format(opts, &content),
+        VizFormat::Html => write_html(opts, &data, elapsed, &content, output),
+        VizFormat::Dot | VizFormat::Mermaid => write_text_format(opts, &content, output),
     }
 }
 
@@ -361,7 +361,7 @@ fn viz_health_options<'a>(
             coverage,
             coverage_root,
             coverage_relocated: false,
-            crap_coverage: None,
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Config,
         },
         runtime_coverage: None,
         churn_file: None,
@@ -375,13 +375,13 @@ fn viz_health_options<'a>(
 
 /// Emit a DOT/Mermaid document: to `--out` when given (symlink-safe,
 /// parent-creating, like the HTML path), otherwise to stdout.
-fn write_text_format(opts: &VizOptions<'_>, content: &str) -> ExitCode {
+fn write_text_format(opts: &VizOptions<'_>, content: &str, output: OutputFormat) -> ExitCode {
     let Some(path) = opts.output_path else {
         crate::report::sink::stdoutln!("{content}");
         return ExitCode::SUCCESS;
     };
     if let Err(message) = write_output(path, content) {
-        return emit_input_error(&message, OutputFormat::Human);
+        return emit_input_error(&message, output);
     }
     if !opts.flags.contains(VizFlags::QUIET) {
         eprintln!("  → {}", path.display());
@@ -392,7 +392,7 @@ fn write_text_format(opts: &VizOptions<'_>, content: &str) -> ExitCode {
 /// Write the rendered HTML, refusing to follow a planted symlink and
 /// creating missing `--out` parent directories. The write goes through
 /// [`fallow_engine::write_guard`], so it stays in the scope that the command
-/// line check recorded for `--out`.
+/// line check recorded for `--out`. A failed write keeps an earlier file.
 fn write_output(path: &Path, content: &str) -> Result<(), String> {
     if let Ok(meta) = path.symlink_metadata()
         && meta.file_type().is_symlink()
@@ -402,7 +402,7 @@ fn write_output(path: &Path, content: &str) -> Result<(), String> {
             path.display()
         ));
     }
-    fallow_engine::write_guard::write_file(
+    fallow_engine::write_guard::replace_file(
         path,
         content.as_bytes(),
         fallow_engine::write_guard::WriteTarget::Path,
@@ -425,13 +425,14 @@ fn write_html(
     data: &VizData,
     elapsed: std::time::Duration,
     html: &str,
+    output: OutputFormat,
 ) -> ExitCode {
     let output_path = opts
         .output_path
         .map_or_else(|| opts.root.join("fallow-viz.html"), Path::to_path_buf);
 
     if let Err(message) = write_output(&output_path, html) {
-        return emit_input_error(&message, OutputFormat::Human);
+        return emit_input_error(&message, output);
     }
 
     if !opts.flags.contains(VizFlags::QUIET) {
@@ -520,11 +521,82 @@ mod tests {
             format: VizFormat::Dot,
         };
 
-        let _ = write_text_format(&opts, "digraph fallow {}\n");
+        let _ = write_text_format(&opts, "digraph fallow {}\n", OutputFormat::Human);
 
         assert_eq!(
             std::fs::read_to_string(&target).expect("--out should have been written"),
             "digraph fallow {}\n"
+        );
+    }
+
+    fn assert_json_write_failure(format: VizFormat, format_label: &str, target: &Path) {
+        let root = target.parent().expect("target parent");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"viz-json-err","main":"src/index.ts"}"#,
+        )
+        .expect("write package.json");
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").expect("write index");
+
+        let config_path = None;
+        let opts = VizOptions {
+            root,
+            config_path: &config_path,
+            flags: VizFlags::NO_CACHE
+                .with(VizFlags::QUIET)
+                .with(VizFlags::NO_OPEN),
+            threads: 1,
+            run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
+                root,
+                fallow_config::CommandKind::Viz,
+                OutputFormat::Json,
+            )),
+            output_path: Some(target),
+            format,
+        };
+        let code = run_viz(&opts, |_, _| Ok("rendered".to_owned()), OutputFormat::Json);
+        assert_eq!(
+            code,
+            crate::exit_codes::INVALID_INPUT.into(),
+            "format={format_label} must exit 2 on write failure"
+        );
+    }
+
+    #[test]
+    fn viz_json_returns_invalid_input_when_out_is_directory() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let existing_dir = temp.path().join("existing-dir");
+        std::fs::create_dir(&existing_dir).expect("create directory");
+
+        for (format, label) in [
+            (VizFormat::Html, "html"),
+            (VizFormat::Dot, "dot"),
+            (VizFormat::Mermaid, "mermaid"),
+        ] {
+            assert_json_write_failure(format, label, &existing_dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn viz_json_returns_invalid_input_when_out_is_in_project_symlink() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real = temp.path().join("real.txt");
+        std::fs::write(&real, "secret").expect("write real target");
+        let link = temp.path().join("out-link");
+        std::os::unix::fs::symlink(&real, &link).expect("plant symlink");
+
+        for (format, label) in [
+            (VizFormat::Html, "html"),
+            (VizFormat::Dot, "dot"),
+            (VizFormat::Mermaid, "mermaid"),
+        ] {
+            assert_json_write_failure(format, label, &link);
+        }
+        assert_eq!(
+            std::fs::read_to_string(&real).expect("read real target"),
+            "secret"
         );
     }
 }

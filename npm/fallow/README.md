@@ -19,16 +19,18 @@ This installs the `fallow` CLI plus the `fallow-lsp` and `fallow-mcp` launchers,
 ## Quick start
 
 ```bash
-npx fallow                       # Full pipeline: dead code + duplication + health
+npx fallow                       # Dead code, architecture, duplication and health
 npx fallow audit                 # Gate only what a PR changed: verdict pass/warn/fail
 npx fallow health --score        # 0 to 100 health score with a letter grade
-npx fallow duplication                 # Duplication; modes strict, mild (default), weak, semantic
+npx fallow duplication           # Modes: exact (default), structural, loose
 npx fallow fix --dry-run         # Preview automatic cleanup
 ```
 
 ## Output and exit codes
 
-Add `--format json --quiet` to any command for one typed JSON document on stdout. Exit code 1 means findings, not failure; 0 means no enforced gate failed (or an audit pass or warn verdict). Bare `fallow` in a machine format exits 0 on findings unless you pass `--fail-on-findings`; 2 is a validation or runtime error, reported as a JSON error envelope rather than a stack trace. License, coverage setup, network, and security-gate workflows use additional documented codes; read `fallow schema.exit_codes` instead of suppressing the process status.
+Use `--format json --quiet` for a JSON report on stdout. Bare `fallow` enforces the same gates in human and machine formats. By default, an error-severity finding fails the gate and Fallow exits 1. Fallow exits 0 if no enforced gate fails.
+
+Use `--report-only` to keep the verdicts in `gate_outcomes` with `enforced: false`. Fallow then exits 0 on findings. Invalid input, execution errors and incomplete required comparisons still return 2. See `exit_codes` in the output of `fallow schema` for the full list.
 
 Parsing the output in TypeScript? Import the typed shapes, version-pinned to the CLI you install:
 
@@ -36,13 +38,13 @@ Parsing the output in TypeScript? Import the typed shapes, version-pinned to the
 import type { CheckOutput, FallowJsonOutput } from "fallow/types";
 ```
 
-Every issue carries an `actions[]` array with an `auto_fixable` flag, so scripts and agents know which findings they can hand to `fallow fix`. The full contract lives at [fallow.tools/docs](https://fallow.tools/docs/).
+In a dead-code report, read `findings[].actions[]` for each finding. The `auto_fixable` flag tells you which actions `fallow fix` can apply. See the [full contract](https://fallow.tools/docs/).
 
 ## What fallow reports
 
 - Unused files, exports, types, enum and class members, and dependencies
 - Circular dependencies and re-export cycles
-- Code duplication as clone families, across four detection modes
+- Code duplication as clone families in `exact` (default), `structural` or `loose` mode
 - Complexity hotspots and a 0 to 100 health score
 - Architecture boundary violations, with zero-config presets
 - Design-system styling drift for CSS and CSS-in-JS (Sass/Less, CSS Modules, Tailwind, styled-components, Emotion, and more)
@@ -91,9 +93,11 @@ The bundled `fallow-mcp` server lives in `node_modules/.bin/` when installed as 
 
 `--package fallow` selects the npm package that provides the `fallow-mcp` launcher. For a project-local install, use `"command": "pnpm"` with `"args": ["exec", "fallow-mcp"]`, or `"command": "yarn"` with `"args": ["fallow-mcp"]`. A globally installed `fallow-mcp` works as `"command": "fallow-mcp"` directly. See the [MCP integration guide](https://fallow.tools/docs/integrations/mcp/).
 
-For a verified project-local install, `npx fallow setup agent install` registers the MCP server with `npx --no fallow-mcp`. It also writes the skill, an `AGENTS.md` guide, and the commit/push gate for every harness it detects (Claude Code, Codex, Grok Build (formerly Cursor)); `--dry-run` shows the plan first.
+Run `npx fallow setup agent install --dry-run` to preview the changes for each detected harness. Fallow supports Claude Code, Codex, Grok Build, OpenCode, Gemini CLI and GitHub Copilot.
 
-The package also ships two version-matched agent skills: `skills/fallow` for analysis and `skills/fallow-setup` for setting up code-quality tooling. `fallow/capabilities.json` mirrors `fallow schema` for tools that need CLI and issue-surface metadata without spawning the binary. TanStack Intent discovers the skills and the metadata from `node_modules`:
+Run `npx fallow setup agent install` to write the `AGENTS.md` guide, install both skills and register the MCP server. For a verified project-local install, Fallow uses `npx --no -- fallow-mcp`. Fallow also adds a gate for commits and pushes where the harness supports it.
+
+The package also ships two version-matched agent skills: `skills/fallow` for analysis and `skills/fallow-setup` for setting up code-quality tooling. `fallow/capabilities.json` mirrors `fallow schema` for tools that need CLI and finding metadata without spawning the binary. TanStack Intent discovers the skills and the metadata from `node_modules`:
 
 ```bash
 npx @tanstack/intent list

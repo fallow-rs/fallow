@@ -3,10 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
+use super::layers::compatibility_version;
 use super::{
     PluginResult, add_default_used_export, add_prefixed_default_used_exports, config_parser,
     extend_prefixed_patterns, normalize_nuxt_path, prefix_with_src_dir,
 };
+use crate::discover::project_read;
+use crate::plugins::package_major::package_major;
+
+/// Nuxt 4 reads the router options from the source directory.
+const ROUTER_OPTIONS_PATTERN: &str = "router.options.{ts,js,mts,cts,mjs,cjs}";
+/// Nuxt 3 reads the router options from `app/` in the source directory.
+const APP_DIR_ROUTER_OPTIONS_PATTERN: &str = "app/router.options.{ts,js,mts,cts,mjs,cjs}";
 
 const SRC_DIR_ENTRY_PATTERNS: &[&str] = &[
     "pages/**/*.{vue,ts,tsx,js,jsx}",
@@ -20,6 +28,8 @@ const SRC_DIR_ENTRY_PATTERNS: &[&str] = &[
     "components/**/*.{vue,ts,tsx,js,jsx}",
     "components/global/**/*.{vue,ts,tsx,js,jsx}",
     "components/**/*.global.{vue,ts,tsx,js,jsx}",
+    ROUTER_OPTIONS_PATTERN,
+    APP_DIR_ROUTER_OPTIONS_PATTERN,
 ];
 
 const SRC_DIR_ALWAYS_USED: &[&str] = &["app.vue", "app.config.{ts,js}", "error.vue"];
@@ -35,14 +45,65 @@ const SRC_DIR_DEFAULT_EXPORT_PATTERNS: &[&str] = &[
     "plugins/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "middleware/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "middleware/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+    ROUTER_OPTIONS_PATTERN,
+    APP_DIR_ROUTER_OPTIONS_PATTERN,
 ];
 
+/// The source directory of the Nuxt project in `root` without a `srcDir`.
+///
+/// Nuxt 3 uses the project directory, unless `future.compatibilityVersion` is 4.
+/// Nuxt 4 uses `app/`, unless `app/` is only the place of the router options. An
+/// unknown version gets the rule of Nuxt 4.
 pub(super) fn default_nuxt_src_dir(root: &Path) -> PathBuf {
-    if root.join("app").is_dir() {
-        PathBuf::from("app")
-    } else {
-        PathBuf::new()
+    let app_dir = root.join("app");
+    if !app_dir.is_dir() {
+        return PathBuf::new();
     }
+    let has_sources = |dir: &Path| {
+        SOURCE_MARKERS
+            .iter()
+            .any(|name| project_read::probed_exists(&dir.join(name)))
+    };
+    let is_src_dir = if has_sources(root) {
+        !holds_only_router_options(root, &app_dir) && uses_nuxt_4_layout(root)
+    } else {
+        // A Nuxt 3 project with its pages only in `app/` has the version 4 layout,
+        // also when a layer or a computed value sets the option.
+        has_sources(&app_dir) || uses_nuxt_4_layout(root)
+    };
+    PathBuf::from(if is_src_dir { "app" } else { "" })
+}
+
+/// Whether Nuxt 4 builds the project, or Nuxt 3 with the layout of Nuxt 4.
+fn uses_nuxt_4_layout(root: &Path) -> bool {
+    let project_root = project_read::config_project_root(root);
+    package_major("nuxt", root, &project_root).is_none_or(|major| major >= 4)
+        || compatibility_version(root).is_some_and(|version| version >= 4.0)
+}
+
+/// The files and directories that make a directory the source directory of a
+/// project. Nuxt looks for them in the project directory when `app/` holds only
+/// the router options.
+const SOURCE_MARKERS: &[&str] = &[
+    "app.vue",
+    "App.vue",
+    "assets",
+    "layouts",
+    "middleware",
+    "pages",
+    "plugins",
+];
+
+/// Whether `app/` holds no entry except the files that Nuxt reads from it in each
+/// layout. Nuxt makes the same check.
+fn holds_only_router_options(root: &Path, app_dir: &Path) -> bool {
+    project_read::read_project_dir(root, app_dir).is_some_and(|entries| {
+        entries.flatten().all(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("router.options") || name == "spa-loading-template.html"
+        })
+    })
 }
 
 pub(super) fn extract_nuxt_src_dir(
@@ -201,6 +262,56 @@ mod tests {
     use crate::plugins::Plugin;
 
     const DIR_SCRIPT_EXTS: &str = "{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
+
+    /// Each expected directory is the `srcDir` that `loadNuxtConfig` of Nuxt
+    /// 3.21 and 4.7 gives for the same files.
+    #[test]
+    fn default_source_dir_follows_the_nuxt_version() {
+        const COMPAT_4: &str = "defineNuxtConfig({ future: { compatibilityVersion: 4 } })";
+        for (version, config, files, expected) in [
+            (
+                "^4.7.1",
+                "",
+                &["app/theme.css", "pages/index.vue"][..],
+                "app",
+            ),
+            ("^4.7.1", "", &["app/router.options.ts", "app.vue"], ""),
+            ("^4.7.1", "", &["app/router.options.ts"], "app"),
+            ("^3.21.11", "", &["app/app.vue", "pages/index.vue"], ""),
+            ("^3.21.11", "", &["app/theme.css"], ""),
+            (
+                "^3.21.11",
+                COMPAT_4,
+                &["app/app.vue", "pages/index.vue"],
+                "app",
+            ),
+            (
+                "^3.21.11",
+                COMPAT_4,
+                &["app/router.options.ts", "pages/index.vue"],
+                "",
+            ),
+            ("latest", "", &["app/app.vue"], "app"),
+        ] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let root = dir.path();
+            let manifest = format!(r#"{{"dependencies":{{"nuxt":"{version}"}}}}"#);
+            let config = format!("export default {config}");
+            for (file, contents) in files.iter().map(|file| (*file, "")).chain([
+                ("package.json", manifest.as_str()),
+                ("nuxt.config.ts", config.as_str()),
+            ]) {
+                let file = root.join(file);
+                std::fs::create_dir_all(file.parent().expect("parent")).expect("create dir");
+                std::fs::write(file, contents).expect("write file");
+            }
+            assert_eq!(
+                super::super::default_nuxt_src_dir(root),
+                Path::new(expected),
+                "nuxt {version}, config {config:?}, files {files:?}"
+            );
+        }
+    }
 
     #[test]
     fn resolve_config_dir_keys_resolve_against_src_dir_and_root_dir() {

@@ -25,14 +25,7 @@ use crate::inspect_cloud_tests::{
 
 /// The key that the mock device flow issues in [`DEVICE_TOKEN`].
 const ISSUED_KEY: &str = "fallow_read_k1_fromlogin";
-const LOGIN: &[&str] = &[
-    "cloud",
-    "login",
-    "--machine-name",
-    "ci-box",
-    "--format",
-    "json",
-];
+const LOGIN: &[&str] = &["cloud", "login", "--machine-name", "ci-box"];
 const LOGOUT: &[&str] = &["cloud", "logout", "--format", "json"];
 
 /// Use the automatic store. `with_dbus` keeps the D-Bus session of the test
@@ -88,7 +81,11 @@ fn cloud_login_without_a_dbus_session_stores_the_key_in_a_0600_file() {
 
     let login = run_with(LOGIN, dir.path(), &env, automatic_store(false));
     assert_eq!(login.code, 0, "stderr={}", login.stderr);
-    assert_eq!(parse_json(&login)["store"], "credentials_file");
+    assert!(
+        login.stderr.contains("in the credentials file"),
+        "{}",
+        login.stderr
+    );
 
     let config = home.path().join(".config").join("fallow");
     let credentials = config.join("credentials");
@@ -131,7 +128,11 @@ fn cloud_login_with_a_secret_service_stores_the_key_in_the_keyring() {
 
     let login = run_with(LOGIN, dir.path(), &env, automatic_store(true));
     assert_eq!(login.code, 0, "stderr={}", login.stderr);
-    assert_eq!(parse_json(&login)["store"], "keychain");
+    assert!(
+        login.stderr.contains("in the OS keychain"),
+        "{}",
+        login.stderr
+    );
     assert_eq!(
         secret_service_key(&endpoint).as_deref(),
         Some(ISSUED_KEY),

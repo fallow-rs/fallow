@@ -214,6 +214,32 @@ impl ProjectAnalysisArtifacts {
     }
 }
 
+/// The source files that a duplication run could not read or fully parse. A
+/// clone in one of them can be missing from the report.
+#[derive(Debug, Default)]
+pub struct DuplicationSourceProblems {
+    /// Files that the run could not read.
+    pub read_failures: Vec<fallow_types::extract::SourceReadFailure>,
+    /// Files that did not parse cleanly.
+    pub parse_degradations: Vec<fallow_types::extract::SourceParseDegradation>,
+}
+
+impl DuplicationSourceProblems {
+    /// Print the diagnostics of these files to stderr and return them for
+    /// `workspace_diagnostics[]`.
+    #[must_use]
+    pub fn report(
+        &self,
+        config: &fallow_config::ResolvedConfig,
+    ) -> Vec<fallow_config::WorkspaceDiagnostic> {
+        fallow_config::report_duplication_source_problems(
+            config,
+            &self.read_failures,
+            &self.parse_degradations,
+        )
+    }
+}
+
 /// Typed duplication analysis result.
 #[derive(Debug)]
 pub struct DuplicationAnalysis {
@@ -223,6 +249,10 @@ pub struct DuplicationAnalysis {
     pub default_ignore_skips: duplication::DefaultIgnoreSkips,
     /// The clone groups that `duplication.ignoredClones` hid from `report`.
     pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
+    /// The files that the run could not read or fully parse. A run that shares
+    /// the parse of the dead-code analysis can leave some out, because the
+    /// dead-code section states them.
+    pub source_problems: DuplicationSourceProblems,
 }
 
 /// Count blocking findings before `--top` and section selection limit the lists.

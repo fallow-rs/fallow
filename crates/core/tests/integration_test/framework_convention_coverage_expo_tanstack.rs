@@ -510,7 +510,7 @@ export async function loadManifest() {
 }
 
 #[test]
-fn tanstack_start_virtual_modules_stay_unlisted_without_plugin() {
+fn tanstack_start_virtual_modules_are_not_unlisted_without_plugin() {
     let temp = tempdir().expect("create temp dir");
     let root = temp.path();
 
@@ -546,8 +546,8 @@ fn tanstack_start_virtual_modules_stay_unlisted_without_plugin() {
         "tanstack-start-injected-head-scripts:v",
     ] {
         assert!(
-            unlisted_names.contains(&specifier),
-            "{specifier} should only be suppressed by the active TanStack plugin, unlisted dependencies: {unlisted_names:?}"
+            !unlisted_names.contains(&specifier),
+            "no package can have the name {specifier}, unlisted dependencies: {unlisted_names:?}"
         );
     }
 }

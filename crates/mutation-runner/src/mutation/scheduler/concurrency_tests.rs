@@ -261,9 +261,11 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
                     .flags
                     .contains(MutantOutcomeFlags::RETRIED)
             );
+            // With a baseline mismatch, the test that kills m2 fails with no active
+            // mutant in each later companion, so no repeat can confirm the kill.
             assert_eq!(
                 status(&outcome, "m2"),
-                if all_survive {
+                if all_survive || baseline_mismatch {
                     MutantStatus::RuntimeError
                 } else {
                     MutantStatus::Killed

@@ -247,7 +247,11 @@ impl DependencyClasses {
 
 impl DependencyScope {
     fn read(dir: &Path, folder: String) -> Option<Self> {
-        let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+        let text = fallow_io::read_guard::read_to_string_bounded(
+            &dir.join("package.json"),
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .ok()?;
         let json = serde_json::from_str::<serde_json::Value>(&text).ok()?;
         let mut names: Vec<&str> = Vec::new();
         for key in ["dependencies", "devDependencies", "peerDependencies"] {

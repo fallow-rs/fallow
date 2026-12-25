@@ -30,7 +30,7 @@ fn option_wins_for_every_key() {
     assert!(!merged.ignore_symlinks);
 
     let numbers = DuplicationInputs {
-        mode: Some(DetectionMode::Weak),
+        mode: Some(DetectionMode::Structural),
         min_tokens: Some(7),
         min_lines: Some(3),
         min_occurrences: Some(4),
@@ -38,7 +38,7 @@ fn option_wins_for_every_key() {
         ..DuplicationInputs::default()
     };
     let merged = DuplicationConfig::default().merged(&numbers);
-    assert_eq!(merged.mode, DetectionMode::Weak);
+    assert_eq!(merged.mode, DetectionMode::Structural);
     assert_eq!(merged.min_tokens, 7);
     assert_eq!(merged.min_lines, 3);
     assert_eq!(merged.min_occurrences, 4);

@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::ops::AddAssign;
 
+use fallow_types::extract::StyleImport;
 use rustc_hash::{FxHashSet, FxHasher};
 
 /// Work counts for import resolution.
@@ -23,7 +24,7 @@ pub struct ResolveWork {
     /// static import binding, re-export, `require()`, `import()` and module
     /// mock. Internal retries inside the resolver are not counted here.
     pub specifier_calls: u64,
-    /// Distinct `(specifier, from_style)` pairs for each importing file,
+    /// Distinct `(specifier, style)` pairs for each importing file,
     /// summed over all files. `specifier_calls / unique_specifiers` above 1.0
     /// shows bindings that share a specifier. The resolver runs at most once
     /// for each of these pairs. A pair that returns before the resolver, such
@@ -109,20 +110,21 @@ fn with_scope(record: impl FnOnce(&mut ModuleScope)) {
 }
 
 /// Record one specifier resolution that an import site asked for.
-pub(super) fn note_specifier(specifier: &str, from_style: bool) {
+pub(super) fn note_specifier(specifier: &str, style: StyleImport) {
     with_scope(|scope| {
         scope.work.specifier_calls += 1;
         let mut hasher = FxHasher::default();
         specifier.hash(&mut hasher);
-        from_style.hash(&mut hasher);
+        style.hash(&mut hasher);
         if scope.seen_specifiers.insert(hasher.finish()) {
             scope.work.unique_specifiers += 1;
         }
     });
 }
 
-/// Record one call into `oxc_resolver`.
-pub(super) fn note_oxc_resolve() {
+/// Record one call into `oxc_resolver` for `specifier`.
+pub(super) fn note_oxc_resolve(specifier: &str) {
+    crate::missed_probes::note_request(specifier);
     with_scope(|scope| scope.work.oxc_resolve_calls += 1);
 }
 
@@ -138,10 +140,10 @@ mod tests {
     #[test]
     fn a_module_scope_counts_calls_and_distinct_specifiers() {
         let ((), work) = in_module_scope(|| {
-            note_specifier("./a", false);
-            note_specifier("./a", false);
-            note_specifier("./a", true);
-            note_oxc_resolve();
+            note_specifier("./a", StyleImport::None);
+            note_specifier("./a", StyleImport::None);
+            note_specifier("./a", StyleImport::Sass);
+            note_oxc_resolve("./a");
             note_canonicalize(2);
         });
         assert_eq!(
@@ -157,15 +159,15 @@ mod tests {
 
     #[test]
     fn notes_outside_a_scope_are_dropped() {
-        note_specifier("./a", false);
-        let ((), work) = in_module_scope(|| note_specifier("./b", false));
+        note_specifier("./a", StyleImport::None);
+        let ((), work) = in_module_scope(|| note_specifier("./b", StyleImport::None));
         assert_eq!(work.specifier_calls, 1);
     }
 
     #[test]
     fn each_scope_starts_with_an_empty_specifier_set() {
-        let ((), first) = in_module_scope(|| note_specifier("./a", false));
-        let ((), second) = in_module_scope(|| note_specifier("./a", false));
+        let ((), first) = in_module_scope(|| note_specifier("./a", StyleImport::None));
+        let ((), second) = in_module_scope(|| note_specifier("./a", StyleImport::None));
         assert_eq!(first.unique_specifiers, 1);
         assert_eq!(second.unique_specifiers, 1);
     }
@@ -173,9 +175,9 @@ mod tests {
     #[test]
     fn a_nested_scope_keeps_its_counts_apart_from_the_outer_scope() {
         let (inner, outer) = in_module_scope(|| {
-            note_specifier("./outer", false);
-            let ((), inner) = in_module_scope(|| note_specifier("./inner", false));
-            note_specifier("./outer-2", false);
+            note_specifier("./outer", StyleImport::None);
+            let ((), inner) = in_module_scope(|| note_specifier("./inner", StyleImport::None));
+            note_specifier("./outer-2", StyleImport::None);
             inner
         });
         assert_eq!(inner.specifier_calls, 1);

@@ -1729,6 +1729,8 @@ title = "HTTP request input"
 # `knex.query`) no longer classify their module as an untrusted source. A
 # missed source on a non-standard request var name is the cheap error here; a
 # false DB-client source is the expensive one (#885 doctrine).
+# `is_request_read` in the extract crate has the names of this row and of the
+# `*.url` row below, for the reads behind `?.`. Change them together.
 path_patterns = ["*.query", "*.params", "*.body"]
 receiver_allowlist = ["req", "request", "ctx", "context", "event"]
 

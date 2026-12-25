@@ -20,7 +20,11 @@ use fallow_config::OutputFormat;
 use fallow_engine::baseline::{
     BaselineKind, BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry,
 };
-use fallow_output::BaselineMode;
+use fallow_output::{
+    BaselineMode, BaselinePruneAction, BaselinePruneActionType, BaselinePruneFile,
+    BaselinePruneStatus as Status, BaselineRemovedEntry, BaselineTightenedEntry,
+    BaselinesPruneOutput,
+};
 
 use crate::combined::{CombinedOptions, CombinedResults, collect_combined_results};
 use fallow_engine::shell_quote::shell_quote;
@@ -142,27 +146,6 @@ pub struct BaselinesPruneOptions<'a> {
     pub coverage: Option<&'a Path>,
     pub coverage_root: Option<&'a Path>,
     pub regression_opts: crate::regression::RegressionOpts<'a>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Status {
-    Pruned,
-    WouldPrune,
-    Unchanged,
-    Refused,
-    Error,
-}
-
-impl Status {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pruned => "pruned",
-            Self::WouldPrune => "would-prune",
-            Self::Unchanged => "unchanged",
-            Self::Refused => "refused",
-            Self::Error => "error",
-        }
-    }
 }
 
 struct FileOutcome {
@@ -289,6 +272,14 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
                 opts.flags.contains(BaselinesPruneFlags::CHECK),
                 run_mode(kind, &results, opts),
             );
+            outcome.reason = outcome.reason.map(|reason| {
+                fallow_engine::baseline::BaselineFile::with_migration_path(
+                    &reason,
+                    path,
+                    opts.root,
+                    opts.config_path.as_deref(),
+                )
+            });
             outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
             if let Some(content) = &outcome.content {
                 staged.insert(key, content.clone());
@@ -317,14 +308,8 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
 
     let exit = exit_code(&outcomes, opts.flags.contains(BaselinesPruneFlags::CHECK));
     if matches!(opts.output, OutputFormat::Json) {
-        let mut report = prune_json(&outcomes, opts);
-        report["exit_code"] = exit.into();
-        let code = report::emit_report_json(report, "baselines prune", opts.json_style);
-        return if exit == EXIT_OK {
-            code
-        } else {
-            ExitCode::from(exit)
-        };
+        let report = prune_report(&outcomes, opts);
+        return report::emit_kind_json(&report, "baselines-prune", opts.json_style, exit);
     }
     print_human(&outcomes, opts);
     ExitCode::from(exit)
@@ -829,61 +814,72 @@ fn resave_description(mode: BaselineMode) -> String {
     }
 }
 
-fn prune_json(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) -> serde_json::Value {
-    let root = opts.root;
-    let files: Vec<serde_json::Value> = outcomes
+fn prune_report(
+    outcomes: &[FileOutcome],
+    opts: &BaselinesPruneOptions<'_>,
+) -> BaselinesPruneOutput {
+    let files = outcomes
         .iter()
         .map(|outcome| {
-            let removed: Vec<serde_json::Value> = outcome
-                .removed
-                .iter()
-                .map(|entry| {
-                    serde_json::json!({
-                        "category": entry.category,
-                        "key": entry.key,
-                        "count": entry.count,
-                    })
-                })
-                .collect();
-            let tightened: Vec<serde_json::Value> = outcome
-                .tightened
-                .iter()
-                .map(|entry| {
-                    serde_json::json!({
-                        "key": entry.key,
-                        "from": entry.from,
-                        "to": entry.to,
-                        "count": entry.count,
-                    })
-                })
-                .collect();
             let failed = matches!(outcome.status, Status::Refused | Status::Error);
-            serde_json::json!({
-                "kind": outcome.kind.as_str(),
-                "path": display_path(&outcome.path, root),
-                "status": outcome.status.as_str(),
-                "entries_before": outcome.entries_before,
-                "entries_after": outcome.entries_after,
-                "removed": removed,
-                "tightened": tightened,
-                "reason_code": outcome.reason_code,
-                "reason": outcome.reason.as_deref().filter(|_| failed),
-            })
+            BaselinePruneFile {
+                kind: outcome.kind.as_str(),
+                path: display_path(&outcome.path, opts.root),
+                status: outcome.status,
+                entries_before: outcome.entries_before,
+                entries_after: outcome.entries_after,
+                removed: outcome
+                    .removed
+                    .iter()
+                    .map(|entry| BaselineRemovedEntry {
+                        category: entry.category.clone(),
+                        key: entry.key.clone(),
+                        count: entry.count,
+                    })
+                    .collect(),
+                tightened: outcome
+                    .tightened
+                    .iter()
+                    .map(|entry| BaselineTightenedEntry {
+                        key: entry.key.clone(),
+                        from: entry.from.clone(),
+                        to: entry.to.clone(),
+                        count: entry.count,
+                    })
+                    .collect(),
+                reason_code: outcome.reason_code,
+                reason: outcome.reason.clone().filter(|_| failed),
+            }
         })
         .collect();
-    serde_json::json!({
-        "kind": "baselines-prune",
-        "schema_version": 1,
-        "check": opts.flags.contains(BaselinesPruneFlags::CHECK),
-        "files": files,
-        "actions": prune_actions(outcomes, opts),
-    })
+    BaselinesPruneOutput {
+        check: opts.flags.contains(BaselinesPruneFlags::CHECK),
+        files,
+        actions: prune_actions(outcomes, opts),
+    }
+}
+
+/// An action for one baseline file, which a person must review first.
+fn file_action(
+    action_type: BaselinePruneActionType,
+    description: impl Into<String>,
+    path: String,
+    command: String,
+) -> BaselinePruneAction {
+    BaselinePruneAction {
+        action_type,
+        auto_fixable: false,
+        description: description.into(),
+        path: Some(path),
+        paths: None,
+        command,
+    }
 }
 
 fn prune_actions(
     outcomes: &[FileOutcome],
     opts: &BaselinesPruneOptions<'_>,
-) -> Vec<serde_json::Value> {
+) -> Vec<BaselinePruneAction> {
     let check = opts.flags.contains(BaselinesPruneFlags::CHECK);
     let root = opts.root;
     let mode_flags = opts.mode_flags;
@@ -894,20 +890,22 @@ fn prune_actions(
         .map(|outcome| display_path(&outcome.path, root))
         .collect();
     if !written.is_empty() {
-        actions.push(serde_json::json!({
-            "type": "stage-baselines",
-            "auto_fixable": false,
-            "description": "Stage the pruned baseline files and commit them with the change that fixed the findings",
-            "paths": written,
-            "command": format!(
-                "git add -- {}",
-                written
-                    .iter()
-                    .map(|path| shell_quote(path))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
-        }));
+        let command = format!(
+            "git add -- {}",
+            written
+                .iter()
+                .map(|path| shell_quote(path))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        actions.push(BaselinePruneAction {
+            action_type: BaselinePruneActionType::StageBaselines,
+            auto_fixable: false,
+            description: "Stage the pruned baseline files and commit them with the change that fixed the findings".to_owned(),
+            path: None,
+            paths: Some(written),
+            command,
+        });
     }
     if check
         && outcomes
@@ -928,12 +926,14 @@ fn prune_actions(
             (false, false) => "Lower saved complexity anchors to the current values",
             _ => "Remove the baseline entries that match no current finding",
         };
-        actions.push(serde_json::json!({
-            "type": "prune-baselines",
-            "auto_fixable": true,
-            "description": description,
-            "command": rerun_prune_command(opts),
-        }));
+        actions.push(BaselinePruneAction {
+            action_type: BaselinePruneActionType::PruneBaselines,
+            auto_fixable: true,
+            description: description.to_owned(),
+            path: None,
+            paths: None,
+            command: rerun_prune_command(opts),
+        });
     }
     for outcome in outcomes
         .iter()
@@ -942,31 +942,28 @@ fn prune_actions(
         if let Some(mismatch) = outcome.mismatch {
             let path = display_path(&outcome.path, root);
             actions.push(match mismatch_remedy(outcome, root, mismatch) {
-                MismatchRemedy::Prune(command) => serde_json::json!({
-                    "type": "prune-baselines",
-                    "auto_fixable": false,
-                    "description": "Prune this baseline in the mode that it was saved in",
-                    "path": path,
-                    "command": command,
-                }),
-                MismatchRemedy::Save(command) => serde_json::json!({
-                    "type": "resave-baseline",
-                    "auto_fixable": false,
-                    "description": resave_description(mismatch.resave()),
-                    "path": path,
-                    "command": command,
-                }),
+                MismatchRemedy::Prune(command) => file_action(
+                    BaselinePruneActionType::PruneBaselines,
+                    "Prune this baseline in the mode that it was saved in",
+                    path,
+                    command,
+                ),
+                MismatchRemedy::Save(command) => file_action(
+                    BaselinePruneActionType::ResaveBaseline,
+                    resave_description(mismatch.resave()),
+                    path,
+                    command,
+                ),
             });
             continue;
         }
         if let Some(command) = type_aware_prune_remedy(outcome, root, mode_flags) {
-            actions.push(serde_json::json!({
-                "type": "prune-baselines",
-                "auto_fixable": false,
-                "description": "Prune this baseline in the type-aware mode that it was saved in",
-                "path": display_path(&outcome.path, root),
-                "command": command,
-            }));
+            actions.push(file_action(
+                BaselinePruneActionType::PruneBaselines,
+                "Prune this baseline in the type-aware mode that it was saved in",
+                display_path(&outcome.path, root),
+                command,
+            ));
             continue;
         }
         let description = if outcome.reason_code == Some("settings-mismatch") {
@@ -974,13 +971,12 @@ fn prune_actions(
         } else {
             "Save this baseline again with the current key form, after a review of its findings"
         };
-        actions.push(serde_json::json!({
-            "type": "resave-baseline",
-            "auto_fixable": false,
-            "description": description,
-            "path": display_path(&outcome.path, root),
-            "command": save_command(outcome, root, mode_flags),
-        }));
+        actions.push(file_action(
+            BaselinePruneActionType::ResaveBaseline,
+            description,
+            display_path(&outcome.path, root),
+            save_command(outcome, root, mode_flags),
+        ));
     }
     actions
 }

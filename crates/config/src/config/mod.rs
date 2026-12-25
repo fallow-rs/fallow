@@ -3,6 +3,7 @@ mod audit_weakening;
 mod banned_dependencies;
 mod baselines_config;
 mod boundaries;
+mod config_globs;
 mod config_regex;
 mod dependency_ignore;
 mod duplication_config;
@@ -18,6 +19,7 @@ mod ignore_patterns;
 mod ignore_workspaces;
 mod keep_export_tags;
 mod markup_extensions;
+mod merge;
 mod mutation;
 mod outside_root;
 mod outside_values;
@@ -62,11 +64,13 @@ pub use boundaries::{
     reason = "this module is glob re-exported from lib.rs, so `pub` would leak the helper into the public API; pub(crate) keeps it internal to the crate"
 )]
 pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
+pub use config_globs::{ConfigGlobs, path_below};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplication_config::{
     DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
     ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
+    removed_v3_mode_replacement, validate_min_tokens,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -94,6 +98,7 @@ pub use keep_export_tags::{KeepExportTag, KeepExportTags};
 pub use markup_extensions::{
     DEFAULT_MARKUP_EXTENSIONS, resolve_markup_extensions, template_markup_extension,
 };
+pub use merge::{ConfigOrigin, ProductionSource, ProductionSources};
 pub use mutation::{
     MutationConfig, MutationOperatorName, MutationReachSelection, MutationRetryScope,
     MutationRunner,
@@ -750,7 +755,7 @@ pub struct FallowConfig {
     /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
-    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).
+    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings. Each of the three has its own severity in `rules`, default `error`.
     ///
     /// Supports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).
     #[serde(default)]
@@ -824,7 +829,7 @@ pub struct FallowConfig {
 
     /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
     ///
-    /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+    /// An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
     #[serde(default)]
     pub overrides: Vec<ConfigOverride>,
 
@@ -840,7 +845,7 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
+    /// Shared baseline file paths (`deadCode`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 
@@ -890,6 +895,12 @@ pub struct FallowConfig {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub paths: ConfigPaths,
+
+    /// Per-analysis provenance of `production` settings from loaded config files.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[doc(hidden)]
+    pub production_sources: ProductionSources,
 }
 
 /// Evidence and request sources for the security analysis.
@@ -1176,7 +1187,7 @@ pub struct AuditConfig {
 
     /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).
     ///
-    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, complexity findings in test files (see `gateTestFiles`), and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_findings: Option<bool>,
 

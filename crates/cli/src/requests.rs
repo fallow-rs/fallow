@@ -37,7 +37,7 @@ use rustc_hash::FxHashSet;
 /// original value, which is the same value they would have computed.
 static CHANGED_SINCE_OUTCOME: OnceLock<RequestOutcome> = OnceLock::new();
 
-pub use fallow_output::exit_code::{comparison_failed, incomplete_comparison};
+pub use fallow_output::exit_code::{incomplete_comparison, run_incomplete, unwritten_report_file};
 
 /// The changed files of an applied `--changed-since` request, normalized the
 /// way the result filter normalizes them, so the scope count and the filter
@@ -115,16 +115,29 @@ pub fn record_changed_since_result(
         }
         Err(err) => {
             incomplete_comparison();
-            let message = err.changed_since_message(git_ref);
-            eprintln!("Warning: {message}");
-            record_changed_since(RequestOutcome::not_applied(
-                RequestName::ChangedSince,
-                git_ref,
-                err.reason(),
-                message,
-            ));
+            record_changed_since_failure_in(&CHANGED_SINCE_OUTCOME, git_ref, &err, |message| {
+                eprintln!("Warning: {message}");
+            });
             None
         }
+    }
+}
+
+fn record_changed_since_failure_in(
+    slot: &OnceLock<RequestOutcome>,
+    git_ref: &str,
+    err: &fallow_engine::changed_files::ChangedFilesError,
+    emit_warning: impl FnOnce(&str),
+) {
+    let message = err.changed_since_message(git_ref);
+    let outcome = RequestOutcome::not_applied(
+        RequestName::ChangedSince,
+        git_ref,
+        err.reason(),
+        message.clone(),
+    );
+    if slot.set(outcome).is_ok() {
+        emit_warning(&message);
     }
 }
 
@@ -203,9 +216,9 @@ pub fn record_sarif_file_applied(path: &Path) {
 /// Record a `--sarif-file` document that was not written, with the reason token
 /// and the sentence the CLI also printed.
 ///
-/// The exit code does not move: the primary report is complete and the run
-/// still exits on its findings, so this is the only channel that says the
-/// secondary artefact is missing (issue #2690).
+/// The entry does not set the exit code. The writer calls
+/// [`unwritten_report_file`] for each failure except a reader that closed its
+/// pipe.
 pub fn record_sarif_file_failure(path: &Path, reason: &str, message: String) {
     let _ = SARIF_FILE_OUTCOME.set(RequestOutcome::not_applied(
         RequestName::SarifFile,
@@ -284,4 +297,28 @@ pub fn request_outcomes() -> Option<RequestOutcomes> {
         GROUP_FILTER_OUTCOME.get().cloned(),
     );
     requests.into_option()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_engine::changed_files::ChangedFilesError;
+
+    #[test]
+    fn repeated_changed_since_failure_warns_only_once() {
+        let slot = OnceLock::new();
+        let err = ChangedFilesError::InvalidRef("unknown revision".to_owned());
+        let mut warnings = Vec::new();
+
+        for _ in 0..3 {
+            record_changed_since_failure_in(&slot, "unknown-ref", &err, |message| {
+                warnings.push(message.to_owned());
+            });
+        }
+
+        assert_eq!(warnings.len(), 1);
+        let outcome = slot.get().expect("first failure is recorded");
+        assert_eq!(outcome.status, RequestStatus::NotApplied);
+        assert_eq!(outcome.requested, "unknown-ref");
+    }
 }

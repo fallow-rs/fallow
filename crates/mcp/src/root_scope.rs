@@ -161,17 +161,24 @@ impl RootScope {
         Ok(())
     }
 
+    /// Whether `path` resolves inside an allowed directory. Without a check,
+    /// every path does.
+    pub fn contains(&self, path: &str, cwd: &Path) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Within(dirs) => resolve(Path::new(path), cwd)
+                .is_some_and(|resolved| dirs.iter().any(|dir| resolved.starts_with(dir))),
+        }
+    }
+
     /// Check one `root` value. An empty value means the working directory of
     /// the server, as it does for the CLI.
     pub fn check_root(&self, root: &str, cwd: &Path) -> Result<(), Refusal> {
+        let root = if root.is_empty() { "." } else { root };
         let Self::Within(dirs) = self else {
             return Ok(());
         };
-        let root = if root.is_empty() { "." } else { root };
-        let resolved = resolve(Path::new(root), cwd);
-        if let Some(resolved) = &resolved
-            && dirs.iter().any(|dir| resolved.starts_with(dir))
-        {
+        if self.contains(root, cwd) {
             return Ok(());
         }
         let allowed = if dirs.is_empty() {

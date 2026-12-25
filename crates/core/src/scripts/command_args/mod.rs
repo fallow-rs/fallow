@@ -2,6 +2,8 @@
 //! arguments of a binary, of a Vite+ subcommand, and of the command that a
 //! command wrapper runs.
 
+use std::path::Path;
+
 use super::{
     NODE_RUNNERS, PackageManagerTarget, RunLocation, ScriptCatalog, SegmentTokens,
     argument_entries, invoked_command, is_task_runner, looks_like_file_path, node_test, shell,
@@ -9,6 +11,7 @@ use super::{
 };
 
 mod tsc_projects;
+pub use tsc_projects::TscEmitOverride;
 mod windows;
 
 /// Node runner flags that run code from the command line instead of a file.
@@ -34,7 +37,8 @@ const TEST_DIRECTORY_SEGMENTS: &[&str] = &["test", "tests", "__tests__"];
 
 /// Return the program files that a script runs with a node runner:
 /// `build.mjs` in `node build.mjs`, `scripts/build.ts` in
-/// `npx tsx scripts/build.ts`, or `build.ts` in `bun run build.ts`.
+/// `npx tsx scripts/build.ts`, or `build.ts` in `bun run build.ts`. A path is
+/// relative to the directory in which the script starts.
 ///
 /// The program file is the first positional argument of the runner. A runner
 /// in test mode (`node --test`, `bun test`) runs test files, not a program,
@@ -43,15 +47,25 @@ const TEST_DIRECTORY_SEGMENTS: &[&str] = &["test", "tests", "__tests__"];
 /// commands give no file: a test runner such as `vitest run test/a.test.ts`
 /// names test files, not a program.
 #[must_use]
-pub fn script_program_files(script: &str) -> Vec<String> {
-    shell::split_shell_operators(script)
-        .into_iter()
-        .filter_map(|segment| {
-            let words = shell::split_words(segment);
-            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
-            command_program_file(&tokens)
-        })
-        .collect()
+pub fn script_program_files(script: &str, package_dir: &Path) -> Vec<String> {
+    let program_file = |text: &str| {
+        let words = shell::split_words(text);
+        let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+        command_program_file(&tokens)
+    };
+    match super::working_dir::locate_in_package(script, package_dir) {
+        Some(commands) => commands
+            .iter()
+            .filter_map(|command| {
+                let file = program_file(command.text)?;
+                Some(super::rebase_path(&command.dir, &file))
+            })
+            .collect(),
+        None => shell::split_shell_operators(script)
+            .into_iter()
+            .filter_map(program_file)
+            .collect(),
+    }
 }
 
 /// Whether a program file looks like a test: `.test.` or `.spec.` in the file
@@ -137,6 +151,60 @@ fn command_externalizes_packages(tokens: &[&str]) -> bool {
     })
 }
 
+/// Return `true` when a script invokes a bundler that can inline workspace
+/// source files into the consumer's output: `tsdown`, `rolldown`, `tsup`,
+/// `vite`, `rollup`, `webpack`, `rspack`, `rsbuild`, `rslib`, `parcel`,
+/// `unbuild`, `microbundle`, `bun build`, `vp build`, `vp pack`, or
+/// `esbuild --bundle`.
+#[must_use]
+pub fn script_bundles_workspace(script: &str) -> bool {
+    shell::split_shell_operators(script)
+        .into_iter()
+        .any(|segment| {
+            let words = shell::split_words(segment);
+            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+            command_bundles_workspace(&tokens)
+        })
+}
+
+fn command_bundles_workspace(tokens: &[&str]) -> bool {
+    let Some(idx) = shell::skip_initial_wrappers(tokens, 0) else {
+        return false;
+    };
+    if bun_build_subcommand(tokens, idx).is_some() {
+        return true;
+    }
+    let Some(binary_idx) = shell::advance_past_package_manager(tokens, idx) else {
+        return false;
+    };
+    let tool = tool_name(tokens[binary_idx]);
+    if matches!(
+        tool,
+        "tsdown"
+            | "rolldown"
+            | "tsup"
+            | "vite"
+            | "rollup"
+            | "webpack"
+            | "rspack"
+            | "rsbuild"
+            | "rslib"
+            | "parcel"
+            | "unbuild"
+            | "microbundle"
+    ) {
+        return true;
+    }
+    let args = tokens.get(binary_idx + 1..).unwrap_or_default();
+    if tool == "esbuild" {
+        return args.contains(&"--bundle");
+    }
+    if tool == "vp" {
+        return matches!(args.first().copied(), Some("build" | "pack"));
+    }
+    false
+}
+
 /// The index of `build` in `bun [runtime flags] build`, or `None` when the
 /// command at `idx` is not a `bun build` call.
 fn bun_build_subcommand(tokens: &[&str], idx: usize) -> Option<usize> {
@@ -184,7 +252,7 @@ fn command_installs_production_only(tokens: &[&str], depth: u8) -> bool {
     let Some(mut idx) = shell::skip_initial_wrappers(tokens, 0) else {
         return false;
     };
-    if let Some(inner) = shell_dash_c_command(tokens, idx) {
+    if let Some(inner) = shell_dash_c_command(tokens[idx], &tokens[idx + 1..]) {
         return script_installs_production_only_depth(inner, depth + 1);
     }
     if tool_name(tokens[idx]) == "corepack" {
@@ -204,15 +272,19 @@ fn command_installs_production_only(tokens: &[&str], depth: u8) -> bool {
 }
 
 /// Extract the command string passed to `sh -c '<cmd>'` / `bash -lc '<cmd>'`.
-fn shell_dash_c_command<'a>(tokens: &[&'a str], idx: usize) -> Option<&'a str> {
-    let shell_bin = tool_name(tokens[idx]);
-    if !matches!(shell_bin, "sh" | "bash" | "dash" | "ash" | "zsh") {
+pub(super) fn shell_dash_c_command<'a>(shell: &str, args: &[&'a str]) -> Option<&'a str> {
+    if !matches!(tool_name(shell), "sh" | "bash" | "dash" | "ash" | "zsh") {
         return None;
     }
-    let mut i = idx + 1;
-    while let Some(&token) = tokens.get(i) {
+    let mut i = 0;
+    while let Some(&token) = args.get(i) {
         if token == "--" {
             return None;
+        }
+        // `-o pipefail` and `-eo pipefail` take the next token.
+        if token.starts_with(['-', '+']) && !token.starts_with("--") && token.ends_with('o') {
+            i += 2;
+            continue;
         }
         if token.starts_with("--") {
             i += 1;
@@ -220,7 +292,7 @@ fn shell_dash_c_command<'a>(tokens: &[&'a str], idx: usize) -> Option<&'a str> {
         }
         if let Some(short_flags) = token.strip_prefix('-') {
             if short_flags.contains('c') {
-                return tokens.get(i + 1).copied();
+                return args.get(i + 1).copied();
             }
             i += 1;
             continue;
@@ -292,7 +364,7 @@ fn args_omit_dev_dependencies(pm: &str, args: &[&str]) -> bool {
 
 /// Advance past `corepack` and package-manager binary runners, including direct
 /// `pnpm [flags] <bin>` and `yarn [flags] <bin>` invocations.
-fn invoked_binary_index(tokens: &[&str], start: usize) -> Option<usize> {
+pub fn invoked_binary_index(tokens: &[&str], start: usize) -> Option<usize> {
     let mut idx = shell::skip_initial_wrappers(tokens, start)?;
     if tool_name(tokens[idx]) == "corepack" {
         idx += 1;
@@ -545,6 +617,15 @@ impl<'a> IgnoredCommandEntries<'a> {
     }
 }
 
+/// The path arguments and compiler flags extracted for one command.
+pub(super) struct CommandPathArgs {
+    pub(super) command: String,
+    pub(super) file_args: Vec<String>,
+    pub(super) config_args: Vec<String>,
+    pub(super) runs_modules: bool,
+    pub(super) tsc_emit_override: TscEmitOverride,
+}
+
 /// Return the command that receives the path arguments of `binary` at `idx`
 /// in `seg` (`vitest` for `vp test`), its file and config arguments, and
 /// whether it runs the file arguments as modules.
@@ -552,43 +633,43 @@ pub(super) fn command_path_args(
     binary: &str,
     seg: &SegmentTokens<'_>,
     idx: usize,
-) -> (String, (Vec<String>, Vec<String>), bool) {
-    let (command, (args, runs_modules)) = match vite_plus::subcommand_tool(seg.tokens, idx) {
-        Some((Some(tool), sub_idx)) => (tool, binary_path_args(tool, seg, sub_idx)),
-        Some((None, _)) => (
-            binary,
-            (
-                (Vec::new(), Vec::new()),
-                argument_entries::runs_modules(binary, &seg.tokens[idx + 1..]),
-            ),
-        ),
-        None => (binary, binary_path_args(binary, seg, idx)),
-    };
-    (command.to_string(), args, runs_modules)
+) -> CommandPathArgs {
+    match vite_plus::subcommand_tool(seg.tokens, idx) {
+        Some((Some(tool), sub_idx)) => binary_path_args(tool, seg, sub_idx),
+        Some((None, _)) => CommandPathArgs {
+            command: binary.to_string(),
+            file_args: Vec::new(),
+            config_args: Vec::new(),
+            runs_modules: argument_entries::runs_modules(binary, &seg.tokens[idx + 1..]),
+            tsc_emit_override: TscEmitOverride::None,
+        },
+        None => binary_path_args(binary, seg, idx),
+    }
 }
 
 /// Return the file and config arguments of `binary` at `idx` in `seg`,
 /// and whether `binary` runs the file arguments as modules.
-fn binary_path_args(
-    binary: &str,
-    seg: &SegmentTokens<'_>,
-    idx: usize,
-) -> ((Vec<String>, Vec<String>), bool) {
+fn binary_path_args(binary: &str, seg: &SegmentTokens<'_>, idx: usize) -> CommandPathArgs {
     let args = &seg.tokens[idx + 1..];
     let (mut file_args, mut config_args) =
         extract_args_for_binary(seg, idx + 1, idx, NODE_RUNNERS.contains(&binary));
-    config_args.extend(tsc_projects::take_project_configs(
-        binary,
-        args,
-        &mut file_args,
-    ));
+    let (tsc_configs, mut tsc_emit_override) =
+        tsc_projects::take_project_configs(binary, args, &mut file_args);
+    config_args.extend(tsc_configs);
     let (mut file_args, runs_modules) = argument_entries::entry_file_args(binary, args, file_args);
     if is_task_runner(binary) {
         file_args.clear();
         config_args.clear();
+        tsc_emit_override = TscEmitOverride::None;
     }
     let file_args = node_test::with_default_test_patterns(binary, args, file_args);
-    ((file_args, config_args), runs_modules)
+    CommandPathArgs {
+        command: binary.to_string(),
+        file_args,
+        config_args,
+        runs_modules,
+        tsc_emit_override,
+    }
 }
 
 /// The file and config arguments that a command wrapper records for the
@@ -602,6 +683,8 @@ pub(super) struct WrappedCommandArgs<'a> {
     pub(super) test_file_args: Vec<String>,
     /// Whether the command runs `file_args` as modules.
     pub(super) runs_modules: bool,
+    /// Compiler emit override when the wrapped command is `tsc`/`tsgo`/`tsrs`.
+    pub(super) tsc_emit_override: TscEmitOverride,
 }
 
 impl<'a> WrappedCommandArgs<'a> {
@@ -612,6 +695,7 @@ impl<'a> WrappedCommandArgs<'a> {
             command,
             test_file_args: Vec::new(),
             runs_modules: false,
+            tsc_emit_override: TscEmitOverride::None,
         }
     }
 }
@@ -650,16 +734,15 @@ pub(super) fn wrapped_command_args<'a>(
     }
     let (mut file_args, mut config_args) =
         extract_args_for_binary(seg, command_start, child_idx, false);
-    config_args.extend(tsc_projects::take_project_configs(
-        child,
-        &tokens[child_idx + 1..],
-        &mut file_args,
-    ));
+    let (tsc_configs, mut tsc_emit_override) =
+        tsc_projects::take_project_configs(child, &tokens[child_idx + 1..], &mut file_args);
+    config_args.extend(tsc_configs);
     let (mut file_args, runs_modules) =
         argument_entries::entry_file_args(child, &tokens[child_idx + 1..], file_args);
     if is_task_runner(child) {
         file_args.clear();
         config_args.clear();
+        tsc_emit_override = TscEmitOverride::None;
     }
     let file_args =
         node_test::with_default_test_patterns(child, &tokens[child_idx + 1..], file_args);
@@ -669,6 +752,7 @@ pub(super) fn wrapped_command_args<'a>(
         file_args,
         config_args,
         command: child,
+        tsc_emit_override,
     }
 }
 
@@ -828,3 +912,6 @@ mod production_output_guard_tests {
         assert!(!package_has_server_start_script(&framework_out, true));
     }
 }
+
+#[cfg(test)]
+mod tests;

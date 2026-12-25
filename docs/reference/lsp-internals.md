@@ -53,6 +53,12 @@ lifecycle behavior.
   (`DocumentState::client_uri`).
 - Push and pull diagnostic clients must receive one coherent diagnostic set,
   including clears for stale findings.
+- A code lens carries a client command (`fallow.showReferences`,
+  `fallow.noop`) only when the client lists that command in the
+  `experimental.commands.commands` array of its `initialize` capabilities.
+  Another client gets the same title with an empty command identifier. The
+  VS Code extension lists its commands in `editors/vscode/src/client.ts`, so
+  add a new lens command there and in `LensCommands` of `code_lens.rs`.
 - `publish.rs` decides what a run sends, and the server and the
   `lsp_save_publish` lab bench share it. A run skips a document when its
   filtered diagnostics, its document version and its content hash equal the
@@ -344,6 +350,10 @@ content:
   stale, and the next run publishes for the closed file;
 - a file that was never open is not stale. Its diagnostics describe the file
   on disk, for example a `package.json` with an unlisted dependency.
+
+`didClose` starts a run when the server holds diagnostics for the file and the
+file is gone from the disk. A client without watched files reports the
+deletion in no other way.
 
 A stale document gets no publish and keeps its last cache entry. A publish
 for an open document carries the version of the buffer at publish time. The

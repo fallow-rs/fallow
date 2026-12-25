@@ -150,7 +150,7 @@ fn missing_targets_message(only: &[fallow_engine::baseline::BaselineKind]) -> St
     use fallow_engine::baseline::BaselineKind;
 
     if only.is_empty() {
-        return "no baseline to prune. Set `baselines.dead_code`, `baselines.health` or `baselines.duplication` in the config, or pass --dead-code-baseline, --health-baseline or --duplication-baseline".to_owned();
+        return "no baseline to prune. Set `baselines.deadCode`, `baselines.health` or `baselines.duplication` in the config, or pass --dead-code-baseline, --health-baseline or --duplication-baseline".to_owned();
     }
     let selected = only
         .iter()
@@ -160,7 +160,7 @@ fn missing_targets_message(only: &[fallow_engine::baseline::BaselineKind]) -> St
     let config_keys: Vec<&str> = only
         .iter()
         .map(|kind| match kind {
-            BaselineKind::DeadCode => "`baselines.dead_code`",
+            BaselineKind::DeadCode => "`baselines.deadCode`",
             BaselineKind::Health => "`baselines.health`",
             BaselineKind::Duplication => "`baselines.duplication`",
         })

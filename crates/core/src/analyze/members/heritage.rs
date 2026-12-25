@@ -207,6 +207,7 @@ pub(super) struct MemberHeritageContext<'a> {
     pub(super) token_to_interface: FxHashMap<ExportKey, &'a str>,
     pub(super) implementers_by_name: FxHashMap<&'a str, Vec<ExportKey>>,
     pub(super) interface_implementations: InterfaceImplementationContracts,
+    pub(super) required_type_members: RequiredTypeMemberIndex,
 }
 
 pub(super) struct InterfaceImplementationContracts {
@@ -267,6 +268,7 @@ pub(super) fn build_member_heritage_context<'a>(
         token_to_interface,
         implementers_by_name,
         interface_implementations,
+        required_type_members,
     }
 }
 

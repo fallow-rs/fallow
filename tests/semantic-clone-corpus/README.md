@@ -8,7 +8,7 @@ must not collapse:
 - `refactor_safe`: is an actionable shared-code refactor supported by the
   fixture evidence?
 
-Current `duplication`, `--mode semantic`, and `--near` output remains actionable
+Current `duplication`, `--mode loose`, and `--near` output remains actionable
 duplication evidence. Model similarity is evaluated separately as advisory
 candidate evidence.
 

@@ -92,6 +92,7 @@ fn extras() -> CheckJsonExtraOutputs {
         GateOutcome::measured(GateStatus::Pass, true, 0.0, 0.5),
     );
     CheckJsonExtraOutputs {
+        production: true,
         package_baselines: vec![crate::PackageBaselineStatus {
             workspace_root: "/project/packages/ui".into(),
             reference: "main".into(),

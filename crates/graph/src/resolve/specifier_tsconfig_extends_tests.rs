@@ -5,6 +5,7 @@ use std::fs;
 
 use fallow_config::TsconfigExtendsShape;
 use fallow_types::discover::FileId;
+use fallow_types::extract::StyleImport;
 use tempfile::tempdir;
 
 use super::tests::with_ctx_at_root_and_files;
@@ -32,8 +33,12 @@ fn every_extends_shape_gives_paths_and_base_url() {
                 super::matches_nearest_tsconfig_path_alias(ctx, &from_file, "@app/clock"),
                 "{name}: paths pattern"
             );
-            let result =
-                super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@app/clock", false);
+            let result = super::try_nearest_tsconfig_path_alias(
+                ctx,
+                &from_file,
+                "@app/clock",
+                StyleImport::None,
+            );
             assert!(
                 matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
                 "{name}: paths target, got {result:?}"
@@ -121,7 +126,8 @@ fn nearest_config_that_contains_the_file_keeps_its_own_paths() {
     let files = [(near.as_path(), FileId(1)), (other.as_path(), FileId(2))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@x", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@x", StyleImport::None);
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"
@@ -196,7 +202,8 @@ fn inherited_empty_files_and_own_include_contain_the_file() {
     let files = [(target.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@t", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@t", StyleImport::None);
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"
@@ -231,7 +238,8 @@ fn paths_target_resolves_against_base_url_or_the_paths_config() {
     let files = [(util.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "~/util", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "~/util", StyleImport::None);
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"
@@ -268,7 +276,8 @@ fn every_paths_target_tries_base_url_before_the_paths_config_folder() {
     let files = [(root_b.as_path(), FileId(1)), (app_a.as_path(), FileId(2))];
 
     with_ctx_at_root_and_files(root, &files, |ctx| {
-        let result = super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@x", false);
+        let result =
+            super::try_nearest_tsconfig_path_alias(ctx, &from_file, "@x", StyleImport::None);
         assert!(
             matches!(result, Some(ResolveResult::InternalModule(FileId(1)))),
             "got {result:?}"

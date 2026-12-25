@@ -44,6 +44,27 @@ pub(super) fn build_unused_dependency_actions(
     actions
 }
 
+/// Choose the action note for a mutating finding withheld by `caveats`.
+///
+/// Peer-only caveats explain that installed manifests are missing so peer
+/// dependencies could not be verified, matching the withholding guard in
+/// `fallow_engine::fix_plan::deps`. Source caveats keep the source-analysis
+/// explanation, and a finding carrying both states both gaps.
+pub(super) fn caveat_withhold_note(caveats: &[ReachabilityCaveat]) -> String {
+    let has_peer = caveats.contains(&ReachabilityCaveat::IncompletePeerDependencies);
+    let has_source = caveats.iter().any(|caveat| {
+        matches!(
+            caveat,
+            ReachabilityCaveat::IncompleteFileAnalysis | ReachabilityCaveat::IncompleteImportGraph
+        )
+    });
+    match (has_source, has_peer) {
+        (false, true) => INCOMPLETE_PEER_EVIDENCE_NOTE.to_string(),
+        (true, true) => format!("{INCOMPLETE_EVIDENCE_NOTE} {INCOMPLETE_PEER_EVIDENCE_NOTE}"),
+        _ => INCOMPLETE_EVIDENCE_NOTE.to_string(),
+    }
+}
+
 /// Build a paste-ready `ignoreExports` config value from a duplicate-export
 /// finding's locations. Returns one `{ file, exports: ["*"] }` entry per
 /// distinct file in insertion order. `None` when no locations carry a path.

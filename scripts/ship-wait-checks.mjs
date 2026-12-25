@@ -21,6 +21,9 @@
 // instead of a pass on the checks of the other workflows. When a change touches
 // the released skills, the wait prints the companion sync step: after a pass
 // with --pr, and on any result with --commit.
+// GitHub attaches the Dependabot update runs to the newest commit of the
+// default branch. They test a dependency update and not the commit, so with
+// --commit the wait reports them separately and does not wait for them.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -50,7 +53,14 @@ const FAILED_BUCKETS = new Set(["fail", "cancel"]);
 // gh run list matches --commit only against the full SHA. A short SHA gives
 // an empty list and no error, so the wait would never see a run.
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
-const RUN_LIST_LIMIT = 100;
+// gh stops at this count, and update runs use a part of it. So the limit is the
+// largest count that the GitHub API gives for one commit. gh reads the next
+// page only when more runs exist.
+const RUN_LIST_LIMIT = 1000;
+// GitHub starts other `dynamic` runs for a push, for example the default setup
+// of CodeQL. Those runs test the commit, so the event alone is not sufficient.
+const UPDATE_RUN_EVENT = "dynamic";
+const UPDATE_RUN_WORKFLOW = "Dependabot Updates";
 // gh pr view reports UNKNOWN until GitHub has computed the state, so only
 // CONFLICTING stops the wait.
 const CONFLICTING = "CONFLICTING";
@@ -130,6 +140,11 @@ changes from commit to commit. The wait ends when all runs are complete and
 no run started or changed for ${COMMIT_SETTLE_MS / MINUTE} minutes. A read without runs never ends
 the wait.
 
+GitHub attaches Dependabot update runs to the newest commit of the default
+branch. With --commit, these runs do not count: the wait does not include
+them, and they do not change the exit code. The script lists each update run
+that has no pass, also a run that is still pending at the last read.
+
 When the change touches ${RELEASED_SKILLS_ROOT.join("/")}/, the script prints the companion
 sync step: after a pass with --pr, and on any result with --commit. With
 --commit, it names the sync pull request in ${SKILLS_COMPANION_REPO} whose pin
@@ -142,7 +157,8 @@ the changed files only prints a warning.
 Options:
   --pr <number>           The pull request.
   --commit <sha>          The full 40-character commit SHA. Each workflow
-                          run of the commit counts as one check.
+                          run of the commit counts as one check, except a
+                          Dependabot update run.
   --repo <owner/name>     The repository (default: the repository of the
                           working directory).
   --min-checks <count>    The count of checks that must exist. Use the
@@ -315,7 +331,9 @@ const failedRead = (
 /**
  * Read the checks until at least `minChecks` exist and none is pending.
  *
- * `readChecks()` returns `{ ok: true, checks }` or `{ ok: false, error }`.
+ * `readChecks()` returns `{ ok: true, checks }` or `{ ok: false, error }`. It
+ * can also return `updates`, the runs that do not count. The result has the
+ * `updates` of the last read.
  * `readMergeable()`, when given, returns `{ ok: true, mergeable }` or
  * `{ ok: false, error }`. It runs only while the checks are incomplete.
  * With `settleMs`, checks that stay complete and unchanged for that time end
@@ -328,7 +346,7 @@ const failedRead = (
  * A check in the `approval` bucket ends the wait at once with the status
  * `approval`, because only a maintainer can start that run. A failed check
  * still wins.
- * Returns `{ status, checks }` where `status` is `pass`, `settled`, `fail`,
+ * Returns `{ status, checks, updates }` where `status` is `pass`, `settled`, `fail`,
  * `approval`, `conflict`, `timeout` or `error`. After a failed read of the checks, the
  * delay to the next read doubles from `intervalMs` up to `READ_RETRY_MAX_MS`.
  * The status is `error` (with `readErrors` and `errorMs`) when the planned
@@ -351,6 +369,7 @@ export const waitForChecks = async ({
 }) => {
   const deadline = now() + timeoutMs;
   let checks = [];
+  let updates = [];
   let readErrors = 0;
   // The sum of the planned delays since the first failed read. A wall-clock
   // difference would count the time of a machine in sleep mode as failed reads.
@@ -366,6 +385,7 @@ export const waitForChecks = async ({
       readErrors = 0;
       errorMs = 0;
       checks = read.checks;
+      updates = read.updates ?? [];
       const nextSignature = checkSignature(checks);
       if (nextSignature !== signature) {
         signature = nextSignature;
@@ -378,7 +398,7 @@ export const waitForChecks = async ({
         settleMs,
       });
       if (status !== null) {
-        return { status, checks };
+        return { status, checks, updates };
       }
     } else {
       const failed = failedRead(read, {
@@ -391,7 +411,7 @@ export const waitForChecks = async ({
         warn,
       });
       if (failed.stop) {
-        return { status: "error", checks, readErrors: failed.readErrors, errorMs };
+        return { status: "error", checks, updates, readErrors: failed.readErrors, errorMs };
       }
       readErrors = failed.readErrors;
       delayMs = failed.delayMs;
@@ -402,11 +422,11 @@ export const waitForChecks = async ({
       if (!state.ok) {
         warn(`Read of the mergeable state failed: ${state.error}`);
       } else if (state.mergeable === CONFLICTING) {
-        return { status: "conflict", checks };
+        return { status: "conflict", checks, updates };
       }
     }
     if (now() + delayMs > deadline) {
-      return { status: "timeout", checks };
+      return { status: "timeout", checks, updates };
     }
     await sleep(delayMs);
     errorMs += errorDelayMs;
@@ -460,7 +480,8 @@ const onlyCancelled = (checks) =>
  * `isAncestor(ancestor, descendant)` returns `{ ok: true, contains }` or
  * `{ ok: false, error }`. The timeout is one budget for all commits.
  * Returns the result of the last wait with the fields `commit` (the commit
- * of that wait) and `origin` (the given commit). The `status` can also be
+ * of that wait), `origin` (the given commit) and `updates` (the update runs of
+ * all commits). The `status` can also be
  * `hops`, `diverged` (with `head`) or `head-error` (with `error`).
  */
 export const followMain = async ({
@@ -476,9 +497,11 @@ export const followMain = async ({
 }) => {
   const deadline = now() + timeoutMs;
   let current = commit;
+  const updates = [];
   for (let hops = 0; ; hops += 1) {
     const result = await waitCommit(current, Math.max(deadline - now(), 0));
-    const done = { ...result, commit: current, origin: commit };
+    updates.push(...(result.updates ?? []));
+    const done = { ...result, updates, commit: current, origin: commit };
     if (result.status !== "fail" || !onlyCancelled(result.checks)) {
       return done;
     }
@@ -890,21 +913,30 @@ const parseGhApi = ({ error, status, stdout, stderr }) => {
   }
 };
 
+const isUpdateRun = ({ event, workflowName }) =>
+  event === UPDATE_RUN_EVENT && workflowName === UPDATE_RUN_WORKFLOW;
+
 /**
- * Turn the result of a `gh run list` run into `{ ok: true, checks }` or
- * `{ ok: false, error }`. Each workflow run becomes one check.
+ * Turn the result of a `gh run list` run into `{ ok: true, checks, updates }`
+ * or `{ ok: false, error }`. Each Dependabot update run becomes one entry of
+ * `updates`, and each other workflow run becomes one check.
  */
 export const parseGhRuns = (result) => {
   const read = parseGhApi(result);
   if (!read.ok) {
     return read;
   }
-  const checks = read.data.map(({ workflowName, status: runStatus, conclusion, url }) => ({
-    name: workflowName,
-    bucket: runStatus === "completed" ? (RUN_BUCKETS.get(conclusion) ?? "fail") : "pending",
-    link: url,
-  }));
-  return { ok: true, checks };
+  const checks = [];
+  const updates = [];
+  for (const run of read.data) {
+    const update = isUpdateRun(run);
+    (update ? updates : checks).push({
+      name: update ? run.displayTitle : run.workflowName,
+      bucket: run.status === "completed" ? (RUN_BUCKETS.get(run.conclusion) ?? "fail") : "pending",
+      link: run.url,
+    });
+  }
+  return { ok: true, checks, updates };
 };
 
 /**
@@ -939,7 +971,7 @@ const ghRunsReader =
       "--limit",
       String(RUN_LIST_LIMIT),
       "--json",
-      "workflowName,status,conclusion,url",
+      "workflowName,displayTitle,event,status,conclusion,url",
     ];
     if (repo !== null) {
       args.push("--repo", repo);
@@ -1520,6 +1552,23 @@ const EXIT_CODES = {
 };
 
 /**
+ * Print the Dependabot update runs without a pass. A pending run is in the
+ * list too, because the wait can end before that run fails.
+ */
+const reportUpdates = (updates, log) => {
+  const open = updates.filter(({ bucket }) => bucket !== PASS_BUCKET && bucket !== "skipping");
+  if (open.length === 0) {
+    return;
+  }
+  log(
+    `Dependabot update runs without a pass (${bucketSummary(open)}). They do not test the commit, so they do not change the result:`,
+  );
+  for (const { bucket, name, link } of open) {
+    log(`  UPDATE ${bucket.toUpperCase()}: ${name} ${link ?? ""}`.trimEnd());
+  }
+};
+
+/**
  * Print the result of `waitForChecks` or `followMain` and return the exit
  * code.
  */
@@ -1527,6 +1576,7 @@ export const reportChecks = (
   {
     status,
     checks,
+    updates = [],
     origin = "",
     head = "",
     error = "",
@@ -1575,6 +1625,7 @@ export const reportChecks = (
     const also = check.main === undefined ? "" : ` (also on ${base} ${shortSha(check.main)})`;
     log(`  ${check.bucket.toUpperCase()}${also}: ${check.name} ${check.link ?? ""}`.trimEnd());
   }
+  reportUpdates(updates, log);
   if (mainError !== null) {
     warn(baseReadWarning({ base, baseKnown }, mainError));
   }

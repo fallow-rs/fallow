@@ -7,40 +7,45 @@ use rquickjs::prelude::{Func, MutFn};
 use rquickjs::{Ctx, Object, Value};
 
 use super::{
-    CODE_MODE_ALIASES, CodeModeState, MAX_TOOL_NAME_BYTES, code_mode_tools, run_host_batch,
-    run_host_call,
+    Boundary, CODE_MODE_ALIASES, CodeModeState, MAX_TOOL_NAME_BYTES, code_mode_tools,
+    run_host_batch, run_host_call,
 };
 
 pub(super) fn host_api<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<RefCell<CodeModeState>>,
+    boundary: &Boundary<'js>,
 ) -> rquickjs::Result<Object<'js>> {
     let fallow = Object::new(ctx.clone())?;
     let run_state = Rc::clone(state);
     fallow.set(
         "run",
-        Func::from(MutFn::from(
-            move |ctx: Ctx<'js>, tool: String, params: Value<'js>| {
+        boundary.run(Func::from(MutFn::from(
+            move |ctx: Ctx<'js>, tool: String, params: String| {
                 run_host_call(&ctx, &run_state, &tool, params)
             },
-        )),
+        )))?,
     )?;
 
     let batch_state = Rc::clone(state);
     fallow.set(
         "all",
-        Func::from(MutFn::from(move |ctx: Ctx<'js>, requests: Value<'js>| {
-            run_host_batch(&ctx, &batch_state, requests)
-        })),
+        boundary.all(Func::from(MutFn::from(
+            move |ctx: Ctx<'js>, requests: Option<String>| {
+                run_host_batch(&ctx, &batch_state, requests)
+            },
+        )))?,
     )?;
 
     for &(alias, tool) in CODE_MODE_ALIASES.as_slice() {
         let alias_state = Rc::clone(state);
         fallow.set(
             alias,
-            Func::from(MutFn::from(move |ctx: Ctx<'js>, params: Value<'js>| {
-                run_host_call(&ctx, &alias_state, tool, params)
-            })),
+            boundary.alias(Func::from(MutFn::from(
+                move |ctx: Ctx<'js>, params: String| {
+                    run_host_call(&ctx, &alias_state, tool, params)
+                },
+            )))?,
         )?;
     }
 

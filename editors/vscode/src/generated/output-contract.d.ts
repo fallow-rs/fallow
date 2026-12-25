@@ -24,9 +24,9 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect-target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
-export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
+export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput | InfoOutput)
 /**
  * Typed root of every fallow JSON envelope shape that serializes as a JSON
  * object and participates in the documented `FallowOutput` contract. The
@@ -51,7 +51,7 @@ kind: "audit"
 }) | (ExplainOutput & {
 kind: "explain"
 }) | (InspectOutput & {
-kind: "inspect_target"
+kind: "inspect-target"
 }) | ((ExportTrace | ClassMemberTrace | FileTrace | DependencyTrace | CloneTrace | ImpactClosureTrace | ImportPathTrace | SymbolChainTrace | SemanticSymbolTrace) & {
 kind: "trace"
 }) | (ErrorTrace & {
@@ -78,7 +78,7 @@ kind: "duplication"
 kind: "dead-code-grouped"
 }) | ((ArchitectureGroupedOutput | ArchitectureGroupedOutputSummary) & {
 kind: "architecture-grouped"
-}) | ((ImpactReport | SemanticSymbolImpact) & {
+}) | ((ImpactReport | SemanticSymbolImpact | ImpactMutationOutput) & {
 kind: "impact"
 }) | (CrossRepoImpactReport & {
 kind: "impact-cross-repo"
@@ -134,6 +134,66 @@ kind: "mutation-claims"
 kind: "mutation-laws"
 }) | (MutationVerifyTestsOutput & {
 kind: "mutation-verify-tests"
+}) | (AgentSetupOutput & {
+kind: "agent-install"
+}) | (AgentSetupOutput & {
+kind: "agent-uninstall"
+}) | (AgentStatusOutput & {
+kind: "agent-status"
+}) | (HooksStatusOutput & {
+kind: "hooks-status"
+}) | (HooksActionOutput & {
+kind: "hooks-install"
+}) | (HooksActionOutput & {
+kind: "hooks-uninstall"
+}) | (RecommendationOutput & {
+kind: "recommendation"
+}) | (CacheStatusOutput & {
+kind: "cache-status"
+}) | (AuditCacheRemoveOutput & {
+kind: "audit-cache-remove"
+}) | (AuditCachePruneOutput & {
+kind: "audit-cache-prune"
+}) | (BaselinesPruneOutput & {
+kind: "baselines-prune"
+}) | (PluginCheckOutput & {
+kind: "plugin-check"
+}) | (RulePackInitOutput & {
+kind: "rule-pack-init"
+}) | (RulePackListOutput & {
+kind: "rule-pack-list"
+}) | (RulePackTestOutput & {
+kind: "rule-pack-test"
+}) | (ResolvedRunView & {
+kind: "resolved-run"
+}) | (GuardReport & {
+kind: "guard"
+}) | (MigrateV4Output & {
+kind: "migrate-v4"
+}) | (LicenseStatusOutput & {
+kind: "license-status"
+}) | (LicenseStatusOutput & {
+kind: "license-activate"
+}) | (LicenseStatusOutput & {
+kind: "license-refresh"
+}) | (LicenseStatusOutput & {
+kind: "license-deactivate"
+}) | (CloudLoginOutput & {
+kind: "cloud-login"
+}) | (CloudLogoutOutput & {
+kind: "cloud-logout"
+}) | (TelemetryStatusOutput & {
+kind: "telemetry-status"
+}) | (TelemetrySettingOutput & {
+kind: "telemetry-enable"
+}) | (TelemetrySettingOutput & {
+kind: "telemetry-disable"
+}) | (TelemetryInspectOutput & {
+kind: "telemetry-inspect"
+}) | (TelemetryInspectExampleOutput & {
+kind: "telemetry-inspect-example"
+}) | (FeedbackOutput & {
+kind: "feedback"
 }))
 /**
  * A diagnostic that withholds at least one fix of the run, with the step
@@ -674,6 +734,29 @@ export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pn
  * different install state can say that its results can differ.
  */
 export type NodeModulesState = ("present" | "missing")
+/**
+ * What became of one request on this run.
+ *
+ * Two-valued today. The value set is open so a later `partial` needs no bump,
+ * and it is deliberately not added now: nothing emits it, and a permanently
+ * unused value reads as a measurement nobody takes.
+ */
+export type RequestStatus = ("applied" | "not-applied")
+/**
+ * What a request governs, and therefore what its failure means.
+ *
+ * Published on every entry so a consumer selects on the class rather than on
+ * a name list. Without it the one sentence a consumer can write for the whole
+ * object ("the report is wider than requested") is false for any request that
+ * does not narrow, which is how a failed `--sarif-file` write came to be
+ * reported as an unscoped run. A request name added later carries its own
+ * class, so a consumer written today keeps saying the right thing about it.
+ *
+ * The value set is open, like the names and the statuses: read a class this
+ * build does not recognise as "some request", not as an error, and do not read
+ * it as `scope`.
+ */
+export type RequestEffect = ("scope" | "artifact")
 export type AuditSchemaVersion = 1
 /**
  * Fallow CLI version that produced this envelope. Renders to the JSON wire as
@@ -836,29 +919,6 @@ export type RegressionStatus = ("pass" | "exceeded" | "skipped")
  * Interpretation of [`RegressionResult::tolerance`].
  */
 export type RegressionToleranceKind = ("absolute" | "percentage")
-/**
- * What became of one request on this run.
- *
- * Two-valued today. The value set is open so a later `partial` needs no bump,
- * and it is deliberately not added now: nothing emits it, and a permanently
- * unused value reads as a measurement nobody takes.
- */
-export type RequestStatus = ("applied" | "not-applied")
-/**
- * What a request governs, and therefore what its failure means.
- *
- * Published on every entry so a consumer selects on the class rather than on
- * a name list. Without it the one sentence a consumer can write for the whole
- * object ("the report is wider than requested") is false for any request that
- * does not narrow, which is how a failed `--sarif-file` write came to be
- * reported as an unscoped run. A request name added later carries its own
- * class, so a consumer written today keeps saying the right thing about it.
- *
- * The value set is open, like the names and the statuses: read a class this
- * build does not recognise as "some request", not as an error, and do not read
- * it as `scope`.
- */
-export type RequestEffect = ("scope" | "artifact")
 /**
  * A diagnostic about a workspace-discovery candidate.
  *
@@ -2361,7 +2421,7 @@ export type AuditIntroduced = boolean
  * `workspace_diagnostics[].kind` is: treat an unrecognised value as "some
  * caveat" rather than as an error.
  */
-export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph")
+export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph" | "incomplete-peer-dependencies")
 /**
  * How a consumer references a deprecated export.
  */
@@ -2597,6 +2657,14 @@ export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-
  * How a change of a gate setting, a seal or a policy affects the gates.
  */
 export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
+/**
+ * The analysis of a [`SkippedAnalysis`].
+ */
+export type SkippedAnalysisName = ("dead-code" | "architecture" | "duplication" | "health")
+/**
+ * The reason of a [`SkippedAnalysis`].
+ */
+export type SkipReasonName = ("not-requested" | "off-by-config")
 export type HealthSchemaVersion = 1
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
@@ -2664,7 +2732,7 @@ export type ChurnTrend = ("accelerating" | "stable" | "cooling")
 /**
  * Encoding applied to a [`ContributorEntry::identifier`].
  */
-export type ContributorIdentifierFormat = ("raw" | "handle" | "anonymized" | "hash")
+export type ContributorIdentifierFormat = ("raw" | "handle" | "anonymized")
 /**
  * Ownership lifecycle state of a file.
  */
@@ -3046,8 +3114,8 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
- * `duplication` and `complexity`. An absent section with a count above 0
- * means that the matching `summary.*_skipped` field is true.
+ * `architecture`, `duplication` and `health`. An absent section with a
+ * count above 0 means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -3086,21 +3154,98 @@ dead_code?: DeadCodeCounts
 duplication?: CombinedDuplicationSectionSummary
 diff_risk?: DiffRiskCounts
 /**
- * The run notices of the audit, such as a flag without effect or an
- * environment variable whose value the run ignores. The sub-analysis
- * sections carry the other workspace diagnostics. Absent when the run
- * has no notice.
+ * The complete list of the workspace diagnostics of the audit, one time
+ * each. The run notices come first, such as a flag without effect. The
+ * diagnostics of the dead-code, duplication and health analyses follow,
+ * sorted by path, kind and message. Absent when the run has none.
+ *
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Each analysis that the audit leaves out, with the reason, in the order
+ * dead code, architecture, duplication, health. The report has no section
+ * for an analysis in this list. Omitted when the audit leaves out no
+ * analysis.
+ */
+skipped?: SkippedAnalysis[]
 /**
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
 health?: HealthReportSectionSummary
+/**
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
-summary: RuleSummary
+summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -3288,7 +3433,7 @@ export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
 /**
  * Why a changed file sets [`AffectedTestsListing::full_run_required`].
  */
-export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" | "setup-file" | "env-file" | "deleted-source" | "unresolved-import")
+export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" | "setup-file" | "test-alias" | "env-file" | "deleted-source" | "unresolved-import")
 /**
  * Why no selected test covers a changed file.
  */
@@ -3338,6 +3483,19 @@ export type EnabledSource = ("project" | "user" | "default")
  * Direction of a count trend between two recorded runs.
  */
 export type ImpactTrendDirection = ("improving" | "declining" | "stable")
+export type ImpactMutationSchemaVersion = 1
+/**
+ * Mutation subcommand executed under `fallow project impact`.
+ */
+export type ImpactMutationAction = ("enable" | "disable" | "default" | "reset")
+/**
+ * User-global Impact default setting (`on` or `off`).
+ */
+export type ImpactDefaultState = ("on" | "off")
+/**
+ * Scope of a `fallow project impact reset` mutation.
+ */
+export type ImpactResetScope = ("project" | "all")
 export type CrossRepoImpactSchemaVersion = 1
 export type SecuritySchemaVersion = 1
 /**
@@ -3433,14 +3591,6 @@ export type SecurityVerifierVerdictStatus = ("survivor" | "dismissed" | "needs-h
 export type SecurityBlindSpotsSchemaVersion = 1
 export type CombinedSchemaVersion = 1
 /**
- * The analysis of a [`SkippedAnalysis`].
- */
-export type SkippedAnalysisName = ("dead-code" | "duplication" | "health")
-/**
- * The reason of a [`SkippedAnalysis`].
- */
-export type SkipReasonName = ("not-requested" | "off-by-config")
-/**
  * Counts without individual findings for `--summary`.
  */
 export type CombinedOutputSummary = (CombinedOutputSummary1 & {
@@ -3483,12 +3633,15 @@ health?: HealthReportSectionSummary
  * combined envelope carries them here rather than inside a section, so a
  * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
  * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
  * Each analysis that the run skips, with the reason, in the order dead
- * code, duplication, health. The typed programmatic API fills it. The
- * CLI leaves it absent. Omitted when the run skips no analysis.
+ * code, architecture, duplication, health. The report has no section for
+ * an analysis in this list. A section that is present ran, also when its
+ * counts are zero. Omitted when the run skips no analysis.
  */
 skipped?: SkippedAnalysis[]
 /**
@@ -3497,10 +3650,77 @@ skipped?: SkippedAnalysis[]
 kind?: "combined"
 summary: RuleSummary
 dead_code?: DeadCodeCounts
+/**
+ * Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
-summary: RuleSummary
+summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -3581,6 +3801,10 @@ export type FocusLabel = ("review-here" | "not-prioritized" | "skip")
  * never lowers the score; it is advisory provenance.
  */
 export type ConfidenceFlag = ("dynamic-dispatch" | "re-export-indirection")
+/**
+ * Why an export's shape could not be decided syntactically.
+ */
+export type ContractIncompleteReason = ("inferred_return_type" | "inferred_type" | "referenced_type_changed" | "unsupported_syntax" | "parse_error")
 /**
  * The kind of guardrail that a change weakened.
  */
@@ -3885,6 +4109,172 @@ export type MutationVerifyTestVerdict = ("fail-to-pass" | "passes-on-base" | "fa
  */
 export type MutationVerifyFileRun = ("no_tests" | "timeout" | "error")
 /**
+ * Whether a setup command installs or removes its files.
+ */
+export type SetupMode = ("install" | "uninstall")
+/**
+ * A coding-agent harness that fallow can set up.
+ */
+export type AgentHarness = ("claude" | "codex" | "grok" | "opencode" | "gemini" | "copilot")
+/**
+ * One piece of the agent setup that `--without` can skip.
+ */
+export type AgentStep = ("guide" | "skill" | "mcp" | "hooks")
+/**
+ * What happened to one path during install or uninstall.
+ */
+export type AgentStepStatus = ("written" | "removed" | "unchanged" | "skipped" | "refused" | "failed")
+/**
+ * Whether a path is normally committed with the project or stays with the
+ * person who ran the command.
+ */
+export type AgentStepScope = ("shared" | "local")
+/**
+ * Why a step was skipped or refused. `docs/backwards-compatibility.md` lists
+ * each value.
+ */
+export type AgentStepReason = ("skill_name_taken" | "skill_not_embedded" | "mcp_entry_unavailable" | "mcp_entry_foreign" | "machine_local_launcher" | "approval_not_requested" | "settings_local_tracked" | "manual_command" | "unsupported_harness" | "user_scope_unsupported" | "user_edited" | "invalid_json" | "invalid_toml" | "not_an_object" | "managed_block_malformed" | "symlinked_path")
+/**
+ * The state of one surface that fallow manages.
+ */
+export type AgentSurfaceState = ("installed" | "stale" | "edited" | "absent" | "foreign")
+/**
+ * The hooks that a command changes.
+ */
+export type HooksTarget = ("git" | "agent")
+/**
+ * The Git hook manager of a repository.
+ */
+export type GitHookManager = ("git" | "husky" | "lefthook")
+/**
+ * Result of installing or removing a Git hook.
+ */
+export type GitHookOutcome = ("created" | "updated" | "unchanged" | "removed" | "not_present" | "manual")
+/**
+ * The owner of one changed file.
+ */
+export type HookActionSurface = ("git" | "claude" | "grok" | "codex" | "agents")
+/**
+ * The type of one changed file.
+ */
+export type HookActionKind = ("hook" | "settings" | "script" | "agents_block" | "gitignore")
+/**
+ * What happened to one file. Under `--dry-run`, what would happen to it.
+ */
+export type HookActionOutcome = ("created" | "updated" | "unchanged" | "removed" | "not_present" | "manual" | "inserted" | "replaced" | "user_edited_preserved" | "malformed_preserved")
+/**
+ * Who decides a recommended setting.
+ */
+export type RecommendationDecisionKind = ("auto" | "default" | "taste")
+/**
+ * Which precedence level supplied an effective cache limit (the age
+ * threshold or the size cap).
+ */
+export type AuditCacheLimitSource = ("flag" | "env" | "config" | "default")
+/**
+ * Which enumeration pass produced a sweep candidate.
+ */
+export type AuditCachePass = ("owned" | "legacy" | "foreign" | "snapshot")
+/**
+ * The decision for one cache entry.
+ */
+export type AuditCacheDisposition = ("removed" | "kept" | "skipped" | "failed")
+/**
+ * The result for one baseline file.
+ */
+export type BaselinePruneStatus = ("pruned" | "would-prune" | "unchanged" | "refused" | "error")
+/**
+ * The type of a baseline action.
+ */
+export type BaselinePruneActionType = ("stage-baselines" | "prune-baselines" | "resave-baseline")
+export type ResolvedRunViewSchemaVersion = 1
+/**
+ * The surface that starts a run.
+ */
+export type Surface = ("cli" | "api" | "node" | "lsp" | "mcp")
+/**
+ * The command of a run. There is one variant per distinct rule for the
+ * environment variables and for the selection of analyses.
+ */
+export type CommandKind = ("combined" | "audit" | "dead-code" | "duplication" | "health" | "list" | "fix" | "watch" | "viz" | "flags" | "suppressions" | "trace-dependency" | "trace-path" | "trace-chain" | "trace-error" | "security" | "inspect" | "coverage-analyze" | "coverage-upload" | "guard" | "rule-pack" | "baselines-prune" | "mutation" | "similar-code" | "plugin-check" | "decision-surface" | "doctor" | "editor")
+/**
+ * The input that gave a value.
+ */
+export type Source = ({
+kind: "default"
+/**
+ * The name of the default.
+ */
+rule: string
+} | {
+kind: "derived"
+/**
+ * The name of the decision or input.
+ */
+from: string
+} | {
+kind: "config-file"
+/**
+ * The supplying config file (the top config file, or an extended base
+ * config when per-key provenance tracks inheritance).
+ */
+file: string
+/**
+ * The config key, for example `production.deadCode`.
+ */
+key: string
+} | {
+kind: "environment"
+/**
+ * The name of the variable, for example `FALLOW_PRODUCTION`.
+ */
+name: string
+} | {
+kind: "given"
+origin: Origin
+})
+/**
+ * The surface input that gave a [`Layer::Given`] value. The name is the
+ * spelling of the input on that surface.
+ */
+export type Origin = ({
+kind: "flag"
+name: string
+} | {
+kind: "tool-param"
+name: string
+} | {
+kind: "editor-setting"
+name: string
+} | {
+kind: "api-option"
+name: string
+} | {
+kind: "node-option"
+name: string
+})
+/**
+ * The scope of an input. In one layer, an input of one analysis wins over an
+ * input of every analysis.
+ */
+export type Scope = ("global" | "analysis")
+/**
+ * Whether an analysis runs, and why it does not.
+ */
+export type SelectionView = ("run" | "not-requested" | "off-by-config")
+/**
+ * Completeness policy for opt-in type-aware analysis.
+ */
+export type TypeAwareRequire = ("best-effort" | "complete")
+/**
+ * The state of the license.
+ */
+export type LicenseState = ("valid" | "expired_warning" | "expired_watermark" | "hard_fail" | "missing")
+/**
+ * The result of a feedback report.
+ */
+export type FeedbackStatus = ("preview" | "created" | "manual")
+/**
  * Discriminator value for [`CodeClimateFinding::kind`].
  */
 export type CodeClimateFindingKind = "issue"
@@ -3898,6 +4288,10 @@ export type CodeClimateSeverity = ("info" | "minor" | "major" | "critical" | "bl
  * same shape. The wire form is a bare JSON array, not an object.
  */
 export type CodeClimateOutput = CodeClimateFinding[]
+/**
+ * The `kind` of an `InfoOutput` document.
+ */
+export type InfoKind = ("help" | "version")
 export type ProjectReport = ((ProjectInfoOutput & {
 kind: "project-info"
 }) | (ListBoundariesOutput & {
@@ -3949,7 +4343,8 @@ skipped_mixed_line_endings: number
 skipped_low_confidence_exports: number
 /**
  * Dependency removals withheld because the finding carried a
- * reachability caveat. Counted separately from the export withholding
+ * reachability caveat, or because a package script names a binary of
+ * the package. Counted separately from the export withholding
  * so the two names stay honest; both are intentional and neither moves
  * the exit code.
  */
@@ -4007,6 +4402,13 @@ skipped_kept_imports: number
  * for this reason.
  */
 incomplete_analysis_diagnostics?: IncompleteAnalysisDiagnostic[]
+/**
+ * Every narrowing request this run received, keyed by name, absent when
+ * it was asked for nothing. An entry whose `status` is not `applied`
+ * means that `fixes` covers a wider scope than the request. See
+ * [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
 /**
  * Output discriminator. The root envelope always has the value `fix`. An envelope nested in another envelope has no `kind`.
  */
@@ -4104,6 +4506,118 @@ hidden: string[]
  */
 absent: string[]
 }
+/**
+ * Every narrowing or shaping request a run received, keyed by name.
+ *
+ * Received, not failed: a request the run honoured is published with
+ * `status: "applied"`, so a consumer can say "scoped to the change"
+ * positively. Read an absent object as "nothing was asked for", never as
+ * "nothing failed".
+ *
+ * Absent from an envelope whenever it is empty, so a run that was asked for
+ * nothing is byte-identical to one produced before this object existed. An
+ * empty object is never emitted: it would assert that something was asked and
+ * all of it applied, which is a different and false claim.
+ *
+ * The names this build can emit are `changed-since`, `diff-filter`,
+ * `package-baselines`, `sarif-file` and `group-filter`. The reasons are `git-missing`,
+ * `not-a-repository`, `git-failed` and `invalid-ref` for `changed-since`,
+ * `unknown-workspace`, `git-missing`, `not-a-repository` and `git-failed`
+ * for `package-baselines`, `oversize`,
+ * `unreadable`, `not-utf8`, `foreign-namespace` and `ambiguous-base` for
+ * `diff-filter`, and `directory-create-failed`, `write-failed` and
+ * `serialize-failed` for `sarif-file`. Every set is open: a name a consumer
+ * does not recognise means "some request", not an error.
+ *
+ * `sarif-file` reports a secondary artifact rather than the scope of the
+ * report it travels in, and it is in the same object for the same reason the
+ * others are: the run was asked to do something and did something else, and
+ * nothing in the primary report says so. Which of the two an entry is, every
+ * entry says for itself: `affects` is `scope` for the narrowing requests and
+ * `artifact` for this one. Select on it. A consumer that instead assumes the
+ * whole object narrows the report tells its reader an unwritten SARIF file
+ * widened the analysis, which is what `affects` exists to prevent.
+ *
+ * `scope_size` is emitted for `diff-filter`, in added lines plus touched
+ * files that add no line, for `changed-since`, in changed files that the run
+ * analyzed, and for `group-filter`, in groups that the run kept.
+ * `package-baselines` and `sarif-file` measure no scope; the applied package refs travel in
+ * `package_baselines`. A consumer reads the unit off the name, so a name that
+ * starts to measure its own scope in a later release needs no change here.
+ *
+ * `invalid-ref` is reachable only through the programmatic API. The
+ * `--changed-since` flag validates its value before a run starts and fails
+ * with exit 2 and an error document, which is the right side to err on: a
+ * malformed ref is invalid input rather than a report of the wrong scope.
+ */
+export interface RequestOutcomes {
+[k: string]: RequestOutcome
+}
+/**
+ * One request's fate on one run.
+ *
+ * `reason` and `message` are present exactly when `status` is not `applied`,
+ * and absent otherwise, so a consumer that only wants to know whether a
+ * report is scoped reads `status` alone.
+ */
+export interface RequestOutcome {
+status: RequestStatus
+affects: RequestEffect
+/**
+ * What was asked, as the user spelled it: the git ref for
+ * `changed-since`, the diff source label (`--diff-file pr.diff`,
+ * `--diff-stdin`, `$FALLOW_DIFF_FILE build/pr.diff`, or
+ * `diffFile pr.diff` for the programmatic option) for `diff-filter`,
+ * `workspaces.changedSince` for `package-baselines`, the target path for
+ * `sarif-file`, the comma-joined selector patterns for `group-filter`.
+ * Echoed rather than normalised, so a
+ * consumer must not join it to the project root the way it joins every
+ * other path-shaped field.
+ */
+requested: string
+/**
+ * How much this request left in scope, in the request's own unit, when the
+ * run applied it AND measured that scope. Absent otherwise, including on
+ * every unapplied entry: a request that stood down narrowed nothing, so a
+ * number there would describe a scope nobody applied.
+ *
+ * The unit belongs to the name. `diff-filter` counts added lines, plus one
+ * for each touched file that adds no line (a pure rename), because its
+ * filter keeps a finding on an added line or on a whole touched file.
+ * `changed-since` counts changed files that the run analyzed: a changed
+ * file that discovery or an ignore rule dropped does not count, so a
+ * change to a README only gives `0`. A combined run counts a file that
+ * any of its analyses kept, because a per-analysis `production` setting
+ * can give its analyses different files. `group-filter` counts the groups
+ * that the run kept.
+ * Read the unit off the name the entry is keyed under, never across names,
+ * and read an absent member as "not measured" rather than as zero.
+ *
+ * The count is what the run indexed rather than the true total:
+ * `diff-filter` indexes at most one million added lines and reports that
+ * cap for a larger diff, so read any non-zero value as a lower bound.
+ *
+ * `0` is the case this member exists for: a request that applied over an
+ * empty scope. Every source-anchored finding then filters out and the
+ * report reads clean, so a consumer that sees no findings beside
+ * `scope_size: 0` learns that nothing was analyzable rather than that
+ * the code is clean.
+ */
+scope_size?: (number | null)
+/**
+ * Why the request was not applied, as a kebab-case token. Present exactly
+ * when `status` is not `applied`. The set is open per request name; the
+ * names this build can emit are listed on [`RequestOutcomes`].
+ */
+reason?: (string | null)
+/**
+ * One sentence naming what was asked, what happened instead, and the next
+ * step. Byte-identical to the stderr line for the same case, so a
+ * consumer that renders this never contradicts a log a human read.
+ * Present exactly when `status` is not `applied`.
+ */
+message?: (string | null)
+}
 export interface RuleSummary {
 by_rule: {
 [k: string]: number
@@ -4121,8 +4635,8 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
- * `duplication` and `complexity`. An absent section with a count above 0
- * means that the matching `summary.*_skipped` field is true.
+ * `architecture`, `duplication` and `health`. An absent section with a
+ * count above 0 means that `skipped` names the analysis.
  */
 changed_files_count: number
 /**
@@ -4168,13 +4682,13 @@ _meta?: (Meta | null)
 /**
  * Dead-code findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.dead_code_skipped` is true.
+ * Also absent when `skipped` names `dead-code`.
  */
 dead_code?: (DeadCodeSection | null)
 /**
  * Duplication findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.duplication_skipped` is true.
+ * Also absent when `skipped` names `duplication`.
  */
 duplication?: (CombinedDuplicationSection | null)
 /**
@@ -4208,10 +4722,13 @@ cleared_complexity?: (ClearedComplexityReport | null)
  */
 workspace_changes?: (WorkspaceChangesReport | null)
 /**
- * The run notices of the audit, such as a flag without effect or an
- * environment variable whose value the run ignores. The sub-analysis
- * sections carry the other workspace diagnostics. Absent when the run
- * has no notice.
+ * The complete list of the workspace diagnostics of the audit, one time
+ * each. The run notices come first, such as a flag without effect. The
+ * diagnostics of the dead-code, duplication and health analyses follow,
+ * sorted by path, kind and message. Absent when the run has none.
+ *
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
@@ -4220,23 +4737,118 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  */
 next_steps?: NextStep[]
 /**
+ * Each analysis that the audit leaves out, with the reason, in the order
+ * dead code, architecture, duplication, health. The report has no section
+ * for an analysis in this list. Omitted when the audit leaves out no
+ * analysis.
+ */
+skipped?: SkippedAnalysis[]
+/**
  * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit"
 /**
  * Complexity findings scoped to the audit changeset. Absent when
  * `changed_files_count` is 0, because the audit then runs no analysis.
- * Also absent when `summary.complexity_skipped` is true.
+ * Also absent when `skipped` names `health`.
  */
 health?: (HealthReportSection | null)
 baseline_staleness?: {
 [k: string]: BaselineStaleness
 }
+/**
+ * Architecture section of the audit. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `production`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 findings: CheckFinding[]
-summary: RuleSummary
+summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
+ * Optional architecture inventory, excluded from finding totals and gates.
+ */
+shared_state?: (SharedStateInventory | null)
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Which baseline snapshot was matched, in baseline runs.
+ */
+baseline?: (BaselineMatch | null)
+/**
+ * The answer to `--finding-id`, present only when the run received one
+ * or more `--finding-id` values. The report then holds only the
+ * requested findings. Read `missing` as resolved only when `conclusive`
+ * is true; a scope, a baseline or a filter can hide a finding that still
+ * exists. See [`crate::FindingIdQuery`].
+ */
+finding_id_query?: (FindingIdQuery | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Applied Git refs for exact workspace packages. Absent when no package
+ * baselines were selected, including runs with a global changed-since ref.
+ */
+package_baselines?: PackageBaselineStatus[]
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -5546,7 +6158,14 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
-summary: DeadCodeSectionSummary
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+summary: CheckSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
  */
@@ -5717,9 +6336,11 @@ sources: {
 /**
  * Per-category finding counts for dead-code analysis. Always present in
  * `CheckOutput`; when `--summary` is used the individual finding arrays are
- * omitted but this object stays populated.
+ * omitted but this object stays populated. The JSON of `fallow dead-code`
+ * has no counts of the architecture rules, and the JSON of
+ * `fallow architecture` has only those.
  */
-export interface DeadCodeSectionSummary {
+export interface CheckSummary {
 /**
  * Total number of findings across all categories.
  */
@@ -6210,15 +6831,14 @@ change_scoped: boolean
 stale: boolean
 warning: BaselineStalenessAdvisory
 /**
- * True exactly when `unrecognised_format` is true, or
+ * True when the run can judge the file and
  * `!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.
  * That is the rule `--fail-on-stale-baseline` applies. Deliberately
- * stricter than `stale`: any unmatched or tightenable entry counts, and so
- * does a file this command could not read as its own, which protects
- * nothing at all.
- * The second half is suppressed by `change_scoped` and the first is not:
- * which command wrote a file does not depend on how much of the project
- * the run looked at.
+ * stricter than `stale`: any unmatched or tightenable entry counts. In a
+ * saved v3 report this is also true when `unrecognised_format` is true.
+ *
+ * A type-aware run that is less complete than the run that saved the file
+ * cannot judge the file, so the value is false.
  *
  * A report can show `gate_trips: true` even with `--report-only`.
  * A change-scoped audit cannot check a whole-project baseline.
@@ -6233,40 +6853,22 @@ gate_trips: boolean
  */
 moved_entries: number
 /**
- * True when the loaded file is not a baseline of the command that read it:
- * it names another command in its top-level `kind`, or it names none and
- * carries no key this command's own format writes. Read this, not
- * `baseline_entries == 0`, before telling anyone their baseline is the
- * wrong file: a baseline saved from a project that had nothing to record
- * is legitimately empty and is not a mistake.
- *
- * Present only when true, so an envelope from a run that loaded its own
- * baseline is unchanged. All three commands set it, including `dead-code`,
- * which classifies the file before its required fields could reject it.
- * A file with no `kind` is the reading a baseline saved before that member
- * existed gets, which is why the keys remain the fallback.
+ * Only in a saved v3 report: true when the loaded file was not a baseline
+ * of the command that read it, so the file suppressed nothing. A v4 run
+ * exits 2 for such a file and never writes this field.
+ * `fallow report --from` still reads it.
  */
 unrecognised_format?: boolean
 /**
- * The command that saved the loaded file, when `unrecognised_format` is
- * true and the file names a writer this version knows: `dead-code`,
- * `duplication` or `health`, the token the file carries in its top-level `kind`.
- *
- * Absent, never null, for this command's own baseline, for a file that
- * names no writer (an empty file, or a baseline saved before `kind`
- * existed) and for a `kind` token this version does not know. The value
- * set is open: a later release can add a writer, so treat an unknown value
- * as "another command". The CLI computes it once per loaded baseline and
- * uses the same value for its stderr note.
+ * Only in a saved v3 report: the command that saved the loaded file, when
+ * `unrecognised_format` is true and the file names a known command. A v4
+ * run never writes this field. `fallow report --from` still reads it.
+ * Treat an unknown value as "another command".
  */
 saved_by?: string
 /**
- * `legacy` when the loaded baseline uses an old key form. For dead-code,
- * the file has no `identity`, so some entries hold a line. For `duplication`,
- * some entries use the clone key that older versions shared between
- * unrelated groups whose code did not parse on its own. The run still
- * applies the file. `--save-baseline` rewrites it with current keys.
- * Absent for a current baseline and on `health`. The value set is open.
+ * Only in a saved v3 report: `legacy` when the loaded baseline used an old
+ * key form. A v4 run exits 2 for such a file and never writes this field.
  */
 format?: string
 /**
@@ -6401,118 +7003,6 @@ exceeded: boolean
  * Only present when status is `skipped`.
  */
 reason?: (string | null)
-}
-/**
- * Every narrowing or shaping request a run received, keyed by name.
- *
- * Received, not failed: a request the run honoured is published with
- * `status: "applied"`, so a consumer can say "scoped to the change"
- * positively. Read an absent object as "nothing was asked for", never as
- * "nothing failed".
- *
- * Absent from an envelope whenever it is empty, so a run that was asked for
- * nothing is byte-identical to one produced before this object existed. An
- * empty object is never emitted: it would assert that something was asked and
- * all of it applied, which is a different and false claim.
- *
- * The names this build can emit are `changed-since`, `diff-filter`,
- * `package-baselines`, `sarif-file` and `group-filter`. The reasons are `git-missing`,
- * `not-a-repository`, `git-failed` and `invalid-ref` for `changed-since`,
- * `unknown-workspace`, `git-missing`, `not-a-repository` and `git-failed`
- * for `package-baselines`, `oversize`,
- * `unreadable`, `not-utf8`, `foreign-namespace` and `ambiguous-base` for
- * `diff-filter`, and `directory-create-failed`, `write-failed` and
- * `serialize-failed` for `sarif-file`. Every set is open: a name a consumer
- * does not recognise means "some request", not an error.
- *
- * `sarif-file` reports a secondary artifact rather than the scope of the
- * report it travels in, and it is in the same object for the same reason the
- * others are: the run was asked to do something and did something else, and
- * nothing in the primary report says so. Which of the two an entry is, every
- * entry says for itself: `affects` is `scope` for the narrowing requests and
- * `artifact` for this one. Select on it. A consumer that instead assumes the
- * whole object narrows the report tells its reader an unwritten SARIF file
- * widened the analysis, which is what `affects` exists to prevent.
- *
- * `scope_size` is emitted for `diff-filter`, in added lines plus touched
- * files that add no line, for `changed-since`, in changed files that the run
- * analyzed, and for `group-filter`, in groups that the run kept.
- * `package-baselines` and `sarif-file` measure no scope; the applied package refs travel in
- * `package_baselines`. A consumer reads the unit off the name, so a name that
- * starts to measure its own scope in a later release needs no change here.
- *
- * `invalid-ref` is reachable only through the programmatic API. The
- * `--changed-since` flag validates its value before a run starts and fails
- * with exit 2 and an error document, which is the right side to err on: a
- * malformed ref is invalid input rather than a report of the wrong scope.
- */
-export interface RequestOutcomes {
-[k: string]: RequestOutcome
-}
-/**
- * One request's fate on one run.
- *
- * `reason` and `message` are present exactly when `status` is not `applied`,
- * and absent otherwise, so a consumer that only wants to know whether a
- * report is scoped reads `status` alone.
- */
-export interface RequestOutcome {
-status: RequestStatus
-affects: RequestEffect
-/**
- * What was asked, as the user spelled it: the git ref for
- * `changed-since`, the diff source label (`--diff-file pr.diff`,
- * `--diff-stdin`, `$FALLOW_DIFF_FILE build/pr.diff`, or
- * `diffFile pr.diff` for the programmatic option) for `diff-filter`,
- * `workspaces.changedSince` for `package-baselines`, the target path for
- * `sarif-file`, the comma-joined selector patterns for `group-filter`.
- * Echoed rather than normalised, so a
- * consumer must not join it to the project root the way it joins every
- * other path-shaped field.
- */
-requested: string
-/**
- * How much this request left in scope, in the request's own unit, when the
- * run applied it AND measured that scope. Absent otherwise, including on
- * every unapplied entry: a request that stood down narrowed nothing, so a
- * number there would describe a scope nobody applied.
- *
- * The unit belongs to the name. `diff-filter` counts added lines, plus one
- * for each touched file that adds no line (a pure rename), because its
- * filter keeps a finding on an added line or on a whole touched file.
- * `changed-since` counts changed files that the run analyzed: a changed
- * file that discovery or an ignore rule dropped does not count, so a
- * change to a README only gives `0`. A combined run counts a file that
- * any of its analyses kept, because a per-analysis `production` setting
- * can give its analyses different files. `group-filter` counts the groups
- * that the run kept.
- * Read the unit off the name the entry is keyed under, never across names,
- * and read an absent member as "not measured" rather than as zero.
- *
- * The count is what the run indexed rather than the true total:
- * `diff-filter` indexes at most one million added lines and reports that
- * cap for a larger diff, so read any non-zero value as a lower bound.
- *
- * `0` is the case this member exists for: a request that applied over an
- * empty scope. Every source-anchored finding then filters out and the
- * report reads clean, so a consumer that sees no findings beside
- * `scope_size: 0` learns that nothing was analyzable rather than that
- * the code is clean.
- */
-scope_size?: (number | null)
-/**
- * Why the request was not applied, as a kebab-case token. Present exactly
- * when `status` is not `applied`. The set is open per request name; the
- * names this build can emit are listed on [`RequestOutcomes`].
- */
-reason?: (string | null)
-/**
- * One sentence naming what was asked, what happened instead, and the next
- * step. Byte-identical to the stderr line for the same case, so a
- * consumer that renders this never contradicts a log a human read.
- * Present exactly when `status` is not `applied`.
- */
-message?: (string | null)
 }
 /**
  * One applied baseline for an exact, project-relative workspace root.
@@ -10686,6 +11176,18 @@ workspace_package_added?: string[]
  * empty.
  */
 workspace_dependency_added?: string[]
+}
+/**
+ * One analysis that a combined run skips.
+ */
+export interface SkippedAnalysis {
+analysis: SkippedAnalysisName
+reason: SkipReasonName
+/**
+ * The config key that turns the analysis off, for example
+ * `duplication.enabled`. Present only for `off-by-config`.
+ */
+config_key?: (string | null)
 }
 /**
  * Health section of an audit or combined report.
@@ -15371,6 +15873,48 @@ line: number
 col: number
 }
 /**
+ * Counts of the architecture rules. The dead-code rules have their counts in `CheckSummary`.
+ */
+export interface ArchitectureSummary {
+/**
+ * Total number of findings across all categories.
+ */
+total_findings: number
+/**
+ * Cycles detected in the import graph.
+ */
+circular_dependencies: number
+/**
+ * Cycles or self-loops in the re-export edge subgraph (barrel files
+ * re-exporting from each other in a loop).
+ */
+re_export_cycles: number
+/**
+ * Dependency cycles between workspace packages.
+ */
+package_cycles: number
+/**
+ * Imports that cross architecture boundary rules.
+ */
+boundary_violations: number
+/**
+ * Files that match no architecture boundary zone.
+ */
+boundary_coverage_violations: number
+/**
+ * Calls from zoned files to callees forbidden for that zone.
+ */
+boundary_call_violations: number
+/**
+ * Banned calls, imports, and catalogue-derived effects matched by
+ * declarative rule packs.
+ */
+policy_violations: number
+by_rule: {
+[k: string]: number
+}
+}
+/**
  * Counts without individual findings for `--summary`.
  */
 export interface DeadCodeCounts {
@@ -15385,7 +15929,14 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
-summary: DeadCodeSectionSummary
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+summary: CheckSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
  * `unused_enum_members` and `namespace_escapes` findings that this run
@@ -15777,9 +16328,9 @@ warnings: string[]
  */
 _meta?: (Meta | null)
 /**
- * Output discriminator. The root envelope always has the value `inspect_target`. An envelope nested in another envelope has no `kind`.
+ * Output discriminator. The root envelope always has the value `inspect-target`. An envelope nested in another envelope has no `kind`.
  */
-kind?: "inspect_target"
+kind?: "inspect-target"
 schema_version: 1
 protocol_version: 1
 type_aware: {
@@ -16638,6 +17189,8 @@ export interface ToolingCredit {
  * a source file imports a virtual module that the package provides, such
  * as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
  * and no runtime pragma uses the automatic JSX runtime,
+ * `component-runtime` when a reachable `.vue` or `.svelte` component file
+ * compiles against its framework runtime package,
  * `config-reference` when a config or a package.json key that an active
  * plugin reads names the package, `platform-binary` for a platform binary
  * package such as `@esbuild/darwin-arm64` in `optionalDependencies`,
@@ -16673,7 +17226,9 @@ config?: (string | null)
  * `plugin-reference`, or the package that a `@types/` package types,
  * for `types-target`. For `virtual-module-import`, the imported
  * specifier. For `jsx-runtime`, the first JSX file in path order that
- * uses the automatic runtime. For `config-reference`, the package that
+ * uses the automatic runtime. For `component-runtime`, the first
+ * reachable component file in path order that relies on the framework
+ * runtime. For `config-reference`, the package that
  * the config needs, when the traced package is another package that
  * also provides it.
  */
@@ -19688,6 +20243,13 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntry[]
@@ -19825,6 +20387,13 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntrySummary[]
@@ -19931,6 +20500,13 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntry[]
@@ -20026,6 +20602,13 @@ grouped_by: GroupByMode
  * Total findings across all groups.
  */
 total_findings: number
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
 /**
  * One bucket per resolver key.
  */
@@ -20369,6 +20952,43 @@ actions?: string[]
 kind?: "impact"
 gate_outcomes?: GateOutcomes
 schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Result of `fallow project impact enable|disable|default|reset --format json`.
+ */
+export interface ImpactMutationOutput {
+schema_version: ImpactMutationSchemaVersion
+action: ImpactMutationAction
+/**
+ * Effective enabled state after `enable`, `disable`, or `default`.
+ */
+enabled?: (boolean | null)
+/**
+ * Whether the effective setting changed (`enable`, `disable`, `default`).
+ */
+changed?: (boolean | null)
+/**
+ * User-global default setting after `default` (`"on"` or `"off"`).
+ */
+default?: (ImpactDefaultState | null)
+/**
+ * Scope of `reset` (`"project"` or `"all"`).
+ */
+scope?: (ImpactResetScope | null)
+/**
+ * Whether `reset` removed any stored Impact history.
+ */
+removed?: (boolean | null)
+/**
+ * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "impact"
 protocol_version: 1
 type_aware: {
 enabled: boolean
@@ -21740,6 +22360,13 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
@@ -21897,270 +22524,6 @@ version: (string | null)
 exit_code: number
 }
 /**
- * Per-category finding counts for dead-code analysis. Always present in
- * `CheckOutput`; when `--summary` is used the individual finding arrays are
- * omitted but this object stays populated.
- */
-export interface CheckSummary {
-/**
- * Total number of findings across all categories.
- */
-total_findings: number
-/**
- * Prop chains whose saved effective severity explicitly enforces error policy.
- */
-prop_drilling_chains?: number
-/**
- * Thin wrappers whose saved effective severity explicitly enforces error policy.
- */
-thin_wrappers?: number
-/**
- * Duplicate prop shapes whose saved effective severity explicitly enforces error policy.
- */
-duplicate_prop_shapes?: number
-/**
- * Unused source files.
- */
-unused_files: number
-/**
- * Unused value exports.
- */
-unused_exports: number
-/**
- * Unused type exports.
- */
-unused_types: number
-/**
- * Public exports whose signature references same-file private types.
- */
-private_type_leaks: number
-/**
- * Exports marked `@deprecated` that are still referenced.
- */
-deprecated_exports_in_use: number
-/**
- * Combined count of unused entries across `dependencies`,
- * `devDependencies`, and `optionalDependencies`. The per-section
- * breakdown lives in the individual finding arrays on `CheckOutput`.
- */
-unused_dependencies: number
-/**
- * Unused enum members.
- */
-unused_enum_members: number
-/**
- * Unused class members.
- */
-unused_class_members: number
-/**
- * Unused namespace members.
- */
-unused_namespace_members?: number
-/**
- * Unused protected class members. Omitted when zero, because the rule
- * is `off` by default.
- */
-unused_protected_class_members?: number
-/**
- * Namespace bindings that the code uses as a whole value. Omitted when
- * zero, because the rule is `off` by default.
- */
-namespace_escapes?: number
-/**
- * Exports that only test-side files use. Omitted when zero,
- * because the rule is `off` by default.
- */
-test_only_exports?: number
-/**
- * Low-signal test findings. Omitted when zero, because the rule is `off`
- * by default.
- */
-low_signal_tests?: number
-/**
- * Unused store members.
- */
-unused_store_members?: number
-/**
- * Vue/Svelte injects whose key is provided nowhere in the project.
- */
-unprovided_injects?: number
-/**
- * Vue/Svelte components reachable but rendered nowhere in the project.
- */
-unrendered_components?: number
-/**
- * Vue, Svelte, or React props referenced nowhere inside their own component.
- */
-unused_component_props?: number
-/**
- * Optional consumed props omitted by known reachable callers, for manual review.
- */
-absent_component_props?: number
-/**
- * Parameters that each visible call passes in one way, for manual review.
- * Absent while zero, so a run with the opt-in rule off keeps its shape.
- */
-constant_parameters?: number
-/**
- * Vue `<script setup>` emits emitted nowhere inside their own SFC.
- */
-unused_component_emits?: number
-/**
- * Angular `@Input()` bindings referenced nowhere inside their own component.
- */
-unused_component_inputs?: number
-/**
- * Angular `@Output()` bindings emitted nowhere inside their own component.
- */
-unused_component_outputs?: number
-/**
- * Svelte components dispatching a custom event via `createEventDispatcher`
- * whose name is listened to nowhere in the project.
- */
-unused_svelte_events?: number
-/**
- * Effect layers composed only into layers that nothing uses.
- */
-unused_effect_layers?: number
-/**
- * Effect tagged error classes that no code constructs or fails with.
- */
-unused_tagged_errors?: number
-/**
- * `catchTag` handlers for a project tag that no code produces.
- */
-unproduced_catch_tags?: number
-/**
- * Next.js Server Actions (exports of `"use server"` files) referenced by no
- * code in the project.
- */
-unused_server_actions?: number
-/**
- * SvelteKit `load()` and React Router / Remix `loader` return-object keys
- * read by no consumer.
- */
-unused_load_data_keys?: number
-/**
- * Imports that could not be resolved against the project's module graph.
- */
-unresolved_imports: number
-/**
- * Dependencies imported but absent from `package.json`.
- */
-unlisted_dependencies: number
-/**
- * Binaries that scripts or process calls run, but that no installed or
- * listed package provides.
- */
-unlisted_binaries?: number
-/**
- * Same-named exports declared in more than one module.
- */
-duplicate_exports: number
-/**
- * Bindings that one module exports under two or more names.
- */
-duplicate_export_aliases?: number
-/**
- * Production dependencies only used via type-only imports (could be
- * devDependencies). Only populated in production mode.
- */
-type_only_dependencies: number
-/**
- * Production dependencies only imported by test files (could be
- * devDependencies).
- */
-test_only_dependencies: number
-/**
- * devDependencies imported by production source code with a runtime/value
- * import (should be promoted to dependencies).
- */
-dev_dependencies_in_production: number
-/**
- * Cycles detected in the import graph.
- */
-circular_dependencies: number
-/**
- * Cycles or self-loops in the re-export edge subgraph (barrel files
- * re-exporting from each other in a loop).
- */
-re_export_cycles?: number
-/**
- * Dependency cycles between workspace packages.
- */
-package_cycles?: number
-/**
- * Imports that cross architecture boundary rules.
- */
-boundary_violations: number
-/**
- * Files that match no architecture boundary zone.
- */
-boundary_coverage_violations?: number
-/**
- * Calls from zoned files to callees forbidden for that zone.
- */
-boundary_call_violations?: number
-/**
- * Banned calls, imports, and catalogue-derived effects matched by
- * declarative rule packs.
- */
-policy_violations?: number
-/**
- * Suppression comments that no longer match a finding.
- */
-stale_suppressions: number
-/**
- * Unused pnpm-workspace catalog entries.
- */
-unused_catalog_entries: number
-/**
- * Empty named catalog groups.
- */
-empty_catalog_groups: number
-/**
- * Workspace package.json catalog references the workspace catalogs
- * do not declare.
- */
-unresolved_catalog_references: number
-/**
- * Package-manager overrides whose target package is not declared by any
- * workspace package and not present in the active readable lockfile.
- */
-unused_dependency_overrides: number
-/**
- * Package-manager overrides whose key or value cannot be parsed.
- */
-misconfigured_dependency_overrides: number
-/**
- * `"use client"` files that export a Next.js server-only / route-config name.
- */
-invalid_client_exports?: number
-/**
- * Barrel files that re-export both a `"use client"` origin and a
- * server-only origin.
- */
-mixed_client_server_barrels?: number
-/**
- * Misplaced `"use client"` / `"use server"` directives written as
- * expression statements after a non-directive statement.
- */
-misplaced_directives?: number
-/**
- * Next.js App Router route files that resolve to the same URL within one
- * app-root.
- */
-route_collisions?: number
-/**
- * Sibling Next.js dynamic route segments at one position using different
- * param spellings.
- */
-dynamic_segment_name_conflicts?: number
-by_rule: {
-[k: string]: number
-}
-}
-/**
  * Counts without individual findings for `--summary`.
  */
 export interface CheckOutputSummary {
@@ -22175,6 +22538,13 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
@@ -22308,7 +22678,14 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
-summary: CheckSummary
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+summary: ArchitectureSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
  */
@@ -22479,7 +22856,14 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
-summary: CheckSummary
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+summary: ArchitectureSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
  * `unused_enum_members` and `namespace_escapes` findings that this run
@@ -22649,6 +23033,8 @@ health?: (HealthReportSection | null)
  * combined envelope carries them here rather than inside a section, so a
  * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
  * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
@@ -22658,8 +23044,9 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
 next_steps?: NextStep[]
 /**
  * Each analysis that the run skips, with the reason, in the order dead
- * code, duplication, health. The typed programmatic API fills it. The
- * CLI leaves it absent. Omitted when the run skips no analysis.
+ * code, architecture, duplication, health. The report has no section for
+ * an analysis in this list. A section that is present ran, also when its
+ * counts are zero. Omitted when the run skips no analysis.
  */
 skipped?: SkippedAnalysis[]
 /**
@@ -22668,17 +23055,106 @@ skipped?: SkippedAnalysis[]
 kind?: "combined"
 summary: RuleSummary
 /**
- * Dead-code section of the combined run.
+ * Dead-code section of the combined run. Absent when `skipped` names
+ * `dead-code`.
  */
 dead_code?: (DeadCodeSection | null)
 baseline_staleness?: {
 [k: string]: BaselineStaleness
 }
+/**
+ * Architecture section of the combined run. Absent when `skipped` names `architecture`. When `skipped` names `dead-code`, this section also holds the data of the shared analysis, for example `baseline` and `regression`.
+ */
 architecture?: {
 schema_version: 1
 total_findings: number
 findings: CheckFinding[]
-summary: RuleSummary
+summary: ArchitectureSummary
+version?: ToolVersion
+elapsed_ms?: ElapsedMs
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`: an absent
+ * field means that the analysis did not run in production mode.
+ */
+production?: boolean
+/**
+ * Optional architecture inventory, excluded from finding totals and gates.
+ */
+shared_state?: (SharedStateInventory | null)
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Which baseline snapshot was matched, in baseline runs.
+ */
+baseline?: (BaselineMatch | null)
+/**
+ * The answer to `--finding-id`, present only when the run received one
+ * or more `--finding-id` values. The report then holds only the
+ * requested findings. Read `missing` as resolved only when `conclusive`
+ * is true; a scope, a baseline or a filter can hide a finding that still
+ * exists. See [`crate::FindingIdQuery`].
+ */
+finding_id_query?: (FindingIdQuery | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Applied Git refs for exact workspace packages. Absent when no package
+ * baselines were selected, including runs with a global changed-since ref.
+ */
+package_baselines?: PackageBaselineStatus[]
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
 }
 protocol_version: 1
 type_aware: {
@@ -22708,18 +23184,6 @@ telemetry?: (TelemetryMeta | null)
  */
 dead_code?: (Meta | null)
 architecture?: Meta
-}
-/**
- * One analysis that a combined run skips.
- */
-export interface SkippedAnalysis {
-analysis: SkippedAnalysisName
-reason: SkipReasonName
-/**
- * The config key that turns the analysis off, for example
- * `duplication.enabled`. Present only for `off-by-config`.
- */
-config_key?: (string | null)
 }
 /**
  * Envelope emitted by `fallow flags --format json`.
@@ -23357,7 +23821,7 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis and the output omits `dead_code`,
- * `duplication` and `complexity`.
+ * `architecture`, `duplication` and `health`.
  */
 changed_files_count: number
 /**
@@ -23411,6 +23875,11 @@ dead_code?: (DeadCodeSection | null)
  */
 duplication?: (DuplicationReportPayload | null)
 /**
+ * Diff-risk findings scoped to the audit changeset (for example
+ * `added-dependency`). Absent when the changeset has no diff-risk findings.
+ */
+diff_risk?: (DiffRiskReport | null)
+/**
  * Branching conservation across the changeset. Absent when no base
  * comparison ran.
  */
@@ -23451,7 +23920,7 @@ architecture?: {
 schema_version: 1
 total_findings: number
 findings: CheckFinding[]
-summary: RuleSummary
+summary: ArchitectureSummary
 }
 protocol_version: 1
 type_aware: {
@@ -24060,6 +24529,14 @@ workspace_dependency_added?: string[]
  * base, as `<manifest>::<name>` keys. Omitted when empty.
  */
 workspace_package_added?: string[]
+/**
+ * Syntactic export contract changes for changed files against the base
+ * ref. Present on the review brief whenever the run compared changed
+ * files against a base ref. Empty lists with no `incomplete` entries mean
+ * every compared export kept its syntactic shape. Omitted off the brief
+ * path or when no base comparison ran.
+ */
+contract_deltas?: (ContractDeltas | null)
 }
 /**
  * One public export that a change removed from a published package.
@@ -24129,6 +24606,176 @@ head?: (string | null)
  * before base. Omitted when no such project exists.
  */
 project?: (string | null)
+}
+/**
+ * Syntactic export contract changes for changed files against the base ref.
+ */
+export interface ContractDeltas {
+/**
+ * Exports present on both base and head whose syntactic shape changed,
+ * sorted by file, line, and export name.
+ */
+changed: ChangedContract[]
+/**
+ * Exports present on head and absent on base, sorted by file, line, and
+ * export name.
+ */
+added: AddedContract[]
+/**
+ * Exports present on base and absent on head, sorted by file, line, and
+ * export name.
+ */
+removed: RemovedContract[]
+/**
+ * Exports whose shape could not be decided syntactically, sorted by file,
+ * line, and export name. Never silently reported as unchanged.
+ */
+incomplete: IncompleteContract[]
+}
+/**
+ * One exported symbol whose syntactic shape changed between base and head.
+ */
+export interface ChangedContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at the base ref.
+ */
+old_signature: string
+/**
+ * Normalized signature text at head.
+ */
+new_signature: string
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol added at head.
+ */
+export interface AddedContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at head.
+ */
+signature: string
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol present at base and removed at head.
+ */
+export interface RemovedContract {
+/**
+ * Root-relative path of the file at head, or base path if deleted.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration at base.
+ */
+line: number
+/**
+ * Normalized signature text at base.
+ */
+old_signature: string
+/**
+ * Total number of non-diff consumer files still importing this export.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
+}
+/**
+ * One exported symbol whose contract status could not be decided syntactically.
+ */
+export interface IncompleteContract {
+/**
+ * Root-relative path of the changed file that declares the export.
+ */
+file: string
+/**
+ * Exported symbol name, or `"default"` for a default export.
+ */
+export_name: string
+/**
+ * 1-based line of the export declaration in head.
+ */
+line: number
+/**
+ * Normalized signature text at head, when available.
+ */
+signature?: (string | null)
+reason: ContractIncompleteReason
+/**
+ * Optional detail naming the referenced type or syntax construct.
+ */
+detail?: (string | null)
+/**
+ * Total number of non-diff consumer files resolved through re-exports.
+ */
+consumer_count: number
+/**
+ * Uncapped, sorted root-relative paths of non-diff consumer files.
+ */
+consumers: string[]
+/**
+ * Uncapped, sorted root-relative paths of consumer files that are also in
+ * the diff. Omitted when empty.
+ */
+consumers_in_diff?: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short
@@ -24781,7 +25428,7 @@ verdict: AuditVerdict
 /**
  * Number of changed files in the audit scope. When it is 0, the audit
  * runs no analysis and the output omits `dead_code`,
- * `duplication` and `complexity`.
+ * `architecture`, `duplication` and `health`.
  */
 changed_files_count: number
 /**
@@ -24805,6 +25452,7 @@ attribution: AuditAttribution
 _meta?: (Meta | null)
 dead_code?: DeadCodeCounts
 duplication?: CombinedDuplicationSectionSummary
+diff_risk?: DiffRiskCounts
 /**
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
@@ -24813,7 +25461,7 @@ health?: HealthReportSectionSummary
 architecture?: {
 schema_version: 1
 total_findings: number
-summary: RuleSummary
+summary: ArchitectureSummary
 }
 protocol_version: 1
 type_aware: {
@@ -25369,9 +26017,11 @@ files: number
 without_reason: number
 /**
  * Markers that also appear as stale-suppression findings in this run.
- * Joins against the dead-code stale-suppression detector by file and kind.
- * The dead-code stale check skips non-core marker kinds (such as
- * `code-duplication`, `complexity`, or dependency kinds), so this count
+ * Joins against the dead-code stale-suppression detector by marker
+ * identity (`path`, `line`, `kind`, `is_file_level`, `kind_known`),
+ * excluding malformed range markers. The dead-code stale check skips
+ * non-core marker kinds (such as `code-duplication`, `complexity`, or
+ * dependency kinds) and off-by-default security kinds, so this count
  * leaves them out and `stale_unchecked_kinds` lists every present skipped
  * kind. `fallow duplication` reports stale `code-duplication` markers.
  */
@@ -25460,6 +26110,12 @@ reason?: (string | null)
  * Whether a human-authored reason is present.
  */
 reason_present: boolean
+/**
+ * Whether `kind` parses to a known rule, rule group, or policy target.
+ * Omitted when `true`; serialized as `false` for unknown tokens that have
+ * no effect on suppression matching.
+ */
+kind_known?: boolean
 }
 /**
  * Versioned readiness envelope emitted by `fallow doctor --format json`.
@@ -26409,7 +27065,8 @@ mutants: MutantResult[]
  */
 functions: MutationFunctionResult[]
 /**
- * True when the project has no test files.
+ * True when Fallow found no test files. When the project has tests, set
+ * `mutation.runner`, or name the test files in a `package.json` script.
  */
 no_test_files: boolean
 /**
@@ -27239,12 +27896,13 @@ retried?: boolean
 /**
  * True when the mutant is `survived` or `timeout` and got no retry,
  * because the time budget ended first. Its status comes from one run,
- * so a slow or flaky first run can give it.
+ * so a slow or flaky first run can give it. Also true for a `killed`
+ * mutant whose killing test is doubtful, when the kill got no repeat.
  */
 unretried?: boolean
 /**
  * The runs that gave the status of a `retried` mutant: the first run,
- * then the retry. Absent when the mutant got no retry, and absent for a
+ * then each later run. Absent when the mutant got no retry, and absent for a
  * `cached` mutant. Each duration is evidence of one run, so no
  * fingerprint or baseline comparison uses this field.
  */
@@ -27593,7 +28251,7 @@ export interface MutationRunFinding {
  * `duplicate-test-ids`, `journal-write-failed`,
  * `reach-selection-violation`, `runtime-error`, `skipped-tests`,
  * `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
- * `worktree-changed` or `worktree-check-failed`.
+ * `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
  */
 code: string
 /**
@@ -28261,7 +28919,8 @@ files: MutationPlanFile[]
  */
 test_files: string[]
 /**
- * True when the project has no test files.
+ * True when Fallow found no test files. When the project has tests, set
+ * `mutation.runner`, or name the test files in a `package.json` script.
  */
 no_test_files: boolean
 /**
@@ -29364,6 +30023,1884 @@ head: MutationClaimSide
 base?: (MutationClaimSide | null)
 }
 /**
+ * The report of `fallow setup agent install` and `fallow setup agent uninstall`.
+ */
+export interface AgentSetupOutput {
+schema_version: 1
+/**
+ * Fallow CLI version that produced this output.
+ */
+fallow_version: string
+/**
+ * The project root.
+ */
+root: string
+mode: SetupMode
+/**
+ * Whether the command only previews the changes.
+ */
+dry_run: boolean
+/**
+ * The harnesses that the command selected.
+ */
+harnesses: AgentHarness[]
+/**
+ * Whether the harness list came from detection instead of `--harness`.
+ */
+detected: boolean
+/**
+ * The evidence for each detected harness.
+ */
+evidence: AgentDetection[]
+/**
+ * The result for each path.
+ */
+steps: AgentStepReport[]
+/**
+ * The commands to run next.
+ */
+next_actions: AgentNextAction[]
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("agent-install" | "agent-uninstall")
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Why a harness was selected.
+ */
+export interface AgentDetection {
+harness: AgentHarness
+/**
+ * The paths and environment variables that show the harness.
+ */
+evidence: string[]
+}
+/**
+ * One row of the install or uninstall report.
+ */
+export interface AgentStepReport {
+/**
+ * `null` for harness-neutral files such as `AGENTS.md` or `.agents/skills/`.
+ */
+harness: (AgentHarness | null)
+step: AgentStep
+status: AgentStepStatus
+scope: AgentStepScope
+/**
+ * The path, relative to the project root, or `~/...` below the home directory.
+ */
+path?: string
+reason?: AgentStepReason
+/**
+ * More information for a person.
+ */
+detail?: string
+}
+/**
+ * A command to run after the setup. Unlike the read-only `next_steps[]` of
+ * the analysis commands, it can change harness config.
+ */
+export interface AgentNextAction {
+/**
+ * A stable id of the action.
+ */
+id: string
+/**
+ * The command to run.
+ */
+command: string
+/**
+ * Why the command helps.
+ */
+reason: string
+/**
+ * Whether the command changes files.
+ */
+mutating: boolean
+}
+/**
+ * The report of `fallow setup agent status`.
+ */
+export interface AgentStatusOutput {
+schema_version: 1
+/**
+ * Fallow CLI version that produced this output.
+ */
+fallow_version: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The evidence for each detected harness.
+ */
+evidence: AgentDetection[]
+/**
+ * The state of each surface.
+ */
+surfaces: AgentSurfaceStatus[]
+/**
+ * The commands to run next.
+ */
+next_actions: AgentNextAction[]
+/**
+ * Output discriminator. The root envelope always has the value `agent-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "agent-status"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One row of the status report.
+ */
+export interface AgentSurfaceStatus {
+harness?: AgentHarness
+step: AgentStep
+state: AgentSurfaceState
+/**
+ * The path, relative to the project root, or `~/...` below the home directory.
+ */
+path: string
+/**
+ * More information for a person.
+ */
+detail?: string
+}
+/**
+ * The report of `fallow setup hooks status`. It has no `protocol_version` and
+ * no `schema_version`.
+ */
+export interface HooksStatusOutput {
+hooks: HooksStatusReport
+/**
+ * The exit code of the command.
+ */
+exit_code: number
+/**
+ * Output discriminator. The root envelope always has the value `hooks-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "hooks-status"
+}
+/**
+ * The state of each hook surface of a project.
+ */
+export interface HooksStatusReport {
+git: HookSurfaceStatus
+claude: HookSurfaceStatus
+codex: HookSurfaceStatus
+codex_gate: HookSurfaceStatus
+grok: HookSurfaceStatus
+}
+/**
+ * The state of one hook surface.
+ */
+export interface HookSurfaceStatus {
+/**
+ * Whether the hook is installed.
+ */
+installed: boolean
+/**
+ * Whether the file has a block or script that fallow manages.
+ */
+managed_block_present: boolean
+/**
+ * Whether the managed content has local edits.
+ */
+user_edited: boolean
+/**
+ * The path of the surface.
+ */
+path: string
+/**
+ * The fallow version that wrote the script, when the script records it.
+ */
+script_version: (string | null)
+/**
+ * The minimum fallow version that the script accepts.
+ */
+min_version_floor: (string | null)
+}
+/**
+ * The report of `fallow setup hooks install` and `fallow setup hooks uninstall`.
+ */
+export interface HooksActionOutput {
+mode: SetupMode
+target: HooksTarget
+/**
+ * Whether the command only previews the changes.
+ */
+dry_run: boolean
+manager?: GitHookManager
+/**
+ * The Git hook path. Present only for the `git` target.
+ */
+path?: string
+outcome?: GitHookOutcome
+/**
+ * The manual step, when the hook manager needs one.
+ */
+hint?: string
+/**
+ * The result for each file.
+ */
+entries: HookActionEntry[]
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("hooks-install" | "hooks-uninstall")
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The result for one file.
+ */
+export interface HookActionEntry {
+surface: HookActionSurface
+kind: HookActionKind
+/**
+ * The path, relative to the project root when it is below the root.
+ */
+path?: string
+outcome: HookActionOutcome
+/**
+ * The outcome as text for a person.
+ */
+detail?: string
+}
+/**
+ * The report of `fallow setup recommend`.
+ */
+export interface RecommendationOutput {
+detected: RecommendationDetected
+/**
+ * The config to write. `fallow schema config` is its contract.
+ */
+proposed_config: {
+[k: string]: unknown
+}
+/**
+ * The settings that `fallow init` changes from the defaults.
+ */
+init_seed_adjustments: SeedAdjustment[]
+/**
+ * The decision for each setting.
+ */
+decisions: RecommendationDecision[]
+/**
+ * How to use the recommendation.
+ */
+note: string
+/**
+ * The command that prints the config schema.
+ */
+config_schema_command: string
+/**
+ * Output discriminator. The root envelope always has the value `recommendation`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "recommendation"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The project facts behind a recommendation.
+ */
+export interface RecommendationDetected {
+/**
+ * Whether the project is a monorepo.
+ */
+is_monorepo: boolean
+/**
+ * The workspace tool.
+ */
+workspace_tool: (string | null)
+/**
+ * The workspace globs.
+ */
+workspace_patterns: string[]
+/**
+ * Whether the project uses TypeScript.
+ */
+has_typescript: boolean
+/**
+ * The test framework.
+ */
+test_framework: (string | null)
+/**
+ * Whether the project has more than one test framework.
+ */
+test_framework_ambiguous: boolean
+/**
+ * The UI framework.
+ */
+ui_framework: (string | null)
+/**
+ * The frameworks that the dependencies show.
+ */
+frameworks_present: string[]
+/**
+ * Whether the workspaces use different UI frameworks.
+ */
+heterogeneous_frameworks: boolean
+/**
+ * Whether the project has a Storybook config.
+ */
+has_storybook: boolean
+/**
+ * The package manager.
+ */
+package_manager: (string | null)
+}
+/**
+ * One setting that `fallow init` writes with a value different from the
+ * resolved zero-config default.
+ */
+export interface SeedAdjustment {
+/**
+ * Dot-separated config path, e.g. `duplication.minOccurrences`.
+ */
+setting: string
+/**
+ * Value written by `fallow init`.
+ */
+seed_value: string
+/**
+ * Resolved value when the setting is omitted.
+ */
+default_value: string
+/**
+ * Reason `fallow init` sets this value.
+ */
+reason: string
+}
+/**
+ * One entry in the recommendation's decision list.
+ */
+export interface RecommendationDecision {
+/**
+ * What is being decided (a config path or a capability name).
+ */
+setting: string
+/**
+ * The recommended value, or `null` for an informational decision.
+ */
+value: {
+[k: string]: unknown
+}
+/**
+ * Why, quantified where possible.
+ */
+rationale: string
+kind: RecommendationDecisionKind
+/**
+ * The question for the user. `null` for `auto` and `default`.
+ */
+question: (RecommendationQuestion | null)
+}
+/**
+ * One question for the user.
+ */
+export interface RecommendationQuestion {
+/**
+ * The short title of the question.
+ */
+header: string
+/**
+ * The question.
+ */
+question: string
+/**
+ * The answers.
+ */
+options: RecommendationOption[]
+}
+/**
+ * One answer to a question.
+ */
+export interface RecommendationOption {
+/**
+ * The short answer.
+ */
+label: string
+/**
+ * The effect of the answer and its cost.
+ */
+description: string
+}
+/**
+ * The report of `fallow config cache status`.
+ */
+export interface CacheStatusOutput {
+/**
+ * The command: always `cache status`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The number of reusable audit caches.
+ */
+found: number
+/**
+ * Output discriminator. The root envelope always has the value `cache-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cache-status"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config cache clear`.
+ */
+export interface AuditCacheRemoveOutput {
+/**
+ * The command: always `cache clear`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * Whether the command only previews the removal.
+ */
+dry_run: boolean
+/**
+ * The number of reusable audit caches.
+ */
+found: number
+/**
+ * The number of caches that a run without `--dry-run` removes.
+ */
+would_remove: number
+/**
+ * The number of removed caches.
+ */
+removed: number
+/**
+ * The number of caches that the command could not remove.
+ */
+skipped: number
+/**
+ * Whether the command skipped no cache.
+ */
+complete: boolean
+/**
+ * Output discriminator. The root envelope always has the value `audit-cache-remove`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit-cache-remove"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config cache prune`.
+ */
+export interface AuditCachePruneOutput {
+/**
+ * The command: always `cache prune`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The directory that the command scanned.
+ */
+scan_root: string
+/**
+ * Whether the command only previews the removal.
+ */
+dry_run: boolean
+/**
+ * The age limit in days. `0` turns the age limit off.
+ */
+max_age_days: number
+max_age_source: AuditCacheLimitSource
+/**
+ * The size limit in MiB. `0` turns the size limit off.
+ */
+max_size_mb: number
+max_size_source: AuditCacheLimitSource
+/**
+ * The examined entries.
+ */
+entries: AuditCachePruneEntry[]
+/**
+ * The number of examined entries.
+ */
+found: number
+/**
+ * The number of removed entries.
+ */
+removed: number
+/**
+ * The number of kept entries.
+ */
+kept: number
+/**
+ * The number of entries in use.
+ */
+skipped: number
+/**
+ * The number of entries that the command could not remove.
+ */
+failed: number
+/**
+ * The number of kept entries whose old Git registration was removed.
+ */
+deregistered: number
+/**
+ * Whether the command skipped no entry and failed on no entry.
+ */
+complete: boolean
+/**
+ * The size of the removed entries.
+ */
+reclaimed_bytes: number
+/**
+ * Output discriminator. The root envelope always has the value `audit-cache-prune`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit-cache-prune"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One cache entry that `fallow config cache prune` examined.
+ */
+export interface AuditCachePruneEntry {
+/**
+ * The path of the entry.
+ */
+path: string
+pass: AuditCachePass
+disposition: AuditCacheDisposition
+/**
+ * The stable code of the reason for the decision.
+ */
+reason: string
+/**
+ * The days since the last use, when known.
+ */
+age_days: (number | null)
+/**
+ * The size on disk, when measured.
+ */
+size_bytes: (number | null)
+/**
+ * The project that owns the entry, when known.
+ */
+owner_root: (string | null)
+}
+/**
+ * The report of `fallow config baselines prune`.
+ */
+export interface BaselinesPruneOutput {
+/**
+ * Whether the command only checks the files (`--check`).
+ */
+check: boolean
+/**
+ * The report for each baseline file.
+ */
+files: BaselinePruneFile[]
+/**
+ * The commands to run next.
+ */
+actions: BaselinePruneAction[]
+/**
+ * Output discriminator. The root envelope always has the value `baselines-prune`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "baselines-prune"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report for one baseline file.
+ */
+export interface BaselinePruneFile {
+/**
+ * The baseline format: `dead-code`, `health` or `duplication`.
+ */
+kind: string
+/**
+ * The path, relative to the project root when it is below the root.
+ */
+path: string
+status: BaselinePruneStatus
+/**
+ * The number of entries before the prune.
+ */
+entries_before: number
+/**
+ * The number of entries after the prune.
+ */
+entries_after: number
+/**
+ * The removed entries.
+ */
+removed: BaselineRemovedEntry[]
+/**
+ * The entries with a lower severity.
+ */
+tightened: BaselineTightenedEntry[]
+/**
+ * The stable code of a refusal.
+ */
+reason_code: (string | null)
+/**
+ * The text of a refusal or an error.
+ */
+reason: (string | null)
+}
+/**
+ * One baseline entry that matches no current finding.
+ */
+export interface BaselineRemovedEntry {
+/**
+ * The finding category of the entry.
+ */
+category: string
+/**
+ * The baseline key.
+ */
+key: string
+/**
+ * The number of removed occurrences.
+ */
+count: number
+}
+/**
+ * One baseline entry that moved to a lower severity.
+ */
+export interface BaselineTightenedEntry {
+/**
+ * The baseline key.
+ */
+key: string
+/**
+ * The saved severity.
+ */
+from: string
+/**
+ * The current severity.
+ */
+to: string
+/**
+ * The number of changed occurrences.
+ */
+count: number
+}
+/**
+ * A command to run after the prune.
+ */
+export interface BaselinePruneAction {
+type: BaselinePruneActionType
+/**
+ * Whether a tool can run the command without a review.
+ */
+auto_fixable: boolean
+/**
+ * What the action does.
+ */
+description: string
+/**
+ * The baseline file of the action. Absent when the action covers more files.
+ */
+path?: string
+/**
+ * The files to stage. Present only for `stage-baselines`.
+ */
+paths?: string[]
+/**
+ * The command to run.
+ */
+command: string
+}
+/**
+ * The report of `fallow config plugins`.
+ */
+export interface PluginCheckOutput {
+/**
+ * How to read `path_exists`.
+ */
+note: string
+/**
+ * The external plugins.
+ */
+plugins: PluginCheckPlugin[]
+/**
+ * Output discriminator. The root envelope always has the value `plugin-check`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "plugin-check"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One external plugin.
+ */
+export interface PluginCheckPlugin {
+/**
+ * The plugin name.
+ */
+name: string
+/**
+ * Whether the plugin is active in a package.
+ */
+active: boolean
+/**
+ * What activates the plugin. Present only for an inactive plugin.
+ */
+activation_requirement?: string
+/**
+ * The packages with the active plugin. `.` is the project root.
+ */
+active_in?: string[]
+/**
+ * The result of each `manifestEntries` rule. Present only for an active plugin.
+ */
+manifest_rules?: PluginCheckRule[]
+}
+/**
+ * The result of one `manifestEntries` rule in one package.
+ */
+export interface PluginCheckRule {
+/**
+ * The `manifests` glob of the rule.
+ */
+manifests: string
+/**
+ * The manifests that the glob matched.
+ */
+manifests_matched: string[]
+/**
+ * The result for each manifest.
+ */
+matched: PluginCheckManifest[]
+/**
+ * The problems of the rule.
+ */
+warnings: PluginCheckWarning[]
+/**
+ * The workspace package of the rule. Absent for the project root.
+ */
+package?: string
+}
+/**
+ * One manifest that a plugin rule matched.
+ */
+export interface PluginCheckManifest {
+/**
+ * The manifest, relative to the project root.
+ */
+path: string
+/**
+ * Whether the manifest passed the `when` condition.
+ */
+when_passed: boolean
+/**
+ * The entry patterns of the manifest.
+ */
+seeded: PluginCheckSeededEntry[]
+}
+/**
+ * One entry pattern that a manifest gives.
+ */
+export interface PluginCheckSeededEntry {
+/**
+ * The entry pattern, relative to the project root.
+ */
+path: string
+/**
+ * Whether the pattern matches a file on disk.
+ */
+path_exists: boolean
+}
+/**
+ * One problem of a plugin rule. `kind` decides which other field is present.
+ */
+export interface PluginCheckWarning {
+/**
+ * The stable code of the problem.
+ */
+kind: string
+/**
+ * The `manifests` glob.
+ */
+glob?: string
+/**
+ * The field path of the manifest.
+ */
+field_path?: string
+/**
+ * The manifest, relative to the project root.
+ */
+manifest?: string
+/**
+ * The entry pattern or template.
+ */
+entry?: string
+/**
+ * The limit that the rule exceeded.
+ */
+limit?: number
+}
+/**
+ * The report of `fallow config rule-pack init`.
+ */
+export interface RulePackInitOutput {
+/**
+ * The file that the command created.
+ */
+pack_path: string
+/**
+ * The template of the pack.
+ */
+template: string
+/**
+ * The number of rules in the pack.
+ */
+rules: number
+/**
+ * Whether the command added the pack to the config.
+ */
+config_updated: boolean
+/**
+ * The config file that names the pack or needs the change.
+ */
+config_path: (string | null)
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-init`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-init"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config rule-pack list`.
+ */
+export interface RulePackListOutput {
+/**
+ * The configured packs.
+ */
+packs: RulePackListEntry[]
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-list`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-list"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One configured rule pack.
+ */
+export interface RulePackListEntry {
+/**
+ * The pack name.
+ */
+name: string
+/**
+ * The file of the pack.
+ */
+source: (string | null)
+/**
+ * The description of the pack.
+ */
+description: (string | null)
+/**
+ * The rules of the pack.
+ */
+rules: RulePackListRule[]
+}
+/**
+ * One rule of a configured rule pack.
+ */
+export interface RulePackListRule {
+/**
+ * The rule id.
+ */
+id: string
+/**
+ * The rule kind.
+ */
+kind: string
+/**
+ * The effective severity.
+ */
+severity: string
+/**
+ * The callees, specifiers, effects, exports or factories that the rule matches.
+ */
+patterns: string[]
+/**
+ * The globs of the files that the rule checks. Empty means all files.
+ */
+files: string[]
+/**
+ * The globs of the files that the rule ignores.
+ */
+exclude: string[]
+/**
+ * The message of the rule author.
+ */
+message: (string | null)
+/**
+ * The imported names that a `banned-import` rule still allows.
+ */
+allowNames?: string[]
+/**
+ * The files that can produce a proof. Present only for a proof producer rule.
+ */
+allowedFiles?: string[]
+/**
+ * The proof kinds that the rule limits. Present only for a proof producer rule.
+ */
+proofKinds?: string[]
+/**
+ * Whether each proof kind has one producer.
+ */
+uniqueKinds?: boolean
+/**
+ * Whether the rule needs a known origin for each proof.
+ */
+strictProvenance?: boolean
+}
+/**
+ * The report of `fallow config rule-pack test`.
+ */
+export interface RulePackTestOutput {
+/**
+ * The names of the tested packs.
+ */
+packs: string[]
+/**
+ * Whether the test enabled `policy-violation`, which the config turns off.
+ */
+forced_severity: boolean
+/**
+ * The result for each rule.
+ */
+rules: RulePackTestRule[]
+/**
+ * The findings.
+ */
+findings: PolicyViolationFinding[]
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-test`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-test"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The number of findings of one tested rule.
+ */
+export interface RulePackTestRule {
+/**
+ * The pack name.
+ */
+pack: string
+/**
+ * The rule id.
+ */
+rule_id: string
+/**
+ * The rule kind.
+ */
+kind: string
+/**
+ * The effective severity.
+ */
+severity: string
+/**
+ * The number of findings.
+ */
+findings: number
+}
+/**
+ * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
+ * replacing the banned dependency, call, import, export, or effect, or
+ * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
+ */
+export interface PolicyViolationFinding {
+/**
+ * The source file or `package.json` manifest containing the policy violation.
+ */
+path: string
+/**
+ * 1-based line number of the call site, import declaration, or manifest entry.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site, import declaration, or manifest entry.
+ */
+col: number
+/**
+ * Name of the rule pack that declared the matching rule, or
+ * `"banned-dependencies"` for top-level `bannedDependencies` rules.
+ */
+pack: string
+/**
+ * Id of the matching rule inside the pack (or the banned package pattern).
+ * `pack` plus `rule_id` is the finding's policy identity.
+ */
+rule_id: string
+kind: PolicyRuleKind
+/**
+ * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
+ * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
+ * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
+ * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
+ * or `side-effect`.
+ * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ */
+matched: string
+severity: PolicyViolationSeverity
+/**
+ * The rule's author-provided message, when set.
+ */
+message?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+}
+/**
+ * Every decision of one run, with the input that gave it.
+ */
+export interface ResolvedRunView {
+schema_version: ResolvedRunViewSchemaVersion
+/**
+ * Output discriminator. The root envelope always has the value `resolved-run`. An envelope nested in another envelope has no `kind`.
+ */
+kind: "resolved-run"
+surface: Surface
+command: CommandKind
+root: SourcedForString
+config_file: SourcedFor_NullableString
+analyses: AnalysesView
+settings: RunSettingsView
+env: EnvView
+/**
+ * Whether the run uses the default config because the discovered config
+ * failed.
+ */
+fell_back: boolean
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForString {
+/**
+ * The value.
+ */
+value: string
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableString {
+/**
+ * The value.
+ */
+value: (string | null)
+source: Source
+scope: Scope
+}
+/**
+ * The decisions of each analysis.
+ */
+export interface AnalysesView {
+dead_code: AnalysisView
+duplication: AnalysisView
+health: AnalysisView
+}
+/**
+ * The decisions of one analysis.
+ */
+export interface AnalysisView {
+selection: SourcedFor_SelectionView
+production: SourcedForBoolean
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_SelectionView {
+value: SelectionView
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForBoolean {
+/**
+ * The value.
+ */
+value: boolean
+source: Source
+scope: Scope
+}
+/**
+ * The settings of one run.
+ */
+export interface RunSettingsView {
+threads: SourcedForUint
+no_cache: SourcedForBoolean
+allow_remote_extends: SourcedForBoolean
+max_file_size_bytes: SourcedFor_NullableUint64
+cache_dir: SourcedForString
+cache_max_size_mb: SourcedFor_NullableUint32
+package_baselines: SourcedForBoolean
+include_entry_exports: SourcedForBoolean
+/**
+ * Whether the run refines its findings with the type-aware companion.
+ * The three type-aware decisions are null for invalid inputs. The CLI
+ * rejects those inputs before printing the view.
+ */
+type_aware: (SourcedForBoolean | null)
+/**
+ * How the run handles incomplete type-aware analysis.
+ */
+type_aware_require: (SourcedFor_TypeAwareRequire | null)
+/**
+ * The TypeScript project configs used for type-aware analysis.
+ */
+type_aware_projects: (SourcedFor_ArrayOfString | null)
+/**
+ * The base ref of an audit that the caller or `FALLOW_AUDIT_BASE`
+ * names. `null` when the audit detects the base, and for another
+ * command.
+ */
+audit_base: (SourcedForString | null)
+/**
+ * The base ref of an audit that detects no base: `FALLOW_CHANGED_SINCE`
+ * on the MCP server. `null` when there is none.
+ */
+audit_base_fallback: (SourcedForString | null)
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForUint {
+/**
+ * The value.
+ */
+value: number
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableUint64 {
+/**
+ * The value.
+ */
+value: (number | null)
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableUint32 {
+/**
+ * The value.
+ */
+value: (number | null)
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_TypeAwareRequire {
+value: TypeAwareRequire
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_ArrayOfString {
+/**
+ * The value.
+ */
+value: string[]
+source: Source
+scope: Scope
+}
+/**
+ * The environment variables of one run, by name.
+ */
+export interface EnvView {
+/**
+ * The set variables that the run reads.
+ */
+read: string[]
+/**
+ * The set variables that the run ignores: a variable that the run does
+ * not read on its surface and command, and a variable whose value the
+ * run rejects, such as a production variable that is not a bool.
+ */
+ignored: string[]
+}
+/**
+ * Per-file guard report for one or more requested paths.
+ */
+export interface GuardReport {
+/**
+ * Reports in the same order as the requested files.
+ */
+files: GuardFileReport[]
+/**
+ * Output discriminator. The root envelope always has the value `guard`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "guard"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Guard information for a single project-root-relative path.
+ */
+export interface GuardFileReport {
+/**
+ * Project-root-relative path using forward slashes.
+ */
+path: string
+/**
+ * Whether the path currently exists on disk.
+ */
+exists: boolean
+/**
+ * Boundary zone classification for this file, when any zone matches.
+ */
+zone: (GuardZone | null)
+boundary: GuardBoundary
+/**
+ * Rule-pack policy rules in scope for this file.
+ */
+policy_rules: GuardPolicyRule[]
+severities: GuardSeverities
+/**
+ * Human-readable notes for unrestricted or degraded cases.
+ */
+notes: string[]
+}
+/**
+ * Boundary zone matched by a guard target.
+ */
+export interface GuardZone {
+/**
+ * Zone name from the boundary configuration.
+ */
+name: string
+/**
+ * Configured glob patterns that define the zone.
+ */
+patterns: string[]
+}
+/**
+ * Boundary permissions and call restrictions for a guard target.
+ */
+export interface GuardBoundary {
+/**
+ * Whether boundary zones are configured at all.
+ */
+configured: boolean
+/**
+ * Whether boundary imports are unrestricted for this file.
+ */
+unrestricted: boolean
+/**
+ * Zones this file may import from.
+ */
+allowed_zones: string[]
+/**
+ * Zones this file may import from with type-only imports.
+ */
+allowed_type_only_zones: string[]
+/**
+ * Forbidden callee patterns for the file's zone.
+ */
+forbidden_calls: string[]
+/**
+ * Whether boundary coverage requires this file to belong to a zone.
+ */
+coverage_required: boolean
+}
+/**
+ * Rule-pack policy rule that applies to a guard target.
+ */
+export interface GuardPolicyRule {
+/**
+ * Rule-pack name.
+ */
+pack: string
+/**
+ * Rule id inside the pack.
+ */
+rule_id: string
+/**
+ * Rule kind in kebab-case.
+ */
+kind: string
+/**
+ * Matcher patterns for the rule, such as callees, import specifiers, or effects.
+ */
+patterns: string[]
+/**
+ * Imported names that a `banned-import` rule still allows from its patterns.
+ */
+allowed_names?: string[]
+/**
+ * Producer locations permitted by a proof producer rule.
+ */
+allowed_files?: string[]
+/**
+ * Exact proof labels restricted by a proof producer rule; empty means all.
+ */
+proof_kinds?: string[]
+/**
+ * Optional rule-authored remediation message.
+ */
+message: (string | null)
+/**
+ * Effective severity for this rule at the target path.
+ */
+severity: string
+/**
+ * Scoped suppression token for this specific policy rule.
+ */
+suppress_token: string
+}
+/**
+ * Effective guard-relevant rule severities for a target path.
+ */
+export interface GuardSeverities {
+/**
+ * Effective severity of boundary-violation findings.
+ */
+boundary_violation: string
+/**
+ * Effective severity for files outside all zones.
+ */
+boundary_coverage: string
+/**
+ * Effective severity for calls that a zone forbids.
+ */
+boundary_call_violation: string
+/**
+ * Effective severity of policy-violation findings.
+ */
+policy_violation: string
+}
+/**
+ * The report of `fallow migrate v4`.
+ */
+export interface MigrateV4Output {
+/**
+ * Whether the command only previews the changes. `--write` applies them.
+ */
+dry_run: boolean
+/**
+ * The change of each file.
+ */
+changes: MigrateV4Change[]
+/**
+ * The manual steps. The required steps come last.
+ */
+notes: string[]
+/**
+ * Output discriminator. The root envelope always has the value `migrate-v4`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "migrate-v4"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One file that the v4 migration changes.
+ */
+export interface MigrateV4Change {
+/**
+ * The path of the file.
+ */
+path: string
+/**
+ * The change as a unified diff.
+ */
+diff: string
+}
+/**
+ * The report of `fallow license status`, `activate`, `refresh` and
+ * `deactivate`. It never holds the license token.
+ */
+export interface LicenseStatusOutput {
+schema_version: 1
+state: LicenseState
+/**
+ * The license tier. `null` when there is no license.
+ */
+tier: (string | null)
+/**
+ * The number of seats. `null` when there is no license.
+ */
+seats: (number | null)
+/**
+ * The licensed features.
+ */
+features: string[]
+/**
+ * The days until the license expires. `null` when it is not active.
+ */
+days_until_expiry: (number | null)
+/**
+ * The days since the license expired. `null` when it did not expire.
+ */
+days_since_expiry: (number | null)
+/**
+ * Whether to run `fallow license refresh` now.
+ */
+refresh_suggested: boolean
+/**
+ * Whether the license permits runtime coverage.
+ */
+runtime_coverage_enabled: boolean
+/**
+ * The license file, or a marker for an inline token.
+ */
+license_path: string
+/**
+ * The state as one sentence for a person.
+ */
+message: string
+/**
+ * Whether the command removed a file. Present only for `license-deactivate`.
+ */
+removed?: boolean
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("license-status" | "license-activate" | "license-refresh" | "license-deactivate")
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow cloud login`. It never holds the key.
+ */
+export interface CloudLoginOutput {
+/**
+ * The result: always `logged_in`.
+ */
+status: string
+/**
+ * The API that issued the key.
+ */
+api_url: string
+/**
+ * The type of the key.
+ */
+key_type: string
+/**
+ * The first characters of the key.
+ */
+key_prefix: string
+/**
+ * The name of the key, when the API returned one.
+ */
+key_name: (string | null)
+/**
+ * Where the command saved the key: `keychain`, `credentials_file` or `key_out`.
+ */
+store: string
+/**
+ * The file of `--key-out`.
+ */
+key_out: (string | null)
+/**
+ * Output discriminator. The root envelope always has the value `cloud-login`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cloud-login"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow cloud logout`.
+ */
+export interface CloudLogoutOutput {
+/**
+ * The API of the removed key.
+ */
+api_url: string
+/**
+ * Whether the command removed a key from the keychain.
+ */
+removed_from_keychain: boolean
+/**
+ * Whether the command removed a key from the credentials file.
+ */
+removed_from_credentials_file: boolean
+/**
+ * Output discriminator. The root envelope always has the value `cloud-logout`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cloud-logout"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow telemetry status`.
+ */
+export interface TelemetryStatusOutput {
+telemetry: TelemetryStatusSection
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-status"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The telemetry setting and its source.
+ */
+export interface TelemetryStatusSection {
+/**
+ * The effective mode.
+ */
+state: string
+/**
+ * The input that set the mode.
+ */
+source: string
+/**
+ * The telemetry config file.
+ */
+config_path: (string | null)
+/**
+ * Whether an administrator setting disables telemetry.
+ */
+admin_disabled: boolean
+/**
+ * Whether the user made an explicit choice.
+ */
+explicit_decision: boolean
+/**
+ * Whether an anonymous install token exists. The report never holds the token.
+ */
+install_grouping_token: boolean
+commands: TelemetryCommands
+/**
+ * The telemetry documentation.
+ */
+docs: string
+}
+/**
+ * The commands that change or show telemetry.
+ */
+export interface TelemetryCommands {
+/**
+ * The command that enables telemetry.
+ */
+enable: string
+/**
+ * The command that disables telemetry.
+ */
+disable: string
+/**
+ * The command that prints an example event.
+ */
+inspect_example: string
+/**
+ * The command that prints the event of a real run.
+ */
+inspect_command: string
+}
+/**
+ * The report of `fallow telemetry enable` and `disable`.
+ */
+export interface TelemetrySettingOutput {
+telemetry: TelemetrySettingSection
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("telemetry-enable" | "telemetry-disable")
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The setting that `fallow telemetry enable` or `disable` wrote.
+ */
+export interface TelemetrySettingSection {
+/**
+ * The new setting: `on` or `off`.
+ */
+state: string
+/**
+ * The telemetry config file.
+ */
+config_path: string
+}
+/**
+ * The report of `fallow telemetry inspect`.
+ */
+export interface TelemetryInspectOutput {
+telemetry: TelemetryInspectSection
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-inspect`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-inspect"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * How to inspect telemetry events.
+ */
+export interface TelemetryInspectSection {
+/**
+ * The effective mode.
+ */
+state: string
+/**
+ * The command that prints the event of a real run.
+ */
+inspect_real_command: string
+/**
+ * The command that prints an example event.
+ */
+example_command: string
+}
+/**
+ * The report of `fallow telemetry inspect --example`.
+ */
+export interface TelemetryInspectExampleOutput {
+/**
+ * An example event. `docs/telemetry.md` is the contract of the event
+ * fields, and the event has its own `schema_version`.
+ */
+example: {
+[k: string]: unknown
+}
+/**
+ * Pairs of an event field and its purpose.
+ */
+field_purposes: [string, string][]
+/**
+ * The private request headers. An event never holds them.
+ */
+transport_headers: TelemetryTransportHeader[]
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-inspect-example`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-inspect-example"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One private request header of the telemetry transport.
+ */
+export interface TelemetryTransportHeader {
+/**
+ * The header name.
+ */
+header: string
+/**
+ * Why the transport sends the header.
+ */
+purpose: string
+}
+/**
+ * The report of `fallow feedback`.
+ */
+export interface FeedbackOutput {
+feedback: FeedbackSection
+/**
+ * Output discriminator. The root envelope always has the value `feedback`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "feedback"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The feedback issue and what happened to it.
+ */
+export interface FeedbackSection {
+status: FeedbackStatus
+/**
+ * The GitHub repository of the issue.
+ */
+repository: string
+/**
+ * Whether the issue is public. Always `true`.
+ */
+public: boolean
+/**
+ * The issue title.
+ */
+title: string
+/**
+ * The issue text.
+ */
+body: string
+/**
+ * The digest of the report for `--confirm`.
+ */
+digest: string
+/**
+ * Whether the text holds diagnostics.
+ */
+diagnostics_included: boolean
+/**
+ * The created issue.
+ */
+issue_url: (string | null)
+/**
+ * A link that opens the issue form with the report.
+ */
+new_issue_url: string
+/**
+ * Whether the link holds a shortened report.
+ */
+new_issue_url_truncated: boolean
+/**
+ * Why the command did not create the issue.
+ */
+reason: (string | null)
+/**
+ * How to create the issue after a preview.
+ */
+submit_command: (string | null)
+}
+/**
  * Single CodeClimate-compatible finding inside [`CodeClimateOutput`].
  */
 export interface CodeClimateFinding {
@@ -29460,6 +31997,25 @@ code?: (string | null)
  * Remediation hint for the caller, when the failure has one.
  */
 help?: (string | null)
+}
+/**
+ * The JSON document that a tool writes to stdout for `--help` and
+ * `--version` when `--format json` is active. It is a success document: it
+ * has a `kind`, `exit_code` 0 and no `error` member.
+ */
+export interface InfoOutput {
+kind: InfoKind
+protocol_version: 1
+schema_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+/**
+ * The text that the option prints in human output.
+ */
+message: string
+exit_code: 0
 }
 /**
  * Wire envelope for a single complexity finding.
@@ -31259,67 +33815,6 @@ introduced?: (AuditIntroduced | null)
  * part of the finding identity, baseline keys or fingerprints.
  */
 effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
- * replacing the banned dependency, call, import, export, or effect, or
- * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
- */
-export interface PolicyViolationFinding {
-/**
- * The source file or `package.json` manifest containing the policy violation.
- */
-path: string
-/**
- * 1-based line number of the call site, import declaration, or manifest entry.
- */
-line: number
-/**
- * 0-based byte column offset of the call site, import declaration, or manifest entry.
- */
-col: number
-/**
- * Name of the rule pack that declared the matching rule, or
- * `"banned-dependencies"` for top-level `bannedDependencies` rules.
- */
-pack: string
-/**
- * Id of the matching rule inside the pack (or the banned package pattern).
- * `pack` plus `rule_id` is the finding's policy identity.
- */
-rule_id: string
-kind: PolicyRuleKind
-/**
- * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
- * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
- * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
- * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
- * or `side-effect`.
- * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
- */
-matched: string
-severity: PolicyViolationSeverity
-/**
- * The rule's author-provided message, when set.
- */
-message?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps.
- */
-actions: FindingAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
 }
 /**
  * Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe

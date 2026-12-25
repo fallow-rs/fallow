@@ -5,6 +5,13 @@ use fallow_output::ReviewId;
 
 use super::*;
 
+pub(super) fn github_token() -> Result<String, String> {
+    ["GH_TOKEN", "GITHUB_TOKEN"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
+        .ok_or_else(|| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
+}
+
 /// The runner can name a separate GraphQL endpoint. An explicit REST override
 /// for a different server must keep the requests on that server.
 pub(super) fn github_graphql_url(api: &str) -> String {
@@ -27,7 +34,7 @@ pub(super) enum ProviderStateError {
     Setup(String),
     /// The provider API failed or returned state that fallow cannot read, so
     /// fallow cannot tell which comments already exist.
-    Lookup(String),
+    Lookup(ProviderRequestError),
 }
 
 impl ProviderStateError {
@@ -37,12 +44,20 @@ impl ProviderStateError {
 
     pub(super) fn message(&self) -> &str {
         match self {
-            Self::Setup(message) | Self::Lookup(message) => message,
+            Self::Setup(message) => message,
+            Self::Lookup(error) => error.message(),
         }
     }
 
     pub(super) fn code(&self) -> Option<&'static str> {
         matches!(self, Self::Lookup(_)).then_some(Self::LOOKUP_CODE)
+    }
+
+    pub(super) fn exit_code(&self) -> crate::exit_codes::ErrorExitCode {
+        match self {
+            Self::Setup(_) => crate::exit_codes::INVALID_INPUT,
+            Self::Lookup(error) => error.exit_code(),
+        }
     }
 }
 
@@ -96,7 +111,7 @@ fn fetch_github_state(
     connection: &GithubConnection<'_>,
     review_id: Option<&ReviewId>,
     bot_login: BotLogin<'_>,
-) -> Result<ProviderState, String> {
+) -> Result<ProviderState, ProviderRequestError> {
     let GithubConnection {
         agent,
         repo,
@@ -125,7 +140,8 @@ fn fetch_github_state(
         if page == 100 {
             return Err(
                 "GitHub review comments pagination exceeded 100 pages; refusing partial provider state"
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
             );
         }
     }
@@ -195,7 +211,7 @@ fn fetch_gitlab_state(
     token: &str,
     review_id: Option<&ReviewId>,
     bot_login: BotLogin<'_>,
-) -> Result<ProviderState, String> {
+) -> Result<ProviderState, ProviderRequestError> {
     let mut state = ProviderState::default();
     let mut all_discussions = Vec::new();
 
@@ -215,7 +231,8 @@ fn fetch_gitlab_state(
         if page == 100 {
             return Err(
                 "GitLab discussions pagination exceeded 100 pages; refusing partial provider state"
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
             );
         }
     }

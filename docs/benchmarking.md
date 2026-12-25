@@ -16,7 +16,7 @@ and 44,569,416 bytes on the hosted runner with identical machine code size
 and group totals. Allow one page for that difference. Group growth appears
 in the log and job summary and does not hold a release.
 
-The default branch schedules checks of `main` and `v4` at 05:00 UTC each
+The default branch schedules a check of `main` at 05:00 UTC each
 day. Scheduled runs use `--report-only`. They warn for each stripped file
 above budget and show all group changes in the job summary. Growth does
 not fail a scheduled run. An invalid measurement fails every run. Monday
@@ -110,6 +110,9 @@ the same workflow on one commit are fine.
   commit that has a run, usually the last nightly run. The comparison then
   also holds the changes merged after that run. For a precise result, start a
   run on `main` first with `gh workflow run bench.yml`.
+  The last line of the CodSpeed comment names the measured commit and the
+  `main` commit that it compares with. A footnote there says when the base is
+  not the newest `main` commit. Read that line before you act on a regression.
 - When a pull request from a branch of this repository gets the
   `ci:walltime` label, one run measures its head commit with the walltime
   jobs only. The run does not need `ci:perf`,
@@ -446,6 +449,44 @@ benchmarks/cli-instructions.sh commands --fallow-bin target/release/fallow
 Each line of `commands` gives a benchmark name and its command. Run a command
 under `valgrind --tool=callgrind` to get its instruction count. Valgrind is
 not available on macOS.
+
+### Challenge suite
+
+`--suite challenge` selects a second benchmark list for walltime runs. It
+measures what a user waits for on the first run in a repository: cold
+`dead-code` with the default thread count. No CI job runs this suite.
+
+- Projects: vue-core, TanStack Query, Astro and Next.js, each at a pinned
+  commit. They have from about 500 to about 20,000 source files.
+- Cache state: cold only. A warm run also depends on what an earlier run
+  stored, so it can reward a change to the cache content.
+- The default thread count makes the result depend on the CPU count. Compare
+  results from one machine only.
+- The CodSpeed comment on a pull request does not show this suite. It shows
+  the simulation shards and the CLI instruction counts, compared with the
+  latest measured `main` commit (see [When CodSpeed runs](#when-codspeed-runs)).
+
+```bash
+cargo build --release -p fallow-cli
+benchmarks/cli-instructions.sh prepare --suite challenge --fallow-bin target/release/fallow
+benchmarks/cli-instructions.sh config --suite challenge --fallow-bin target/release/fallow > codspeed.yml
+codspeed run -m walltime --config codspeed.yml
+benchmarks/cli-instructions.sh check-reports --suite challenge \
+  --fallow-bin target/release/fallow --base-bin <base fallow>
+```
+
+A faster binary must report the same findings. With `--base-bin`,
+`check-reports` runs the base binary on the same projects and compares its
+reports with the reports of the measured runs. It ignores `elapsed_ms` and
+the telemetry run ID, and fails on any other difference. Build both binaries from the same version.
+
+Then compare both binaries on projects that are not in the suite. A change
+that depends on the benchmark projects shows there:
+
+```bash
+node scripts/compare-binaries.mjs --base <base fallow> --head target/release/fallow \
+  --command dead-code --project <project> --project <other project>
+```
 
 ## Shards
 

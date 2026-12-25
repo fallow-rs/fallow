@@ -124,6 +124,17 @@ impl StableFileKey {
         Self(normalize_path(relative))
     }
 
+    /// Build a key that is different for each file of the current host.
+    ///
+    /// On Unix a backslash is part of a file name, so `a\b.ts` and `a/b.ts`
+    /// are two files. The other constructors give both the same key, so that a
+    /// finding has one identity on each platform. A cache that stays on its
+    /// host must keep the two files apart, and uses this key.
+    #[must_use]
+    pub fn host_exact(root: &Path, path: &Path) -> Self {
+        Self(host_path_text(path.strip_prefix(root).unwrap_or(path)))
+    }
+
     /// Build a stable key from an already-root-relative path.
     #[must_use]
     pub fn from_relative(path: &Path) -> Self {
@@ -134,6 +145,17 @@ impl StableFileKey {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The text of `path` with forward slashes as separators. Only Windows uses a
+/// backslash as a separator, so a backslash stays on the other hosts.
+#[must_use]
+pub fn host_path_text(path: &Path) -> String {
+    if cfg!(windows) {
+        normalize_path(path)
+    } else {
+        path.to_string_lossy().into_owned()
     }
 }
 
@@ -234,6 +256,19 @@ pub enum EntryPointSource {
     DynamicallyLoaded,
 }
 
+/// How the test patterns of the end-to-end runners select a file. Playwright
+/// also selects each `.spec.` and `.test.` file, so a match does not prove
+/// that the file is an end-to-end spec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndToEndMatch {
+    /// No pattern of an end-to-end runner selects the file.
+    None,
+    /// A pattern of another test runner also selects the file.
+    Shared,
+    /// Only patterns of end-to-end runners select the file.
+    Exclusive,
+}
+
 #[cfg(test)]
 mod stable_file_key_tests {
     use super::*;
@@ -254,6 +289,16 @@ mod stable_file_key_tests {
             StableFileKey::from_root_relative(Path::new("/project"), Path::new("/other/file.ts"));
 
         assert_eq!(key.as_str(), "/other/file.ts");
+    }
+
+    /// On Unix both paths name different files, so a cache needs two keys.
+    #[cfg(unix)]
+    #[test]
+    fn host_exact_key_keeps_a_literal_backslash_apart_from_a_separator() {
+        let key = |path: &str| StableFileKey::host_exact(Path::new("/project"), Path::new(path));
+
+        assert_eq!(key("/project/a/b.ts").as_str(), "a/b.ts");
+        assert_eq!(key(r"/project/a\b.ts").as_str(), r"a\b.ts");
     }
 
     #[test]

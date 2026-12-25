@@ -149,7 +149,17 @@ fn sarif_entries(sarif: &serde_json::Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn expected_entries() -> Vec<(String, String)> {
+/// The entries in report order. The JSON report of an audit sorts them by kind.
+/// The other reports keep the order of the dead-code analysis.
+fn expected_entries(audit_json: bool) -> Vec<(String, String)> {
+    let mut entries = dead_code_entries();
+    if audit_json {
+        entries.reverse();
+    }
+    entries
+}
+
+fn dead_code_entries() -> Vec<(String, String)> {
     vec![
         (
             "ignore-findings-pattern-unmatched".to_owned(),
@@ -192,7 +202,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
         Carrier::Json => {
             assert_eq!(
                 json_entries(&parse_json(output)),
-                expected_entries(),
+                expected_entries(label.ends_with("audit")),
                 "{context}"
             );
             assert!(!any_note, "{context}");
@@ -200,7 +210,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
         Carrier::Sarif => {
             assert_eq!(
                 sarif_entries(&parse_json(output)),
-                expected_entries(),
+                expected_entries(label == "report --from audit"),
                 "{context}"
             );
             assert!(!any_note, "{context}");
@@ -301,7 +311,10 @@ fn unmatched_config_patterns_reach_every_format_of_report_from() {
     let root = dir.path().to_string_lossy().into_owned();
     for command in COMMANDS {
         let saved = run(&command_args(command, &root, "json"));
-        assert_eq!(json_entries(&parse_json(&saved)), expected_entries());
+        assert_eq!(
+            json_entries(&parse_json(&saved)),
+            expected_entries(*command == "audit")
+        );
         let saved_path = dir.path().join(format!("{command}.json"));
         std::fs::write(&saved_path, &saved.stdout).expect("write saved envelope");
         let saved_path = saved_path.to_string_lossy().into_owned();

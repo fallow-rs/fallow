@@ -1,5 +1,4 @@
 use crate::check::CheckFlags;
-use std::io::BufWriter;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig};
@@ -359,114 +358,13 @@ pub struct SarifFileInput<'a> {
 /// Write SARIF output to a file if `--sarif-file` was specified, and record
 /// what became of that request either way.
 ///
-/// The secondary artefact's fate reaches no other surface: the document on
-/// stdout is complete whether or not the file was written, and the exit code
-/// stays the one the findings produced. A consumer that uploads the file to
-/// code scanning would otherwise see a green step and no alerts (issue #2690).
+/// A failed write gives exit code 2, and the document on stdout stays
+/// complete. A consumer that uploads the file to code scanning would otherwise
+/// see a green step and no alerts (issue #2690).
 ///
 /// The asymmetry is deliberate and preserved: a failure is printed whether or
 /// not `--quiet` was passed, the success line only without it.
 pub fn write_sarif_file(input: &SarifFileInput<'_>) {
-    let sarif_path = input.sarif_path;
-    let quiet = input.quiet;
-    match write_sarif_document(input) {
-        Ok(()) => {
-            if !quiet {
-                eprintln!("SARIF output written to {}", sarif_path.display());
-            }
-            crate::requests::record_sarif_file_applied(sarif_path);
-        }
-        Err(failure) => {
-            let message = failure.message(sarif_path);
-            eprintln!("Warning: {message}");
-            crate::requests::record_sarif_file_failure(sarif_path, failure.reason(), message);
-        }
-    }
-}
-
-/// Why a `--sarif-file` write did not happen, with the prose each case needs.
-///
-/// One source for the stderr line and the envelope message, so a log a human
-/// read and a report a script read cannot state different remedies.
-enum SarifWriteFailure {
-    /// The target file could not be created, with the directory-creation error
-    /// when that is what stopped it.
-    Create {
-        error: String,
-        directory_failed: bool,
-    },
-    /// The document could not be serialized into the created file.
-    Serialize { error: String },
-    /// The created file did not take all bytes of the document.
-    Write { error: String },
-}
-
-impl From<serde_json::Error> for SarifWriteFailure {
-    /// The document streams to its target, so a write can fail in the middle
-    /// of the serialization.
-    fn from(error: serde_json::Error) -> Self {
-        if error.is_io() {
-            return Self::write(&error.into());
-        }
-        Self::Serialize {
-            error: error.to_string(),
-        }
-    }
-}
-
-impl SarifWriteFailure {
-    fn write(error: &std::io::Error) -> Self {
-        Self::Write {
-            error: error.to_string(),
-        }
-    }
-
-    fn reason(&self) -> &'static str {
-        match self {
-            Self::Create {
-                directory_failed: true,
-                ..
-            } => "directory-create-failed",
-            Self::Create { .. } | Self::Write { .. } => "write-failed",
-            Self::Serialize { .. } => "serialize-failed",
-        }
-    }
-
-    fn message(&self, sarif_path: &std::path::Path) -> String {
-        let path = sarif_path.display();
-        match self {
-            Self::Create {
-                error,
-                directory_failed: true,
-            } => format!(
-                "failed to create the directory for SARIF file '{path}' ({error}), so nothing \
-                 was written there. Anything reading that path, including code scanning, \
-                 receives no findings from this run. Create the directory first, or point \
-                 --sarif-file at a writable location."
-            ),
-            Self::Create {
-                error,
-                directory_failed: false,
-            } => format!(
-                "failed to write SARIF file '{path}': {error}. Anything reading that path, \
-                 including code scanning, receives no findings from this run. Check the \
-                 directory exists and is writable."
-            ),
-            Self::Serialize { error } => format!(
-                "failed to serialize SARIF output for '{path}': {error}. The report \
-                 is not in that file, so anything reading that path receives no findings from \
-                 this run. Rerun, and report this if it persists."
-            ),
-            Self::Write { error } => format!(
-                "failed to write SARIF file '{path}': {error}. The report is not in that \
-                 file, so anything reading that path, including code scanning, receives no \
-                 findings from this run. Check the available disk space and the directory permissions."
-            ),
-        }
-    }
-}
-
-fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFailure> {
     let mut sarif =
         report::dead_code_sarif_document(input.results, &input.config.root, &input.config.rules);
     crate::report::sarif::annotate_type_aware_sarif(sarif.envelope_mut(), input.type_aware);
@@ -474,31 +372,7 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         sarif.envelope_mut(),
         input.workspace_diagnostics,
     );
-    let file = fallow_engine::write_guard::stage_file(
-        input.sarif_path,
-        fallow_engine::write_guard::WriteTarget::Path,
-    )
-    .map_err(|e| SarifWriteFailure::Create {
-        directory_failed: e.is_directory(),
-        error: e.to_string(),
-    })?;
-    // The document reads source lines while it is written, and the file can
-    // be one of those sources. The file gets its new content at the commit.
-    stream_sarif(file, &sarif)?
-        .commit()
-        .map_err(|error| SarifWriteFailure::write(&error))
-}
-
-/// Write the document to `target` and return the target when it has all bytes.
-fn stream_sarif<W: std::io::Write>(
-    target: W,
-    document: &impl serde::Serialize,
-) -> Result<W, SarifWriteFailure> {
-    let mut writer = BufWriter::new(target);
-    fallow_output::write_json(&mut writer, document, true)?;
-    writer
-        .into_inner()
-        .map_err(|error| SarifWriteFailure::write(error.error()))
+    crate::report::sarif::write_sarif_document_to_file(input.sarif_path, input.quiet, &sarif);
 }
 
 /// Run duplication cross-reference and print combined findings.
@@ -675,48 +549,5 @@ mod tests {
         });
 
         assert!(sarif_path.exists());
-    }
-
-    /// Takes a number of bytes and then fails, as a pipe with a closed reader.
-    struct ClosingPipe {
-        left: usize,
-    }
-
-    impl std::io::Write for ClosingPipe {
-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            if self.left == 0 {
-                return Err(std::io::ErrorKind::BrokenPipe.into());
-            }
-            let taken = data.len().min(self.left);
-            self.left -= taken;
-            Ok(taken)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// The class of a failure must not depend on the buffer that holds the
-    /// bytes at that moment. The short document leaves the serializer in one
-    /// write, the long one in several.
-    #[test]
-    fn a_sarif_write_that_fails_early_or_late_is_a_write_failure() {
-        let path = std::path::Path::new("out.sarif");
-        let expected = SarifWriteFailure::write(&std::io::ErrorKind::BrokenPipe.into());
-        for entries in [3_000, 20_000] {
-            let document = vec!["finding"; entries];
-            let size = stream_sarif(Vec::new(), &document)
-                .ok()
-                .expect("write to memory")
-                .len();
-            for left in [size - 1, size / 2, 0] {
-                let failure = stream_sarif(ClosingPipe { left }, &document)
-                    .err()
-                    .expect("the pipe closes before the end");
-                assert_eq!(failure.reason(), "write-failed", "{left} of {size} bytes");
-                assert_eq!(failure.message(path), expected.message(path));
-            }
-        }
     }
 }

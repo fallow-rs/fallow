@@ -46,6 +46,12 @@ flags. It checks the conditional error for unused class members against the
 separate `dead-code --type-aware` row. A high score alone does not make a
 team convention an error.
 
+The rules `boundary-violation`, `boundary-coverage` and
+`boundary-call-violation` are exceptions to this floor, because the user
+declares the rule. They report nothing until the config has `boundaries`, and
+then they report only what that config forbids. The test lists each exception
+with its reason. Do not add a rule that decides by itself what is wrong.
+
 An explicit `unused-class-members` setting takes precedence over the
 type-aware default. To retain automatic promotion, omit the key. A serialized
 `RulesConfig` includes all default severities. Loading it as a project config

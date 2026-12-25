@@ -411,7 +411,7 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   },
   {
     "code": "client-server-leak",
-    "label": "Client code reads a server secret"
+    "label": "Client code may read a server secret"
   },
   {
     "code": "server-only-import",

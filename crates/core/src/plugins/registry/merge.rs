@@ -69,6 +69,8 @@ impl AggregatedPluginResult {
             required_dependencies: _,
             dependency_references: _,
             setup_files,
+            marked_files,
+            test_alias_files,
             tooling_dependencies,
             plugin_tooling,
             script_used_packages,
@@ -89,6 +91,7 @@ impl AggregatedPluginResult {
             active_plugin_scopes,
             fixture_patterns,
             scss_include_paths,
+            style_load_paths,
             static_dir_mappings,
             framework_static_dir_mappings,
             provided_dependencies,
@@ -118,6 +121,8 @@ impl AggregatedPluginResult {
             framework_class_member_contracts,
         );
         self.setup_files.extend(setup_files);
+        self.marked_files.extend(marked_files);
+        self.test_alias_files.extend(test_alias_files);
         self.tooling_dependencies.extend(tooling_dependencies);
         self.plugin_tooling.extend(plugin_tooling);
         self.dev_dependency_names.extend(dev_dependency_names);
@@ -131,6 +136,7 @@ impl AggregatedPluginResult {
         push_missing(&mut self.active_plugin_scopes, active_plugin_scopes);
         self.fixture_patterns.extend(fixture_patterns);
         self.scss_include_paths.extend(scss_include_paths);
+        push_missing(&mut self.style_load_paths, style_load_paths);
         self.static_dir_mappings.extend(static_dir_mappings);
         self.framework_static_dir_mappings
             .extend(framework_static_dir_mappings);
@@ -248,7 +254,9 @@ impl AggregatedPluginResult {
 }
 
 fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Option<String> {
-    if replacement.starts_with("../") {
+    if fallow_graph::resolve::is_package_alias_replacement(replacement) {
+        Some(replacement.to_owned())
+    } else if replacement.starts_with("../") {
         let resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
         (!resolved.starts_with("../")).then_some(resolved)
     } else if replacement.is_empty() {

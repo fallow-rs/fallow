@@ -1,5 +1,7 @@
 #[path = "scoring_changed.rs"]
 mod changed;
+#[path = "scoring_coverage_error.rs"]
+pub(super) mod coverage_error;
 #[path = "scoring_crap_estimated.rs"]
 mod crap_estimated;
 #[path = "scoring_unused.rs"]
@@ -1612,10 +1614,7 @@ pub(super) fn load_istanbul_coverage_for_sources(
     let (raw, coverage_root, format) = match read_coverage_input(&resolved, project_root)? {
         CoverageInput::Istanbul { file_path, json } => {
             let raw = parse_coverage_map_tolerantly(&json).map_err(|e| {
-                format!(
-                    "failed to parse coverage data from {}: {e}",
-                    file_path.display()
-                )
+                coverage_error::parse_error("coverage data from", &file_path, project_root, &e)
             })?;
             (
                 raw,
@@ -1740,18 +1739,19 @@ fn read_discovered_source(
 /// the strict one has already failed.
 fn parse_coverage_map_tolerantly(
     json: &str,
-) -> Result<std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>, String> {
+) -> serde_json::Result<std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>> {
     match oxc_coverage_types::parse_coverage_map(json) {
         Ok(raw) => Ok(raw),
         Err(strict_error) => {
-            let mut value: serde_json::Value =
-                serde_json::from_str(json).map_err(|_| strict_error.to_string())?;
+            let Ok(mut value) = serde_json::from_str::<serde_json::Value>(json) else {
+                return Err(strict_error);
+            };
             let positions = clamp_negative_positions(&mut value);
             let counts = clamp_negative_counts(&mut value);
             if !positions && !counts {
-                return Err(strict_error.to_string());
+                return Err(strict_error);
             }
-            serde_json::from_value(value).map_err(|_| strict_error.to_string())
+            serde_json::from_value(value).map_err(|_| strict_error)
         }
     }
 }
@@ -2428,7 +2428,7 @@ fn compare_file_score_triage(
                 .total_cmp(&file_score_crap_signal(a, max_crap_threshold).maximum)
         })
         .then_with(|| a.maintainability_index.total_cmp(&b.maintainability_index))
-        .then_with(|| a.path.cmp(&b.path))
+        .then_with(|| fallow_types::cmp_paths(&a.path, &b.path))
 }
 
 /// Inputs for [`compute_file_scores`].

@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 3381
 expression: output
 ---
 ## Health Score: 77 (B)
@@ -34,8 +33,7 @@ expression: output
 
 | File | Function | Severity | Cyclomatic | Cognitive | CRAP | Lines |
 |:-----|:---------|:---------|:-----------|:----------|:-----|:------|
-| `src/complex.ts:42` | `processData` | high | 25 **!** | 30 | - | 120 |
-| `src/complex.ts:42` | `processData` | high | 25 | 30 **!** | - | 120 |
+| `src/complex.ts:42` | `processData` | high | 25 **!** | 30 **!** | - | 120 |
 
 **!** marks the dimension that breached.
 

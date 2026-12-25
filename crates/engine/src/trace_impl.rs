@@ -1874,6 +1874,7 @@ mod tests {
             is_protected: false,
             is_static: false,
             pairs_with_symbol_dispose: false,
+            is_declaration_only: false,
         }
     }
 
@@ -1884,8 +1885,7 @@ mod tests {
     #[test]
     fn trace_credits_a_value_only_export_through_the_type_lane() {
         // Issue #2371: `import type { Foo }` of `export const Foo` lands on the
-        // value declaration through the type-lane fallback, and dead-code
-        // counts that as a use. The trace reports the crediting lane.
+        // value declaration via the type-lane fallback, and trace reports it.
         let graph = source_consumer_graph(vec![named_foo_export(false)], true, false, Vec::new());
 
         let trace = trace_export(&graph, Path::new("/project"), "src/source.ts", "Foo")

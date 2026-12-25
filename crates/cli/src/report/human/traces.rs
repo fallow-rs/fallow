@@ -804,6 +804,9 @@ fn describe_tooling_credit(credit: &fallow_types::trace::ToolingCredit) -> Strin
             "Credited as the automatic JSX runtime of {file}, selected by the {plugin} plugin in {}.",
             config.display()
         ),
+        ("component-runtime", _, Some(file)) => {
+            format!("Credited as the framework runtime that the compiled code of {file} imports.")
+        }
         ("config-reference", config, reference) => describe_config_reference(
             credit.plugin.as_deref(),
             config.as_deref(),
@@ -1476,6 +1479,20 @@ mod tests {
                 "Credited as the automatic JSX runtime of src/Button.tsx, selected by the typescript plugin in tsconfig.json."
             ),
             "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_component_runtime_credit_names_the_component_file() {
+        let credit = fallow_types::trace::ToolingCredit {
+            reason: "component-runtime".to_string(),
+            plugin: None,
+            config: None,
+            reference: Some("src/App.vue".to_string()),
+        };
+        assert_eq!(
+            describe_tooling_credit(&credit),
+            "Credited as the framework runtime that the compiled code of src/App.vue imports."
         );
     }
 

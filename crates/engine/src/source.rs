@@ -97,8 +97,6 @@ pub(crate) fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
 pub mod inventory {
     use std::path::Path;
 
-    use rustc_hash::FxHashMap;
-
     /// A single static-inventory entry for one function.
     ///
     /// This is the engine-owned inventory contract exposed to CLI upload
@@ -108,8 +106,12 @@ pub mod inventory {
     pub struct InventoryEntry {
         /// Beacon-compatible function name.
         pub name: String,
-        /// 1-based source line of the function declaration.
+        /// 1-based source line that identifies the function. An instrumented
+        /// inventory has the line of the function name here.
         pub line: u32,
+        /// 1-based source line where the function node starts. Static analysis
+        /// uses this line.
+        pub declaration_line: u32,
         /// 1-indexed UTF-16 column of the function node start.
         pub start_column: u32,
         /// 1-based source line where the function node ends.
@@ -134,6 +136,7 @@ pub mod inventory {
             Self {
                 name: entry.name,
                 line: entry.line,
+                declaration_line: entry.line,
                 start_column: entry.start_column,
                 end_line: entry.end_line,
                 end_column: entry.end_column,
@@ -164,27 +167,12 @@ pub mod inventory {
 
     /// Walk source and emit engine-owned function inventory entries.
     #[must_use]
-    pub fn walk_source(path: &Path, source: &str) -> Vec<InventoryEntry> {
+    #[cfg(feature = "analysis")]
+    pub(crate) fn walk_source(path: &Path, source: &str) -> Vec<InventoryEntry> {
         fallow_extract::inventory::walk_source(path, source)
             .into_iter()
             .map(InventoryEntry::from)
             .collect()
-    }
-
-    /// Walk source once and emit inventory entries plus static complexity by source hash.
-    #[must_use]
-    pub fn walk_source_with_complexity(
-        path: &Path,
-        source: &str,
-    ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
-        let (entries, complexity) =
-            fallow_extract::inventory::walk_source_with_complexity(path, source);
-        let entries = entries.into_iter().map(InventoryEntry::from).collect();
-        let complexity = complexity
-            .into_iter()
-            .map(|(hash, metrics)| (hash, InventoryComplexity::from(metrics)))
-            .collect();
-        (entries, complexity)
     }
 }
 

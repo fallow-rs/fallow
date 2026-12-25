@@ -14,7 +14,7 @@
 // writes `<stage-dir>/<target>/fallow.profdata`. Only a complete stage gives
 // mode=reuse. The release uploads the stage as one artifact of its own run.
 //
-// Usage: node scripts/pgo-release-plan.mjs --tag <vX.Y.Z> --sha <sha>
+// Usage: node scripts/pgo-release-plan.mjs --tag <vX.Y.Z[-rc.N]> --sha <sha>
 //        --pgo <true|false> --targets <triple,...> --stage-dir <dir>
 //        [--wait-minutes 75] [--poll-seconds 60] [--repo owner/name]
 // Token: GITHUB_TOKEN or GH_TOKEN (needs `actions: read` and `contents: read`).
@@ -36,11 +36,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { crc32, inflateRawSync } from "node:zlib";
 
+import { parseReleaseTag } from "./release-channel.mjs";
+
 export const WORKFLOW_FILE = "pgo-release-profile.yml";
 const WORKFLOW_PATH = `.github/workflows/${WORKFLOW_FILE}`;
 /** The events that pgo-release-profile.yml accepts. */
 const TRAINING_EVENTS = new Set(["pull_request", "workflow_dispatch"]);
-const TAG = /^v\d+\.\d+\.\d+$/u;
 const SHA = /^[0-9a-f]{40}$/u;
 const TARGET = /^[a-z0-9_]+(?:-[a-z0-9_]+)+$/u;
 const REPO = /^[\w.-]+\/[\w.-]+$/u;
@@ -340,7 +341,11 @@ export const planPgo = async ({
 const NUMERIC_OPTIONS = { "wait-minutes": "waitMinutes", "poll-seconds": "pollSeconds" };
 /** Each string option, its check, and the error text for a failed check. */
 const STRING_CHECKS = [
-  ["tag", (value) => TAG.test(value), "must match vMAJOR.MINOR.PATCH"],
+  [
+    "tag",
+    (value) => parseReleaseTag(value) !== null,
+    "must match vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-rc.N",
+  ],
   ["sha", (value) => SHA.test(value), "must be a full commit SHA"],
   ["pgo", (value) => value === "true" || value === "false", "must be true or false"],
   ["repo", (value) => REPO.test(value), "must be owner/name"],

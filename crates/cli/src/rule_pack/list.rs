@@ -2,9 +2,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
-use serde_json::json;
+use fallow_output::{RulePackListEntry, RulePackListOutput, RulePackListRule};
 
 use super::RulePackContext;
+use crate::report::sink::outln;
 
 pub fn run(ctx: &RulePackContext<'_>) -> ExitCode {
     let run = match ctx.run() {
@@ -24,56 +25,64 @@ pub fn run(ctx: &RulePackContext<'_>) -> ExitCode {
 }
 
 fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) -> ExitCode {
-    super::emit_json(
-        json!({
-            "kind": "rule-pack-list",
-            "packs": config.rule_packs.iter().enumerate().map(|(index, pack)| {
-                json!({
-                    "name": pack.name,
-                    "source": config.rule_pack_sources.get(index).map(|path| path_to_string(path)),
-                    "description": pack.description,
-                    "rules": pack.rules.iter().map(|rule| {
-                        let mut output = json!({
-                            "id": rule.id,
-                            "kind": rule.kind.as_str(),
-                            "severity": effective_severity(rule, config.rules.policy_violation).to_string(),
-                            "patterns": rule_patterns(rule),
-                            "files": rule.files,
-                            "exclude": rule.exclude,
-                            "message": rule.message,
-                        });
-                        if !rule.allow_names.is_empty() {
-                            output["allowNames"] = json!(rule.allow_names);
-                        }
-                        if rule.kind.is_proof_producer() {
-                            output["allowedFiles"] = json!(rule.allowed_files);
-                            output["proofKinds"] = json!(rule.proof_kinds);
-                            if rule.kind == RulePackRuleKind::ProofProducer {
-                                output["uniqueKinds"] = json!(rule.checks_unique_kinds());
-                                output["strictProvenance"] = json!(rule.strict_provenance);
-                            } else {
-                                if let Some(unique_kinds) = rule.unique_kinds {
-                                    output["uniqueKinds"] = json!(unique_kinds);
-                                }
-                                if rule.strict_provenance {
-                                    output["strictProvenance"] = json!(true);
-                                }
-                            }
-                        }
-                        output
-                    }).collect::<Vec<_>>(),
-                })
-            }).collect::<Vec<_>>(),
-        }),
+    let packs = config
+        .rule_packs
+        .iter()
+        .enumerate()
+        .map(|(index, pack)| RulePackListEntry {
+            name: pack.name.clone(),
+            source: config
+                .rule_pack_sources
+                .get(index)
+                .map(|path| path_to_string(path)),
+            description: pack.description.clone(),
+            rules: pack
+                .rules
+                .iter()
+                .map(|rule| list_rule(rule, config.rules.policy_violation))
+                .collect(),
+        })
+        .collect();
+    crate::report::emit_kind_json(
+        &RulePackListOutput { packs },
         "rule-pack-list",
         json_style,
+        crate::exit_codes::EXIT_OK,
     )
+}
+
+fn list_rule(rule: &RulePackRule, policy_violation: Severity) -> RulePackListRule {
+    let producer = rule.kind.is_proof_producer();
+    let (unique_kinds, strict_provenance) = if rule.kind == RulePackRuleKind::ProofProducer {
+        (
+            Some(rule.checks_unique_kinds()),
+            Some(rule.strict_provenance),
+        )
+    } else if producer {
+        (rule.unique_kinds, rule.strict_provenance.then_some(true))
+    } else {
+        (None, None)
+    };
+    RulePackListRule {
+        id: rule.id.clone(),
+        kind: rule.kind.as_str(),
+        severity: effective_severity(rule, policy_violation).to_string(),
+        patterns: rule_patterns(rule),
+        files: rule.files.clone(),
+        exclude: rule.exclude.clone(),
+        message: rule.message.clone(),
+        allow_names: rule.allow_names.clone(),
+        allowed_files: producer.then(|| rule.allowed_files.clone()),
+        proof_kinds: producer.then(|| rule.proof_kinds.clone()),
+        unique_kinds,
+        strict_provenance,
+    }
 }
 
 fn emit_human(config: &ResolvedConfig) -> ExitCode {
     if config.rule_packs.is_empty() {
-        println!("No rule packs configured.");
-        println!("Next: fallow config rule-pack init");
+        outln!("No rule packs configured.");
+        outln!("Next: fallow config rule-pack init");
         return ExitCode::SUCCESS;
     }
 
@@ -82,14 +91,14 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             .rule_pack_sources
             .get(index)
             .map_or_else(|| "<unknown>".to_string(), |path| path_to_string(path));
-        println!(
+        outln!(
             "{} ({source}): {} rule{}",
             pack.name,
             pack.rules.len(),
             crate::report::plural(pack.rules.len())
         );
         if let Some(description) = &pack.description {
-            println!("  {description}");
+            outln!("  {description}");
         }
         for rule in &pack.rules {
             let severity = effective_severity(rule, config.rules.policy_violation);
@@ -104,7 +113,7 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             } else {
                 format!(" (allowed names: {})", rule.allow_names.join(", "))
             };
-            println!(
+            outln!(
                 "  - {} [{}] {}: {}{}",
                 rule.id,
                 severity,
@@ -113,11 +122,11 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
                 allowed_names
             );
             if let Some(message) = &rule.message {
-                println!("    {message}");
+                outln!("    {message}");
             }
             if rule.kind.is_proof_producer() {
-                println!("    Allowed producers: {}", rule.allowed_files.join(", "));
-                println!(
+                outln!("    Allowed producers: {}", rule.allowed_files.join(", "));
+                outln!(
                     "    Proof kinds: {}",
                     if rule.proof_kinds.is_empty() {
                         "all, including dynamic labels".to_owned()

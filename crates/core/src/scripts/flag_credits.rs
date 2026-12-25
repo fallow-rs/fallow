@@ -17,9 +17,12 @@
 #[path = "flag_inline_code.rs"]
 mod inline_code;
 
-use rustc_hash::FxHashMap;
+use std::path::Path;
 
-use super::strip_surrounding_quotes;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::argument_entries::react_email;
+use super::{ScriptCommand, strip_surrounding_quotes, tool_name};
 
 /// Embedded catalogue source. Because it is `include_str!`-embedded at compile
 /// time, a green `catalogue_parses` test guarantees the released binary parses.
@@ -227,12 +230,17 @@ fn catalogue() -> &'static Catalogue {
 }
 
 /// Packages a CLI names through a flag value rather than a positional argument.
-/// The inline code of a runtime flag such as `node -e` also names packages.
+/// The inline code of a runtime flag such as `node -e` also names packages, and
+/// the preview app of React Email is a package that its command loads.
 ///
 /// `args` are the tokens after the binary itself; scanning stops at `--`
 /// because everything past it belongs to another program.
 pub fn flag_referenced_packages(binary: &str, args: &[&str]) -> Vec<String> {
     let mut packages = inline_code::inline_code_packages(binary, args);
+    if react_email::is_react_email(tool_name(binary)) {
+        let preview = react_email::preview_packages(args);
+        packages.extend(preview.iter().map(|name| (*name).to_owned()));
+    }
     let Some(catalogue) = catalogue().binary_rules(binary) else {
         return packages;
     };
@@ -265,6 +273,16 @@ pub fn flag_referenced_packages(binary: &str, args: &[&str]) -> Vec<String> {
         }
     }
     packages
+}
+
+/// Add the flag packages of `command` that the project in `root` can use to
+/// `used`. React Email has a preview package for each range of its versions.
+pub fn credit_used_packages(command: &ScriptCommand, root: &Path, used: &mut FxHashSet<String>) {
+    let mut packages = command.flag_packages.clone();
+    if react_email::is_react_email(tool_name(&command.binary)) {
+        react_email::retain_used_preview_packages(&mut packages, root);
+    }
+    used.extend(packages);
 }
 
 fn credit_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {

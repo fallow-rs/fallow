@@ -28,12 +28,18 @@ pub(super) fn is_symlink_below_root(entry: &ignore::DirEntry) -> bool {
     entry.depth() > 0 && entry.path_is_symlink()
 }
 
-/// Return `true` when `entry` is a directory, falling back to `Unknown` when
-/// directory entry types are unavailable or a symlinked directory is traversed.
-pub(super) fn record_directory_entry(
+/// Return `true` when `entry` is a directory or special file that should be
+/// skipped from source discovery.
+pub(super) fn should_skip_walk_entry(
     entry: &ignore::DirEntry,
     symlinks: &mut DiscoveredSymlinks,
 ) -> bool {
+    record_directory_entry(entry, symlinks) || is_special_entry(entry)
+}
+
+/// Return `true` when `entry` is a directory, falling back to `Unknown` when
+/// directory entry types are unavailable or a symlinked directory is traversed.
+fn record_directory_entry(entry: &ignore::DirEntry, symlinks: &mut DiscoveredSymlinks) -> bool {
     let Some(ft) = entry.file_type() else {
         symlinks.mark_unknown();
         return false;
@@ -45,6 +51,26 @@ pub(super) fn record_directory_entry(
         return true;
     }
     false
+}
+
+/// Whether `entry` is a special file: not a file, a directory or a link. Such
+/// an entry holds no source text. An entry with a source extension gives a
+/// warning, because its content is not analyzed.
+#[expect(
+    clippy::filetype_is_file,
+    reason = "the check must match special files, but not directories and links"
+)]
+fn is_special_entry(entry: &ignore::DirEntry) -> bool {
+    let is_special = entry
+        .file_type()
+        .is_some_and(|kind| !kind.is_file() && !kind.is_dir() && !kind.is_symlink());
+    if is_special && super::walk::has_source_extension(entry.path()) {
+        tracing::warn!(
+            "{} is not a regular file and is not analyzed.",
+            entry.path().display()
+        );
+    }
+    is_special
 }
 
 /// Record symlink metadata for a discovered source entry and return its byte size.
@@ -138,10 +164,9 @@ fn add_config_basenames(builder: &mut globset::GlobSetBuilder) {
     }
 }
 
-/// File-name globs that decide which files the walk yields. Always holds the
-/// known source extensions. When `capture_config` is set, it also holds the
-/// config-candidate basenames, so the walk yields them for the second
-/// collection channel.
+/// File-name globs that decide which files the walk yields: the known source
+/// extensions, and the config-candidate basenames for the second collection
+/// channel.
 ///
 /// The walk filter reads the set by reference. `WalkBuilder::types` takes an owned
 /// `Types`, and since globset 0.4.22 a copy of its `GlobSet` copies every glob
@@ -150,22 +175,13 @@ fn add_config_basenames(builder: &mut globset::GlobSetBuilder) {
     clippy::expect_used,
     reason = "source file globs are hard-coded compile-time constants"
 )]
-pub(super) fn walk_file_types(capture_config: bool) -> &'static globset::GlobSet {
-    static SOURCE_TYPES: OnceLock<globset::GlobSet> = OnceLock::new();
-    static SOURCE_AND_CONFIG_TYPES: OnceLock<globset::GlobSet> = OnceLock::new();
-
-    let cache = if capture_config {
-        &SOURCE_AND_CONFIG_TYPES
-    } else {
-        &SOURCE_TYPES
-    };
-    cache.get_or_init(|| {
+pub(super) fn walk_file_types() -> &'static globset::GlobSet {
+    static TYPES: OnceLock<globset::GlobSet> = OnceLock::new();
+    TYPES.get_or_init(|| {
         let mut builder = globset::GlobSetBuilder::new();
         let source_glob = format!("*.{{{}}}", SOURCE_EXTENSIONS.join(","));
         builder.add(fallow_config::compile_path_glob(&source_glob).expect("valid glob"));
-        if capture_config {
-            add_config_basenames(&mut builder);
-        }
+        add_config_basenames(&mut builder);
         builder.build().expect("valid types")
     })
 }
@@ -187,21 +203,19 @@ mod tests {
 
     #[test]
     fn walk_types_match_every_supported_source_extension() {
-        for capture_config in [false, true] {
-            let types = walk_file_types(capture_config);
-            for extension in SOURCE_EXTENSIONS {
-                let path = format!("packages/ui/src/nested/component.{extension}");
-                assert!(
-                    walk_admits_file(types, Path::new(&path)),
-                    "expected source match for {path} with capture_config={capture_config}"
-                );
-            }
+        let types = walk_file_types();
+        for extension in SOURCE_EXTENSIONS {
+            let path = format!("packages/ui/src/nested/component.{extension}");
+            assert!(
+                walk_admits_file(types, Path::new(&path)),
+                "expected source match for {path}"
+            );
         }
     }
 
     #[test]
     fn walk_types_match_typescript_declaration_files() {
-        let types = walk_file_types(true);
+        let types = walk_file_types();
         for path in [
             "src/env.d.ts",
             "packages/app/types/generated.d.mts",
@@ -216,30 +230,21 @@ mod tests {
 
     #[test]
     fn walk_types_reject_source_extension_near_misses() {
-        for capture_config in [false, true] {
-            let types = walk_file_types(capture_config);
-            for path in [
-                "src/component.tsx.bak",
-                "src/component.tsxmap",
-                "src/component.TS",
-                "src/component.gqlx",
-                "src/component.htm",
-                "src/component",
-                "assets/component.png",
-            ] {
-                assert!(
-                    !walk_admits_file(types, Path::new(path)),
-                    "expected non-source rejection for {path} with capture_config={capture_config}"
-                );
-            }
+        let types = walk_file_types();
+        for path in [
+            "src/component.tsx.bak",
+            "src/component.tsxmap",
+            "src/component.TS",
+            "src/component.gqlx",
+            "src/component.htm",
+            "src/component",
+            "assets/component.png",
+        ] {
+            assert!(
+                !walk_admits_file(types, Path::new(path)),
+                "expected non-source rejection for {path}"
+            );
         }
-    }
-
-    #[test]
-    fn walk_types_keep_config_candidate_selection_separate() {
-        let tsconfig = Path::new("packages/app/tsconfig.json");
-        assert!(walk_admits_file(walk_file_types(true), tsconfig));
-        assert!(!walk_admits_file(walk_file_types(false), tsconfig));
     }
 
     #[cfg(unix)]

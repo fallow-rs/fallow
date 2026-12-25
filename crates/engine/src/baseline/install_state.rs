@@ -15,6 +15,7 @@ use std::path::Path;
 
 use fallow_types::semantic::SemanticAnalysisIdentity;
 use fallow_types::workspace::{NodeModulesState, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
+use serde::Deserialize;
 
 use super::BaselineData;
 
@@ -61,7 +62,7 @@ pub fn saved_node_modules_state(json: &str) -> Option<NodeModulesState> {
         .get("dead_code")?
         .get("analysis_identity")?
         .get("node_modules")?;
-    serde_json::from_value(state.clone()).ok()
+    Deserialize::deserialize(state).ok()
 }
 
 /// The `baseline-install-state-mismatch` diagnostic for a loaded baseline, or

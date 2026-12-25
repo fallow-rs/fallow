@@ -4,11 +4,16 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use fallow_engine::validate;
+use fallow_output::host::error_emit::{InfoKind, emit_info_with_style};
 use fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 
-use crate::cli_format::{Format, FormatConfig, format_from_env, parse_format_arg, resolve_format};
-use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
+use crate::cli_format::{
+    Format, FormatConfig, format_from_env, format_was_explicit, parse_format_arg,
+    resolve_format_with_matches, unknown_env_format_error,
+};
+use crate::exit_codes::INVALID_INPUT;
+use crate::removed_options::{self, RemovedOption};
 use crate::run_facts::{TelemetryRun, record_run_epilogue};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
@@ -127,13 +132,45 @@ pub fn validate_inputs(
         ));
     }
 
-    let threads = cli
-        .threads
-        .unwrap_or_else(fallow_engine::resolved_run::available_threads);
+    let threads = match cli.threads {
+        Some(n) if n > fallow_engine::thread_pool::MAX_THREADS => {
+            crate::run_facts::observe(|facts| {
+                facts.note_failure_reason(telemetry::FailureReason::Validation);
+            });
+            return Err(crate::error::emit_programmatic_error(
+                &fallow_output::ProgrammaticError::new(
+                    format!(
+                        "--threads must be at most {} (got {n}); pass 0 for automatic sizing",
+                        fallow_engine::thread_pool::MAX_THREADS
+                    ),
+                    INVALID_INPUT.get(),
+                )
+                .with_code("FALLOW_INVALID_THREADS")
+                .with_context("analysis.threads"),
+                output,
+                json_style,
+            ));
+        }
+        other => fallow_engine::thread_pool::resolve_worker_threads(other),
+    };
 
-    crate::process_clock::time(crate::process_clock::ProcessSpan::ThreadPool, || {
-        rayon_pool::configure_global_pool(threads);
-    });
+    let pool_result =
+        crate::process_clock::time(crate::process_clock::ProcessSpan::ThreadPool, || {
+            rayon_pool::configure_global_pool(threads)
+        });
+    if let Err(err) = pool_result {
+        crate::run_facts::observe(|facts| {
+            facts.note_failure_reason(telemetry::FailureReason::Config);
+        });
+        return Err(crate::error::emit_programmatic_error(
+            &fallow_output::ProgrammaticError::new(err.to_string(), INVALID_INPUT.get())
+                .with_code("FALLOW_THREAD_POOL_INIT_FAILED")
+                .with_context("analysis.threads")
+                .with_help("Retry with a smaller --threads count (1 to 256, or 0 for automatic)."),
+            output,
+            json_style,
+        ));
+    }
 
     Ok((root, threads))
 }
@@ -229,6 +266,17 @@ fn validate_input_flags(
             if let Err(e) = validate::validate_no_control_chars(ws, "--workspace") {
                 return Err(validation_failure(&e));
             }
+        }
+        let has_non_empty = ws_patterns.iter().any(|pattern| {
+            let trimmed = pattern.trim();
+            trimmed
+                .strip_prefix('!')
+                .map_or(!trimmed.is_empty(), |neg| !neg.trim().is_empty())
+        });
+        if !has_non_empty {
+            return Err(validation_failure(
+                "invalid --workspace: workspace selector cannot be empty",
+            ));
         }
     }
     if let Some(ref git_ref) = cli.changed_since
@@ -355,7 +403,8 @@ fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool
             break;
         }
         if arg.starts_with('-') {
-            skip_next = arg == "--for" || global_flag_consumes_next(&arg);
+            skip_next = matches!(arg.as_str(), "--for" | "--only" | "--skip")
+                || global_flag_consumes_next(&arg);
             continue;
         }
         return if arg == "help" {
@@ -453,10 +502,16 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let remaining = tokens.len();
     let hint = match (name, child.as_deref()) {
         ("baselines", Some("prune")) => {
-            update_prune_selector(&mut args[start + 1..]);
+            crate::cli_startup_hints::update_prune_selector(&mut args[start + 1..]);
             None
         }
-        ("agent", Some("install" | "uninstall")) => update_legacy_harness(&mut args[start + 1..]),
+        ("config", _) => {
+            crate::cli_startup_hints::update_config_for(&mut args[start + 1..]);
+            None
+        }
+        ("agent", Some("install" | "uninstall")) => {
+            crate::cli_startup_hints::update_legacy_harness(&mut args[start + 1..])
+        }
         _ => None,
     };
     let tail = &args[start + 1..];
@@ -530,69 +585,34 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     })
 }
 
-fn update_prune_selector(args: &mut [std::borrow::Cow<'_, str>]) {
-    use crate::migrate::v4::invocations::analysis_list;
-    let mut words = args.iter_mut().take_while(|arg| *arg != "--");
-    while let Some(word) = words.next() {
-        let (flag, value) = word
-            .split_once('=')
-            .map_or_else(|| (word.as_ref(), None), |(f, v)| (f, Some(v)));
-        if matches!(flag, "--only" | "--only-analyses") {
-            if let Some(list) = value {
-                *word = format!("--only-analyses={}", analysis_list(list)).into();
-            } else if let Some(list) = words.next() {
-                *word = "--only-analyses".into();
-                *list = analysis_list(list).into();
-            }
-        }
-    }
-}
-
-/// Keep the root, scope, dry-run flag and other harnesses in the suggested command.
-fn update_legacy_harness(args: &mut [std::borrow::Cow<'_, str>]) -> Option<String> {
-    let mut hint = None;
-    let mut values = args.iter_mut().take_while(|arg| *arg != "--");
-    while let Some(arg) = values.next() {
-        let (target, prefix) = match arg.as_ref() {
-            "--harness" => (values.next()?, ""),
-            word if word.starts_with("--harness=") => (arg, "--harness="),
-            _ => continue,
-        };
-        let mut names: Vec<_> = target[prefix.len()..].split(',').collect();
-        for name in &mut names {
-            if let Some(message) = harness_hint(name) {
-                hint.get_or_insert(message);
-                *name = "grok";
-            }
-        }
-        *target = format!("{prefix}{}", names.join(",")).into();
-    }
-    hint
-}
-
-fn harness_hint(value: &str) -> Option<String> {
-    matches!(value, "cursor" | "grok-build")
-        .then(|| format!("Unknown harness '{value}'. Cursor is now Grok Build. Use 'grok'."))
-}
-
 fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> Option<String> {
     let clap::error::ContextValue::String(value) = value? else {
         return None;
     };
     match (flag, value.as_str()) {
-        ("--harness", _) => harness_hint(value),
+        ("--harness", _) => crate::cli_startup_hints::harness_hint(value),
         ("--only-analyses" | "--skip-analyses", "check") => Some(format!(
             "`{flag} check` was removed. Use `{flag} dead-code`."
         )),
         ("--only-analyses" | "--skip-analyses" | "--kind" | "--for", "dupes") => Some(format!(
             "`{flag} dupes` was removed. Use `{flag} duplication`."
         )),
+        (option, value)
+            if option == removed_options::EMAIL_HASH.option
+                && value == removed_options::EMAIL_HASH.value =>
+        {
+            Some(removed_options::EMAIL_HASH.error())
+        }
         _ => None,
     }
 }
 
 /// Use clap's rejected argument so valid command options and path values pass through.
-fn migration_error(error: clap::Error) -> clap::Error {
+fn migration_error(
+    error: clap::Error,
+    argv: &[std::ffi::OsString],
+    subcommand: Option<&str>,
+) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
         return error;
@@ -602,23 +622,20 @@ fn migration_error(error: clap::Error) -> clap::Error {
         return clap::Error::raw(ErrorKind::InvalidValue, message);
     }
     let hint = match flag {
+        "--only" | "--skip" => {
+            crate::cli_startup_hints::legacy_selector_hint(flag, argv, subcommand)
+        }
         "--fail-on-issues" | "--fail-on-warnings" => "Use `--fail-on-findings`.".to_owned(),
-        "--no-fail-on-warnings" => "Use `--no-fail-on-findings`.".to_owned(),
-        "--output" => "Use `--format`.".to_owned(),
-        "--branch" => "Remove `--branch`. The hook compares staged changes with HEAD.".to_owned(),
+        "--no-fail-on-warnings" if subcommand == Some("audit") => {
+            "Use `--no-fail-on-findings`.".to_owned()
+        }
+        "--no-fail-on-warnings" => {
+            "Only `fallow audit` accepts `--no-fail-on-findings`. On other commands, use `--report-only` or `--no-findings-gate`.".to_owned()
+        }
         "--health-baseline" => {
             "Use `fallow health --baseline`, `fallow audit --health-baseline` or `baselines.health`.".to_owned()
         }
-        "--include-dupes" | "--production-dupes" => {
-            format!("Use `{}`.", flag.replace("dupes", "duplication"))
-        }
         "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow config baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
-        "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
-        | "--save-snapshot" | "--churn-file"
-            if error.kind() == ErrorKind::UnknownArgument =>
-        {
-            format!("Use `fallow health {flag}`.")
-        }
         "--only-analyses" | "--skip-analyses" if error.kind() == ErrorKind::InvalidValue => {
             if let (Some(ContextValue::String(value)), Some(ContextValue::Strings(allowed))) =
                 (error.get(ContextKind::InvalidValue), error.get(ContextKind::ValidValue))
@@ -641,7 +658,10 @@ fn migration_error(error: clap::Error) -> clap::Error {
         | "--dupes-no-ignore-symlinks" => {
             format!("Use `fallow duplication --{}`.", &flag["--dupes-".len()..])
         }
-        _ => return error,
+        _ => match RemovedOption::find(flag) {
+            Some(option) => option.hint(),
+            None => return error,
+        },
     };
     if error.kind() != ErrorKind::UnknownArgument {
         return error;
@@ -653,7 +673,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
 }
 
 /// A parsed command line.
-struct ParsedCommandLine {
+pub struct ParsedCommandLine {
     cli: Cli,
     /// The deprecated options that the command line sets.
     deprecated: Vec<&'static crate::schema::deprecations::Deprecation>,
@@ -760,7 +780,7 @@ fn check_command_path(
     ))
 }
 
-fn parse_host_args(
+pub fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
 ) -> Result<ParsedCommandLine, clap::Error> {
@@ -799,8 +819,8 @@ fn parse_host_args(
     };
     let mut matches = root
         .clone()
-        .try_get_matches_from(argv)
-        .map_err(migration_error)?;
+        .try_get_matches_from(&argv)
+        .map_err(|err| migration_error(err, &argv, first.as_deref()))?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
@@ -871,6 +891,18 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         root,
         matches,
     } = parse_command_line().map_err(|err| handle_cli_parse_error(&err))?;
+    // `--format` overrides the variable, so its value matters only without
+    // the option. The installed gate reads a byte protocol without a format
+    // and hides the error of a failed probe, so the gate must still start.
+    if !format_was_explicit(&matches)
+        && !matches!(cli.command, Some(Command::Hooks(_)))
+        && let Some(message) = unknown_env_format_error()
+    {
+        return Err(handle_cli_parse_error(&clap::Error::raw(
+            clap::error::ErrorKind::InvalidValue,
+            message,
+        )));
+    }
     warn_deprecated_options(&deprecated_options, cli.quiet);
     if let Some(workspaces) = cli.workspace.as_ref()
         && !workspaces.is_empty()
@@ -878,7 +910,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         report::ci::pr_comment::set_workspace_marker_from_list(workspaces);
     }
 
-    let fmt = resolve_format(&cli);
+    let fmt = resolve_format_with_matches(&cli, &matches);
     let rejected_option = crate::global_option_support::rejected_option(
         &root,
         &matches,
@@ -1133,25 +1165,73 @@ fn curated_subcommand_help(command_path: &str) -> Option<String> {
     }
 }
 
-fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+fn removed_duplication_mode_cli_error(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let replacement = fallow_config::removed_v3_mode_replacement(trimmed)?;
+    let cli_replacement = match trimmed.to_ascii_lowercase().as_str() {
+        "strict" | "mild" => "--mode exact".to_owned(),
+        "weak" => {
+            "--mode exact with duplication.normalization.ignoreStringValues: true in your config"
+                .to_owned()
+        }
+        "semantic" => {
+            "--mode loose (set duplication.normalization.consistentIdentifiers: false in your config to keep v3 matches)"
+                .to_owned()
+        }
+        _ => replacement.to_owned(),
+    };
+    Some(format!(
+        "--mode {trimmed} was removed in v4. Use {cli_replacement}."
+    ))
+}
+
+fn removed_cli_argument_error_message(err: &clap::Error) -> Option<String> {
+    if err.kind() == clap::error::ErrorKind::InvalidValue
+        && first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+            .as_deref()
+            == Some("duplication")
+        && let Some(clap::error::ContextValue::String(arg)) =
+            err.get(clap::error::ContextKind::InvalidArg)
+        && (arg == "--mode" || arg.starts_with("--mode ") || arg.starts_with("--mode="))
+        && let Some(clap::error::ContextValue::String(value)) =
+            err.get(clap::error::ContextKind::InvalidValue)
+    {
+        return removed_duplication_mode_cli_error(value);
+    }
     // Clap identifies the offending argument, so a path after `--` cannot
     // trigger a migration error.
     if err.kind() == clap::error::ErrorKind::UnknownArgument
         && let Some(clap::error::ContextValue::String(flag)) =
             err.get(clap::error::ContextKind::InvalidArg)
-        && let Some(message) = removed_selection_error(
+    {
+        return removed_selection_error(
             flag,
             &std::env::args_os()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
-        )
-    {
-        return crate::error::emit_programmatic_error(
-            &fallow_output::ProgrammaticError::new(message, 2)
-                .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
-            parse_error_output_format(std::env::args_os().skip(1)),
-            parse_error_json_style(std::env::args_os().skip(1)),
         );
+    }
+    None
+}
+
+fn try_emit_removed_cli_argument_error(err: &clap::Error) -> Option<ExitCode> {
+    let message = removed_cli_argument_error_message(err)?;
+    let output = if parse_error_uses_json_envelope(std::env::args_os(), 2) {
+        fallow_config::OutputFormat::Json
+    } else {
+        parse_error_output_format(std::env::args_os().skip(1))
+    };
+    Some(crate::error::emit_programmatic_error(
+        &fallow_output::ProgrammaticError::new(message, 2)
+            .with_code("FALLOW_INVALID_CLI_ARGUMENTS"),
+        output,
+        parse_error_json_style(std::env::args_os().skip(1)),
+    ))
+}
+
+fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
+    if let Some(code) = try_emit_removed_cli_argument_error(err) {
+        return code;
     }
     let exit_code = u8::try_from(err.exit_code()).unwrap_or(INVALID_INPUT.get());
     let mut filtered_err = None;
@@ -1160,7 +1240,14 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             crate::subcommand_help::subcommand_help_request(std::env::args_os().skip(1))
     {
         if let Some(curated) = curated_subcommand_help(&request.command_path) {
-            print!("{curated}");
+            if parse_error_uses_json_envelope(std::env::args_os(), 0) {
+                return emit_info_with_style(
+                    InfoKind::Help,
+                    curated.trim(),
+                    parse_error_json_style(std::env::args_os().skip(1)),
+                );
+            }
+            report::sink::write_stdout_str(&curated);
             return ExitCode::SUCCESS;
         }
         filtered_err = crate::subcommand_help::filtered_help_error(&request);
@@ -1181,15 +1268,14 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
         first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
             .as_deref(),
         Some("config" | "project" | "setup")
-    ) {
+    ) && !(parse_error_uses_json_envelope(std::env::args_os(), exit_code)
+        && crate::subcommand_help::names_nested_command(std::env::args_os().skip(1)))
+    {
         eprint!("{err}");
         return crate::exit_codes::exit_invalid_input();
     }
 
-    if matches!(
-        parse_error_output_format(std::env::args_os().skip(1)),
-        fallow_config::OutputFormat::Json
-    ) {
+    if parse_error_uses_json_envelope(std::env::args_os(), exit_code) {
         if exit_code != 0 {
             return crate::error::emit_programmatic_error(
                 &fallow_output::ProgrammaticError::new(err.to_string().trim(), exit_code)
@@ -1201,16 +1287,38 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
                 parse_error_json_style(std::env::args_os().skip(1)),
             );
         }
-        return crate::error::emit_error_with_style(
+        let kind = if err.kind() == clap::error::ErrorKind::DisplayVersion {
+            InfoKind::Version
+        } else {
+            InfoKind::Help
+        };
+        return emit_info_with_style(
+            kind,
             err.to_string().trim(),
-            ErrorExitCode::passthrough(exit_code),
-            fallow_config::OutputFormat::Json,
             parse_error_json_style(std::env::args_os().skip(1)),
         );
     }
 
     let _ = err.print();
     ExitCode::from(exit_code)
+}
+
+fn parse_error_uses_json_envelope<I, S>(args: I, exit_code: u8) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.as_ref().to_string_lossy().into_owned())
+        .collect();
+    if matches!(
+        parse_error_output_format(args.iter().skip(1)),
+        fallow_config::OutputFormat::Json
+    ) {
+        return true;
+    }
+    exit_code != 0 && first_subcommand_token(args).as_deref() == Some("schema")
 }
 
 fn parse_error_json_style<I, S>(args: I) -> crate::json_style::JsonStyle
@@ -1237,30 +1345,50 @@ where
         .into_iter()
         .map(|arg| arg.as_ref().to_string_lossy().into_owned())
         .collect();
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if matches!(arg.as_str(), "--format" | "--output" | "-f") {
-            return iter
-                .next()
-                .and_then(|value| parse_format_arg(value))
-                .unwrap_or(Format::Human)
-                .into();
-        }
-        let short_format_value = if arg.starts_with("--") {
-            None
+    let format = match raw_format_value(&args) {
+        Some(value) => parse_format_arg(value),
+        None => format_from_env(),
+    };
+    format.unwrap_or(Format::Human).into()
+}
+
+/// The value of the first `--format`, `--output` or `-f` in raw arguments, for
+/// code that has no clap matches. The value is empty when the option has none.
+/// Arguments after `--` are not options.
+pub fn raw_format_value<S: AsRef<str>>(args: &[S]) -> Option<&str> {
+    let mut args = args
+        .iter()
+        .map(AsRef::as_ref)
+        .take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let attached = if let Some(long) = arg.strip_prefix("--") {
+            let (name, value) = long.split_once('=').unwrap_or((long, ""));
+            matches!(name, "format" | "output").then_some(value)
         } else {
-            arg.strip_prefix("-f")
+            short_format_value(arg)
         };
-        if let Some(value) = arg
-            .strip_prefix("--format=")
-            .or_else(|| arg.strip_prefix("--output="))
-            .or(short_format_value)
-            .filter(|value| !value.is_empty())
-        {
-            return parse_format_arg(value).unwrap_or(Format::Human).into();
+        match attached {
+            Some("") if !arg.ends_with('=') => return Some(args.next().unwrap_or_default()),
+            Some(value) => return Some(value),
+            None => {}
         }
     }
-    format_from_env().unwrap_or(Format::Human).into()
+    None
+}
+
+/// The text that follows `f` in a short option or a cluster, such as `-fjson`,
+/// `-f=json` or `-qfjson`. An earlier option that takes a value owns the rest
+/// of the cluster, so `-rfjson` names the root `fjson`.
+fn short_format_value(arg: &str) -> Option<&str> {
+    let cluster = arg.strip_prefix('-')?;
+    let (index, short) = cluster.char_indices().find(|(_, short)| {
+        global_value_options().iter().any(|name| {
+            name.strip_prefix('-')
+                .is_some_and(|s| s.starts_with(*short))
+        })
+    })?;
+    let value = &cluster[index + short.len_utf8()..];
+    (short == 'f').then(|| value.strip_prefix('=').unwrap_or(value))
 }
 
 /// The first error of a flag that a bare run cannot use: `--sarif-file` or a
@@ -1282,10 +1410,7 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
         cli.baseline_mode,
         Some(crate::cli_args::BaselineModeArg::Count)
     ) {
-        return Some(format!(
-            "--baseline-mode count was removed. Use identity matching. {}",
-            fallow_types::MIGRATE_V4_HINT
-        ));
+        return Some(removed_options::BASELINE_COUNT.error());
     }
     sarif_file_without_sarif_error(cli)
         .or_else(|| json_file_without_report_error(cli))
@@ -1304,6 +1429,18 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
         return None;
     }
     let (run_check, _, run_health) = crate::combined::resolve_analyses(&cli.only, &cli.skip);
+    if !run_check {
+        if cli.baseline.is_some() {
+            return Some(
+                "This run does not include the dead-code analysis, which reads `--baseline`, so the option has no effect. Include dead-code in the run, configure `baselines` in `.fallowrc.json`, or run `fallow duplication --baseline <file>` or `fallow health --baseline <file>`.".to_owned(),
+            );
+        }
+        if cli.save_baseline.is_some() {
+            return Some(
+                "This run does not include the dead-code analysis, which writes `--save-baseline`, so the option has no effect. Include dead-code in the run, or run `fallow duplication --save-baseline <file>` or `fallow health --save-baseline <file>`.".to_owned(),
+            );
+        }
+    }
     if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
         && !cli.type_aware_project.is_empty()
     {
@@ -1319,13 +1456,7 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
 fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
     cli.json_file.as_ref()?;
     match cli.command.as_ref() {
-        Some(Command::Check(args))
-            if args.trace.is_some()
-                || args.trace_file.is_some()
-                || args.trace_dependency.is_some()
-                || args.impact_closure.is_some()
-                || args.symbol_impact.is_some() =>
-        {
+        Some(Command::Check(args)) if replaces_report_with_trace(args) => {
             Some(TRACE_JSON_FILE_MESSAGE)
         }
         Some(Command::Duplication(args)) if args.trace.is_some() => Some(TRACE_JSON_FILE_MESSAGE),
@@ -1342,11 +1473,27 @@ fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
 
 const TRACE_JSON_FILE_MESSAGE: &str = "A trace option replaces the report of the command, so `--json-file` has no JSON report to write. Remove the trace option or `--json-file`.";
 
-/// Reject `--sarif-file` on a bare run without the dead-code analysis.
-///
-/// Only the dead-code analysis writes the SARIF file of a bare run.
+/// Whether a trace option of `dead-code` replaces the findings report.
+const fn replaces_report_with_trace(args: &crate::cli_args::CheckArgs) -> bool {
+    args.trace.is_some()
+        || args.trace_file.is_some()
+        || args.trace_dependency.is_some()
+        || args.impact_closure.is_some()
+        || args.symbol_impact.is_some()
+}
+
+/// Reject `--sarif-file` on a run that writes no SARIF file: a trace option
+/// replaces the report, and only the dead-code analysis writes the SARIF file
+/// of a bare run.
 fn sarif_file_without_sarif_error(cli: &Cli) -> Option<&'static str> {
     cli.sarif_file.as_ref()?;
+    if let Some(Command::Check(args)) = cli.command.as_ref()
+        && replaces_report_with_trace(args)
+    {
+        return Some(
+            "A trace option replaces the report of the command, so `--sarif-file` has no findings to write. Remove the trace option or `--sarif-file`.",
+        );
+    }
     if cli.command.is_some() {
         return None;
     }
@@ -1462,530 +1609,5 @@ fn init_cli_diff_filter(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tracing_filter_defaults_to_warn_without_env() {
-        let filter = build_tracing_filter(None, false);
-        assert!(filter.would_enable("fallow_core", &tracing::Level::WARN));
-        assert!(!filter.would_enable("fallow_core", &tracing::Level::INFO));
-        assert!(filter.would_enable(ANALYSIS_DIAGNOSTIC_LOG_TARGET, &tracing::Level::WARN));
-    }
-
-    #[test]
-    fn a_quiet_run_hides_only_analysis_diagnostic_warnings() {
-        let filter = build_tracing_filter(None, true);
-        assert!(!filter.would_enable(ANALYSIS_DIAGNOSTIC_LOG_TARGET, &tracing::Level::WARN));
-        assert!(!filter.would_enable(ANALYSIS_DIAGNOSTIC_LOG_TARGET, &tracing::Level::ERROR));
-        assert!(filter.would_enable("fallow_config", &tracing::Level::WARN));
-        assert!(!filter.would_enable("fallow_core", &tracing::Level::INFO));
-    }
-
-    #[test]
-    fn an_explicit_env_filter_wins_over_quiet() {
-        let filter = build_tracing_filter(Some("warn"), true);
-        assert!(filter.would_enable(ANALYSIS_DIAGNOSTIC_LOG_TARGET, &tracing::Level::WARN));
-    }
-
-    #[test]
-    fn tracing_filter_respects_explicit_env_directives() {
-        let filter = build_tracing_filter(Some("info"), false);
-        assert!(filter.would_enable("fallow_core", &tracing::Level::INFO));
-        assert!(!filter.would_enable("fallow_core", &tracing::Level::DEBUG));
-
-        let filter = build_tracing_filter(Some("fallow=debug"), false);
-        assert!(filter.would_enable("fallow_core::lib", &tracing::Level::DEBUG));
-        assert!(!filter.would_enable("oxc_resolver", &tracing::Level::ERROR));
-    }
-
-    #[test]
-    fn tracing_filter_skips_a_directive_that_it_cannot_read() {
-        let directives = "fallow[span{id=1}]=trace,fallow_graph=debug,warn";
-        let filter = build_tracing_filter(Some(directives), false);
-        assert!(filter.would_enable("fallow_graph", &tracing::Level::DEBUG));
-        assert!(filter.would_enable("oxc_resolver", &tracing::Level::WARN));
-        assert!(!filter.would_enable("fallow_core", &tracing::Level::TRACE));
-    }
-
-    #[test]
-    fn tracing_filter_treats_empty_env_as_off() {
-        for value in ["", "   "] {
-            let filter = build_tracing_filter(Some(value), false);
-            assert!(!filter.would_enable("fallow_core", &tracing::Level::ERROR));
-        }
-    }
-
-    /// Tracing color follows the terminal, so a pipe or a log file gets
-    /// plain warnings.
-    #[test]
-    fn tracing_color_needs_a_terminal_and_no_no_color() {
-        assert!(tracing_uses_ansi(true, None, None));
-        assert!(tracing_uses_ansi(true, Some(OsStr::new("")), None));
-        assert!(!tracing_uses_ansi(false, None, None));
-        assert!(!tracing_uses_ansi(true, Some(OsStr::new("1")), None));
-        // CLICOLOR_FORCE wins, as it does for the report output.
-        assert!(tracing_uses_ansi(false, None, Some(OsStr::new("1"))));
-        assert!(tracing_uses_ansi(
-            true,
-            Some(OsStr::new("1")),
-            Some(OsStr::new("1"))
-        ));
-        assert!(!tracing_uses_ansi(false, None, Some(OsStr::new("0"))));
-    }
-
-    fn analysis_flag_error(args: &[&str]) -> Option<String> {
-        use clap::Parser;
-        let argv = std::iter::once("fallow").chain(args.iter().copied());
-        analysis_flag_without_analysis_error(&Cli::try_parse_from(argv).expect("parses"))
-    }
-
-    #[test]
-    fn a_bare_run_without_the_reading_analysis_rejects_its_option() {
-        for args in [
-            &[
-                "--only-analyses",
-                "duplication",
-                "--type-aware-project",
-                "tsconfig.json",
-            ][..],
-            &[
-                "--skip-analyses",
-                "dead-code,architecture,health",
-                "--type-aware-project",
-                "tsconfig.json",
-            ],
-        ] {
-            let message = analysis_flag_error(args).unwrap_or_else(|| panic!("{args:?}"));
-            assert!(
-                message.starts_with("This run does not include dead code, architecture or health"),
-                "{message}"
-            );
-        }
-        for args in [
-            &[
-                "--only-analyses",
-                "health",
-                "--type-aware-project",
-                "tsconfig.json",
-            ][..],
-            &["health", "--churn-file", "c.json"],
-        ] {
-            assert_eq!(analysis_flag_error(args), None, "{args:?}");
-        }
-    }
-
-    fn argv(args: &[&str]) -> Vec<String> {
-        std::iter::once("fallow")
-            .chain(args.iter().copied())
-            .map(str::to_string)
-            .collect()
-    }
-
-    #[test]
-    fn ext_dispatch_keeps_the_command_and_its_raw_arguments() {
-        let commands = [crate::ext_dispatch::ExtensionCommand {
-            name: "example",
-            extension: "fallow-example",
-            about: "Example",
-            install_hint: "Install fallow-example",
-        }];
-        let args = [
-            "fallow", "--root", "example", "example", "--help", "--", "-q",
-        ];
-        let parsed =
-            parse_host_args(args.map(Into::into).to_vec(), &commands).expect("host arguments");
-        assert_eq!(parsed.cli.root.as_deref(), Some(Path::new("example")));
-        let Some(Command::Extension(raw)) = parsed.cli.command else {
-            panic!("expected an extension")
-        };
-        assert_eq!(raw, &args[3..]);
-        let args = ["fallow", "--root", "help", "example", "--format=json", "-q"];
-        let parsed = parse_host_args(args.map(Into::into).to_vec(), &commands).unwrap();
-        assert_eq!(parsed.cli.root.as_deref(), Some(Path::new("help")));
-        assert!(parsed.cli.quiet);
-        assert!(matches!(parsed.cli.command, Some(Command::Extension(raw)) if raw == ["example"]));
-        let args = ["fallow", "help", "example", "status"];
-        let parsed = parse_host_args(args.map(Into::into).to_vec(), &commands).unwrap();
-        assert!(
-            matches!(parsed.cli.command, Some(Command::Extension(raw)) if raw == ["example", "status", "--help"])
-        );
-        let paths = ["fallow", "--", "path", "example"];
-        assert!(parse_host_args(paths.map(Into::into).to_vec(), &commands).is_err());
-    }
-
-    #[test]
-    fn retired_words_in_paths_are_not_commands() {
-        for name in ["hooks", "list", "impact", "agent", "workspaces", "check"] {
-            for prefix in ["fallow --", "fallow --format json --"] {
-                let args = prefix
-                    .split_whitespace()
-                    .chain([name])
-                    .map(Into::into)
-                    .collect();
-                let parsed = parse_host_args(args, &[]).unwrap();
-                assert!(parsed.cli.command.is_none());
-                assert_eq!(parsed.cli.path.as_deref(), Some(Path::new(name)));
-            }
-        }
-        for args in ["fallow dead-code -- list", "fallow project info hooks"] {
-            let parsed =
-                parse_host_args(args.split_whitespace().map(Into::into).collect(), &[]).unwrap();
-            assert!(parsed.cli.command.is_some());
-        }
-    }
-
-    #[test]
-    fn decision_bridge_values_match_the_global_option_definitions() {
-        use crate::migrate::v4::paths;
-        for arg in <Cli as clap::CommandFactory>::command().get_arguments() {
-            for name in option_spellings(arg) {
-                if paths::decision_option(&name) {
-                    assert_eq!(
-                        paths::decision_value_option(&name),
-                        arg.get_action().takes_values(),
-                        "{name}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn bridge_round_trips_keep_the_parsed_command_and_options() {
-        use crate::migrate::v4::{invocations, paths};
-        use clap::CommandFactory as _;
-        for line in [
-            "audit --decisions --max-decisions 5",
-            "audit --max-decisions 5 --decisions",
-            "audit --format json --decisions",
-            "audit --format json --decisions --max-decisions 5",
-            "audit --root=--decisions --decisions",
-            "setup hooks install --target agent --dry-run",
-            "setup hooks install --agent claude --target agent",
-        ] {
-            let words: Vec<_> = line.split_whitespace().collect();
-            let (count, mut old) = paths::reverse(&words).unwrap();
-            old.extend_from_slice(&words[count..]);
-            let migrated = invocations::rewrite_command(&format!("fallow {}", old.join(" ")))
-                .text
-                .unwrap();
-            let parse = |text: &str| {
-                Cli::command()
-                    .try_get_matches_from(text.split_whitespace())
-                    .unwrap()
-            };
-            let original = parse(&format!("fallow {line}"));
-            let restored = parse(&migrated);
-            let mut before = &original;
-            let mut after = &restored;
-            loop {
-                assert_eq!(before.subcommand_name(), after.subcommand_name(), "{line}");
-                for id in before.ids() {
-                    let values = |args: &clap::ArgMatches| {
-                        args.get_raw(id.as_str())
-                            .map(|raw| raw.map(std::ffi::OsStr::to_owned).collect::<Vec<_>>())
-                    };
-                    assert_eq!(values(before), values(after), "{line}: {id}");
-                }
-                let Some((name, next)) = before.subcommand() else {
-                    break;
-                };
-                before = next;
-                after = after.subcommand_matches(name).unwrap();
-            }
-        }
-    }
-
-    #[test]
-    fn retired_paths_match_migration_and_parse_at_the_destination() {
-        use crate::migrate::v4::{invocations, paths};
-        for line in [
-            "fallow config plugin",
-            "fallow config baseline prune",
-            "fallow config rule-packs list",
-        ] {
-            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
-                .err()
-                .unwrap();
-            assert!(!err.to_string().contains("moved to"), "{err}");
-            assert_eq!(
-                invocations::rewrite_command(line),
-                invocations::Rewrite::default()
-            );
-        }
-        for line in ["fallow config --format json", "fallow --format json config"] {
-            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
-                .err()
-                .unwrap();
-            let new = line.replace("config", "config show");
-            assert!(err.to_string().contains(&new), "{err}");
-            assert_eq!(invocations::rewrite_command(line).text, Some(new));
-        }
-        for row in paths::ROWS {
-            let suffix = match row.old {
-                "hooks" | "agent" | "type-aware" => " status",
-                "rule-pack" => " list",
-                "ci-template" => " gitlab",
-                "baselines" | "audit-cache" => " prune",
-                "config" => " --path",
-                "trace-error" => " error.txt",
-                "decision-surface" => " --max-decisions 5",
-                _ => "",
-            };
-            for prefix in [
-                "fallow",
-                "fallow --root list --format json",
-                "fallow -qr list",
-            ] {
-                let old = format!("{prefix} {}{suffix}", row.old);
-                let new = format!("{prefix} {}{suffix}", row.new);
-                let args = |line: &str| line.split_whitespace().map(Into::into).collect();
-                let error = parse_host_args(args(&old), &[]).err().expect(&old);
-                assert_eq!(error.exit_code(), 2, "{old}");
-                assert!(error.to_string().contains(&format!("`{new}`")), "{error}");
-                parse_host_args(args(&new), &[]).unwrap_or_else(|err| panic!("{new}: {err}"));
-                let migration = invocations::rewrite_command(&old);
-                if row.rewrite {
-                    assert_eq!(migration.text.as_deref(), Some(new.as_str()), "{old}");
-                } else {
-                    assert!(
-                        migration.text.is_none() && migration.skipped.join(" ").contains(&new),
-                        "{old}"
-                    );
-                }
-                assert_eq!(
-                    invocations::rewrite_command(&new),
-                    invocations::Rewrite::default(),
-                    "{new}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn replacement_commands_pass_the_shared_option_check() {
-        for (old, expected) in [
-            ("list --base HEAD", "project info"),
-            (
-                "--base HEAD list --entry-weight -qw app",
-                "--base HEAD project info --entry-weight -q",
-            ),
-            (
-                "list --affected-tests --base HEAD --workspace app",
-                "project info --affected-tests --base HEAD --workspace app",
-            ),
-            ("dupes --type-aware-require complete", "duplication"),
-            ("review --brief --base HEAD", "audit --brief --base HEAD"),
-            ("workspaces --no-findings-gate", "project workspaces"),
-            (
-                "config --resolved --for dead-code --type-aware --production",
-                "config show --resolved --for dead-code --type-aware --production",
-            ),
-            (
-                "baselines prune --only dupes --type-aware",
-                "config baselines prune --only-analyses duplication",
-            ),
-            (
-                "baselines prune --only=health,dupes --no-type-aware",
-                "config baselines prune --only-analyses=health,duplication --no-type-aware",
-            ),
-            (
-                "rule-pack test pack.json --production",
-                "config rule-pack test pack.json --production",
-            ),
-            (
-                "rule-pack test --no-production",
-                "config rule-pack test --no-production",
-            ),
-            (
-                "check --impact-closure a.ts --baseline b.json --quiet",
-                "dead-code --impact-closure a.ts --quiet",
-            ),
-        ] {
-            let args = |line: &str| {
-                format!("fallow {line}")
-                    .split_whitespace()
-                    .map(Into::into)
-                    .collect()
-            };
-            let error = parse_host_args(args(old), &[]).err().unwrap();
-            let quoted = expected
-                .split_whitespace()
-                .map(fallow_engine::shell_quote::shell_quote)
-                .collect::<Vec<_>>()
-                .join(" ");
-            assert!(
-                error.to_string().contains(&format!("`fallow {quoted}`")),
-                "{error}"
-            );
-            let parsed = parse_host_args(args(expected), &[]).unwrap();
-            let rejected = crate::global_option_support::rejected_option(
-                &parsed.root,
-                &parsed.matches,
-                resolve_format(&parsed.cli).output,
-                None,
-            );
-            assert_eq!(rejected, None, "{old}");
-        }
-        for (options, reason) in [
-            (
-                "--baseline b --fail-on-baseline-growth",
-                "Split the command",
-            ),
-            ("--ci", "FALLOW_FORMAT"),
-            ("--baseline-base HEAD", "already invalid in version 3"),
-        ] {
-            let args = format!("fallow check --impact-closure a {options}")
-                .split_whitespace()
-                .map(Into::into)
-                .collect();
-            let error = parse_host_args(args, &[]).err().unwrap().to_string();
-            assert!(
-                error.contains("`fallow check` was removed. Use `fallow dead-code`."),
-                "{error}"
-            );
-            assert!(error.contains(reason), "{error}");
-            assert!(
-                !error.contains("fallow dead-code --impact-closure"),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn affected_tests_hint_keeps_the_scope_decision_with_the_caller() {
-        let args = "fallow list --affected-tests --base HEAD --changed-workspaces HEAD"
-            .split_whitespace()
-            .map(Into::into)
-            .collect();
-        let error = parse_host_args(args, &[]).err().unwrap().to_string();
-        assert!(
-            error.contains("`fallow list` moved to `fallow project info`"),
-            "{error}"
-        );
-        assert!(error.contains("--workspace <NAME>"), "{error}");
-        assert!(
-            !error.contains("fallow project info --affected-tests"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn only_companion_installs_use_the_signed_sibling() {
-        for operation in ["setup", "cleanup"] {
-            let args = ["setup", "--root", "type-aware", "type-aware", operation].map(Into::into);
-            assert_eq!(companion_operation(&args), Some(3));
-        }
-        let args = ["setup", "type-aware", "status"].map(Into::into);
-        assert_eq!(companion_operation(&args), None);
-    }
-
-    #[test]
-    fn project_views_and_audit_modes_have_one_spelling() {
-        use clap::Parser as _;
-        for args in [
-            &["project", "info", "--boundaries"][..],
-            &["project", "info", "--workspaces"],
-            &["setup", "hooks", "gate-runtime", "probe"],
-            &["audit", "--brief", "--decisions"],
-            &["audit", "--max-decisions", "4"],
-        ] {
-            let error = Cli::try_parse_from(std::iter::once("fallow").chain(args.iter().copied()))
-                .err()
-                .unwrap();
-            assert_eq!(error.exit_code(), 2, "{args:?}");
-        }
-        for directory in ["boundaries", "workspaces", "suppressions", "impact"] {
-            Cli::try_parse_from(["fallow", "project", "info", directory]).unwrap();
-        }
-    }
-
-    #[test]
-    fn audit_cache_children_match_migration_and_hints() {
-        use crate::migrate::v4::{invocations, paths};
-        let row = paths::lookup("audit-cache").unwrap();
-        assert_eq!(row.children, &[("prune", "prune"), ("remove", "clear")]);
-        for (old, new) in row.children {
-            let before = format!("fallow audit-cache {old} --root remove");
-            let after = format!("fallow config cache {new} --root remove");
-            let argv = before.split_whitespace().map(Into::into).collect();
-            let error = parse_host_args(argv, &[]).err().unwrap();
-            assert_eq!(error.exit_code(), 2);
-            assert!(error.to_string().contains(&format!("`{after}`")));
-            assert_eq!(
-                invocations::rewrite_command(&before).text.as_deref(),
-                Some(after.as_str())
-            );
-            parse_host_args(after.split_whitespace().map(Into::into).collect(), &[]).unwrap();
-        }
-    }
-
-    #[test]
-    fn config_children_do_not_trigger_a_show_hint() {
-        let root = <Cli as clap::CommandFactory>::command();
-        let config = root.find_subcommand("config").unwrap();
-        for child in config.get_subcommands() {
-            let args = ["fallow", "config", child.get_name()].map(Into::into);
-            assert!(removed_command(&args, 1, false).is_none());
-        }
-    }
-
-    #[test]
-    fn public_top_level_commands() {
-        let root = crate::ext_dispatch::reference_command();
-        let mut names: Vec<_> = root
-            .get_subcommands()
-            .filter(|cmd| !cmd.is_hide_set())
-            .map(clap::Command::get_name)
-            .collect();
-        names.sort_unstable();
-        assert_eq!(
-            names.join(" "),
-            "architecture audit ci cloud config coverage dead-code doctor duplication explain feedback fix flags guard health init inspect license migrate mutation project report schema security setup similar-code telemetry trace viz watch"
-        );
-    }
-
-    #[test]
-    fn short_option_clusters_keep_root_values_separate_from_commands() {
-        for args in [&["-qr", "check", "review"][..], &["-qrcheck", "review"]] {
-            assert_eq!(
-                first_subcommand_token(argv(args)).as_deref(),
-                Some("review")
-            );
-        }
-    }
-
-    #[test]
-    fn subcommand_scan_matches_every_top_level_clap_option() {
-        let command = <Cli as clap::CommandFactory>::command();
-        for arg in command.get_arguments().filter(|arg| !arg.is_positional()) {
-            for flag in option_spellings(arg) {
-                if arg.get_action().takes_values() {
-                    assert!(
-                        first_subcommand_token(argv(&[&flag, "check", "dead-code"]))
-                            .as_deref()
-                            .and_then(crate::migrate::v4::paths::lookup)
-                            .is_none(),
-                        "{flag} takes a value, so `check` after it is that value"
-                    );
-                    assert!(
-                        first_subcommand_token(argv(&[&flag, "value", "check"]))
-                            .as_deref()
-                            .and_then(crate::migrate::v4::paths::lookup)
-                            .is_some(),
-                        "{flag} value check"
-                    );
-                } else {
-                    assert!(
-                        first_subcommand_token(argv(&[&flag, "check"]))
-                            .as_deref()
-                            .and_then(crate::migrate::v4::paths::lookup)
-                            .is_some(),
-                        "{flag} takes no value, so `check` after it is the subcommand"
-                    );
-                }
-            }
-        }
-    }
-}
+#[path = "cli_startup_tests.rs"]
+mod tests;

@@ -28,7 +28,7 @@ expression: body
     "provider": "github",
     "check_conclusion": "failure"
   },
-  "exit_code": 0,
+  "exit_code": 1,
   "type_aware": {
     "enabled": false,
     "version": null

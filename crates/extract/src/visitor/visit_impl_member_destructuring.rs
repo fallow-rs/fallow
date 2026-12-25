@@ -167,6 +167,11 @@ impl<'a> ModuleInfoExtractor {
     ) {
         let entries = pattern.entries();
         if let Some(BindingTarget::Class(class_name)) = self.resolve_bound_object_name(path) {
+            // The binding of an imported call result names the callee and not its
+            // class, so each key also resolves through the factory result.
+            for key in entries.iter().filter_map(|entry| entry.key.as_deref()) {
+                self.record_scoped_factory_member_access(path, key);
+            }
             let keys: Vec<_> = entries.iter().map(|entry| entry.key.clone()).collect();
             self.credit_destructured_class_members(&class_name, source, &keys, pattern.has_rest());
             self.record_nested_entries(&entries, Some(path), depth);
@@ -283,6 +288,7 @@ impl<'a> ModuleInfoExtractor {
             let Some(key) = entry.key.as_deref() else {
                 continue;
             };
+            self.record_scoped_factory_member_access(path, key);
             self.record_named_member_access(path, key);
             if let Some(nested) = entry.nested {
                 self.record_path_destructure(nested, &format!("{path}.{key}"), depth.nested());

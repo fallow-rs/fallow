@@ -4,10 +4,10 @@
 //! middleware, instrumentation, and metadata files as entry points.
 //! Parses next.config to extract pageExtensions and referenced dependencies.
 
-#[cfg(test)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{Plugin, PluginResult, UsedExportRule};
+use super::module_request::{module_request, push_local_module};
+use super::{Plugin, PluginResult, UsedExportRule, config_parser};
 
 const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
 
@@ -49,6 +49,7 @@ macro_rules! ui_route_segment_exports {
             "generateViewport",
             "instant",
             "prefetch",
+            "experimental_ppr",
             $($export,)*
         )
     };
@@ -232,6 +233,57 @@ fn config_dir_scope(config_path: &std::path::Path, root: &std::path::Path) -> Op
     Some(scope)
 }
 
+/// The options that name one module, which Next.js loads at build or run time.
+const CONFIG_MODULE_PATHS: &[&[&str]] = &[
+    &["images", "loaderFile"],
+    &["cacheHandler"],
+    &["experimental", "incrementalCacheHandlerPath"],
+];
+
+/// The options that hold one cache handler module for each cache name.
+const CACHE_HANDLERS_PATHS: &[&[&str]] = &[&["cacheHandlers"], &["experimental", "cacheHandlers"]];
+
+/// Credit the image loader and the cache handlers of the config.
+fn add_config_modules(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let mut modules: Vec<PathBuf> = CONFIG_MODULE_PATHS
+        .iter()
+        .filter_map(|path| ast.path(path))
+        .collect();
+    for path in CACHE_HANDLERS_PATHS {
+        modules.extend(ast.object_keys(path).iter().filter_map(|name| {
+            let handler: Vec<&str> = path.iter().copied().chain([name.as_str()]).collect();
+            ast.path(&handler)
+        }));
+    }
+    let config_dir = ast
+        .path
+        .parent()
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or(root);
+    for module in modules {
+        let module = config_parser::path_to_config_string(&module);
+        if let Some(package) = module_request(&module) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(package));
+        } else {
+            // Next.js joins `loaderFile` to the project directory, so a
+            // leading slash does not make the path absolute.
+            let is_filesystem_path = Path::new(&module).starts_with(root);
+            let relative = if is_filesystem_path {
+                module.as_str()
+            } else {
+                module.trim_start_matches('/')
+            };
+            push_local_module(result, config_dir, relative);
+        }
+    }
+}
+
 define_plugin!(
     struct NextJsPlugin => "nextjs",
     enablers: &["next"],
@@ -372,6 +424,8 @@ define_plugin!(
                 let dep = crate::resolve::extract_package_name(imp);
                 result.referenced_dependencies.push(dep);
             }
+
+            add_config_modules(&mut result, ast, root);
 
             // A fully static list replaces the default route patterns. A list with
             // a spread or a computed element only adds the extensions it shows,
@@ -748,6 +802,39 @@ mod tests {
     }
 
     #[test]
+    fn image_loader_and_cache_handlers_are_used_files() {
+        let root = std::env::temp_dir().join("fallow-next-modules");
+        let result = NextJsPlugin.resolve_fixture(
+            &root.join("next.config.mjs"),
+            r#"export default {
+                images: { loader: "custom", loaderFile: "/lib/image-loader.js" },
+                cacheHandler: "./cache/handler.js",
+                cacheHandlers: {
+                    default: require.resolve("./cache/default.js"),
+                    remote: "@acme/cache-handler",
+                },
+            };"#,
+            &root,
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("lib").join("image-loader.js"),
+                root.join("cache").join("handler.js"),
+                root.join("cache").join("default.js"),
+            ]
+        );
+        assert_eq!(result.referenced_dependencies, ["@acme/cache-handler"]);
+    }
+
+    #[test]
+    fn page_and_layout_credit_experimental_ppr() {
+        assert!(PAGE_EXPORTS.contains(&"experimental_ppr"));
+        assert!(LAYOUT_EXPORTS.contains(&"experimental_ppr"));
+        assert!(!ROUTE_EXPORTS.contains(&"experimental_ppr"));
+    }
+
+    #[test]
     fn resolve_config_page_extensions() {
         let source = r#"
             export default {
@@ -844,8 +931,9 @@ mod tests {
     #[test]
     fn resolve_config_page_extensions_replace_static_defaults() {
         let source = r#"
+            const routes = ["page.tsx"];
             export default {
-                pageExtensions: ["page.tsx", "mdx"]
+                pageExtensions: [...routes, "mdx"]
             };
         "#;
         let plugin = NextJsPlugin;
@@ -900,7 +988,7 @@ mod tests {
             r#"["mdx", `${prefix}.tsx`]"#,
         ] {
             let source = format!(
-                "const defaultExtensions = [\"tsx\", \"ts\"];\n\
+                "import {{ defaultExtensions }} from \"./extensions\";\n\
                  export default {{ pageExtensions: {page_extensions} }};"
             );
             let plugin = NextJsPlugin;
@@ -924,6 +1012,28 @@ mod tests {
                 "the readable extensions still add patterns: {page_extensions}: {:?}",
                 result.entry_patterns
             );
+        }
+    }
+
+    /// A list with a change that the reader cannot follow is not complete, so
+    /// it must not replace the defaults.
+    #[test]
+    fn resolve_config_page_extensions_with_unknown_changes_keep_static_defaults() {
+        for changes in [
+            "const alias = list; alias.push('tsx');",
+            "for (const extension of extra) list.push(extension);",
+            "list.splice(0, 1, 'tsx');",
+        ] {
+            let source = format!(
+                "const list = ['page.tsx']; list.push('mdx'); {changes}\n\
+                 export default {{ pageExtensions: list }};"
+            );
+            let result = NextJsPlugin.resolve_fixture(
+                Path::new("next.config.ts"),
+                &source,
+                Path::new("/project"),
+            );
+            assert!(!result.replace_entry_patterns, "{changes}");
         }
     }
 

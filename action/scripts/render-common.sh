@@ -6,7 +6,8 @@
 # Optional env: FALLOW_ARTIFACTS_DIR, FALLOW_RESULTS_FILE, FALLOW_ROOT,
 #   INPUT_ROOT, INPUT_CONFIG, INPUT_WORKSPACE,
 #   FALLOW_RENDER_PATH_PREFIX_SET,
-#   FALLOW_RENDER_PATH_PREFIX, FALLOW_DIFF_FILTER, and the mutation variables
+#   FALLOW_RENDER_PATH_PREFIX, FALLOW_DIFF_FILTER, FALLOW_DIFF_FILE,
+#   FALLOW_SCOPE_WHOLE_PROJECT, and the mutation variables
 #   of fallow_mutation_render_args (
 #   FALLOW_MUTATION_NOT_RUN, FALLOW_MUTATION_STATUS_FILE,
 #   FALLOW_MUTATION_RESULTS_FILE).
@@ -87,7 +88,14 @@ render_with_fallow() {
   args+=(${MUTATION_RENDER_ARGS[@]+"${MUTATION_RENDER_ARGS[@]}"})
   export FALLOW_DIFF_FILTER="${FALLOW_DIFF_FILTER:-added}"
   local render_status=0
-  fallow "${args[@]}" > "$output" 2> "$render_stderr" || render_status=$?
+  local diff_file="${FALLOW_DIFF_FILE:-}"
+  # The job can fail for a finding outside the diff when the analysis covers the
+  # whole project, so the comment lists all findings. A review comment needs a
+  # line of the diff.
+  if [ "$format" = pr-comment-github ] && [ "${FALLOW_SCOPE_WHOLE_PROJECT:-}" = true ]; then
+    diff_file=""
+  fi
+  FALLOW_DIFF_FILE="$diff_file" fallow "${args[@]}" > "$output" 2> "$render_stderr" || render_status=$?
   # Surface fallow's structured-error envelope before the shape check, so the
   # actual CLI message lands in the workflow log instead of a generic warning.
   if jq -e '.error == true' "$output" > /dev/null 2>&1; then

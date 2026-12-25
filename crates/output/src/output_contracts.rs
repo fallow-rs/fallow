@@ -102,6 +102,8 @@ pub enum ImpactOutput {
     Project(Box<crate::ImpactReport>),
     /// Type-aware impact for a single semantic symbol.
     SemanticSymbol(Box<fallow_types::semantic::SemanticSymbolImpact>),
+    /// Result of `fallow project impact enable|disable|default|reset --format json`.
+    Mutation(crate::ImpactMutationOutput),
 }
 
 /// Concrete review-brief wire envelope with every typed section filled in.

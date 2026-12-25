@@ -1,6 +1,6 @@
 {
   "files": {
-    ".fallowrc.json": "{\"ignorePatterns\":[\"**/*.test.ts\"],\"baselines\":{\"health\":\"state/health.json\",\"dead_code\":\"state/dead.json\",\"duplication\":\"state/clones.json\"},\"cache\":{\"dir\":\"state/cache\"}}\n",
+    ".fallowrc.json": "{\"ignorePatterns\":[\"**/*.test.ts\"],\"baselines\":{\"health\":\"state/health.json\",\"deadCode\":\"state/dead.json\",\"duplication\":\"state/clones.json\"},\"cache\":{\"dir\":\"state/cache\"}}\n",
     "package.json": "{\"scripts\":{\"check\":\"fallow --root packages/app\"}}\n",
     "packages/app/package.json": "{}\n"
   },
@@ -15,7 +15,8 @@
       "changes": [],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
-        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory."
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory.",
+        "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults."
       ],
       "exit_code": 0,
       "type_aware": {

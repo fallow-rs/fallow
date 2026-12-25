@@ -1,12 +1,15 @@
 //! Plan edits from a full analysis, validate approval, write and recheck.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::change_scope::PackageBaselineCache;
 use crate::fix_plan::{
     self, ConfigHost, FixSelection, PlanRequest, SkipReason, SkippedFile,
     catalog::CatalogFixSummary, confidence::*,
 };
+use crate::programmatic::analysis_context::cancelled_error_message;
 use crate::resolved_run::{ResolvedRun, Runnable, SessionAdjustments, SessionAdjustmentsFlags};
 use crate::workspace_scope::WorkspaceScope;
 use fallow_config::{OutputFormat, ResolvedConfig, ResolvedConfigFlags};
@@ -39,6 +42,55 @@ impl FixMode<'_> {
     }
     const fn is_approved(&self) -> bool {
         matches!(self, Self::Apply(_))
+    }
+}
+
+const GATE_OPEN: u8 = 0;
+const GATE_WRITING: u8 = 1;
+const GATE_STOPPED: u8 = 2;
+
+/// Decides one time whether a fix run writes its files or the host stops it.
+///
+/// A cancellation flag alone cannot tell the host whether files changed: the
+/// host can set it after the last check of the run and before the first
+/// write. Here the first caller of [`Self::begin_writes`] and [`Self::stop`]
+/// wins, and the other one gets `false`.
+#[derive(Debug, Default)]
+pub struct WriteGate(AtomicU8);
+
+impl WriteGate {
+    /// Claim the writes. `false` when the host stopped the run before.
+    pub fn begin_writes(&self) -> bool {
+        self.claim(GATE_WRITING)
+    }
+
+    /// Stop the run before its first write. `false` when the writes started
+    /// before: the run then writes each file of the plan.
+    #[must_use]
+    pub fn stop(&self) -> bool {
+        self.claim(GATE_STOPPED)
+    }
+
+    fn claim(&self, state: u8) -> bool {
+        self.0
+            .compare_exchange(GATE_OPEN, state, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+/// How a host stops a fix run. The command line has no such stop.
+#[derive(Clone, Copy, Default)]
+pub struct FixStop<'a> {
+    /// Stops the analysis at its next stage boundary.
+    pub cancellation: Option<&'a Arc<AtomicBool>>,
+    /// Stops the run before its first write.
+    pub write_gate: Option<&'a WriteGate>,
+}
+
+impl FixStop<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.cancellation
+            .is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
     }
 }
 
@@ -75,6 +127,8 @@ pub struct FixRequest<'a> {
     pub reload: &'a dyn Fn() -> Result<(ResolvedRun, ResolvedConfig), ProgrammaticError>,
     /// Verify candidates with the semantic companion when enabled.
     pub refine: fn(&ResolvedConfig, &mut AnalysisResults, bool) -> Result<(), ProgrammaticError>,
+    /// How the host stops the run.
+    pub stop: FixStop<'a>,
 }
 
 /// Owned records and counts for a fix report.
@@ -138,7 +192,13 @@ fn run_analyze(
     config: &ResolvedConfig,
     quiet: bool,
 ) -> Result<AnalyzedProject, ProgrammaticError> {
-    let session = run.open_session_adjusted(SessionAdjustments {
+    // The session walks the project before it gets the cancellation token.
+    if opts.stop.is_cancelled() {
+        return Err(cancelled_error_message(
+            "Fix cancelled before the analysis.",
+        ));
+    }
+    let mut session = run.open_session_adjusted(SessionAdjustments {
         rules: Some(config.rules.clone()),
         type_aware: Some(config.type_aware.clone()),
         flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
@@ -151,11 +211,20 @@ fn run_analyze(
         }),
         ..Default::default()
     });
+    if let Some(cancellation) = opts.stop.cancellation {
+        session = session.with_cancellation(Arc::clone(cancellation));
+    }
     let output_struct = run_dead_code(SessionDeadCode {
         session: &session,
         retention: DeadCodeRetention::Graph,
     })
-    .map_err(|e| ProgrammaticError::new(format!("Analysis error: {e}"), 2))?;
+    .map_err(|error| {
+        if error.is_cancelled() {
+            cancelled_error_message(error.message())
+        } else {
+            ProgrammaticError::new(format!("Analysis error: {error}"), 2)
+        }
+    })?;
     let diagnostics = session.current_workspace_diagnostics();
     let file_hashes = output_struct.file_hashes;
     let (results, graph_facts) = approval::checked_results(
@@ -269,7 +338,11 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
         }
     };
 
-    let outcome = commit_fix_plan(opts, plan, &mut fixes);
+    let Some(outcome) = commit_fix_plan(opts, plan, &mut fixes) else {
+        return Err(cancelled_error_message(
+            "Fix cancelled before the first write. No file was changed.",
+        ));
+    };
     if opts.mode.is_approved() && matches!(opts.output, OutputFormat::Human) {
         append_apply_messages(&fixes, &mut messages);
     }

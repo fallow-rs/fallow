@@ -249,7 +249,7 @@ fn read_journal(path: &Path, header: &JournalHeader, max_bytes: u64) -> ReadOutc
         }
         Ok(_) => {}
     }
-    let bytes = match std::fs::read(path) {
+    let bytes = match fallow_io::read_guard::read_regular_file(path) {
         Ok(bytes) => bytes,
         Err(error) => {
             return ReadOutcome::Unread(format!("the journal does not read ({error})"));
@@ -267,11 +267,14 @@ fn read_journal(path: &Path, header: &JournalHeader, max_bytes: u64) -> ReadOutc
         return ReadOutcome::Mismatch(JournalMismatch { differences });
     }
     // The last line for an id wins: a mutant that ran again after a key
-    // change appends a newer line.
+    // change appends a newer line. A last line with a status that is not final
+    // takes back the earlier result.
     let mut entries: FxHashMap<String, Line> = FxHashMap::default();
     for line in lines.filter_map(|line| serde_json::from_slice::<Line>(line).ok()) {
         if is_final(line.status) {
             entries.insert(line.id.clone(), line);
+        } else {
+            entries.remove(&line.id);
         }
     }
     let mut entries: Vec<Line> = entries.into_values().collect();
@@ -525,6 +528,27 @@ impl Journal {
         self.write_error.lock().ok().and_then(|error| error.clone())
     }
 
+    fn write_line(&self, line: &Line) {
+        let Ok(mut text) = serde_json::to_string(line) else {
+            return;
+        };
+        text.push('\n');
+        let Ok(mut file) = self.file.lock() else {
+            return;
+        };
+        let Some(handle) = file.as_mut() else {
+            return;
+        };
+        if let Err(error) = handle
+            .write_all(text.as_bytes())
+            .and_then(|()| handle.sync_data())
+        {
+            *file = None;
+            drop(file);
+            self.note_write_error(format!("cannot append to the journal: {error}"));
+        }
+    }
+
     fn note_write_error(&self, error: String) {
         if let Ok(mut first) = self.write_error.lock() {
             first.get_or_insert(error);
@@ -575,7 +599,7 @@ impl OutcomeJournal for Journal {
     }
 
     fn append(&self, mutant_id: &str, key: &str, result: &CachedResult) {
-        let line = Line {
+        self.write_line(&Line {
             id: mutant_id.to_owned(),
             key: key.to_owned(),
             status: result.status,
@@ -583,25 +607,19 @@ impl OutcomeJournal for Journal {
             kill_matrix_complete: result.kill_matrix_complete,
             killed_by: result.killed_by.clone(),
             duration_ms: result.duration_ms,
-        };
-        let Ok(mut text) = serde_json::to_string(&line) else {
-            return;
-        };
-        text.push('\n');
-        let Ok(mut file) = self.file.lock() else {
-            return;
-        };
-        let Some(handle) = file.as_mut() else {
-            return;
-        };
-        if let Err(error) = handle
-            .write_all(text.as_bytes())
-            .and_then(|()| handle.sync_data())
-        {
-            *file = None;
-            drop(file);
-            self.note_write_error(format!("cannot append to the journal: {error}"));
-        }
+        });
+    }
+
+    fn retract(&self, mutant_id: &str, key: &str) {
+        self.write_line(&Line {
+            id: mutant_id.to_owned(),
+            key: key.to_owned(),
+            status: MutantStatus::Pending,
+            killing_tests: Vec::new(),
+            kill_matrix_complete: false,
+            killed_by: None,
+            duration_ms: None,
+        });
     }
 }
 

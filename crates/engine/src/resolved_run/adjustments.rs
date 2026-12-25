@@ -18,6 +18,9 @@ fallow_types::flag_set! {
         FEATURE_FLAGS_REQUESTED,
         /// Collect security facts for mutation analysis.
         SECURITY_FACTS_REQUESTED,
+        /// Use the default test files of `mutation.runner` when the analysis
+        /// finds no test file.
+        DEFAULT_TEST_FILES,
         /// Collect call facts for shallow directory analysis.
         CALL_FACTS_REQUESTED,
         /// Include cascading findings.
@@ -52,6 +55,9 @@ pub struct SessionAdjustments {
     pub duplication: Option<DuplicationConfig>,
     /// Rule packs and their source paths for a rule pack test.
     pub rule_packs: Option<(Vec<RulePackDef>, Vec<PathBuf>)>,
+    /// The runner config file of a mutation run. It wins over the
+    /// `mutation.runnerConfig` config key.
+    pub runner_config: Option<String>,
     /// The side of a comparison.
     pub analysis_snapshot: Option<AnalysisSnapshot>,
 }
@@ -87,6 +93,9 @@ impl SessionAdjustments {
             config.rule_pack_sources = sources;
             config.production_excluded_files = fallow_config::ProductionExcludedFiles::default();
         }
+        if self.runner_config.is_some() {
+            config.mutation.runner_config = self.runner_config;
+        }
         if let Some(snapshot) = self.analysis_snapshot {
             config.analysis_snapshot = snapshot;
         }
@@ -102,6 +111,9 @@ impl SessionAdjustments {
                 SECURITY_FACTS_REQUESTED: self
                     .flags
                     .contains(SessionAdjustmentsFlags::SECURITY_FACTS_REQUESTED),
+                DEFAULT_TEST_FILES: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::DEFAULT_TEST_FILES),
                 CALL_FACTS_REQUESTED: self
                     .flags
                     .contains(SessionAdjustmentsFlags::CALL_FACTS_REQUESTED),

@@ -136,24 +136,40 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
 /// the single failure line (for example, how to list findings when a failing
 /// health view omitted the findings section).
 pub fn print_exit_reason_with_hint(reason: &ExitReason<'_>, extra_hint: Option<&str>) {
-    if !reason.quiet && matches!(reason.output, fallow_config::OutputFormat::Human) {
-        return;
-    }
-    if let Some(mut line) = crate::report::gate_outcome_text::exit_reason_line(
-        reason.gates,
-        reason.code,
-        reason.fail_on_findings,
-        reason.own_lines,
-    ) {
-        if let Some(hint) = extra_hint {
-            line.push(' ');
-            line.push_str(hint);
-        }
+    if let Some(line) =
+        format_exit_reason_line(reason, extra_hint, crate::requests::run_incomplete())
+    {
         eprintln!(
             "{}",
             crate::report::human_status_line(crate::report::HumanStatus::Failure, line)
         );
     }
+}
+
+fn format_exit_reason_line(
+    reason: &ExitReason<'_>,
+    extra_hint: Option<&str>,
+    run_incomplete: bool,
+) -> Option<String> {
+    // An incomplete comparison or an unwritten report file elevates the process exit code to 2 in `lib.rs`,
+    // so an `Exit code 1` gate line on stderr would contradict the actual exit.
+    if run_incomplete {
+        return None;
+    }
+    if !reason.quiet && matches!(reason.output, fallow_config::OutputFormat::Human) {
+        return None;
+    }
+    let mut line = crate::report::gate_outcome_text::exit_reason_line(
+        reason.gates,
+        reason.code,
+        reason.fail_on_findings,
+        reason.own_lines,
+    )?;
+    if let Some(hint) = extra_hint {
+        line.push(' ');
+        line.push_str(hint);
+    }
+    Some(line)
 }
 
 #[cfg(test)]
@@ -660,5 +676,27 @@ mod tests {
             Some(&GateOutcome::measured(GateStatus::Fail, true, 50.0, 75.0))
         );
         assert!(both.fails_run());
+    }
+
+    #[test]
+    fn exit_reason_line_is_suppressed_when_the_run_is_incomplete() {
+        let mut gates = GateOutcomes::new();
+        gates.insert(
+            GateName::ErrorSeverityFindings,
+            GateOutcome::new(GateStatus::Fail, true),
+        );
+        let reason = ExitReason {
+            gates: Some(&gates),
+            code: 1,
+            fail_on_findings: false,
+            quiet: true,
+            output: fallow_config::OutputFormat::Json,
+            own_lines: &[],
+        };
+
+        let normal = format_exit_reason_line(&reason, None, false)
+            .expect("normal gate failure prints an exit reason line");
+        assert!(normal.contains("Exit code 1"));
+        assert_eq!(format_exit_reason_line(&reason, None, true), None);
     }
 }

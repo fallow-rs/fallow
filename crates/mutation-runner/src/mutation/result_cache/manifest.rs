@@ -52,7 +52,7 @@ const UNREAD_FIELDS: [&str; 13] = [
 /// through a specifier that does not name it. A missing manifest gives
 /// [`ABSENT`].
 pub fn manifest_hash(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = fallow_io::read_guard::read_regular_file(path) else {
         return ABSENT.to_owned();
     };
     let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {

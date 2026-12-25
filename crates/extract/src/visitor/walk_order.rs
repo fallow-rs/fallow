@@ -49,27 +49,30 @@ impl ModuleInfoExtractor {
                 if !self.binding_is_ambiguous(&binding) {
                     continue;
                 }
+                self.member_accesses.push(MemberAccess { object, member });
             } else {
-                match self.expand_typed_property_compound(&object, None) {
-                    TypedPropertyExpansion::Resolved(terminal, _, _) => {
-                        self.member_accesses.push(MemberAccess {
-                            object: terminal,
-                            member: member.clone(),
-                        });
-                    }
-                    TypedPropertyExpansion::CrossModule {
-                        type_name,
-                        property_path,
-                        ..
-                    } => self.record_typed_property_member_fact(
-                        type_name,
-                        property_path,
-                        member.clone(),
-                    ),
-                    TypedPropertyExpansion::Opaque => {}
-                }
+                self.credit_class_path_member(object, member);
             }
-            self.member_accesses.push(MemberAccess { object, member });
         }
+    }
+
+    /// Credit a member read on a class path. A path such as `Ctx.admin` also
+    /// credits the class of the property `admin` of the type `Ctx`.
+    pub(super) fn credit_class_path_member(&mut self, object: String, member: String) {
+        match self.expand_typed_property_compound(&object, None) {
+            TypedPropertyExpansion::Resolved(terminal, _, _) => {
+                self.member_accesses.push(MemberAccess {
+                    object: terminal,
+                    member: member.clone(),
+                });
+            }
+            TypedPropertyExpansion::CrossModule {
+                type_name,
+                property_path,
+                ..
+            } => self.record_typed_property_member_fact(type_name, property_path, member.clone()),
+            TypedPropertyExpansion::Opaque => {}
+        }
+        self.member_accesses.push(MemberAccess { object, member });
     }
 }

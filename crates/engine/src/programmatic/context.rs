@@ -15,10 +15,18 @@ pub struct AnalysisContext {
     pub pool: rayon::ThreadPool,
     /// Placed patch, if any.
     pub diff: Option<DiffIndex>,
+    /// The text that `diff` came from, as read.
+    pub diff_text: Option<String>,
     /// Disposition of the requested diff.
     pub diff_request: Option<RequestOutcome>,
     /// Whether this call skips cached results.
     pub no_cache: bool,
+}
+
+/// A patch and the text that it came from.
+struct ReadDiff {
+    index: DiffIndex,
+    text: String,
 }
 
 impl AnalysisContext {
@@ -41,7 +49,7 @@ pub fn resolve_context(options: &AnalysisOptions) -> ProgrammaticResult<Analysis
     validate_analysis_option_shape(options)?;
     let root = resolve_analysis_root(options.root.as_deref())?;
     validate_analysis_config_path(options.config_path.as_deref())?;
-    let threads = options.threads.unwrap_or_else(default_threads);
+    let threads = resolve_programmatic_threads(options.threads);
     let pool = crate::thread_pool::worker_pool_builder(threads)
         .build()
         .map_err(|err| {
@@ -49,23 +57,39 @@ pub fn resolve_context(options: &AnalysisOptions) -> ProgrammaticResult<Analysis
                 .with_code("FALLOW_THREAD_POOL_INIT_FAILED")
                 .with_context("analysis.threads")
         })?;
-    let (diff, diff_request) = resolve_diff(options, &root)?;
+    let (read, diff_request) = resolve_diff(options, &root)?;
+    let (diff, diff_text) = read.map(|read| (read.index, read.text)).unzip();
     Ok(AnalysisContext {
         root,
         pool,
         diff,
+        diff_text,
         diff_request,
         no_cache: options.no_cache,
     })
 }
 
 fn validate_analysis_option_shape(options: &AnalysisOptions) -> ProgrammaticResult<()> {
-    if options.threads == Some(0) {
-        return Err(
-            ProgrammaticError::new("`threads` must be greater than 0", 2)
-                .with_code("FALLOW_INVALID_THREADS")
-                .with_context("analysis.threads"),
-        );
+    match options.threads {
+        Some(0) => {
+            return Err(
+                ProgrammaticError::new("`threads` must be greater than 0", 2)
+                    .with_code("FALLOW_INVALID_THREADS")
+                    .with_context("analysis.threads"),
+            );
+        }
+        Some(n) if n > crate::thread_pool::MAX_THREADS => {
+            return Err(ProgrammaticError::new(
+                format!(
+                    "`threads` must be at most {} (got {n})",
+                    crate::thread_pool::MAX_THREADS
+                ),
+                2,
+            )
+            .with_code("FALLOW_INVALID_THREADS")
+            .with_context("analysis.threads"));
+        }
+        _ => {}
     }
     if options.workspace.is_some() && options.changed_workspaces.is_some() {
         return Err(ProgrammaticError::new(
@@ -127,8 +151,15 @@ pub fn validate_analysis_config_path(config_path: Option<&Path>) -> Programmatic
     Ok(())
 }
 
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+fn resolve_programmatic_threads(requested: Option<usize>) -> usize {
+    resolve_programmatic_threads_with_host(requested, crate::resolved_run::available_threads())
+}
+
+fn resolve_programmatic_threads_with_host(
+    requested: Option<usize>,
+    host_parallelism: usize,
+) -> usize {
+    crate::thread_pool::resolve_worker_threads_with_host(requested, host_parallelism)
 }
 
 /// Resolve the call's diff from its two sources, which fail differently.
@@ -142,9 +173,9 @@ fn default_threads() -> usize {
 fn resolve_diff(
     options: &AnalysisOptions,
     root: &Path,
-) -> ProgrammaticResult<(Option<DiffIndex>, Option<RequestOutcome>)> {
+) -> ProgrammaticResult<(Option<ReadDiff>, Option<RequestOutcome>)> {
     if let Some(path) = options.diff_file.as_deref() {
-        let index = load_explicit_diff_file(path, root)?;
+        let ReadDiff { index, text } = load_explicit_diff_file(path, root)?;
         let label = format!("diffFile {}", path.display());
         return Ok(
             match crate::diff_source::place_diff(
@@ -155,7 +186,7 @@ fn resolve_diff(
             ) {
                 Ok(index) => {
                     let request = diff_applied(label, &index);
-                    (Some(index), Some(request))
+                    (Some(ReadDiff { index, text }), Some(request))
                 }
                 Err(stand_down) => {
                     let (reason, message) = stand_down.into_parts();
@@ -178,7 +209,7 @@ fn resolve_diff(
 
 /// Load and place an ambient diff the way the CLI loads `$FALLOW_DIFF_FILE`,
 /// with the same label, so both routes publish the same outcome object.
-fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Option<RequestOutcome>) {
+fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<ReadDiff>, Option<RequestOutcome>) {
     let abs = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -187,16 +218,17 @@ fn load_ambient_diff_file(path: &Path, root: &Path) -> (Option<DiffIndex>, Optio
     let label = format!("$FALLOW_DIFF_FILE {}", abs.display());
     let placed = crate::diff_source::read_diff_file(&abs, &label).and_then(|text| {
         crate::diff_source::place_diff(
-            DiffIndex::from_unified_diff(&text),
+            crate::diff_source::parse_diff(&text, &label)?,
             root,
             &crate::diff_source::diff_base_candidates(root),
             &label,
         )
+        .map(|index| ReadDiff { index, text })
     });
     match placed {
-        Ok(index) => {
-            let request = diff_applied(label, &index);
-            (Some(index), Some(request))
+        Ok(diff) => {
+            let request = diff_applied(label, &diff.index);
+            (Some(diff), Some(request))
         }
         Err(stand_down) => {
             let (reason, message) = stand_down.into_parts();
@@ -217,7 +249,8 @@ fn diff_applied(label: String, index: &DiffIndex) -> RequestOutcome {
     )
 }
 
-fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffIndex> {
+/// Read and parse an explicit patch. The caller still places its paths.
+fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<ReadDiff> {
     if path == Path::new("-") {
         return Err(ProgrammaticError::new(
             "`diff_file` does not support stdin; pass a file path",
@@ -270,5 +303,65 @@ fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffI
         .with_code("FALLOW_INVALID_DIFF_FILE")
         .with_context("analysis.diffFile")
     })?;
-    Ok(DiffIndex::from_unified_diff(&text))
+    let index = DiffIndex::from_unified_diff(&text);
+    if index.is_unreadable() {
+        return Err(ProgrammaticError::new(
+            format!(
+                "diff file is not a complete unified diff: {}",
+                abs.display()
+            ),
+            2,
+        )
+        .with_code("FALLOW_INVALID_DIFF_FILE")
+        .with_help("regenerate the file with plain `git diff`")
+        .with_context("analysis.diffFile"));
+    }
+    Ok(ReadDiff { index, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thread_pool::MAX_THREADS;
+
+    #[test]
+    fn resolve_context_rejects_zero_threads_before_allocating_pool() {
+        let options = AnalysisOptions {
+            threads: Some(0),
+            ..AnalysisOptions::default()
+        };
+        let err = resolve_context(&options)
+            .err()
+            .expect("zero threads must be rejected");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_INVALID_THREADS"));
+        assert_eq!(err.context.as_deref(), Some("analysis.threads"));
+        assert_eq!(err.exit_code, 2);
+    }
+
+    #[test]
+    fn resolve_context_rejects_threads_above_ceiling_before_allocating_pool() {
+        let options = AnalysisOptions {
+            threads: Some(MAX_THREADS + 1),
+            ..AnalysisOptions::default()
+        };
+        let err = resolve_context(&options)
+            .err()
+            .expect("257 threads must be rejected");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_INVALID_THREADS"));
+        assert_eq!(err.context.as_deref(), Some("analysis.threads"));
+        assert_eq!(err.exit_code, 2);
+        assert!(err.message.contains("256"), "{}", err.message);
+        assert!(err.message.contains("257"), "{}", err.message);
+    }
+
+    #[test]
+    fn default_programmatic_threads_bounds_simulated_300_core_host() {
+        assert_eq!(
+            resolve_programmatic_threads_with_host(None, 300),
+            MAX_THREADS
+        );
+        assert_eq!(resolve_programmatic_threads_with_host(None, 0), 1);
+        assert_eq!(resolve_programmatic_threads_with_host(None, 8), 8);
+        assert_eq!(resolve_programmatic_threads_with_host(Some(4), 300), 4);
+    }
 }

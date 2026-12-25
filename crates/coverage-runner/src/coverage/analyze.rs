@@ -1,30 +1,24 @@
 //! `fallow coverage analyze` implementation.
 
 use crate::coverage::RunContextFlags;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, PlannedAnalysis};
-use fallow_cov_protocol::function_identity_id;
-use fallow_engine::source::inventory::{
-    InventoryComplexity, InventoryEntry, walk_source_with_complexity,
-};
+use fallow_config::OutputFormat;
 use fallow_types::cloud::{CloudCommand, cloud_api_key_missing_message};
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::coverage::cloud_client::{
     CloudError, CloudNeverCalledSource, CloudRequest, CloudRuntimeContext, CloudRuntimeFunction,
     CloudRuntimeProvenance, CloudRuntimeWarning, CloudTrackingState, fetch_runtime_context,
 };
 use crate::coverage::cloud_join::{
-    CloudMergeEntries, UnmatchedCloudFunction, cap_for_incomplete_join, collect_cloud_merge_entries,
+    CloudMergeEntries, UnmatchedCloudFunction, collect_cloud_merge_entries,
 };
 
-use crate::coverage::upload_inventory::extension_supported;
+use crate::coverage::cloud_safety::{CloudDecision, capped_warning, cloud_is_actionable};
 use crate::coverage::{RunContext, cloud_rows};
-use crate::health::optimization_target::StaticCost;
 use crate::{
     error::{emit_error, emit_input_error},
     exit_codes::exit_invalid_input,
@@ -46,7 +40,14 @@ pub use args::{AnalyzeArgs, AnalyzeArgsFlags};
 
 #[path = "analyze_run.rs"]
 mod static_run;
-use static_run::{command_run, local_health_inputs, run_static_analysis, static_run};
+use static_run::{command_run, local_health_inputs};
+
+#[path = "analyze_static_index.rs"]
+mod static_index;
+use static_index::build_static_index;
+#[cfg(test)]
+pub(super) use static_index::index_static_function;
+pub(super) use static_index::{StaticFunctionInfo, StaticIndex};
 
 pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
     if let Err(message) = validate_output_format(ctx.output) {
@@ -66,6 +67,9 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
         return emit_input_error(super::cloud_client::ENVIRONMENT_UNSUPPORTED, ctx.output);
     }
     if cloud {
+        if let Err(message) = validate_cloud_local_only_flags(args) {
+            return emit_input_error(&message, ctx.output);
+        }
         return run_cloud(args, ctx);
     }
 
@@ -85,7 +89,7 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
 /// command does not yet implement; falling through to the JSON serializer
 /// would silently mislead consumers expecting SARIF or markdown. Reject them
 /// explicitly so the user gets an actionable error instead.
-fn validate_output_format(output: OutputFormat) -> Result<(), String> {
+pub(super) fn validate_output_format(output: OutputFormat) -> Result<(), String> {
     match output {
         OutputFormat::Json | OutputFormat::Human => Ok(()),
         OutputFormat::Compact
@@ -98,10 +102,36 @@ fn validate_output_format(output: OutputFormat) -> Result<(), String> {
         | OutputFormat::ReviewGitlab
         | OutputFormat::Badge
         | OutputFormat::GithubAnnotations
-        | OutputFormat::GithubSummary => Err(format!(
-            "fallow coverage analyze only supports --format json or --format human (got {output:?}). Use `fallow coverage analyze --format json` and pipe to your own converter for {output:?}."
-        )),
+        | OutputFormat::GithubSummary => {
+            let label = output.flag_label();
+            Err(format!(
+                "fallow coverage analyze only supports --format json or --format human (got {label}). Use `fallow coverage analyze --format json` and pipe to your own converter for {label}."
+            ))
+        }
     }
+}
+
+pub(super) fn validate_cloud_local_only_flags(args: &AnalyzeArgs) -> Result<(), String> {
+    let mut unsupported = Vec::new();
+    if args.min_observation_volume.is_some() {
+        unsupported.push("--min-observation-volume");
+    }
+    if args.low_traffic_threshold.is_some() {
+        unsupported.push("--low-traffic-threshold");
+    }
+    if unsupported.is_empty() {
+        return Ok(());
+    }
+    let verb = if unsupported.len() == 1 { "is" } else { "are" };
+    let noun = if unsupported.len() == 1 {
+        "this flag"
+    } else {
+        "these flags"
+    };
+    Err(format!(
+        "{} {verb} only supported with --runtime-coverage <path> (local captures), not --cloud. Remove {noun} to analyze cloud runtime coverage.",
+        unsupported.join(" and ")
+    ))
 }
 
 fn run_local(path: &Path, args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
@@ -278,388 +308,8 @@ pub(super) fn emit_cloud_error(err: &CloudError, output: OutputFormat) -> ExitCo
     emit_error(err.message(), err.exit_code(), output)
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct StaticFunctionInfo {
-    pub(super) path: PathBuf,
-    pub(super) name: String,
-    pub(super) start_line: u32,
-    pub(super) end_line: u32,
-    pub(super) static_used: bool,
-    /// `Some(true)` when production mode dropped the only files that reference
-    /// this function, so `static_used` reads `false` purely because the test,
-    /// story, or fixture side of the tree is missing from the graph.
-    /// `Some(false)` when both graphs were built and no such reference exists,
-    /// `None` when the run was not filtered and there is no second answer.
-    pub(super) test_only_reference: Option<bool>,
-    pub(super) cyclomatic: u32,
-    /// Static cost inputs for the hot-path optimization target. `None` when
-    /// the source inventory carried no complexity for the function.
-    pub(super) cost: Option<StaticCost>,
-    pub(super) caller_count: u32,
-    pub(super) owner_count: Option<u32>,
-    /// Cross-surface join key (`fallow:fn:<hash>`) computed over the
-    /// repo-relative `path`. Agrees with the static-inventory producer's
-    /// `stable_id` for the same function, so a cloud function carrying a
-    /// `stable_id` joins here directly.
-    pub(super) stable_id: String,
-    /// Content digest of the function's full-span source slice
-    /// (`FunctionComplexity.source_hash`). Stable across line moves, so a
-    /// finding built from this function carries a line-move-immune key for
-    /// baseline suppression.
-    pub(super) source_hash: Option<String>,
-    /// Whether `name` is the callee this function was passed to
-    /// (`arr.map(cb)` -> `map`) rather than a declared or bound name. The
-    /// runtime instrumenter names callbacks that way, so the join key reads
-    /// like a declaration while the source has no declaration to point at;
-    /// the verdict copy says "callback passed to X" instead.
-    pub(super) is_callback: bool,
-}
-
-#[derive(Default)]
-pub(super) struct StaticIndex {
-    by_key: FxHashMap<(String, String, u32), StaticFunctionInfo>,
-    pub(super) by_path_name: FxHashMap<(String, String), Vec<StaticFunctionInfo>>,
-    /// Stable-id join tier: the strongest match, tried before
-    /// `(path, name, line)` and the fuzzy line fallback.
-    by_stable_id: FxHashMap<String, StaticFunctionInfo>,
-    /// Positional join tier, keyed by `(path, start_line)` and deliberately
-    /// name-free. Runtime instrumentation names a function from its
-    /// surroundings (an anonymous callback takes the callee's name, an
-    /// accessor keeps its `get`/`set` prefix), so a name comparison drops
-    /// exactly the callback-heavy, high-traffic functions. Position is the
-    /// part both sides agree on.
-    by_path_line: FxHashMap<(String, u32), Vec<StaticFunctionInfo>>,
-    /// File name to repo-relative paths, used to rebase a runtime path that
-    /// carries a container or bundle prefix onto the local tree.
-    paths_by_file_name: FxHashMap<String, Vec<String>>,
-    /// Repo-relative path to the repo-relative paths of its direct importers.
-    pub(super) importers: FxHashMap<String, Vec<String>>,
-}
-
-/// The static index uses the dead-code production mode of the command.
-fn build_static_index(ctx: &RunContext<'_>, production: bool) -> Result<StaticIndex, ExitCode> {
-    let command = command_run(ctx, production)?;
-    let production = *command.production(PlannedAnalysis::DeadCode).value();
-    // Production mode drops test, spec, story, and fixture files from
-    // discovery, so an export that only a test references reads as statically
-    // unused and, with zero production invocations, as safe to delete. A
-    // second unfiltered run answers "is anything left referencing it", which
-    // separates a genuinely dead export from a test-only one. It runs only in
-    // production mode, where the first answer is the ambiguous one.
-    let full_tree = if production {
-        let full = static_run(ctx, Some(false))?;
-        Some(UnusedStaticSets::from_analysis(
-            &run_static_analysis(&full, ctx.output)?.artifacts,
-        ))
-    } else {
-        None
-    };
-    let run = run_static_analysis(&command, ctx.output)?;
-    let analysis_output = &run.artifacts;
-    let Some(modules) = analysis_output.modules.as_deref() else {
-        return Err(emit_input_error(
-            "analysis failed: engine did not retain parsed modules",
-            ctx.output,
-        ));
-    };
-    let Some(files) = analysis_output.files.as_deref() else {
-        return Err(emit_input_error(
-            "analysis failed: engine did not retain discovered files",
-            ctx.output,
-        ));
-    };
-    let file_paths: FxHashMap<_, _> = files.iter().map(|file| (file.id, &file.path)).collect();
-    let codeowners = crate::codeowners::CodeOwners::load(
-        run.session.root(),
-        run.session.config().codeowners.as_deref(),
-    )
-    .ok();
-    Ok(build_index_from_analysis(
-        run.session.root(),
-        modules,
-        analysis_output,
-        &file_paths,
-        codeowners.as_ref(),
-        full_tree.as_ref(),
-    ))
-}
-
-fn build_index_from_analysis(
-    root: &Path,
-    modules: &[fallow_types::extract::ModuleInfo],
-    analysis_output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
-    file_paths: &FxHashMap<fallow_types::discover::FileId, &PathBuf>,
-    codeowners: Option<&crate::codeowners::CodeOwners>,
-    full_tree: Option<&UnusedStaticSets>,
-) -> StaticIndex {
-    let reachability = Reachability {
-        analysed: UnusedStaticSets::from_analysis(analysis_output),
-        full_tree,
-    };
-    let mut out = StaticIndex::default();
-    let graph = analysis_output.graph.as_ref();
-    let mut walked = Vec::with_capacity(modules.len());
-    for module in modules {
-        let Some(path) = file_paths.get(&module.file_id) else {
-            continue;
-        };
-        let rel = normalize_runtime_path(path.strip_prefix(root).unwrap_or(path));
-        let sources = graph.map_or(&[][..], |g| g.direct_importers(module.file_id));
-        let caller_count = u32::try_from(sources.len()).unwrap_or(u32::MAX);
-        let importers = sources.iter().filter_map(|id| file_paths.get(id));
-        let importers =
-            importers.map(|p| normalize_runtime_path(p.strip_prefix(root).unwrap_or(p)));
-        out.importers.insert(rel.clone(), importers.collect());
-        let owner_count = codeowners.map(|co| co.owner_count_of(Path::new(&rel)).unwrap_or(0));
-        for function in &module.complexity {
-            let info = static_function_info(
-                function,
-                path.as_path(),
-                &rel,
-                &reachability,
-                caller_count,
-                owner_count,
-            );
-            index_static_function(&mut out, &rel, info);
-        }
-        walked.push(ModuleIndexContext {
-            path: (*path).clone(),
-            rel,
-            caller_count,
-            owner_count,
-        });
-    }
-    index_instrumenter_functions(&mut out, &walked, &reachability);
-    out
-}
-
-/// The per-file facts the instrumenter-name pass needs after the complexity
-/// pass has consumed the parsed module.
-struct ModuleIndexContext {
-    /// Absolute path of the file on disk, re-read by the inventory walker.
-    path: PathBuf,
-    /// Repo-relative posix path, the one the identity hash is taken over.
-    rel: String,
-    caller_count: u32,
-    owner_count: Option<u32>,
-}
-
-/// Index every function the runtime instrumenter would name, on top of the
-/// complexity pass.
-///
-/// The health/complexity pass enumerates declarations, so a callback passed to
-/// a call (`sqliteTable("t", {}, (table) => [...])`, `.references(() => ...)`,
-/// `rows.map(...)`), an object-literal method, and an accessor never enter the
-/// index. A cloud row for one of those carries the instrumenter's name, so it
-/// has nothing to join against and the hottest functions in a service are
-/// dropped from `findings` and `hot_paths`. The inventory walker already
-/// reproduces `oxc-coverage-instrument`'s naming for exactly this contract, so
-/// walking the same files with it closes the gap on the identity the cloud
-/// stores. Complexity-pass entries win every collision; only identities the
-/// first pass never produced are added.
-fn index_instrumenter_functions(
-    out: &mut StaticIndex,
-    contexts: &[ModuleIndexContext],
-    reachability: &Reachability<'_>,
-) {
-    let per_file: Vec<Vec<StaticFunctionInfo>> = contexts
-        .par_iter()
-        .map(|context| instrumenter_functions_for_file(context, reachability))
-        .collect();
-    for (context, functions) in contexts.iter().zip(per_file) {
-        for info in functions {
-            if out.by_stable_id.contains_key(&info.stable_id) {
-                continue;
-            }
-            index_static_function(out, &context.rel, info);
-        }
-    }
-}
-
-/// Walk one file with the inventory walker and build static info for every
-/// function it names. A file the walker cannot parse, or cannot read, yields
-/// nothing: the complexity-pass entries for it stay as they are.
-fn instrumenter_functions_for_file(
-    context: &ModuleIndexContext,
-    reachability: &Reachability<'_>,
-) -> Vec<StaticFunctionInfo> {
-    if !extension_supported(&context.path) {
-        return Vec::new();
-    }
-    let Ok(source) = std::fs::read_to_string(&context.path) else {
-        return Vec::new();
-    };
-    let (entries, complexity) = walk_source_with_complexity(&context.path, &source);
-    entries
-        .into_iter()
-        .map(|entry| {
-            // Complexity pairs by `source_hash`; an entry without one has no metrics.
-            let hash = entry.source_hash.as_deref();
-            let metrics = hash.and_then(|hash| complexity.get(hash)).copied();
-            instrumenter_function_info(entry, metrics, context, reachability)
-        })
-        .collect()
-}
-
-/// Build a `StaticFunctionInfo` for one inventory entry.
-fn instrumenter_function_info(
-    entry: InventoryEntry,
-    metrics: Option<InventoryComplexity>,
-    context: &ModuleIndexContext,
-    reachability: &Reachability<'_>,
-) -> StaticFunctionInfo {
-    let static_used =
-        reachability
-            .analysed
-            .function_is_used(&context.path, &entry.name, entry.line);
-    let stable_id = function_identity_id(&context.rel, &entry.name, entry.line);
-    let test_only_reference = reachability
-        .full_tree
-        .map(|full| !static_used && full.function_is_used(&context.path, &entry.name, entry.line));
-    StaticFunctionInfo {
-        path: PathBuf::from(&context.rel),
-        name: entry.name,
-        start_line: entry.line,
-        end_line: entry.end_line,
-        static_used,
-        test_only_reference,
-        cyclomatic: metrics.map_or(0, |metrics| u32::from(metrics.cyclomatic)),
-        cost: metrics.map(|metrics| StaticCost {
-            cognitive: metrics.cognitive,
-            cyclomatic: metrics.cyclomatic,
-            // `end_line` is inclusive, as in the complexity pass.
-            line_count: entry.end_line.saturating_sub(entry.line).saturating_add(1),
-        }),
-        caller_count: context.caller_count,
-        owner_count: context.owner_count,
-        stable_id,
-        source_hash: entry.source_hash,
-        is_callback: entry.is_callback,
-    }
-}
-
-/// Per-file sets of statically-unused files and exports, used to flag whether a
-/// function is reachable in the static graph.
-struct UnusedStaticSets {
-    files: FxHashSet<PathBuf>,
-    export_names: FxHashMap<PathBuf, FxHashSet<String>>,
-    export_lines: FxHashMap<PathBuf, FxHashSet<u32>>,
-}
-
-impl UnusedStaticSets {
-    fn from_analysis(
-        analysis_output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
-    ) -> Self {
-        let files: FxHashSet<PathBuf> = analysis_output
-            .results
-            .unused_files
-            .iter()
-            .map(|file| file.file.path.clone())
-            .collect();
-        let mut export_names: FxHashMap<PathBuf, FxHashSet<String>> = FxHashMap::default();
-        let mut export_lines: FxHashMap<PathBuf, FxHashSet<u32>> = FxHashMap::default();
-        for finding in &analysis_output.results.unused_exports {
-            let export = &finding.export;
-            export_names
-                .entry(export.path.clone())
-                .or_default()
-                .insert(export.export_name.clone());
-            export_lines
-                .entry(export.path.clone())
-                .or_default()
-                .insert(export.line);
-        }
-        Self {
-            files,
-            export_names,
-            export_lines,
-        }
-    }
-
-    fn function_is_used(&self, path: &Path, name: &str, line: u32) -> bool {
-        !self.files.contains(path)
-            && !self
-                .export_names
-                .get(path)
-                .is_some_and(|names| names.contains(name))
-            && !self
-                .export_lines
-                .get(path)
-                .is_some_and(|lines| lines.contains(&line))
-    }
-}
-
-/// The reachability answers a function is scored against: the sets the run's
-/// own analysis produced, plus the unfiltered sets when that analysis applied
-/// the production file filter.
-struct Reachability<'a> {
-    analysed: UnusedStaticSets,
-    full_tree: Option<&'a UnusedStaticSets>,
-}
-
-/// Build a `StaticFunctionInfo` for one extracted function.
-fn static_function_info(
-    function: &fallow_types::extract::FunctionComplexity,
-    path: &Path,
-    rel: &str,
-    reachability: &Reachability<'_>,
-    caller_count: u32,
-    owner_count: Option<u32>,
-) -> StaticFunctionInfo {
-    let static_used =
-        reachability
-            .analysed
-            .function_is_used(path, function.identity_name(), function.line);
-    StaticFunctionInfo {
-        path: PathBuf::from(rel),
-        name: function.identity_name().to_owned(),
-        start_line: function.line,
-        end_line: function.line.saturating_add(function.line_count),
-        static_used,
-        test_only_reference: reachability.full_tree.map(|full| {
-            !static_used && full.function_is_used(path, function.identity_name(), function.line)
-        }),
-        cyclomatic: u32::from(function.cyclomatic),
-        cost: Some(StaticCost {
-            cognitive: function.cognitive,
-            cyclomatic: function.cyclomatic,
-            line_count: function.line_count,
-        }),
-        caller_count,
-        owner_count,
-        stable_id: function_identity_id(rel, function.identity_name(), function.line),
-        source_hash: function.source_hash.clone(),
-        // The complexity pass only enumerates declarations and bindings, so
-        // nothing it produces is a callee-named callback.
-        is_callback: false,
-    }
-}
-
-/// Insert a function's static info into every lookup tier of the index.
-pub(super) fn index_static_function(out: &mut StaticIndex, rel: &str, info: StaticFunctionInfo) {
-    out.by_key.insert(
-        (rel.to_string(), info.name.clone(), info.start_line),
-        info.clone(),
-    );
-    out.by_stable_id
-        .insert(info.stable_id.clone(), info.clone());
-    out.by_path_line
-        .entry((rel.to_string(), info.start_line))
-        .or_default()
-        .push(info.clone());
-    let file_name = path_file_name(rel).to_owned();
-    let paths = out.paths_by_file_name.entry(file_name).or_default();
-    if !paths.iter().any(|path| path == rel) {
-        paths.push(rel.to_string());
-    }
-    out.by_path_name
-        .entry((rel.to_string(), info.name.clone()))
-        .or_default()
-        .push(info);
-}
-
 /// Last `/`-separated segment of an already normalized path.
-fn path_file_name(path: &str) -> &str {
+pub(super) fn path_file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -684,6 +334,7 @@ pub(super) fn merge_cloud_snapshot(
         local_structure,
         join,
         capped_findings,
+        evidence_capped_findings,
     } = collect_cloud_merge_entries(snapshot, static_index, min_invocations_hot);
 
     sort_cloud_runtime_entries(&mut findings, &mut hot_paths);
@@ -701,6 +352,7 @@ pub(super) fn merge_cloud_snapshot(
     if let Some(warning) = join.warning(capped_findings) {
         warnings.push(warning);
     }
+    warnings.extend(capped_warning(evidence_capped_findings));
     let trust_output = cloud_runtime_trust_output(snapshot);
 
     let mut report = RuntimeCoverageReport {
@@ -758,9 +410,9 @@ struct RuntimeTrustOutput {
 
 fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOutput {
     let functions_tracked = snapshot.summary.functions_tracked;
-    let functions_untracked = snapshot.summary.functions_untracked;
-    let fallback_actionable = functions_tracked > 0;
-    let actionable = snapshot.actionable.unwrap_or(fallback_actionable);
+    let (displayed_observed, displayed_untracked) =
+        super::partial_capture::displayed_capture_counts(snapshot);
+    let actionable = cloud_is_actionable(snapshot);
     let (actionability_reason, actionability_verdict) = if actionable {
         (None, None)
     } else {
@@ -783,8 +435,8 @@ fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOut
         actionability_verdict,
         provenance: cloud_runtime_provenance(
             snapshot.provenance.as_ref(),
-            functions_tracked,
-            functions_untracked,
+            displayed_observed,
+            displayed_untracked,
         ),
     }
 }
@@ -845,7 +497,10 @@ pub(super) fn cloud_observation_days(
     snapshot: &CloudRuntimeContext,
     function: &CloudRuntimeFunction,
 ) -> u32 {
-    if function.period_tracking_state.is_some() {
+    if function
+        .period_tracking_state
+        .is_some_and(|state| state != CloudTrackingState::Unknown)
+    {
         return snapshot.window.period_days;
     }
     snapshot
@@ -868,10 +523,8 @@ pub(super) fn cloud_finding(
     function: &CloudRuntimeFunction,
     local: &StaticFunctionInfo,
     observation_days: u32,
-    join_incomplete: bool,
+    (verdict, confidence, invocations): CloudDecision,
 ) -> RuntimeCoverageFinding {
-    let (verdict, confidence, invocations) =
-        cap_for_incomplete_join(cloud_finding_decision(function, local), join_incomplete);
     RuntimeCoverageFinding {
         id: stable_runtime_id("prod", &local.path, &local.name, local.start_line),
         stable_id: Some(local.stable_id.clone()),
@@ -891,14 +544,20 @@ pub(super) fn cloud_finding(
             observation_days,
             deployments_observed: cloud_rows::deployments_observed(function),
         },
-        actions: cloud_rows::with_period_reason(
-            function,
-            runtime_actions(
+        actions: {
+            let base_actions = runtime_actions(
                 verdict,
                 local.test_only_reference == Some(true),
                 local.is_callback.then_some(local.name.as_str()),
-            ),
-        ),
+            );
+            if function.period_tracking_state == Some(CloudTrackingState::Unknown) {
+                let mut normalized = function.clone();
+                normalized.period_tracking_state = None;
+                cloud_rows::with_period_reason(&normalized, base_actions)
+            } else {
+                cloud_rows::with_period_reason(function, base_actions)
+            }
+        },
         // The cloud-join path (analyze --cloud) does not carry the window
         // trace_count + thresholds here, so it omits the #321 discriminator
         // block; that surface's discriminator contract is #328 territory.
@@ -977,14 +636,17 @@ pub(super) fn importance_reason(
 pub(super) fn cloud_finding_decision(
     function: &CloudRuntimeFunction,
     local: &StaticFunctionInfo,
-) -> (
-    RuntimeCoverageVerdict,
-    RuntimeCoverageConfidence,
-    Option<u64>,
-) {
+) -> CloudDecision {
     match function.tracking_state {
         CloudTrackingState::NeverCalled => match function.never_called_source {
             CloudNeverCalledSource::RuntimeObserved => {
+                if function.period_tracking_state == Some(CloudTrackingState::Unknown) {
+                    return (
+                        RuntimeCoverageVerdict::ReviewRequired,
+                        RuntimeCoverageConfidence::Low,
+                        Some(0),
+                    );
+                }
                 let review = local.static_used || local.test_only_reference == Some(true);
                 let (verdict, confidence) = cloud_rows::runtime_observed_decision(function, review);
                 (verdict, confidence, Some(0))
@@ -1064,6 +726,14 @@ fn cloud_warnings(
             ),
         });
     }
+    if let Some(raw) = snapshot.unrecognized_confidence_cap() {
+        warnings.push(RuntimeCoverageMessage {
+            code: "cloud_confidence_cap_unrecognized".to_owned(),
+            message: format!(
+                "This fallow version cannot read the cloud confidence cap {raw}. It caps the confidence at low and gives no safe_to_delete verdict. Update fallow to apply the exact cap."
+            ),
+        });
+    }
     dedupe_warnings(warnings)
 }
 
@@ -1081,15 +751,16 @@ fn dedupe_warnings(warnings: Vec<RuntimeCoverageMessage>) -> Vec<RuntimeCoverage
 
 fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCoverageCaptureQuality> {
     let has_data = snapshot.summary.functions_tracked > 0
+        || snapshot.summary.functions_hit > 0
+        || snapshot.summary.functions_unhit > 0
         || snapshot.summary.functions_untracked > 0
         || snapshot.summary.trace_count > 0
         || snapshot.summary.deployments_seen > 0;
     if !has_data {
         return None;
     }
-    let tracked = snapshot.summary.functions_tracked;
-    let untracked = snapshot.summary.functions_untracked;
-    let total = tracked.saturating_add(untracked);
+    let (observed, untracked) = super::partial_capture::displayed_capture_counts(snapshot);
+    let total = observed.saturating_add(untracked);
     let untracked_ratio_percent = if total == 0 {
         0.0
     } else {
@@ -1099,19 +770,21 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     Some(RuntimeCoverageCaptureQuality {
         window_seconds: u64::from(snapshot.window.period_days).saturating_mul(86_400),
         instances_observed: None,
-        lazy_parse_warning: untracked_ratio_percent > 30.0,
+        lazy_parse_warning: snapshot.capture_policy.is_none() && untracked_ratio_percent > 30.0,
         untracked_ratio_percent,
     })
 }
 
+use super::cloud_join::MatchTier;
+
 pub(super) fn match_cloud_function(
     function: &CloudRuntimeFunction,
     static_index: &StaticIndex,
-) -> Option<StaticFunctionInfo> {
+) -> Option<(StaticFunctionInfo, MatchTier)> {
     if let Some(stable_id) = function.stable_id.as_deref()
         && let Some(info) = static_index.by_stable_id.get(stable_id)
     {
-        return Some(info.clone());
+        return Some((info.clone(), MatchTier::Exact));
     }
     let path = resolve_function_path(function, static_index)?.to_owned();
     let line = function.start_line.or(function.line_number)?;
@@ -1131,68 +804,108 @@ pub(super) fn match_cloud_function(
                 "stable_id present on both sides but diverged; matched by path/name/line"
             );
         }
-        return Some(info.clone());
+        return Some((info.clone(), MatchTier::Exact));
     }
     if let Some(info) = static_index
         .by_path_name
         .get(&(path.clone(), function.function_name.clone()))
         .and_then(|candidates| nearest_cloud_candidate(candidates, line, function.end_line))
     {
-        return Some(info);
+        return Some((info, MatchTier::Exact));
     }
     static_index
         .by_path_line
         .get(&(path, line))
-        .and_then(|candidates| positional_cloud_candidate(candidates, function.end_line))
+        .and_then(|candidates| {
+            super::cloud_join::positional_cloud_candidate(
+                candidates,
+                &function.function_name,
+                function.end_line,
+            )
+        })
 }
 
-/// Find the repo-relative path of a cloud function in the static index.
-///
-/// A newer cloud sends `repo_path`: the runtime path with the proven runtime
-/// prefix removed. When the checkout has that exact path, it is the answer.
-/// Otherwise, and for an older cloud without the field, the suffix match on
-/// the runtime path is the fallback.
+/// Find the repo-relative path of a cloud function in the static index. Two
+/// equally good local files are left unmatched rather than guessed.
 pub(super) fn resolve_function_path<'index>(
     function: &CloudRuntimeFunction,
     static_index: &'index StaticIndex,
 ) -> Option<&'index str> {
-    if let Some(repo_path) = function
+    match local_path_candidates(function, static_index).paths[..] {
+        [path] => Some(path),
+        _ => None,
+    }
+}
+
+/// The local files that a cloud function can come from.
+#[derive(Debug, Default)]
+pub(super) struct LocalPathCandidates<'index> {
+    /// One path, or each path of a tie.
+    pub(super) paths: Vec<&'index str>,
+    /// Whether the path itself shows that no other service of the repository
+    /// can have sent the row.
+    pub(super) proven: bool,
+}
+
+/// Rebase the path of a cloud function onto the repo-relative paths of the
+/// static index.
+///
+/// A newer cloud sends `repo_path`: the runtime path with the proven runtime
+/// prefix removed. When the checkout has that exact path, it is the answer.
+/// Otherwise, and for an older cloud without the field, the runtime path is
+/// whatever the process saw: a containerized service reports `/app/src/a.ts`,
+/// a bundled worker reports a path below its output root. An equal local path
+/// wins. Without one, a local path is a candidate when one path is a
+/// segment-wise suffix of the other, and the longest such overlap wins.
+///
+/// In a monorepo, each service can run from `/app`. A path that lost a prefix,
+/// or that is absolute, therefore does not prove which service sent the row.
+pub(super) fn local_path_candidates<'index>(
+    function: &CloudRuntimeFunction,
+    static_index: &'index StaticIndex,
+) -> LocalPathCandidates<'index> {
+    let exact = |path: &str| {
+        let candidates = static_index.paths_by_file_name.get(path_file_name(path))?;
+        candidates.iter().find(|candidate| *candidate == path)
+    };
+    let repo_path = function
         .repo_path
         .as_deref()
         .map(|path| normalize_runtime_path(Path::new(path)))
-        .filter(|path| !path.is_empty())
-        && let Some(found) = static_index
-            .paths_by_file_name
-            .get(path_file_name(&repo_path))
-            .and_then(|candidates| candidates.iter().find(|candidate| **candidate == repo_path))
-    {
-        return Some(found.as_str());
+        .filter(|path| !path.is_empty());
+    if let Some(found) = repo_path.as_deref().and_then(exact) {
+        return LocalPathCandidates {
+            paths: vec![found],
+            proven: true,
+        };
     }
+    let is_relative = repo_path.is_none() && !function.file_path.starts_with(['/', '\\']);
     let runtime_path = normalize_runtime_path(Path::new(&function.file_path));
-    resolve_cloud_path(static_index, &runtime_path)
+    if let Some(found) = exact(&runtime_path) {
+        return LocalPathCandidates {
+            paths: vec![found],
+            proven: is_relative,
+        };
+    }
+    suffix_path_candidates(static_index, &runtime_path, is_relative)
 }
 
-/// Rebase a runtime file path onto the repo-relative path the static index is
-/// keyed by.
-///
-/// A runtime path is whatever the process saw: a containerized service reports
-/// `/app/src/a.ts`, a bundled worker reports a path below its output root. None
-/// of those equal the repo-relative path, so comparing the full string drops
-/// every function in the file. Candidates are looked up by file name and
-/// accepted when one path is a segment-wise suffix of the other; the longest
-/// such overlap wins, and a tie between two different local files is left
-/// unmatched rather than guessed.
-fn resolve_cloud_path<'index>(
+fn suffix_path_candidates<'index>(
     static_index: &'index StaticIndex,
     runtime_path: &str,
-) -> Option<&'index str> {
-    let candidates = static_index
+    is_relative: bool,
+) -> LocalPathCandidates<'index> {
+    let Some(same_file_name) = static_index
         .paths_by_file_name
-        .get(path_file_name(runtime_path))?;
+        .get(path_file_name(runtime_path))
+    else {
+        return LocalPathCandidates::default();
+    };
     let runtime_segments: Vec<&str> = runtime_path.split('/').filter(|s| !s.is_empty()).collect();
-    let mut best: Option<(&str, usize)> = None;
-    let mut tied = false;
-    for candidate in candidates {
+    let mut paths = Vec::new();
+    let mut best_overlap = 0;
+    let mut matches = 0;
+    for candidate in same_file_name {
         let candidate_segments: Vec<&str> =
             candidate.split('/').filter(|s| !s.is_empty()).collect();
         let overlap = candidate_segments.len().min(runtime_segments.len());
@@ -1201,61 +914,18 @@ fn resolve_cloud_path<'index>(
         {
             continue;
         }
-        match best {
-            None => {
-                best = Some((candidate.as_str(), overlap));
-                tied = false;
-            }
-            Some((_, current)) if overlap > current => {
-                best = Some((candidate.as_str(), overlap));
-                tied = false;
-            }
-            Some((_, current)) if overlap == current => tied = true,
-            Some(_) => {}
+        matches += 1;
+        if overlap > best_overlap {
+            best_overlap = overlap;
+            paths.clear();
+        }
+        if overlap == best_overlap {
+            paths.push(candidate.as_str());
         }
     }
-    if tied {
-        None
-    } else {
-        best.map(|(path, _)| path)
-    }
-}
-
-/// Pick the one static function that starts on the runtime function's line.
-///
-/// Reached only after the name tiers missed, so the name is known to disagree.
-/// A single candidate on the line is that function; several mean nested
-/// definitions opening on one line, and the end line breaks the tie when the
-/// runtime reported one. Anything still ambiguous stays unmatched.
-fn positional_cloud_candidate(
-    candidates: &[StaticFunctionInfo],
-    end_line: Option<u32>,
-) -> Option<StaticFunctionInfo> {
-    if let [only] = candidates {
-        return Some(only.clone());
-    }
-    let end_line = end_line?;
-    let mut best: Option<(&StaticFunctionInfo, u32)> = None;
-    let mut tied = false;
-    for candidate in candidates {
-        let distance = candidate.end_line.abs_diff(end_line);
-        match best {
-            None => {
-                best = Some((candidate, distance));
-                tied = false;
-            }
-            Some((_, current)) if distance < current => {
-                best = Some((candidate, distance));
-                tied = false;
-            }
-            Some((_, current)) if distance == current => tied = true,
-            Some(_) => {}
-        }
-    }
-    if tied {
-        None
-    } else {
-        best.map(|(candidate, _)| candidate.clone())
+    LocalPathCandidates {
+        paths,
+        proven: is_relative && matches == 1 && best_overlap == runtime_segments.len(),
     }
 }
 
@@ -1393,7 +1063,13 @@ fn print_runtime_report(
     args: &AnalyzeArgs,
 ) -> ExitCode {
     match ctx.output {
-        OutputFormat::Human => print_runtime_human(report, elapsed, args, ctx.root),
+        OutputFormat::Human => print_runtime_human(
+            report,
+            elapsed,
+            args,
+            ctx.root,
+            ctx.flags.contains(RunContextFlags::QUIET),
+        ),
         _ => print_runtime_json(
             report,
             elapsed,
@@ -1503,7 +1179,10 @@ fn dir_contains_source_map(dir: &Path, depth: usize) -> bool {
 /// cases (it uploads maps for the current commit), so one hint covers both. The
 /// hint is human-only: JSON consumers already get the structured
 /// `coverage_unresolved` warning in `report.warnings`.
-fn source_map_upload_hint(warnings: &[RuntimeCoverageMessage], root: &Path) -> Option<String> {
+pub(super) fn source_map_upload_hint(
+    warnings: &[RuntimeCoverageMessage],
+    root: &Path,
+) -> Option<String> {
     if !warnings
         .iter()
         .any(|warning| warning.code.as_str() == "coverage_unresolved")
@@ -1521,6 +1200,7 @@ fn print_runtime_human(
     elapsed: std::time::Duration,
     args: &AnalyzeArgs,
     root: &Path,
+    quiet: bool,
 ) -> ExitCode {
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
@@ -1539,7 +1219,9 @@ fn print_runtime_human(
     if let Some(hint) = source_map_upload_hint(&report.warnings, root) {
         outln!("{hint}");
     }
-    eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
+    if !quiet {
+        eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
+    }
     ExitCode::SUCCESS
 }
 
@@ -1611,10 +1293,13 @@ fn print_runtime_importance(report: &RuntimeCoverageReport, display_limit: usize
 pub(super) mod tests {
     use super::*;
     use crate::coverage::RunContextFlags;
+    use crate::health::optimization_target::StaticCost;
+    use fallow_cov_protocol::function_identity_id;
     use fallow_output::{
         RuntimeCoverageBlastRadiusEntry, RuntimeCoverageCostBasis, RuntimeCoverageImportanceEntry,
     };
     use fallow_output::{RuntimeCoverageReportVerdict, RuntimeCoverageRiskBand};
+    use std::path::PathBuf;
 
     #[test]
     fn analyze_args_debug_masks_api_key() {
@@ -1699,7 +1384,8 @@ pub(super) mod tests {
         let error = validate_output_format(OutputFormat::Sarif)
             .expect_err("sarif should be rejected for coverage analyze");
         assert!(error.contains("only supports --format json or --format human"));
-        assert!(error.contains("Sarif"));
+        assert!(error.contains("sarif"));
+        assert!(!error.contains("Sarif"));
     }
 
     #[test]
@@ -1910,7 +1596,9 @@ pub(super) mod tests {
         let static_index = static_index_with(vec![static_info("src/api.ts", "handler", 10, 20)]);
         let function = cloud_function("src/api.ts", "handler", Some(12), Some(12), Some(22));
 
-        let matched = match_cloud_function(&function, &static_index).expect("nearby line matches");
+        let (matched, tier) =
+            match_cloud_function(&function, &static_index).expect("nearby line matches");
+        assert_eq!(tier, MatchTier::Exact);
         assert_eq!(matched.start_line, 10);
         assert_eq!(matched.end_line, 20);
     }
@@ -1957,24 +1645,26 @@ export const register = (app: { get: (path: string, handler: () => string) => vo
 };
 ";
 
+    const FIXTURE_PACKAGE_JSON: &str = r#"{"name":"fixture","version":"0.0.0","type":"module"}"#;
+
     fn fixture_static_index(source: &str) -> (tempfile::TempDir, StaticIndex) {
-        fixture_static_index_at("src/db/file-client.ts", source)
+        fixture_static_index_at(&[("src/db/file-client.ts", source)], FIXTURE_PACKAGE_JSON)
     }
 
-    fn fixture_static_index_at(
-        relative_path: &str,
-        source: &str,
+    /// Static index of a project that holds `files` and this `package.json`.
+    pub fn fixture_static_index_at(
+        files: &[(&str, &str)],
+        package_json: &str,
     ) -> (tempfile::TempDir, StaticIndex) {
         let dir = tempfile::TempDir::new().expect("temp dir should be created");
-        let file = dir.path().join(relative_path);
-        std::fs::create_dir_all(file.parent().expect("fixture path should have a parent"))
-            .expect("fixture directory should be created");
-        std::fs::write(&file, source).expect("fixture source should be written");
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"name":"fixture","version":"0.0.0","type":"module"}"#,
-        )
-        .expect("package.json should be written");
+        for (relative_path, source) in files {
+            let file = dir.path().join(relative_path);
+            std::fs::create_dir_all(file.parent().expect("fixture path should have a parent"))
+                .expect("fixture directory should be created");
+            std::fs::write(&file, source).expect("fixture source should be written");
+        }
+        std::fs::write(dir.path().join("package.json"), package_json)
+            .expect("package.json should be written");
         let config_path = None;
         let ctx = RunContext {
             root: dir.path(),
@@ -1989,6 +1679,31 @@ export const register = (app: { get: (path: string, handler: () => string) => vo
         };
         let index = build_static_index(&ctx, false).expect("static index should build");
         (dir, index)
+    }
+
+    /// The instrumenter gives a function the line of its name, and the unused
+    /// functions have the line of the `function` keyword.
+    #[test]
+    fn a_multiline_unused_export_stays_unused_at_the_line_of_its_name() {
+        let (_dir, index) = fixture_static_index_at(
+            &[
+                (
+                    "src/index.ts",
+                    "import { used } from './helpers';\nused();\n",
+                ),
+                (
+                    "src/helpers.ts",
+                    "export function\n  orphan() {\n  return 1;\n}\nexport function\n  used() {\n  return 2;\n}\n",
+                ),
+            ],
+            r#"{"name":"fixture","version":"0.0.0","type":"module","main":"src/index.ts"}"#,
+        );
+        for (name, line, static_used) in [("orphan", 2, false), ("used", 6, true)] {
+            let info = &index.by_stable_id[&function_identity_id("src/helpers.ts", name, line)];
+            assert_eq!(info.static_used, static_used, "{name}");
+            let cost = info.cost.as_ref().expect("a function has a cost");
+            assert_eq!(cost.line_count, 4, "{name}");
+        }
     }
 
     /// A module with three exports: one only a test file references, one the
@@ -2251,8 +1966,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn instrumenter_named_callbacks_and_members_match_on_stable_id() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let functions = vec![
             schema_cloud_function("references", 20, 20, 27),
             schema_cloud_function("sqliteTable", 22, 22, 25),
@@ -2315,8 +2032,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn instrumenter_functions_count_lines_like_the_complexity_pass() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let expected = [
             ("references", 20, 1),
             ("createStore", 25, 11),
@@ -2341,8 +2060,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn cold_callback_verdict_copy_points_at_the_call_site() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let mut cold = schema_cloud_function("references", 20, 20, 0);
         cold.tracking_state = CloudTrackingState::NeverCalled;
         cold.never_called_source = CloudNeverCalledSource::RuntimeObserved;
@@ -2403,29 +2124,34 @@ export const createStore = (rows: string[]) => {
     }
 
     #[test]
-    fn resolve_cloud_path_rebases_container_prefix() {
+    fn resolve_function_path_rebases_container_prefix() {
         let static_index =
             static_index_with(vec![static_info("src/db/file-client.ts", "run", 1, 4)]);
 
+        let resolve = |path: &str| {
+            let function = cloud_function(path, "run", Some(1), Some(1), Some(4));
+            resolve_function_path(&function, &static_index)
+        };
         assert_eq!(
-            resolve_cloud_path(&static_index, "app/src/db/file-client.ts"),
+            resolve("app/src/db/file-client.ts"),
             Some("src/db/file-client.ts")
         );
         assert_eq!(
-            resolve_cloud_path(&static_index, "src/db/file-client.ts"),
+            resolve("src/db/file-client.ts"),
             Some("src/db/file-client.ts")
         );
-        assert_eq!(resolve_cloud_path(&static_index, "app/other.ts"), None);
+        assert_eq!(resolve("app/other.ts"), None);
     }
 
     #[test]
-    fn resolve_cloud_path_rejects_two_equally_deep_local_files() {
+    fn resolve_function_path_rejects_two_equally_deep_local_files() {
         let static_index = static_index_with(vec![
             static_info("packages/api/src/index.ts", "run", 1, 4),
             static_info("packages/web/src/index.ts", "run", 1, 4),
         ]);
 
-        assert_eq!(resolve_cloud_path(&static_index, "app/src/index.ts"), None);
+        let function = cloud_function("app/src/index.ts", "run", Some(1), Some(1), Some(4));
+        assert_eq!(resolve_function_path(&function, &static_index), None);
     }
 
     #[test]
@@ -2447,7 +2173,9 @@ export const createStore = (rows: string[]) => {
         ]);
         let function = cloud_function("src/api.ts", "then", Some(10), Some(10), Some(14));
 
-        let matched = match_cloud_function(&function, &static_index).expect("end line breaks tie");
+        let (matched, tier) =
+            match_cloud_function(&function, &static_index).expect("end line breaks tie");
+        assert_eq!(tier, MatchTier::UncertainPositional);
         assert_eq!(matched.end_line, 14);
     }
 
@@ -2948,55 +2676,6 @@ export const createStore = (rows: string[]) => {
         }
     }
 
-    fn unresolved_warning() -> Vec<RuntimeCoverageMessage> {
-        vec![RuntimeCoverageMessage {
-            code: "coverage_unresolved".to_owned(),
-            message: "100% of runtime functions with attempted source resolution could not be mapped to source. No source maps were uploaded for this commit.".to_owned(),
-        }]
-    }
-
-    #[test]
-    fn upload_hint_absent_without_coverage_unresolved_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("dist")).unwrap();
-        std::fs::write(dir.path().join("dist").join("app.js.map"), "{}").unwrap();
-        // A different warning code must not trigger the hint even with local maps.
-        let warnings = vec![RuntimeCoverageMessage {
-            code: "no_runtime_data".to_owned(),
-            message: "no data".to_owned(),
-        }];
-        assert!(source_map_upload_hint(&warnings, dir.path()).is_none());
-    }
-
-    #[test]
-    fn upload_hint_names_the_build_dir_holding_maps() {
-        let dir = tempfile::tempdir().unwrap();
-        let chunks = dir.path().join(".next").join("static").join("chunks");
-        std::fs::create_dir_all(&chunks).unwrap();
-        std::fs::write(chunks.join("main.js.map"), "{}").unwrap();
-        let hint = source_map_upload_hint(&unresolved_warning(), dir.path()).expect("hint");
-        assert!(
-            hint.contains("fallow coverage upload-source-maps --dir .next"),
-            "{hint}"
-        );
-    }
-
-    #[test]
-    fn upload_hint_absent_when_unresolved_but_no_local_maps() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(source_map_upload_hint(&unresolved_warning(), dir.path()).is_none());
-    }
-
-    #[test]
-    fn source_map_scan_skips_node_modules() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("dist").join("node_modules").join("pkg");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(nested.join("vendor.js.map"), "{}").unwrap();
-        // The only .map lives under node_modules, which the scan skips.
-        assert!(source_map_upload_hint(&unresolved_warning(), dir.path()).is_none());
-    }
-
     #[test]
     fn cloud_finding_decision_keeps_code_called_in_an_earlier_deployment() {
         let unused = static_info("src/db.ts", "applyPragmas", 10, 20);
@@ -3017,23 +2696,6 @@ export const createStore = (rows: string[]) => {
             cloud_finding_decision(&function, &unused).0,
             RuntimeCoverageVerdict::SafeToDelete
         );
-    }
-
-    #[test]
-    fn cloud_observation_days_reads_the_real_evidence_span() {
-        let mut snapshot = cloud_context(1, 0);
-        snapshot.window.period_days = 30;
-        let mut function = cloud_function("src/a.ts", "a", Some(1), Some(1), Some(2));
-        assert_eq!(cloud_observation_days(&snapshot, &function), 30);
-
-        snapshot.evidence_window = Some(crate::coverage::cloud_client::CloudEvidenceWindow {
-            observed_hours: 2.9,
-            deployments_in_period: None,
-        });
-        assert_eq!(cloud_observation_days(&snapshot, &function), 1);
-
-        function.period_tracking_state = Some(CloudTrackingState::NeverCalled);
-        assert_eq!(cloud_observation_days(&snapshot, &function), 30);
     }
 
     #[test]

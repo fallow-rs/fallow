@@ -3,6 +3,10 @@
 # Run: bash ci/tests/run.sh
 
 set -o pipefail
+# A Git hook sets these variables. The Git commands of the fixtures would then
+# change the repository of the caller.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"
@@ -150,6 +154,10 @@ while read -r setting hint; do
   fi
 done <<'INPUTS'
 FALLOW_DUPES_MODE=false .fallowrc duplication.mode
+FALLOW_DUPES_MODE=strict .fallowrc duplication.mode: "exact"
+FALLOW_DUPES_MODE=mild .fallowrc duplication.mode: "exact"
+FALLOW_DUPES_MODE=weak duplication.normalization.ignoreStringValues: true
+FALLOW_DUPES_MODE=semantic duplication.normalization.consistentIdentifiers: false
 FALLOW_MIN_TOKENS=false .fallowrc duplication.minTokens
 FALLOW_MIN_LINES=false .fallowrc duplication.minLines
 FALLOW_THRESHOLD=false .fallowrc duplication.threshold
@@ -316,11 +324,22 @@ cat > "$RANGE_BIN/npm" <<SH
 if [ "\$1" = "prefix" ] && [ "\$2" = "-g" ]; then
   printf '%s\\n' "$RANGE_PREFIX"
 fi
+if [ "\$1" = "install" ] && [ -n "\${STUB_NPM_LOG:-}" ]; then
+  printf '%s\\n' "\$*" >> "\$STUB_NPM_LOG"
+fi
 exit 0
 SH
 cat > "$RANGE_BIN/fallow" <<'SH'
 #!/usr/bin/env bash
+if [ -n "${STUB_FALLOW_RAW_VERSION+set}" ]; then
+  printf '%b' "$STUB_FALLOW_RAW_VERSION"
+  exit "${STUB_FALLOW_VERSION_EXIT:-0}"
+fi
 echo "fallow ${STUB_FALLOW_VERSION:-4.44.1}"
+if [ -n "${STUB_FALLOW_VERIFIED_LINE:-}" ]; then
+  printf '%s\n' "$STUB_FALLOW_VERIFIED_LINE"
+fi
+exit "${STUB_FALLOW_VERSION_EXIT:-0}"
 SH
 cat > "$RANGE_BIN/curl" <<'SH'
 #!/usr/bin/env bash
@@ -382,6 +401,64 @@ for version in 3.9.0 5.0.0; do
     fi
   done
 done
+
+# Two-line npm launcher --version output (with trailing verified: line) must
+# pass for v4 (including prerelease and build suffixes), install the matching
+# sidecar, write clean semver to fallow-version-spec, and produce the
+# major-version diagnostic for v3 and v5.
+for v4_ver in 4.44.1 4.1.2-rc-hotfix.1 4.1.2+ci.7; do
+  rm -f "$INSTALL_TMP/npm-sidecar.log"
+  OUT=$(STUB_FALLOW_VERSION="$v4_ver" \
+    STUB_FALLOW_VERIFIED_LINE="verified: yes (cache hit at /example/.fallow-verified); fallow ${v4_ver} signed" \
+    STUB_NPM_LOG="$INSTALL_TMP/npm-sidecar.log" \
+    PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/range" FALLOW_VERSION="" FALLOW_TYPE_AWARE=true \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  cmd_status=$?
+  if [ "$cmd_status" -eq 0 ] && [ "$(cat "$INSTALL_TMP/fallow-version-spec" 2>/dev/null || true)" = "$v4_ver" ]; then
+    pass "install: two-line npm launcher v4 output ($v4_ver) writes clean semver"
+  else
+    fail "install: two-line npm launcher v4 output ($v4_ver) writes clean semver" "exit=$cmd_status out=$OUT"
+  fi
+  assert_contains "$(cat "$INSTALL_TMP/npm-sidecar.log" 2>/dev/null || true)" \
+    "fallow-type-aware@${v4_ver}" \
+    "install: two-line npm launcher v4 output ($v4_ver) installs matching sidecar"
+  PREP_OUT=$(cd "$RANGE_WORK" && PATH="$RANGE_BIN:$PATH" STUB_CURL_LOG="$INSTALL_TMP/curl.log" \
+    FALLOW_COMMENT=true FALLOW_REVIEW=false FALLOW_MUTATION=false FALLOW_VERSION="" FALLOW_SCRIPTS_REF="" \
+    /bin/sh -c "$GITLAB_SCRIPT_PREP_SCRIPT" 2>&1)
+  assert_contains "$PREP_OUT" "pinned to v${v4_ver}" "script prep: two-line npm launcher v4 output ($v4_ver) pins scripts"
+done
+
+for version in 3.59.1 5.0.0; do
+  out=$(PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/empty" FALLOW_TYPE_AWARE=false \
+    STUB_FALLOW_VERSION="$version" \
+    STUB_FALLOW_VERIFIED_LINE="verified: yes (cache hit at /example/.fallow-verified); fallow ${version} signed" \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  if [ "$?" = 2 ] && [[ "$out" == *"Found fallow ${version}"* ]]; then
+    pass "reject two-line npm launcher $version with major-version diagnostic"
+  else
+    fail "reject two-line npm launcher $version with major-version diagnostic" "$out"
+  fi
+done
+
+for bad_case in \
+  "non-zero-exit|fallow 4.44.1\n|1" \
+  "trailing-lf-blank|fallow 4.44.1\n\n|0" \
+  "bad-prerelease|fallow 4.1.2-..\n|0" \
+  "embedded-cr|fallow 4.44.1\nverified: yes (ok\r::error::x)\n|0" \
+  "verified-no|fallow 4.44.1\nverified: no (sig-invalid)\n|0" \
+  "bad-annotation|fallow 4.44.1\nverified: yes (sentinel /tmp/s); fallow 4.44.1 tampered\n|0" \
+  "extra-line|fallow 4.44.1\nverified: yes (sentinel /tmp/s)\nextra\n|0"
+do
+  IFS='|' read -r label raw code <<< "$bad_case"
+  out=$(PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/empty" FALLOW_TYPE_AWARE=false \
+    STUB_FALLOW_RAW_VERSION="$raw" STUB_FALLOW_VERSION_EXIT="$code" \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  if [ "$?" = 2 ] && [[ "$out" == *"Cannot read the installed Fallow version"* ]]; then
+    pass "reject malformed --version ($label)"
+  else
+    fail "reject malformed --version ($label)" "$out"
+  fi
+done
 SCRIPT_PREP_TMP="$INSTALL_TMP/script-prep"
 mkdir -p "$SCRIPT_PREP_TMP/ci/scripts"
 printf '%s\n' '#!/usr/bin/env bash' 'echo comment' > "$SCRIPT_PREP_TMP/ci/scripts/comment.sh"
@@ -400,6 +477,13 @@ if [ -x "$INSTALL_TMP/fallow-scripts/comment.sh" ] && [ -x "$INSTALL_TMP/fallow-
 else
   fail "script prep: copies vendored scripts" "expected executable scripts in $INSTALL_TMP/fallow-scripts"
 fi
+assert_contains "$OUT" "WARNING: 2 script(s) are missing" "script prep: counts the vendored scripts that are missing"
+for f in mutation.sh mutation_common.sh; do
+  printf '%s\n' '#!/usr/bin/env bash' > "$SCRIPT_PREP_TMP/ci/scripts/$f"
+done
+OUT=$(cd "$SCRIPT_PREP_TMP" && FALLOW_COMMENT=true FALLOW_REVIEW=false /bin/sh -c "$GITLAB_SCRIPT_PREP_SCRIPT" 2>&1)
+assert_contains "$OUT" "Scripts ready" "script prep: vendored scripts are ready"
+assert_not_contains "$OUT" "ownload" "script prep: vendored scripts report no download"
 
 rm -f "$INSTALL_TMP/fallow-run.sh"
 OUT=$(/bin/sh -c "$GITLAB_RUN_WRITER_SCRIPT" 2>&1)
@@ -439,6 +523,8 @@ case "$1" in
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
     printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
+    printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
+    printf 'coverage=%s\ncoverage-root=%s\n' "$FALLOW_COVERAGE" "$FALLOW_COVERAGE_ROOT" > "$PWD/coverage-env"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac
@@ -480,6 +566,7 @@ cat > "$AUDIT_WORK/bin/fallow" <<'SH'
 [ "$1" != report ] || { echo '[]'; exit 0; }
 git status --porcelain > "$AUDIT_SEEN"
 printf '%s\n' "$AUDIT_REPORT"
+[ -z "${AUDIT_STDERR:-}" ] || printf '%s\n' "$AUDIT_STDERR" >&2
 [ -z "${AUDIT_CRASH:-}" ] || kill -KILL $$
 exit "$(jq -r .exit_code <<< "$AUDIT_REPORT")"
 SH
@@ -506,13 +593,127 @@ else
   fail "audit does not see the output files of the job, and the job publishes them" "seen: $(cat "$AUDIT_WORK/seen")"
 fi
 # An empty CI_COMMIT_BRANCH is a tag pipeline.
-for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD CI_COMMIT_BRANCH=feature CI_COMMIT_BRANCH= AUDIT_CRASH=1; do
+for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD CI_COMMIT_BRANCH=feature CI_COMMIT_BRANCH= AUDIT_CRASH=1 \
+  AUDIT_STDERR="Error: failed to write report.json for --json-file"; do
   out=$(run_audit_event "$setting"); status=$?
   assert_contains "exit $status, $out" "exit 2, " "audit with $setting keeps exit code 2"
 done
 AUDIT_REPORT=$(audit_report "${SKIPPED_VERDICT%?},\"stale-baseline\":{\"status\":\"skipped\",\"enforced\":true}}")
 out=$(run_audit_event); status=$?
 assert_contains "exit $status, $out" "exit 2, " "a second skipped gate keeps exit code 2"
+
+# --- A config change with a dead-code baseline (issue #7328) ---
+
+DRIFT_WORK="$INSTALL_TMP/baseline-drift"
+mkdir -p "$DRIFT_WORK/bin" "$DRIFT_WORK/scripts" "$DRIFT_WORK/checkout/pkg/app/src"
+cat > "$DRIFT_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  config) printf '%s\n' "${DRIFT_CONFIG:-{\}}"; exit ;;
+  report) echo '[]'; exit ;;
+esac
+{ printf 'analysis args: %s\n' "$*"; printf 'analysis diff: %s\n' "$FALLOW_DIFF_FILE"; } >> "$DRIFT_SEEN"
+echo '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}'
+SH
+chmod +x "$DRIFT_WORK/bin/fallow"
+for name in comment review mutation; do
+  printf '#!/usr/bin/env bash\nprintf "%s diff: %%s\\n" "$FALLOW_DIFF_FILE" >> "$DRIFT_SEEN"\n' "$name" \
+    > "$DRIFT_WORK/scripts/$name.sh"
+  chmod +x "$DRIFT_WORK/scripts/$name.sh"
+done
+printf '%s\n' "echo '{\"outcome\":\"ok\"}' > fallow-mutation-status.json" >> "$DRIFT_WORK/scripts/mutation.sh"
+cp "$DIR/../scripts/mutation_common.sh" "$DRIFT_WORK/scripts/"
+drift_git() {
+  git -C "$DRIFT_WORK/checkout" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"
+}
+git init -q "$DRIFT_WORK/checkout"
+drift_git commit -q --allow-empty -m base
+DRIFT_BASE=$(drift_git rev-parse HEAD)
+# Arguments: <changed file> <environment of the job...>
+run_drift_case() {
+  local changed=$1
+  shift
+  drift_git checkout -q --detach "$DRIFT_BASE"
+  mkdir -p "$DRIFT_WORK/checkout/pkg/app/src" "$DRIFT_WORK/checkout/ci"
+  echo changed > "$DRIFT_WORK/checkout/$changed"
+  drift_git add -- "$changed"
+  drift_git commit -qm change
+  : > "$DRIFT_WORK/seen"
+  rm -rf "$INSTALL_TMP/fallow-scripts"
+  cp -R "$DRIFT_WORK/scripts" "$INSTALL_TMP/fallow-scripts"
+  run_generated_gitlab_fixture "$DRIFT_WORK/checkout" PATH="$DRIFT_WORK/bin:$PATH" TMPDIR="$DRIFT_WORK" \
+    DRIFT_SEEN="$DRIFT_WORK/seen" FALLOW_ROOT=. FALLOW_MUTATION=true FALLOW_COMMENT=true FALLOW_REVIEW=true \
+    CI_MERGE_REQUEST_IID=1 CI_MERGE_REQUEST_DIFF_BASE_SHA="$DRIFT_BASE" "$@"
+}
+DRIFT_DIFF="$DRIFT_WORK/fallow-scope/mr.diff"
+
+# Each line: <whole|scoped> <changed file> <environment of the job...>
+while read -r expected changed settings; do
+  read -ra drift_env <<< "${settings//+/ }"
+  for i in "${!drift_env[@]}"; do drift_env[i]=${drift_env[i]//%/ }; done
+  out=$(run_drift_case "$changed" ${drift_env[@]+"${drift_env[@]}"}); status=$?
+  label="baseline drift: $changed with ${settings:-no baseline} runs $expected"
+  seen=$(cat "$DRIFT_WORK/seen")
+  scoped=true
+  [[ "$seen" = *"--changed-since $DRIFT_BASE"* && "$seen" = *"analysis diff: $DRIFT_DIFF"* ]] || scoped=false
+  warned=false
+  [[ "$out" = *"is not limited to the changed files, because '$changed' changed"* ]] && warned=true
+  if [ "$status" = 0 ] && [ "$expected" = scoped ] && [ "$scoped$warned" = truefalse ]; then
+    pass "$label"
+  elif [ "$status" = 0 ] && [ "$expected" = whole ] && [ "$scoped$warned" = falsetrue ] \
+    && [[ "$seen" != *--changed-since* && "$seen" = *$'analysis diff: \n'* ]]; then
+    pass "$label"
+  else
+    fail "$label" "exit $status, $seen"$'\n'"$out"
+  fi
+done <<'DRIFT_CASES'
+whole .fallowrc.json FALLOW_BASELINE=b.json
+whole .fallowrc.jsonc FALLOW_BASELINE=b.json FALLOW_COMMAND=
+whole fallow.toml FALLOW_BASELINE=b.json FALLOW_COMMAND=architecture
+whole .fallow.toml FALLOW_ARGS=--baseline%b.json
+whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
+whole .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}}
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=-cci/own.json
+whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=./pkg/app/
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health,dead-code
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code
+scoped .fallowrc.json
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"health":"b.json"}}
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_ARGS=--no-baseline
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_SAVE_BASELINE=new.json
+scoped pkg/app/src/a.ts FALLOW_BASELINE=b.json
+scoped pkg/app/.fallowrc.json FALLOW_BASELINE=b.json
+scoped ci/own.json FALLOW_BASELINE=b.json
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND=health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ARGS=--only-analyses%health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code FALLOW_ARGS=--skip-analyses=architecture
+DRIFT_CASES
+
+run_drift_case .fallowrc.json FALLOW_BASELINE=b.json > /dev/null
+seen=$(cat "$DRIFT_WORK/seen")
+assert_contains "$seen" "mutation diff: $DRIFT_DIFF" "baseline drift: the mutation run keeps the changed lines"
+assert_contains "$seen"$'\n' $'comment diff: \n' "baseline drift: the comment lists the findings outside the diff"
+assert_contains "$seen" "review diff: $DRIFT_DIFF" "baseline drift: the review stays on the changed lines"
+
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_CHANGED_SINCE="$DRIFT_BASE")
+assert_contains "$(cat "$DRIFT_WORK/seen")" "--changed-since $DRIFT_BASE" "baseline drift: an explicit FALLOW_CHANGED_SINCE stays"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
+printf 'diff --git a/a b/a\n' > "$DRIFT_WORK/own.diff"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_DIFF_FILE="$DRIFT_WORK/own.diff")
+seen=$(cat "$DRIFT_WORK/seen")
+assert_not_contains "$seen" "--changed-since" "baseline drift: an explicit FALLOW_DIFF_FILE removes the automatic changed-since"
+assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: an explicit FALLOW_DIFF_FILE stays"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--changed-since $DRIFT_BASE")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
+rm -rf "$INSTALL_TMP/fallow-scripts"
 
 while read -r old replacement; do
   rm -f "$RUNNER_TMP/argv"
@@ -560,6 +761,26 @@ run_health_gate() {
 }
 source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gates.env" \
   FALLOW_GATES_FAILED FALLOW_GATES_SKIPPED
+check_inputs_per_command gitlab "$DIR/../gitlab-ci.yml"
+out=$(run_health_gate "$RUNNER_TMP/0.json" health FALLOW_FAIL_ON_REGRESSION=true)
+assert_contains "$out" "ERROR: FALLOW_COMMAND=health does not accept FALLOW_FAIL_ON_REGRESSION. Set FALLOW_FAIL_ON_REGRESSION to an empty string for this job, or use it with FALLOW_COMMAND=dead-code or architecture, or an empty FALLOW_COMMAND." \
+  "the error names the variable, the commands and the correction"
+
+# Arguments: <block name> <file>
+shared_block() {
+  sed -n "/^# --- $1: begin ---\$/,/^# --- $1: end ---\$/p" "$2"
+}
+while read -r file block; do
+  if [ -n "$(shared_block "$block" "$INSTALL_TMP/fallow-run.sh")" ] && diff \
+    <(shared_block "$block" "$DIR/../../action/scripts/$file") <(shared_block "$block" "$INSTALL_TMP/fallow-run.sh"); then
+    pass "the template has the block '$block' of the Action"
+  else
+    fail "the template has the block '$block' of the Action" "copy the block of action/scripts/$file to ci/gitlab-ci.yml"
+  fi
+done <<'SHARED_BLOCKS'
+input-rules.sh input rules
+scope.sh config change
+SHARED_BLOCKS
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
@@ -1197,7 +1418,7 @@ else
 fi
 assert_contains "$(cat "$CI_API_FAIL_WORK/mock.log")" "fallow ci post-review --provider gitlab" \
   "review.sh: delegates provider review posting to Rust"
-if /usr/bin/grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
   fail "review.sh: does not call curl POST for review posting" "$(cat "$CI_API_FAIL_WORK/mock.log")"
 else
   pass "review.sh: does not call curl POST for review posting"
@@ -1323,7 +1544,7 @@ rm -f "$CI_API_FAIL_WORK/fallow-skip-reason.txt" "$CI_API_FAIL_WORK/fallow-dedup
   FALLOW_API_RETRIES=1 \
   FALLOW_API_RETRY_DELAY=0 \
   bash "$SCRIPTS_DIR/comment.sh" >/dev/null)
-if /usr/bin/grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
   pass "comment.sh: delegates MR summary posting to Rust"
 else
   fail "comment.sh: delegates MR summary posting to Rust" "$(cat "$CI_API_FAIL_WORK/mock.log")"

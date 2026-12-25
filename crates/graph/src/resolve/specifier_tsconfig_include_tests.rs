@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fallow_types::discover::FileId;
+use fallow_types::extract::StyleImport;
 use tempfile::tempdir;
 
 use super::tests::{with_ctx_at_root, with_ctx_at_root_and_files};
@@ -34,8 +35,12 @@ fn referenced_tsconfig_paths_alias_resolves_existing_asset_file() {
     let from_file = root.join("app/javascript/index.ts");
 
     with_ctx_at_root(root, |ctx| {
-        let result =
-            super::resolve_specifier(ctx, &from_file, "@circle-assets/images/logo.png", false);
+        let result = super::resolve_specifier(
+            ctx,
+            &from_file,
+            "@circle-assets/images/logo.png",
+            StyleImport::None,
+        );
         let ResolveResult::ExternalFile(path) = result else {
             panic!("aliased asset must resolve to its file, got {result:?}");
         };
@@ -44,8 +49,12 @@ fn referenced_tsconfig_paths_alias_resolves_existing_asset_file() {
             dunce::canonicalize(root.join("app/assets/images/logo.png")).unwrap()
         );
 
-        let missing =
-            super::resolve_specifier(ctx, &from_file, "@circle-assets/images/gone.png", false);
+        let missing = super::resolve_specifier(
+            ctx,
+            &from_file,
+            "@circle-assets/images/gone.png",
+            StyleImport::None,
+        );
         assert!(
             !matches!(missing, ResolveResult::ExternalFile(_)),
             "a missing aliased asset must not resolve, got {missing:?}"
@@ -277,8 +286,12 @@ fn tsconfig_above_root_does_not_decide_paths_for_excluded_file() {
     let files = [(commands.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(&inner, &files, |ctx| {
-        let result =
-            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        let result = super::resolve_specifier(
+            ctx,
+            &inner.join("tool.ts"),
+            "#testing/commands.ts",
+            StyleImport::None,
+        );
         assert!(
             matches!(result, ResolveResult::InternalModule(FileId(1))),
             "alias must resolve inside the root, got {result:?}"
@@ -297,8 +310,12 @@ fn tsconfig_above_root_still_applies_when_root_has_no_tsconfig() {
     let files = [(commands.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(&inner, &files, |ctx| {
-        let result =
-            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        let result = super::resolve_specifier(
+            ctx,
+            &inner.join("tool.ts"),
+            "#testing/commands.ts",
+            StyleImport::None,
+        );
         let ResolveResult::ExternalFile(path) = result else {
             panic!("the outer tsconfig alias must still apply, got {result:?}");
         };
@@ -325,8 +342,12 @@ fn tsconfig_above_root_without_paths_keeps_package_imports() {
     let files = [(commands.as_path(), FileId(1))];
 
     with_ctx_at_root_and_files(&inner, &files, |ctx| {
-        let result =
-            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        let result = super::resolve_specifier(
+            ctx,
+            &inner.join("tool.ts"),
+            "#testing/commands.ts",
+            StyleImport::None,
+        );
         assert!(
             matches!(result, ResolveResult::InternalModule(FileId(1))),
             "package imports must resolve the alias, got {result:?}"
@@ -362,8 +383,12 @@ fn tsconfig_above_root_does_not_select_unreferenced_inner_config() {
     ];
 
     with_ctx_at_root_and_files(&inner, &files, |ctx| {
-        let result =
-            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        let result = super::resolve_specifier(
+            ctx,
+            &inner.join("tool.ts"),
+            "#testing/commands.ts",
+            StyleImport::None,
+        );
         assert!(
             matches!(result, ResolveResult::InternalModule(FileId(1))),
             "the unreferenced inner config must not decide paths, got {result:?}"

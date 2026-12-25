@@ -7,7 +7,7 @@
 use fallow_config::{
     ExternalPluginDef, PackageJson, ResolvedConfig, WorkspaceDiagnostic, WorkspaceInfo,
 };
-use fallow_types::cache_rejection::CacheRejection;
+use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::{PipelineCounters, PipelineTimings};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeSet;
@@ -188,6 +188,8 @@ pub struct DeadCodeResolvedModules {
 pub struct DeadCodeGraphRun {
     pub graph: RetainedModuleGraph,
     pub elapsed_ms: f64,
+    /// Why this run stored no graph cache, when it did not.
+    pub graph_skip: Option<GraphCacheSkip>,
 }
 
 pub struct DeadCodeDetectorRun {
@@ -235,21 +237,28 @@ impl DeadCodeBackendPrelude<'_> {
         provenance
     }
 
-    /// Record automatic JSX runtime credits using the same production
-    /// exclusion set as the unused-dependency report (issue #5738).
-    pub fn push_jsx_runtime_trace_credits(
+    /// Record the component and automatic JSX runtime credits using the same
+    /// production exclusion set as the unused-dependency report (issue #5738).
+    pub fn push_runtime_trace_credits(
         &self,
         provenance: &mut fallow_types::trace::TraceProvenance,
         modules: &[fallow_types::extract::ModuleInfo],
         entry_points: &DeadCodeEntryPoints,
         resolved: &[fallow_graph::resolve::ResolvedModule],
+        graph: &DeadCodeGraphRun,
     ) {
-        self.inner.push_jsx_runtime_trace_credits(
+        self.inner.push_runtime_trace_credits(
             provenance,
             modules,
             &entry_points.inner,
             resolved,
+            graph.graph.as_graph(),
         );
+    }
+
+    /// Whether the entry points of the project depend on its parsed modules.
+    pub fn entry_points_need_modules(&self) -> bool {
+        !self.inner.plugin_result().marked_files.is_empty()
     }
 
     /// The plugin stage's result, as the analysis sees it.
@@ -379,10 +388,7 @@ pub fn prepare_dead_code_backend_prelude<'a>(
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
     fallow_core::prepare_dead_code_backend_prelude(config, core_discovery(discovery))
-        .map(|inner| DeadCodeBackendPrelude {
-            inner,
-            root: &config.root,
-        })
+        .map(|inner| finish_prelude(inner, config, discovery))
         .map_err(engine_error)
 }
 
@@ -400,11 +406,39 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
             crate::run_beside::run_beside(side, main);
         },
     )
-    .map(|inner| DeadCodeBackendPrelude {
+    .map(|inner| finish_prelude(inner, config, discovery))
+    .map_err(engine_error)
+}
+
+/// Adds the default test files of `mutation.runner` when the run asks for
+/// them and the project has no file that a test runner executes. Production
+/// mode excludes the tests on purpose, so it gets no default.
+fn finish_prelude<'a>(
+    mut inner: fallow_core::DeadCodeBackendPrelude<'a>,
+    config: &'a ResolvedConfig,
+    discovery: &AnalysisDiscovery,
+) -> DeadCodeBackendPrelude<'a> {
+    let wants_defaults = config
+        .runtime
+        .contains(fallow_config::ResolvedConfigFlags::DEFAULT_TEST_FILES)
+        && config.mutation.runner != fallow_config::MutationRunner::Auto
+        && !config.production();
+    if wants_defaults {
+        let includes = BackendTestIncludes {
+            inner: inner.plugin_result().test_includes(),
+        };
+        let has_test_file = discovery.files().iter().any(|file| {
+            let path = crate::module_graph::relative_key_path(&file.path, &config.root);
+            includes.selects(&path) && crate::runner_entry::runs_as_test(&path)
+        });
+        if !has_test_file {
+            inner.add_default_test_files();
+        }
+    }
+    DeadCodeBackendPrelude {
         inner,
         root: &config.root,
-    })
-    .map_err(engine_error)
+    }
 }
 
 fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscovery {
@@ -422,9 +456,10 @@ fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscove
 
 pub fn discover_dead_code_entry_points(
     prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[fallow_types::extract::ModuleInfo],
 ) -> DeadCodeEntryPoints {
     DeadCodeEntryPoints {
-        inner: fallow_core::discover_dead_code_entry_points(&prelude.inner),
+        inner: fallow_core::discover_dead_code_entry_points(&prelude.inner, modules),
         beside_resolve_imports: false,
     }
 }
@@ -460,6 +495,7 @@ pub fn try_load_dead_code_graph_cache(
                 DeadCodeGraphRun {
                     graph: RetainedModuleGraph::from(graph.graph),
                     elapsed_ms: graph.elapsed_ms,
+                    graph_skip: graph.graph_skip,
                 },
                 graph.graph_rejection,
             )
@@ -522,6 +558,7 @@ pub fn build_dead_code_graph(
     DeadCodeGraphRun {
         graph: RetainedModuleGraph::from(graph.graph),
         elapsed_ms: graph.elapsed_ms,
+        graph_skip: graph.graph_skip,
     }
 }
 
@@ -601,6 +638,7 @@ pub fn dead_code_pipeline_profile(
             cache_misses: parse_metrics.cache_misses,
             cache_rejection: parse_metrics.cache_rejection,
             graph_cache_rejection,
+            graph_cache_skip: graph.graph_skip.clone(),
             cache_update_ms: parse_metrics.cache_ms,
             entry_points_ms: entry_points.elapsed_ms(),
             entry_point_spans: entry_points.spans(),
@@ -689,6 +727,16 @@ impl BackendAggregatedPluginResult {
             .collect()
     }
 
+    /// The source files that a test runner alias names as its replacement,
+    /// absolute or relative to the root.
+    pub fn test_alias_files(&self) -> Vec<PathBuf> {
+        self.inner
+            .test_alias_files
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// The test entry patterns that a test runner reads, compiled for path
     /// lookups.
     pub fn test_includes(&self) -> BackendTestIncludes {
@@ -726,6 +774,13 @@ impl BackendTestIncludes {
     /// `rel_path`.
     pub fn selects(&self, rel_path: &str) -> bool {
         self.inner.selects(rel_path)
+    }
+
+    /// How the patterns of the end-to-end runners select the
+    /// project-root-relative `rel_path`.
+    #[cfg(feature = "mutation")]
+    pub fn end_to_end_match(&self, rel_path: &str) -> fallow_types::discover::EndToEndMatch {
+        self.inner.end_to_end_match(rel_path)
     }
 }
 

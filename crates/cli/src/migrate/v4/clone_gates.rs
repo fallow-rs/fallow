@@ -38,6 +38,14 @@ impl CloneStep {
         Self::new(source, inputs, None, line, Kind::Workflow)
     }
 
+    /// The same step with a note and no new input.
+    pub(super) fn without_edit(self) -> Self {
+        Self {
+            insertion: None,
+            ..self
+        }
+    }
+
     pub(super) fn new(
         source: &str,
         inputs: Option<YamlNode<'_>>,
@@ -45,25 +53,28 @@ impl CloneStep {
         line: usize,
         kind: Kind,
     ) -> Option<Self> {
-        let (command, fail, promote, only, skip, promotion) = match kind {
-            Kind::Workflow => (
-                "command",
-                "fail-on-issues",
-                "fail-on-findings",
-                "only",
-                "skip",
-                "fail-on-findings: true",
-            ),
-            Kind::GitLab => (
-                "FALLOW_COMMAND",
-                "FALLOW_FAIL_ON_ISSUES",
-                "FALLOW_FAIL_ON_FINDINGS",
-                "FALLOW_ONLY",
-                "FALLOW_SKIP",
-                "FALLOW_FAIL_ON_FINDINGS: \"true\"",
-            ),
-            Kind::PackageJson => return None,
-        };
+        // An earlier migration can have written the v4 names.
+        type Names = &'static [&'static str; 2];
+        let (command, fail, promote, only, skip, promotion): (_, Names, _, Names, Names, _) =
+            match kind {
+                Kind::Workflow => (
+                    "command",
+                    &["fail-on-issues", "findings-gate"],
+                    "fail-on-findings",
+                    &["only", "only-analyses"],
+                    &["skip", "skip-analyses"],
+                    "fail-on-findings: true",
+                ),
+                Kind::GitLab => (
+                    "FALLOW_COMMAND",
+                    &["FALLOW_FAIL_ON_ISSUES", "FALLOW_FINDINGS_GATE"],
+                    "FALLOW_FAIL_ON_FINDINGS",
+                    &["FALLOW_ONLY", "FALLOW_ONLY_ANALYSES"],
+                    &["FALLOW_SKIP", "FALLOW_SKIP_ANALYSES"],
+                    "FALLOW_FAIL_ON_FINDINGS: \"true\"",
+                ),
+                Kind::PackageJson => return None,
+            };
         let get = |key| {
             inputs
                 .and_then(|node| node.get(key))
@@ -72,29 +83,35 @@ impl CloneStep {
         if get(promote).is_some() {
             return None;
         }
-        let conditional = [command, fail, only, skip].into_iter().any(|key| {
-            get(key)
-                .and_then(|value| value.as_str())
-                .is_some_and(dynamic_value)
-        });
+        let get_any = |names: Names| names.iter().find_map(|name| get(name));
+        let conditional = [get(command), get_any(fail), get_any(only), get_any(skip)]
+            .into_iter()
+            .any(|node| {
+                node.and_then(|value| value.as_str())
+                    .is_some_and(dynamic_value)
+            });
         if !conditional
-            && get(fail)
+            && get_any(fail)
                 .is_some_and(|node| node.as_bool() != Some(true) && node.as_str() != Some("true"))
         {
             return None;
         }
         let command_line = match get(command) {
             _ if conditional => None,
-            Some(node) if node.as_str() == Some("dupes") => {
+            Some(node) if matches!(node.as_str(), Some("dupes" | "duplication")) => {
                 Some(line_of(source, node.byte_range()?.start))
             }
             Some(node) if !node.is_null() && node.as_str() != Some("") => return None,
             _ => {
-                let includes = |value: &str| split_names(value).contains(&"dupes");
-                if get(only)
+                let includes = |value: &str| {
+                    split_names(value)
+                        .iter()
+                        .any(|name| matches!(*name, "dupes" | "duplication"))
+                };
+                if get_any(only)
                     .and_then(|v| v.as_str())
                     .is_some_and(|v| !v.is_empty() && !includes(v))
-                    || get(skip).and_then(|v| v.as_str()).is_some_and(includes)
+                    || get_any(skip).and_then(|v| v.as_str()).is_some_and(includes)
                 {
                     return None;
                 }

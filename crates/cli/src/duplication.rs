@@ -17,13 +17,9 @@ use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum DuplicationMode {
-    #[value(alias = "strict", alias = "mild")]
     Exact,
     Structural,
-    #[value(alias = "semantic")]
     Loose,
-    #[value(hide = true)]
-    Weak,
 }
 
 impl From<DuplicationMode> for fallow_config::DetectionMode {
@@ -32,7 +28,6 @@ impl From<DuplicationMode> for fallow_config::DetectionMode {
             DuplicationMode::Exact => Self::Exact,
             DuplicationMode::Structural => Self::Structural,
             DuplicationMode::Loose => Self::Loose,
-            DuplicationMode::Weak => Self::Weak,
         }
     }
 }
@@ -43,7 +38,6 @@ impl From<fallow_config::DetectionMode> for DuplicationMode {
             fallow_config::DetectionMode::Exact => Self::Exact,
             fallow_config::DetectionMode::Structural => Self::Structural,
             fallow_config::DetectionMode::Loose => Self::Loose,
-            fallow_config::DetectionMode::Weak => Self::Weak,
         }
     }
 }
@@ -323,7 +317,6 @@ fn execute_duplication_inner(
     validate_duplication_flag_combination(opts)?;
 
     let mut config = opts.run.config().clone();
-
     let duplication_config = build_duplication_config(opts, &config.duplication);
     config.duplication = duplication_config.clone();
 
@@ -333,6 +326,7 @@ fn execute_duplication_inner(
         opts.changed_files.or(changed_files_from_since.as_ref());
     let change_scope_request = change_scope_request(opts, effective_changed_files);
 
+    let reuses_files = pre_discovered.is_some();
     let mut workspace_diagnostics = Vec::new();
     let (analysis, change_scope) = match pre_discovered {
         Some(pre) => {
@@ -362,7 +356,7 @@ fn execute_duplication_inner(
                 cache_dir: (!opts.flags.contains(DuplicationFlags::NO_CACHE))
                     .then_some(session.config().cache_dir.as_path()),
             });
-            workspace_diagnostics = analysis::session_workspace_diagnostics(&session, opts);
+            workspace_diagnostics = analysis::session_diagnostics(&session, opts, &analysis);
             (analysis, change_scope)
         }
     };
@@ -370,6 +364,7 @@ fn execute_duplication_inner(
         mut report,
         default_ignore_skips,
         ignored_clone_groups,
+        ..
     } = analysis;
 
     if let Some(trace_spec) = opts.trace {
@@ -418,25 +413,10 @@ fn execute_duplication_inner(
         elapsed: start.elapsed(),
         threshold: duplication_config.threshold,
         min_occurrences: duplication_config.min_occurrences,
-        flags: duplication_result_flags(opts, duplication_config.ignore_imports),
+        flags: analysis::result_flags(opts, duplication_config.ignore_imports, reuses_files),
         workspace_diagnostics,
         baseline_staleness,
         unfiltered_report,
-    })
-}
-
-fn duplication_result_flags(
-    opts: &DuplicationOptions<'_>,
-    ignore_imports: bool,
-) -> DuplicationResultFlags {
-    fallow_types::flag_set!(DuplicationResultFlags {
-        IGNORE_IMPORTS: ignore_imports,
-        EXPLAIN_SKIPPED: opts.flags.contains(DuplicationFlags::EXPLAIN_SKIPPED),
-        INCLUDE_FRAGMENTS: opts.flags.contains(DuplicationFlags::INCLUDE_FRAGMENTS),
-        FAIL_ON_STALE_BASELINE: opts
-            .flags
-            .contains(DuplicationFlags::FAIL_ON_STALE_BASELINE),
-        FAIL_ON_FINDINGS: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
     })
 }
 
@@ -540,7 +520,7 @@ pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
     let resolver = match crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
-        result.config.codeowners.as_deref(),
+        crate::codeowners::CodeOwnersPath::of(&result.config),
         &result.config.workspace_patterns,
         &result.config.ignore_workspaces,
         opts.output,
@@ -1496,7 +1476,6 @@ mod tests {
         for (cli_mode, expected) in [
             (DuplicationMode::Exact, DetectionMode::Exact),
             (DuplicationMode::Structural, DetectionMode::Structural),
-            (DuplicationMode::Weak, DetectionMode::Weak),
             (DuplicationMode::Loose, DetectionMode::Loose),
         ] {
             let opts = default_opts_for_config(&root, cli_mode);

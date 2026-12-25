@@ -92,7 +92,11 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
 pub(super) fn options_run(opts: &AuditOptions<'_>) -> Result<ResolvedRun, ExitCode> {
     resolve_run(&options_inputs(opts)).map_err(|err| {
         emit_input_error(
-            &crate::cli_production::resolve_error_message(&err, opts.config_path.as_deref()),
+            &crate::cli_production::resolve_error_message(
+                &err,
+                opts.root,
+                opts.config_path.as_deref(),
+            ),
             opts.output,
         )
     })
@@ -167,7 +171,7 @@ fn side_run(
     )
     .map_err(|err| {
         emit_input_error(
-            &crate::cli_production::resolve_error_message(&err, None),
+            &crate::cli_production::resolve_error_message(&err, opts.root, None),
             opts.output,
         )
     })

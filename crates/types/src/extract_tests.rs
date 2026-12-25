@@ -760,7 +760,7 @@ fn release_payload_referenced_bindings_excludes_empty_local_names() {
             String::new(),
         )
         .with_spans(span(), span(), oxc_span::Span::default())
-        .with_style(true),
+        .with_style(StyleImport::Sass),
         ImportInfo::new(
             "react".to_string(),
             ImportedName::Default,

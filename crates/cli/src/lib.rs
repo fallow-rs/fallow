@@ -1,5 +1,4 @@
 #![expect(
-    clippy::print_stdout,
     clippy::print_stderr,
     reason = "CLI binary produces intentional terminal output"
 )]
@@ -52,6 +51,7 @@ mod cli_impact;
 mod cli_production;
 mod cli_report;
 mod cli_startup;
+mod cli_startup_hints;
 mod config_baselines;
 pub use fallow_engine::codeowners;
 mod combined;
@@ -101,6 +101,7 @@ mod plugin_check;
 mod process_clock;
 mod rayon_pool;
 mod regression;
+mod removed_options;
 pub mod report;
 mod requests;
 mod rule_pack;
@@ -373,12 +374,16 @@ fn redirect_report_to_file(
 
 /// Commit the report file after rendering and print the stderr confirmation
 /// (suppressed by `--quiet`). Returns the error exit code on a write failure.
+/// A reader that closes its pipe early keeps the exit code, as on stdout.
 fn finalize_report_file(
     path: &std::path::Path,
     quiet: bool,
     output: fallow_config::OutputFormat,
 ) -> Result<(), ExitCode> {
     if let Err(e) = report::sink::flush() {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
         return Err(emit_input_error(
             &format!("failed to write {}: {e}", path.display()),
             output,
@@ -393,6 +398,49 @@ fn finalize_report_file(
     Ok(())
 }
 
+/// RAII guard that discards a staged `--output-file` on unwind or early return
+/// unless explicitly disarmed before finalization.
+struct StagedReportGuard {
+    armed: bool,
+}
+
+impl StagedReportGuard {
+    const fn new(armed: bool) -> Self {
+        Self { armed }
+    }
+
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedReportGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            report::sink::discard();
+        }
+    }
+}
+
+/// Finalize a staged `--output-file` after command dispatch. Discards the
+/// staged file when the command failed before rendering a report so existing
+/// files keep their content and missing paths are not created empty.
+fn finalize_dispatched_report_file(
+    path: Option<&std::path::Path>,
+    quiet: bool,
+    output: fallow_config::OutputFormat,
+    exit_code: ExitCode,
+) -> Result<(), ExitCode> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if exit_code != ExitCode::SUCCESS && !report::sink::wrote() && !report::sink::rendered() {
+        report::sink::discard();
+        return Ok(());
+    }
+    finalize_report_file(path, quiet, output)
+}
+
 /// Run the full fallow CLI: parse argv, dispatch the selected command, and
 /// return the process exit code. This is the crate's single entry point; the
 /// `fallow` binary and the multicall `fallow-multicall` binary both delegate
@@ -401,9 +449,9 @@ fn finalize_report_file(
 /// A stdout write error other than a closed pipe changes the exit code to 2,
 /// so that a cut-off report never looks like a successful run.
 pub fn run() -> ExitCode {
-    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(
+    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(json_file::settle(
         report::sink::finish_stdout(run_command()),
-    ))
+    )))
 }
 
 fn dispatch_before_analysis(
@@ -867,9 +915,7 @@ fn badge_refusal(command: Option<&Command>) -> Option<&'static str> {
         Command::Check(_) | Command::Architecture(_) | Command::Duplication(_) => {
             Some("badge format is only supported for the health command")
         }
-        Command::Audit(args) if !args.brief => {
-            Some("badge format is not supported for the audit command")
-        }
+        Command::Audit(_) => Some("badge format is not supported for the audit command"),
         _ => None,
     }
 }
@@ -893,6 +939,14 @@ fn dispatch_and_finalize(
             findings: findings != "false",
             empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
         });
+        if let Some(manifest) = std::env::var_os("FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE")
+            && !manifest.is_empty()
+        {
+            let excluded = fallow_engine::changed_files::load_excluded_untracked_paths(
+                std::path::Path::new(&manifest),
+            );
+            fallow_engine::changed_files::set_excluded_untracked_paths(excluded);
+        }
     }
     if gates::findings_gate_disabled() && dispatch.fail_on_findings {
         return Err(emit_input_error(
@@ -901,6 +955,11 @@ fn dispatch_and_finalize(
         ));
     }
 
+    if matches!(output, fallow_config::OutputFormat::Badge)
+        && let Some(message) = badge_refusal(command.as_ref())
+    {
+        return Err(emit_input_error(message, output));
+    }
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
@@ -914,12 +973,7 @@ fn dispatch_and_finalize(
     {
         return Err(code);
     }
-    if cli.json_file.is_some()
-        && matches!(output, fallow_config::OutputFormat::Badge)
-        && let Some(message) = badge_refusal(command.as_ref())
-    {
-        return Err(emit_input_error(message, output));
-    }
+    let mut staged_report = StagedReportGuard::new(output_file.is_some());
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
     {
@@ -932,7 +986,7 @@ fn dispatch_and_finalize(
         Some(cmd) => dispatch_subcommand(cmd, dispatch),
     };
 
-    let exit_code = if requests::comparison_failed() {
+    let exit_code = if requests::run_incomplete() {
         exit_codes::exit_invalid_input()
     } else if (exit_code == ExitCode::SUCCESS || exit_code == exit_codes::exit_gate_failed())
         && let Some(verdict) = exit_codes::ci_exit()
@@ -942,11 +996,8 @@ fn dispatch_and_finalize(
         exit_code
     };
     let exit_code = json_file::finish(exit_code);
-    if let Some(path) = output_file
-        && let Err(code) = finalize_report_file(path, quiet, output)
-    {
-        return Err(code);
-    }
+    staged_report.disarm();
+    finalize_dispatched_report_file(output_file, quiet, output, exit_code)?;
     Ok(exit_code)
 }
 

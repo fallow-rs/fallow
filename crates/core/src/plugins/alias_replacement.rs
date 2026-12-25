@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::PluginResult;
+use super::{PluginResult, ProvidedDependencyRule};
 
 /// Source-file extensions an alias replacement may name. A mock alias always
 /// points at a JS/TS file; directory targets (`@` -> `src`) have no extension
@@ -21,6 +21,162 @@ pub(super) fn is_bare_package_specifier(spec: &str) -> bool {
     crate::resolve::is_bare_specifier(spec)
         && crate::resolve::is_valid_package_name(spec)
         && !crate::resolve::is_path_alias(spec)
+}
+
+/// Split the exact marker off an alias key. Webpack writes `react$` for a key
+/// that matches the import `react` and not `react/jsx-runtime`. The regex
+/// `find` `/^react$/` of a Vite alias is read as the same key.
+pub(super) fn split_exact_key(find: &str) -> (&str, bool) {
+    find.strip_suffix('$')
+        .map_or((find, false), |key| (key, true))
+}
+
+/// The prefix key and the directory of a wildcard alias, such as `@app/` and
+/// `./src` for `"@app/*": "./src/*"`. `None` for every other alias.
+pub(super) fn split_directory_wildcard<'a>(
+    find: &'a str,
+    replacement: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    let prefix = find.strip_suffix('*')?;
+    if prefix.len() < 2 || !prefix.ends_with('/') {
+        return None;
+    }
+    Some((prefix, replacement.strip_suffix("/*")?))
+}
+
+/// Credit an alias that replaces one package with another, such as
+/// `react: "preact/compat"`. Returns `false` for every other alias.
+///
+/// The bundler loads the replacement package, so the package is used, and the
+/// resolver points the import at it. The code can import the original name
+/// without a dependency on it, so the original package counts as provided. An
+/// exact key provides no subpath of the original package.
+pub(super) fn credit_package_alias(
+    result: &mut PluginResult,
+    find: &str,
+    replacement: &str,
+    config_path: &Path,
+    root: &Path,
+) -> bool {
+    let alias_key = find;
+    let (find, exact) = split_exact_key(alias_key);
+    // A scope without a name, such as `@utils`, is a path alias.
+    let is_package = |name: &str| {
+        is_bare_package_specifier(name) && (!name.starts_with('@') || name.contains('/'))
+    };
+    if !is_package(find) || !is_package(replacement) {
+        return false;
+    }
+    // A bare replacement such as `src/lib` can name a project path.
+    let names_project_path = config_path.parent().into_iter().chain([root]).any(|dir| {
+        let path = super::module_request::resolve_local_module(dir, replacement);
+        path.exists()
+    });
+    if names_project_path {
+        return false;
+    }
+    result
+        .referenced_dependencies
+        .push(crate::resolve::extract_package_name(replacement));
+    result
+        .provided_dependencies
+        .push(ProvidedDependencyRule::new(
+            "**/*",
+            [find.to_owned()],
+            (!exact).then(|| format!("{find}/")),
+        ));
+    result.path_aliases.push((
+        alias_key.to_owned(),
+        crate::resolve::package_alias_replacement(replacement),
+    ));
+    true
+}
+
+/// Map the alias key `find` to the project path `normalized`.
+///
+/// The bundler applies the alias before it resolves an import, but fallow
+/// applies it only as a fallback. A replacement file that the fallback never
+/// reaches becomes an entry point, because nothing else in the graph imports
+/// it.
+pub(super) fn push_path_alias(
+    result: &mut PluginResult,
+    find: &str,
+    normalized: String,
+    config_path: &Path,
+    root: &Path,
+) {
+    if credit_exact_package_alias(result, find, &normalized, config_path, root) {
+        return;
+    }
+    let (key, _) = split_exact_key(find);
+    if credit_unrouted_replacement(result, key, &normalized, config_path, root) {
+        push_entry_file(result, &normalized);
+    }
+    result.path_aliases.push((find.to_owned(), normalized));
+}
+
+/// Credit an exact alias from a package of the project to a project path.
+/// Returns `false` for every other alias.
+///
+/// The resolver applies a path alias only when the package does not resolve,
+/// and the code of an installed package can be the only importer of the
+/// replacement file. The alias therefore gives no path alias: the replacement
+/// file is an entry point with used exports, and the exact import counts as
+/// provided. A key that names no package of the project stays a path alias and
+/// keeps the import edges.
+pub(super) fn credit_exact_package_alias(
+    result: &mut PluginResult,
+    find: &str,
+    normalized: &str,
+    config_path: &Path,
+    root: &Path,
+) -> bool {
+    let (key, exact) = split_exact_key(find);
+    if !exact || !is_project_package(key, config_path) {
+        return false;
+    }
+    let file = replacement_file(normalized, root);
+    push_export_credit(result, &file);
+    push_entry_file(result, &file);
+    result
+        .provided_dependencies
+        .push(ProvidedDependencyRule::new(
+            "**/*",
+            [key.to_owned()],
+            std::iter::empty::<String>(),
+        ));
+    true
+}
+
+/// The file that a replacement without an extension or with a directory name
+/// loads, relative to the root in the same form as `normalized`.
+fn replacement_file(normalized: &str, root: &Path) -> String {
+    let base = super::config_parser::lexical_normalize(&root.join(normalized));
+    let file = super::module_request::resolve_local_module(root, normalized);
+    let suffix = file
+        .to_str()
+        .zip(base.to_str())
+        .and_then(|(file, base)| file.strip_prefix(base))
+        .unwrap_or_default();
+    format!("{normalized}{}", suffix.replace('\\', "/"))
+}
+
+fn push_entry_file(result: &mut PluginResult, normalized: &str) {
+    let pattern = globset::escape(normalized);
+    if normalized.starts_with("../") {
+        result.push_parent_relative_entry_pattern(pattern);
+    } else {
+        result.push_entry_pattern(pattern);
+    }
+}
+
+fn push_export_credit(result: &mut PluginResult, normalized: &str) {
+    let pattern = globset::escape(normalized);
+    if normalized.starts_with("../") {
+        result.push_parent_relative_entry_export_credit(pattern, ["*"]);
+    } else {
+        result.push_entry_export_credit(pattern, ["*"]);
+    }
 }
 
 /// True when a normalized alias replacement names a local source file (by
@@ -75,14 +231,38 @@ pub(super) fn credit_unrouted_replacement(
         || (is_bare_package_specifier(find) && is_installed_package(find, config_path))
         || tsconfig_maps_elsewhere(find, &replacement, config_path);
     if unrouted {
-        let pattern = globset::escape(normalized);
-        if normalized.starts_with("../") {
-            result.push_parent_relative_entry_export_credit(pattern, ["*"]);
-        } else {
-            result.push_entry_export_credit(pattern, ["*"]);
-        }
+        push_export_credit(result, normalized);
     }
     unrouted
+}
+
+/// True when `specifier` names a package that the project declares or has
+/// installed, seen from the config directory.
+fn is_project_package(specifier: &str, config_path: &Path) -> bool {
+    is_bare_package_specifier(specifier)
+        && (is_installed_package(specifier, config_path)
+            || is_declared_package(specifier, config_path))
+}
+
+/// True when a `package.json` between the config directory and the project
+/// root declares the package of `specifier`.
+fn is_declared_package(specifier: &str, config_path: &Path) -> bool {
+    let Some(config_dir) = config_path.parent() else {
+        return false;
+    };
+    let project_root = crate::discover::project_read::config_project_root(config_dir);
+    let package = crate::resolve::extract_package_name(specifier);
+    config_dir
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&project_root))
+        .filter_map(|dir| {
+            crate::discover::project_read::read_project_file(
+                &project_root,
+                &dir.join("package.json"),
+            )
+        })
+        .filter_map(|source| fallow_config::PackageJson::parse(&source).ok())
+        .any(|manifest| manifest.has_dependency(&package))
 }
 
 /// True when the package of `specifier` is installed in a `node_modules`
@@ -774,47 +954,47 @@ mod tests {
     }
 
     #[test]
-    fn listing_scope_caches_tsconfig_lookups_and_clears_on_drop() {
+    fn listing_scope_caches_tsconfig_lookups_until_the_next_scope() {
         let dir = project(
             r#"{ "compilerOptions": { "paths": { "src/*": ["./src/*"] } }, "references": [{ "path": "./tsconfig.app.json" }] }"#,
         );
         let tsconfig = dir.path().join("tsconfig.json");
         let app_tsconfig = dir.path().join("tsconfig.app.json");
         write(&app_tsconfig, "{}");
-        {
-            let _scope = crate::discover::project_read::ListingScope::open();
-            let mut verified_cache_hit = false;
-            for _ in 0..8 {
-                let epoch_before = active_cache_epoch();
-                let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
-                let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
-                let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
-                let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
-                assert!(tsconfig_target("src/clock", &second_opts).is_some());
-                assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
-                if active_cache_epoch() == epoch_before {
-                    assert!(
-                        Arc::ptr_eq(&first_opts, &second_opts),
-                        "calls inside one ListingScope epoch must share parsed tsconfig options"
-                    );
-                    assert!(
-                        Arc::ptr_eq(&first_refs, &second_refs),
-                        "calls inside one ListingScope epoch must share tsconfig references"
-                    );
-                    verified_cache_hit = true;
-                    break;
-                }
+        let _scope = crate::discover::project_read::ListingScope::open();
+        let mut verified_cache_hit = false;
+        for _ in 0..8 {
+            let epoch_before = active_cache_epoch();
+            let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
+            let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
+            let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+            let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+            assert!(tsconfig_target("src/clock", &second_opts).is_some());
+            assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
+            if active_cache_epoch() == epoch_before {
+                assert!(
+                    Arc::ptr_eq(&first_opts, &second_opts),
+                    "calls inside one ListingScope epoch must share parsed tsconfig options"
+                );
+                assert!(
+                    Arc::ptr_eq(&first_refs, &second_refs),
+                    "calls inside one ListingScope epoch must share tsconfig references"
+                );
+                verified_cache_hit = true;
+                break;
             }
-            assert!(
-                verified_cache_hit,
-                "epoch did not stabilize across bounded retries"
-            );
         }
-        // Dropping the scope bumps the epoch and clears cached entries so edits are visible.
+        assert!(
+            verified_cache_hit,
+            "epoch did not stabilize across bounded retries"
+        );
         write(
             &tsconfig,
             r#"{ "compilerOptions": { "paths": { "lib/*": ["./src/*"] } } }"#,
         );
+        // The first scope stays open, as when another analysis of the process
+        // holds one. The new scope must still read the changed file.
+        let _next_scope = crate::discover::project_read::ListingScope::open();
         assert!(credits("src/clock", dir.path()).is_empty());
         assert_eq!(credits("lib/clock", dir.path()).len(), 1);
         assert!(cached_referenced_tsconfigs(dir.path(), &tsconfig).is_empty());

@@ -54,7 +54,18 @@ fn filtered_root(command_path: &str) -> clap::Command {
                     arg
                 }
             }
-            Support::Supported => arg,
+            Support::Supported => {
+                if row.option == "--ci"
+                    && option_support("--fail-on-findings").is_some_and(|findings| {
+                        matches!(findings.support_for(command_path), Support::Rejected { .. })
+                    })
+                {
+                    arg.help("CI mode: equivalent to `--format sarif --quiet`.")
+                        .long_help(None)
+                } else {
+                    arg
+                }
+            }
         }
     })
 }
@@ -98,6 +109,20 @@ pub fn filtered_help_error(request: &SubcommandHelpRequest) -> Option<clap::Erro
 #[must_use]
 pub fn render_subcommand_help(request: &SubcommandHelpRequest) -> String {
     filtered_help_error(request).map_or_else(String::new, |err| err.to_string())
+}
+
+/// Whether the arguments name a command below a top-level command, for example
+/// `config cache`.
+#[must_use]
+pub fn names_nested_command<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    walk_subcommands(&<Cli as CommandFactory>::command(), &collect_args(args))
+        .tokens
+        .len()
+        > 1
 }
 
 /// Build a filtered `DisplayHelpOnMissingArgumentOrSubcommand` error for a

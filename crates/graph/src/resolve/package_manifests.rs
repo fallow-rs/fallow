@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
+use super::application_root::ApplicationDirs;
 use super::types::PackageManifestInfo;
 
 /// The enclosing manifest that declares a dependency on a package, together
@@ -30,6 +31,7 @@ pub(super) struct PackageManifests {
     by_name: FxHashMap<String, Vec<usize>>,
     /// Positions of the manifests with an empty root, which holds every path.
     empty_roots: Vec<usize>,
+    pub(super) application_dirs: ApplicationDirs,
 }
 
 impl PackageManifests {
@@ -59,6 +61,7 @@ impl PackageManifests {
             by_root,
             by_name,
             empty_roots,
+            application_dirs: ApplicationDirs::default(),
         }
     }
 
@@ -76,6 +79,23 @@ impl PackageManifests {
             .get(package_name)
             .into_iter()
             .flat_map(|positions| positions.iter().map(|&pos| &self.list[pos]))
+    }
+
+    /// Report the targets of each `imports` map. The resolver follows such a
+    /// target itself, so the import site names only the `#` key.
+    pub(super) fn note_import_map_requests(&self) {
+        fn note(value: &serde_json::Value) {
+            match value {
+                serde_json::Value::String(target) => crate::missed_probes::note_request(target),
+                serde_json::Value::Array(targets) => targets.iter().for_each(note),
+                serde_json::Value::Object(targets) => targets.values().for_each(note),
+                _ => {}
+            }
+        }
+        self.list
+            .iter()
+            .filter_map(|manifest| manifest.package_json.imports.as_ref())
+            .for_each(note);
     }
 
     /// The manifest whose `root` or `canonical_root` holds `from_file`, with

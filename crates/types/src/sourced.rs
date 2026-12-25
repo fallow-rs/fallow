@@ -70,10 +70,12 @@ pub enum Source {
         /// The name of the decision or input.
         from: &'static str,
     },
-    /// A key of the config file. `file` is the top file of the `extends`
-    /// chain, because the merge of the chain keeps no file per key.
+    /// A key of a config file. `file` is the supplying config file (the top
+    /// config file, or an extended base config when per-key provenance tracks
+    /// inheritance).
     ConfigFile {
-        /// The top config file.
+        /// The supplying config file (the top config file, or an extended base
+        /// config when per-key provenance tracks inheritance).
         #[serde(serialize_with = "crate::serde_path::serialize")]
         #[cfg_attr(feature = "schema", schemars(with = "String"))]
         file: PathBuf,

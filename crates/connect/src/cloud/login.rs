@@ -10,12 +10,14 @@
 //! `logout` removes the stored key from the keychain and from the credentials
 //! file. The key stays valid in the cloud until a user revokes it in Settings.
 
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use fallow_config::OutputFormat;
+use fallow_output::exit_code::EXIT_OK;
+use fallow_output::{CloudLoginOutput, CloudLogoutOutput};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -25,6 +27,7 @@ use crate::http::{
     SendCompactJson, parse_error_envelope, sanitize_network_error, try_api_agent_with_timeout,
 };
 use crate::json_style::JsonStyle;
+use crate::server_text::redact_server_text;
 
 /// Connect timeout of one device flow request.
 const CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -240,9 +243,14 @@ pub enum CloudCommand {
 }
 
 /// Run a `fallow cloud` subcommand.
-pub fn run(command: &CloudCommand, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
+pub fn run(
+    command: &CloudCommand,
+    output: OutputFormat,
+    json_style: JsonStyle,
+    quiet: bool,
+) -> ExitCode {
     match command {
-        CloudCommand::Login(args) => run_login(args, output, json_style),
+        CloudCommand::Login(args) => run_login(args, output, json_style, quiet),
         CloudCommand::Logout { api_url } => run_logout(api_url.as_deref(), output, json_style),
     }
 }
@@ -355,7 +363,9 @@ fn parse_origin(url: &str) -> Option<Origin<'_>> {
     let (host, port) = authority.split_at(host_end);
     let valid_port = port.is_empty()
         || port.strip_prefix(':').is_some_and(|digits| {
-            (1..=5).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && digits.parse::<u16>().is_ok()
         });
     if host.is_empty() || !valid_port {
         return None;
@@ -421,7 +431,82 @@ fn orphan_key_hint(key_name: &str, settings_location: &str) -> String {
     )
 }
 
-fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
+/// Validates the verification URL returned by the cloud before displaying it.
+///
+/// Rejects non-http(s) schemes, userinfo, backslashes, whitespace or control
+/// characters, non-loopback plain HTTP, and hosts that do not match the API or
+/// its dashboard host (keeping loopback dev URLs working).
+fn validate_verification_uri<'a>(
+    base_url: &str,
+    verification_uri: &'a str,
+) -> Result<&'a str, String> {
+    if verification_uri
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err(
+            "Fallow Cloud returned an invalid verification URL containing whitespace, control characters, or backslashes"
+                .to_owned(),
+        );
+    }
+    let Some(verification) = parse_origin(verification_uri) else {
+        return Err("Fallow Cloud returned an invalid verification URL".to_owned());
+    };
+    let Some(api) = parse_origin(base_url) else {
+        return Err("cannot validate verification URL against an invalid API URL".to_owned());
+    };
+    let dashboard_host = without_api_prefix(api.host);
+    let host_matches = verification.host.eq_ignore_ascii_case(api.host)
+        || verification.host.eq_ignore_ascii_case(dashboard_host)
+        || (is_loopback(api.host) && is_loopback(verification.host));
+    if !host_matches {
+        return Err(
+            "Fallow Cloud returned a verification URL for a different host than the configured API"
+                .to_owned(),
+        );
+    }
+    Ok(verification_uri)
+}
+
+/// Lines printed to stderr when waiting for device-flow approval.
+///
+/// The verification URL and code stay visible so the user can approve the
+/// request; the progress line is suppressed under `--quiet`.
+fn login_prompt_lines(
+    verification_uri: &str,
+    user_code: &str,
+    key_type: KeyType,
+    machine_name: &str,
+    quiet: bool,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Open {verification_uri} and enter the code {}",
+        printable(user_code)
+    )];
+    if !quiet {
+        lines.push(format!(
+            "This creates {} for \"{machine_name}\". Waiting for approval...",
+            key_type.described()
+        ));
+    }
+    lines
+}
+
+/// The error of a JSON login that no person can approve. The code and the URL
+/// go to stderr, and the JSON document comes only after the approval. A caller
+/// without a terminal then gets no output until the code expires.
+const JSON_LOGIN_NEEDS_TERMINAL: &str = "`fallow cloud login` with JSON output needs a terminal, because a person must approve the login code. Run `fallow cloud login` in a terminal, or set FALLOW_API_KEY.";
+
+fn run_login(
+    args: &LoginArgs,
+    output: OutputFormat,
+    json_style: JsonStyle,
+    quiet: bool,
+) -> ExitCode {
+    let has_terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    if matches!(output, OutputFormat::Json) && !has_terminal {
+        return emit_input_error_with_style(JSON_LOGIN_NEEDS_TERMINAL, output, json_style);
+    }
     let base_url = credentials::api_base_url(args.api_url.as_deref());
     let machine_name = match machine_name(args.machine_name.as_deref()) {
         Ok(name) => name,
@@ -439,17 +524,21 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
         Ok(start) => start,
         Err(message) => return emit_input_error(&message, output),
     };
-    eprintln!(
-        "Open {} and enter the code {}",
-        printable(&start.verification_uri),
-        printable(&start.user_code)
-    );
-    eprintln!(
-        "This creates {} for \"{machine_name}\". Waiting for approval...",
-        request.kind.described()
-    );
+    let verification_uri = match validate_verification_uri(&base_url, &start.verification_uri) {
+        Ok(uri) => uri,
+        Err(message) => return emit_input_error_with_style(&message, output, json_style),
+    };
+    for line in login_prompt_lines(
+        verification_uri,
+        &start.user_code,
+        request.kind,
+        &machine_name,
+        quiet,
+    ) {
+        crate::errln!("{line}");
+    }
 
-    let settings_location = settings_location(&base_url, Some(&start.verification_uri));
+    let settings_location = settings_location(&base_url, Some(verification_uri));
     let hint = orphan_key_hint(&request.cloud_key_name(&machine_name), &settings_location);
     let token = match poll_for_key(&agent, &base_url, &start, &hint) {
         Ok(token) => token,
@@ -504,35 +593,44 @@ fn report_login(
     json_style: JsonStyle,
 ) -> ExitCode {
     if matches!(output, OutputFormat::Json) {
-        let (store, key_out) = match saved {
-            SavedTo::Store(source) => (store_name(source), None),
-            SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
-        };
-        let value = json!({
-            "kind": "cloud-login",
-            "status": "logged_in",
-            "api_url": base_url,
-            "key_type": key_type.as_str(),
-            "key_prefix": shown_prefix(issued, key_type),
-            "key_name": issued.name,
-            "store": store,
-            "key_out": key_out,
-        });
-        return fallow_output::host::emit_report_json(value, "cloud-login", json_style);
+        let report = login_report(issued, key_type, saved, base_url);
+        return fallow_output::host::emit_kind_json(&report, "cloud-login", json_style, EXIT_OK);
     }
     let prefix = shown_prefix(issued, key_type);
     let described = key_type.described();
     match saved {
-        SavedTo::Store(source) => eprintln!(
+        SavedTo::Store(source) => crate::errln!(
             "Logged in. Stored {described} {prefix}... in {}.",
             source.label()
         ),
-        SavedTo::KeyOut(path) => eprintln!(
+        SavedTo::KeyOut(path) => crate::errln!(
             "Logged in. Wrote {described} {prefix}... to {}{KEY_FILE_ACCESS}.",
             path.display()
         ),
     }
     ExitCode::SUCCESS
+}
+
+/// The JSON report of a login. It never holds the key.
+fn login_report(
+    issued: &IssuedKey,
+    key_type: KeyType,
+    saved: SavedTo<'_>,
+    base_url: &str,
+) -> CloudLoginOutput {
+    let (store, key_out) = match saved {
+        SavedTo::Store(source) => (store_name(source), None),
+        SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
+    };
+    CloudLoginOutput {
+        status: "logged_in",
+        api_url: base_url.to_owned(),
+        key_type: key_type.as_str(),
+        key_prefix: shown_prefix(issued, key_type),
+        key_name: issued.name.clone(),
+        store,
+        key_out,
+    }
 }
 
 const fn store_name(source: KeySource) -> &'static str {
@@ -558,22 +656,21 @@ fn run_logout(api_url: Option<&str>, output: OutputFormat, json_style: JsonStyle
     }
     let from_keychain = removed.keychain == Deletion::Removed;
     if matches!(output, OutputFormat::Json) {
-        let value = json!({
-            "kind": "cloud-logout",
-            "api_url": base_url,
-            "removed_from_keychain": from_keychain,
-            "removed_from_credentials_file": removed.file,
-        });
-        return fallow_output::host::emit_report_json(value, "cloud-logout", json_style);
+        let report = CloudLogoutOutput {
+            api_url: base_url,
+            removed_from_keychain: from_keychain,
+            removed_from_credentials_file: removed.file,
+        };
+        return fallow_output::host::emit_kind_json(&report, "cloud-logout", json_style, EXIT_OK);
     }
     if from_keychain || removed.file {
-        eprintln!("Logged out. Removed the stored API key for {base_url}.");
-        eprintln!(
+        crate::errln!("Logged out. Removed the stored API key for {base_url}.");
+        crate::errln!(
             "The key stays valid until you revoke it {}.",
             settings_location(&base_url, None)
         );
     } else {
-        eprintln!("No stored API key for {base_url}.");
+        crate::errln!("No stored API key for {base_url}.");
     }
     ExitCode::SUCCESS
 }
@@ -721,7 +818,13 @@ fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutc
         return match serde_json::from_str::<DataEnvelope<DeviceToken>>(&body) {
             Ok(envelope) => PollOutcome::Issued(envelope.data),
             Err(err) => {
-                PollOutcome::Failed(format!("malformed login answer from Fallow Cloud: {err}"))
+                // The parse error can quote the issued key, so only its
+                // position goes into the message.
+                PollOutcome::Failed(format!(
+                    "malformed login answer from Fallow Cloud (line {}, column {})",
+                    err.line(),
+                    err.column()
+                ))
             }
         };
     }
@@ -733,7 +836,10 @@ fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutc
             "the login code expired before it was approved. Run `fallow cloud login` again."
                 .to_owned(),
         ),
-        _ => PollOutcome::Failed(failure_message("finish the login", status, &body)),
+        _ => PollOutcome::Failed(redact_server_text(
+            &failure_message("finish the login", status, &body),
+            device_code,
+        )),
     }
 }
 
@@ -1100,6 +1206,33 @@ mod tests {
     }
 
     #[test]
+    fn the_json_report_names_the_store_and_never_holds_the_key() {
+        let key = "fallow_live_k1_fromlogin";
+        let issued = issued(key, Some("fallow_live_k1_fro"), Some("live"));
+        let base_url = "https://api.fallow.cloud";
+        let to_file = login_report(
+            &issued,
+            KeyType::Live,
+            SavedTo::KeyOut(Path::new("live.key")),
+            base_url,
+        );
+        assert_eq!(to_file.key_type, "live");
+        assert_eq!(to_file.store, "key_out");
+        assert_eq!(to_file.key_out.as_deref(), Some("live.key"));
+        let text = json!(to_file).to_string();
+        assert!(!text.contains(key), "{text}");
+
+        for (source, store) in [
+            (KeySource::Keychain, "keychain"),
+            (KeySource::CredentialsFile, "credentials_file"),
+        ] {
+            let stored = login_report(&issued, KeyType::Live, SavedTo::Store(source), base_url);
+            assert_eq!(stored.store, store);
+            assert_eq!(stored.key_out, None);
+        }
+    }
+
+    #[test]
     fn a_key_of_another_type_is_refused() {
         let live = issued("fallow_live_k1_secret", None, Some("live"));
         assert!(check_issued_type(&live, KeyType::Live).is_ok());
@@ -1132,5 +1265,85 @@ mod tests {
                 "{prefix:?}"
             );
         }
+    }
+
+    #[test]
+    fn verification_uri_validation_accepts_matching_hosts_and_loopback() {
+        let production = "https://api.fallow.cloud";
+        assert_eq!(
+            validate_verification_uri(production, "https://fallow.cloud/device").unwrap(),
+            "https://fallow.cloud/device"
+        );
+        assert_eq!(
+            validate_verification_uri(production, "https://api.fallow.cloud/device").unwrap(),
+            "https://api.fallow.cloud/device"
+        );
+        assert_eq!(
+            validate_verification_uri("http://localhost:3000", "http://localhost:5173/device")
+                .unwrap(),
+            "http://localhost:5173/device"
+        );
+        assert_eq!(
+            validate_verification_uri("http://127.0.0.1:3000", "http://localhost:5173/device")
+                .unwrap(),
+            "http://localhost:5173/device"
+        );
+        assert_eq!(
+            validate_verification_uri("http://[::1]:3000", "http://[::1]:5173/device").unwrap(),
+            "http://[::1]:5173/device"
+        );
+    }
+
+    #[test]
+    fn verification_uri_validation_rejects_untrusted_or_malformed_urls() {
+        let production = "https://api.fallow.cloud";
+        for bad in [
+            "javascript://fallow.cloud/device",
+            "file:///etc/passwd",
+            "https://fallow.cloud@evil.example/device",
+            "http://fallow.cloud/device",
+            "https://evil.example/device",
+            "https://fallow.cloud/device\u{1b}[2J",
+            "https://fallow.cloud/device extra",
+            "https://fallow.cloud/device\\evil",
+            "https://evil.example\\@fallow.cloud/device",
+            "https://fallow.cloud:99999/device",
+            "",
+        ] {
+            assert!(
+                validate_verification_uri(production, bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        assert!(
+            validate_verification_uri("http://localhost:3000", "http://localhost:99999/device")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn login_prompt_suppresses_progress_line_under_quiet() {
+        let normal = login_prompt_lines(
+            "https://fallow.cloud/device",
+            "ABCD-EFGH",
+            KeyType::Read,
+            "devbox",
+            false,
+        );
+        assert_eq!(normal.len(), 2);
+        assert!(normal[0].contains("https://fallow.cloud/device"));
+        assert!(normal[0].contains("ABCD-EFGH"));
+        assert!(normal[1].contains("Waiting for approval"));
+
+        let quiet = login_prompt_lines(
+            "https://fallow.cloud/device",
+            "ABCD-EFGH",
+            KeyType::Read,
+            "devbox",
+            true,
+        );
+        assert_eq!(quiet.len(), 1);
+        assert!(quiet[0].contains("https://fallow.cloud/device"));
+        assert!(quiet[0].contains("ABCD-EFGH"));
     }
 }

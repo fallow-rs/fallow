@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use super::{markdown_relative_path, plural, relative_path};
-use crate::{markdown_code_span, markdown_table_code_span, markdown_table_text, normalize_uri};
+use crate::{markdown_code_span, markdown_table_code_span, markdown_table_prose, normalize_uri};
 
 #[path = "markdown_health_sections.rs"]
 mod history_sections;
@@ -728,11 +728,12 @@ fn write_findings_section(out: &mut String, report: &crate::HealthReport, root: 
             || finding.name == "<component>"
             || finding.exceeded.is_file_lines()
     });
-    write_findings_heading(out, report, has_synthetic);
+    let rows = crate::function_rows(&report.findings);
+    write_findings_heading(out, report, rows.len(), has_synthetic);
     write_findings_table_header(out, has_synthetic);
 
-    for finding in &report.findings {
-        write_findings_row(out, finding, root);
+    for row in &rows {
+        write_findings_row(out, row, root);
     }
 
     let s = &report.summary;
@@ -754,9 +755,13 @@ fn write_findings_section(out: &mut String, report: &crate::HealthReport, root: 
 }
 
 /// Write the heading line for the complexity findings section.
-fn write_findings_heading(out: &mut String, report: &crate::HealthReport, has_synthetic: bool) {
+fn write_findings_heading(
+    out: &mut String,
+    report: &crate::HealthReport,
+    shown: usize,
+    has_synthetic: bool,
+) {
     let count = report.summary.functions_above_threshold;
-    let shown = report.findings.len();
     let subject = if has_synthetic {
         "high complexity finding"
     } else {
@@ -1086,7 +1091,7 @@ fn write_targets_section(out: &mut String, report: &crate::HealthReport, root: &
             "| {:.1} | {category} | {effort} / {confidence} | {} | {} |",
             target.efficiency,
             markdown_table_code_span(&file_str),
-            markdown_table_text(&target.recommendation),
+            markdown_table_prose(&target.recommendation),
         );
     }
 }

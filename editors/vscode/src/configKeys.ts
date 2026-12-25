@@ -4,6 +4,8 @@ export const RESTART_CONFIG_KEYS = [
   "fallow.allowRemoteExtends",
   "fallow.trace.server",
   "fallow.rules",
+  // `getRules` reads this v3 setting when `fallow.rules` is not set.
+  "fallow.issueTypes",
   "fallow.changedSince",
   "fallow.packageBaselines",
   "fallow.duplication",
@@ -21,6 +23,7 @@ export const REANALYSIS_CONFIG_KEYS = [
   "fallow.production",
   "fallow.duplication",
   "fallow.rules",
+  "fallow.issueTypes",
   "fallow.changedSince",
   "fallow.packageBaselines",
   "fallow.typeAware",

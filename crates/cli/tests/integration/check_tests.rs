@@ -1424,10 +1424,28 @@ fn type_aware_production_retains_test_only_static_reference_under_scope_files() 
         "production fix preview with test-only reference",
     );
     let fixes = fix_json["fixes"].as_array().expect("fix preview");
+    let planned_files = fix_json["plan"]["files"]
+        .as_array()
+        .expect("fix plan files");
     assert!(
-        fixes.is_empty(),
+        planned_files.is_empty(),
+        "both blocked and test-referenced exports must produce no planned edits: {planned_files:?}"
+    );
+    assert!(
+        fixes
+            .iter()
+            .all(|fix| fix["skipped"] == true && fix["applied"] == false),
         "both blocked and test-referenced exports must withhold auto-fix: {fixes:?}"
     );
+    assert!(
+        fixes.iter().all(|fix| fix["name"] != "prodDead"),
+        "blocked export must not appear as a fix candidate: {fixes:?}"
+    );
+    let test_used_fix = fixes
+        .iter()
+        .find(|fix| fix["name"] == "testUsed")
+        .expect("testUsed skipped fix row");
+    assert_eq!(test_used_fix["skip_reason"], "test_importers");
 }
 
 #[test]

@@ -25,10 +25,25 @@ pub(super) struct PathSettings {
     baselines: Vec<String>,
 }
 
-pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
+/// A copy of `value` with the v4 names of its members and paths.
+fn with_v4_paths(value: &Value) -> Result<Value, String> {
     let mut paths = value.clone();
     super::config_names::to_v4(&mut paths)?;
     super::config::move_paths(&mut paths, &mut Vec::new())?;
+    Ok(paths)
+}
+
+/// Whether `root` has the file of a baseline that the v3 config names.
+pub(super) fn has_saved_baseline(root: &Path, value: &Value) -> Result<bool, String> {
+    let mut paths = with_v4_paths(value)?;
+    retain_saved(root, &mut paths);
+    Ok(paths["baselines"]
+        .as_object()
+        .is_some_and(|baselines| !baselines.is_empty()))
+}
+
+pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
+    let paths = with_v4_paths(value)?;
     let baselines = paths["baselines"]
         .as_object()
         .into_iter()
@@ -63,7 +78,7 @@ fn saved(root: &Path, name: &str) -> Option<bool> {
 pub(super) fn retain_saved(root: &Path, settings: &mut Value) {
     if let Some(paths) = settings.get_mut("baselines").and_then(Value::as_object_mut) {
         paths.retain(|key, value| {
-            !matches!(key.as_str(), "dead_code" | "health" | "duplication")
+            !matches!(key.as_str(), "deadCode" | "health" | "duplication")
                 || value.as_str().and_then(|name| saved(root, name)) != Some(false)
         });
     }
@@ -134,15 +149,25 @@ fn note(project: &Path, root: &Path, file: &Path, settings: &PathSettings) -> Op
     Some(message)
 }
 
-pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> String {
+/// The path from a package to the directory of the shared config above it.
+fn owner_dir(root: &Path, file: &Path) -> String {
     let dir = file.parent().unwrap_or(file);
-    let owner = root
-        .strip_prefix(dir)
+    root.strip_prefix(dir)
         .unwrap_or(root)
         .components()
         .map(|_| "..")
         .collect::<Vec<_>>()
-        .join("/");
+        .join("/")
+}
+
+/// The path from a package to the shared config above it.
+pub(super) fn owner_path(root: &Path, file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    format!("{}/{name}", owner_dir(root, file))
+}
+
+pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> String {
+    let owner = owner_dir(root, file);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let mut message = format!(
         "`{owner}/{name}` belongs to `{owner}`. This run does not change it. Run `fallow migrate v4` in that directory."
@@ -218,7 +243,7 @@ impl SharedConfigs {
         let affected = self.affected.entry(path.clone()).or_insert_with(|| {
             Edit::read(project, &path)
                 .ok()
-                .and_then(|file| merged(project, &path, &file.before).ok())
+                .and_then(|file| merged(project, &path, file.before()).ok())
                 .and_then(|doc| root_sensitive(&doc).ok())
                 .unwrap_or_default()
         });

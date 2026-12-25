@@ -136,6 +136,213 @@ impl RunnerRange {
         };
         min <= version && version < max
     }
+
+    /// True when an npm dependency range string (such as `"^5.1.0"`,
+    /// `">=4.1.0 <6.0.0"`, or `"catalog:"`) can resolve to a version inside
+    /// `[min_version, max_version_exclusive)`.
+    ///
+    /// Returns `false` only when every `||`-separated comparator set parses as
+    /// a concrete semver constraint and none intersects the supported range.
+    /// Indirect or non-semver specs (such as `"catalog:"`, `"workspace:*"`, or
+    /// `"latest"`) return `true` so callers install dependencies and recheck
+    /// the resolved version instead of overwriting the manifest range.
+    #[must_use]
+    pub fn declared_spec_may_satisfy(&self, spec: &str) -> bool {
+        let (Some(min), Some(max)) = (
+            parse_version(&self.min_version),
+            parse_version(&self.max_version_exclusive),
+        ) else {
+            return true;
+        };
+        let trimmed = spec.trim();
+        let trimmed = strip_npm_alias_spec(trimmed, &self.package);
+        if trimmed.is_empty() {
+            return true;
+        }
+        trimmed
+            .split("||")
+            .any(|set| comparator_set_may_overlap(set.trim(), min, max))
+    }
+}
+
+type Version = (u64, u64, u64);
+
+fn strip_npm_alias_spec<'a>(spec: &'a str, package: &str) -> &'a str {
+    let Some(rest) = spec.strip_prefix("npm:") else {
+        return spec;
+    };
+    let Some(after_pkg) = rest.strip_prefix(package) else {
+        return spec;
+    };
+    after_pkg.strip_prefix('@').unwrap_or(spec)
+}
+
+fn comparator_set_may_overlap(set: &str, min: Version, max: Version) -> bool {
+    if set.is_empty() {
+        return true;
+    }
+    if let Some((left, right)) = set.split_once(" - ") {
+        let (Some((lo, _)), Some((_, hi))) = (
+            parse_partial_version(left.trim()),
+            parse_partial_version(right.trim()),
+        ) else {
+            return true;
+        };
+        return intervals_overlap((lo, Some(hi)), (min, Some(max)));
+    }
+
+    let mut lo: Version = (0, 0, 0);
+    let mut hi: Option<Version> = None;
+    let mut tokens = set.split_whitespace();
+    while let Some(token) = tokens.next() {
+        let combined;
+        let part = if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~" | "~>") {
+            let Some(next) = tokens.next() else {
+                return true;
+            };
+            combined = format!("{token}{next}");
+            combined.as_str()
+        } else {
+            token
+        };
+        let Some((c_lo, c_hi)) = parse_comparator(part) else {
+            return true;
+        };
+        if c_lo > lo {
+            lo = c_lo;
+        }
+        hi = match (hi, c_hi) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (None, b) => b,
+            (a, None) => a,
+        };
+    }
+    intervals_overlap((lo, hi), (min, Some(max)))
+}
+
+fn intervals_overlap(a: (Version, Option<Version>), b: (Version, Option<Version>)) -> bool {
+    let lo = a.0.max(b.0);
+    let hi = match (a.1, b.1) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (None, y) => y,
+        (x, None) => x,
+    };
+    hi.is_none_or(|upper| lo < upper)
+}
+
+fn parse_comparator(token: &str) -> Option<(Version, Option<Version>)> {
+    if matches!(token, "*" | "x" | "X" | "latest" | "next") {
+        return Some(((0, 0, 0), None));
+    }
+    if let Some(rest) = token.strip_prefix(">=") {
+        let (lo, _) = parse_partial_version(rest)?;
+        return Some((lo, None));
+    }
+    if let Some(rest) = token.strip_prefix("<=") {
+        let (_, hi) = parse_partial_version(rest)?;
+        return Some(((0, 0, 0), Some(hi)));
+    }
+    if let Some(rest) = token.strip_prefix('>') {
+        let (lo, hi) = parse_partial_version(rest)?;
+        // A prerelease `X.Y.Z-pre` is strictly less than stable `X.Y.Z`, so
+        // `>X.Y.Z-pre` accepts `X.Y.Z` rather than starting at `X.Y.(Z+1)`.
+        let lower = if has_prerelease(rest) { lo } else { hi };
+        return Some((lower, None));
+    }
+    if let Some(rest) = token.strip_prefix('<') {
+        let (lo, _) = parse_partial_version(rest)?;
+        return Some(((0, 0, 0), Some(lo)));
+    }
+    if let Some(rest) = token.strip_prefix('^') {
+        let (lo, _) = parse_partial_version(rest)?;
+        let upper = if lo.0 > 0 {
+            (lo.0.saturating_add(1), 0, 0)
+        } else if lo.1 > 0 {
+            (0, lo.1.saturating_add(1), 0)
+        } else {
+            (0, 0, lo.2.saturating_add(1))
+        };
+        return Some((lo, Some(upper)));
+    }
+    if let Some(rest) = token.strip_prefix("~>").or_else(|| token.strip_prefix('~')) {
+        let (lo, is_major_only) = parse_tilde_version(rest)?;
+        let upper = if is_major_only {
+            (lo.0.saturating_add(1), 0, 0)
+        } else {
+            (lo.0, lo.1.saturating_add(1), 0)
+        };
+        return Some((lo, Some(upper)));
+    }
+    let exact = token.strip_prefix('=').unwrap_or(token);
+    let (lo, hi) = parse_partial_version(exact)?;
+    Some((lo, Some(hi)))
+}
+
+fn has_prerelease(text: &str) -> bool {
+    let without_build = text
+        .trim()
+        .trim_start_matches('v')
+        .split('+')
+        .next()
+        .unwrap_or("");
+    without_build
+        .split_once('-')
+        .is_some_and(|(_, pre)| !pre.is_empty())
+}
+
+fn parse_tilde_version(text: &str) -> Option<(Version, bool)> {
+    let core = text
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()?;
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let major: u64 = parts[0].parse().ok()?;
+    let minor = match parts.get(1).copied() {
+        None | Some("x" | "X" | "*") => return Some(((major, 0, 0), true)),
+        Some(part) => part.parse().ok()?,
+    };
+    let patch = match parts.get(2).copied() {
+        None | Some("x" | "X" | "*") => 0,
+        Some(part) => part.parse().ok()?,
+    };
+    Some(((major, minor, patch), false))
+}
+
+/// Parses a full or partial version (`M`, `M.x`, `M.m`, `M.m.x`, `M.m.p`) into
+/// its half-open `[lower, upper)` bounds.
+fn parse_partial_version(text: &str) -> Option<(Version, Version)> {
+    let core = text
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()?;
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let major: u64 = parts[0].parse().ok()?;
+    let Some(minor_part) = parts.get(1).copied() else {
+        return Some(((major, 0, 0), (major.saturating_add(1), 0, 0)));
+    };
+    if matches!(minor_part, "x" | "X" | "*") {
+        return Some(((major, 0, 0), (major.saturating_add(1), 0, 0)));
+    }
+    let minor: u64 = minor_part.parse().ok()?;
+    let Some(patch_part) = parts.get(2).copied() else {
+        return Some(((major, minor, 0), (major, minor.saturating_add(1), 0)));
+    };
+    if matches!(patch_part, "x" | "X" | "*") {
+        return Some(((major, minor, 0), (major, minor.saturating_add(1), 0)));
+    }
+    let patch: u64 = patch_part.parse().ok()?;
+    Some((
+        (major, minor, patch),
+        (major, minor, patch.saturating_add(1)),
+    ))
 }
 
 /// Parses the `major.minor.patch` prefix of a version. A pre-release suffix
@@ -386,5 +593,64 @@ mod tests {
         assert_eq!(parse_version("5.1.0-beta.2"), Some((5, 1, 0)));
         assert_eq!(parse_version("5.1"), None);
         assert_eq!(parse_version("5.1.0.1"), None);
+    }
+
+    #[test]
+    fn declared_spec_overlap_distinguishes_supported_and_unsupported_ranges() {
+        let vitest = manifest()
+            .expect("valid manifest")
+            .runner("vitest")
+            .expect("vitest runner");
+        for supported in [
+            "^5.1.0",
+            "^5.0.0",
+            "5.1.0",
+            "5.x",
+            "^4.1.0",
+            "^4.0.0",
+            "~4.1.2",
+            "~>4.1.0",
+            "~> 5.1.0",
+            ">=4.1.0 <6.0.0",
+            ">5.1.0-beta.1 <5.1.1",
+            ">4.1.0-rc.1 <4.1.1",
+            "^3.2.0 || ^5.0.0",
+            "4.0.0 - 5.2.0",
+            "npm:vitest@^5.1.0",
+            "catalog:",
+            "workspace:*",
+            "latest",
+            "*",
+        ] {
+            assert!(
+                vitest.declared_spec_may_satisfy(supported),
+                "{supported} should be treated as potentially satisfying >=4.1.0 <6.0.0"
+            );
+        }
+        for unsupported in [
+            "3.2.4",
+            "^3.2.4",
+            "~3.2.4",
+            "~>3.2.0",
+            "~> 3.2.0",
+            "~>4.0.18",
+            "3.x",
+            "4.0.18",
+            "~4.0.18",
+            ">=4.0.0 <4.1.0",
+            ">5.1.0 <5.1.1",
+            ">3.2.4-beta.1 <3.2.5",
+            ">6.0.0-beta.1 <6.0.1",
+            "3.0.0 - 4.0.18",
+            "6.0.0",
+            "^6.0.0",
+            "^3.0.0 || ^6.0.0",
+            "npm:vitest@^3.2.4",
+        ] {
+            assert!(
+                !vitest.declared_spec_may_satisfy(unsupported),
+                "{unsupported} should be rejected as outside >=4.1.0 <6.0.0"
+            );
+        }
     }
 }

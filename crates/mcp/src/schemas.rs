@@ -136,6 +136,17 @@ mod precision {
         );
     }
 
+    /// Default errors without a precision measurement, each with the reason.
+    /// The floor stops a rule that guesses what the user wants from failing a
+    /// job. A rule that reports only what the config forbids does not guess.
+    const FLOOR_EXCEPTIONS: [(&str, &str); 3] = [
+        ("boundary-violation", USER_DECLARES_THE_RULE),
+        ("boundary-coverage", USER_DECLARES_THE_RULE),
+        ("boundary-call-violation", USER_DECLARES_THE_RULE),
+    ];
+    const USER_DECLARES_THE_RULE: &str =
+        "the user declares the rule: it reports nothing without `boundaries` in the config";
+
     #[test]
     fn default_errors_meet_the_precision_floor() {
         let ledger: Ledger =
@@ -143,7 +154,7 @@ mod precision {
                 .expect("precision ledger");
         let defaults = fallow_output::explain::default_rule_severities();
         for (key, severity) in defaults.as_object().expect("rule defaults") {
-            if severity != "error" {
+            if severity != "error" || FLOOR_EXCEPTIONS.iter().any(|(rule, _)| rule == key) {
                 continue;
             }
             let mut rules = all_rules()
@@ -153,6 +164,12 @@ mod precision {
             for rule in rules {
                 check_precision(&ledger, rule_command(rule), bare_rule_id(rule), &[]);
             }
+        }
+        for (rule, reason) in FLOOR_EXCEPTIONS {
+            assert_eq!(
+                defaults[rule], "error",
+                "{rule} needs no exception ({reason})"
+            );
         }
         check_precision(
             &ledger,

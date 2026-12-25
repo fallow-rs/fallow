@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use crate::report::colorize::Colorize;
 use fallow_config::{AuditGate, OutputFormat, Severity};
 use fallow_output::audit_output::{
-    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput,
+    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput, AuditSarifSelectedRuns,
 };
 use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
@@ -23,16 +23,15 @@ use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
-use crate::report;
-use crate::report::plural;
 use crate::report::sink::outln;
+use crate::report::{self, ci::pr_comment::RunEvidence, plural};
 
 use super::keys::{
     annotate_dead_code_json, annotate_domain_demotions_json, annotate_domain_json,
     annotate_duplication_json, annotate_health_json, annotate_stale_suppressions_json,
 };
 use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
-use complexity_notes::worsened_class_label;
+use complexity_notes::worsened_note_label;
 use inherited_count::{gate_excluded_inherited, pass_finding_noun};
 
 #[path = "audit_output_codeclimate.rs"]
@@ -212,6 +211,7 @@ fn print_audit_format(
         }
         OutputFormat::Human | OutputFormat::Compact | OutputFormat::Markdown => {
             print_audit_human(result, quiet, explain, result.output);
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::Sarif => print_audit_sarif(result),
@@ -274,6 +274,25 @@ fn audit_render_root(result: &AuditResult) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
+/// The status note of the pull request comment and the review envelope.
+fn audit_ci_status_note(
+    result: &AuditResult,
+    incomplete: bool,
+    gates: Option<&fallow_output::GateOutcomes>,
+) -> Option<String> {
+    report::ci_status_note(
+        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
+        audit_baseline_advisory(result).as_deref(),
+        gates,
+        // Audit publishes no `request_outcomes`: it exits 2 rather than widen
+        // when its base ref will not resolve, and it states its own scope
+        // through `base_ref` and `base_description`. It has no `--group-by`
+        // either.
+        None,
+        None,
+    )
+}
+
 fn print_audit_pr_comment(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
@@ -291,18 +310,7 @@ fn print_audit_pr_comment(
         audit_decision_conclusion(result.verdict)
     };
     let gates = audit_gate_outcomes(result);
-    let advisory = audit_baseline_advisory(result);
-    let note = report::ci_status_note(
-        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
-        advisory.as_deref(),
-        gates.as_ref(),
-        // Audit publishes no `request_outcomes`: it exits 2 rather than widen
-        // when its base ref will not resolve, and it states its own scope
-        // through `base_ref` and `base_description`. It has no `--group-by`
-        // either.
-        None,
-        None,
-    );
+    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
     report::ci::pr_comment::print_pr_comment_from_codeclimate_findings(
         "audit",
         provider,
@@ -313,6 +321,7 @@ fn print_audit_pr_comment(
             gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
+            evidence: RunEvidence::of_run(result.changed_files_count == 0, 0),
         },
     )
 }
@@ -333,17 +342,8 @@ fn print_audit_review(
     } else {
         audit_decision_conclusion(result.verdict)
     };
-    let note = report::ci_status_note(
-        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
-        audit_baseline_advisory(result).as_deref(),
-        audit_gate_outcomes(result).as_ref(),
-        // Audit publishes no `request_outcomes`: it exits 2 rather than
-        // widen when its base ref will not resolve, and it states its own
-        // scope through `base_ref` and `base_description`. It has no
-        // `--group-by` either.
-        None,
-        None,
-    );
+    let gates = audit_gate_outcomes(result);
+    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
     report::ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
         "audit",
         provider,
@@ -353,6 +353,7 @@ fn print_audit_review(
             message: note.as_deref(),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
+            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
         },
     )
 }
@@ -995,12 +996,12 @@ fn audit_display_gate(gate: AuditGate) -> AuditDisplayGate {
 /// Print the TTY-only explain tip above the findings sections.
 fn print_audit_explain_tip(show_headers: bool) {
     if show_headers && std::io::stdout().is_terminal() && !crate::report::sink::is_redirected() {
-        println!(
+        outln!(
             "{}",
             "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
-        println!();
+        outln!();
     }
 }
 
@@ -1176,7 +1177,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
                     "{worsened} inherited complexity finding{} got worse since {} ({})",
                     plural(worsened),
                     short_base_ref(&result.base_ref),
-                    worsened_class_label(result.attribution.worsened),
+                    worsened_note_label(result),
                 )
                 .yellow()
             );
@@ -1284,8 +1285,9 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
             diff_risk: result.diff_risk.clone(),
             cleared_complexity: super::cleared_complexity::report(result),
             workspace_changes: Some(result.workspace_changes.clone()),
-            workspace_diagnostics: crate::report::notices::audit_run_notices(result),
+            workspace_diagnostics: crate::report::notices::audit_root_diagnostics(result),
             next_steps: audit_next_steps(result),
+            skipped: result.skipped.clone(),
         },
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
@@ -1349,10 +1351,14 @@ fn build_audit_dead_code_json_with_results(
         check.elapsed,
         check.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
         &check.workspace_diagnostics,
-        check
-            .baseline_staleness
-            .as_ref()
-            .map(|loaded| loaded.to_envelope(0)),
+        fallow_output::json_output::CheckJsonExtraOutputs {
+            production: check.config.production(),
+            baseline_staleness: check
+                .baseline_staleness
+                .as_ref()
+                .map(|loaded| loaded.to_envelope(0)),
+            ..Default::default()
+        },
     ) {
         Ok(mut json) => {
             if let Some(ref base) = result.base_snapshot {
@@ -1528,7 +1534,7 @@ fn audit_clone_sarif_grades(
     )
 }
 
-fn print_audit_sarif(result: &AuditResult) -> ExitCode {
+fn build_audit_sarif_output(result: &AuditResult) -> serde_json::Value {
     let check_sarif = result.check.as_ref().map(|check| {
         let mut sarif =
             report::api_sarif_document(&check.results, &check.config.root, &check.config.rules);
@@ -1545,7 +1551,12 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .as_ref()
         .map(|duplication| audit_clone_sarif_grades(result, duplication))
         .unwrap_or_default();
-    let combined = fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
+    let selected_runs = if result.shallow_clone_without_base {
+        AuditSarifSelectedRuns::default()
+    } else {
+        AuditSarifSelectedRuns::from_summary(&result.summary)
+    };
+    fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
         duplication: result.duplication.as_ref().map(|duplication| {
             fallow_output::DuplicationSarifInput {
@@ -1555,8 +1566,12 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         }),
         health: health_sarif.as_ref(),
         diff_risk: Some(&result.diff_risk),
-    });
+        selected_runs,
+    })
+}
 
+fn print_audit_sarif(result: &AuditResult) -> ExitCode {
+    let combined = build_audit_sarif_output(result);
     report::emit_json(&combined, "SARIF audit")
 }
 
@@ -1573,8 +1588,9 @@ mod tests {
 
     use super::{
         audit_decision_conclusion, build_audit_codeclimate, build_audit_json_output,
-        build_status_parts, build_vital_sign_parts, diff_risk_lines, format_scope_line_parts,
-        print_audit_result, short_base_ref, styling_finding_audit_context_label,
+        build_audit_sarif_output, build_status_parts, build_vital_sign_parts, diff_risk_lines,
+        format_scope_line_parts, print_audit_result, short_base_ref,
+        styling_finding_audit_context_label,
     };
 
     #[test]
@@ -1861,9 +1877,15 @@ mod tests {
 
     #[test]
     fn print_audit_result_renders_sarif_skeleton_without_findings() {
-        let result = audit_result(AuditVerdict::Pass, OutputFormat::Sarif);
-
+        let mut result = audit_result(AuditVerdict::Pass, OutputFormat::Sarif);
+        let sarif = build_audit_sarif_output(&result);
+        assert_eq!(sarif["version"], "2.1.0");
+        assert_eq!(sarif["runs"].as_array().expect("runs").len(), 3);
         assert_eq!(print_audit_result(&result, true, false), ExitCode::SUCCESS);
+
+        result.shallow_clone_without_base = true;
+        let skipped = build_audit_sarif_output(&result);
+        assert!(skipped["runs"].as_array().expect("runs").is_empty());
     }
 
     #[test]

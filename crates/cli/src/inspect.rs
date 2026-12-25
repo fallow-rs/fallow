@@ -32,6 +32,9 @@ fallow_types::flag_set! {
         /// Only meaningful for a SYMBOL target. Default off (best-effort, off the
         /// ranked path).
         SYMBOL_CHAIN,
+        /// OPT-IN: include the Git history of the target. Without it, no
+        /// history analysis runs.
+        CHURN,
     }
 }
 
@@ -49,9 +52,6 @@ pub struct InspectOptions<'a> {
     pub production: crate::dispatch::FlagOverride,
     pub workspace: Option<&'a Vec<String>>,
     pub target: InspectTarget,
-    /// OPT-IN cache location for in-process target churn evidence. `None`
-    /// keeps git-history analysis entirely off the default path.
-    pub churn_cache_dir: Option<&'a Path>,
     /// OPT-IN Fallow Cloud production evidence for a file target. `None`
     /// keeps the network entirely off the default path.
     pub cloud: Option<InspectCloudOptions>,
@@ -83,7 +83,7 @@ pub fn run_inspect(opts: &InspectOptions<'_>) -> ExitCode {
         analysis: opts.analysis(),
         target: opts.target.clone(),
         max_file_size: opts.max_file_size,
-        churn_cache_dir: opts.churn_cache_dir,
+        include_churn: opts.flags.contains(InspectFlags::CHURN),
         symbol_chain: opts.flags.contains(InspectFlags::SYMBOL_CHAIN),
         cloud: opts.cloud.is_some(),
         analysis_run_id: run_id.as_deref(),

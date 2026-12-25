@@ -179,7 +179,7 @@ fn builtin_modules_not_reported_as_unlisted() {
 }
 
 #[test]
-fn virtual_modules_not_reported_as_unlisted() {
+fn scheme_modules_are_not_unlisted_but_plain_and_unknown_node_modules_are() {
     let files = vec![DiscoveredFile {
         id: FileId(0),
         path: PathBuf::from("/project/src/index.ts"),
@@ -194,15 +194,23 @@ fn virtual_modules_not_reported_as_unlisted() {
         path: PathBuf::from("/project/src/index.ts"),
         exports: vec![].into(),
         re_exports: vec![],
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo::named("virtual:pwa-register".to_string(), "register".to_string())
-                .with_spans(
-                    oxc_span::Span::new(0, 30),
-                    oxc_span::Span::default(),
-                    oxc_span::Span::default(),
-                ),
-            target: ResolveResult::NpmPackage("virtual:pwa-register".to_string()),
-        }],
+        resolved_imports: [
+            "virtual:pwa-register",
+            "directcss:.",
+            "icons:mdi",
+            "directcss",
+            "node:nope",
+        ]
+        .into_iter()
+        .map(|package| ResolvedImport {
+            info: ImportInfo::named(package.to_string(), "value".to_string()).with_spans(
+                oxc_span::Span::new(0, 30),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            target: ResolveResult::NpmPackage(package.to_string()),
+        })
+        .collect(),
         resolved_dynamic_imports: vec![],
         resolved_dynamic_patterns: vec![],
         member_accesses: vec![].into(),
@@ -236,10 +244,12 @@ fn virtual_modules_not_reported_as_unlisted() {
         &line_offsets,
     );
 
-    assert!(
-        unlisted.is_empty(),
-        "virtual: modules should not be flagged as unlisted"
-    );
+    let mut names: Vec<&str> = unlisted
+        .iter()
+        .map(|dependency| dependency.package_name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["directcss", "node:nope"]);
 }
 
 #[test]

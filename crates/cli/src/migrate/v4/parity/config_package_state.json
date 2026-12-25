@@ -1,7 +1,7 @@
 {
   "files": {
     ".fallowrc.json": "{\"extends\":\"./preset.json\",\"audit\":{\"healthBaseline\":\"health.json\"},\"duplicates\":{\"ignore\":[\"packages/app/gen/**\",\"other/**\"],\"ignoredClones\":[\"dup:0123abcd0123abcd:2\"]},\"health\":{\"ignore\":[\"packages/app/out/**\"],\"thresholdOverrides\":[{\"files\":[\"packages/app/src/**\"],\"maxCyclomatic\":15,\"reason\":\"App\"}]}}\n",
-    "preset.json": "{\"baselines\":{\"dead_code\":\"dead.json\",\"duplication\":\"dup.json\"}}\n",
+    "preset.json": "{\"baselines\":{\"deadCode\":\"dead.json\",\"duplication\":\"dup.json\"}}\n",
     "packages/app/package.json": "{}\n",
     "packages/app/fallow-regression.json": "{\"schema_version\":1,\"fallow_version\":\"2.0.0\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"check\":{\"total_issues\":4,\"unused_files\":4}}\n",
     "packages/app/dup.json": "{\"clone_groups\":[\"a.ts:1-9\"],\"normalized_clone_fingerprints\":[\"dup:0123abcd0123abcd:2\"]}\n",
@@ -36,7 +36,8 @@
       ],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
-        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `health.ignore`, `health.thresholdOverrides.files`. The migration keeps the paths unchanged."
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `health.ignore`, `health.thresholdOverrides.files`. The migration keeps the paths unchanged.",
+        "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults."
       ],
       "exit_code": 0,
       "type_aware": {

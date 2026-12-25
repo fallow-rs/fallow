@@ -22,10 +22,12 @@ mod v4_support;
 use std::path::Path;
 use std::process::ExitCode;
 
+pub use baseline::convert_dead_code_baseline;
+
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::{check_refusal_message, refusal_message};
 use jscpd::migrate_jscpd;
-use jsonc::generate_jsonc;
+use jsonc::{generate_json, generate_jsonc};
 use knip::migrate_knip;
 use stylelint::migrate_stylelint;
 use toml_gen::generate_toml;
@@ -112,6 +114,7 @@ pub fn run_migrate(
     use_jsonc: bool,
     dry_run: bool,
     from: Option<&Path>,
+    report_format: fallow_config::OutputFormat,
 ) -> ExitCode {
     if let Some(result) = from.and_then(|path| baseline::from_file(root, path)) {
         return match result {
@@ -119,7 +122,7 @@ pub fn run_migrate(
                 eprintln!(
                     "Review the analysis settings before use. Missing settings use the defaults."
                 );
-                println!("{json}");
+                crate::report::sink::stdoutln!("{json}");
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -136,62 +139,107 @@ pub fn run_migrate(
 
     let mut result = match result {
         Ok(r) => r,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            return exit_invalid_input();
-        }
+        Err(e) => return emit_migrate_error(&format!("Error: {e}"), &e, report_format),
     };
 
     if result.sources.is_empty() {
-        // A skipped config (for example `knip.ts`) leaves a warning that
-        // tells the user what to convert. Without it the run looks empty.
-        if result.warnings.is_empty() {
-            eprintln!("No knip, jscpd, or stylelint configuration found to migrate.");
-        } else {
-            eprintln!("No knip, jscpd, or stylelint configuration could be migrated.");
-            report_warnings(&result.warnings);
-        }
-        return exit_invalid_input();
+        return emit_empty_migration_error(&result.warnings, report_format);
     }
 
     duplication::pin_duplication_mode(&mut result.config);
     let format = OutputFormat::pick(use_toml, use_jsonc, &result);
-
-    let output_content = match format {
-        OutputFormat::Toml => match generate_toml(&result) {
-            Ok(content) => content,
-            Err(error) => {
-                eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
-                return exit_invalid_input();
-            }
-        },
-        OutputFormat::Jsonc | OutputFormat::Json => {
-            generate_jsonc(&result, crate::init::has_local_schema_file(root))
-        }
+    let strict_json = dry_run
+        && matches!(report_format, fallow_config::OutputFormat::Json)
+        && !use_toml
+        && !use_jsonc;
+    let output_content = match render_migration_output(root, &result, format, strict_json) {
+        Ok(content) => content,
+        Err(code) => return code,
     };
 
     if dry_run {
-        println!("{output_content}");
-    } else {
-        let filename = format.filename();
-        let output_path = root.join(filename);
-        if let Some(link) = fallow_io::path_guard::outside_link(root, &output_path) {
-            let link = link.strip_prefix(root).unwrap_or(&link);
-            eprintln!(
-                "Error: {}",
-                refusal_message(filename, &link.display().to_string())
-            );
-            return exit_invalid_input();
-        }
-        if let Err(e) = std::fs::write(&output_path, &output_content) {
-            eprintln!("Error: failed to write {filename}: {e}");
-            return exit_invalid_input();
-        }
-        eprintln!("Created {filename}");
+        crate::report::sink::stdoutln!("{output_content}");
+    } else if let Err(code) = write_migration_file(root, format.filename(), &output_content) {
+        return code;
     }
 
     report_migration_outcome(&result);
     ExitCode::SUCCESS
+}
+
+fn emit_migrate_error(
+    human_line: &str,
+    json_message: &str,
+    report_format: fallow_config::OutputFormat,
+) -> ExitCode {
+    if matches!(report_format, fallow_config::OutputFormat::Json) {
+        return crate::error::emit_input_error(json_message, report_format);
+    }
+    eprintln!("{human_line}");
+    exit_invalid_input()
+}
+
+fn emit_empty_migration_error(
+    warnings: &[MigrationWarning],
+    report_format: fallow_config::OutputFormat,
+) -> ExitCode {
+    // A skipped config (for example `knip.ts`) leaves a warning that
+    // tells the user what to convert. Without it the run looks empty.
+    let message = if warnings.is_empty() {
+        "No knip, jscpd, or stylelint configuration found to migrate."
+    } else {
+        "No knip, jscpd, or stylelint configuration could be migrated."
+    };
+    if matches!(report_format, fallow_config::OutputFormat::Json) {
+        return crate::error::emit_input_error(message, report_format);
+    }
+    eprintln!("{message}");
+    if !warnings.is_empty() {
+        report_warnings(warnings);
+    }
+    exit_invalid_input()
+}
+
+fn render_migration_output(
+    root: &Path,
+    result: &MigrationResult,
+    format: OutputFormat,
+    strict_json: bool,
+) -> Result<String, ExitCode> {
+    if strict_json {
+        return Ok(generate_json(
+            result,
+            crate::init::has_local_schema_file(root),
+        ));
+    }
+    match format {
+        OutputFormat::Toml => generate_toml(result).map_err(|error| {
+            eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
+            exit_invalid_input()
+        }),
+        OutputFormat::Jsonc | OutputFormat::Json => Ok(generate_jsonc(
+            result,
+            crate::init::has_local_schema_file(root),
+        )),
+    }
+}
+
+fn write_migration_file(root: &Path, filename: &str, content: &str) -> Result<(), ExitCode> {
+    let output_path = root.join(filename);
+    if let Some(link) = fallow_io::path_guard::outside_link(root, &output_path) {
+        let link = link.strip_prefix(root).unwrap_or(&link);
+        eprintln!(
+            "Error: {}",
+            refusal_message(filename, &link.display().to_string())
+        );
+        return Err(exit_invalid_input());
+    }
+    if let Err(e) = std::fs::write(&output_path, content) {
+        eprintln!("Error: failed to write {filename}: {e}");
+        return Err(exit_invalid_input());
+    }
+    eprintln!("Created {filename}");
+    Ok(())
 }
 
 /// Reject the migration when a Fallow config already exists at `root`.

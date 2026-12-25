@@ -61,7 +61,7 @@ then returns unverified semantic candidates from the pinned local model. It
 never downloads the model. Run `fallow similar-code setup --local` separately
 after explicit user confirmation.
 
-Enum-like option values use lowercase CLI-style strings such as `"mild"`, `"cyclomatic"`, `"handle"`, and `"low"`.
+Enum-like option values use lowercase CLI-style strings such as `"exact"`, `"cyclomatic"`, `"handle"`, and `"low"`.
 
 Pass `onlyRules: ["unused-file", "unused-deps"]` with `kind: "dead-code"` to select
 checks. Use `skipRules: ["unused-file"]` to omit a check from the default report.
@@ -80,12 +80,16 @@ The shared options for `security`, `project`, and `impactClosure` are `root`, `c
 - `project` also accepts `production`. The default report has `kind: "project-info"`. If `sections` includes `"boundaries"`, the report has `kind: "list-boundaries"` and includes any other selected sections.
 - `impactClosure` also accepts `production`. It follows dependencies across all workspaces in the project.
 
-See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin.
+See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin. A relative `diffFile` resolves against `root`. A relative `configPath` resolves against the current working directory. Pass an absolute `configPath` when your process runs outside `root`.
 
 The public declarations live in `types/index.d.ts`. The package-level
 `index.d.ts` is a generated entry point that re-exports that canonical source.
 This keeps the package root stable when NAPI-RS regenerates its temporary
-declarations during a native build.
+declarations during a native build. When you use this package directly from a
+source checkout, run `npm run publish:prepare` in `crates/napi` first. That
+script copies the shared `types/output-contract.d.ts` declarations into
+`crates/napi/types/`. The `npm pack` command runs this step automatically
+through its `prepack` hook unless npm has `ignore-scripts` enabled.
 
 A failed gate resolves with the report. Check `exit_code` and `gate_outcomes`. An invalid request or an analysis error rejects the promise with a `FallowError`. The error has these fields.
 

@@ -33,6 +33,11 @@ pub struct UnusedCatalogEntry {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub hardcoded_consumers: Vec<PathBuf>,
+    /// Whether this entry comes from a pnpm `include:` delegated YAML file
+    /// or a file canonically shared with one. Delegated entries are read-only
+    /// for `fallow fix` and editor quick fixes.
+    #[serde(skip)]
+    pub delegated: bool,
 }
 
 /// A named `catalogs.<name>` group with no package entries.
@@ -46,6 +51,11 @@ pub struct EmptyCatalogGroup {
     pub path: PathBuf,
     /// 1-based line number of the empty group header within the source file.
     pub line: u32,
+    /// Whether this group comes from a pnpm `include:` delegated YAML file
+    /// or a file canonically shared with one. Delegated groups are read-only
+    /// for `fallow fix` and editor quick fixes.
+    #[serde(skip)]
+    pub delegated: bool,
 }
 
 /// A workspace package.json reference (`catalog:` or `catalog:<name>`) that points

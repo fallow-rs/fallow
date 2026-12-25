@@ -21,7 +21,7 @@ use super::{
         workspace_patterns_from_param,
     },
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    validation_error_body,
+    since_from_param, validation_error_body,
 };
 
 pub async fn run_health(params: HealthParams) -> Result<CallToolResult, McpError> {
@@ -160,7 +160,7 @@ pub(super) fn health_options_from_params(
         },
         max_cyclomatic: params.max_cyclomatic,
         max_cognitive: params.max_cognitive,
-        max_crap: params.max_crap,
+        max_crap: super::max_crap_from_param(params.max_crap)?,
         max_file_lines: params.max_file_lines,
         top: params.top,
         sort: complexity_sort_from_param(params.sort.as_deref())?,
@@ -181,7 +181,7 @@ pub(super) fn health_options_from_params(
             .ownership_email_mode
             .map(ownership_email_mode_from_param),
         effort: target_effort_from_param(params.effort.as_deref())?,
-        since: non_empty_string(params.since.as_deref()),
+        since: since_from_param(params.since.as_deref())?,
         min_commits: params.min_commits,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),
@@ -207,7 +207,6 @@ const fn ownership_email_mode_from_param(
         crate::params::EmailModeParam::Raw => OwnershipEmailMode::Raw,
         crate::params::EmailModeParam::Handle => OwnershipEmailMode::Handle,
         crate::params::EmailModeParam::Anonymized => OwnershipEmailMode::Anonymized,
-        crate::params::EmailModeParam::Hash => OwnershipEmailMode::Hash,
     }
 }
 
@@ -571,6 +570,18 @@ mod tests {
             .expect("typed health")
             .expect("a health section stays on the typed route");
         assert_eq!(value["kind"], "health");
+    }
+
+    #[test]
+    fn ownership_email_mode_rejects_removed_hash_value() {
+        let err = serde_json::from_str::<HealthParams>(r#"{"ownership_email_mode":"hash"}"#)
+            .err()
+            .expect("hash should be rejected");
+        let message = err.to_string();
+        assert!(
+            message.contains("was removed in v4") && message.contains("anonymized"),
+            "unexpected error: {message}"
+        );
     }
 }
 

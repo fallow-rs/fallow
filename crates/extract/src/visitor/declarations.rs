@@ -4,12 +4,15 @@
 //! declaration AST nodes, binding patterns, and require/import patterns.
 
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, ArrayPattern, AssignmentTarget, AssignmentTargetMaybeDefault,
-    AssignmentTargetProperty, BindingPattern, CallExpression, Declaration, Expression,
-    IdentifierReference, ObjectAssignmentTarget, ObjectPattern, Statement, TSEnumMemberName,
-    TSImportEqualsDeclaration, TSModuleReference, TSNamespaceDeclaration,
-    TSNamespaceDeclarationBody, VariableDeclarator,
+    Argument, ArrayExpressionElement, ArrayPattern, ArrowFunctionExpression, AssignmentTarget,
+    AssignmentTargetMaybeDefault, AssignmentTargetProperty, BindingPattern, CallExpression,
+    Declaration, Expression, Function, IdentifierReference, ObjectAssignmentTarget, ObjectPattern,
+    Statement, TSEnumMemberName, TSImportEqualsDeclaration, TSModuleReference,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody, VariableDeclarator,
 };
+
+use oxc_ast_visit::{Visit, walk};
+use rustc_hash::FxHashSet;
 
 use crate::js_text::JsText;
 use crate::{
@@ -20,12 +23,12 @@ use fallow_types::extract::ClassHeritageInfo;
 
 use super::helpers::{
     extract_class_generic_instance_bindings, extract_class_instance_bindings,
-    extract_class_members, extract_class_type_parameter_names, extract_implemented_interface_names,
+    extract_class_type_parameter_names, extract_implemented_interface_names,
     extract_super_class_name, extract_super_class_type_args, has_angular_class_decorator,
 };
 use super::{
-    MemberAccess, ModuleInfoExtractor, collect_static_import_specifiers,
-    extract_destructured_names, extract_import_expression,
+    MemberAccess, ModuleInfoExtractor, collect_static_import_specifiers, destructured_static_keys,
+    extract_import_expression,
 };
 
 /// What a module-scope binding holds when it names a path of the current
@@ -46,6 +49,37 @@ pub(super) enum ModulePathBinding {
 pub(super) struct ModuleRelativePath {
     pub(super) parents: usize,
     pub(super) parts: Vec<String>,
+}
+
+/// Collects the identifiers in enum initializers that name an enum member. A
+/// binding of a function in the initializer hides the member of that name.
+struct EnumSiblingReads {
+    members: FxHashSet<String>,
+    read: Vec<String>,
+}
+
+impl<'a> Visit<'a> for EnumSiblingReads {
+    fn visit_identifier_reference(&mut self, identifier: &oxc_ast::ast::IdentifierReference<'a>) {
+        if self.members.contains(identifier.name.as_str()) {
+            self.read.push(identifier.name.to_string());
+        }
+    }
+
+    fn visit_binding_identifier(&mut self, identifier: &oxc_ast::ast::BindingIdentifier<'a>) {
+        self.members.remove(identifier.name.as_str());
+    }
+
+    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        let outer = self.members.clone();
+        walk::walk_function(self, function, flags);
+        self.members = outer;
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        let outer = self.members.clone();
+        walk::walk_arrow_function_expression(self, arrow);
+        self.members = outer;
+    }
 }
 
 impl ModuleInfoExtractor {
@@ -80,6 +114,36 @@ impl ModuleInfoExtractor {
                     },
                 ));
         }
+    }
+
+    /// Record each bare read of a sibling member in an enum initializer
+    /// (`RW = R | W`) as the member access that `Enum.R` gives.
+    pub(crate) fn record_enum_sibling_reads(
+        &mut self,
+        enumd: &oxc_ast::ast::TSEnumDeclaration<'_>,
+    ) {
+        let mut reads = EnumSiblingReads {
+            members: enumd
+                .body
+                .members
+                .iter()
+                .map(|member| member.id.static_name().text().into_owned())
+                .collect(),
+            read: Vec::new(),
+        };
+        for initializer in enumd
+            .body
+            .members
+            .iter()
+            .filter_map(|member| member.initializer.as_ref())
+        {
+            reads.visit_expression(initializer);
+        }
+        self.member_accesses
+            .extend(reads.read.into_iter().map(|member| MemberAccess {
+                object: enumd.id.name.to_string(),
+                member,
+            }));
     }
 
     pub(crate) fn extract_declaration_exports(&mut self, decl: &Declaration<'_>) {
@@ -122,8 +186,8 @@ impl ModuleInfoExtractor {
                 self.extract_enum_declaration_export(enumd);
             }
             Declaration::TSNamespaceDeclaration(namespace) => {
-                let structurally_type_only =
-                    !namespace.declare && !namespace_is_instantiated(namespace);
+                let is_type_only = namespace_is_type_only(namespace);
+                let structurally_type_only = is_type_only && !namespace.declare;
                 if structurally_type_only {
                     self.structural_type_only_namespace_spans
                         .push(namespace.id.span);
@@ -131,7 +195,7 @@ impl ModuleInfoExtractor {
                 self.extract_module_declaration_export(
                     namespace.id.name.to_string(),
                     namespace.id.span,
-                    namespace.declare || structurally_type_only,
+                    is_type_only,
                 );
             }
             Declaration::TSExternalModuleDeclaration(module) => {
@@ -170,7 +234,7 @@ impl ModuleInfoExtractor {
         };
         let is_angular = has_angular_class_decorator(class);
         self.record_angular_inputs_outputs(class, is_angular);
-        let members = extract_class_members(class, is_angular, self.heritage_objects());
+        let members = self.class_members(class, is_angular);
         let super_class = extract_super_class_name(class);
         let implemented_interfaces = extract_implemented_interface_names(class);
         let instance_bindings =
@@ -234,6 +298,7 @@ impl ModuleInfoExtractor {
                     is_protected: false,
                     is_static: false,
                     pairs_with_symbol_dispose: false,
+                    is_declaration_only: false,
                 })
             })
             .collect();
@@ -395,6 +460,7 @@ impl ModuleInfoExtractor {
             is_protected: false,
             is_static: false,
             pairs_with_symbol_dispose: false,
+            is_declaration_only: false,
         });
     }
 
@@ -415,7 +481,10 @@ impl ModuleInfoExtractor {
         };
         match &declarator.id {
             BindingPattern::ObjectPattern(obj_pat) => {
-                let names = extract_destructured_names(obj_pat);
+                // An empty name list means the whole module object. A computed
+                // key reads an export that has no static name, so the pattern
+                // keeps no name list then.
+                let names = destructured_static_keys(obj_pat).unwrap_or_default();
                 self.require_calls.push(RequireCallInfo {
                     source: source.to_string(),
                     span: call.span,
@@ -548,17 +617,15 @@ impl ModuleInfoExtractor {
             return;
         }
         if let BindingPattern::ObjectPattern(obj_pat) = &declarator.id {
-            if obj_pat.rest.is_some() {
+            let Some(names) = destructured_static_keys(obj_pat) else {
                 self.whole_object_uses.push(ident_name.to_string());
-            } else {
-                for prop in &obj_pat.properties {
-                    if let Some(name) = prop.key.static_name() {
-                        self.member_accesses.push(MemberAccess {
-                            object: ident_name.to_string(),
-                            member: name.text().into_owned(),
-                        });
-                    }
-                }
+                return;
+            };
+            for member in names {
+                self.member_accesses.push(MemberAccess {
+                    object: ident_name.to_string(),
+                    member,
+                });
             }
         }
     }
@@ -584,15 +651,18 @@ impl ModuleInfoExtractor {
                 self.handle_dynamic_import_declaration(&assign.left, import_span, sources);
             }
             BindingPattern::ObjectPattern(obj_pat) => {
-                let names = extract_destructured_names(obj_pat);
-                let locals = extract_dynamic_import_destructured_locals(obj_pat);
-                self.push_dynamic_import_branches_with_locals(
-                    sources,
-                    import_span,
-                    &names,
-                    &locals,
-                    None,
-                );
+                match destructured_static_keys(obj_pat) {
+                    Some(names) => self.push_dynamic_import_branches_with_locals(
+                        sources,
+                        import_span,
+                        &names,
+                        &extract_dynamic_import_destructured_locals(obj_pat),
+                        None,
+                    ),
+                    None => {
+                        self.push_bindingless_dynamic_import_branches(sources, import_span, true);
+                    }
+                }
                 self.handled_import_spans.insert(import_span);
             }
             BindingPattern::BindingIdentifier(id) => {
@@ -722,6 +792,13 @@ impl ModuleInfoExtractor {
         );
         self.handled_import_spans.insert(import_expr.span);
     }
+}
+
+/// Whether the export of `namespace` counts as a type: the namespace is
+/// ambient, or it has no statement that creates a runtime object.
+#[must_use]
+pub fn namespace_is_type_only(namespace: &TSNamespaceDeclaration<'_>) -> bool {
+    namespace.declare || !namespace_is_instantiated(namespace)
 }
 
 /// Whether a TypeScript namespace emits JavaScript, following the TypeScript

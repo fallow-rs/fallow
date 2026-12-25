@@ -73,29 +73,90 @@ pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<()
     Ok(())
 }
 
-pub(super) fn note_lower_defaults(rules: &Value, notes: &mut Vec<String>) -> Result<(), String> {
+/// The rules that v4 lowers and that the config does not set.
+#[derive(Default)]
+struct LowerDefaults {
+    /// From `error` to `warn` or `off`.
+    errors: Vec<String>,
+    /// From `warn` to `off`.
+    warnings: Vec<String>,
+}
+
+fn lower_defaults(rules: &Value) -> Result<LowerDefaults, String> {
     let explicit = explicit_v4_rules(&Object::new(), rules)?;
     // The v3 bridge and v4 must compare against the same target defaults.
     let v4: Object = serde_json::from_str(include_str!("v4-defaults.json"))
         .map_err(|error| error.to_string())?;
-    let mut errors = Vec::new();
-    let mut warnings = Vec::new();
+    let mut lower = LowerDefaults::default();
     for (code, severity) in implicit_defaults(&explicit)? {
         match (severity.as_str(), v4.get(&code).and_then(Value::as_str)) {
-            (Some("error"), Some("warn" | "off")) => errors.push(code),
-            (Some("warn"), Some("off")) => warnings.push(code),
+            (Some("error"), Some("warn" | "off")) => lower.errors.push(code),
+            (Some("warn"), Some("off")) => lower.warnings.push(code),
             _ => {}
         }
     }
+    lower.errors.sort_unstable();
+    lower.warnings.sort_unstable();
+    Ok(lower)
+}
+
+/// The rules that failed a gate in v3 and that only warn in v4.
+pub(super) fn lowered_errors(rules: &Value) -> Result<Vec<String>, String> {
+    Ok(lower_defaults(rules)?.errors)
+}
+
+/// `audit.worsened: error` is the choice of a gate that fails, and only a
+/// complexity rule at `error` can fail it. Set the rules that v3 had there.
+pub(super) fn pin_worsened_gate(
+    config: &mut Value,
+    effective: &Value,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    if config
+        .pointer("/audit/worsened")
+        .or_else(|| effective.pointer("/audit/worsened"))
+        != Some(&"error".into())
+    {
+        return Ok(());
+    }
+    let own = config["rules"].as_object().cloned().unwrap_or_default();
+    let explicit = explicit_v4_rules(&own, &effective["rules"])?;
+    let measures_files = [&*config, effective]
+        .into_iter()
+        .any(super::gates::checks_file_length);
+    let mut pinned: Vec<String> = implicit_defaults(&explicit)?
+        .into_iter()
+        .filter(|(code, severity)| {
+            severity == "error"
+                && super::health_gates::COMPLEXITY_RULE_KEYS.contains(&code.as_str())
+                && (code != "long-file" || measures_files)
+        })
+        .map(|(code, _)| code)
+        .collect();
+    if pinned.is_empty() {
+        return Ok(());
+    }
+    pinned.sort_unstable();
+    let rules = super::config::section(config, "rules")?;
+    for code in &pinned {
+        rules.insert(code.clone(), "error".into());
+    }
+    notes.push(format!(
+        "Set {} to error, because audit.worsened is error. V4 lowers these rules to warn, and `fallow audit` then passes on new and worsened complexity. `fallow health` and a run without a command also fail on these rules, as in v3.",
+        pinned.join(", ")
+    ));
+    Ok(())
+}
+
+pub(super) fn note_lower_defaults(rules: &Value, notes: &mut Vec<String>) -> Result<(), String> {
+    let LowerDefaults { errors, warnings } = lower_defaults(rules)?;
     if !errors.is_empty() {
-        errors.sort_unstable();
         notes.push(format!(
             "V4 lowers the default severity for {}. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
             errors.join(", ")
         ));
     }
     if !warnings.is_empty() {
-        warnings.sort_unstable();
         notes.push(format!(
             "V4 disables {} by default. Set the severity to warn or use --preserve-v3-defaults to keep these warnings.",
             warnings.join(", ")

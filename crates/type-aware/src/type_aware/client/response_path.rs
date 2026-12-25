@@ -160,6 +160,45 @@ mod tests {
         );
     }
 
+    /// A package store keeps the platform package with the library files in
+    /// its own directory, and links it next to the compiler.
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn library_files_of_a_compiler_in_a_package_store_are_accepted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let outer = dunce::canonicalize(dir.path()).expect("canonical");
+        let root = outer.join("project");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let entry = |name: &str| outer.join("store").join(name).join("hash/node_modules");
+        let platform = entry("platform").join("@typescript/typescript-linux-x64");
+        std::fs::create_dir_all(platform.join("lib")).expect("mkdir");
+        std::fs::write(platform.join("package.json"), "{}").expect("write");
+        let typescript = entry("typescript").join("typescript");
+        std::fs::create_dir_all(&typescript).expect("mkdir");
+        std::fs::write(
+            typescript.join("package.json"),
+            r#"{"optionalDependencies":{"@typescript/typescript-linux-x64":"7.0.2","@typescript/typescript-aix-ppc64":"7.0.2"}}"#,
+        )
+        .expect("write");
+        let link = entry("typescript").join("@typescript/typescript-linux-x64");
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("mkdir");
+        std::os::unix::fs::symlink(&platform, &link).expect("link");
+        let companion = entry("companion").join("fallow-type-aware/fallow-type-aware.mjs");
+        std::fs::create_dir_all(companion.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&companion, "").expect("write");
+        std::os::unix::fs::symlink(&typescript, entry("companion").join("typescript"))
+            .expect("link");
+
+        let dirs = crate::type_aware::transport::compiler_dirs_of(&companion, "typescript");
+        let scope = ResponseScope::with_compiler_dirs(&root, dirs);
+        let lib =
+            "../store/platform/hash/node_modules/@typescript/typescript-linux-x64/lib/lib.es5.d.ts";
+        assert!(scope.allows(Path::new(lib)));
+        let other = "../store/other/hash/node_modules/other/index.d.ts";
+        assert!(!scope.allows(Path::new(other)));
+    }
+
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_root_without_a_work_tree_accepts_only_its_own_paths() {

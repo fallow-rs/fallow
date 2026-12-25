@@ -9,6 +9,7 @@ use crate::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
 use crate::dead_code::DeadCodeScope;
 use crate::fix_plan::content_hash as hash;
 use crate::fix_plan::{CapturedHashes, GraphFacts};
+use crate::programmatic::analysis_context::cancelled_error_message;
 use crate::resolved_run::Runnable;
 use crate::workspace_scope::WorkspaceScope;
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
@@ -65,11 +66,17 @@ pub(super) fn build(
     finding_ids: Vec<String>,
     plan: &CommitBatch,
 ) -> io::Result<FixEditPlan> {
+    let canonical_root = dunce::canonicalize(opts.root())?;
+    let canonical_config_file = run.run().config_file().value().as_deref().map(|path| {
+        let resolved = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        hash(resolved.as_os_str().as_encoded_bytes())
+    });
     let mut policy = serde_json::json!({
         "config": run.run().config(),
-        "config_file": run.run().config_file().value(),
+        "config_file": canonical_config_file,
         "fix": config.fix,
         "no_create_config": opts.no_create_config,
+        "root": hash(canonical_root.as_os_str().as_encoded_bytes()),
         "scope": opts.scope,
         "package_baselines": config.workspace_changed_since,
         "diff": opts.diff.map(|(_, raw)| hash(raw.as_bytes())),
@@ -279,6 +286,12 @@ pub(super) fn checked_results(
         .unwrap_or_default();
     drop(export_paths);
     if config.type_aware.enabled {
+        // The companion does not see the cancellation and can run for minutes.
+        if opts.stop.is_cancelled() {
+            return Err(cancelled_error_message(
+                "Fix cancelled before the type-aware check.",
+            ));
+        }
         (opts.refine)(config, &mut results, quiet)?;
     }
     crate::dead_code::stamp_missing_finding_ids(&mut results, &config.root);

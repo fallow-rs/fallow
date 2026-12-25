@@ -106,6 +106,7 @@ fn killed_by(run: &RunRequest, killers: &[String]) -> Response {
         loop_timeout: false,
         worker_mode: None,
         isolated_after_pass: false,
+        shared_process: false,
     })
 }
 
@@ -389,7 +390,7 @@ fn only_a_target_first_run_of_the_targets_asks_for_runs_of_each_file_alone() {
             .filter(|(_, run)| {
                 run.mutant_id.as_deref() == Some("m_survivor") && run.test_ids == [tid(TARGET)]
             })
-            .map(|(_, run)| run.isolate_passing_batches)
+            .map(|(_, run)| run.shared_pass == SharedPass::IsolatedNow)
             .collect()
     };
     let (_, first) = run_mode(false, None);

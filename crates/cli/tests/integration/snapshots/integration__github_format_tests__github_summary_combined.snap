@@ -28,7 +28,7 @@ expression: rendered
 
 | Locations | Lines | Tokens |
 |:----------|------:|-------:|
-| [`services/api/client.ts:10-18`](https://github.com/acme/monorepo/blob/0123abc/packages/app/packages/app/src/services/api/client.ts#L10-L18)<br>[`src/two.ts:20-28`](https://github.com/acme/monorepo/blob/0123abc/packages/app/src/two.ts#L20-L28) | 9 | 80 |
+| [`packages/app/packages/app/src/services/api/client.ts:10-18`](https://github.com/acme/monorepo/blob/0123abc/packages/app/packages/app/src/services/api/client.ts#L10-L18)<br>[`packages/app/src/two.ts:20-28`](https://github.com/acme/monorepo/blob/0123abc/packages/app/src/two.ts#L20-L28) | 9 | 80 |
 
 </details>
 
@@ -37,8 +37,8 @@ expression: rendered
 
 | File | Function | Severity | [Cyclomatic](https://fallow.tools/docs/explanations/health/#cyclomatic-complexity) | [Cognitive](https://fallow.tools/docs/explanations/health/#cognitive-complexity) | [CRAP](https://fallow.tools/docs/explanations/health/#crap-score) | Lines |
 |:-----|:---------|:---------|----------:|---------:|-----:|------:|
-| `src/z.ts:3` | `worstCrap` | critical | **33** | **41** | **156.5** | 120 |
-| `dir/src/a.ts:9` | `tieBreakFirst` | moderate | **22** | 9 | - | 40 |
+| `packages/app/src/z.ts:3` | `worstCrap` | critical | **33** | **41** | **156.5** | 120 |
+| `packages/app/deep/nested/dir/src/a.ts:9` | `tieBreakFirst` | moderate | **22** | 9 | - | 40 |
 
 **210** files, **1400** functions analyzed (thresholds: cyclomatic > 20, cognitive > 15, CRAP >= 30)
 
@@ -49,11 +49,11 @@ expression: rendered
 
 | File | Function | Verdict | Invocations | Confidence |
 |:-----|:---------|:--------|------------:|:-----------|
-| `src/cold.ts:12` | `neverCalled` | `safe_to_delete` | 0 | high |
+| `packages/app/src/cold.ts:12` | `neverCalled` | `safe_to_delete` | 0 | high |
 
 | File | Function | Invocations | Percentile |
 |:-----|:---------|------------:|-----------:|
-| `src/hot.ts:2` | `handleRequest` | 91234 | 99 |
+| `packages/app/src/hot.ts:2` | `handleRequest` | 91234 | 99 |
 
 </details>
 

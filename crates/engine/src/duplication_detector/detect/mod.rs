@@ -167,7 +167,7 @@ impl CloneDetector {
                         Some(tokens)
                     }
                     TokenDetail::Full => None,
-                    TokenDetail::Deferred => {
+                    TokenDetail::Deferred(_) => {
                         unreachable!("hydrate deferred files before detection")
                     }
                 };

@@ -16,4 +16,11 @@ When `typeAware.enabled` is active, dead-code analysis and `fallow project suppr
 
 ## Valid Rule Tokens
 
-`unused-file`, `unused-export`, `unused-type`, `unused-dependency`, `unused-dev-dependency`, `unused-enum-member`, `unused-class-member`, `unused-store-member`, `unresolved-import`, `unlisted-dependency`, `duplicate-export`, `circular-dependency`, `re-export-cycle`, `boundary-violation`, `policy-violation`, `unused-optional-dependency`, `type-only-dependency`, `test-only-dependency`, `code-duplication`
+Use `// fallow-ignore-next-line test-only-export` above an export or `// fallow-ignore-file boundary-coverage` at the top of a file.
+
+To list the supported comments for your version, run this command with `jq`.
+
+```sh
+fallow schema rules --format json --quiet |
+  jq -r '.rules[] | select(.suppressible == true) | .suppress_comment'
+```

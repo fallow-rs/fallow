@@ -7,14 +7,16 @@ use super::{
 };
 use rustc_hash::FxHashSet;
 
+/// `known` is the command when its text is in the file and applies here.
 fn can_rewrite(
-    args: &str,
-    value: &str,
+    key: &KeyLine<'_>,
     selected: Option<&str>,
+    known: Option<&str>,
     unknown: bool,
     line: usize,
     notes: &mut Vec<Note>,
 ) -> bool {
+    let (args, value) = (key.key, key.value);
     let mut words = value.split_whitespace().take_while(|word| *word != "--");
     let summary = words.clone().any(|word| word == "--summary");
     let targeted = matches!(
@@ -22,6 +24,7 @@ fn can_rewrite(
         Some(
             "" | "dead-code"
                 | "check"
+                | "architecture"
                 | "security"
                 | "dupes"
                 | "duplication"
@@ -31,47 +34,59 @@ fn can_rewrite(
         )
     );
     let dynamic = dynamic_value(value);
+    let hints = invocations::wrapper_hints(known, value).join(" ");
     if !unknown && !dynamic {
-        return summary || targeted;
+        return summary || targeted || !hints.is_empty();
     }
     if summary {
         notes.push((line, invocations::SUMMARY_NOTE.to_owned()));
     }
-    let affected = words.any(|word| {
-        matches!(
-            word.split('=').next(),
-            Some(
-                "--only"
-                    | "--skip"
-                    | "--only-analyses"
-                    | "--skip-analyses"
-                    | "--trace"
-                    | "--trace-file"
-                    | "--trace-dependency"
-                    | "--symbol-impact"
-                    | "--impact-closure"
-                    | "--type-aware"
-                    | "--no-type-aware"
-                    | "--type-aware-require"
-                    | "--type-aware-project"
-                    | "--no-findings-gate"
-                    | "--no-package-baselines"
-                    | "--explain"
-                    | "--fail-on-weakening"
-                    | "--no-fail-on-weakening"
-                    | "--mutation-report"
-                    | "--dupes-baseline"
-                    | "--duplication-baseline"
-                    | "--health-baseline"
+    let has_include_dupes = words.clone().any(|word| word == "--include-dupes");
+    let affected = has_include_dupes
+        || !hints.is_empty()
+        || words.any(|word| {
+            matches!(
+                word.split('=').next(),
+                Some(
+                    "--only"
+                        | "--skip"
+                        | "--only-analyses"
+                        | "--skip-analyses"
+                        | "--trace"
+                        | "--trace-file"
+                        | "--trace-dependency"
+                        | "--symbol-impact"
+                        | "--impact-closure"
+                        | "--type-aware"
+                        | "--no-type-aware"
+                        | "--type-aware-require"
+                        | "--type-aware-project"
+                        | "--no-findings-gate"
+                        | "--no-package-baselines"
+                        | "--explain"
+                        | "--fail-on-weakening"
+                        | "--no-fail-on-weakening"
+                        | "--mutation-report"
+                        | "--dupes-baseline"
+                        | "--duplication-baseline"
+                        | "--health-baseline"
+                )
             )
-        )
-    });
+        });
     if affected || (dynamic && (unknown || targeted)) {
         let mut note = format!(
             "Check {args} by hand. Check which analysis options the selected command reads."
         );
+        if has_include_dupes {
+            note.push_str(
+                " Replace `--include-dupes` with `--include-duplication` on `dead-code` runs.",
+            );
+        }
         if dynamic && selected != Some("audit") {
             note.push_str(" On a bare run include architecture wherever the list names dead-code.");
+        }
+        if !hints.is_empty() {
+            note = format!("{note} {hints}");
         }
         notes.push((line, note));
     }
@@ -870,7 +885,8 @@ impl CommandMode {
             self.note_inherited(lines, indices, (mode, brief), index + 1, notes);
         }
         if let Some((index, key)) = &extra {
-            if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
+            let known = selected.filter(|command| !shared && !dynamic_value(command));
+            if !can_rewrite(key, selected, known, unknown, index + 1, notes) {
                 return;
             }
         } else if unknown || list.as_deref() == Some("") {
@@ -944,6 +960,53 @@ fn render_args(line: &str, key: &KeyLine<'_>, name: &str, value: &str) -> String
 #[cfg(test)]
 mod tests {
     use super::CommandMode;
+
+    #[test]
+    fn removed_options_get_an_edit_or_a_note() {
+        let run = |command: &str| {
+            let mut lines = [
+                command.to_owned(),
+                "FALLOW_ARGS: --baseline-mode count --quiet".to_owned(),
+            ];
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1],
+                ["FALLOW_COMMAND", "FALLOW_ARGS"],
+                false,
+                &mut notes,
+            );
+            (lines[1].clone(), notes)
+        };
+        let (line, notes) = run("FALLOW_COMMAND: architecture");
+        assert_eq!((line.as_str(), notes.len()), ("FALLOW_ARGS: --quiet", 0));
+        // Another file can set the command.
+        let (_, notes) = run("OTHER: x");
+        assert!(
+            notes[0].1.contains("Remove `--baseline-mode count`"),
+            "{notes:?}"
+        );
+        let run = |command: &str, args: &str| {
+            let mut lines = [format!("command: {command}"), format!("args: {args}")];
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1],
+                ["command", "args"],
+                false,
+                &mut notes,
+            );
+            (lines[1].clone(), notes)
+        };
+        // A variable in the arguments does not hide the command.
+        let (_, notes) = run("fix", "--root $DIR --yes");
+        assert!(
+            notes[0].1.contains("--plan fallow-fix-plan.json"),
+            "{notes:?}"
+        );
+        let (line, _) = run("flags", "--output json --quiet");
+        assert_eq!(line, "args: --quiet");
+    }
 
     #[test]
     fn expressions_on_a_selection_without_a_reader_need_a_note() {

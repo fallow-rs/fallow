@@ -6,6 +6,7 @@ mod factory_resolution;
 mod member_access_records;
 mod module_info_assembly;
 mod proof_sites;
+pub use declarations::namespace_is_type_only;
 pub use dynamic_import_shapes::extract_import_from_callable;
 use dynamic_import_shapes::*;
 mod bound_member_accesses;
@@ -483,6 +484,36 @@ struct FactoryReturnCandidate {
     /// `const { key: local } = callee()`: the local holds the `key` property
     /// of the result, not the result itself (issue #5298).
     property_path: Option<String>,
+    /// The module also uses the local as a value (`return s`, `f(s)`,
+    /// `{ s }`), so another scope can get the result.
+    is_passed_on: bool,
+}
+
+/// Lexical-scope factory binding (`const s = z.string()`) tracked per active
+/// block or function frame so reads in sibling scopes never leak across frames.
+#[derive(Debug, Clone)]
+enum ScopedFactoryLocal {
+    /// `const s = callee()` or `const s = await callee()`.
+    Call {
+        callee_name: String,
+        awaited: bool,
+        /// Position of the binding in `factory_return_candidates`. `None` until
+        /// the walk reaches the declaration.
+        candidate: Option<usize>,
+    },
+    /// The declaration does not show the value, for example an untyped
+    /// parameter or `const { s } = setup()`.
+    PassedOn,
+}
+
+/// A member read on a local whose declaration does not show the value.
+#[derive(Debug, Clone)]
+struct PassedOnRead {
+    /// Position of the read in `member_accesses`.
+    access_index: usize,
+    /// The binding of the local. A read on a call result counts as passed on
+    /// only when the call resolves to no factory.
+    binding: ScopedFactoryLocal,
 }
 
 /// An unresolved object-literal property value captured while visiting a factory
@@ -751,6 +782,8 @@ pub(crate) struct ModuleInfoExtractor {
     import_load_kind_marks: Vec<(Span, ImportLoadKind)>,
     require_calls: Vec<RequireCallInfo>,
     package_path_references: Vec<String>,
+    /// The `target` strings that can name a pino transport.
+    log_transports: visit_impl::LogTransportTargets,
     type_package_references: Vec<String>,
     bin_path_references: Vec<String>,
     /// Direct `require.resolve('pkg')` calls: the package name and the call
@@ -1065,10 +1098,34 @@ pub(crate) struct ModuleInfoExtractor {
     /// Callees of a factory call destructured opaquely (`const { a, ...rest } = f()`,
     /// a computed key). The returned class must be credited wholesale.
     factory_whole_object_candidates: Vec<String>,
+    /// `(callee, property_path, awaited)` captured in lexical scope for an opaque
+    /// use of a factory local or its property (`Object.keys(s)`, `{ ...s.orders }`).
+    factory_scoped_whole_object_uses: Vec<(String, Option<String>, bool)>,
     /// `(callee, member, awaited)` for a factory result read without being named:
     /// `f().member`, `const { member } = await f()`.
     factory_unnamed_result_accesses: Vec<(String, String, bool)>,
+    /// `(callee, property_path, member, awaited)` captured in lexical scope for a
+    /// property of a factory local (`const ui = ns.createUi(); ui.orders.member`).
+    factory_scoped_object_property_accesses: Vec<(String, String, String, bool)>,
+    /// The top-level locals that hold `new Context()` from `runed`.
+    runed_context_locals: FxHashSet<String>,
+    /// The count of factory candidates that can be a context read.
+    context_read_candidates: usize,
     factory_return_candidates: Vec<FactoryReturnCandidate>,
+    /// Module-scope factory locals (`const s = callee()`).
+    module_factory_return_locals: FxHashMap<String, ScopedFactoryLocal>,
+    /// Per `nested_declaration_stack` frame: lexical factory locals declared in
+    /// that frame so sibling scopes never share bindings.
+    scoped_factory_return_locals: Vec<FxHashMap<String, ScopedFactoryLocal>>,
+    /// Reads that can be on a factory result which another scope passes on.
+    passed_on_reads: Vec<PassedOnRead>,
+    /// The local names of `factory_return_candidates`.
+    factory_local_names: FxHashSet<String>,
+    /// The root identifier of the member read that the walk visits now.
+    receiver_root: Option<Span>,
+    /// Active enclosing TypeScript type parameter scopes (`type T<A> = ...`,
+    /// `interface I<A> {}`, generic classes/functions/signatures).
+    active_type_param_scopes: Vec<Vec<String>>,
     /// How many binding identifiers in the module declare each name. A
     /// destructured factory property credits only through a local name that
     /// the module binds once, because the member accesses are not scoped
@@ -1100,12 +1157,15 @@ pub(crate) struct ModuleInfoExtractor {
     /// Module-scope `async` (non-generator) functions. Their plain call result is
     /// a promise, so only an awaited result binds the class they resolve to.
     promise_factory_functions: FxHashSet<String>,
-    /// Module-scope generator functions. Awaiting the call gives the iterator,
-    /// so an awaited result never binds a class.
+    /// Module-scope generator functions. The call gives an iterator, also when it
+    /// is awaited, so the result never binds a class.
     generator_factory_functions: FxHashSet<String>,
     /// Factory functions returning an object literal, captured at visit time and
     /// resolved at finalize (`resolve_factory_return_object_shapes`). See #1858.
     factory_return_object_candidates: Vec<FactoryReturnObjectCandidate>,
+    /// The functions of `factory_return_object_candidates` whose object literal
+    /// does not give the final value of each property.
+    changeable_factory_object_shapes: FxHashSet<String>,
     /// Resolved object-literal factory-return shapes, LOOSE (same-file) form:
     /// `fn_name -> [(property_path, class_local_name)]`. Feeds the same-file
     /// consumer arm in `resolve_factory_return_candidates`. See issue #1858.
@@ -1197,6 +1257,9 @@ pub(crate) struct ModuleInfoExtractor {
     client_only_dynamic_import_spans: Vec<u32>,
     /// The non-public env reads, for the `client-server-leak` rule.
     env_reads: Vec<fallow_types::extract::EnvRead>,
+    /// Span of the active `Object.prototype` method callee on `process.env` or
+    /// `import.meta.env`, skipped during member-expression traversal.
+    skipped_env_callee_span: Option<oxc_span::Span>,
     /// Captured security sink sites (category-blind). Consumed by the
     /// catalogue-driven `tainted_sink` detector.
     security_sinks: Vec<SinkSite>,

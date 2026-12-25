@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{AnalysisOptions, WriteGate};
 
 use fallow_engine::programmatic::run::{EnvSnapshot, EnvVar};
 use fallow_engine::programmatic::{CoverageInputs, load_health_config, resolve_coverage_inputs};
@@ -14,7 +14,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use tokio_util::sync::CancellationToken;
 
 use super::cancellation::{
-    ABANDONED_API_CALLS, AbandonedApiCalls, request_cancellation, request_cancelled,
+    ABANDONED_API_CALLS, AbandonedApiCalls, ApiCallState, request_cancellation, request_cancelled,
 };
 
 /// Run one typed call on the blocking pool under the response deadline and the
@@ -35,6 +35,22 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, ProgrammaticError> + Send + 'static,
 {
+    run_gated_api_blocking(tool, cancellation, None, task).await
+}
+
+/// [`run_api_blocking`] for a call that writes project files behind
+/// `write_gate`. The gate decides whether the stop comes before the first
+/// write, and the error of the stop says which.
+pub(super) async fn run_gated_api_blocking<T, F>(
+    tool: &'static str,
+    cancellation: Arc<AtomicBool>,
+    write_gate: Option<Arc<WriteGate>>,
+    task: F,
+) -> Result<Result<T, ProgrammaticError>, McpError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, ProgrammaticError> + Send + 'static,
+{
     let call = ApiCall {
         tool,
         timeout: if tool == "similar_code" {
@@ -44,6 +60,7 @@ where
         },
         request: request_cancellation(),
         cancellation,
+        write_gate,
         abandoned: &ABANDONED_API_CALLS,
     };
     run_api_call(call, task).await
@@ -60,7 +77,41 @@ struct ApiCall {
     timeout: Duration,
     request: Option<CancellationToken>,
     cancellation: Arc<AtomicBool>,
+    write_gate: Option<Arc<WriteGate>>,
     abandoned: &'static AbandonedApiCalls,
+}
+
+/// The stop side of a running call. A drop before [`Self::finish`] stops the
+/// call too: the runtime drops the waiting future when the server shuts down,
+/// and the worker must not write files after that.
+struct RunningCall {
+    cancellation: Arc<AtomicBool>,
+    write_gate: Option<Arc<WriteGate>>,
+    state: ApiCallState,
+    finished: bool,
+}
+
+impl RunningCall {
+    /// Stop the call. For a call that writes files, the result says whether
+    /// the stop came before the first write.
+    fn stop(&self) -> Option<bool> {
+        let before_writes = self.write_gate.as_deref().map(WriteGate::stop);
+        self.cancellation.store(true, Ordering::SeqCst);
+        self.state.abandon();
+        before_writes
+    }
+
+    fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for RunningCall {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.stop();
+        }
+    }
 }
 
 /// Run `task` on a blocking thread until it ends, the deadline passes, or the
@@ -80,9 +131,16 @@ where
         let _completion = completion;
         task()
     });
+    let running = RunningCall {
+        cancellation: call.cancellation,
+        write_gate: call.write_gate,
+        state,
+        finished: false,
+    };
     let timed_out = tokio::select! {
         biased;
         joined = &mut task => {
+            running.finish();
             return joined.map_err(|err| {
                 McpError::internal_error(format!("{} task failed: {err}", call.tool), None)
             });
@@ -90,23 +148,39 @@ where
         () = tokio::time::sleep(call.timeout) => true,
         () = request_cancelled(call.request.as_ref()) => false,
     };
-    call.cancellation.store(true, Ordering::SeqCst);
-    state.abandon();
+    let before_writes = running.stop();
+    let message = |stop: String| match before_writes {
+        Some(true) => format!("{stop}. No file was changed."),
+        Some(false) => format!(
+            "{stop}. The file writes started before the stop, and the stop does not interrupt them. Read the files before you call the tool again."
+        ),
+        None => stop,
+    };
+    let effect = if before_writes == Some(false) {
+        "The server finishes the file writes and skips the check of the findings after them."
+    } else {
+        "The server told the in-process analysis to stop; it stops at its next stage boundary."
+    };
     let error = if timed_out {
         ProgrammaticError::new(
-            format!("{} task timed out after {}s", call.tool, call.timeout.as_secs()),
+            message(format!(
+                "{} task timed out after {}s",
+                call.tool,
+                call.timeout.as_secs()
+            )),
             2,
         )
         .with_code("FALLOW_MCP_API_TIMEOUT")
-        .with_help(
-            "Set FALLOW_TIMEOUT_SECS to increase the response deadline. The server told the in-process analysis to stop; it stops at its next stage boundary.",
-        )
+        .with_help(format!(
+            "Set FALLOW_TIMEOUT_SECS to increase the response deadline. {effect}"
+        ))
     } else {
-        ProgrammaticError::new(format!("{} task was cancelled by the client", call.tool), 2)
-            .with_code("FALLOW_MCP_CANCELLED")
-            .with_help(
-                "The server told the in-process analysis to stop; it stops at its next stage boundary.",
-            )
+        ProgrammaticError::new(
+            message(format!("{} task was cancelled by the client", call.tool)),
+            2,
+        )
+        .with_code("FALLOW_MCP_CANCELLED")
+        .with_help(effect)
     };
     Ok(Err(error.with_context(call.tool)))
 }
@@ -116,7 +190,7 @@ where
 /// from the environment the server inherited, so a bad file stands down with a
 /// `not-applied` outcome, as it does on the CLI route, instead of failing the
 /// call (issue #2799). An empty value counts as unset.
-fn env_diff_file(env: &EnvSnapshot) -> Option<PathBuf> {
+pub(super) fn env_diff_file(env: &EnvSnapshot) -> Option<PathBuf> {
     env.get(EnvVar::DiffFile)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -228,8 +302,8 @@ pub(super) enum EnvScope {
     /// `FALLOW_DIFF_FILE` only: `FALLOW_CHANGED_SINCE` is not a scope of
     /// the tool. The audit base reads it from the environment snapshot of
     /// the call, after the `base` parameter, `FALLOW_AUDIT_BASE` and the
-    /// detected base.
-    AuditBase,
+    /// detected base. `security` takes a ref only from its parameter.
+    DiffOnly,
     /// Neither variable: the tool sets its own scope from its params.
     Own,
 }
@@ -247,7 +321,7 @@ pub(super) fn shared_analysis_options(
     let (changed_since, ambient_changed_since, ambient_diff_file) = match scope {
         EnvScope::Ambient => (None, env_changed_since(env), env_diff_file(env)),
         EnvScope::HardRef => (env_changed_since(env), None, env_diff_file(env)),
-        EnvScope::AuditBase => (None, None, env_diff_file(env)),
+        EnvScope::DiffOnly => (None, None, env_diff_file(env)),
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
@@ -256,6 +330,7 @@ pub(super) fn shared_analysis_options(
             ..Default::default()
         },
         semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
+        runtime_coverage_provider: super::fallback_policy::bundled_runtime_coverage_provider(),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
         allow_remote_extends: shared.allow_remote_extends == Some(true),
@@ -500,17 +575,34 @@ mod tests {
         );
     }
 
-    #[test]
-    fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
+    #[tokio::test]
+    async fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
         let value = serde_json::json!({ "clone_groups": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("analyze", &value, 32);
+        let default_result = json_success_with_limit("analyze", &value, 32);
+        let default_body: serde_json::Value =
+            serde_json::from_str(result_text(&default_result)).expect("over-limit body is JSON");
+        assert_eq!(default_body["context"], "typed");
+        let default_narrow = default_body["narrow"].as_array().expect("narrow array");
+        assert!(
+            default_narrow.iter().any(|param| param == "summary")
+                && default_narrow.iter().any(|param| param == "only_analyses")
+                && !default_narrow.iter().any(|param| param == "top"),
+            "{default_narrow:?}"
+        );
 
-        let body: serde_json::Value =
-            serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
-        assert_eq!(body["context"], "typed");
-        let narrow = body["narrow"].as_array().expect("narrow array");
-        assert!(narrow.iter().any(|param| param == "top"), "{narrow:?}");
+        let dup_result = super::super::call_telemetry::ROUTE
+            .scope(("analyze", "duplication"), async {
+                json_success_with_limit("analyze", &value, 32)
+            })
+            .await;
+        let dup_body: serde_json::Value =
+            serde_json::from_str(result_text(&dup_result)).expect("over-limit body is JSON");
+        let dup_narrow = dup_body["narrow"].as_array().expect("narrow array");
+        assert!(
+            dup_narrow.iter().any(|param| param == "top"),
+            "{dup_narrow:?}"
+        );
     }
 
     #[test]
@@ -580,6 +672,7 @@ mod tests {
             timeout: Duration::ZERO,
             request: None,
             cancellation: call_cancellation(),
+            write_gate: None,
             abandoned: &ABANDONED,
         };
 
@@ -598,6 +691,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_timeout_says_whether_the_file_writes_started() {
+        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
+        for (writes_started, expected) in [
+            (false, "No file was changed."),
+            (true, "The file writes started before the stop"),
+        ] {
+            let gate = Arc::new(WriteGate::default());
+            if writes_started {
+                assert!(gate.begin_writes());
+            }
+            let call = ApiCall {
+                tool: "fix_apply",
+                timeout: Duration::ZERO,
+                request: None,
+                cancellation: call_cancellation(),
+                write_gate: Some(Arc::clone(&gate)),
+                abandoned: &ABANDONED,
+            };
+
+            let (result, _) = run_observed_call(call).await;
+
+            let err = result.expect_err("timeout should be structured error");
+            assert!(err.message.contains(expected), "{}", err.message);
+            assert!(!gate.begin_writes(), "no write starts after the answer");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_starts_no_file_write() {
+        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
+        let gate = Arc::new(WriteGate::default());
+        let cancellation = call_cancellation();
+        let worker_flag = Arc::clone(&cancellation);
+        let call = ApiCall {
+            tool: "fix_apply",
+            timeout: Duration::from_secs(600),
+            request: None,
+            cancellation: Arc::clone(&cancellation),
+            write_gate: Some(Arc::clone(&gate)),
+            abandoned: &ABANDONED,
+        };
+        let running = run_api_call(call, move || Ok(observe_flag(&worker_flag)));
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), running)
+                .await
+                .is_err(),
+            "the outer timeout drops the call"
+        );
+
+        assert!(cancellation.load(Ordering::SeqCst));
+        assert!(!gate.begin_writes());
+        wait_until_drained(&ABANDONED).await;
+    }
+
+    #[tokio::test]
     async fn a_cancelled_request_stops_the_typed_call() {
         static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
         let request = CancellationToken::new();
@@ -606,6 +755,7 @@ mod tests {
             timeout: Duration::from_secs(600),
             request: Some(request.clone()),
             cancellation: call_cancellation(),
+            write_gate: None,
             abandoned: &ABANDONED,
         };
         let canceller = tokio::spawn(async move {
@@ -637,6 +787,7 @@ mod tests {
             timeout: Duration::from_secs(600),
             request: Some(CancellationToken::new()),
             cancellation: Arc::clone(&cancellation),
+            write_gate: None,
             abandoned: &ABANDONED,
         };
 

@@ -21,6 +21,9 @@ import {
 import { openSettingsSearch } from "./openSettings.js";
 
 const MIN_BINARY_VERSION = "4.0.0";
+// Semver orders a release candidate before its release. A release candidate of
+// the minimum version has the contract that this extension needs.
+const MIN_RELEASE_CANDIDATE = `${MIN_BINARY_VERSION}-rc.1`;
 let activeCli: string | null = null;
 
 export const getActiveCli = (): string => {
@@ -58,7 +61,7 @@ const resolveBinaries = async (
   const options = { autoDownload: getAutoDownload(), versions };
   const compatible = async (path: string, source: Source): Promise<boolean> => {
     const version = versions.get(path) ?? (await getBinaryVersion(path));
-    if (version && gte(version, MIN_BINARY_VERSION)) return true;
+    if (version && gte(version, MIN_RELEASE_CANDIDATE)) return true;
     // The real-process test host runs a source build before the release version bump.
     if (
       version &&

@@ -134,19 +134,23 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
             input.json_style,
         );
     }
-    let result = operation(input).and_then(|op| execute(input, extension, op));
-    let response = match result {
-        Ok(response) => response,
-        Err(error) => {
-            return crate::error::emit_programmatic_error(&error, input.output, input.json_style);
-        }
-    };
-    let value = response.document;
+    // Before the run: the extension saves its report, so a destination that
+    // does not open must stop the command before that.
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, input.output)
     {
         return code;
     }
+    let result = operation(input).and_then(|op| execute(input, extension, op));
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            crate::report::sink::discard();
+            return crate::error::emit_programmatic_error(&error, input.output, input.json_style);
+        }
+    };
+    crate::signal::commit_exit_code(response.exit_code);
+    let value = response.document;
     if matches!(input.output, OutputFormat::Human) && value["kind"] == "mutation-plan" {
         crate::report::sink::outln!(
             "Mutation plan: {} planned, {} pending",

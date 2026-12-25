@@ -3,7 +3,8 @@
 //! Vite and Rollup accept a string or a regular expression as `find`. The
 //! resolver keeps aliases as `(prefix, replacement)` pairs, so only three regex
 //! shapes map to it:
-//! - An anchored literal, such as `/^node:module$/`. The key is the literal.
+//! - An anchored literal, such as `/^node:module$/`. The key is the literal with
+//!   a trailing `$`, the exact marker of webpack.
 //! - An anchored prefix with one trailing capture, such as `/^@\/(.*)$/`, when
 //!   the replacement ends with `/$1`. The key is the prefix and the replacement
 //!   loses the `/$1` suffix.
@@ -12,19 +13,19 @@
 //!
 //! Every other regex gives no alias.
 //!
-//! Limit: the resolver matches every key as a prefix. Thus an exact key such as
-//! `lodash` from `/^lodash$/` also matches `lodash/fp`, which Vite does not
-//! alias. A capture key also matches `<prefix>` without a rest.
+//! The resolver matches every key as a prefix, so `alias_replacement` decides how
+//! an exact key is applied. A capture key also matches `<prefix>` without a
+//! rest, which Vite does not alias.
 
 use oxc_ast::ast::{
-    ArrayExpressionElement, Expression, ObjectExpression, Program, RegExpFlags, RegExpLiteral,
-    TemplateLiteral,
+    ArrayExpressionElement, BinaryOperator, Expression, ObjectExpression, Program, RegExpFlags,
+    RegExpLiteral, TemplateLiteral,
 };
 
 use super::{
     MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, expression_to_string,
-    find_property, find_variable_init_expression, get_nested_expression, is_package_specifier,
-    path_string_in, read_each_config,
+    find_property, find_variable_init_expression, get_nested_expression, is_dirname_anchor,
+    is_dirname_constant, is_package_specifier, path_string_in, read_each_config,
 };
 
 /// The capture group text that matches the rest of the specifier.
@@ -174,10 +175,21 @@ fn regex_find_package(obj: &ObjectExpression<'_>, scope: PathScope<'_>) -> Optio
 /// Evaluate an alias replacement path. A template literal that starts with a
 /// path call, such as `${path.resolve(__dirname, 'src')}/$1`, is read too,
 /// because regex aliases use it to append a capture reference to a directory.
+/// A concatenation, such as `path.resolve(__dirname, 'src') + '/'`, is read the
+/// same way.
 pub(super) fn path_value(expr: &Expression<'_>, scope: PathScope<'_>) -> Option<String> {
     match expr {
         Expression::TemplateLiteral(template) if !template.expressions.is_empty() => {
             path_template_string(template, scope)
+        }
+        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+            let left = if is_dirname_anchor(&binary.left) {
+                ".".to_owned()
+            } else {
+                path_value(&binary.left, scope)?
+            };
+            let right = path_value(&binary.right, scope)?;
+            Some(format!("{left}{right}"))
         }
         _ => path_string_in(expr, scope),
     }
@@ -229,7 +241,7 @@ fn regex_alias_pair(regex: &RegExpLiteral<'_>, replacement: &str) -> Option<(Str
 /// `/src/libb`, which the prefix model can not express.
 fn alias_pair_for_key(key: RegexAliasKey, replacement: &str) -> Option<(String, String)> {
     let (key, replacement) = match key {
-        RegexAliasKey::Exact(key) => (key, replacement),
+        RegexAliasKey::Exact(key) => (format!("{key}$"), replacement),
         RegexAliasKey::Prefix(key) => (key, replacement.strip_suffix(CAPTURE_SUFFIX)?),
         RegexAliasKey::SlashPrefix(key) => {
             replacement.strip_suffix('/')?;
@@ -285,6 +297,25 @@ fn unescape_literal(fragment: &str) -> Option<String> {
         }
     }
     Some(literal)
+}
+
+/// Whether an alias value is the directory of the config: `__dirname` or
+/// another anchor, alone or as the only argument of `resolve` or `join`.
+pub(super) fn names_config_directory(expr: &Expression, scope: PathScope<'_>) -> bool {
+    let is_anchor = |expr: &Expression| is_dirname_anchor(expr) || is_dirname_constant(expr, scope);
+    if is_anchor(expr) {
+        return true;
+    }
+    let Expression::CallExpression(call) = expr else {
+        return false;
+    };
+    let callee = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        _ => return false,
+    };
+    matches!(callee, "resolve" | "join")
+        && matches!(call.arguments.as_slice(), [only] if only.as_expression().is_some_and(is_anchor))
 }
 
 #[cfg(test)]

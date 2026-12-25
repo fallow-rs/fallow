@@ -841,3 +841,232 @@ fn git_hook_skips_a_path_launcher_that_cannot_run() {
         "audit\n--staged\n--quiet\n--gate-marker\npre-commit\n"
     );
 }
+
+#[test]
+fn init_and_recommend_label_bun_workspaces_and_disclose_seed_overrides_against_defaults() {
+    let defaults = fallow_config::FallowConfig::default();
+    assert_eq!(defaults.duplication.min_occurrences, 2);
+    assert_eq!(
+        defaults.rules.unused_dependencies,
+        fallow_config::Severity::Error
+    );
+
+    // JSONC init on a Bun monorepo with Vitest.
+    let json_dir = tempfile::tempdir().unwrap();
+    let root = json_dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"bun-mono","private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*"],"devDependencies":{"vitest":"^3"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("bun.lock"), "{}").unwrap();
+    fs::write(root.join("tsconfig.json"), "{}").unwrap();
+
+    let init_json = run_fallow_raw(&["init", "--root", root.to_str().unwrap(), "--quiet"]);
+    assert_eq!(init_json.code, 0, "stderr: {}", init_json.stderr);
+    assert!(
+        init_json
+            .stderr
+            .contains("Detected: TypeScript monorepo (bun)"),
+        "init must label Bun monorepo as bun, stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        !init_json.stderr.contains("monorepo (npm)"),
+        "init must not mislabel Bun monorepo as npm, stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        init_json
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        init_json
+            .stderr
+            .contains("rules.unused-dependency = warn (default: error)"),
+        "stderr: {}",
+        init_json.stderr
+    );
+    let jsonc_path = root.join(".fallowrc.json");
+    let jsonc = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(jsonc.contains("changed from default 2 to 3"), "{jsonc}");
+    assert!(
+        jsonc.contains("lowered from default \"error\" to \"warn\" because Vitest"),
+        "{jsonc}"
+    );
+    let loaded_json = fallow_config::FallowConfig::load(&jsonc_path).unwrap();
+    assert_eq!(loaded_json.duplication.min_occurrences, 3);
+    assert_eq!(
+        loaded_json.rules.unused_dependencies,
+        fallow_config::Severity::Warn
+    );
+
+    // TOML init on the same shape.
+    let toml_dir = tempfile::tempdir().unwrap();
+    let toml_root = toml_dir.path();
+    fs::write(
+        toml_root.join("package.json"),
+        r#"{"name":"bun-mono","private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*"],"devDependencies":{"vitest":"^3"}}"#,
+    )
+    .unwrap();
+    fs::write(toml_root.join("bun.lock"), "{}").unwrap();
+    fs::write(toml_root.join("tsconfig.json"), "{}").unwrap();
+
+    let init_toml = run_fallow_raw(&[
+        "init",
+        "--toml",
+        "--root",
+        toml_root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(init_toml.code, 0, "stderr: {}", init_toml.stderr);
+    assert!(
+        init_toml
+            .stderr
+            .contains("Detected: TypeScript monorepo (bun)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    assert!(
+        init_toml
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    assert!(
+        init_toml
+            .stderr
+            .contains("rules.unused-dependency = warn (default: error)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    let toml_path = toml_root.join("fallow.toml");
+    let toml_text = fs::read_to_string(&toml_path).unwrap();
+    assert!(
+        toml_text.contains("changed from default 2 to 3"),
+        "{toml_text}"
+    );
+    assert!(
+        toml_text.contains("lowered from default \"error\" to \"warn\" because Vitest"),
+        "{toml_text}"
+    );
+    let loaded_toml = fallow_config::FallowConfig::load(&toml_path).unwrap();
+    assert_eq!(loaded_toml.duplication.min_occurrences, 3);
+    assert_eq!(
+        loaded_toml.rules.unused_dependencies,
+        fallow_config::Severity::Warn
+    );
+
+    // Settings-only pnpm-workspace.yaml is not labeled as a monorepo.
+    let pnpm_dir = tempfile::tempdir().unwrap();
+    let pnpm_root = pnpm_dir.path();
+    fs::write(pnpm_root.join("package.json"), r#"{"name":"single-pkg"}"#).unwrap();
+    fs::write(
+        pnpm_root.join("pnpm-workspace.yaml"),
+        "minimumReleaseAge: 1440\n",
+    )
+    .unwrap();
+    let init_pnpm = run_fallow_raw(&["init", "--root", pnpm_root.to_str().unwrap(), "--quiet"]);
+    assert_eq!(init_pnpm.code, 0, "stderr: {}", init_pnpm.stderr);
+    assert!(
+        !init_pnpm.stderr.contains("monorepo"),
+        "settings-only pnpm-workspace.yaml must not claim monorepo: {}",
+        init_pnpm.stderr
+    );
+    assert!(
+        init_pnpm
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_pnpm.stderr
+    );
+    assert!(
+        !init_pnpm.stderr.contains("rules.unused-dependency"),
+        "no test framework means unused-dependency stays default: {}",
+        init_pnpm.stderr
+    );
+}
+
+#[test]
+fn init_rejects_unsupported_format_without_writing_files() {
+    for format in ["json", "sarif"] {
+        let dir = init_temp_dir(&format!("reject-format-{format}"));
+        let output = run_fallow_raw(&[
+            "init",
+            "--root",
+            dir.to_str().unwrap(),
+            "--format",
+            format,
+            "--quiet",
+        ]);
+        assert_eq!(
+            output.code, 2,
+            "init --format {format} must exit 2, stdout={}, stderr={}",
+            output.stdout, output.stderr
+        );
+        let combined = format!("{}\n{}", output.stdout, output.stderr);
+        assert!(
+            combined.contains("--format human"),
+            "error must name the supported format for init --format {format}: {combined}"
+        );
+        assert!(
+            !dir.join(".fallowrc.json").exists(),
+            "init --format {format} must not write .fallowrc.json"
+        );
+        cleanup(&dir);
+    }
+
+    let dir = init_temp_dir("accept-format-human");
+    let output = run_fallow_raw(&[
+        "init",
+        "--root",
+        dir.to_str().unwrap(),
+        "--format",
+        "human",
+        "--quiet",
+    ]);
+    assert_eq!(
+        output.code, 0,
+        "init --format human must succeed, stderr={}",
+        output.stderr
+    );
+    assert!(dir.join(".fallowrc.json").exists());
+    cleanup(&dir);
+}
+
+#[test]
+fn init_grouped_short_format_overrides_env_and_env_alone_stays_human() {
+    let dir = init_temp_dir("reject-grouped-short-format");
+    let output = crate::common::run_fallow_raw_with_env(
+        &["init", "--root", dir.to_str().unwrap(), "-qfjson"],
+        &[("FALLOW_FORMAT", "human")],
+    );
+    assert_eq!(
+        output.code, 2,
+        "FALLOW_FORMAT=human fallow init -qfjson must exit 2, stdout={}, stderr={}",
+        output.stdout, output.stderr
+    );
+    assert!(
+        !dir.join(".fallowrc.json").exists(),
+        "init -qfjson must not write .fallowrc.json"
+    );
+    cleanup(&dir);
+
+    // Without an explicit --format flag, init ignores FALLOW_FORMAT and stays human-only.
+    let env_dir = init_temp_dir("env-only-stays-human");
+    let env_output = crate::common::run_fallow_raw_with_env(
+        &["init", "--root", env_dir.to_str().unwrap(), "--quiet"],
+        &[("FALLOW_FORMAT", "json")],
+    );
+    assert_eq!(
+        env_output.code, 0,
+        "FALLOW_FORMAT=json fallow init without explicit --format must stay human-only, stderr={}",
+        env_output.stderr
+    );
+    assert!(env_dir.join(".fallowrc.json").exists());
+    cleanup(&env_dir);
+}

@@ -101,3 +101,20 @@ fn a_zero_thread_flag_keeps_the_default_thread_count() {
     let inputs = command_run_inputs(&cli, EnvSnapshot::none()).expect("dead-code loads a config");
     assert_eq!(inputs.threads.map(|given| given.value), Some(3));
 }
+
+#[test]
+fn threads_flag_enforces_maximum_ceiling() {
+    assert!(Cli::try_parse_from(["fallow", "dead-code", "--threads", "0"]).is_ok());
+    assert!(Cli::try_parse_from(["fallow", "dead-code", "--threads", "1"]).is_ok());
+    assert!(Cli::try_parse_from(["fallow", "dead-code", "--threads", "256"]).is_ok());
+
+    for excessive in ["257", "999999"] {
+        let err = Cli::try_parse_from(["fallow", "dead-code", "--threads", excessive])
+            .err()
+            .expect("excessive thread count must be rejected");
+        assert!(
+            err.to_string().contains("256"),
+            "error for --threads {excessive} should mention ceiling 256: {err}"
+        );
+    }
+}

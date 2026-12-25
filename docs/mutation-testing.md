@@ -533,12 +533,46 @@ or relational mutant, so it adds little test-strength signal for its run time.
   first write, also when its target is inside the project. The removal of old
   run directories skips each symlink, and the run does not open a lock file
   through a symlink.
-- Mutants in a function whose own body calls a file system, process, network or
-  database sink are pruned (`side-effect-sink`). A mutant in top-level code is
-  pruned when the module calls a sink at the top level. The pruning does not
-  follow calls: a mutant in a function that calls a helper, which then calls a
-  sink, still runs. The sinks come from the security catalogue, which matches
-  injection shapes only. A database write call with safe arguments, such as
+- Mutants of code that can reach a side-effect sink are pruned
+  (`side-effect-sink`). A sink is a call that writes to the file system, starts
+  or stops a process, or reaches the network or a database.
+  - The rule covers the outermost function that holds the sink, with each
+    function in it. In `if (allowed.some((x) => x === path)) fs.rmSync(path)`,
+    a mutant of the callback opens the guard, so the callback is pruned too.
+  - A mutant in top-level code is pruned when the module calls a sink at the top
+    level. A callback that a top-level call gets, such as the argument of
+    `paths.some(...)`, is then pruned too.
+  - The rule reads one module and does not follow calls into project functions.
+    A mutant in a function that calls a helper, which then calls a sink, still
+    runs.
+- The plan has its own analyzer for file system, process, shell and network
+  calls. It follows a callee to the module that it comes from, whatever its
+  local name is, and it ignores whether an argument is a literal.
+  - It follows an `import`, a `require()` call, an `import()` call, an alias, a
+    destructured name, an assignment, and a property that the module sets. A
+    property matches by its name only.
+  - File system: each member of `fs`, `fs/promises`, `fs-extra` and
+    `graceful-fs` is a sink, except the members that only read. `readFile`,
+    `createReadStream` and `open` are sinks when the call can open the file for
+    a write. Examples are `readFileSync(path, { flag: "w+" })` and
+    `open(path, "a")`. Options that the call does not show, such as
+    `readFileSync(path, options)`, count as a write.
+  - Process and shell: `child_process`, `execa`, `zx`, `rimraf` and similar
+    packages, and `process.kill`, `process.exit`, `process.abort` and
+    `process.chdir`.
+  - Network: `fetch`, `XMLHttpRequest`, `WebSocket`, `navigator.sendBeacon`, the
+    clients `axios`, `got`, `ky`, `superagent` and `undici`, and the requests of
+    `node:http`, `node:https` and `node:http2`. A read request is a sink too.
+    `http.createServer` and `axios.isAxiosError` are not.
+  - `Bun` and `Deno`: the members that write a file, run a command or open a
+    connection.
+  - A sink function that a call gets as an argument counts, such as
+    `paths.forEach(fs.unlinkSync)` or `Reflect.apply(fs.openSync, null, args)`.
+  - A value with the name of a file system, such as `this.fs` or the parameter
+    `fsp`, counts as one. So do a parameter `fetch` and a value `axios`.
+- The security catalogue adds other network clients and database calls. The
+  catalogue matches injection shapes only, so the plan also finds database write
+  calls by name. A database write call with safe arguments, such as
   `db.insert(table)`, `db.insertInto("person")` or `prisma.user.create(...)`, is
   a sink too. The call must be a member call or a tagged template with a write
   method name (`insert`, `insertOne`, `update`, `delete`, `del`, `create`,
@@ -650,8 +684,17 @@ or relational mutant, so it adds little test-strength signal for its run time.
 |---|---|
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
 | `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. |
-| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
+| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run with a minimum whose tests lost a resource of the host (`FALLOW_MUTATION_UNRELIABLE_BASELINE`, see Baseline failures), a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
+
+The `exit_code` of the JSON report is the exit code of the process, also when
+a run that fails with code `2` or that a signal stops writes a report. The
+report on stdout, the `-o` file and `last-report.json` have the same value.
+When the `-o` file cannot be written, the command exits `2`, and
+`last-report.json` has that code. A signal that arrives after the command
+decided the exit code does not change it: the command writes the rest of its
+report and ends with that code. A second signal, or 10 seconds without the end
+of the write, ends the process with the code of the signal.
 
 Each flag wins over its config key, and both minimums use percent (0 to 100).
 A run with a minimum writes the results into the report as
@@ -1368,8 +1411,9 @@ exception (see [Timeouts](#timeouts)).
 | `timeout` | `timeout` | `timeout` |
 | `timeout` | `killed` | `killed` (after confirmation when an error kill occurs under load) |
 | `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
-| `survived` | `killed` by a test that the first run did not execute | `killed` |
-| `killed` (non-assertion error under load) | `killed` | `killed` |
+| `survived` | `killed` by a test that the first run did not execute | `killed` (after confirmation when an error kill occurs under load) |
+| `killed` (non-assertion error under load) | `killed` by the same test, or by an assertion failure | `killed` |
+| `killed` (non-assertion error under load) | `killed` by an error of another test | one more run with the two killing tests: `killed` when one of them fails again, else `flaky` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1377,16 +1421,18 @@ exception (see [Timeouts](#timeouts)).
   run finished all tests with the mutant active. Host load alone can make
   the retry time out, so the timeout is no proof that the tests detect the
   mutant. A `killed` retry of a survivor gives `flaky` when a test of the
-  first run kills it. The exception is a kill in the runs of each `bun test`
-  file alone after a process of more files passed: that kill is `killed`
+  first run kills it. The exception is a kill in the runs of each `node:test`
+  or `bun test` file alone after a shared process passed: that kill is `killed`
   (see "`node:test` and `bun test`").
+  After a `node:test` first run in a unit, the retry alone decides.
 - An unsettled first-pass `timeout` whose doubled-timeout retry returns
   `survived` runs a confirmation pass instead of becoming `flaky`
   (issue #6127). When the mutant has whole-file confirmation tests, the
   confirmation pass widens to those tests and keeps the timeout and loop
   budget at least doubled. A second clean survival confirms `survived` and
   lets the cache and journal store it. A kill by a new confirmation test is
-  `killed` after its control check. A timeout or a kill by a covering test
+  `killed` after its control check. A non-assertion `error` kill under load
+  must also repeat in one more run. A timeout or a kill by a covering test
   that passed in the retry gives `flaky`. If the `--time-budget` deadline
   ends before the confirmation pass runs, the mutant keeps `survived` as an
   unretried result so the cache does not store it. A staged mutant that
@@ -1466,10 +1512,42 @@ exception (see [Timeouts](#timeouts)).
   non-assertion `error` kill runs a fresh control check on the failing test
   (issue #6127). If the control run reproduces the failure, the scheduler
   marks that test as a baseline failure and reruns the remaining covering
-  tests (or reports `no_coverage` when none remain). If the control run
+  tests (or reports `no_coverage` when none remain). The control run also
+  has each earlier test of the file of the failing test that the mutant run
+  had, because the test can depend on it. If the control run
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
-  `killed` verdict.
+  `killed` verdict. The same rule applies to such a kill in the retry of a
+  timeout or a survivor, also after a pass in a shared process. When the
+  `--time-budget` deadline ends before the repeat of a retry kill, the kill
+  does not count. The mutant keeps the status that it had before that kill.
+- The test files of a run do not always finish in the same order. Thus two
+  runs of one detected mutant can name different first killing tests (issue
+  #7301). These rules decide the repeat of a non-assertion `error` kill:
+  - A kill by the same first killing test is `killed`.
+  - An assertion failure of another test is also `killed`, because an
+    assertion kill needs no repeat.
+  - For an `error` of another test, the mutant runs one more time with the
+    two killing tests. A test can need an earlier test of its file, so the
+    run also has each earlier test of these files. A runner without
+    `test_filter` runs the whole files. The mutant is `killed` when one of
+    the two tests fails again, or when a test fails with an assertion. An
+    `error` kill in this run always gets a control run. Two unrelated
+    transient errors do not repeat, so that mutant is `flaky`.
+  - When the `--time-budget` deadline or a signal ends the retries before
+    this run is complete, the mutant is `flaky`. The report keeps the two
+    earlier runs in `attempts`, and the completion is `partial`.
+  - In kill-matrix mode, the two runs must have the same killing tests, or
+    the second run must be a kill by an assertion failure. Otherwise the
+    mutant is `flaky`.
+  - A target run of `--kill-matrix-for` must have the same killing tests.
+
+  The added time is one confirmation pass for the mutants with two `error`
+  kills by different tests. For each such mutant, the pass usually has one run
+  of at most two test files, and one control run when that run ends in an
+  `error` kill. When the control run fails, the mutant runs again without the
+  failed test. The pass also starts its companions, and they dry-run these test
+  files. A run without such a mutant has no added time.
 - A first run executes only the covering tests, so a killing test can run
   without a test that ran before it in the dry run of its file. A test
   that depends on the state of that earlier test then fails with no active
@@ -1519,7 +1597,8 @@ exception (see [Timeouts](#timeouts)).
   time that the other tests of its files add to its retry. A timeout
   reserves twice its run time. The control run that confirms a kill by a
   new test is not in the reserve. When no time is left for it, the retry
-  gets no result and the mutant keeps its first status.
+  gets no result and the mutant keeps its first status. A `node:test`
+  survivor of a shared process has no first status, so it is `pending`.
 - A run that started before the deadline continues until its watchdog
   fires, so the command can end after the deadline. For a mutant run, the
   overrun is at most `timeout_ms` plus the setup time plus 2 seconds. For
@@ -1529,7 +1608,8 @@ exception (see [Timeouts](#timeouts)).
   a new worker for each test file.
 - `retried: true` on a mutant result marks a status from a first run and
   a retry. `unretried: true` marks a `survived` or `timeout` mutant that got
-  no retry, because the time budget ended first. A static survivor with no
+  no retry, because the time budget ended first. It also marks a doubtful
+  `killed` mutant with no serial repeat. A static survivor with no
   retry has neither field.
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
@@ -1555,6 +1635,57 @@ exception (see [Timeouts](#timeouts)).
   first `timeout`. The completion is then `partial` (`runtime-error`).
 - A `killed` result after a retry reports the duration of the retry. Each
   other status keeps the duration of the first run.
+
+### Serial repeat of doubtful kills
+
+Parallel companions can share files, a database or a port. One companion can
+then fail a test of another companion, and a mutant that no test detects
+becomes `killed` (issue #7464). The control run usually passes, because the
+collision is over when it starts. Thus one worker runs the doubtful kills again
+after the retries, while no other companion works. A kill is doubtful in these
+cases:
+
+- An earlier run of the mutant passed.
+- The killing test does not cover the mutant.
+- Its killing test failed with no active mutant during the mutant runs.
+- A test of the same file gave another kill that did not repeat, in the retries
+  or in the serial repeat.
+- It names no killing test, and the run has one of the two cases above.
+
+| Kill | Repeat | Final status |
+|---|---|---|
+| each doubtful kill | `killed` by any test | `killed`, with the killing test of the repeat |
+| after a pass | `survived` or `timeout` | `survived` |
+| other | `survived` or `timeout` | `flaky` |
+| each doubtful kill | `runtime_error` or `no_coverage` | the status of the repeat |
+| after a pass | none, the time budget or a signal ended the run | `flaky` |
+| other | none, the time budget or a signal ended the run | `killed`, with `unretried: true` |
+
+- The repeat can remove a kill. It never adds one.
+- The repeat of a kill after a pass, or by a test that does not cover the
+  mutant, runs each test of the files of the covering tests. Each other repeat
+  runs the covering tests. All repeats have twice the time limit.
+- `attempts` has the repeat as its last entry.
+- A run without the repeat of each doubtful kill is `partial` (`time-budget`).
+- The score does not count a `flaky` mutant. The score can thus stay above the
+  score of a run with one companion. It is never above the score with the wrong
+  kill.
+- The result cache and the journal do not keep a kill that did not repeat. The
+  journal loses a kill when it becomes doubtful, and gets it back after its
+  repeat. A run that stops before the retries end keeps its other kills, and
+  `--resume` does not know the doubts of that run.
+- A run in which only one worker ran at a time has no repeat. A
+  `--kill-matrix-for` run and the whole-file edits of `--mutants` have none
+  either. A `cached` kill gets no repeat.
+- The added time is one run for each doubtful kill, on one worker, and the start
+  of a companion for each round. A run with no doubtful kill has no added time.
+  The time reserve of `--time-budget` does not include the repeats.
+- The repeat does not find each wrong kill. When a covering test gives a wrong
+  kill in the first run, the kill stays when no other signal exists. The signals
+  are a failure of that test with no active mutant, and a kill of the same test
+  file that did not repeat. When the tests share files and you need an exact
+  score, use `--concurrency 1 --no-cache`. The cache can hold a wrong kill of an
+  earlier parallel run.
 
 ### Retry scope
 
@@ -1925,6 +2056,48 @@ mutant. Their results decide no mutant status.
   by `dry_run_progress`. The time budget does not stop a dry run in progress,
   so a companion that hangs in its dry run can extend the run past the budget.
 - A baseline failure makes the completion `partial` (`baseline-failure`).
+- A run can lose a resource of the host while the mutants run (issue #7302).
+  For example, tests that open many short network connections can use each
+  free port of the host. Linux keeps the port of a closed connection for 60
+  seconds, and the default range has 28,232 ports. Tests then fail with no
+  active mutant.
+  - A test contradicts the dry run when it fails with no active mutant,
+    although it ran after the same tests of its file as in the dry run. A
+    test that a control run lost for the same cause can be absent. A test
+    that depends on the test order does not contradict the dry run: it fails
+    only without an earlier test. A test whose ID more than one test has does
+    not count.
+  - A test counts only when it also passed a second time in one process of the
+    runner, with or without a mutant. A test that never does this fails in
+    each run of the project. For example, it creates a file and fails when the
+    file exists. It stays a baseline failure only, so it does not stop a gate.
+  - When 5 or more such tests contradict the dry run, the run is not reliable.
+    The count is for the full run, not for one moment. The report then has an
+    `errors[]` entry with the code `unreliable-baseline`, which gives the count
+    and one example.
+  - In such a run, a mutant that lost a covering test and that no other test
+    detects is `runtime_error`, not `no_coverage`, `survived`,
+    `not_killed_by_target` or `pruned`. Its `covering_tests` list the tests of
+    the dry run. A mutant past a limit stays `pending`. A mutant stays
+    `survived` when each covering test passed in one of its runs, also when a
+    later retry lost a test.
+  - `baseline_failures[]` names each test that contradicts the dry run. The
+    completion is thus `partial`, and `--compare` does not accept the report.
+  - A run with a minimum score or a minimum coverage then exits `2` with
+    `FALLOW_MUTATION_UNRELIABLE_BASELINE`. The `runtime_error` mutants are in
+    neither value, so the values can be higher than the minimum without a
+    reason. Each gate entry is `skipped`.
+  - Without a minimum, or with `--report-only`, the run gets no error for the
+    entry alone. When no mutant has a test result, the run exits `2` with
+    `FALLOW_MUTATION_BASELINE_FAILED`, as in each other run.
+  - **A run without this entry is not proof of a reliable run.** Fallow sees
+    the problem only when control runs fail. When the tests lose the resource
+    before 5 of them pass a second time, the run has only baseline failures.
+    A `killed` mutant can also come from this cause, with or without the entry
+    (issue #7324).
+  - Run again with a lower `--concurrency`. The tests then use fewer ports at
+    the same time. This makes the problem less probable, but it does not
+    exclude it. A single test file can also use all ports.
 - A run in which baseline failures leave each mutant without a test
   result exits `2` (see Exit codes).
 
@@ -1959,7 +2132,8 @@ at least `--setup-timeout`. The scheduler uses control runs in two places:
    - When tests ran and some of them failed, the run continues. Each failed
      test is a baseline failure, the same as a test that fails in the dry
      run: it covers no mutant. A mutant with no covering test left is
-     `no_coverage`. A failed test that ran without a test that passed
+     `no_coverage`, or `runtime_error` when the run is not reliable (see
+     Baseline failures). A failed test that ran without a test that passed
      before it in the dry run of its file is no baseline failure (issue
      #6262). It can depend on the state of that earlier test, so it stays
      a covering test, and the check of a kill in a run of part of a test
@@ -2041,6 +2215,31 @@ selects one. The default `auto` reads the project in this order:
 5. Otherwise a `node --test` or `borp` command in a `package.json` script
    selects `node:test`.
 6. Otherwise Vitest.
+
+The analysis finds the test files of a project through its plugins, for
+example a `vitest` dependency, and through the test commands in the
+`package.json` scripts. When this gives no test file and `mutation.runner`
+names a runner, the plan uses the test files that the runner runs at the
+project root without file arguments:
+
+- `node-test`: the default patterns of `node --test`, with each source file
+  below a `test` directory.
+- `bun-test`: the default patterns of `bun test`, inside the `[test] root`
+  directory of `bunfig.toml`.
+- `vitest`: the `include` of the selected `runnerConfig`, else of the Vitest
+  or Vite config at the root, else the default `include` of Vitest.
+
+These files are never added in the following cases:
+
+- The analysis found a test file.
+- A script names test files, also when `ignorePatterns` excludes them.
+- Production mode is on, because it excludes the tests on purpose.
+- The runner is `auto`, because `auto` names no runner.
+
+When the plan has no test file, `no_test_files` is `true`, and the human
+output names the settings that select the test files. The exit code stays 0,
+because a project without tests is not an error. Set a `--min-coverage` above
+0 to fail a run without tests.
 
 | Runner | Config value | Versions | Runtime of the companion |
 |---|---|---|---|
@@ -2369,8 +2568,74 @@ itself, so the next mutant run gets the same process.
 ### `node:test` and `bun test`
 
 - Each dry run starts one test process for each test file. The `node:test`
-  adapter uses `run()` of `node:test` with process isolation, also in a
-  mutant run. The `bun test` adapter starts `bun test` with a JUnit report.
+  adapter uses `run()` of `node:test` with process isolation. The `bun test`
+  adapter starts `bun test` with a JUnit report.
+- A `node:test` mutant run puts the covering files in one unit child: a
+  process that runs one mutant and its files in run order, then exits
+  (`adapters/node-test-unit.mjs`). The child calls `run()` with
+  `isolation: "none"` one time for each file, because one call with more files
+  loads all of them before the first test. So the first file runs before any
+  other file loads, and a failed test of that file decides the run.
+- The adapter keeps one spare unit child (`adapters/node-test-pool.mjs`). It
+  starts and loads the runtime while the unit before it runs.
+- The adapter kills each unit child when the companion exits or gets a stop
+  signal. After a `SIGKILL` of the companion alone, each unit child sees the
+  closed pipe and ends itself. A child whose test code blocks the event loop
+  cannot see it. The scheduler ends that child, because it kills the process
+  group of the companion.
+- Each `node:test` file has a state. A file starts as `cold`: it runs in a
+  process of its own. A mode check runs files in a unit child with no mutant
+  and makes a file `unit` or `refused`. The test ids, the statuses and the hits
+  of each test must equal the dry run. There are two checks:
+  - A joint check runs when the first file of a mutant passes and 3 or more
+    `cold` files remain. It runs these files in one child. A file that does
+    not pass it stays `cold`.
+  - A check alone runs one file when the cold runs of the file cost as much as
+    the check. It also compares the hits outside each test and the loaded
+    source files. Only this check can refuse a file.
+- A file that did not pass a check alone does not start a unit, so the first
+  file of a mutant runs cold until then. Most kills come from that file.
+- A file whose dry run takes more than 1 second stays `cold`. The refusal
+  reasons are:
+  - `require-hook` or `loader-flag`: the test script flags or `NODE_OPTIONS`
+    have `--require`, `--import` or a loader flag. Such a module loads before
+    the child knows its mutant.
+  - `unsupported-node`: units need Node.js 24.23 or a later 24 release, or
+    Node.js 26.12 or a later 26 release. An earlier release ignores the name
+    patterns of an in-process run, or hides a load error of a file.
+  - `mode-check-mismatch`: the check differs from the dry run.
+  - `child-fault`: the child did not finish the check, for example because the
+    file awaits a test at its top level.
+- In these cases, the files of the unit run again, each in a process of its
+  own, and these runs decide:
+  - a test fails after the first file of the unit;
+  - a test fails in a file with no passed check alone;
+  - a file fails outside a test;
+  - a requested test has no result;
+  - the child does not finish.
+- The file that failed in the unit runs first, so a kill needs one more
+  process only.
+- An earlier file of a unit can also make a later file pass with the mutant
+  active. So a pass in a unit never decides a mutant.
+- The scheduler sends `share_process: true` only for a first run whose
+  survivor gets a retry. Each of these runs uses a process for each file:
+  - the run of a static mutant;
+  - a run with `--kill-matrix` or `--kill-matrix-for`;
+  - each retry and each control run.
+- A survivor of a unit has `shared_process: true` in the run result. A job
+  that runs in stages or in parts keeps this mark when one of its runs has it.
+- The retry of such a survivor gets twice the time limits, and it alone
+  decides:
+  - a pass of each file alone gives `survived`;
+  - a kill gives `killed`, not `flaky`, after the control run of issue #6280;
+  - a timeout gives `timeout`.
+- A kill stops the retry before each file ran. When the control run fails too,
+  the other tests run again alone, and that run decides.
+- The mutant is `runtime_error` when that control run names no failed test,
+  for example after a timeout. It is also `runtime_error` when the retry cannot
+  run a test of the first run.
+- When the time budget ends before the retry, the mutant is `pending`. It does
+  not have `unretried: true`, because its first run proves no status.
 - A `bun test` mutant run puts the covering files of one `bunfig.toml`
   folder in one process, in the run order. An earlier file of such a process
   can leave global state, for example `process.env.NODE_ENV`, that makes a
@@ -2478,7 +2743,12 @@ itself, so the next mutant run gets the same process.
 - A run selects the requested tests with a name pattern. Each whitespace
   run in the pattern matches any whitespace, because a Node test process
   matches a name without its trailing whitespace.
-- With `bail`, a run stops the test process at the first failure. Node 22
+- The pattern also selects each parent test of a requested `node:test`
+  subtest, because a parent test registers its subtests when its body runs.
+  `node:test` then runs each subtest of that parent. The run reads only the
+  results of the requested tests.
+- With `bail`, a run stops the test process at the first failure of a
+  requested test. Node 22
   applies the run timeout to the whole test file process. A requested test
   with no result after that timeout counts as a timeout.
 - The `node:test` preload adds `--require` of a start file to
@@ -2513,8 +2783,9 @@ itself, so the next mutant run gets the same process.
   including when the test ignores its child's output or exit status. The
   baseline then fails, or the mutant has a runtime error and the run is
   incomplete. Edited or transformed copies cannot be attributed by bytes.
-- The in-process mode of `node:test` (`isolation: "none"`) is not
-  supported.
+- A project that runs its own tests with the in-process mode of `node:test`
+  (`isolation: "none"`) is not supported: the dry run starts one process for
+  each file.
 - Neither runtime can load a Vue, Svelte or Astro component file. The
   `node:test` hook calls the default loader first, and that loader refuses
   the file type. The Bun hook serves the copy with a TypeScript loader, and
@@ -2539,7 +2810,7 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
 - The dry run runs only the static test files of the plan. A static test
   file reaches a mutated file through its static imports, or through a path
-  in its text. The plan reads the text of each runner test file for paths
+  in its text. The plan reads the code of each runner test file for paths
   of graph modules, for example `./src/a` in the script of `bun -e` or
   `src/cli.js` in the command of a `node` child.
   - A path is a run of path characters that holds a `/` or a `\`, or that
@@ -2557,7 +2828,10 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   - The imports of the named module count too, except type-only imports.
     A test that runs `src/cli.ts` in a child is then a static test file of
     each file that `src/cli.ts` loads at runtime.
-  - A path that a child never loads, for example a path in a comment, makes
+  - A path in a comment or in the hashbang line does not count. In a Vue,
+    Svelte or Astro file, only the script blocks count. After a syntax error
+    that stops the parser, the comments below the error still count.
+  - A path that a child never loads, for example a path in an assertion, makes
     the test file a static test file of that module. The module then counts
     as covered in the plan, which can change the plan ranks and the
     selection of `--max-mutants`. The dry run records no hit of the test in
@@ -2713,6 +2987,50 @@ Without this rule the runner did not list these files, and each run was
 `partial` with `test-files-not-discovered`. The rules of type tests for
 `no_test_files` and for a file that only these entry points reach apply the
 same way.
+
+### End-to-end specs
+
+A spec that only an end-to-end runner runs is not a test file of the plan,
+also when it imports a source file or names one in its text. The test
+patterns of the Playwright, Cypress, WebdriverIO, Cucumber and k6 plugins give
+the candidates. These patterns are no proof, because Playwright also selects
+each `*.spec.*` and `*.test.*` file.
+
+The plan then reads the code of the candidate. A candidate always stays a test
+file in these cases:
+
+- it loads a unit test runner, for example `vitest`, `node:test` or
+  `bun:test`. A type-only import does not count;
+- it calls a test function, such as `test` or `describe`, that is a global or
+  that the plan cannot trace to an end-to-end framework.
+
+Otherwise, one of these facts removes the candidate:
+
+- its test function comes from `@playwright/test`, `playwright/test` or
+  `@cucumber/cucumber`. The plan follows the function through local modules
+  that import, extend or re-export it;
+- it calls the `cy` or `Cypress` global, or loads `@wdio/globals` or `k6`, and
+  no pattern of a unit test runner selects it. For this fact, a global `test`
+  or `describe` does not keep the file;
+- it calls no test function, has no test-file name, and no pattern of a unit
+  test runner selects it. An example is a page object in the Playwright
+  `testDir`.
+
+Each other candidate stays a test file. When the runner does not list such a
+file, the run is `partial` and `test-files-not-discovered` names it. A wrong
+removal has no message and can give a false survivor, so a doubt keeps the
+file. The plan does not trace these test functions:
+
+- a function that CommonJS code exports, for example
+  `module.exports = { test }`;
+- a function from another package, for example a shared fixture package;
+- a function that a condition selects, or that a `let` or `var` holds.
+
+A WebdriverIO spec that uses only globals also stays a test file.
+
+A Storybook story is not a test entry point, so it is not a test file of the
+plan. The rules of type tests for `no_test_files` and for a file that only
+these entry points reach apply the same way.
 
 ## Runner notes
 
@@ -5909,8 +6227,9 @@ When the report has a gate entry, the existing gate rows add a
 `this run`. The survivor annotations of the decision come after the analysis
 annotations.
 
-The aggregate conclusion of the check run does not read the gate rows, so a
-failed mutation gate does not change it. To block a merge on the score, post
+A failed mutation gate or a failed mutation run changes the aggregate
+conclusion of the check run from `success` to `neutral`, and never to
+`failure`. GitHub accepts `neutral` for a required check. To block a merge on the score, post
 the gates as separate checks with `--split-gates` and make
 `Fallow / mutation-min-score` a required check. The job itself fails in the
 result step.
@@ -5942,6 +6261,8 @@ for a partial run.
   `summary.coverage` is null. Because `summary.coverage` covers the full plan,
   this gate works on both capped (`--max-mutants`) and uncapped runs. A
   `skipped` entry has `observed: null` and keeps the `threshold`.
+- Both entries are `skipped` when the report has an `unreliable-baseline`
+  error. The run then exits `2`, so a gate does not pass on such a run.
 - `enforced` is always `true`. The exit code 1 of `fallow mutation` and any
   `fail` entry are one rule.
 - A `--recheck` run drops both configured minimums, so its report has no entry.

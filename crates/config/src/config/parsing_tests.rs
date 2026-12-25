@@ -8,10 +8,25 @@ fn version_triple_accepts_exactly_three_numbers() {
 }
 
 #[test]
+fn a_release_candidate_meets_the_floor_of_its_release_only() {
+    assert!(binary_meets_floor("4.0.0-rc.1", (4, 0, 0)));
+    assert!(binary_meets_floor("4.0.0-rc.1", (3, 59, 1)));
+    assert!(!binary_meets_floor("4.0.0-rc.1", (4, 0, 1)));
+    assert!(!binary_meets_floor("4.0.0-rc.1", (5, 0, 0)));
+}
+
+#[test]
 fn minimum_version_at_or_below_the_binary_loads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(".fallowrc.json");
-    let running = env!("CARGO_PKG_VERSION");
+    // `minimumVersion` names a stable release, also in a release candidate.
+    let running = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
     std::fs::write(
         &path,
         format!(r#"{{"minimumVersion": "{running}", "entry": ["src/main.ts"]}}"#),
@@ -2644,7 +2659,6 @@ fn validate_user_globs_framework_plugin_invalid_entry_glob() {
     use crate::{ExternalPluginDef, external_plugin::EntryPointRole};
     let config = FallowConfig {
         framework: vec![ExternalPluginDef {
-            schema: None,
             name: "test-plugin".to_owned(),
             detection: None,
             enablers: vec![],
@@ -2657,6 +2671,7 @@ fn validate_user_globs_framework_plugin_invalid_entry_glob() {
             tooling_dependencies: vec![],
             used_exports: vec![],
             used_class_members: vec![],
+            ..Default::default()
         }],
         ..FallowConfig::default()
     };

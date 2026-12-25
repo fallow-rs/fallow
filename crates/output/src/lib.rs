@@ -18,8 +18,40 @@
 )]
 
 mod json_type_aware_meta;
+pub use account_envelopes::{
+    CloudLoginOutput, CloudLogoutOutput, FeedbackOutput, FeedbackSection, FeedbackStatus,
+    LicenseState, LicenseStatusOutput, TelemetryCommands, TelemetryInspectExampleOutput,
+    TelemetryInspectOutput, TelemetryInspectSection, TelemetrySettingOutput,
+    TelemetrySettingSection, TelemetryStatusOutput, TelemetryStatusSection,
+    TelemetryTransportHeader,
+};
+pub use agent_setup::{
+    AgentDetection, AgentHarness, AgentNextAction, AgentSetupOutput, AgentStatusOutput, AgentStep,
+    AgentStepReason, AgentStepReport, AgentStepScope, AgentStepStatus, AgentSurfaceState,
+    AgentSurfaceStatus, SetupMode,
+};
+pub use extension_envelopes::{
+    PluginCheckManifest, PluginCheckOutput, PluginCheckPlugin, PluginCheckRule,
+    PluginCheckSeededEntry, PluginCheckWarning, RecommendationDecision, RecommendationDecisionKind,
+    RecommendationDetected, RecommendationOption, RecommendationOutput, RecommendationQuestion,
+    RulePackInitOutput, RulePackListEntry, RulePackListOutput, RulePackListRule,
+    RulePackTestOutput, RulePackTestRule, SeedAdjustment,
+};
+pub use hooks_envelopes::{
+    GitHookManager, GitHookOutcome, HookActionEntry, HookActionKind, HookActionOutcome,
+    HookActionSurface, HookSurfaceStatus, HooksActionOutput, HooksStatusOutput, HooksStatusReport,
+    HooksTarget,
+};
 pub use json_type_aware_meta::{add_type_aware_explanations, attach_semantic_explain_meta};
+pub use maintenance_envelopes::{
+    AuditCacheDisposition, AuditCacheLimitSource, AuditCachePass, AuditCachePruneEntry,
+    AuditCachePruneOutput, AuditCacheRemoveOutput, BaselinePruneAction, BaselinePruneActionType,
+    BaselinePruneFile, BaselinePruneStatus, BaselineRemovedEntry, BaselineTightenedEntry,
+    BaselinesPruneOutput, CacheStatusOutput, MigrateV4Change, MigrateV4Output,
+};
+mod account_envelopes;
 mod affected_tests;
+mod agent_setup;
 mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
@@ -56,6 +88,7 @@ pub mod duplication_output;
 mod entry_weight;
 pub mod exit_code;
 pub mod explain;
+mod extension_envelopes;
 mod feature_flags;
 mod finding_contract;
 mod finding_id_query;
@@ -72,6 +105,7 @@ mod health_coverage_intelligence;
 mod health_css;
 mod health_diagnostics;
 mod health_findings;
+mod health_function_rows;
 mod health_grouped;
 mod health_groups_markdown;
 mod health_inline_thresholds;
@@ -83,6 +117,7 @@ mod health_shallow_directories;
 mod health_targets;
 mod health_trends;
 mod health_vital_signs;
+mod hooks_envelopes;
 pub mod host;
 mod impact;
 pub mod inspect_compact;
@@ -99,6 +134,7 @@ mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
 mod list_output;
+mod maintenance_envelopes;
 mod markdown_output;
 mod markdown_prose;
 mod mutation;
@@ -196,15 +232,17 @@ pub use audit_branching::{
     BranchingSnapshot, CognitiveAttribution, DEFAULT_BRANCHING_TOLERANCE, SplitInPlace,
 };
 pub use audit_brief::{
-    AFFECTED_DIR_CAP, AFFECTED_SAMPLE_CAP, AffectedDirectory, CO_CHANGE_GAP_CAP, CoChangeGapFact,
+    AFFECTED_DIR_CAP, AFFECTED_SAMPLE_CAP, AddedContract, AffectedDirectory, CO_CHANGE_GAP_CAP,
+    ChangedContract, CoChangeGapFact, ContractDeltas, ContractIncompleteReason,
     CoordinationGapFact, DiffTriage, ExportSearchGapFact, GraphFacts, ImpactClosureFacts,
-    PartitionFacts, PublicApiRemoval, PublicApiSignatureCoverage, REVIEW_BRIEF_SCHEMA_VERSION,
-    ReviewBriefHeader, ReviewBriefOutput, ReviewBriefSchemaVersion, ReviewBriefSubtractSections,
-    ReviewBriefWireOutput, ReviewDeltas, ReviewEffort, ReviewUnitFact, RiskClass,
-    SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact, SearchGapFacts, SkippedSignatureEntryPoint,
-    StandardReviewBriefOutput, WorkspaceChangesReport, build_review_brief_json_output,
-    serialize_decision_surface_json_output, serialize_review_brief_json_output,
-    serialize_walkthrough_guide_json_output, serialize_walkthrough_validation_json_output,
+    IncompleteContract, PartitionFacts, PublicApiRemoval, PublicApiSignatureCoverage,
+    REVIEW_BRIEF_SCHEMA_VERSION, RemovedContract, ReviewBriefHeader, ReviewBriefOutput,
+    ReviewBriefSchemaVersion, ReviewBriefSubtractSections, ReviewBriefWireOutput, ReviewDeltas,
+    ReviewEffort, ReviewUnitFact, RiskClass, SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact,
+    SearchGapFacts, SkippedSignatureEntryPoint, StandardReviewBriefOutput, WorkspaceChangesReport,
+    build_review_brief_json_output, serialize_decision_surface_json_output,
+    serialize_review_brief_json_output, serialize_walkthrough_guide_json_output,
+    serialize_walkthrough_validation_json_output,
 };
 pub use audit_cleared_complexity::{
     ClearedComplexity, ClearedComplexityMetric, ClearedComplexityReport,
@@ -258,7 +296,7 @@ pub use check::ArchitectureSchemaVersion;
 pub use check::{
     ARCHITECTURE_SCHEMA_VERSION, CHECK_SCHEMA_VERSION, CheckEnvelope, CheckGroupedEntry,
     CheckGroupedOutput, CheckOutput, CheckOutputInput, GroupByMode,
-    apply_config_fixable_to_duplicate_exports, build_check_output,
+    apply_config_fixable_to_duplicate_exports, build_check_output, build_check_summary,
     harmonize_dead_code_health_suppress_line_actions, harmonize_multi_kind_suppress_line_actions,
     serialize_architecture_grouped_json_output, serialize_architecture_json_output,
     serialize_check_grouped_json_output, serialize_check_json_output,
@@ -317,7 +355,7 @@ pub use entry_weight::{
     DominatingImportOutput, EagerPackageOutput, EntryWeightBaseComparison, EntryWeightDelta,
     EntryWeightListing, EntryWeightOutput, EntryWeightRegression, EntryWeightUnit,
 };
-pub use fallow_report_protocol::ErrorOutput;
+pub use fallow_report_protocol::{ErrorOutput, InfoOutput};
 pub use fallow_types::display_text::{display_line, display_path, display_text, shell_word};
 pub use fallow_types::envelope;
 pub use fallow_types::output;
@@ -391,6 +429,7 @@ pub use health_findings::{
     HealthActionContext, HealthActionOptions, HealthFinding, HotspotFinding,
     RefactoringTargetFinding, SFC_TEMPLATE_SUPPRESS_COMMENT, build_health_finding_actions,
 };
+pub use health_function_rows::{function_rows, json_function_rows, same_function};
 pub use health_grouped::{
     GroupTrendStatus, HealthGroup, HealthGrouping, group_score_delta_label,
     health_groups_in_display_order,
@@ -448,9 +487,11 @@ pub use health_vital_signs::{
 };
 pub use impact::{
     ContainmentEvent, CrossRepoImpactReport, CrossRepoImpactSchemaVersion, CrossRepoProjectEntry,
-    CrossRepoTotals, EnabledSource, GateRunCounts, ImpactCounts, ImpactReport,
-    ImpactReportSchemaVersion, ImpactTrendDirection, ResolutionEvent, TrendSummary,
-    serialize_cross_repo_impact_json_output, serialize_impact_json_output,
+    CrossRepoTotals, EnabledSource, GateRunCounts, ImpactCounts, ImpactDefaultState,
+    ImpactMutationAction, ImpactMutationOutput, ImpactMutationSchemaVersion, ImpactReport,
+    ImpactReportSchemaVersion, ImpactResetScope, ImpactTrendDirection, ResolutionEvent,
+    TrendSummary, serialize_cross_repo_impact_json_output, serialize_impact_json_output,
+    serialize_impact_mutation_json_output,
 };
 pub use inspect_envelopes::{
     ExplainExampleFile, ExplainOutput, InspectCloudCaller, InspectCloudErrors,
@@ -461,7 +502,7 @@ pub use inspect_envelopes::{
     serialize_explain_json_output, serialize_inspect_json_output,
 };
 pub use json_output::{CheckJsonExtraOutputs, CheckJsonPayloadInput, serialize_check_json_payload};
-pub use json_paths::{normalize_uri, strip_root_prefix};
+pub use json_paths::{decode_sarif_uri, encode_sarif_uri, normalize_uri, strip_root_prefix};
 pub use lean_pass::{LEAN_TABLE_CAP, apply_lean_profile};
 pub use lean_profile::{
     LEAN_PROFILE, LEAN_PROFILE_KINDS, LeanDiagnosticGroup, LeanMeta, LeanOutput, LeanOutputKind,
@@ -507,9 +548,9 @@ pub use mutation::{
     MutationTypecheckSkipReason, MutationUnmatchedPath, MutationUnplannedEdge, MutationVerdict,
     MutationVerdictInput, MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion,
     MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
-    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, serialize_mutation_inspect_json_output,
-    serialize_mutation_json_output, serialize_mutation_plan_json_output,
-    serialize_mutation_tasks_json_output,
+    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, UNRELIABLE_BASELINE_CODE,
+    serialize_mutation_inspect_json_output, serialize_mutation_json_output,
+    serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
 };
 pub use mutation_cause::{
     MutantCause, MutantCauseKind, MutantCauseWanted, MutationSurvivorCausesOutput,
@@ -575,8 +616,8 @@ pub use review_envelopes::{
 pub use root_envelopes::{
     AUDIT_SCHEMA_VERSION, AuditCommand, AuditOutput, COMBINED_SCHEMA_VERSION, CombinedMeta,
     CombinedOutput, FallowOutput, SkipReasonName, SkippedAnalysis, SkippedAnalysisName,
-    attach_telemetry_meta, insert_section_schema_version, serialize_audit_json_output,
-    serialize_combined_json_output, serialize_named_json_output,
+    attach_telemetry_meta, insert_section_schema_version, render_model,
+    serialize_audit_json_output, serialize_combined_json_output, serialize_named_json_output,
 };
 pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,

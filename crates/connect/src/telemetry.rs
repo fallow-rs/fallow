@@ -11,8 +11,16 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_config::OutputFormat;
+use fallow_output::exit_code::EXIT_OK;
+use fallow_output::host::emit_kind_json;
 use fallow_output::host::run_facts::*;
-use serde::{Deserialize, Serialize};
+use fallow_output::host::sink::outln;
+use fallow_output::{
+    TelemetryCommands, TelemetryInspectExampleOutput, TelemetryInspectOutput,
+    TelemetryInspectSection, TelemetrySettingOutput, TelemetryStatusOutput, TelemetryStatusSection,
+    TelemetryTransportHeader,
+};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{exit_codes, json_style::JsonStyle};
@@ -25,7 +33,7 @@ mod field_purposes;
 mod mcp_record;
 #[path = "telemetry_spool_drain.rs"]
 mod spool_drain;
-use config_file::{read_config_from, write_config_to};
+use config_file::{ConfigReadError, TelemetryConfig, read_config_from, write_config_to};
 use field_purposes::{field_purposes, transport_headers};
 pub use mcp_record::{McpCall, McpCommand};
 use spool_drain::{drain_spool_file, post_telemetry_payload};
@@ -237,35 +245,6 @@ enum ModeSource {
     Env,
     UserConfig,
     Default,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct TelemetryConfig {
-    schema_version: u8,
-    enabled: bool,
-    prompt_shown: bool,
-    #[serde(default)]
-    explicit_decision: bool,
-    /// Anonymous, random, install-scoped grouping token. Minted only after
-    /// explicit opt-in (or an explicit `FALLOW_TELEMETRY=on` first send), never
-    /// derived from machine, user, repository, path, environment, or cloud data,
-    /// and cleared on `telemetry disable`. `#[serde(default)]` keeps older
-    /// `telemetry.json` files (written before this field existed) parsing as
-    /// `None`; `skip_serializing_if` keeps an absent token from writing a null.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    install_id: Option<String>,
-}
-
-impl Default for TelemetryConfig {
-    fn default() -> Self {
-        Self {
-            schema_version: CONFIG_SCHEMA_VERSION,
-            enabled: false,
-            prompt_shown: false,
-            explicit_decision: false,
-            install_id: None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -482,13 +461,15 @@ pub fn maybe_print_opt_in_note(output: OutputFormat, quiet: bool) -> bool {
     let Some(path) = config_path() else {
         return false;
     };
-    let mut config = read_config_from(&path).unwrap_or_default();
+    let Ok(mut config) = config_file::load_or_default_for_write(&path) else {
+        return false;
+    };
     if config.enabled || config.prompt_shown {
         return false;
     }
     config.prompt_shown = true;
     let _ = write_config_to(&path, &config);
-    eprintln!(
+    crate::errln!(
         "Help improve Fallow's agent and CI workflows with minimal, allowlisted opt-in telemetry.\n\
          No repository names, paths, package names, source code, config values, or raw errors are collected.\n\
          Inspect the exact payload: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet\n\
@@ -546,32 +527,30 @@ fn status_from(effective: EffectiveConfig, config: Option<TelemetryConfig>) -> T
 }
 
 fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCode {
-    let value = serde_json::json!({
-        "telemetry": {
-            "state": status.state,
-            "source": status.source,
-            "config_path": status.config_path.as_ref().map(|p| p.display().to_string()),
-            "admin_disabled": status.admin_disabled,
-            "explicit_decision": status.explicit_decision,
-            "install_grouping_token": status.install_grouping_token,
-            "commands": {
-                "enable": "fallow telemetry enable",
-                "disable": "fallow telemetry disable",
-                "inspect_example": "fallow telemetry inspect --example",
-                "inspect_command": "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet"
-            },
-            "docs": "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md"
-        }
-    });
-    fallow_output::host::emit_report_json(value, "telemetry status", json_style)
+    let report = TelemetryStatusOutput {
+        telemetry: TelemetryStatusSection {
+            state: status.state,
+            source: status.source,
+            config_path: status
+                .config_path
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            admin_disabled: status.admin_disabled,
+            explicit_decision: status.explicit_decision,
+            install_grouping_token: status.install_grouping_token,
+            commands: TelemetryCommands::CURRENT,
+            docs: "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md",
+        },
+    };
+    emit_kind_json(&report, "telemetry-status", json_style, EXIT_OK)
 }
 
 fn print_status_human(status: TelemetryStatus) -> ExitCode {
-    println!("Telemetry: {} ({})", status.state, status.source);
+    outln!("Telemetry: {} ({})", status.state, status.source);
     if let Some(path) = status.config_path {
-        println!("Config: {}", path.display());
+        outln!("Config: {}", path.display());
     }
-    println!(
+    outln!(
         "Install grouping token: {}",
         if status.install_grouping_token {
             "present (anonymous, random; sent as a private header, never an event property)"
@@ -579,7 +558,7 @@ fn print_status_human(status: TelemetryStatus) -> ExitCode {
             "none"
         }
     );
-    println!(
+    outln!(
         "Explicit decision: {}",
         if status.explicit_decision {
             "yes"
@@ -587,41 +566,61 @@ fn print_status_human(status: TelemetryStatus) -> ExitCode {
             "no"
         }
     );
-    println!("Enable:  fallow telemetry enable");
-    println!("Disable: fallow telemetry disable");
-    println!("Inspect an example: fallow telemetry inspect --example");
-    println!("Inspect a real command: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
-    println!("Docs: https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md");
+    outln!("Enable:  fallow telemetry enable");
+    outln!("Disable: fallow telemetry disable");
+    outln!("Inspect an example: fallow telemetry inspect --example");
+    outln!("Inspect a real command: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
+    outln!("Docs: https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md");
     ExitCode::SUCCESS
 }
 
 fn set_enabled(enabled: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     if admin_disabled() && enabled {
-        return crate::error::emit_input_error(
+        return crate::error::emit_input_error_with_style(
             "telemetry is disabled by DO_NOT_TRACK or FALLOW_TELEMETRY_DISABLED",
             output,
+            json_style,
         );
     }
     let Some(path) = config_path() else {
-        return crate::error::emit_input_error("could not determine user config directory", output);
+        return crate::error::emit_input_error_with_style(
+            "could not determine user config directory",
+            output,
+            json_style,
+        );
     };
-    let mut config = read_config_from(&path).unwrap_or_default();
+    set_enabled_at(&path, enabled, output, json_style)
+}
+
+fn set_enabled_at(
+    path: &Path,
+    enabled: bool,
+    output: OutputFormat,
+    json_style: JsonStyle,
+) -> ExitCode {
+    let mut config = match config_file::load_or_default_for_write(path) {
+        Ok(config) => config,
+        Err(err) => {
+            return crate::error::emit_input_error_with_style(
+                &format!("refusing to overwrite {}: {err}", path.display()),
+                output,
+                json_style,
+            );
+        }
+    };
     config.enabled = enabled;
     config.prompt_shown = true;
     config.explicit_decision = true;
     if enabled {
-        // Mint the anonymous install grouping token on opt-in (stable across
-        // runs once written). The admin kill-switch guard above already blocks
-        // this branch, so the token is never created while telemetry is off.
         let _ = ensure_install_id(&mut config);
     } else {
-        // Disable means forget: drop the install grouping token entirely.
         config.install_id = None;
     }
-    if let Err(err) = write_config_to(&path, &config) {
-        return crate::error::emit_input_error(
+    if let Err(err) = write_config_to(path, &config) {
+        return crate::error::emit_input_error_with_style(
             &format!("failed to write telemetry config: {err}"),
             output,
+            json_style,
         );
     }
     let event = status_changed_event(enabled);
@@ -634,20 +633,16 @@ fn set_enabled(enabled: bool, output: OutputFormat, json_style: JsonStyle) -> Ex
     }
     match output {
         OutputFormat::Json => {
-            let value = serde_json::json!({
-                "telemetry": {
-                    "state": if enabled { "on" } else { "off" },
-                    "config_path": path.display().to_string()
-                }
-            });
-            fallow_output::host::emit_report_json(value, "telemetry config", json_style)
+            let (kind, report) =
+                TelemetrySettingOutput::for_setting(enabled, path.display().to_string());
+            emit_kind_json(&report, kind, json_style, EXIT_OK)
         }
         _ => {
-            println!(
+            outln!(
                 "Telemetry {}.",
                 if enabled { "enabled" } else { "disabled" }
             );
-            println!("Config: {}", path.display());
+            outln!("Config: {}", path.display());
             ExitCode::SUCCESS
         }
     }
@@ -657,27 +652,23 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
     if !example {
         match output {
             OutputFormat::Json => {
-                let value = serde_json::json!({
-                    "telemetry": {
-                        "state": mode_label(effective_config().mode),
-                        "inspect_real_command": "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet",
-                        "example_command": "fallow telemetry inspect --example"
-                    }
-                });
-                return fallow_output::host::emit_report_json(
-                    value,
-                    "telemetry inspect",
-                    json_style,
-                );
+                let report = TelemetryInspectOutput {
+                    telemetry: TelemetryInspectSection {
+                        state: mode_label(effective_config().mode),
+                        inspect_real_command: "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet",
+                        example_command: "fallow telemetry inspect --example",
+                    },
+                };
+                return emit_kind_json(&report, "telemetry-inspect", json_style, EXIT_OK);
             }
             _ => {
-                println!(
+                outln!(
                     "To inspect the exact payload for a real command, prefix it with FALLOW_TELEMETRY=inspect:"
                 );
-                println!("  FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
-                println!();
-                println!("To print documented example payloads:");
-                println!("  fallow telemetry inspect --example");
+                outln!("  FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
+                outln!();
+                outln!("To print documented example payloads:");
+                outln!("  fallow telemetry inspect --example");
                 return ExitCode::SUCCESS;
             }
         }
@@ -686,31 +677,31 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
     let event = example_event();
     match output {
         OutputFormat::Json => {
-            let value = serde_json::json!({
-                "example": event,
-                "field_purposes": field_purposes(),
-                "transport_headers": transport_headers()
+            let report = TelemetryInspectExampleOutput {
+                example: event,
+                field_purposes: field_purposes(),
+                transport_headers: transport_headers()
                     .into_iter()
-                    .map(|(header, purpose)| serde_json::json!({ "header": header, "purpose": purpose }))
-                    .collect::<Vec<_>>(),
-            });
-            fallow_output::host::emit_report_json(value, "telemetry inspect", json_style)
+                    .map(|(header, purpose)| TelemetryTransportHeader { header, purpose })
+                    .collect(),
+            };
+            emit_kind_json(&report, "telemetry-inspect-example", json_style, EXIT_OK)
         }
         _ => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&event)
                     .unwrap_or_else(|_| "{\"error\":\"example serialization failed\"}".to_owned())
             );
-            println!();
-            println!("Field purposes:");
+            outln!();
+            outln!("Field purposes:");
             for (field, purpose) in field_purposes() {
-                println!("- {field}: {purpose}");
+                outln!("- {field}: {purpose}");
             }
-            println!();
-            println!("Private transport headers (never event properties):");
+            outln!();
+            outln!("Private transport headers (never event properties):");
             for (header, purpose) in transport_headers() {
-                println!("- {header}: {purpose}");
+                outln!("- {header}: {purpose}");
             }
             ExitCode::SUCCESS
         }
@@ -959,7 +950,9 @@ fn resolve_install_id_with(mode: EffectiveMode, config_path: Option<&Path>) -> O
     // file carries ONLY the token. Writing `enabled: true` here would escalate
     // a per-invocation `FALLOW_TELEMETRY=on` into a persistent user-config
     // opt-in that outlives the env var.
-    let mut config = read_config_from(path).unwrap_or_default();
+    let Ok(mut config) = config_file::load_or_default_for_write(path) else {
+        return Some(new_install_id());
+    };
     if let Some(existing) = config.install_id.as_deref() {
         return Some(existing.to_owned());
     }
@@ -1176,10 +1169,20 @@ fn parse_spool_line(line: &str) -> serde_json::Result<(serde_json::Value, Option
 /// drain or an over-cap trim does, so at most one process rewrites the spool at a
 /// time. The `.lock` sidecar is intentionally never deleted: an
 /// unlinked-but-flocked inode plus a racer's `open(O_CREAT)` would split the lock
-/// across two inodes. The kernel releases the lock when the file handle drops,
-/// including at process exit, so an abandoned drain never wedges the next run.
+/// across two inodes. The kernel releases the lock when the last copy of the
+/// descriptor closes, also at process exit, so an abandoned drain never wedges
+/// the next run.
 struct SpoolLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for SpoolLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 /// Why [`SpoolLock::acquire`] did not hand back the lock.
@@ -1216,7 +1219,7 @@ impl SpoolLock {
             .open(lock_path)
             .map_err(SpoolLockUnavailable::Unusable)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             // Another process holds the lock; skip and let the next run retry.
             Err(std::fs::TryLockError::WouldBlock) => Err(SpoolLockUnavailable::Contended),
             Err(std::fs::TryLockError::Error(err)) => Err(SpoolLockUnavailable::Unusable(err)),
@@ -2178,13 +2181,6 @@ mod tests {
         );
     }
 
-    /// How many times the post-drop reacquire is retried before the test
-    /// calls the lock genuinely stuck. Generous on purpose: the failure this
-    /// guards against is a release that never becomes visible, not one that
-    /// takes a few milliseconds under load.
-    const RELEASE_VISIBILITY_ATTEMPTS: u32 = 50;
-    const RELEASE_VISIBILITY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
-
     #[test]
     fn spool_lock_excludes_concurrent_acquire() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2204,43 +2200,12 @@ mod tests {
                 panic!("second acquire should contend, not fail to open the lock file: {err}")
             }
         }
+        // A child between fork and exec holds a copy of the descriptor too.
+        let _forked = first.file.try_clone().expect("copy of the descriptor");
         drop(first);
-        // Retry the post-drop reacquire instead of demanding it succeed on the
-        // first attempt. Dropping the holder closes the descriptor, but the
-        // kernel does not promise the release is visible to the next
-        // `flock` immediately, and under a loaded parallel test run it
-        // measurably is not (issue #2460: this assertion is the one that fires,
-        // and it fires as Contended, meaning the file opened fine and the lock
-        // was simply still held).
-        //
-        // Retrying is honest rather than a mask because production never needs
-        // an immediate release. Both callers of `try_acquire`
-        // (`trim_spool_if_oversized` and the drain) treat contention as "skip,
-        // the next run picks it up", so a release that becomes visible a
-        // moment later costs nothing. What still matters, and is still
-        // asserted, is that the lock DOES come free once its holder is gone.
-        let mut reacquired = None;
-        for _ in 0..RELEASE_VISIBILITY_ATTEMPTS {
-            match SpoolLock::acquire(&lock_path) {
-                Ok(lock) => {
-                    reacquired = Some(lock);
-                    break;
-                }
-                Err(SpoolLockUnavailable::Contended) => {
-                    std::thread::sleep(RELEASE_VISIBILITY_BACKOFF);
-                }
-                Err(SpoolLockUnavailable::Unusable(err)) => panic!(
-                    "lock file became unusable between acquires, which is an environment \
-                     failure rather than a locking failure: {err}"
-                ),
-            }
+        if let Err(err) = SpoolLock::acquire(&lock_path) {
+            panic!("the lock should be free after its holder dropped, got {err:?}");
         }
-        assert!(
-            reacquired.is_some(),
-            "lock never came free after the holder dropped, across {RELEASE_VISIBILITY_ATTEMPTS} \
-             attempts over {:?}",
-            RELEASE_VISIBILITY_BACKOFF * RELEASE_VISIBILITY_ATTEMPTS,
-        );
     }
 
     #[test]
@@ -2492,6 +2457,7 @@ mod tests {
             prompt_shown: true,
             explicit_decision: true,
             install_id: Some("inst_existing".to_owned()),
+            ..TelemetryConfig::default()
         };
         write_config_to(&path, &config).expect("seed config");
 
@@ -2522,6 +2488,7 @@ mod tests {
                 prompt_shown: true,
                 explicit_decision: true,
                 install_id: Some("inst_grouping".to_owned()),
+                ..TelemetryConfig::default()
             },
         )
         .expect("seed config");

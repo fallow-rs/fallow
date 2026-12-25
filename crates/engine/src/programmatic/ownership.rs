@@ -13,7 +13,7 @@ use std::path::Path;
 use fallow_output::{OWNER_GROUP_CAP, OwnerGroupFact, OwnershipFacts, OwnershipSliceFact};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::codeowners::{CodeOwners, UNOWNED_LABEL};
+use crate::codeowners::{CodeOwners, CodeOwnersPath, UNOWNED_LABEL};
 use crate::module_graph::PartitionOrderPaths;
 use fallow_config::ResolvedConfig;
 
@@ -29,10 +29,10 @@ use fallow_config::ResolvedConfig;
 /// does not parse. The caller reports it, because the user asked for that
 /// file.
 pub fn load_codeowners(root: &Path, config: &ResolvedConfig) -> Result<Option<CodeOwners>, String> {
-    match config.codeowners.as_deref() {
-        Some(path) => CodeOwners::load(root, Some(path))
+    match CodeOwnersPath::of(config) {
+        Some(configured) => CodeOwners::load(root, Some(configured))
             .map(Some)
-            .map_err(|error| format!("codeowners path `{path}`: {error}")),
+            .map_err(|error| format!("codeowners path `{}`: {error}", configured.path)),
         None => Ok(CodeOwners::discover(root).ok()),
     }
 }

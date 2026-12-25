@@ -13,17 +13,18 @@ use crate::results::{
 use crate::suppress::SuppressionContext;
 use crate::{discover::FileId, extract::ModuleInfo, graph::ModuleGraph, resolve::ResolvedModule};
 
-use super::bundle_externalization::source_sets_packages_external;
 use super::gitignored_targets::GitignoredTargets;
 use super::package_json_utils::{DEPENDENCIES, dep_line, read_pkg_json_content, section_name};
 use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
-    is_virtual_module,
 };
 use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
+use crate::resolve::has_custom_scheme;
 
+#[path = "unused_deps_bundled.rs"]
+mod bundled;
 #[path = "unused_deps_dev_in_prod.rs"]
 mod dev_in_prod;
 #[path = "unused_deps_peer_closure.rs"]
@@ -38,9 +39,14 @@ mod required;
 mod unresolved_filters;
 #[path = "unused_deps_workspace_scope.rs"]
 mod workspace_scope;
+use bundled::{
+    BundledWorkspacePackages, WorkspaceBundleMode, collect_bundled_workspace_usage,
+    collect_externalizing_workspaces, workspace_bundle_mode,
+};
 pub use dev_in_prod::find_dev_dependencies_in_production;
 use peer_closure::{
-    PeerDependencyResolver, PeerSeedInput, closure_listed_names, peer_closure_shared_seeds,
+    PeerDependencyResolver, PeerSeedInput, UnusedDependencyScanResult, closure_listed_names,
+    peer_closure_shared_seeds,
 };
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
@@ -194,6 +200,10 @@ struct WorkspaceManifest<'a> {
     /// never published, so consumers inline its source instead of installing it
     /// from a registry.
     is_private: bool,
+    /// Manifest omits `"name"`. An unnamed workspace cannot be published to a
+    /// registry, so direct source imports into it are bundled like a private
+    /// workspace.
+    is_unnamed: bool,
     /// Every declared dependency name, in any category. Used to follow edges to
     /// private siblings: a sibling's source reaches this workspace whether it is
     /// pulled in for the shipped build or only for the local one.
@@ -211,9 +221,8 @@ struct WorkspaceManifest<'a> {
     /// `devDependencies` are build-time needs of this workspace alone and are
     /// never inlined into a consumer, so they are deliberately excluded.
     shipped: FxHashSet<String>,
-    /// A package script bundles with every package external
-    /// (`bun build --packages=external`, `esbuild --packages=external`).
-    externalizes_packages: bool,
+    /// Build bundling signal from `package.json` scripts.
+    bundle_mode: WorkspaceBundleMode,
     /// The program file arguments that the package scripts run with a node
     /// runner outside test mode, as written, for example `build.mjs` in
     /// `node build.mjs`. These files and their import closure are the build
@@ -224,13 +233,19 @@ struct WorkspaceManifest<'a> {
     runtime_hosts: FxHashSet<String>,
 }
 
+impl WorkspaceManifest<'_> {
+    const fn is_private_or_unnamed(&self) -> bool {
+        self.is_private || self.is_unnamed
+    }
+}
+
 /// The program file arguments that the scripts of `pkg` run with a node
 /// runner outside test mode.
-fn script_program_args(pkg: &PackageJson) -> Vec<String> {
+fn script_program_args(pkg: &PackageJson, package_dir: &Path) -> Vec<String> {
     pkg.scripts
         .iter()
         .flat_map(|scripts| scripts.values())
-        .flat_map(|script| crate::scripts::script_program_files(script))
+        .flat_map(|script| crate::scripts::script_program_files(script, package_dir))
         .collect()
 }
 
@@ -323,6 +338,7 @@ fn read_workspace_manifests<'a>(
                 root: workspace.root.as_path(),
                 name: pkg.name.clone().unwrap_or_else(|| workspace.name.clone()),
                 is_private: pkg.private == Some(true),
+                is_unnamed: pkg.name.is_none(),
                 declared: pkg.all_dependency_names().into_iter().collect(),
                 production: pkg.production_dependency_names(),
                 installed: pkg
@@ -332,12 +348,8 @@ fn read_workspace_manifests<'a>(
                     .chain(pkg.optional_dependency_names())
                     .collect(),
                 shipped: shipped_dependency_names(&pkg),
-                externalizes_packages: pkg.scripts.as_ref().is_some_and(|scripts| {
-                    scripts
-                        .values()
-                        .any(|script| crate::scripts::script_externalizes_packages(script))
-                }),
-                script_programs: script_program_args(&pkg),
+                bundle_mode: workspace_bundle_mode(&pkg),
+                script_programs: script_program_args(&pkg, &workspace.root),
                 runtime_hosts: crate::scripts::production_runtime_hosts(&pkg),
             })
         })
@@ -346,157 +358,6 @@ fn read_workspace_manifests<'a>(
 
 fn dependency_owning_workspace_roots<'a>(manifests: &[WorkspaceManifest<'a>]) -> Vec<&'a Path> {
     manifests.iter().map(|manifest| manifest.root).collect()
-}
-
-/// Reverse index: workspace root -> third-party packages that workspace inherits
-/// from the private siblings its build inlines.
-///
-/// A private, unpublished sibling is never installed from a registry, so a
-/// consumer that depends on it bundles its source. The package manager then has
-/// to resolve that sibling's own packages from the consumer's manifest, which is
-/// why hoisting them into the consumer is correct rather than dead weight. See
-/// discussion #2244.
-///
-/// The walk follows private siblings only, transitively, because a published
-/// package brings its own dependency tree and needs no hoisting. Crediting a
-/// published sibling's packages would suppress a genuine finding. Workspace
-/// graphs can be cyclic, so each walk carries a visited set.
-///
-/// A consumer in `externalizing` leaves every package out of its bundle, so it
-/// does not inline a sibling and gets no credit.
-fn collect_bundled_workspace_usage<'a>(
-    manifests: &[WorkspaceManifest<'a>],
-    workspace_used_packages: &FxHashMap<&'a Path, FxHashSet<&'a str>>,
-    externalizing: &FxHashSet<usize>,
-) -> FxHashMap<&'a Path, FxHashSet<&'a str>> {
-    let private_by_name: FxHashMap<&str, usize> = manifests
-        .iter()
-        .enumerate()
-        .filter(|(_, manifest)| manifest.is_private)
-        .map(|(index, manifest)| (manifest.name.as_str(), index))
-        .collect();
-    if private_by_name.is_empty() {
-        return FxHashMap::default();
-    }
-
-    use rayon::prelude::*;
-    manifests
-        .par_iter()
-        .enumerate()
-        .filter(|(index, _)| !externalizing.contains(index))
-        .map(|(index, consumer)| {
-            let bundled = bundled_packages_for(
-                index,
-                consumer,
-                manifests,
-                &private_by_name,
-                workspace_used_packages,
-            );
-            (consumer.root, bundled)
-        })
-        .filter(|(_, bundled)| !bundled.is_empty())
-        .collect()
-}
-
-/// Walk the private-sibling closure reachable from one consumer workspace and
-/// return the packages those siblings actually import.
-///
-/// A package is credited only when the sibling both imports it and declares it
-/// in a shipped category, so a sibling's own unused declaration cannot mask a
-/// finding in the consumer, and a sibling's `devDependencies` stay out.
-fn bundled_packages_for<'a>(
-    consumer_index: usize,
-    consumer: &WorkspaceManifest<'a>,
-    manifests: &[WorkspaceManifest<'a>],
-    private_by_name: &FxHashMap<&str, usize>,
-    workspace_used_packages: &FxHashMap<&'a Path, FxHashSet<&'a str>>,
-) -> FxHashSet<&'a str> {
-    let private_siblings = |manifest: &WorkspaceManifest<'a>| -> Vec<usize> {
-        manifest
-            .declared
-            .iter()
-            .filter_map(|dep| private_by_name.get(dep.as_str()).copied())
-            .collect()
-    };
-
-    let mut bundled: FxHashSet<&str> = FxHashSet::default();
-    let mut visited: FxHashSet<usize> = FxHashSet::default();
-    visited.insert(consumer_index);
-    let mut pending = private_siblings(consumer);
-
-    while let Some(index) = pending.pop() {
-        if !visited.insert(index) {
-            continue;
-        }
-        let sibling = &manifests[index];
-        if let Some(imported) = workspace_used_packages.get(&sibling.root) {
-            bundled.extend(
-                imported
-                    .iter()
-                    .copied()
-                    .filter(|package| sibling.shipped.contains(*package)),
-            );
-        }
-        pending.extend(private_siblings(sibling));
-    }
-
-    bundled
-}
-
-/// Indices of the workspaces whose build leaves every package external.
-///
-/// The signal is explicit: a package script that runs
-/// `bun build --packages=external` or `esbuild --packages=external`, or a build
-/// file that imports `esbuild` and sets `packages: 'external'`. A build file is
-/// a program file that a package script of the workspace runs with a node
-/// runner outside test mode and that does not look like a test, or a module of
-/// the same workspace that a build file imports (statically or dynamically). Other files, such as a test that calls esbuild, do
-/// not change how the workspace is built.
-/// Without a signal, a private sibling is assumed to be bundled.
-fn collect_externalizing_workspaces(
-    graph: &ModuleGraph,
-    manifests: &[WorkspaceManifest<'_>],
-    ownership: &WorkspaceOwnershipIndex,
-) -> FxHashSet<usize> {
-    let mut externalizing: FxHashSet<usize> = manifests
-        .iter()
-        .enumerate()
-        .filter(|(_, manifest)| manifest.externalizes_packages)
-        .map(|(index, _)| index)
-        .collect();
-    let Some(file_ids) = graph.package_usage.get("esbuild") else {
-        return externalizing;
-    };
-    let candidates: FxHashSet<usize> = file_ids
-        .iter()
-        .filter_map(|id| ownership.workspace_index_for_file(*id))
-        .filter(|index| !externalizing.contains(index))
-        .collect();
-    if candidates.is_empty() {
-        return externalizing;
-    }
-    let build_files = collect_build_files(graph, manifests, ownership, &candidates);
-    let mut checked: FxHashSet<FileId> = FxHashSet::default();
-    for id in file_ids {
-        let Some(index) = ownership.workspace_index_for_file(*id) else {
-            continue;
-        };
-        if externalizing.contains(&index) || !checked.insert(*id) {
-            continue;
-        }
-        if !build_files.contains(id) {
-            continue;
-        }
-        let Some(module) = graph.module(*id) else {
-            continue;
-        };
-        if std::fs::read_to_string(&module.path)
-            .is_ok_and(|source| source_sets_packages_external(&source, &module.path))
-        {
-            externalizing.insert(index);
-        }
-    }
-    externalizing
 }
 
 /// The build files of the `workspaces`: the program files that their package
@@ -1168,52 +1029,43 @@ fn script_used_set(
         .unwrap_or_default()
 }
 
-/// Find dependencies in package.json that are never imported.
-///
-/// Checks both the root package.json and each workspace's package.json.
-/// For workspace deps, only files within that workspace are considered when
-/// determining whether a dependency is used (mirroring `find_unlisted_dependencies`).
-pub fn find_unused_dependencies(
+/// Find unused dependencies together with the manifest paths whose
+/// peer-dependency closure was incomplete due to missing installed manifests.
+pub(super) fn find_unused_dependencies_with_peers(
     graph: &ModuleGraph,
     pkg: &PackageJson,
     config: &ResolvedConfig,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     workspaces: &[fallow_config::WorkspaceInfo],
-) -> (
-    Vec<UnusedDependency>,
-    Vec<UnusedDependency>,
-    Vec<UnusedDependency>,
-) {
+) -> UnusedDependencyScanResult {
     let root_declared = pkg.all_dependency_names();
-    let scan =
-        build_unused_dependency_scan(graph, config, plugin_result, workspaces, &root_declared);
+    let scan = build_unused_dependency_scan(
+        graph,
+        config,
+        plugin_result,
+        workspaces,
+        pkg.name.as_deref(),
+        &root_declared,
+    );
     let shared = scan.root_shared(config);
-
     let linked_workspaces = fallow_config::link_only_workspace_dependencies(
         &config.root,
         &config.ignore_patterns,
         workspaces,
         &config.workspace_patterns,
     );
-    let (mut unused_deps, mut unused_dev_deps, mut unused_optional_deps) =
+    let (mut prod, mut dev, mut optional) =
         collect_root_unused_dependencies(pkg, config, &shared, &scan.usage, &linked_workspaces);
-    let root_flagged = root_flagged_dependencies(
-        &unused_deps,
-        &unused_dev_deps,
-        &unused_optional_deps,
-        &scan.usage.used_packages,
-    );
-
+    let root_flagged = root_flagged_dependencies(&prod, &dev, &optional, &scan.usage.used_packages);
     let inputs = scan.workspace_inputs(config, &root_flagged);
     append_workspace_unused_dependencies(
-        &walked_workspaces(&config.root, workspaces, graph),
+        &walked_workspaces(config, workspaces, graph),
         &inputs,
-        &mut unused_deps,
-        &mut unused_dev_deps,
-        &mut unused_optional_deps,
+        &mut prod,
+        &mut dev,
+        &mut optional,
     );
-
-    (unused_deps, unused_dev_deps, unused_optional_deps)
+    UnusedDependencyScanResult::from_parts(prod, dev, optional, scan.usage.peer_resolver)
 }
 
 struct UnusedDependencyScan<'a> {
@@ -1272,6 +1124,7 @@ fn build_unused_dependency_scan<'a>(
     config: &'a ResolvedConfig,
     plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     workspaces: &'a [fallow_config::WorkspaceInfo],
+    root_name: Option<&str>,
     root_declared: &'a [String],
 ) -> UnusedDependencyScan<'a> {
     let peer_extra_seeds = plugin_result
@@ -1288,6 +1141,7 @@ fn build_unused_dependency_scan<'a>(
         graph,
         config,
         workspaces,
+        root_name,
         root_declared,
         &root_peer_seeds,
     );
@@ -1333,7 +1187,7 @@ struct DependencyUsageIndices<'a> {
     nearer_manifest_credit: FxHashMap<&'a str, Vec<PathBuf>>,
     package_workspace_usage: FxHashMap<String, Vec<PathBuf>>,
     workspace_used_packages: FxHashMap<&'a Path, FxHashSet<&'a str>>,
-    bundled_workspace_usage: FxHashMap<&'a Path, FxHashSet<&'a str>>,
+    bundled_workspace_usage: FxHashMap<&'a Path, BundledWorkspacePackages<'a>>,
     ancestor_credited_packages: FxHashMap<&'a Path, FxHashSet<&'a str>>,
     root_peer_used: FxHashMap<String, Vec<String>>,
     /// Names that turn on an optional peer, see [`closure_listed_names`].
@@ -1346,6 +1200,7 @@ fn collect_dependency_usage_indices<'a>(
     graph: &'a ModuleGraph,
     config: &ResolvedConfig,
     workspaces: &'a [fallow_config::WorkspaceInfo],
+    root_name: Option<&str>,
     root_declared: &[String],
     root_peer_seeds: &PeerSeedInput<'_, 'a>,
 ) -> DependencyUsageIndices<'a> {
@@ -1357,10 +1212,12 @@ fn collect_dependency_usage_indices<'a>(
             .iter()
             .flat_map(|manifest| manifest.declared.iter()),
     );
-    let peer_resolver = PeerDependencyResolver::new(&config.root);
-    let root_peer_used = peer_resolver.peer_dependency_closure(
+    let peer_resolver = PeerDependencyResolver::for_project(&config.root, root_name, workspaces);
+    let root_peer_used = peer_resolver.peer_dependency_closure_checked(
         &config.root,
-        used_packages.iter().copied().chain(root_peer_seeds.iter()),
+        &used_packages,
+        root_peer_seeds.iter(),
+        root_declared,
         &closure_listed,
     );
     let workspace_roots = dependency_owning_workspace_roots(&manifests);
@@ -1368,8 +1225,14 @@ fn collect_dependency_usage_indices<'a>(
     let workspace_used_packages =
         collect_workspace_used_packages(graph, &workspace_roots, &ownership);
     let externalizing = collect_externalizing_workspaces(graph, &manifests, &ownership);
-    let bundled_workspace_usage =
-        collect_bundled_workspace_usage(&manifests, &workspace_used_packages, &externalizing);
+    let bundled_workspace_usage = collect_bundled_workspace_usage(
+        graph,
+        config,
+        &manifests,
+        &ownership,
+        &workspace_used_packages,
+        &externalizing,
+    );
     let ancestor_credited_packages =
         collect_ancestor_credited_packages(graph, config, &manifests, &ownership);
     let root_credited_packages = collect_root_credited_packages(graph, &manifests, &ownership);
@@ -1507,7 +1370,7 @@ struct WorkspaceUnusedDependencyInputs<'a> {
     peer_extra_seeds: &'a FxHashSet<&'a str>,
     ignore_deps: &'a IgnoreDependencyMatcher,
     workspace_used_packages: &'a FxHashMap<&'a Path, FxHashSet<&'a str>>,
-    bundled_workspace_usage: &'a FxHashMap<&'a Path, FxHashSet<&'a str>>,
+    bundled_workspace_usage: &'a FxHashMap<&'a Path, BundledWorkspacePackages<'a>>,
     ancestor_credited_packages: &'a FxHashMap<&'a Path, FxHashSet<&'a str>>,
     package_workspace_usage: &'a FxHashMap<String, Vec<PathBuf>>,
     root_flagged: &'a FxHashSet<String>,
@@ -1554,9 +1417,11 @@ fn collect_workspace_unused_dependencies<'a>(
         .flatten()
         .copied()
         .collect();
-    let ws_peer_used = inputs.peer_resolver.peer_dependency_closure(
+    let ws_peer_used = inputs.peer_resolver.peer_dependency_closure_checked(
         ws_root,
-        ws_used_packages.iter().copied().chain(ws_peer_seeds.iter()),
+        &ws_used_packages,
+        ws_peer_seeds.iter(),
+        &ws_pkg.all_dependency_names(),
         inputs.closure_listed,
     );
     let usage = workspace_dependency_usage(
@@ -1595,8 +1460,9 @@ struct WorkspaceDependencyUsage<'a> {
     ws_root: &'a Path,
     ws_peer_used: FxHashMap<String, Vec<String>>,
     /// Packages this workspace inherits from the private siblings it bundles,
-    /// absent when the workspace bundles no private sibling.
-    bundled_used: Option<&'a FxHashSet<&'a str>>,
+    /// split into production and dev-only credit, absent when the workspace
+    /// bundles no private sibling.
+    bundled_used: Option<&'a BundledWorkspacePackages<'a>>,
     /// Packages that descendant workspace files import through this
     /// workspace's declaration, absent when there are none.
     ancestor_credited: Option<&'a FxHashSet<&'a str>>,
@@ -1610,7 +1476,7 @@ impl WorkspaceDependencyUsage<'_> {
             || self.ws_peer_used.contains_key(dep)
             || self
                 .bundled_used
-                .is_some_and(|bundled| bundled.contains(dep))
+                .is_some_and(|bundled| bundled.production.contains(dep))
             || self
                 .ancestor_credited
                 .is_some_and(|credited| credited.contains(dep))
@@ -1618,6 +1484,13 @@ impl WorkspaceDependencyUsage<'_> {
                 .package_workspace_usage
                 .get(dep)
                 .is_some_and(|roots| roots.iter().any(|root| root == self.ws_root))
+    }
+
+    fn is_dev_used_in_workspace(&self, dep: &str) -> bool {
+        self.is_used_in_workspace(dep)
+            || self
+                .bundled_used
+                .is_some_and(|bundled| bundled.dev_only.contains(dep))
     }
 
     fn used_in_other_workspaces(&self, dep: &str) -> Vec<PathBuf> {
@@ -1629,7 +1502,7 @@ fn workspace_dependency_usage<'a>(
     ws_root: &'a Path,
     ws_peer_used: FxHashMap<String, Vec<String>>,
     package_workspace_usage: &'a FxHashMap<String, Vec<PathBuf>>,
-    bundled_used: Option<&'a FxHashSet<&'a str>>,
+    bundled_used: Option<&'a BundledWorkspacePackages<'a>>,
     ancestor_credited: Option<&'a FxHashSet<&'a str>>,
     root_flagged: &'a FxHashSet<String>,
 ) -> WorkspaceDependencyUsage<'a> {
@@ -1657,7 +1530,7 @@ fn collect_workspace_unused_categories(
     let is_used_in_workspace = |dep: &str| usage.is_used_in_workspace(dep);
     let used_in_workspaces = |dep: &str| usage.used_in_other_workspaces(dep);
     let own_peers = own_peer_dependency_names(ws_pkg);
-    let is_dev_used = |dep: &str| own_peers.contains(dep) || is_used_in_workspace(dep);
+    let is_dev_used = |dep: &str| own_peers.contains(dep) || usage.is_dev_used_in_workspace(dep);
 
     let prod = collect_unused_for_category(UnusedCategoryInput {
         dep_names: ws_pkg.production_dependency_names(),
@@ -2326,7 +2199,7 @@ struct UnlistedDependencyContext<'a> {
 
 fn should_skip_unlisted_package(package_name: &str, ctx: &UnlistedDependencyContext<'_>) -> bool {
     ((package_name != "bun" && is_builtin_module(package_name)) || is_path_alias(package_name))
-        || is_virtual_module(package_name)
+        || has_custom_scheme(package_name)
         || (ctx.plugin_tooling.contains(package_name)
             && !package_has_file_scoped_provider(ctx.provided_dependency_rules, package_name))
         || ctx

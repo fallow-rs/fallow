@@ -35,9 +35,21 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+SCRATCH_RESULTS_DIR=""
+TMP_CONFIG_DIR=""
+cleanup() {
+    if [[ -n "${TMP_CONFIG_DIR}" ]]; then
+        rm -rf "${TMP_CONFIG_DIR}"
+    fi
+    if [[ -n "${SCRATCH_RESULTS_DIR}" ]]; then
+        rm -rf "${SCRATCH_RESULTS_DIR}"
+    fi
+}
+trap cleanup EXIT
+
 if [[ -z "${RESULTS_DIR}" ]]; then
-    RESULTS_DIR="$(mktemp -d)"
-    trap 'rm -rf "${RESULTS_DIR}"' EXIT
+    SCRATCH_RESULTS_DIR="$(mktemp -d)"
+    RESULTS_DIR="${SCRATCH_RESULTS_DIR}"
 fi
 mkdir -p "${RESULTS_DIR}"
 
@@ -51,9 +63,18 @@ run_mode() {
     local min_tokens="${2:-30}"
     local min_lines="${3:-3}"
     local label="${4:-$mode}"
+    local extra_config="${5:-}"
     local output_file="${RESULTS_DIR}/duplication-${label}.json"
 
     echo "--- Running mode: ${label} ---"
+
+    local config_args=()
+    TMP_CONFIG_DIR=""
+    if [[ -n "${extra_config}" ]]; then
+        TMP_CONFIG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fallow-bench-config.XXXXXX")"
+        printf '%s\n' "${extra_config}" > "${TMP_CONFIG_DIR}/config.json"
+        config_args=(--config "${TMP_CONFIG_DIR}/config.json")
+    fi
 
     # Exit 1 means findings were reported, which is the normal case here. Only
     # exit 2 and above are execution errors worth aborting on.
@@ -62,11 +83,17 @@ run_mode() {
         --mode "${mode}" \
         --min-tokens "${min_tokens}" \
         --min-lines "${min_lines}" \
+        ${config_args[@]+"${config_args[@]}"} \
         --format json \
         --quiet \
         --no-cache \
         --root "${CORPUS_DIR}" \
         > "${output_file}" 2>/dev/null || exit_code=$?
+
+    if [[ -n "${TMP_CONFIG_DIR}" ]]; then
+        rm -rf "${TMP_CONFIG_DIR}"
+        TMP_CONFIG_DIR=""
+    fi
 
     if [[ ${exit_code} -ge 2 ]]; then
         echo "Error: fallow duplication --mode ${mode} exited ${exit_code}" >&2
@@ -79,12 +106,12 @@ run_mode() {
     fi
 }
 
-run_mode strict 30 3
-run_mode mild 30 3
-run_mode weak 30 3
-run_mode semantic 30 3
+run_mode exact 30 3 strict
+run_mode exact 30 3 mild
+run_mode exact 30 3 weak '{"duplication":{"normalization":{"ignoreStringValues":true}}}'
+run_mode loose 30 3 semantic '{"duplication":{"normalization":{"consistentIdentifiers":false}}}'
 
 # Also run with default settings for comparison
-run_mode mild 50 5 defaults
+run_mode exact 50 5 defaults
 
 python3 "${SCRIPT_DIR}/evaluate-results.py" --results-dir "${RESULTS_DIR}" ${UPDATE_FLOOR:+"${UPDATE_FLOOR}"}

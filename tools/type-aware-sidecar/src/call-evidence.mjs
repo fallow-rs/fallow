@@ -18,7 +18,6 @@
 // file outside the program names the method, and when a computed member
 // access can read it.
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -33,6 +32,7 @@ import {
 import { targetDirection } from "./accessor-direction.mjs";
 import { hasToken, isAmbient } from "./declaration-facts.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { readRegularFile } from "./regular-file.mjs";
 import { declarationsForSymbol } from "./semantic-identity.mjs";
 
 const { SymbolFlags, TypeFlags } = sync;
@@ -611,7 +611,7 @@ class Programs {
 
 const readBytes = (absolutePath) => {
   try {
-    return readFileSync(absolutePath);
+    return readRegularFile(absolutePath);
   } catch {
     return null;
   }

@@ -226,6 +226,29 @@ impl ModuleInfoExtractor {
         bindings
     }
 
+    /// The local names that `import()` and `require()` calls bind: the module
+    /// namespace itself, or a name of a destructuring pattern.
+    pub(crate) fn loaded_module_bindings(&self) -> FxHashSet<String> {
+        let imports = self
+            .dynamic_imports
+            .iter()
+            .map(|import| (&import.local_name, &import.destructured_locals));
+        let requires = self
+            .require_calls
+            .iter()
+            .map(|call| (&call.local_name, &call.destructured_locals));
+        imports
+            .chain(requires)
+            .flat_map(|(local, destructured)| {
+                local
+                    .iter()
+                    .chain(destructured.iter().map(|(_, local)| local))
+            })
+            .filter(|local| !local.is_empty())
+            .cloned()
+            .collect()
+    }
+
     /// Seed imported bindings for an isolated framework-template expression.
     /// The snippet contains no import declarations of its own, so its visitor
     /// needs the script-side locals before it can distinguish a dotted member

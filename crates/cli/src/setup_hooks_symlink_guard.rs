@@ -9,7 +9,7 @@
 //! that `--gitignore-claude` edits gets the check in both scopes.
 
 use crate::setup_hooks::SetupHooksFlags;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{Mode, Plan, Report, SetupHooksOptions, display_rel};
 
@@ -61,7 +61,7 @@ impl Plan {
         opts: &SetupHooksOptions<'_>,
         mode: Mode,
     ) -> Option<SymlinkedTarget> {
-        let mut paths: Vec<&Path> = Vec::new();
+        let mut paths: Vec<PathBuf> = Vec::new();
         if !opts.flags.contains(SetupHooksFlags::USER) {
             for gate in [
                 self.claude.as_ref(),
@@ -71,10 +71,14 @@ impl Plan {
             .into_iter()
             .flatten()
             {
-                paths.extend([gate.settings_path.as_path(), gate.script_path.as_path()]);
+                paths.push(gate.settings_path.clone());
+                if mode == Mode::Install {
+                    paths.push(super::files::settings_backup_path(&gate.settings_path));
+                }
+                paths.push(gate.script_path.clone());
             }
             if let Some(codex) = &self.codex {
-                paths.extend(codex.agents_path.as_deref());
+                paths.extend(codex.agents_path.iter().cloned());
             }
         }
         let gitignore = opts.root.join(".gitignore");
@@ -82,13 +86,11 @@ impl Plan {
             && self.claude.is_some()
             && opts.flags.contains(SetupHooksFlags::GITIGNORE_CLAUDE)
         {
-            paths.push(&gitignore);
+            paths.push(gitignore);
         }
         paths.into_iter().find_map(|path| {
-            fallow_io::path_guard::outside_link(opts.root, path).map(|link| SymlinkedTarget {
-                path: path.to_path_buf(),
-                link,
-            })
+            fallow_io::path_guard::outside_link(opts.root, &path)
+                .map(|link| SymlinkedTarget { path, link })
         })
     }
 
@@ -116,6 +118,8 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use crate::setup_hooks::HookAgentArg;
+    #[cfg(unix)]
+    use std::path::Path;
 
     #[cfg(unix)]
     fn opts(root: &Path) -> SetupHooksOptions<'_> {
@@ -245,6 +249,36 @@ mod tests {
                 &tmp.path().join(".claude/settings.json")
             ),
             None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hooks_install_force_refuses_a_symlinked_settings_backup_and_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, "keep\n").unwrap();
+        std::fs::create_dir_all(tmp.path().join(".claude")).unwrap();
+        std::fs::write(tmp.path().join(".claude/settings.json"), "{ invalid json\n").unwrap();
+        std::os::unix::fs::symlink(&victim, tmp.path().join(".claude/settings.json.fallow-bak"))
+            .unwrap();
+
+        let o = {
+            let base = opts(tmp.path());
+            SetupHooksOptions {
+                flags: base.flags.with(SetupHooksFlags::FORCE),
+                ..base
+            }
+        };
+
+        let err = execute_agent_hooks(&o, Mode::Install).unwrap_err();
+
+        assert!(err.contains("settings.json.fallow-bak"), "{err}");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(".claude/settings.json")).unwrap(),
+            "{ invalid json\n"
         );
     }
 }

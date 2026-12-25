@@ -384,6 +384,10 @@ pub fn resolve_git_common_dir_and_toplevel(
 mod committed;
 pub use committed::{committed_changed_files_since, try_get_committed_renamed_files};
 
+#[path = "changed_files_excluded.rs"]
+mod excluded;
+pub use excluded::{load_excluded_untracked_paths, set_excluded_untracked_paths};
+
 /// Get files changed since a git ref.
 fn try_get_changed_files(
     root: &Path,
@@ -510,7 +514,11 @@ fn working_tree_changed_files(
         return collect_git_paths(cwd, toplevel, WORKING_TREE_DIFF_ARGS);
     }
     let (tracked, untracked) = std::thread::scope(|scope| {
-        let untracked = scope.spawn(|| collect_git_paths(cwd, toplevel, UNTRACKED_FILES_ARGS));
+        let untracked = scope.spawn(|| {
+            let mut paths = collect_git_paths(cwd, toplevel, UNTRACKED_FILES_ARGS)?;
+            excluded::filter_excluded_untracked(&mut paths);
+            Ok(paths)
+        });
         let tracked = collect_git_paths(cwd, toplevel, WORKING_TREE_DIFF_ARGS);
         let untracked = untracked
             .join()
@@ -838,24 +846,16 @@ fn append_untracked_diffs(
         return Ok(());
     }
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut untracked: Vec<PathBuf> = collect_git_paths(
-        root,
-        toplevel,
-        &[
-            "ls-files",
-            "--full-name",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?
-    .into_iter()
-    .filter_map(|path| {
-        path.strip_prefix(&canonical_root)
-            .ok()
-            .map(Path::to_path_buf)
-    })
-    .collect();
+    let mut untracked_paths = collect_git_paths(root, toplevel, UNTRACKED_FILES_ARGS)?;
+    excluded::filter_excluded_untracked(&mut untracked_paths);
+    let mut untracked: Vec<PathBuf> = untracked_paths
+        .into_iter()
+        .filter_map(|path| {
+            path.strip_prefix(&canonical_root)
+                .ok()
+                .map(Path::to_path_buf)
+        })
+        .collect();
     untracked.sort_unstable();
 
     #[cfg(windows)]
@@ -1720,6 +1720,7 @@ mod tests {
                 catalog_name: "legacy".to_owned(),
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 4,
+                delegated: false,
             }));
 
         let mut changed = FxHashSet::default();

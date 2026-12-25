@@ -40,8 +40,8 @@ fn valid_command_list(source: &str, file: &str) -> BTreeSet<String> {
 #[test]
 fn ci_command_lists_follow_the_command_table() {
     let action = valid_command_list(
-        &repo_file("action/scripts/analyze.sh"),
-        "action/scripts/analyze.sh",
+        &repo_file("action/scripts/check-inputs.sh"),
+        "action/scripts/check-inputs.sh",
     );
     for file in ["ci/gitlab-ci.yml", "crates/cli/templates/ci/gitlab-ci.yml"] {
         assert_eq!(

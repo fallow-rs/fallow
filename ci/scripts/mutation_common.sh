@@ -93,6 +93,7 @@ FALLOW_MUTATION_UNSET_ENV=(
   GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN FALLOW_MUTATION_GH_TOKEN
   ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_RUNTIME_TOKEN
   GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_STEP_SUMMARY GITHUB_STATE
+  FALLOW_ACTION_ARTIFACTS_MANIFEST FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE
   BASH_ENV
 )
 
@@ -414,18 +415,22 @@ fallow_mutation_main() {
       # can hold test output, so it goes to a log file and never into a
       # rendered surface.
       exit_code=0
-      local unset_args=() var
+      local unset_args=() var report_exit
       for var in "${FALLOW_MUTATION_UNSET_ENV[@]}"; do
         unset_args+=(-u "$var")
       done
       env "${unset_args[@]}" fallow "${FALLOW_MUTATION_ARGS[@]}" > "$tmp/stdout.json" 2> "$tmp/stderr.log" || exit_code=$?
       # A signal can stop the process after it writes a partial report.
+      # The higher code wins: a report with a lower code must not hide a
+      # failure of the process (issue #7246).
       if [ "$exit_code" -lt 128 ] && [ -s "$report" ]; then
-        if ! exit_code=$(jq -sre '
+        if ! report_exit=$(jq -sre '
             select(length == 1) | .[0] | select(.protocol_version == 1 and .kind == "mutation")
-            | .exit_code | select(. == 0 or . == 1 or . == 2)' "$report" 2>/dev/null); then
+            | .exit_code | select(. == 0 or . == 1 or . == 2) | floor' "$report" 2>/dev/null); then
           printf 'Expected one Fallow v4 mutation report with protocol_version 1 and exit_code.\n' >&2
           exit_code=2
+        elif [ "$report_exit" -gt "$exit_code" ]; then
+          exit_code=$report_exit
         fi
       fi
       outcome=$(fallow_mutation_outcome_for_exit "$exit_code")

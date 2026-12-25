@@ -319,6 +319,13 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
                 AttemptFlags::UNCHECKED_TESTS,
                 merged.flags.contains(AttemptFlags::UNCHECKED_TESTS)
                     || stage.flags.contains(AttemptFlags::UNCHECKED_TESTS),
+            )
+            // A pass of one stage in a shared process leaves the whole job
+            // unconfirmed, also when a later stage runs each file alone.
+            .with_value(
+                AttemptFlags::SHARED_PASS,
+                merged.flags.contains(AttemptFlags::SHARED_PASS)
+                    || stage.flags.contains(AttemptFlags::SHARED_PASS),
             ),
         finding: stage.finding.or(merged.finding),
         ..stage
@@ -398,6 +405,7 @@ mod tests {
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
             file_order: FxHashMap::default(),
+            duplicates: FxHashSet::default(),
         }
     }
 

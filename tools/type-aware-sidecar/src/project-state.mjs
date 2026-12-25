@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -11,6 +11,7 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { SymbolFlags } = sync;
@@ -115,11 +116,43 @@ const isAbsoluteAnyPlatform = (value) =>
 
 const slashAny = (value) => value.replaceAll("\\", "/");
 
+const MISSING_GLOBAL_TYPE_CODE = 2318;
+/** The types that each library declares, also `lib: ["es5"]`. */
+const CORE_GLOBAL_TYPES = [
+  "Array",
+  "Boolean",
+  "Function",
+  "IArguments",
+  "Number",
+  "Object",
+  "RegExp",
+  "String",
+];
+
+/**
+ * One diagnostic for each core type that a program with files does not have.
+ * Without the library files, each built-in type is an error type. The checker
+ * then gives incomplete evidence, and no program diagnostic names a library
+ * file that the checker cannot read
+ * (https://github.com/fallow-rs/fallow/issues/7363). The global diagnostics
+ * of the checker do not decide, because `noCheck` turns them off.
+ */
+const missingCoreTypes = ({ program, checker }) =>
+  program.getSourceFileNames().length === 0
+    ? []
+    : CORE_GLOBAL_TYPES.filter((name) => !checker.resolveName(name, SymbolFlags.Type)).map(
+        (name) => ({
+          code: MISSING_GLOBAL_TYPE_CODE,
+          text: `Cannot find global type '${name}'.`,
+        }),
+      );
+
 const structuralDiagnostics = (project) => [
   ...project.program
     .getConfigFileParsingDiagnostics()
     .map((diagnostic) => ({ kind: "config", diagnostic })),
   ...project.program.getProgramDiagnostics().map((diagnostic) => ({ kind: "program", diagnostic })),
+  ...missingCoreTypes(project).map((diagnostic) => ({ kind: "program", diagnostic })),
   ...project.program
     .getSyntacticDiagnostics()
     .map((diagnostic) => ({ kind: "syntactic", diagnostic })),
@@ -419,7 +452,7 @@ const stripTrailingCommas = (text) => {
 
 export const readConfigDocument = (fileName) => {
   try {
-    const text = readFileSync(fileName, "utf8");
+    const text = readRegularFile(fileName, "utf8");
     return JSON.parse(stripTrailingCommas(stripJsonComments(text)));
   } catch {
     return undefined;

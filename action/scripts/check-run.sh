@@ -59,7 +59,14 @@ prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
 : "${GH_REPO:?GH_REPO is required}"
 
 _FALLOW_TMPS=()
-trap 'rm -f "${_FALLOW_TMPS[@]:-}"' EXIT
+_FALLOW_RECORDED_ARTIFACTS=()
+cleanup_check_run_step() {
+  rm -f "${_FALLOW_TMPS[@]:-}"
+  if [ "${#_FALLOW_RECORDED_ARTIFACTS[@]}" -gt 0 ]; then
+    record_action_artifact "${_FALLOW_RECORDED_ARTIFACTS[@]}"
+  fi
+}
+trap cleanup_check_run_step EXIT
 
 PR_DECISION_FILE=$(artifact_path fallow-pr-decision.json)
 PR_DETAILS_FILE=$(artifact_path fallow-pr-details.json)
@@ -93,6 +100,7 @@ else
 
   RENDER_TMP=$(mktemp)
   _FALLOW_TMPS+=("$RENDER_TMP")
+  _FALLOW_RECORDED_ARTIFACTS+=("$PR_DECISION_FILE" "$PR_DETAILS_FILE" "$RENDER_STDERR_FILE")
   if ! FALLOW_PR_DECISION_FILE="$PR_DECISION_FILE" \
        FALLOW_PR_DETAILS_FILE="$PR_DETAILS_FILE" \
        render_with_fallow pr-comment-github "$RENDER_TMP" "$RENDER_STDERR_FILE" "check runs"; then
@@ -123,6 +131,7 @@ POST_DECISION_FILE="$PR_DECISION_FILE"
 # fallow-pr-decision.json intact for downstream steps and uploaded artifacts.
 if [ "${FALLOW_WORKFLOW_ANNOTATIONS:-false}" = "true" ]; then
   if jq '.annotations = []' "$PR_DECISION_FILE" > "$CHECK_RUN_DECISION_FILE"; then
+    _FALLOW_RECORDED_ARTIFACTS+=("$CHECK_RUN_DECISION_FILE")
     POST_DECISION_FILE="$CHECK_RUN_DECISION_FILE"
   else
     rm -f -- "$CHECK_RUN_DECISION_FILE"
@@ -140,6 +149,7 @@ CHECK_RUN_ARGS=(
 [ -n "${GITHUB_API_URL:-}" ] && CHECK_RUN_ARGS+=(--api-url "$GITHUB_API_URL")
 CHECK_RUN_ARGS+=(--format json)
 
+_FALLOW_RECORDED_ARTIFACTS+=("$CHECK_RUN_FILE" "$CHECK_RUN_STDERR_FILE")
 if ! fallow "${CHECK_RUN_ARGS[@]}" \
     > "$CHECK_RUN_FILE" \
     2> "$CHECK_RUN_STDERR_FILE"; then

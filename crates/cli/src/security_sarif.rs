@@ -141,8 +141,9 @@ fn sarif_rule_def_secret_leak(rule_id: &str) -> serde_json::Value {
         "shortDescription": { "text": "Client-server secret leak candidate (unverified)" },
         "fullDescription": { "text":
             "Unverified candidate, requires verification: a \"use client\" file \
-             transitively imports a module that reads a non-public process.env \
-             secret. fallow does not prove the secret reaches client-bundled code." },
+             transitively imports a module that reads an env var that is not public by \
+             name. fallow does not prove that the value is sensitive or that it reaches \
+             client-bundled code." },
         "help": {
             "text": security_help_text(title),
             "markdown": security_help_markdown(title)
@@ -340,13 +341,17 @@ fn sarif_rule_defs(findings: &[SecurityFinding], cwes: &[u32]) -> Vec<serde_json
 /// hops and source-reachability hops become `relatedLocations` of the result.
 #[must_use]
 pub(super) fn render_sarif(output: &SecurityOutput, root: &Path) -> String {
+    serde_json::to_string_pretty(&sarif_document(output, root))
+        .unwrap_or_else(|_| "{\"error\":\"failed to serialize sarif\"}".to_owned())
+}
+
+/// The SARIF document of one security run.
+pub(super) fn sarif_document(output: &SecurityOutput, root: &Path) -> serde_json::Value {
     let gate = output
         .gate
         .as_ref()
         .and_then(|gate| serde_json::to_value(gate).ok());
-    let sarif = build_security_sarif(&output.security_findings, gate.as_ref(), root);
-    serde_json::to_string_pretty(&sarif)
-        .unwrap_or_else(|_| "{\"error\":\"failed to serialize sarif\"}".to_owned())
+    build_security_sarif(&output.security_findings, gate.as_ref(), root)
 }
 
 /// Build the native security SARIF document from typed findings.
@@ -411,7 +416,9 @@ pub(super) fn sarif_location(
     let column = sources.start_column(path, line, col);
     serde_json::json!({
         "physicalLocation": {
-            "artifactLocation": { "uri": path.to_string_lossy().replace('\\', "/") },
+            "artifactLocation": {
+                "uri": fallow_output::encode_sarif_uri(&path.to_string_lossy())
+            },
             "region": { "startLine": line.max(1), "startColumn": column }
         }
     })

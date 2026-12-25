@@ -63,7 +63,6 @@ const VITE_SUPERSEDING_FRAMEWORK_PLUGINS: &[&str] = &[
     "gatsby",
     "ionic",
     "kibana",
-    "mintlify",
     "nestjs",
     "nextjs",
     "nitro",
@@ -306,12 +305,17 @@ pub(super) fn sveltekit_package_bundling(
 }
 
 /// Nitro compiles production builds into a self-contained `.output` directory.
-/// Requires Nitro config or server directories at `root` so a monorepo root
-/// hoisting `nitro` or `nitropack` makes no claim.
-pub(super) fn nitro_package_bundling(root: &Path) -> ProductionOutputBundling {
-    let owns_app = super::nitro::CONFIG_FILES
-        .iter()
-        .any(|name| project_read::probed_exists(&root.join(name)))
+/// Requires Nitro config, server directories or a server entry at `root`, so a
+/// monorepo root hoisting `nitro` or `nitropack` makes no claim. The `nitro`
+/// plugin detects the server entry.
+pub(super) fn nitro_package_bundling(
+    root: &Path,
+    has_server_entry: bool,
+) -> ProductionOutputBundling {
+    let owns_app = has_server_entry
+        || super::nitro::CONFIG_FILES
+            .iter()
+            .any(|name| project_read::probed_exists(&root.join(name)))
         || ["routes", "api", "server"]
             .iter()
             .any(|dir| project_read::is_probed_dir(&root.join(dir)));
@@ -663,7 +667,7 @@ fn is_html_entry_path(path: &str) -> bool {
 /// callbacks, and unmutated top-level `const` bindings. Rejects conditionals,
 /// multi-branch functions, `mergeConfig` / unknown wrappers, and mutated
 /// bindings so callers fail closed.
-fn strict_static_config_object<'a>(
+pub(super) fn strict_static_config_object<'a>(
     program: &'a Program<'a>,
     transparent_wrappers: &[&str],
 ) -> Option<&'a ObjectExpression<'a>> {

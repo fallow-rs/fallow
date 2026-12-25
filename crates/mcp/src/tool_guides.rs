@@ -49,7 +49,7 @@ const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
 const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "config_baselines",
     summary: "How the `baselines` config section hides findings by default.",
-    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.dead_code`, `baselines.health` or `baselines.duplication`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `analyze`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `duplication_baseline` on `audit`) wins over the config key, with `source` set to `flag`. Use the CLI to save a baseline. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
+    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.deadCode`, `baselines.health` or `baselines.duplication`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `analyze`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `duplication_baseline` on `audit`) wins over the config key, with `source` set to `flag`. Use the CLI to save a baseline. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
 };
 
 const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[
@@ -342,7 +342,7 @@ When the config sets `health.thresholdOverrides`, audit complexity findings use 
     ToolGuideSection {
         topic: "baselines",
         summary: "How saved baselines keep old findings out of the verdict.",
-        detail: r"Set dead_code_baseline, health_baseline, and duplication_baseline to the baseline files that `fallow dead-code|health|duplication --save-baseline` wrote. Pre-existing findings on touched files then do not decide the verdict: only findings that are not in the matching baseline count. When a parameter is unset, the `baselines.dead_code`, `baselines.health`, and `baselines.duplication` config keys apply. These paths can name one shared file. An explicit path overrides its config key. Set `no_baseline: true` to ignore every config key for one call.
+        detail: r"Set dead_code_baseline, health_baseline, and duplication_baseline to the baseline files that `fallow dead-code|health|duplication --save-baseline` wrote. Pre-existing findings on touched files then do not decide the verdict: only findings that are not in the matching baseline count. When a parameter is unset, the `baselines.deadCode`, `baselines.health`, and `baselines.duplication` config keys apply. These paths can name one shared file. An explicit path overrides its config key. Set `no_baseline: true` to ignore every config key for one call.
 
 Set include_entry_exports=true to also report unused exports in entry files. This finds typos in framework exports, such as `meatdata` for `metadata`. The flag ORs with the `includeEntryExports` config value. explain_skipped only changes the human-format note about skipped default ignores; MCP JSON responses do not change.",
     },
@@ -421,7 +421,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "audit",
-            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for kind are report, brief, decision-surface.",
+            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks of a report. Values for kind are report, brief, decision-surface.",
             &[AUDIT_SECTIONS],
         ),
         guide(

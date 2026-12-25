@@ -463,7 +463,7 @@ fn sweep_old_stores(keep_key: &str, max_age: std::time::Duration) {
 /// Fallow wrote it, when it cannot be read, or when the write fails.
 pub fn enable(root: &Path) -> Result<bool, StoreWriteError> {
     store::transact(root, OnInvalid::Replace, |store| {
-        let was_enabled = store.enabled;
+        let (was_enabled, _) = resolve_enabled(store);
         store.enabled = true;
         store.explicit_decision = true;
         Change::Write(!was_enabled)
@@ -481,7 +481,7 @@ pub fn enable(root: &Path) -> Result<bool, StoreWriteError> {
 /// Fallow wrote it, when it is not usable, or when the write fails.
 pub fn disable(root: &Path) -> Result<bool, StoreWriteError> {
     store::transact(root, OnInvalid::Stop, |store| {
-        let was_enabled = store.enabled;
+        let (was_enabled, _) = resolve_enabled(store);
         store.enabled = false;
         store.explicit_decision = true;
         Change::Write(was_enabled)
@@ -914,7 +914,7 @@ fn collect_current_state(
     let mut current_supps: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     for s in input.suppressions {
         let rel = format_display_path(&s.path, root);
-        if s.range_problem.is_some() || !changed.contains(&rel) {
+        if s.range_problem.is_some() || !s.kind_known || !changed.contains(&rel) {
             continue;
         }
         let key = s

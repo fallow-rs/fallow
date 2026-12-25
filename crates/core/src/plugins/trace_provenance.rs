@@ -90,27 +90,28 @@ impl crate::DeadCodeBackendPrelude<'_> {
         )
     }
 
-    /// Record automatic JSX runtime credits after import resolution, using the
-    /// same production exclusion set as the unused-dependency report
-    /// (issue #5738).
-    pub fn push_jsx_runtime_trace_credits(
+    /// Record the component and automatic JSX runtime credits after the graph
+    /// build, using the same production exclusion set as the
+    /// unused-dependency report (issue #5738).
+    pub fn push_runtime_trace_credits(
         &self,
         provenance: &mut TraceProvenance,
         modules: &[ModuleInfo],
         entry_points: &crate::DeadCodeEntryPoints,
         resolved: &[crate::resolve::ResolvedModule],
+        graph: &crate::graph::ModuleGraph,
     ) {
         let excluded = crate::production_scope::excluded_file_ids(
             &entry_points.inner.entry_points,
             self.discovery.files(),
             resolved,
         );
-        crate::analyze::push_jsx_runtime_trace_credits(
+        crate::analyze::push_runtime_trace_credits(
             provenance,
             &self.config.root,
-            self.discovery.files(),
             self.discovery.workspaces(),
             modules.iter().filter(|m| !excluded.contains(&m.file_id)),
+            graph,
             &self.plugin_result,
         );
     }

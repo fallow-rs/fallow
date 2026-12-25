@@ -3,8 +3,11 @@
 use std::io::IsTerminal as _;
 use std::process::ExitCode;
 
+use fallow_output::{AuditCacheRemoveOutput, CacheStatusOutput};
+
 use crate::cli_args::CacheCli;
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 use crate::{DispatchContext, audit_cache_prune, base_worktree, report};
 
 pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> ExitCode {
@@ -26,26 +29,24 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
                     };
                     let action = if *dry_run { "would remove" } else { "removed" };
                     if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
-                        let value = serde_json::json!({
-                            "kind": "audit-cache-remove",
-                            "schema_version": 1,
-                            "command": "cache clear",
-                            "root": dispatch.root,
-                            "dry_run": report.dry_run,
-                            "found": report.found,
-                            "would_remove": report.found.saturating_sub(report.skipped),
-                            "removed": report.removed,
-                            "skipped": report.skipped,
-                            "complete": report.skipped == 0,
-                        });
-                        return report::emit_report_json_with_exit(
-                            value,
-                            "audit cache removal",
+                        let value = AuditCacheRemoveOutput {
+                            command: "cache clear",
+                            root: dispatch.root.to_path_buf(),
+                            dry_run: report.dry_run,
+                            found: report.found,
+                            would_remove: report.found.saturating_sub(report.skipped),
+                            removed: report.removed,
+                            skipped: report.skipped,
+                            complete: report.skipped == 0,
+                        };
+                        return report::emit_kind_json(
+                            &value,
+                            "audit-cache-remove",
                             dispatch.json_style,
                             code,
                         );
                     } else if !dispatch.quiet {
-                        println!(
+                        outln!(
                             "audit cache: {action} {}, skipped {} for {}",
                             if *dry_run {
                                 report.found.saturating_sub(report.skipped)
@@ -93,17 +94,20 @@ fn status(dispatch: &DispatchContext<'_>) -> ExitCode {
         }
     };
     if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
-        return report::emit_report_json(
-            serde_json::json!({
-                "kind": "cache-status", "schema_version": 1, "command": "cache status",
-                "root": dispatch.root, "found": report.found,
-            }),
-            "cache status",
+        let value = CacheStatusOutput {
+            command: "cache status",
+            root: dispatch.root.to_path_buf(),
+            found: report.found,
+        };
+        return report::emit_kind_json(
+            &value,
+            "cache-status",
             dispatch.json_style,
+            crate::exit_codes::EXIT_OK,
         );
     }
     if !dispatch.quiet {
-        println!(
+        outln!(
             "Reusable audit caches for {}: {}",
             dispatch.root.display(),
             report.found

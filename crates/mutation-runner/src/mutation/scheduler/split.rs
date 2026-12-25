@@ -232,6 +232,13 @@ impl Split {
                 .with_value(AttemptFlags::ERROR_KILL_UNCONFIRMED, error_kill_unconfirmed)
                 .with_value(AttemptFlags::SYNTHETIC_SURVIVOR, synthetic_survivor)
                 .with_value(
+                    AttemptFlags::SHARED_PASS,
+                    decisive.status == MutantStatus::Survived
+                        && attempts
+                            .iter()
+                            .any(|(_, attempt)| attempt.flags.contains(AttemptFlags::SHARED_PASS)),
+                )
+                .with_value(
                     AttemptFlags::UNCHECKED_TESTS,
                     attempts
                         .iter()
@@ -341,15 +348,21 @@ pub(super) fn files_of(facts: &DryRunFacts, tests: &[String]) -> Vec<String> {
     files
 }
 
+/// The [`Job::estimate_ms`] of a run of `tests`.
+pub(super) fn estimate_ms_of(facts: &DryRunFacts, tests: &[String]) -> u64 {
+    let duration_ms = tests
+        .iter()
+        .filter_map(|test| facts.passing.get(test).map(|(_, duration)| *duration))
+        .sum::<f64>()
+        + facts.setup_of(tests);
+    scaled_ms(duration_ms)
+}
+
 /// The job of one part. The part keeps the timeouts of the whole job: a
 /// part never runs longer than the whole job, and a doubled timeout of a
 /// timeout retry stays doubled.
 fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> Job {
-    let estimate = tests
-        .iter()
-        .filter_map(|test| facts.passing.get(test).map(|(_, duration)| *duration))
-        .sum::<f64>()
-        + facts.setup_of(&tests);
+    let estimate_ms = estimate_ms_of(facts, &tests);
     Job {
         id: job.id.clone(),
         test_files: files_of(facts, &tests),
@@ -362,14 +375,17 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
             STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
             LOOP_SETTLES: job.flags.contains(JobFlags::LOOP_SETTLES),
             ERROR_KILL_RETRY: job.flags.contains(JobFlags::ERROR_KILL_RETRY),
+            CONTROLS_ERROR_KILL: job.flags.contains(JobFlags::CONTROLS_ERROR_KILL),
             PARTIAL_STAGES: job.flags.contains(JobFlags::PARTIAL_STAGES),
             ISOLATE_PASSING_BATCHES: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
+            SHARE_PROCESS: job.flags.contains(JobFlags::SHARE_PROCESS),
+            CONFIRMS_SHARED_PASS: job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS),
         }),
         cache_key: None,
         confirmation: None,
         first_tests: job.first_tests.clone(),
         retry_extra_ms: 0,
-        estimate_ms: scaled_ms(estimate),
+        estimate_ms,
         part: Some(part),
         load_widened_from: None,
     }
@@ -840,6 +856,7 @@ mod tests {
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
             file_order: FxHashMap::default(),
+            duplicates: FxHashSet::default(),
         };
         let part = part_job(
             &facts,

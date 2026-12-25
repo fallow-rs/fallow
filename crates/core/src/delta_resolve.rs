@@ -77,7 +77,13 @@ impl OwnedDeadCodePreludeParts {
                 .plugin_result
                 .setup_files
                 .iter()
+                .chain(&self.plugin_result.test_alias_files)
                 .any(|(p, _)| p == path)
+            || self
+                .plugin_result
+                .marked_files
+                .iter()
+                .any(|(rule, _)| rule.can_be_template(path))
             || self
                 .plugin_result
                 .jsx_package_credits
@@ -123,6 +129,16 @@ impl OwnedDeadCodePreludeParts {
             }
         }
         false
+    }
+
+    /// Whether a tool uses `path` because of a call in `module`. The entry
+    /// points of a run then depend on the text of the file.
+    #[must_use]
+    pub fn is_marked_by_call(&self, path: &Path, module: &extract::ModuleInfo) -> bool {
+        self.plugin_result
+            .marked_files
+            .iter()
+            .any(|(rule, _)| rule.selects_call(path, module))
     }
 
     /// True when `source` at `path` would be excluded by discovery size or
@@ -203,11 +219,12 @@ fn finalize_resolved_project(
     mut project: resolve::ResolvedProject,
 ) -> resolve::ResolvedProject {
     external_style_usage::augment_external_style_package_usage(
-        &mut project.modules,
+        &mut project,
         input.config,
         input.workspaces,
         input.plugin_result,
     );
+    project.log_tsconfig_errors();
     record_unreadable_auto_import_reads(&project, input.files, input.plugin_result, input.config);
     project
 }

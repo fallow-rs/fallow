@@ -29,11 +29,26 @@ use super::{Plugin, PluginResult, config_parser, has_glob_syntax};
 use crate::discover::project_read;
 
 mod dirs;
+mod hub;
+mod i18n;
+mod icons;
+mod import_dirs;
 mod layer_names;
-mod layers;
+pub(super) mod layers;
+mod mcp;
+mod module_files;
+mod module_runtime;
+mod pwa;
+mod server;
 
 use layer_names::{LayerConfig, add_root_layer_alias};
 pub use layers::extended_layers;
+use layers::has_layer_config;
+
+use super::nitro::ImportDirs;
+use import_dirs::add_nuxt_import_dirs;
+pub(super) use import_dirs::imports_dir_pattern;
+use module_runtime::add_module_runtime_patterns;
 
 use dirs::{add_nuxt_dir_entries, add_src_dir_support, default_nuxt_src_dir, extract_nuxt_src_dir};
 
@@ -102,7 +117,9 @@ const ENTRY_PATTERNS: &[&str] = &[
     "server/routes/**/*.{ts,js}",
     "server/middleware/**/*.{ts,js}",
     "server/plugins/**/*.{ts,js}",
+    "server/tasks/**/*.{ts,js}",
     "server/utils/**/*.{ts,js}",
+    "app/router.options.{ts,js,mts,cts,mjs,cjs}",
     "plugins/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "plugins/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "composables/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
@@ -223,6 +240,8 @@ const DEFAULT_EXPORT_ENTRY_PATTERNS: &[&str] = &[
     "app/middleware/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "server/middleware/**/*.{ts,js}",
     "server/plugins/**/*.{ts,js}",
+    "server/tasks/**/*.{ts,js}",
+    "app/router.options.{ts,js,mts,cts,mjs,cjs}",
     "app.vue",
     "app.config.{ts,js}",
     "error.vue",
@@ -275,11 +294,7 @@ impl Plugin for NuxtPlugin {
     }
 
     fn path_aliases(&self, root: &Path) -> Vec<(&'static str, String)> {
-        let src_dir = if root.join("app").is_dir() {
-            "app".to_string()
-        } else {
-            String::new()
-        };
+        let src_dir = config_parser::path_to_config_string(&default_nuxt_src_dir(root));
         let mut aliases = vec![
             ("~/", src_dir.clone()),
             ("@/", src_dir),
@@ -334,15 +349,15 @@ impl Plugin for NuxtPlugin {
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
     ) -> PluginResult {
-        let config_path = ast.path;
         let mut result = PluginResult::default();
 
-        if config_path.file_stem().is_some_and(|stem| stem == "module") {
+        if ast.path.file_stem().is_some_and(|stem| stem == "module") {
             resolve_nuxt_module_file(&mut result, ast, root);
             return result;
         }
 
         resolve_nuxt_main_config(&mut result, ast, root);
+        module_files::add_module_files(&mut result, ast, root);
         result
     }
 }
@@ -383,8 +398,10 @@ fn resolve_nuxt_main_config(
         add_src_dir_support(result, configured_src_dir);
     }
 
-    let imports = ast.imports();
-    add_referenced_packages(result, &imports);
+    add_referenced_packages(result, &ast.imports());
+    ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
+    icons::credit_icon_sets(result, ast);
+    crate::plugins::style_load_paths::add_style_load_paths(result, ast, root, &["vite"]);
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
@@ -392,11 +409,12 @@ fn resolve_nuxt_main_config(
     let css = ast.string_array(&["css"]);
     add_nuxt_css_entries(result, &css, config_path, root, &src_dir);
 
-    let postcss_plugins = ast.object_keys(&["postcss", "plugins"]);
-    add_referenced_packages(result, &postcss_plugins);
+    add_referenced_packages(result, &ast.object_keys(&["postcss", "plugins"]));
+    pwa::add_pwa_entry(result, ast, root, &modules);
 
     let mut plugins = ast.string_array(&["plugins"]);
     plugins.extend(ast.array_object_strings(&["plugins"], "src"));
+    plugins.extend(server::handler_modules(ast));
     add_nuxt_plugin_entries(result, plugins, config_path, root, &src_dir);
 
     add_nuxt_dir_entries(result, ast, root, &src_dir);
@@ -449,6 +467,7 @@ fn resolve_nuxt_main_config(
             .unwrap_or_else(|| Path::new(""));
         add_content_component_entries(result, config_dir, configured_src_dir.as_deref(), &layers);
     }
+    i18n::add_i18n_entries(result, ast, &modules, &layers);
 }
 
 /// The module names in `modules` of a Nuxt config: each plain string entry and
@@ -475,12 +494,7 @@ fn package_layer_registers_content_module(entry: &str, config_path: &Path, root:
     if KNOWN_CONTENT_LAYERS.contains(&name.as_str()) {
         return true;
     }
-    config_path
-        .parent()
-        .into_iter()
-        .flat_map(Path::ancestors)
-        .map(|dir| dir.join("node_modules").join(&name))
-        .find(|dir| dir.is_dir())
+    module_files::installed_package_dir(entry, config_path)
         .is_some_and(|dir| LayerConfig::read(root, &dir).content)
 }
 
@@ -509,13 +523,6 @@ fn add_content_component_entries(
     {
         result.push_entry_pattern(prefix_with_src_dir(src_dir, CONTENT_COMPONENT_PATTERNS[0]));
     }
-}
-
-/// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
-fn has_layer_config(root: &Path, dir: &Path) -> bool {
-    LAYER_CONFIG_FILES
-        .iter()
-        .any(|file| project_read::is_probed_project_file(root, &dir.join(file)))
 }
 
 /// Resolve the local directories named in `extends` to root-relative paths.
@@ -660,20 +667,6 @@ fn add_nuxt_aliases(
     }
 }
 
-fn add_nuxt_import_dirs(
-    result: &mut PluginResult,
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
-    root: &Path,
-    src_dir: &Path,
-) {
-    let config_path = ast.path;
-    for dir in ast.string_array(&["imports", "dirs"]) {
-        if let Some(pattern) = normalize_imports_dir_pattern(&dir, config_path, root, src_dir) {
-            result.push_entry_pattern(pattern);
-        }
-    }
-}
-
 fn add_nuxt_component_dirs(
     result: &mut PluginResult,
     component_dirs: Vec<String>,
@@ -687,56 +680,6 @@ fn add_nuxt_component_dirs(
             add_default_used_export(result, &pattern);
             result.push_entry_pattern(pattern);
         }
-    }
-}
-
-/// Add entry patterns for the Nuxt module authoring convention.
-///
-/// Nuxt modules use `src/runtime/` for components, composables, plugins, and
-/// utils that are programmatically registered via `@nuxt/kit` APIs. We detect
-/// two common layouts:
-///   - `src/runtime/{components,composables,plugins,utils,locale}/`
-///   - `runtime/{components,composables,plugins,utils,locale}/` (less common)
-fn add_module_runtime_patterns(result: &mut PluginResult, root: &Path) {
-    let runtime_dir = if root.join("src/runtime").is_dir() {
-        "src/runtime"
-    } else if root.join("runtime").is_dir() {
-        "runtime"
-    } else {
-        return;
-    };
-
-    let components = format!("{runtime_dir}/components/**/*.{{{COMPONENT_ENTRY_GLOB}}}");
-    add_default_used_export(result, &components);
-    result.push_entry_pattern(components);
-
-    let composables = format!("{runtime_dir}/composables/*.{{{SCRIPT_ENTRY_GLOB}}}");
-    result.push_entry_pattern(composables);
-
-    let utils = format!("{runtime_dir}/utils/*.{{{SCRIPT_ENTRY_GLOB}}}");
-    result.push_entry_pattern(utils);
-
-    let plugins = format!("{runtime_dir}/plugins/*.{{{SCRIPT_ENTRY_GLOB}}}");
-    add_default_used_export(result, &plugins);
-    result.push_entry_pattern(plugins);
-
-    let locale_dir = root.join(runtime_dir).join("locale");
-    if locale_dir.is_dir() {
-        let locale = format!("{runtime_dir}/locale/*.{{{SCRIPT_ENTRY_GLOB}}}");
-        result.push_entry_pattern(locale);
-    }
-
-    let types_dir = root.join(runtime_dir).join("types");
-    if types_dir.is_dir() {
-        let types = format!("{runtime_dir}/types/*.{{{SCRIPT_ENTRY_GLOB}}}");
-        result.push_entry_pattern(types);
-    }
-
-    let vue_dir = root.join(runtime_dir).join("vue");
-    if vue_dir.is_dir() {
-        let vue_components = format!("{runtime_dir}/vue/**/*.{{{COMPONENT_ENTRY_GLOB}}}");
-        add_default_used_export(result, &vue_components);
-        result.push_entry_pattern(vue_components);
     }
 }
 
@@ -813,40 +756,6 @@ fn normalize_nuxt_path(
     }
 
     config_parser::normalize_config_path(raw, config_path, root)
-}
-
-fn normalize_imports_dir_pattern(
-    raw: &str,
-    config_path: &Path,
-    root: &Path,
-    src_dir: &Path,
-) -> Option<String> {
-    let normalized = normalize_nuxt_path(raw, config_path, root, src_dir)?;
-    Some(imports_dir_pattern(&normalized))
-}
-
-fn imports_dir_pattern(normalized: &str) -> String {
-    let normalized = normalized.trim_end_matches('/');
-    if normalized.is_empty() {
-        return "*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}".to_string();
-    }
-
-    if has_glob_syntax(normalized) {
-        if path_looks_like_file_pattern(normalized) {
-            normalized.to_string()
-        } else {
-            format!("{normalized}/*.{{ts,tsx,js,jsx,mts,cts,mjs,cjs}}")
-        }
-    } else {
-        format!("{normalized}/*.{{ts,tsx,js,jsx,mts,cts,mjs,cjs}}")
-    }
-}
-
-fn path_looks_like_file_pattern(pattern: &str) -> bool {
-    pattern
-        .rsplit('/')
-        .next()
-        .is_some_and(|segment| segment.contains('.'))
 }
 
 fn prefix_with_src_dir(src_dir: &Path, path: &str) -> String {
@@ -2617,22 +2526,6 @@ mod tests {
                 .all(|entry| !entry.contains('\\')),
             "entry patterns should use forward slashes: {:?}",
             result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn imports_dirs_glob_can_scan_nested_files() {
-        assert_eq!(
-            imports_dir_pattern("app/composables"),
-            "app/composables/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-        );
-        assert_eq!(
-            imports_dir_pattern("app/composables/**"),
-            "app/composables/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-        );
-        assert_eq!(
-            imports_dir_pattern("app/composables/*/index.{ts,js,mjs,mts}"),
-            "app/composables/*/index.{ts,js,mjs,mts}"
         );
     }
 

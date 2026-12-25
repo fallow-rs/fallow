@@ -417,6 +417,31 @@ pub fn resolve_run_inline(
     resolve_with(inputs, None, |ctx, _| ctx.inline(config))
 }
 
+fn validate_threads(threads: Option<&Given<usize>>) -> Result<(), ResolveError> {
+    let Some(given) = threads else {
+        return Ok(());
+    };
+    if given.value == 0 {
+        return Err(ResolveError::input(
+            InputField::Threads,
+            InputProblem::Zero,
+            "the thread count must be at least 1".to_owned(),
+        ));
+    }
+    if given.value > crate::thread_pool::MAX_THREADS {
+        return Err(ResolveError::input(
+            InputField::Threads,
+            InputProblem::InvalidValue,
+            format!(
+                "the thread count must be at most {} (got {})",
+                crate::thread_pool::MAX_THREADS,
+                given.value
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The steps of [`resolve_run`], with `load` in place of the load step.
 fn resolve_with(
     inputs: &RunInputs,
@@ -440,17 +465,7 @@ fn resolve_with(
             ),
         ));
     }
-    if inputs
-        .threads
-        .as_ref()
-        .is_some_and(|given| given.value == 0)
-    {
-        return Err(ResolveError::input(
-            InputField::Threads,
-            InputProblem::Zero,
-            "the thread count must be at least 1".to_owned(),
-        ));
-    }
+    validate_threads(inputs.threads.as_ref())?;
     let root = resolve_root(inputs)?;
     let config_path = resolve_config_path(inputs)?;
     let ctx = Context {
@@ -473,7 +488,7 @@ fn resolve_with(
         .env()
         .set_vars()
         .partition(|var| env.get(*var).is_some());
-    let type_aware = loaded.type_aware(inputs, &env);
+    let type_aware = loaded.type_aware(inputs, &env, root.value());
     let Loaded {
         snapshot,
         file,
@@ -649,7 +664,7 @@ impl Loaded {
         }
     }
 
-    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot) -> TypeAwareDecision {
+    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot, root: &Path) -> TypeAwareDecision {
         super::type_aware::decision(
             inputs.command,
             &inputs.type_aware,
@@ -658,6 +673,7 @@ impl Loaded {
                 section: &self.file.type_aware,
                 audit: self.file.audit.type_aware,
                 file: self.config_file.value().as_deref(),
+                root: Some(root),
             },
         )
     }
@@ -776,8 +792,12 @@ impl Context<'_> {
     ) -> Result<Loaded, ResolveError> {
         let path = config_file.value().clone();
         let plan = self.plan(&file)?;
-        let production =
-            decide_production(&self.production_inputs(), &file.production, path.as_deref());
+        let production = decide_production(
+            &self.production_inputs(),
+            &file.production,
+            &file.production_sources,
+            path.as_deref(),
+        );
         let selection = plan_selections(plan, self.inputs, path.as_deref());
         let decisions = PerAnalysis {
             dead_code: AnalysisDecision {
@@ -1049,7 +1069,7 @@ impl Context<'_> {
         let threads = inputs.threads.as_ref().map_or_else(
             || {
                 Sourced::new(
-                    super::available_threads(),
+                    crate::thread_pool::resolve_worker_threads(None),
                     default("available-parallelism"),
                     Scope::Global,
                 )

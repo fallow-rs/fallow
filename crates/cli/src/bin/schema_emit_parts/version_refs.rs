@@ -15,6 +15,7 @@ pub const ENVELOPE_VERSION_REFS: &[(&str, &str)] = &[
     ("DuplicationOutput", "DuplicationSchemaVersion"),
     ("FeatureFlagsOutput", "FeatureFlagsSchemaVersion"),
     ("HealthOutput", "HealthSchemaVersion"),
+    ("ImpactMutationOutput", "ImpactMutationSchemaVersion"),
     ("ImpactReport", "ImpactReportSchemaVersion"),
     ("ReviewBriefWireOutput", "ReviewBriefSchemaVersion"),
     ("SecurityOutput", "SecuritySchemaVersion"),

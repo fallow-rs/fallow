@@ -11,7 +11,8 @@ use crate::agent_install::CtxFlags;
 use std::path::{Path, PathBuf};
 
 use super::{
-    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
+    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepRow as _,
+    StepStatus,
 };
 use crate::state_file::read_optional_text;
 
@@ -677,7 +678,7 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
         }
     }
 
-    changed |= remove_unwritten_managed_files(ctx, target, &files);
+    changed |= remove_unwritten_managed_files(ctx, target, &files, &state);
 
     let flavor = source.flavor();
     let detail = match flavor {
@@ -699,10 +700,15 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
 /// A switch from the embedded copy to the pointer stub writes fewer files.
 /// Remove the managed files that the new source no longer writes, so the old
 /// references do not stay next to the pointer. Returns whether a file was (or,
-/// in a dry run, would be) removed.
-fn remove_unwritten_managed_files(ctx: &Ctx, target: &Target, files: &[(String, Vec<u8>)]) -> bool {
+/// in a dry run, would be) removed. `state` is the state before this install.
+fn remove_unwritten_managed_files(
+    ctx: &Ctx,
+    target: &Target,
+    files: &[(String, Vec<u8>)],
+    state: &SkillState,
+) -> bool {
     let mut removed = false;
-    for relative in managed_files(target.skill) {
+    for relative in removable_files(target.skill, state) {
         if files.iter().any(|(path, _)| *path == relative) {
             continue;
         }
@@ -734,7 +740,55 @@ fn managed_files(skill: &ReleasedSkill) -> Vec<String> {
             files.push(known.to_string());
         }
     }
+    files.extend(
+        RETIRED_FILES
+            .iter()
+            .filter(|(name, _)| *name == skill.name)
+            .map(|(_, file)| (*file).to_string()),
+    );
     files
+}
+
+/// The managed files that install and uninstall can delete. A retired file has
+/// no marker of its own. Without a managed `SKILL.md` it can be the user's, so
+/// it stays.
+fn removable_files(skill: &ReleasedSkill, state: &SkillState) -> Vec<String> {
+    let mut files = managed_files(skill);
+    if !matches!(state, SkillState::Managed { .. }) {
+        files.retain(|file| !RETIRED_FILES.contains(&(skill.name, file.as_str())));
+    }
+    files
+}
+
+/// Files that an earlier version wrote into a skill directory. Install and
+/// uninstall remove them from a managed skill, because their commands no
+/// longer exist.
+const RETIRED_FILES: &[(&str, &str)] = &[
+    ("fallow", "references/cli/config-schema.md"),
+    ("fallow", "references/cli/dupes.md"),
+    ("fallow", "references/cli/plugin-schema.md"),
+    ("fallow", "references/cli/rule-pack-schema.md"),
+];
+
+/// Whether `path` is in an unmodified skill directory that install wrote.
+pub fn is_managed_path(root: &Path, path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != root)
+        .find(|dir| {
+            RELEASED_SKILLS
+                .iter()
+                .any(|skill| dir.file_name().is_some_and(|name| name == skill.name))
+        })
+        .is_some_and(|dir| {
+            matches!(
+                inspect(dir),
+                SkillState::Managed {
+                    modified: false,
+                    ..
+                }
+            )
+        })
 }
 
 /// Every subdirectory a managed skill directory may contain, deepest first,
@@ -866,7 +920,7 @@ fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
     if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base;
     }
-    for relative in managed_files(target.skill) {
+    for relative in removable_files(target.skill, &state) {
         let path = target.dir.join(&relative);
         match std::fs::remove_file(&path) {
             Ok(()) => {}

@@ -30,7 +30,7 @@ impl SkipReason {
                 "Preserved because a re-export that this run keeps still names this export. Remove that re-export first, then run `fallow fix --dry-run` and review the new preview."
             }
             Self::SharedDeclarationInUse => {
-                "Preserved because the same `export` keyword also exports a name that is in use. Move this name to a declaration without `export` by hand, then run `fallow fix --dry-run` and review the new preview."
+                "Preserved because this export shares its export status with another declaration that is in use (a multi-name declaration or a TypeScript declaration merge). Keep the export while the sibling is used, or separate or remove the unused declaration by hand, then run `fallow fix --dry-run` and review the new preview."
             }
             Self::GeneratedSource => {
                 "Preserved because this file is generated code, and its generator writes it again. Change the input of the generator, or add the file to `ignoreExports` in the fallow config."
@@ -39,7 +39,7 @@ impl SkipReason {
                 "Preserved because a test, story, fixture or other file that production mode excludes imports this export. Change or remove that import first, then run `fallow fix --production --dry-run` and review the new preview."
             }
             Self::KeptImport => {
-                "Preserved because a file imports this export without using it, and fix cannot remove that import. Remove the import by hand, then run `fallow fix --dry-run` and review the new preview."
+                "Preserved because an import that nothing else uses belongs to this export, and fix cannot safely remove that import. Removing an import in TypeScript can drop module side effects depending on `tsconfig` (`verbatimModuleSyntax`), so convert it to a bare side-effect import (`import '...'`) if side effects are needed or remove it if the target has no side effects, then run `fallow fix --dry-run` and review the new preview. When an `export { }` list uses the import, remove its entry too."
             }
         }
     }
@@ -67,7 +67,7 @@ impl SkipReason {
                 "Kept unused export(s) in {display}: a re-export that this run keeps still names them.",
             ),
             Self::SharedDeclarationInUse => format!(
-                "Kept unused export(s) in {display}: the same `export` keyword also exports a name that is in use.",
+                "Kept unused export(s) in {display}: this export shares its export status with a declaration that is in use.",
             ),
             Self::GeneratedSource => format!(
                 "Kept {display} as it is: the file is generated code, and its generator writes it again.",
@@ -76,7 +76,7 @@ impl SkipReason {
                 "Kept unused export(s) in {display}: a file that production mode excludes imports them.",
             ),
             Self::KeptImport => format!(
-                "Kept unused export(s) in {display}: a file imports them, and fix cannot remove that import.",
+                "Kept unused export(s) in {display}: a file imports them, and fix cannot safely remove that import.",
             ),
         }
     }

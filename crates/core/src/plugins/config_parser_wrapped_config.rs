@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use oxc_ast::ast::{Expression, ObjectExpression, Program};
+use oxc_ast::ast::{Declaration, Expression, Function, ObjectExpression, Program, Statement};
 
 use super::{extract_object_from_arrow_function, extract_object_from_function, find_variable_init};
 
@@ -19,6 +19,17 @@ pub(super) fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<
     }
 }
 
+/// Remove parentheses, TypeScript annotations and `await` around a value. A
+/// config helper such as `defineVitestProject` returns a promise, and
+/// `await` gives the config of that promise.
+pub(super) fn awaited_expression<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    let mut inner = expr.get_inner_expression();
+    while let Expression::AwaitExpression(awaited) = inner {
+        inner = awaited.argument.get_inner_expression();
+    }
+    inner
+}
+
 /// Resolve the init of the top-level variable `name` to the config object it
 /// stands for, with the same chain as a wrapper argument.
 ///
@@ -26,25 +37,49 @@ pub(super) fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<
 /// `const config = withSentryConfig(nextConfig, { ... })` and
 /// `const config = isDev ? nextConfig : withPlugin(nextConfig)`. The init
 /// resolves as a direct export does, because its nesting does not depend on
-/// where the variable is used. Each variable that is found spends one hop of
+/// where the variable is used. The name of a function declaration resolves to
+/// the object that the function returns. Each variable that is found spends one hop of
 /// `budget`, so `const a = b; const b = a` stops.
 pub(super) fn find_variable_init_object<'a>(
     program: &'a Program,
     name: &str,
     budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
-    let init = find_variable_init(program, name)?;
+    let Some(init) = find_variable_init(program, name) else {
+        return find_function_declaration(program, name).and_then(extract_object_from_function);
+    };
     let hops = budget.hops.get().checked_sub(1)?;
     budget.hops.set(hops);
     let budget = WrapperBudget {
         depth: MAX_CONFIG_WRAPPER_DEPTH,
         ..budget
     };
-    if matches!(init.get_inner_expression(), Expression::CallExpression(_)) {
+    if matches!(awaited_expression(init), Expression::CallExpression(_)) {
         resolve_call_config_object(program, init, budget)
     } else {
         resolve_config_argument(program, init, budget)
     }
+}
+
+/// Find the top-level `function name() {}` declaration, exported or not.
+pub(super) fn find_function_declaration<'a>(
+    program: &'a Program<'a>,
+    name: &str,
+) -> Option<&'a Function<'a>> {
+    program.body.iter().find_map(|stmt| {
+        let func = match stmt {
+            Statement::FunctionDeclaration(func) => func,
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::FunctionDeclaration(func) => func,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        func.id
+            .as_ref()
+            .is_some_and(|id| id.name == name)
+            .then_some(&**func)
+    })
 }
 
 /// Resolve a config object that is passed as a NAMED CONST to a wrapper call:
@@ -143,7 +178,7 @@ pub(super) fn resolve_call_config_object<'a>(
     if budget.depth == 0 {
         return None;
     }
-    let call = match expr.get_inner_expression() {
+    let call = match awaited_expression(expr) {
         Expression::CallExpression(call) => call,
         Expression::ConditionalExpression(_) => {
             return resolve_config_argument(program, expr, budget);
@@ -167,7 +202,7 @@ pub(super) fn resolve_config_argument<'a>(
     expr: &'a Expression<'a>,
     budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
-    match expr.get_inner_expression() {
+    match awaited_expression(expr) {
         Expression::ObjectExpression(obj) => Some(obj),
         Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
         Expression::FunctionExpression(func) => extract_object_from_function(func),

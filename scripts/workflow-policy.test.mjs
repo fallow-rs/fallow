@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { CHANNEL_SKIPS } from "./release-channel.mjs";
+
 const readWorkflow = (path) => readFileSync(path, "utf8");
 
 const isIgnoredLine = (line) => line.trim() === "" || line.trimStart().startsWith("#");
@@ -408,8 +410,7 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill parity checks the published main contract for v4 and the exact base for main PRs", async () => {
-  const { runInNewContext } = await import("node:vm");
+test("public skill parity checks the exact base for pull requests and the head for pushes", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -417,16 +418,7 @@ test("public skill parity checks the published main contract for v4 and the exac
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
-  const base = job.match(/^ +SKILLS_BASE: \$\{\{ (.+) \}\}$/mu)[1];
-  for (const [ref, base_ref, expected] of [
-    ["refs/heads/main", "", ""],
-    ["refs/heads/v4", "", "refs/heads/main"],
-    ["refs/pull/1/merge", "main", "base-sha"],
-    ["refs/pull/1/merge", "v4", "refs/heads/main"],
-  ]) {
-    const event = { pull_request: { base: { sha: base_ref ? "base-sha" : "" } } };
-    assert.equal(runInNewContext(base, { github: { ref, base_ref, event } }), expected);
-  }
+  assert.match(job, /^ +SKILLS_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}$/mu);
   assert.match(
     job,
     /name: Check out public base skill contract\n\s+if: env\.SKILLS_BASE != ''\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ env\.SKILLS_BASE \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
@@ -471,38 +463,21 @@ test("public skill parity checks the published main contract for v4 and the exac
   assert.match(jsJob, /run: npm run check:agent-adapters/u);
 });
 
-test("the docs parity steps read main for v4 and for the pull request that merges v4", async () => {
-  const { runInNewContext } = await import("node:vm");
-  const job = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2);
-  const directory = job.match(/^ +DOCS_CONTRACT_DIR: \$\{\{ (.+) \}\}$/mu)[1];
-  const repository = "fallow-rs/fallow";
-  for (const [ref, base_ref, head_ref, headRepository, expected] of [
-    ["refs/heads/main", "", "", "", "."],
-    ["refs/heads/v4", "", "", "", ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "fix/a", repository, "."],
-    ["refs/pull/1/merge", "v4", "fix/a", repository, ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "v4", repository, ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "v4", "someone/fallow", "."],
-  ]) {
-    const event = { pull_request: { head: { repo: { full_name: headRepository } } } };
-    const github = { ref, base_ref, head_ref, repository, event };
-    assert.equal(runInNewContext(directory, { github }), expected, `${ref} ${head_ref}`);
-  }
-  assert.match(
-    job,
-    /if: env\.DOCS_CONTRACT_DIR != '\.'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+ref: refs\/heads\/main\n\s+path: \.companion\/fallow-main\n/u,
+test("the docs parity steps check the contracts of the checked-out commit", () => {
+  const steps = workflowSteps(
+    indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2),
   );
-  for (const [name, script] of [
-    ["Cross-repository telemetry documentation parity", "check_telemetry_doc_sync\\.py"],
-    ["Audit schema documentation parity", "check-audit-schema-doc-sync\\.mjs"],
+  for (const [name, command] of [
+    [
+      "Cross-repository telemetry documentation parity",
+      "python3 scripts/check_telemetry_doc_sync.py",
+    ],
+    ["Audit schema documentation parity", "node scripts/check-audit-schema-doc-sync.mjs"],
   ]) {
-    assert.match(
-      job,
-      new RegExp(
-        `- name: ${name}\\n\\s+working-directory: \\$\\{\\{ env\\.DOCS_CONTRACT_DIR \\}\\}\\n(?:(?!- name: )[\\s\\S])*?run: [^\\n]*${script}\\n`,
-        "u",
-      ),
-    );
+    const step = steps.find((text) => text.startsWith(`name: ${name}\n`));
+    assert.ok(step, `missing step ${name}`);
+    assert.ok(step.includes(`run: ${command}\n`), `${name} runs ${command}`);
+    assert.doesNotMatch(step, /working-directory:|^ +if:/mu, `${name} runs from the root`);
   }
 });
 
@@ -714,7 +689,6 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
   const actionFilter = listedPaths(indentedBlock(changesJob, "action-current", 12));
   const actionJob = indentedBlock(workflow, "action-current", 2);
   const aggregateJob = indentedBlock(workflow, "ci-ok", 2);
-  const publishedCompatibilityWorkflow = readWorkflow(".github/workflows/test-action.yml");
 
   assert.match(actionJob, /needs: changes/);
   assert.match(actionJob, /if: needs\.changes\.outputs\.action-current == 'true'/);
@@ -744,17 +718,83 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
   ]) {
     assert.ok(actionFilter.includes(path), `current-binary Action filter is missing ${path}`);
   }
+});
 
-  assert.match(publishedCompatibilityWorkflow, /uses: \.\//);
-  assert.match(publishedCompatibilityWorkflow, /FALLOW_SKIP_BINARY_VERIFY: "1"/);
+test("Action smoke tests select the candidate only for v4 before cutover or the v4 branch", (t) => {
+  const workflow = readWorkflow(".github/workflows/test-action.yml");
+  const job = indentedBlock(workflow, "test-action-scripts", 2);
+  const script = stepScript(job, "Select the CLI");
+  const cwd = mkdtempSync(join(tmpdir(), "action-candidate-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "action/scripts"), { recursive: true });
+  for (const file of ["action/scripts/install.sh", "action/scripts/workflow-command.sh"]) {
+    copyFileSync(file, join(cwd, file));
+  }
+  const output = join(cwd, "output");
+  for (const [head, version, request, expected] of [
+    ["fix/example", "3.59.1", "", true],
+    ["", "3.59.1", "4.*", true],
+    ["fix/example", "3.59.1", "^4", true],
+    ["fix/example", "3.59.1", "^3", false],
+    ["fix/example", "4.0.0", "", false],
+    ["fix/example", "4.1.0", "^4", false],
+    ["v4", "4.0.0", "^4", true],
+  ]) {
+    writeFileSync(join(cwd, "Cargo.toml"), `[workspace.package]\nversion = "${version}"\n`);
+    writeFileSync(
+      join(cwd, "action.yml"),
+      request ? `inputs:\n  version:\n    default: '${request}'\n` : readWorkflow("action.yml"),
+    );
+    writeFileSync(output, "");
+    const result = runProcess("bash", ["-e", "-c", script], {
+      cwd,
+      env: { ...process.env, GITHUB_HEAD_REF: head, GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(output, "utf8").trim(),
+      `use-candidate=${expected}`,
+      `${head} ${version} ${request}`,
+    );
+  }
+});
+
+test("Action smoke jobs use npm unless the producer selects the candidate", () => {
+  const workflow = readWorkflow(".github/workflows/test-action.yml");
+  const { "test-action-scripts": producer, ...consumers } = workflowJobs(workflow);
+  assert.match(producer, /id: candidate-mode\n/u);
   assert.match(
-    publishedCompatibilityWorkflow,
-    /if: github\.head_ref == 'v4'\n\s+run: cargo build --bin fallow/,
+    producer,
+    /use-candidate: \$\{\{ steps\.candidate-mode\.outputs\.use-candidate \}\}/u,
+  );
+  const steps = workflowSteps(producer);
+  for (const token of ["setup-rust", "cargo build --bin fallow", "actions/upload-artifact@"]) {
+    const step = steps.find((text) => text.includes(token));
+    assert.ok(step, token);
+    assert.match(step, /^ +if: steps\.candidate-mode\.outputs\.use-candidate == 'true'$/mu);
+  }
+  assert.match(producer, /name: fallow-cli\n +path: target\/debug\/fallow/u);
+  assert.match(
+    workflow,
+    /&download-cli\n +uses: actions\/download-artifact@.*\n +if: needs\.test-action-scripts\.outputs\.use-candidate == 'true'\n +with:\n +name: fallow-cli/u,
   );
   assert.match(
-    publishedCompatibilityWorkflow,
-    /if: github\.head_ref == 'v4'\n\s+run: \|[^]*?FALLOW_INSTALL_DRY_RUN=true/,
+    workflow,
+    /&use-cli\n +name: .*\n +if: needs\.test-action-scripts\.outputs\.use-candidate == 'true'\n +run: \|\n[^]*?FALLOW_INSTALL_DRY_RUN=true/u,
   );
+  assert.doesNotMatch(workflow, /^ +FALLOW_INSTALL_DRY_RUN:/mu);
+  assert.equal(workflow.match(/FALLOW_INSTALL_DRY_RUN=/gu)?.length, 1);
+  assert.ok(Object.keys(consumers).length > 0);
+  assert.doesNotMatch(workflow, /^    if: .*use-candidate/mu);
+  for (const [name, job] of Object.entries(consumers)) {
+    assert.match(job, /needs: test-action-scripts/u, name);
+    assert.match(job, /- [*&]download-cli[^]*?- [*&]use-cli[^]*?uses: \.\/$/mu, name);
+    assert.match(job, /FALLOW_SKIP_BINARY_VERIFY: "1"/u, name);
+    assert.doesNotMatch(job, /^ +version:/mu, name);
+    const action = workflowSteps(job).find((step) => step.includes("uses: ./\n"));
+    assert.doesNotMatch(action, /^ +if:/mu, name);
+  }
 });
 
 test("Action PR comment smoke verifies the author that the broker outcome implies", () => {
@@ -1018,6 +1058,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
+    "package(fallow-process) & (test(nested_managed_process_tree_terminates_inherited_child) | test(an_exited_process_with_an_open_handle_is_not_alive))",
+    "package(fallow-engine) & test(an_exited_owner_with_an_open_handle_is_dead)",
     "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
     "package(fallow-graph) & test(tsconfig_scope::tests)",
@@ -1101,10 +1143,12 @@ test("MSRV CI fetches locked dependencies with patched Cargo before offline comp
   assert.ok(msrvJob.indexOf(fetch) < msrvJob.indexOf(compile), "fetch runs before compilation");
 });
 
-test("release runs Windows correctness and lifecycle verification without credentials", () => {
+test("release runs the Windows tests, NAPI and lint checks without credentials", () => {
   const releaseWorkflow = readWorkflow(".github/workflows/release.yml");
   const validationWorkflow = readWorkflow(".github/workflows/release-validation.yml");
   const job = indentedBlock(validationWorkflow, "windows-verify", 2);
+  const napiJob = indentedBlock(validationWorkflow, "windows-napi", 2);
+  const lintJob = indentedBlock(validationWorkflow, "windows-lint", 2);
   const vscodePackageJob = indentedBlock(validationWorkflow, "vscode-package-targets", 2);
   const vscodeTargetJob = indentedBlock(validationWorkflow, "vscode-target-host", 2);
   const buildJob = indentedBlock(releaseWorkflow, "build", 2);
@@ -1112,23 +1156,53 @@ test("release runs Windows correctness and lifecycle verification without creden
   assert.match(buildJob, /target: x86_64-pc-windows-msvc/);
   assert.match(buildJob, /target: aarch64-pc-windows-msvc/);
   assert.match(buildJob, /os: windows-11-arm/);
-  assert.match(job, /runs-on: windows-latest/);
-  assert.match(job, /permissions:\n\s+contents: read/);
-  assert.doesNotMatch(job, /id-token: write|contents: write|secrets\./);
-  assert.match(job, /npm --prefix npm\/fallow test/);
+  for (const windowsJob of [job, napiJob, lintJob]) {
+    assert.match(windowsJob, /runs-on: windows-latest/);
+    assert.match(windowsJob, /permissions:\n\s+contents: read/);
+    assert.doesNotMatch(windowsJob, /id-token: write|contents: write|secrets\./);
+    assert.doesNotMatch(windowsJob, /continue-on-error|^ {4}needs:/mu);
+    assert.ok(
+      windowsJob.includes(
+        "    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}\n",
+      ),
+    );
+    assert.match(windowsJob, /run: git diff --exit-code/);
+  }
+  assert.match(lintJob, /npm --prefix npm\/fallow test/);
+  assert.match(lintJob, /windows-child-process\.test\.mjs/);
   assert.match(
     job,
     /name: Install type-aware sidecar dependencies[\s\S]*npm ci --prefix tools\/type-aware-sidecar --no-audit --no-fund --ignore-scripts[\s\S]*name: Run workspace tests/,
   );
-  assert.match(job, /cargo test --workspace --no-fail-fast --lib --bins --tests --examples/);
+  // The partitions of the matrix must cover the whole suite, and each step
+  // that one partition runs must name a partition of the matrix.
+  const partitions = job.match(/^ {8}partition: \[([\d, ]+)\]$/mu)[1].split(", ");
+  assert.deepEqual(
+    partitions,
+    partitions.map((_, index) => String(index + 1)),
+  );
+  assert.ok(
+    job.includes(
+      `run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:\${{ matrix.partition }}/${partitions.length}\n`,
+    ),
+  );
+  assert.match(job, /fail-fast: false/);
+  for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == '?(\d+)/gmu)) {
+    assert.ok(partitions.includes(partition), `partition ${partition} is in the matrix`);
+  }
   assert.match(
     job,
     /cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key/,
   );
-  assert.match(job, /cargo clippy --workspace --all-targets -- -D warnings/);
-  assert.match(job, /cargo fmt --all -- --check/);
-  assert.match(job, /npm run publish:prepare/);
-  assert.match(job, /cd crates\/napi && npm test/);
+  assert.match(lintJob, /cargo test -p fallow-cli --features schema-emit/);
+  assert.match(lintJob, /node --test scripts\/subgenerator-staging\.test\.mjs/);
+  assert.match(lintJob, /npm run generate:contracts:check/);
+  assert.match(lintJob, /cargo clippy --workspace --all-targets -- -D warnings/);
+  assert.match(lintJob, /cargo clippy -p fallow-cli --features test-sidecar-key/);
+  assert.match(lintJob, /cargo clippy -p fallow-cli --features schema-emit/);
+  assert.match(lintJob, /cargo fmt --all -- --check/);
+  assert.match(napiJob, /npm run publish:prepare/);
+  assert.match(napiJob, /cd crates\/napi && npm test/);
   assert.match(
     vscodeTargetJob,
     /name: Initialize pnpm store on Windows[\s\S]*if: runner\.os == 'Windows'[\s\S]*pnpm store path --silent[\s\S]*New-Item -ItemType Directory -Force -Path \$store/,
@@ -1141,10 +1215,14 @@ test("release runs Windows correctness and lifecycle verification without creden
   assert.match(vscodePackageJob, /name: validation-vscode-targets/);
   assert.match(vscodePackageJob, /test:packaging/);
   assert.doesNotMatch(vscodePackageJob, /name: fallow-vscode-targets/);
-  assert.match(job, /type-aware-windows-candidate-smoke\.mjs/);
-  assert.match(job, /FALLOW_CANDIDATE_BIN:/);
+  assert.match(lintJob, /type-aware-windows-candidate-smoke\.mjs/);
+  assert.match(lintJob, /FALLOW_CANDIDATE_BIN:/);
   assert.match(job, /audit_orphan_sweep_removes_dead_pid_worktree/);
-  assert.match(job, /run_fallow_timeout_terminates_and_reaps_windows_job_tree/);
+  // The binary has no tests, so `--bin` selects none.
+  assert.match(
+    job,
+    /cargo test -p fallow-mcp --lib\n\s+server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree\n/,
+  );
 });
 
 test("release runs the test suite natively on arm64 Linux and Apple Silicon", () => {
@@ -1230,7 +1308,6 @@ test("workflows without a push trigger never save a Rust cache", () => {
     );
     if (triggers.includes("push") || KEEPS_CACHE.has(file)) continue;
     checked.push(file);
-    const expected = SAVE_IF.get(file) ?? "'false'";
     const lines = workflow.split("\n");
     let steps = 0;
     lines.forEach((line, index) => {
@@ -1245,6 +1322,9 @@ test("workflows without a push trigger never save a Rust cache", () => {
         body.push(next);
       }
       // The input sits in the `with:` block, two levels below the list item.
+      // Only the ci.yml job that owns a shared entry saves it.
+      const shared = body.some((next) => /^ *shared-key: /u.test(next));
+      const expected = shared ? "'false'" : (SAVE_IF.get(file) ?? "'false'");
       const input = `${" ".repeat(item + 4)}save-if: ${expected}`;
       assert.ok(body.includes(input), `${file}:${index + 1} needs ${input.trim()}`);
     });
@@ -1531,11 +1611,17 @@ test("release publication waits for the aggregate verification gate", () => {
     /needs: \[build, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
-  assert.match(publishCrates, /needs: \[release-verified, release-assets, release-approval\]/);
+  assert.match(
+    publishCrates,
+    /needs: \[release-context, release-verified, release-assets, release-approval\]/,
+  );
   assert.match(releaseAssets, /needs: \[release-verified, vscode-prep, vscode-host-smoke, sbom\]/);
   assert.match(releaseAssets, /permissions:\n\s+contents: read/);
   assert.match(releaseAssets, /pattern: fallow-\*/);
-  assert.match(npmPublish, /needs: \[npm-prep, release-assets, release-approval\]/);
+  assert.match(
+    npmPublish,
+    /needs: \[release-context, npm-prep, release-assets, release-approval\]/,
+  );
   assert.match(vscodePrep, /package:variants --/);
   assert.match(vscodePrep, /fallow-vscode-targets/);
   assert.match(vscodePrep, /targets=\(\s+universal/su);
@@ -1570,7 +1656,7 @@ test("release publication waits for the aggregate verification gate", () => {
   ]) {
     assert.match(
       job,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/,
+      /needs: \[release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/,
       registry,
     );
     assert.match(job, /permissions:\n\s+contents: read/, registry);
@@ -1608,7 +1694,7 @@ test("release publication waits for the aggregate verification gate", () => {
 
   assert.match(
     vscodePublicVerify,
-    /needs: \[vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx\]/,
+    /needs: \[release-context, vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx\]/,
   );
   assert.match(vscodePublicVerify, /persist-credentials: false/);
   assert.match(vscodePublicVerify, /timeout-minutes: 45/);
@@ -1616,7 +1702,7 @@ test("release publication waits for the aggregate verification gate", () => {
   assert.doesNotMatch(vscodePublicVerify, /secrets\.|_PAT|npm install|pnpm install/u);
   assert.match(
     releaseReady,
-    /needs: \[publish-crates, npm-publish, npm-root-approved, mcp-registry-publish, vscode-public-verify, release-assets\]/,
+    /needs: \[release-context, publish-crates, npm-publish, npm-root-approved, npm-candidate-tags, mcp-registry-publish, vscode-publish-marketplace, vscode-publish-open-vsx, vscode-public-verify, release-assets\]/,
   );
   assert.match(releaseReady, /permissions:\n\s+contents: read/);
   assert.match(releaseReady, /Release tag .* appeared before the release workflow completed/u);
@@ -1655,7 +1741,7 @@ test("release stages the fallow npm root for maintainer approval", () => {
   assert.equal(stageCalls.length, 1, "npm-publish must make exactly one stage call");
   assert.match(
     npmPublish,
-    /NODE_AUTH_TOKEN="" npm stage publish "\$DEFERRED_FILE" --access public --provenance --ignore-scripts/u,
+    /NODE_AUTH_TOKEN="" npm stage publish "\$DEFERRED_FILE" --access public --provenance --ignore-scripts "\$\{TAG_ARGS\[@\]\}" 2>&1/u,
   );
   assert.notEqual(stagedBranch, -1, "staged names must branch before the direct publish");
   assert.ok(stagedBranch < directPublish, "a staged name must never reach npm publish");
@@ -1764,7 +1850,7 @@ test("release publishes no VSIX before the approved fallow root is public", () =
     // uploads anything, with a short bound instead of a long poll.
     assert.match(
       publisher,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/u,
+      /needs: \[release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/u,
     );
     assert.doesNotMatch(publisher, /needs: \[[^\]]*\bnpm-publish\b/u);
     assert.match(publisher, /^ {4}timeout-minutes: 60$/mu);
@@ -1802,7 +1888,7 @@ test("release publishes server.json to the MCP Registry after the approved root"
 
   // The registry reads the public npm package and requires its mcpName, so
   // the job must start only after the approved fallow root is public.
-  assert.match(job, /^ {4}needs: \[npm-root-approved, release-approval\]$/mu);
+  assert.match(job, /^ {4}needs: \[release-context, npm-root-approved, release-approval\]$/mu);
   assert.match(job, /^ {4}environment: release$/mu);
   assert.match(
     job,
@@ -2073,7 +2159,7 @@ test("release keeps the version tag last and requires curated public notes", () 
   assert.doesNotMatch(workflow, /^  push:\n\s+tags:/mu);
   assert.doesNotMatch(workflow, /github\.ref_name|refs\/tags\/v/mu);
   assert.match(context, /GITHUB_REF.*refs\/heads\/main/su);
-  assert.match(context, /Release tag must match vMAJOR\.MINOR\.PATCH/u);
+  assert.match(context, /node scripts\/release-channel\.mjs outputs --tag "\$TAG_NAME"/u);
   // The immutability gate lives in the maintainer flow: the endpoint is not
   // readable with any grantable GITHUB_TOKEN scope.
   assert.doesNotMatch(context, /\$\{GITHUB_REPOSITORY\}\/immutable-releases/u);
@@ -2165,7 +2251,19 @@ test("publication runs the Action on Linux with binary verification on", () => {
   // The job exists to run the verifier. A skip, or a pinned CLI version,
   // makes it pass on a release that is broken for users.
   assert.doesNotMatch(job, /FALLOW_SKIP_BINARY_VERIFY/u);
-  assert.doesNotMatch(job, /^\s+version:/mu);
+  assert.doesNotMatch(workflow, /FALLOW_INSTALL_DRY_RUN|use-candidate|fallow-cli/u);
+  // A stable release leaves `version` empty, so the Action resolves its default
+  // range as a user does. The default never selects a release candidate, so only
+  // a release candidate sets its exact version.
+  assert.deepEqual(job.match(/^\s+version:.*$/gmu), [
+    "          version: ${{ steps.release.outputs.channel == 'rc' && steps.release.outputs.version || '' }}",
+  ]);
+  assert.match(job, /node scripts\/release-channel\.mjs outputs --tag "\$TAG_NAME"/u);
+  assert.match(
+    job,
+    /if \[ "\$RELEASE_CHANNEL" = stable \]; then\n\s+echo "fallow_version=/u,
+    "only a stable release moves the plugin release in fallow-skills",
+  );
   const runBlocks = job
     .split(/^\s+run: \|?$/mu)
     .slice(1)
@@ -2575,6 +2673,146 @@ test("CI runs each JS test suite through the temp folder guard", () => {
 test("package.json runs the script tests that CI runs", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   assert.equal(manifest.scripts["test:scripts"], "node --test scripts/*.test.mjs");
+});
+
+test("CI builds and tests the instrument package", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const job = indentedBlock(workflow, "instrument", 2);
+  const paths = listedPaths(indentedBlock(workflow, "instrument", 12));
+
+  // No other job reads this Cargo workspace, so each check must be here.
+  for (const command of [
+    "cargo fmt --all --check",
+    "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "cargo test --locked -p fallow-instrument-node -p fallow_wall_time",
+    "cargo deny --config ../../deny.toml check",
+    "npm run build:debug -- -- --locked",
+    "git add --intent-to-add index.js index.d.ts && git diff --exit-code -- index.js index.d.ts",
+    "npm test",
+    "npm run test:bun",
+  ]) {
+    assert.ok(job.includes(`run: ${command}\n`), command);
+  }
+  // A packing error must fail the pull request, not the release run.
+  assert.match(job, /node scripts\/pack\.mjs --version "\$version"/u);
+  assert.match(job, /node scripts\/test-tarballs\.mjs --tarballs "\$tarballs"/u);
+  // The parity test needs the platform binary of the reference package, which
+  // is an optional dependency.
+  assert.doesNotMatch(job, /run: npm ci .*--omit/u);
+  assert.match(job, /persist-credentials: false/u);
+  assert.match(job, /needs\.changes\.outputs\.instrument == 'true'/u);
+  for (const path of ["tools/instrument/**", "rust-toolchain.toml", "deny.toml"]) {
+    assert.ok(paths.includes(path), `the instrument filter must list ${path}`);
+  }
+  assert.match(indentedBlock(workflow, "ci-ok", 2), /\bneeds: \[[^\]]*\binstrument,/u);
+});
+
+test("the instrument package has one instrumenter version", () => {
+  const manifest = JSON.parse(readFileSync("tools/instrument/package.json", "utf8"));
+  const cargo = readFileSync("tools/instrument/Cargo.toml", "utf8");
+  const pinned = /^oxc_coverage_instrument = \{ version = "=([^"]+)"/mu.exec(cargo)?.[1];
+
+  // The parity test is valid only when both sides have the same version.
+  assert.ok(pinned);
+  assert.equal(manifest.devDependencies["oxc-coverage-instrument"], pinned);
+  assert.equal(/^oxc_coverage_transform = "=([^"]+)"/mu.exec(cargo)?.[1], pinned);
+  assert.equal(/^version = "([^"]+)"/mu.exec(cargo)?.[1], manifest.version);
+  // Only the tarballs of scripts/pack.mjs hold the addons, so npm must refuse
+  // a publication from the directory itself.
+  assert.equal(manifest.private, true);
+
+  // One pull request moves the pins together, so Dependabot moves none.
+  const blocks = readFileSync(".github/dependabot.yml", "utf8")
+    .split(/^ {2}- package-ecosystem: /mu)
+    .filter((block) => /^ {4}directory: \/tools\/instrument$/mu.test(block));
+  const ignored = Object.fromEntries(
+    blocks.map((block) => [
+      block.split("\n", 1)[0],
+      Array.from(block.matchAll(/dependency-name: ['"]?([^'"\s]+)/gu), (match) => match[1]),
+    ]),
+  );
+  assert.ok(ignored.cargo?.includes("oxc_*"));
+  assert.ok(ignored.npm?.includes("oxc-coverage-instrument"));
+});
+
+test("the instrument release publishes only an approved run", () => {
+  const workflow = readWorkflow(".github/workflows/release-instrument.yml");
+  const names = Array.from(
+    indentedBlock(workflow, "jobs", 0).matchAll(/^ {2}([\w-]+):$/gmu),
+    (match) => match[1],
+  );
+  const jobs = Object.fromEntries(names.map((name) => [name, indentedBlock(workflow, name, 2)]));
+  const having = (pattern) => names.filter((name) => pattern.test(jobs[name]));
+
+  // A tag or push trigger publishes without a dispatch by a maintainer.
+  assert.deepEqual(
+    Array.from(indentedBlock(workflow, "on", 0).matchAll(/^ {2}(\w+):/gmu), (match) => match[1]),
+    ["workflow_dispatch"],
+  );
+  assert.match(workflow, /^permissions: \{\}$/mu);
+
+  // A dry run skips these jobs, so it needs no person and no credential.
+  const privileged = ["release-approval", "publish", "tag"];
+  assert.deepEqual(having(/^ {4}if: \$\{\{ inputs\.publish \}\}$/mu), privileged);
+  assert.deepEqual(having(/^ {4}environment:/mu), ["release-approval", "publish"]);
+  assert.deepEqual(having(/id-token: write/u), ["publish"]);
+  assert.deepEqual(having(/contents: write/u), ["tag"]);
+  assert.doesNotMatch(workflow, /secrets\.|--allow-stage-publish/u);
+  for (const name of names.filter((job) => !privileged.includes(job))) {
+    assert.match(jobs[name], /^ {4}permissions:\n {6}contents: read\n(?! {6}\S)/mu, name);
+    for (const need of jobNeeds(jobs[name])) {
+      assert.ok(!privileged.includes(need), `${name} must not wait for ${need}`);
+    }
+  }
+
+  // The publish job runs after all tests and installs no dependency.
+  assert.deepEqual(jobNeeds(jobs.publish).toSorted(), [
+    "context",
+    "pack",
+    "release-approval",
+    "smoke",
+    "validate",
+  ]);
+  assert.doesNotMatch(jobs.publish, /npm (?:ci|install)|npx /u);
+  assert.ok(jobNeeds(jobs.tag).includes("publish"));
+  // `inputs.version` is free text, so no shell line may contain it.
+  assert.deepEqual(
+    Array.from(
+      workflow.matchAll(/^.*\$\{\{ inputs\.version \}\}.*$/gmu),
+      ([line]) => line.trim().split(":", 1)[0],
+    ),
+    ["run-name", "VERSION", "VERSION"],
+  );
+});
+
+test("the instrument release builds and tests each platform package", async () => {
+  const { PLATFORM_PACKAGES, ROOT_PACKAGE } =
+    await import("../tools/instrument/scripts/packages.mjs");
+  const workflow = readWorkflow(".github/workflows/release-instrument.yml");
+  const expected = PLATFORM_PACKAGES.map((name) => name.slice(ROOT_PACKAGE.length + 1));
+  const { napi } = JSON.parse(readFileSync("tools/instrument/package.json", "utf8"));
+  const matrixOf = (job, field) =>
+    Array.from(
+      indentedBlock(workflow, job, 2).matchAll(new RegExp(`^ +(?:- )?${field}: (\\S+)$`, "gmu")),
+      (match) => match[1],
+    ).filter((value) => !value.startsWith("$"));
+
+  assert.deepEqual(matrixOf("build", "platform").toSorted(), expected.toSorted());
+  assert.deepEqual(matrixOf("build", "target").toSorted(), napi.targets.toSorted());
+  assert.deepEqual([...new Set(matrixOf("smoke", "platform"))].toSorted(), expected.toSorted());
+  const smoke = indentedBlock(workflow, "smoke", 2);
+  // The floor of `engines.node`.
+  assert.match(smoke, /node-version: '22'/u);
+  assert.match(smoke, /- platform: linux-x64-gnu\n +os: \S+\n +bun: true\n/u);
+  assert.match(smoke, /run: node \S+test-tarballs\.mjs .*matrix\.bun && '--bun'/u);
+  // A musl addon loads only in a musl container.
+  for (const cpu of ["arm64", "x64"]) {
+    const leg = new RegExp(
+      `- platform: linux-${cpu}-musl\\n +os: \\S+\\n +image: node@sha256:`,
+      "u",
+    );
+    assert.match(smoke, leg);
+  }
 });
 
 test("CI runs clippy on the similar-code sidecar workspace", () => {
@@ -3176,7 +3414,10 @@ test("release reuses the PGO profiles of the release pull request only through t
     /permissions:\n\s+contents: read\n(?:\s+#.*\n)*\s+actions: read\n\s+outputs:/u,
   );
   assert.doesNotMatch(plan, /^\s+\w+: write$|environment:/mu);
-  assert.match(plan, /sparse-checkout: scripts\/pgo-release-plan\.mjs\n/u);
+  assert.match(
+    plan,
+    /sparse-checkout: \|\n\s+scripts\/pgo-release-plan\.mjs\n\s+scripts\/release-channel\.mjs\n\s+sparse-checkout-cone-mode: false\n/u,
+  );
   assert.match(plan, /--sha "\$GITHUB_SHA"/u);
   assert.match(plan, /--tag "\$TAG_NAME"/u);
   assert.match(plan, /--wait-minutes 75\b/u);
@@ -5087,6 +5328,70 @@ test("no main guard builds a file URL from a string", () => {
   );
 });
 
+/** The only condition that a job of release.yml may have, by its channel. */
+const releaseJobCondition = (name) => {
+  if (name === "release-ready") return "${{ !cancelled() && !inputs.auth_check }}";
+  const channel = CHANNEL_SKIPS.rc.includes(name)
+    ? "stable"
+    : CHANNEL_SKIPS.stable.includes(name)
+      ? "rc"
+      : null;
+  return channel
+    ? `\${{ !inputs.auth_check && needs.release-context.outputs.channel == '${channel}' }}`
+    : "${{ !inputs.auth_check }}";
+};
+
+test("the release channel decides the npm dist-tag and the final gate", () => {
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const context = indentedBlock(workflow, "release-context", 2);
+  const npmPublish = indentedBlock(workflow, "npm-publish", 2);
+  const candidateTags = indentedBlock(workflow, "npm-candidate-tags", 2);
+  const ready = indentedBlock(workflow, "release-ready", 2);
+
+  // One place parses the tag. A copy of the format in a job can differ.
+  assert.match(context, /channel: \$\{\{ steps\.channel\.outputs\.channel \}\}/u);
+  assert.match(context, /npm_tag: \$\{\{ steps\.channel\.outputs\.npm_tag \}\}/u);
+  for (const file of ["release.yml", "release-published.yml"]) {
+    assert.doesNotMatch(
+      readWorkflow(`.github/workflows/${file}`),
+      /\[0-9\]\+\\\.\[0-9\]\+\\\./u,
+      `${file} must read the channel from scripts/release-channel.mjs`,
+    );
+  }
+
+  assert.match(npmPublish, /NPM_TAG: \$\{\{ needs\.release-context\.outputs\.npm_tag \}\}/u);
+  assert.match(
+    npmPublish,
+    /stable:latest\) TAG_ARGS=\(\) ;;\n\s+rc:next\) TAG_ARGS=\(--tag next\) ;;/u,
+  );
+  for (const [line] of npmPublish.matchAll(/^.*\bnpm (?:stage )?publish "\$.*$/gmu)) {
+    assert.match(line, /"\$\{TAG_ARGS\[@\]\}" 2>&1\)$/u, "each publish must pass the dist-tag");
+  }
+  const order = [
+    "npm-release-tags.mjs check",
+    "id: publish",
+    "done < tarballs/manifest.tsv",
+    "npm-release-tags.mjs verify",
+    'npm stage publish "$DEFERRED_FILE"',
+  ].map((text) => npmPublish.indexOf(text));
+  assert.ok(
+    order.every((position, index) => position !== -1 && position > (order[index - 1] ?? -1)),
+    "check before the first publish, and verify `latest` before the root is staged",
+  );
+
+  assert.match(candidateTags, /needs: \[release-context, npm-publish, npm-root-approved\]/u);
+  assert.match(candidateTags, /npm-release-tags\.mjs verify --tag "\$RELEASE_TAG"$/mu);
+  assert.doesNotMatch(candidateTags, /--except|environment:|secrets\.|id-token/u);
+
+  assert.match(ready, /RELEASE_NEEDS: \$\{\{ toJSON\(needs\) \}\}/u);
+  assert.match(ready, /release-channel\.mjs gate --channel "\$RELEASE_CHANNEL"$/mu);
+  assert.doesNotMatch(ready, /continue-on-error/u);
+  const needs = jobNeeds(ready);
+  for (const job of Object.values(CHANNEL_SKIPS).flat()) {
+    assert.ok(needs.includes(job), `release-ready must need ${job}`);
+  }
+});
+
 test("release auth check cannot start any release build or publication job", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   assert.match(
@@ -5104,8 +5409,10 @@ test("release auth check cannot start any release build or publication job", () 
     for (const name of names) {
       if (name === "publisher-auth-check" || name === "release-approval") continue;
       const job = indentedBlock(workflow, name, 2);
-      assert.match(job, /^    if: \$\{\{ !inputs.auth_check \}\}$/mu, name);
-      assert.doesNotMatch(job, /always\(\)|!cancelled\(\)/u);
+      assert.equal(job.match(/^ {4}if: (.*)$/mu)?.[1], releaseJobCondition(name), name);
+      // release-ready runs after a skipped need and then requires the exact
+      // result of each need. Every other job keeps the implicit success().
+      if (name !== "release-ready") assert.doesNotMatch(job, /always\(\)|!cancelled\(\)/u);
       const needs =
         job
           .match(/^    needs: (.+)$/mu)?.[1]
@@ -5202,9 +5509,16 @@ test("only reviewed workflows run on pull requests", () => {
   );
 });
 
-// `pull_request_target` runs with write tokens. `github.actor` names the
-// account that caused the event, so the merge job must also check the author
-// of the pull request.
+// GitHub blocks `pull_request_target` on a public repository by default, so
+// the workflow runs on `pull_request`. `github.actor` names the account that
+// caused the event, so the merge job must also check the author of the pull
+// request.
+test("the Dependabot auto-merge workflow runs on pull_request, not pull_request_target", () => {
+  const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  assert.match(workflow, /^on:\n  pull_request:\n    branches: \[main\]$/mu);
+  assert.doesNotMatch(workflow, /^ {2}pull_request_target:/mu);
+});
+
 test("the Dependabot auto-merge job runs only for a pull request that Dependabot wrote", () => {
   const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
   assert.match(workflow, /github\.actor == 'dependabot\[bot\]'/u);

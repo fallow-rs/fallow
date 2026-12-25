@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use crate::common::{CommandOutput, parse_json, run_fallow_in_root, run_fallow_raw};
+use crate::common::{
+    CommandOutput, commit_all, git, parse_json, run_fallow_in_root, run_fallow_raw,
+};
 
 /// `ARCHITECTURE_SCHEMA_VERSION` of the `architecture` envelope.
 const ARCHITECTURE_SCHEMA_VERSION: u64 = 1;
@@ -507,55 +509,332 @@ fn run_bare(root: &Path, args: &[&str]) -> CommandOutput {
     run_fallow_raw(&full)
 }
 
+/// A section with zero counts for a report that did not run reads as a passed
+/// check, so `skipped` names each absent section and no other section.
 #[test]
-fn bare_dead_code_selection_is_independent_of_architecture() {
+fn a_bare_run_omits_exactly_the_sections_that_skipped_names() {
     let dir = architecture_project("");
-    for (selector, dead, architecture) in [("--only-analyses", 1, 0), ("--skip-analyses", 0, 3)] {
-        let report = parse_json(&run_bare(
-            dir.path(),
-            &[selector, "dead-code", "--format", "json", "--quiet"],
-        ));
-        assert_eq!(report["dead_code"]["total_findings"], dead);
-        assert_eq!(report["architecture"]["total_findings"], architecture);
+    let sections = ["dead-code", "architecture", "duplication", "health"];
+    for (selector, value, expected) in [
+        ("--only-analyses", "dead-code", &["dead-code"][..]),
+        ("--only-analyses", "architecture", &["architecture"]),
+        (
+            "--only-analyses",
+            "dead-code,architecture",
+            &["dead-code", "architecture"],
+        ),
+        ("--only-analyses", "health", &["health"]),
+        (
+            "--skip-analyses",
+            "dead-code",
+            &["architecture", "duplication", "health"],
+        ),
+        (
+            "--skip-analyses",
+            "architecture",
+            &["dead-code", "duplication", "health"],
+        ),
+        (
+            "--skip-analyses",
+            "dead-code,architecture",
+            &["duplication", "health"],
+        ),
+    ] {
+        for summary in [false, true] {
+            let mut args = vec![selector, value, "--format", "json", "--quiet"];
+            args.extend(summary.then_some("--summary"));
+            let report = parse_json(&run_bare(dir.path(), &args));
+            let skipped: Vec<&str> = report["skipped"]
+                .as_array()
+                .expect("skipped list")
+                .iter()
+                .map(|entry| entry["analysis"].as_str().expect("analysis name"))
+                .collect();
+            let mut total = 0;
+            for section in sections {
+                let present = report.get(section.replace('-', "_"));
+                assert_eq!(
+                    present.is_some(),
+                    expected.contains(&section),
+                    "{args:?}: {section}"
+                );
+                assert_eq!(
+                    skipped.contains(&section),
+                    present.is_none(),
+                    "{args:?}: {section} in {skipped:?}"
+                );
+                total += present
+                    .and_then(|section| section["summary"]["total_findings"].as_u64())
+                    .unwrap_or_default();
+            }
+            assert_eq!(report["summary"]["total_findings"], total, "{args:?}");
+            for (section, count) in [("dead_code", 1), ("architecture", 3)] {
+                if let Some(section) = report.get(section) {
+                    assert_eq!(section["total_findings"], count, "{args:?}");
+                }
+            }
+        }
     }
 }
 
 #[test]
-fn mixed_regression_counts_do_not_hide_new_dead_code() {
-    let dir = architecture_project(r#""unused-export": "warn""#);
-    let baseline = dir.path().join("counts.json");
-    let path = baseline.to_str().unwrap();
-    let save = run_bare(
-        dir.path(),
-        &[
-            "--save-regression-baseline",
-            path,
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert!(baseline.exists(), "{}", save.stderr);
+fn a_bare_run_keeps_the_section_of_a_report_without_findings() {
+    let dir = tempfile::tempdir().expect("tempdir");
     write(
         dir.path(),
-        "src/shared/utils.ts",
-        "export const helper = () => 'help';\nexport const neverUsed = 1;\nexport const another = 2;\n",
+        "package.json",
+        r#"{ "name": "clean", "main": "src/index.ts" }"#,
     );
-    let args = [
-        "--fail-on-regression",
-        "--regression-baseline",
-        path,
+    write(dir.path(), "src/index.ts", "console.log(1);\n");
+    for (name, key, other) in [
+        ("dead-code", "dead_code", "architecture"),
+        ("architecture", "architecture", "dead_code"),
+    ] {
+        let report = parse_json(&run_bare(
+            dir.path(),
+            &["--only-analyses", name, "--format", "json", "--quiet"],
+        ));
+        assert_eq!(report[key]["total_findings"], 0, "{report}");
+        assert_eq!(report[key]["summary"]["total_findings"], 0, "{report}");
+        assert!(report.get(other).is_none(), "{report}");
+    }
+}
+
+/// The run evaluates one baseline and one regression gate for the shared
+/// analysis. An architecture-only report must keep the results of both.
+#[test]
+fn a_bare_architecture_run_keeps_the_gates_of_the_shared_analysis() {
+    let dir = architecture_project("");
+    let counts = dir.path().join("counts.json");
+    let baseline = dir.path().join("baseline.json");
+    let (counts, baseline) = (counts.to_str().unwrap(), baseline.to_str().unwrap());
+    let base = [
+        "--only-analyses",
+        "architecture",
         "--format",
         "json",
         "--quiet",
     ];
-    let output = run("dead-code", dir.path(), &args);
-    assert_eq!(output.code, 1, "{}", output.stdout);
-    let bare = run_bare(
+    run_bare(
         dir.path(),
-        &[&["--only-analyses", "dead-code"][..], &args].concat(),
+        &[&base[..], &["--save-regression-baseline", counts]].concat(),
     );
-    assert_eq!(bare.code, 1, "{}", bare.stdout);
+    run_bare(
+        dir.path(),
+        &[&base[..], &["--save-baseline", baseline]].concat(),
+    );
+    write(
+        dir.path(),
+        "src/shared/utils.ts",
+        "import '../ui/App';\nexport const helper = () => 'help';\nexport const neverUsed = 1;\n",
+    );
+    let output = run_bare(
+        dir.path(),
+        &[
+            &base[..],
+            &[
+                "--fail-on-regression",
+                "--regression-baseline",
+                counts,
+                "--baseline",
+                baseline,
+            ],
+        ]
+        .concat(),
+    );
+    let report = parse_json(&output);
+    // A run with one of the two reports is a scoped run, so it cannot decide
+    // the regression gate and exits 2.
+    assert_eq!(output.code, 2, "{report}");
+    assert!(report.get("dead_code").is_none(), "{report}");
+    for (gate, status) in [
+        ("error-severity-findings", "fail"),
+        ("regression", "skipped"),
+    ] {
+        assert_eq!(report["gate_outcomes"][gate]["status"], status, "{gate}");
+        assert_eq!(report["gate_outcomes"][gate]["enforced"], true, "{gate}");
+    }
+    let section = &report["architecture"];
+    assert!(section["regression"].is_object(), "{section}");
+    assert!(section["baseline"].is_object(), "{section}");
+    assert!(
+        report["baseline_staleness"]["architecture"].is_object(),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_audit_omits_exactly_the_sections_that_skipped_names() {
+    let dir = architecture_project("");
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    commit_all(root, "base");
+    write(
+        root,
+        "src/ui/cycle-a.ts",
+        "import { second } from './cycle-b';\nexport const first = () => second();\nexport const extra = 1;\n",
+    );
+    for (selector, value, sections) in [
+        (
+            "--skip-analyses",
+            "health",
+            &["dead-code", "architecture", "duplication"][..],
+        ),
+        ("--only-analyses", "architecture", &["architecture"]),
+        (
+            "--skip-analyses",
+            "architecture",
+            &["dead-code", "duplication", "health"],
+        ),
+        ("--skip-analyses", "dead-code", &["duplication", "health"]),
+    ] {
+        for summary in [false, true] {
+            let mut args = vec![
+                "--base", "HEAD", selector, value, "--format", "json", "--quiet",
+            ];
+            args.extend(summary.then_some("--summary"));
+            let output = run("audit", root, &args);
+            let report = parse_json(&output);
+            assert_eq!(report["changed_files_count"], 1, "{report}");
+            for name in ["dead-code", "architecture", "duplication", "health"] {
+                let skipped = report["skipped"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["analysis"] == name));
+                let present = report.get(name.replace('-', "_")).is_some();
+                assert_eq!(present, sections.contains(&name), "{args:?}: {name}");
+                assert_eq!(skipped, !present, "{args:?}: {name}");
+            }
+            if summary {
+                continue;
+            }
+            let file = root.join("node_modules/saved.json");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &output.stdout).unwrap();
+            for format in ["sarif", "github-summary", "review-github"] {
+                let saved = run_fallow_raw(&[
+                    "report",
+                    "--from",
+                    file.to_str().unwrap(),
+                    "--root",
+                    root.to_str().unwrap(),
+                    "--format",
+                    format,
+                ]);
+                assert_ne!(saved.code, 2, "{args:?} {format}: {}", saved.stderr);
+            }
+            std::fs::remove_dir_all(root.join("node_modules")).unwrap();
+        }
+    }
+}
+
+/// Each saved report renders as the live run does. A report of an earlier v4
+/// prerelease has a zero section for the report that did not run.
+#[test]
+fn a_saved_bare_report_renders_without_the_absent_section() {
+    let dir = architecture_project("");
+    for (name, absent, rule) in [
+        ("architecture", "dead_code", "circular-dependency"),
+        ("dead-code", "architecture", "unused-export"),
+    ] {
+        let live = run_bare(
+            dir.path(),
+            &["--only-analyses", name, "--format", "json", "--quiet"],
+        );
+        let report = parse_json(&live);
+        let mut earlier = report.clone();
+        let key = name.replace('-', "_");
+        let mut empty = report[&key].clone();
+        empty["findings"] = serde_json::json!([]);
+        empty["total_findings"] = serde_json::json!(0);
+        empty["summary"] = serde_json::json!({ "total_findings": 0, "by_rule": {} });
+        earlier[absent] = empty;
+        earlier["skipped"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry["analysis"] != absent.replace('_', "-"));
+        for (label, document) in [("current", &report), ("earlier", &earlier)] {
+            let file = dir.path().join("saved.json");
+            std::fs::write(&file, document.to_string()).unwrap();
+            for format in [
+                "sarif",
+                "codeclimate",
+                "markdown",
+                "github-annotations",
+                "github-summary",
+                "pr-comment-github",
+                "review-github",
+            ] {
+                let output = run_fallow_raw(&[
+                    "report",
+                    "--from",
+                    file.to_str().unwrap(),
+                    "--root",
+                    dir.path().to_str().unwrap(),
+                    "--format",
+                    format,
+                ]);
+                assert_ne!(output.code, 2, "{label} {format}: {}", output.stderr);
+                if matches!(format, "sarif" | "codeclimate" | "review-github") {
+                    assert!(
+                        output.stdout.contains(rule),
+                        "{label} {format}: {}",
+                        output.stdout
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A mixed baseline has the counts of both commands. Each command compares only
+/// its own part, so the other part does not hide a new finding.
+#[test]
+fn mixed_regression_counts_do_not_hide_new_findings() {
+    const UTILS: &str = "export const helper = () => 'help';\nexport const neverUsed = 1;\n";
+    let cases = [
+        (
+            "dead-code",
+            "architecture",
+            format!("{UTILS}export const another = 2;\n"),
+        ),
+        (
+            "architecture",
+            "dead-code",
+            format!("import '../db/query';\n{UTILS}"),
+        ),
+    ];
+    for (command, other, source) in cases {
+        let dir = architecture_project(r#""unused-export": "warn""#);
+        let baseline = dir.path().join("counts.json");
+        let path = baseline.to_str().unwrap();
+        let machine = ["--format", "json", "--quiet"];
+        let save = run_bare(
+            dir.path(),
+            &[&["--save-regression-baseline", path][..], &machine].concat(),
+        );
+        assert!(baseline.exists(), "{}", save.stderr);
+        write(dir.path(), "src/shared/utils.ts", &source);
+        let args = [
+            &[
+                "--no-findings-gate",
+                "--fail-on-regression",
+                "--regression-baseline",
+                path,
+            ][..],
+            &machine,
+        ]
+        .concat();
+        for (name, code) in [(command, 1), (other, 0)] {
+            let output = run(name, dir.path(), &args);
+            assert_eq!(output.code, code, "{command}: {name}: {}", output.stdout);
+        }
+        let bare = run_bare(
+            dir.path(),
+            &[&["--only-analyses", "dead-code"][..], &args].concat(),
+        );
+        let code = i32::from(command == "dead-code");
+        assert_eq!(bare.code, code, "{command}: {}", bare.stdout);
+    }
 }
 
 #[test]
@@ -1163,4 +1442,211 @@ fn rule_list_errors_suggest_the_correct_name_and_option() {
             "{args:?} {json}"
         );
     }
+}
+
+#[test]
+fn architecture_and_combined_human_summary_list_boundary_coverage_and_calls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "boundary-summary-fixture", "main": "src/domain/clock.ts" }"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{
+  "entry": ["src/domain/clock.ts"],
+  "rules": {
+    "boundary-coverage": "warn",
+    "boundary-call-violation": "error"
+  },
+  "boundaries": {
+    "zones": [
+      { "name": "domain", "patterns": ["src/domain/**"] }
+    ],
+    "rules": [
+      { "from": "domain", "allow": [] }
+    ],
+    "coverage": { "requireAllFiles": true },
+    "calls": {
+      "forbidden": [
+        { "from": "domain", "callee": "Date.now" }
+      ]
+    }
+  }
+}"#,
+    );
+    write(
+        root,
+        "src/domain/clock.ts",
+        "export const now = () => Date.now();\n",
+    );
+    write(root, "src/unzoned.ts", "export const orphan = 1;\n");
+
+    let parse_summary_rows = |stdout: &str| -> (Vec<(usize, String)>, usize) {
+        let mut rows = Vec::new();
+        let mut total = None;
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if let Some((count_str, label)) = trimmed.split_once("  ")
+                && let Ok(count) = count_str.trim().parse::<usize>()
+            {
+                let label = label.trim().to_string();
+                if label == "Total" {
+                    total = Some(count);
+                } else {
+                    rows.push((count, label));
+                }
+            }
+        }
+        (rows, total.expect("Total row in human summary"))
+    };
+
+    // Standalone `fallow architecture --summary` matches JSON totals.
+    let arch_json = parse_json(&run("architecture", root, &["--format", "json", "--quiet"]));
+    let expected_arch_total = arch_json["total_findings"].as_u64().unwrap() as usize;
+    assert_eq!(expected_arch_total, 2, "{arch_json}");
+
+    let arch_summary = run("architecture", root, &["--summary", "--quiet"]);
+    let (arch_rows, arch_total) = parse_summary_rows(&arch_summary.stdout);
+    assert_eq!(arch_total, expected_arch_total, "{}", arch_summary.stdout);
+    assert!(
+        arch_rows.contains(&(1, "Boundary coverage".to_string())),
+        "expected Boundary coverage row: {}",
+        arch_summary.stdout
+    );
+    assert!(
+        arch_rows.contains(&(1, "Boundary calls".to_string())),
+        "expected Boundary calls row: {}",
+        arch_summary.stdout
+    );
+    let arch_sum: usize = arch_rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        arch_sum, arch_total,
+        "displayed rows must sum to Total: {}",
+        arch_summary.stdout
+    );
+
+    // Combined bare `fallow --format human --summary` renders Architecture group
+    // with both boundary rows and sums cleanly to Total.
+    let bare_json = parse_json(&run_bare(
+        root,
+        &[
+            "--skip-analyses",
+            "duplication,health",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    ));
+    let expected_combined_total = (bare_json["dead_code"]["total_findings"].as_u64().unwrap()
+        + bare_json["architecture"]["total_findings"]
+            .as_u64()
+            .unwrap()) as usize;
+    assert_eq!(expected_combined_total, 3, "{bare_json}");
+
+    let bare_summary = run_bare(
+        root,
+        &[
+            "--skip-analyses",
+            "duplication,health",
+            "--format",
+            "human",
+            "--summary",
+            "--quiet",
+        ],
+    );
+    assert!(
+        bare_summary.stdout.contains("Architecture"),
+        "expected Architecture group heading: {}",
+        bare_summary.stdout
+    );
+    let (combined_rows, combined_total) = parse_summary_rows(&bare_summary.stdout);
+    assert_eq!(
+        combined_total, expected_combined_total,
+        "{}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Unused files".to_string())),
+        "expected Unused files row: {}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Boundary coverage".to_string())),
+        "expected Boundary coverage row: {}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Boundary calls".to_string())),
+        "expected Boundary calls row: {}",
+        bare_summary.stdout
+    );
+    let combined_sum: usize = combined_rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        combined_sum, combined_total,
+        "combined rows must sum to Total: {}",
+        bare_summary.stdout
+    );
+}
+
+#[test]
+fn dead_code_human_summary_lists_unused_dependency_overrides_and_sums_to_total() {
+    let fixture = crate::common::fixture_path("issue-336-unused-overrides");
+    let json = parse_json(&run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    ));
+    let expected_total = json["total_findings"].as_u64().unwrap() as usize;
+    assert!(expected_total > 0, "expected override findings: {json}");
+
+    let summary = run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "human",
+            "--summary",
+            "--quiet",
+        ],
+    );
+    let mut rows = Vec::new();
+    let mut total = None;
+    for line in summary.stdout.lines() {
+        let trimmed = line.trim();
+        if let Some((count_str, label)) = trimmed.split_once("  ")
+            && let Ok(count) = count_str.trim().parse::<usize>()
+        {
+            let label = label.trim().to_string();
+            if label == "Total" {
+                total = Some(count);
+            } else {
+                rows.push((count, label));
+            }
+        }
+    }
+    let total = total.expect("Total row in human summary");
+    assert_eq!(total, expected_total, "{}", summary.stdout);
+    assert!(
+        rows.contains(&(expected_total, "Unused dependency overrides".to_string())),
+        "expected Unused dependency overrides row: {}",
+        summary.stdout
+    );
+    let sum: usize = rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        sum, total,
+        "displayed rows must sum to Total: {}",
+        summary.stdout
+    );
 }

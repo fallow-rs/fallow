@@ -74,6 +74,7 @@ pub fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }
@@ -139,6 +140,7 @@ pub fn create_production_config(root: PathBuf) -> fallow_config::ResolvedConfig 
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }
@@ -250,6 +252,7 @@ pub fn create_config_with_cache(
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, false, true, None); // no_cache = false to enable caching
     config.cache_dir = cache_dir;
@@ -320,6 +323,7 @@ where
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }
@@ -393,6 +397,7 @@ pub fn create_config_with_overrides(
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }
@@ -459,6 +464,7 @@ pub fn create_config_with_ignore_decorators(
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }

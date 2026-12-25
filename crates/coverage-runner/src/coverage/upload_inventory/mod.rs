@@ -24,10 +24,9 @@ use std::process::ExitCode;
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
 use fallow_engine::churn::{ChurnResult, ChurnTrend, FileChurn, analyze_churn_cached, parse_since};
+use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_engine::programmatic::AnalysisSession;
-use fallow_engine::source::inventory::{
-    InventoryComplexity, InventoryEntry, walk_source_with_complexity,
-};
+use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -218,12 +217,12 @@ fn run_inner(
             args.api_endpoint.as_deref(),
         );
         if args.flags.contains(UploadInventoryArgsFlags::WITH_CALLERS) {
-            println!(
+            fallow_output::stdoutln!(
                 "{LOG_PREFIX}: caller edges resolved for {} functions",
                 format_count(payload.caller_edges.len()),
             );
             for (framework, count) in routes::routes_per_framework(payload.routes) {
-                println!(
+                fallow_output::stdoutln!(
                     "{LOG_PREFIX}: entry routes detected: {} ({framework})",
                     format_count(count),
                 );
@@ -434,7 +433,7 @@ fn collect_inventory(
             Some(prefix) => format!("{prefix}/{repo_relative}"),
             None => repo_relative.clone(),
         };
-        let (entries, complexity) = walk_source_with_complexity(&file.path, &source);
+        let (entries, complexity) = walk_instrumented_source(&file.path, &source);
         for entry in merge_same_identity(entries) {
             // Complexity is paired by `source_hash`, which both the inventory
             // walker and the complexity visitor derive from the identical
@@ -1058,7 +1057,7 @@ fn upload(
     deployment_id: Option<&str>,
 ) -> Result<(), UploadError> {
     let url = upload_common::endpoint_url(endpoint_override, project_id, "inventory");
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: uploading {} functions for {project_id} @ {}",
         format_count(payload.functions.len()),
         payload.git_sha,
@@ -1074,14 +1073,14 @@ fn upload(
     )?;
 
     let func_count = usize::try_from(data.data.function_count).unwrap_or(usize::MAX);
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: {} ({}) · {} functions · {} stored",
         "ok".green().bold(),
         data.data.id,
         format_count(func_count),
         format_bytes(data.data.blob_size),
     );
-    println!(
+    fallow_output::stdoutln!(
         "  -> Inventory stored. The Untracked filter lights up once runtime coverage arrives for this SHA. Dashboard: {}",
         upload_common::dashboard_repo_url(project_id)
     );
@@ -1113,18 +1112,18 @@ fn print_dry_run_summary(
     endpoint_override: Option<&str>,
 ) {
     let decoded_url = display_endpoint_url(endpoint_override, project_id, "inventory");
-    println!("{LOG_PREFIX} {}", "(dry run)".bright_black());
-    println!("  project-id:    {project_id}");
-    println!("  git-sha:       {git_sha}");
-    println!("  functions:     {}", format_count(functions.len()));
+    fallow_output::stdoutln!("{LOG_PREFIX} {}", "(dry run)".bright_black());
+    fallow_output::stdoutln!("  project-id:    {project_id}");
+    fallow_output::stdoutln!("  git-sha:       {git_sha}");
+    fallow_output::stdoutln!("  functions:     {}", format_count(functions.len()));
     if let Some(prefix) = path_prefix {
-        println!("  path-prefix:   {prefix}");
+        fallow_output::stdoutln!("  path-prefix:   {prefix}");
     }
-    println!("  endpoint:      {decoded_url}");
-    println!();
+    fallow_output::stdoutln!("  endpoint:      {decoded_url}");
+    fallow_output::stdoutln!("");
     let shown = functions.len().min(5);
     let total = functions.len();
-    println!("first {shown} of {} entries:", format_count(total));
+    fallow_output::stdoutln!("first {shown} of {} entries:", format_count(total));
     let width = functions
         .iter()
         .take(shown)
@@ -1133,10 +1132,10 @@ fn print_dry_run_summary(
         .unwrap_or(0);
     for entry in functions.iter().take(shown) {
         let location = format!("{}:{}", entry.file_path, entry.line_number);
-        println!("  {location:<width$}  {}", entry.function_name);
+        fallow_output::stdoutln!("  {location:<width$}  {}", entry.function_name);
     }
     if total > shown {
-        println!(
+        fallow_output::stdoutln!(
             "  ... and {} more",
             format_count(total.saturating_sub(shown)),
         );

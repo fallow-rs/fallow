@@ -13,7 +13,9 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, git, git_capture, parse_json, run_fallow_raw as run};
+use crate::common::{
+    CommandOutput, git, git_capture, parse_json, run_fallow_raw as run, write_line_diff,
+};
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -585,6 +587,11 @@ fn the_duplication_threshold_entry_carries_the_numbers_it_compared() {
 #[test]
 fn the_health_score_entry_carries_the_score_and_the_threshold() {
     let project = complex_project();
+    std::fs::write(
+        project.path().join("src/unused.ts"),
+        "export const unused = 1;\n",
+    )
+    .expect("unused.ts");
     let root = root_arg(&project);
     let output = run(&[
         "health",
@@ -594,7 +601,7 @@ fn the_health_score_entry_carries_the_score_and_the_threshold() {
         "json",
         "--quiet",
         "--min-score",
-        "101",
+        "100",
         "--complexity",
     ]);
     let envelope = parse_json(&output);
@@ -606,11 +613,11 @@ fn the_health_score_entry_carries_the_score_and_the_threshold() {
         entry["observed"], envelope["health_score"]["score"],
         "the entry reports the score the gate compared: {score}"
     );
-    assert_eq!(entry["threshold"], Value::from(101.0));
+    assert_eq!(entry["threshold"], Value::from(100.0));
     assert_eq!(
         entry["status"],
         Value::from("fail"),
-        "no project scores above 101"
+        "a complex project scores below 100"
     );
     assert_eq!(output.code, 1, "the gate fails the run: {}", output.stderr);
 }
@@ -1388,7 +1395,9 @@ fn a_narrowed_combined_run_points_at_the_unscoped_recheck() {
 
     // The step's command carries `--baseline` and nothing else, so with the diff
     // exported it would come back just as narrow and offer itself again.
-    let with_diff = parse_json(&run_with_env(&args, &[("FALLOW_DIFF_FILE", baseline_arg)]));
+    let diff = write_line_diff(project.path(), "src/index.ts", 1);
+    let diff_arg = diff.to_str().expect("utf8");
+    let with_diff = parse_json(&run_with_env(&args, &[("FALLOW_DIFF_FILE", diff_arg)]));
     let suppressed = with_diff["next_steps"]
         .as_array()
         .is_none_or(|steps| !steps.iter().any(|step| step["id"] == "recheck-baseline"));
@@ -1912,14 +1921,7 @@ fn cycle_project_with_diff_of(diff_target: &str) -> (TempDir, std::path::PathBuf
         "src/index.ts" => 2,
         other => panic!("no fixture line for {other}"),
     };
-    std::fs::write(
-        root.join("pr.diff"),
-        format!(
-            "diff --git a/{diff_target} b/{diff_target}\n--- a/{diff_target}\n+++ b/{diff_target}\n@@ -{changed_line} +{changed_line} @@\n-old\n+new\n"
-        ),
-    )
-    .expect("write the diff");
-    let diff = root.join("pr.diff");
+    let diff = write_line_diff(root, diff_target, changed_line);
     (project, diff)
 }
 

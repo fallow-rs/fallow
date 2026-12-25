@@ -4,9 +4,7 @@ use std::process::ExitCode;
 
 use serde::Deserialize;
 
-use fallow_config::RulesConfig;
-#[cfg(test)]
-use fallow_config::Severity;
+use fallow_config::{RulesConfig, Severity};
 use fallow_output::{
     SarifDocument, SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document,
     build_sarif_result, build_sarif_rule,
@@ -377,7 +375,7 @@ fn envelope_sarif_document_with_context(
     resolver: Option<&OwnershipResolver>,
 ) -> serde_json::Value {
     if let Some(results) = saved_dead_code_results(kind, envelope) {
-        let rules = saved_report_rules(root, report_config);
+        let rules = saved_report_rules(envelope, root, report_config);
         let mut sarif = api_sarif_document(&results, root, &rules);
         if let Some(type_aware) = envelope_type_aware(envelope) {
             annotate_type_aware_sarif_value(&mut sarif, type_aware);
@@ -455,7 +453,7 @@ fn annotation_sarif_document(
 ) -> serde_json::Value {
     let options = resolve_render_options(root);
     let annotations = collect_annotations(kind, envelope, options.pm);
-    let mut sarif = envelope_sarif_base_with_config(kind, root, report_config);
+    let mut sarif = envelope_sarif_base_with_config(kind, envelope, root, report_config);
     let rule_order = sarif_rule_ids(&sarif);
     let mut rules = sarif_rules_by_id(&sarif);
     let mut results = Vec::with_capacity(annotations.len());
@@ -546,7 +544,7 @@ fn saved_audit_sarif(
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<serde_json::Value> {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     let mut dead_code = parse_optional_section::<AnalysisResults>(envelope, "/dead_code")
         .ok()?
         .map(|results| api_sarif_document(&results, root, &rules));
@@ -574,6 +572,15 @@ fn saved_audit_sarif(
         .ok()
         .flatten();
     let clone_grades = audit_clone_sarif_grades_of(envelope);
+    let selected_runs = saved_audit_selected_runs(
+        envelope,
+        fallow_output::audit_output::AuditSarifSelectedRuns {
+            dead_code: dead_code.is_some(),
+            duplication: duplication.is_some(),
+            health: health.is_some(),
+        },
+        diff_risk.as_ref().is_some_and(|report| !report.is_empty()),
+    );
     Some(fallow_output::audit_output::build_audit_sarif(
         fallow_output::audit_output::AuditSarifOutputInput {
             dead_code: dead_code.as_ref(),
@@ -585,8 +592,81 @@ fn saved_audit_sarif(
                 }),
             health: health.as_ref(),
             diff_risk: diff_risk.as_ref(),
+            selected_runs,
         },
     ))
+}
+
+/// Determine which sub-analyses belong in the SARIF runs of a saved audit.
+///
+/// A skipped comparison never synthesizes clean runs. When any analysis or
+/// diff-risk section is present, only the present sections contribute runs.
+/// When all sections are absent, the envelope must prove a clean zero-file
+/// comparison before fallback runs are added.
+fn saved_audit_selected_runs(
+    envelope: &serde_json::Value,
+    present: fallow_output::audit_output::AuditSarifSelectedRuns,
+    has_diff_risk: bool,
+) -> fallow_output::audit_output::AuditSarifSelectedRuns {
+    if envelope
+        .pointer("/gate_outcomes/audit-verdict/status")
+        .and_then(serde_json::Value::as_str)
+        == Some("skipped")
+    {
+        return fallow_output::audit_output::AuditSarifSelectedRuns::default();
+    }
+    if present.dead_code || present.duplication || present.health || has_diff_risk {
+        return present;
+    }
+    saved_empty_audit_selected_runs(envelope).unwrap_or_default()
+}
+
+fn saved_empty_audit_selected_runs(
+    envelope: &serde_json::Value,
+) -> Option<fallow_output::audit_output::AuditSarifSelectedRuns> {
+    if envelope.get("changed_files_count")?.as_u64() != Some(0) {
+        return None;
+    }
+    if envelope.get("verdict")?.as_str() != Some("pass") {
+        return None;
+    }
+    if let Some(gate) = envelope.pointer("/gate_outcomes/audit-verdict")
+        && gate.get("status").and_then(serde_json::Value::as_str) != Some("pass")
+    {
+        return None;
+    }
+    let summary = envelope.get("summary")?.as_object()?;
+    for required_zero in [
+        "dead_code_findings",
+        "complexity_findings",
+        "duplication_clone_groups",
+    ] {
+        if summary.get(required_zero)?.as_u64() != Some(0) {
+            return None;
+        }
+    }
+    if summary.get("dead_code_has_errors")?.as_bool() != Some(false) {
+        return None;
+    }
+    for optional_zero in [
+        "invalid_suppression_marker_findings",
+        "invalid_threshold_override_findings",
+    ] {
+        if let Some(value) = summary.get(optional_zero)
+            && value.as_u64() != Some(0)
+        {
+            return None;
+        }
+    }
+    let optional_bool = |field: &str| match summary.get(field) {
+        None => Some(false),
+        Some(value) => value.as_bool(),
+    };
+    Some(fallow_output::audit_output::AuditSarifSelectedRuns {
+        dead_code: !optional_bool("dead_code_skipped")?,
+        duplication: !optional_bool("duplication_skipped")?,
+        health: !optional_bool("complexity_skipped")?,
+    })
 }
 
 fn saved_combined_sarif(
@@ -594,7 +674,7 @@ fn saved_combined_sarif(
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<serde_json::Value> {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, "/check").ok()?;
     let duplication = parse_optional_section::<DuplicationReport>(envelope, "/duplication").ok()?;
     let health = match envelope.pointer("/health") {
@@ -614,9 +694,13 @@ fn saved_combined_sarif(
         );
         combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
-    if let Some(sarif) = duplication.as_ref().and_then(|report| {
-        fallow_output::duplication_run_sarif_document(api_duplication_sarif_input(report, root))
-    }) {
+    if let Some(report) = &duplication {
+        let input = api_duplication_sarif_input(report, root);
+        // Code scanning closes the alerts of a category only when an upload has
+        // a run for it, so a report without findings gives an empty run.
+        let sarif = fallow_output::duplication_run_sarif_document(input).unwrap_or_else(|| {
+            fallow_output::duplication_sarif_document(input.report, input.root, input.rule_builder)
+        });
         combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
     if let Some(report) = &health {
@@ -626,6 +710,162 @@ fn saved_combined_sarif(
         );
     }
     Some(combined.to_value())
+}
+
+/// Write a serialized SARIF document to `--sarif-file`, print its status or
+/// error, and record the request outcome.
+///
+/// A failed write gives the run exit code 2, and the report still prints. A
+/// reader that closes its pipe early got what it wanted, as on stdout, so that
+/// failure is a warning and does not change the exit code.
+pub fn write_sarif_document_to_file(
+    sarif_path: &Path,
+    quiet: bool,
+    document: &impl serde::Serialize,
+) {
+    match write_sarif_document(sarif_path, document) {
+        Ok(()) => {
+            if !quiet {
+                eprintln!("SARIF output written to {}", sarif_path.display());
+            }
+            crate::requests::record_sarif_file_applied(sarif_path);
+        }
+        Err(failure) => {
+            let message = failure.message(sarif_path);
+            if failure.is_closed_reader() {
+                eprintln!("Warning: {message}");
+            } else {
+                eprintln!("Error: {message}");
+                crate::requests::unwritten_report_file();
+            }
+            crate::requests::record_sarif_file_failure(sarif_path, failure.reason(), message);
+        }
+    }
+}
+
+/// Why a `--sarif-file` write did not happen, with the prose each case needs.
+///
+/// One source for the stderr line and the envelope message, so a log a human
+/// read and a report a script read cannot state different remedies.
+enum SarifWriteFailure {
+    /// The target file could not be created, with the directory-creation error
+    /// when that is what stopped it.
+    Create {
+        error: String,
+        directory_failed: bool,
+    },
+    /// The document could not be serialized into the created file.
+    Serialize { error: String },
+    /// The created file did not take all bytes of the document.
+    Write { error: String, closed_reader: bool },
+}
+
+impl From<serde_json::Error> for SarifWriteFailure {
+    /// The document streams to its target, so a write can fail in the middle
+    /// of the serialization.
+    fn from(error: serde_json::Error) -> Self {
+        if error.is_io() {
+            return Self::write(&error.into());
+        }
+        Self::Serialize {
+            error: error.to_string(),
+        }
+    }
+}
+
+impl SarifWriteFailure {
+    fn write(error: &std::io::Error) -> Self {
+        Self::Write {
+            error: error.to_string(),
+            closed_reader: error.kind() == std::io::ErrorKind::BrokenPipe,
+        }
+    }
+
+    /// Whether the reader of a pipe closed it before the end of the document.
+    const fn is_closed_reader(&self) -> bool {
+        matches!(
+            self,
+            Self::Write {
+                closed_reader: true,
+                ..
+            }
+        )
+    }
+
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::Create {
+                directory_failed: true,
+                ..
+            } => "directory-create-failed",
+            Self::Create { .. } | Self::Write { .. } => "write-failed",
+            Self::Serialize { .. } => "serialize-failed",
+        }
+    }
+
+    fn message(&self, sarif_path: &Path) -> String {
+        let path = sarif_path.display();
+        match self {
+            Self::Create {
+                error,
+                directory_failed: true,
+            } => format!(
+                "failed to create the directory for SARIF file '{path}' ({error}), so nothing \
+                 was written there. Anything reading that path, including code scanning, \
+                 receives no findings from this run. Create the directory first, or point \
+                 --sarif-file at a writable location."
+            ),
+            Self::Create {
+                error,
+                directory_failed: false,
+            } => format!(
+                "failed to write SARIF file '{path}': {error}. Anything reading that path, \
+                 including code scanning, receives no findings from this run. Check the \
+                 directory exists and is writable."
+            ),
+            Self::Serialize { error } => format!(
+                "failed to serialize SARIF output for '{path}': {error}. The report \
+                 is not in that file, so anything reading that path receives no findings from \
+                 this run. Rerun, and report this if it persists."
+            ),
+            Self::Write { error, .. } => format!(
+                "failed to write SARIF file '{path}': {error}. The report is not in that \
+                 file, so anything reading that path, including code scanning, receives no \
+                 findings from this run. Check the available disk space and the directory permissions."
+            ),
+        }
+    }
+}
+
+fn write_sarif_document(
+    sarif_path: &Path,
+    document: &impl serde::Serialize,
+) -> Result<(), SarifWriteFailure> {
+    let file = fallow_engine::write_guard::stage_file(
+        sarif_path,
+        fallow_engine::write_guard::WriteTarget::Path,
+    )
+    .map_err(|e| SarifWriteFailure::Create {
+        directory_failed: e.is_directory(),
+        error: e.to_string(),
+    })?;
+    // The document reads source lines while it is written, and the file can
+    // be one of those sources. The file gets its new content at the commit.
+    stream_sarif(file, document)?
+        .commit()
+        .map_err(|error| SarifWriteFailure::write(&error))
+}
+
+/// Write the document to `target` and return the target when it has all bytes.
+fn stream_sarif<W: std::io::Write>(
+    target: W,
+    document: &impl serde::Serialize,
+) -> Result<W, SarifWriteFailure> {
+    let mut writer = std::io::BufWriter::new(target);
+    fallow_output::write_json(&mut writer, document, true)?;
+    writer
+        .into_inner()
+        .map_err(|error| SarifWriteFailure::write(error.error()))
 }
 
 fn parse_optional_section<T: serde::de::DeserializeOwned>(
@@ -655,11 +895,12 @@ fn annotate_saved_sarif_grouping(
 
 pub(super) fn envelope_rule_level_with_config(
     kind: EnvelopeKind,
+    envelope: &serde_json::Value,
     rule_id: &str,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<String> {
-    envelope_sarif_base_with_config(kind, root, report_config)
+    envelope_sarif_base_with_config(kind, envelope, root, report_config)
         .pointer("/runs/0/tool/driver/rules")
         .and_then(serde_json::Value::as_array)
         .into_iter()
@@ -732,20 +973,38 @@ pub fn note_saved_severity_fallback(
     );
 }
 
-pub(super) fn saved_report_rules(root: &Path, report_config: ConfigFlags<'_>) -> RulesConfig {
-    report_config
+/// The rules that set the levels of a saved report.
+///
+/// Production mode turns the dev and optional dependency rules off after the
+/// config loads. The config of the project does not show a `--production` run,
+/// so the saved dead-code section states it.
+pub(super) fn saved_report_rules(
+    envelope: &serde_json::Value,
+    root: &Path,
+    report_config: ConfigFlags<'_>,
+) -> RulesConfig {
+    let mut rules = report_config
         .explicit(root)
         .or_else(|| report_config.discovered(root))
         .map(|config| config.rules)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let production = ["/production", "/check/production", "/dead_code/production"]
+        .into_iter()
+        .any(|pointer| envelope.pointer(pointer) == Some(&serde_json::Value::Bool(true)));
+    if production {
+        rules.unused_dev_dependencies = Severity::Off;
+        rules.unused_optional_dependencies = Severity::Off;
+    }
+    rules
 }
 
 fn envelope_sarif_base_with_config(
     kind: EnvelopeKind,
+    envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> serde_json::Value {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             api_sarif_document(&AnalysisResults::default(), root, &rules)
@@ -844,7 +1103,7 @@ fn envelope_type_aware(envelope: &serde_json::Value) -> Option<&serde_json::Valu
 /// Resolves the owner of a result from its URI.
 fn owner_of_uri(resolver: &OwnershipResolver) -> impl Fn(&str) -> String + '_ {
     |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
+        let decoded = fallow_output::decode_sarif_uri(uri);
         grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
     }
 }
@@ -1414,6 +1673,207 @@ mod tests {
                     .expect("SARIF runs must be an array")
                     .is_empty()
             );
+        }
+    }
+
+    #[test]
+    fn saved_audit_sarif_emits_zero_result_runs_for_empty_audit_summary() {
+        let root = tempfile::tempdir().expect("root");
+        let empty_all = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&empty_all, root.path(), ConfigFlags::default())
+            .expect("empty audit SARIF");
+        let ids: Vec<&str> = sarif["runs"]
+            .as_array()
+            .expect("runs")
+            .iter()
+            .map(|run| {
+                assert_eq!(run["tool"]["driver"]["name"], "fallow");
+                assert_eq!(run["results"], serde_json::json!([]));
+                run["automationDetails"]["id"].as_str().expect("id")
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                fallow_output::SARIF_CATEGORY_AUDIT_DEAD_CODE,
+                fallow_output::SARIF_CATEGORY_AUDIT_DUPLICATION,
+                fallow_output::SARIF_CATEGORY_AUDIT_HEALTH,
+            ]
+        );
+
+        let empty_duplication_only = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "dead_code_skipped": true,
+                "complexity_skipped": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let dup_only =
+            saved_audit_sarif(&empty_duplication_only, root.path(), ConfigFlags::default())
+                .expect("duplication-only empty audit SARIF");
+        let runs = dup_only["runs"].as_array().expect("runs");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0]["automationDetails"]["id"],
+            fallow_output::SARIF_CATEGORY_AUDIT_DUPLICATION
+        );
+        assert_eq!(runs[0]["results"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn saved_audit_sarif_rejects_skipped_inconsistent_or_malformed_empty_fallback() {
+        let root = tempfile::tempdir().expect("root");
+        let base_summary = || {
+            serde_json::json!({
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            })
+        };
+
+        // Skipped shallow-clone comparison must not synthesize clean runs.
+        let skipped = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "gate_outcomes": {
+                "audit-verdict": { "status": "skipped", "enforced": true }
+            },
+            "summary": base_summary(),
+        });
+        let sarif = saved_audit_sarif(&skipped, root.path(), ConfigFlags::default())
+            .expect("skipped audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Failed or non-zero-file envelope missing sections must not synthesize clean runs.
+        let inconsistent = serde_json::json!({
+            "command": "audit",
+            "verdict": "fail",
+            "changed_files_count": 1,
+            "summary": {
+                "dead_code_findings": 1,
+                "dead_code_has_errors": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&inconsistent, root.path(), ConfigFlags::default())
+            .expect("inconsistent audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Malformed skip flag string must not coerce to false and fabricate a clean run.
+        let malformed_skip = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "dead_code_skipped": "true",
+                "duplication_skipped": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&malformed_skip, root.path(), ConfigFlags::default())
+            .expect("malformed skip audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Legacy diff-risk-only report keeps its diff-risk run without adding other categories.
+        let diff_risk_only = serde_json::json!({
+            "command": "audit",
+            "verdict": "warn",
+            "changed_files_count": 1,
+            "summary": base_summary(),
+            "diff_risk": {
+                "findings": [{
+                    "rule": "weakened-test",
+                    "severity": "warn",
+                    "path": "src/index.test.ts",
+                    "line": 3,
+                    "message": "Test weakened",
+                    "evidence": "xit",
+                    "introduced": true,
+                    "actions": []
+                }]
+            }
+        });
+        let sarif = saved_audit_sarif(&diff_risk_only, root.path(), ConfigFlags::default())
+            .expect("diff-risk-only audit SARIF");
+        let runs = sarif["runs"].as_array().expect("runs");
+        assert_eq!(runs.len(), 1, "{sarif}");
+        assert_eq!(
+            runs[0]["automationDetails"]["id"],
+            fallow_output::SARIF_CATEGORY_AUDIT_DIFF_RISK
+        );
+    }
+
+    /// Takes a number of bytes and then fails, as a pipe with a closed reader.
+    struct ClosingPipe {
+        left: usize,
+    }
+
+    impl std::io::Write for ClosingPipe {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            let taken = data.len().min(self.left);
+            self.left -= taken;
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The class of a failure must not depend on the buffer that holds the
+    /// bytes at that moment. The short document leaves the serializer in one
+    /// write, the long one in several.
+    #[test]
+    fn a_sarif_write_that_fails_early_or_late_is_a_write_failure() {
+        let path = Path::new("out.sarif");
+        let expected = SarifWriteFailure::write(&std::io::ErrorKind::BrokenPipe.into());
+        for entries in [3_000, 20_000] {
+            let document = vec!["finding"; entries];
+            let size = stream_sarif(Vec::new(), &document)
+                .ok()
+                .expect("write to memory")
+                .len();
+            for left in [size - 1, size / 2, 0] {
+                let failure = stream_sarif(ClosingPipe { left }, &document)
+                    .err()
+                    .expect("the pipe closes before the end");
+                assert_eq!(failure.reason(), "write-failed", "{left} of {size} bytes");
+                assert_eq!(failure.message(path), expected.message(path));
+            }
         }
     }
 }

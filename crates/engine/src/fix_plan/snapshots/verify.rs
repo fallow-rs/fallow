@@ -4,28 +4,40 @@
 //! file and compares the facts of the text before and after the edits (see
 //! [`crate::post_edit`]). It also checks that each export that the
 //! edits remove is an export that the analysis found unused, and that no kept
-//! re-export of another file still reads it. The check drops each group of
+//! re-export or import of another file still names it. The check drops each group of
 //! edits that fails, and keeps the other groups of the file. A file that the
 //! check cannot parse before the edit keeps all its text. When the kept groups
 //! remove the last `import` or `export` statement of a file, the check marks
 //! the file, and the rewrite adds `export {};` so that the file stays a
 //! module.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use crate::module_graph::NamedReExport;
+use crate::module_graph::{NamedImport, NamedReExport};
 use crate::post_edit::{PostEditViolation, SourceFacts, checks_file};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{SourceEdit, SourceSnapshot, SourceSnapshots, apply_edits};
 
+/// The names of unused value and type exports by absolute path.
+#[derive(Default)]
+pub struct UnusedExportNames {
+    /// Unused value export names, by absolute path.
+    pub values: FxHashMap<PathBuf, FxHashSet<String>>,
+    /// Unused type-only export names, by absolute path.
+    pub types: FxHashMap<PathBuf, FxHashSet<String>>,
+}
+
 /// The analysis facts that the cross-file part of the check reads.
 pub struct PostEditInput<'a> {
     /// The names of the exports that the analysis found unused, by absolute
-    /// path. An edit may remove only these exports.
-    pub unused_exports: &'a FxHashMap<PathBuf, FxHashSet<String>>,
+    /// path and namespace. An edit may remove only these exports.
+    pub unused_exports: &'a UnusedExportNames,
     /// Every named re-export of the project.
     pub re_exports: &'a [NamedReExport],
+    /// The named and default imports of the files with unused exports.
+    pub imports: &'a [NamedImport],
 }
 
 /// One group of edits that the check dropped.
@@ -50,27 +62,77 @@ struct FileCheck {
     lines: Vec<Vec<usize>>,
     /// True for each group that passes the check, by position in `groups`.
     accepted: Vec<bool>,
-    /// The exports of the text with the accepted groups applied.
-    exports: FxHashSet<String>,
-    /// True when the text with the accepted groups applied is a module.
-    is_module: bool,
+    /// The text with the accepted groups applied.
+    now: TextNow,
+    /// The text with every queued group applied.
+    planned: TextNow,
     /// The position of each dropped group, with the violation.
     dropped: Vec<(usize, PostEditViolation)>,
 }
 
-/// The exports of each checked file with its accepted groups applied.
-type ExportsNow = FxHashMap<PathBuf, FxHashSet<String>>;
+/// The facts of one file text that the check of the other files reads.
+#[derive(Clone, Default)]
+struct TextNow {
+    exports: FxHashSet<String>,
+    value_exports: FxHashSet<String>,
+    type_exports: FxHashSet<String>,
+    /// The local names of the import bindings.
+    imports: FxHashSet<String>,
+    is_module: bool,
+}
 
-/// The re-exports that read each `(source path, imported name)`.
-type ReExportIndex<'a> = FxHashMap<(&'a Path, &'a str), Vec<&'a NamedReExport>>;
+impl TextNow {
+    fn of(facts: &SourceFacts) -> Self {
+        Self {
+            exports: facts.exports().clone(),
+            value_exports: facts.value_exports().clone(),
+            type_exports: facts.type_exports().clone(),
+            imports: facts.import_locals().cloned().collect(),
+            is_module: facts.is_module(),
+        }
+    }
+}
 
-impl SourceSnapshots {
-    /// Check the queued edits of each file, drop each group that fails, and
-    /// return the dropped groups.
-    pub(crate) fn check_edits(&mut self, input: &PostEditInput<'_>) -> Vec<DroppedEdit> {
-        let mut re_exports: ReExportIndex<'_> = FxHashMap::default();
+/// Each checked file, by path.
+type FilesNow = FxHashMap<PathBuf, FileNow>;
+
+/// The text of a checked file with the accepted groups, and with all groups.
+struct FileNow {
+    accepted: TextNow,
+    planned: TextNow,
+}
+
+/// What the edits of a file remove of one export name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemovedName {
+    /// The file no longer exports the name. No reader may stay.
+    Whole,
+    /// The file still exports a value or a type with this name. A reader can
+    /// name the one that stays, so only a reader whose removal the check
+    /// dropped counts: the plan removed it together with this export.
+    OneNamespace,
+}
+
+/// The re-exports and imports that name each `(source path, export name)`.
+#[derive(Default)]
+struct ReaderIndex<'a> {
+    re_exports: FxHashMap<(&'a Path, &'a str), Vec<&'a NamedReExport>>,
+    imports: FxHashMap<(&'a Path, &'a str), Vec<&'a NamedImport>>,
+    /// The files whose exports each file names.
+    sources: FxHashMap<&'a Path, FxHashSet<&'a Path>>,
+}
+
+impl<'a> ReaderIndex<'a> {
+    fn new(input: &PostEditInput<'a>) -> Self {
+        let mut index = Self::default();
         for re_export in input.re_exports {
-            re_exports
+            index
+                .sources
+                .entry(re_export.path.as_path())
+                .or_default()
+                .insert(re_export.source_path.as_path());
+            index
+                .re_exports
                 .entry((
                     re_export.source_path.as_path(),
                     re_export.imported_name.as_str(),
@@ -78,8 +140,70 @@ impl SourceSnapshots {
                 .or_default()
                 .push(re_export);
         }
+        for import in input.imports {
+            index
+                .sources
+                .entry(import.path.as_path())
+                .or_default()
+                .insert(import.source_path.as_path());
+            index
+                .imports
+                .entry((import.source_path.as_path(), import.imported_name.as_str()))
+                .or_default()
+                .push(import);
+        }
+        index
+    }
+
+    /// Whether a kept re-export or a kept import names the removed export
+    /// `name` of the file at `path`. `after` holds the exports that stay in
+    /// this file. A file without an entry in `files_now` has no edit.
+    fn names_removed_export(
+        &self,
+        (path, name): (&Path, &str),
+        removed: RemovedName,
+        after: &ExportSets<'_>,
+        files_now: &FilesNow,
+    ) -> bool {
+        let stays = |reader: &Path, names: fn(&TextNow) -> &FxHashSet<String>, local: &String| {
+            let now = files_now.get(reader);
+            match removed {
+                RemovedName::Whole => now.is_none_or(|now| names(&now.accepted).contains(local)),
+                RemovedName::OneNamespace => now.is_some_and(|now| {
+                    names(&now.accepted).contains(local) && !names(&now.planned).contains(local)
+                }),
+            }
+        };
+        let re_exported = self.re_exports.get(&(path, name)).is_some_and(|readers| {
+            readers.iter().any(|re_export| {
+                if removed == RemovedName::Whole && re_export.path == path {
+                    after.all.contains(&re_export.exported_name)
+                } else {
+                    stays(
+                        &re_export.path,
+                        |now| &now.exports,
+                        &re_export.exported_name,
+                    )
+                }
+            })
+        });
+        re_exported
+            || self.imports.get(&(path, name)).is_some_and(|readers| {
+                readers.iter().any(|import| {
+                    import.path != path
+                        && stays(&import.path, |now| &now.imports, &import.local_name)
+                })
+            })
+    }
+}
+
+impl SourceSnapshots {
+    /// Check the queued edits of each file, drop each group that fails, and
+    /// return the dropped groups.
+    pub(crate) fn check_edits(&mut self, input: &PostEditInput<'_>) -> Vec<DroppedEdit> {
+        let readers = ReaderIndex::new(input);
         let (mut checks, unchecked) = self.file_checks();
-        self.settle_exports(&mut checks, input.unused_exports, &re_exports);
+        self.settle_exports(&mut checks, input.unused_exports, &readers);
         self.take_dropped(checks, unchecked)
     }
 
@@ -113,48 +237,86 @@ impl SourceSnapshots {
                     .collect(),
                 accepted: vec![true; groups.len()],
                 groups,
-                exports: FxHashSet::default(),
-                is_module: true,
+                now: TextNow::default(),
+                planned: TextNow::default(),
                 dropped: Vec::new(),
             };
             check.settle(snapshot, |_, _| Ok(()));
+            check.planned = if check.dropped.is_empty() {
+                check.now.clone()
+            } else {
+                planned_text(path, snapshot)
+            };
             checks.push(check);
         }
         (checks, unchecked)
     }
 
-    /// Drop the groups that remove an export in use, until no file changes.
+    /// Drop the groups that remove an export in use. A drop in one file can
+    /// restore an import or a re-export, so the files that it names get a new
+    /// check.
     fn settle_exports(
         &self,
         checks: &mut [FileCheck],
-        unused_exports: &FxHashMap<PathBuf, FxHashSet<String>>,
-        re_exports: &ReExportIndex<'_>,
+        unused_exports: &UnusedExportNames,
+        readers: &ReaderIndex<'_>,
     ) {
-        let mut exports_now: ExportsNow = checks
+        let mut files_now: FilesNow = checks
             .iter()
-            .map(|check| (check.path.clone(), check.exports.clone()))
-            .collect();
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for check in checks.iter_mut() {
-                let snapshot = &self.by_path[&check.path];
-                let path = check.path.clone();
-                let exports_check = |before: &FxHashSet<String>, after: &FxHashSet<String>| {
-                    removed_exports_are_unused(
-                        &path,
-                        (before, after),
-                        unused_exports,
-                        re_exports,
-                        &exports_now,
-                    )
+            .map(|check| {
+                let file = FileNow {
+                    accepted: check.now.clone(),
+                    planned: check.planned.clone(),
                 };
-                if exports_check(check.before.exports(), &check.exports).is_ok() {
-                    continue;
-                }
-                check.settle(snapshot, exports_check);
-                exports_now.insert(path, check.exports.clone());
-                changed = true;
+                (check.path.clone(), file)
+            })
+            .collect();
+        let positions: FxHashMap<PathBuf, usize> = checks
+            .iter()
+            .enumerate()
+            .map(|(position, check)| (check.path.clone(), position))
+            .collect();
+        let mut queue: VecDeque<usize> = (0..checks.len()).collect();
+        let mut queued = vec![true; checks.len()];
+        while let Some(position) = queue.pop_front() {
+            queued[position] = false;
+            let check = &mut checks[position];
+            let snapshot = &self.by_path[&check.path];
+            let path = check.path.clone();
+            let exports_check = |before: &SourceFacts, after: &ExportSets<'_>| {
+                removed_exports_are_unused(
+                    &path,
+                    before,
+                    after,
+                    unused_exports,
+                    readers,
+                    &files_now,
+                )
+            };
+            let current = ExportSets {
+                all: &check.now.exports,
+                values: &check.now.value_exports,
+                types: &check.now.type_exports,
+            };
+            if exports_check(&check.before, &current).is_ok() {
+                continue;
+            }
+            check.settle(snapshot, exports_check);
+            if let Some(file) = files_now.get_mut(&path) {
+                file.accepted = check.now.clone();
+            }
+            let mut affected: Vec<usize> = readers
+                .sources
+                .get(path.as_path())
+                .into_iter()
+                .flatten()
+                .filter_map(|source| positions.get(*source).copied())
+                .filter(|source| !queued[*source])
+                .collect();
+            affected.sort_unstable();
+            for source in affected {
+                queued[source] = true;
+                queue.push_back(source);
             }
         }
     }
@@ -184,7 +346,7 @@ impl SourceSnapshots {
             let Some(snapshot) = self.by_path.get_mut(&check.path) else {
                 continue;
             };
-            snapshot.module_marker = check.before.is_module() && !check.is_module;
+            snapshot.module_marker = check.before.is_module() && !check.now.is_module;
             for (position, violation) in check.dropped {
                 let group = check.groups[position];
                 snapshot.edits.retain(|(number, _)| *number != group);
@@ -199,27 +361,38 @@ impl SourceSnapshots {
     }
 }
 
+/// Borrowed export sets of a checked file after edits.
+struct ExportSets<'a> {
+    all: &'a FxHashSet<String>,
+    values: &'a FxHashSet<String>,
+    types: &'a FxHashSet<String>,
+}
+
 impl FileCheck {
     /// Keep the accepted groups when they pass together. Otherwise split
     /// them in halves until each failing group is alone, and drop it. After
     /// [`MAX_BISECT_RUNS`] checks, each group of a failing half goes without
     /// more splits. Then drop each accepted group that shares a line with a
     /// dropped group, so that each line of the fix output belongs to written
-    /// edits only. `extra` gets the exports before and after the edits.
+    /// edits only. `extra` gets the facts before and the exports after the edits.
     fn settle(
         &mut self,
         snapshot: &SourceSnapshot,
-        extra: impl Fn(&FxHashSet<String>, &FxHashSet<String>) -> Result<(), PostEditViolation>,
+        extra: impl Fn(&SourceFacts, &ExportSets<'_>) -> Result<(), PostEditViolation>,
     ) {
         let run = |mask: &[bool]| {
             let facts = evaluate(&self.path, &self.before, snapshot, &self.groups, mask)?;
-            extra(self.before.exports(), facts.exports())?;
+            let sets = ExportSets {
+                all: facts.exports(),
+                values: facts.value_exports(),
+                types: facts.type_exports(),
+            };
+            extra(&self.before, &sets)?;
             Ok::<SourceFacts, PostEditViolation>(facts)
         };
         let failure = match run(&self.accepted) {
             Ok(facts) => {
-                self.exports.clone_from(facts.exports());
-                self.is_module = facts.is_module();
+                self.now = TextNow::of(&facts);
                 return;
             }
             Err(violation) => violation,
@@ -241,8 +414,7 @@ impl FileCheck {
         self.drop_shared_lines(&mut mask, &mut dropped);
         match run(&mask) {
             Ok(facts) => {
-                self.exports.clone_from(facts.exports());
-                self.is_module = facts.is_module();
+                self.now = TextNow::of(&facts);
             }
             Err(violation) => {
                 for (position, accepted) in mask.iter_mut().enumerate() {
@@ -251,8 +423,7 @@ impl FileCheck {
                         dropped.push((position, violation.clone()));
                     }
                 }
-                self.exports.clone_from(self.before.exports());
-                self.is_module = self.before.is_module();
+                self.now = TextNow::of(&self.before);
             }
         }
         self.accepted = mask;
@@ -341,6 +512,20 @@ fn bisect(
     bisect(half(right), (mask, dropped, budget), run);
 }
 
+/// The text of a file with every queued edit applied, without a check. Empty
+/// when that text does not parse.
+fn planned_text(path: &Path, snapshot: &SourceSnapshot) -> TextNow {
+    let edits: Vec<SourceEdit> = snapshot
+        .edits
+        .iter()
+        .map(|(_, edit)| edit.clone())
+        .collect();
+    let text = apply_edits(&snapshot.content, snapshot.meta.line_ending, edits);
+    SourceFacts::collect(path, &text)
+        .map(|facts| TextNow::of(&facts))
+        .unwrap_or_default()
+}
+
 /// The distinct group numbers of the queued edits, in queue order.
 fn group_numbers(snapshot: &SourceSnapshot) -> Vec<usize> {
     let mut groups: Vec<usize> = snapshot.edits.iter().map(|(group, _)| *group).collect();
@@ -392,34 +577,60 @@ fn removes_its_range(edit: &SourceEdit) -> bool {
         .all(|byte| byte == b';' || byte.is_ascii_whitespace())
 }
 
-/// Check that each export that the edits remove is unused, and that no kept
-/// re-export reads it. `exports` holds the exports before and after the edits.
+/// Check that each export that the edits remove is unused in its namespace,
+/// and that no kept re-export or import names it.
 fn removed_exports_are_unused(
     path: &Path,
-    (before, after): (&FxHashSet<String>, &FxHashSet<String>),
-    unused_exports: &FxHashMap<PathBuf, FxHashSet<String>>,
-    re_exports: &ReExportIndex<'_>,
-    exports_now: &ExportsNow,
+    before: &SourceFacts,
+    after: &ExportSets<'_>,
+    unused_exports: &UnusedExportNames,
+    readers: &ReaderIndex<'_>,
+    files_now: &FilesNow,
 ) -> Result<(), PostEditViolation> {
-    let unused = unused_exports.get(path);
-    let mut removed: Vec<&String> = before.difference(after).collect();
+    let unused_values = unused_exports.values.get(path);
+    let unused_types = unused_exports.types.get(path);
+    let mut removed_values: Vec<&String> =
+        before.value_exports().difference(after.values).collect();
+    removed_values.sort();
+    if let Some(name) = removed_values
+        .into_iter()
+        .find(|name| !unused_values.is_some_and(|names| names.contains(*name)))
+    {
+        return Err(PostEditViolation::ExportInUse { name: name.clone() });
+    }
+    let mut removed_types: Vec<&String> = before.type_exports().difference(after.types).collect();
+    removed_types.sort();
+    if let Some(name) = removed_types.into_iter().find(|name| {
+        let in_types = unused_types.is_some_and(|names| names.contains(*name));
+        let in_values = unused_values.is_some_and(|names| names.contains(*name));
+        if before.value_exports().contains(*name) {
+            !in_types
+        } else {
+            !in_types && !in_values
+        }
+    }) {
+        return Err(PostEditViolation::ExportInUse { name: name.clone() });
+    }
+    let restored_reader = before
+        .value_exports()
+        .difference(after.values)
+        .chain(before.type_exports().difference(after.types))
+        .filter(|name| after.all.contains(*name))
+        .filter(|name| {
+            readers.names_removed_export((path, name), RemovedName::OneNamespace, after, files_now)
+        })
+        .min();
+    if let Some(name) = restored_reader {
+        return Err(PostEditViolation::ExportInUse { name: name.clone() });
+    }
+    let mut removed: Vec<&String> = before.exports().difference(after.all).collect();
     removed.sort();
     for name in removed {
-        let found_unused = unused.is_some_and(|names| names.contains(name));
-        let re_exported = re_exports
-            .get(&(path, name.as_str()))
-            .is_some_and(|readers| {
-                readers.iter().any(|re_export| {
-                    if re_export.path == path {
-                        after.contains(&re_export.exported_name)
-                    } else {
-                        exports_now
-                            .get(&re_export.path)
-                            .is_none_or(|exports| exports.contains(&re_export.exported_name))
-                    }
-                })
-            });
-        if !found_unused || re_exported {
+        let found_unused = unused_values.is_some_and(|names| names.contains(name))
+            || unused_types.is_some_and(|names| names.contains(name));
+        if !found_unused
+            || readers.names_removed_export((path, name), RemovedName::Whole, after, files_now)
+        {
             return Err(PostEditViolation::ExportInUse { name: name.clone() });
         }
     }
@@ -459,21 +670,28 @@ fn group_lines(snapshot: &SourceSnapshot, line_starts: &[usize], group: usize) -
 }
 
 /// The names of the value and type exports that the analysis found unused,
-/// by absolute path.
-pub fn unused_export_names(
-    results: &fallow_types::results::AnalysisResults,
-) -> FxHashMap<PathBuf, FxHashSet<String>> {
-    let mut names: FxHashMap<PathBuf, FxHashSet<String>> = FxHashMap::default();
-    let exports = results
-        .unused_exports
-        .iter()
-        .map(|finding| &finding.export)
-        .chain(results.unused_types.iter().map(|finding| &finding.export));
-    for export in exports {
+/// separated by namespace and keyed by absolute path. The namespace comes from
+/// the declaration, not from the report section: `effect.schemaExportsAsTypes`
+/// reports a schema value as an unused type.
+pub fn unused_export_names(results: &fallow_types::results::AnalysisResults) -> UnusedExportNames {
+    let mut names = UnusedExportNames::default();
+    for finding in &results.unused_exports {
         names
-            .entry(export.path.clone())
+            .values
+            .entry(finding.export.path.clone())
             .or_default()
-            .insert(export.export_name.clone());
+            .insert(finding.export.export_name.clone());
+    }
+    for finding in &results.unused_types {
+        let namespace = if finding.export.is_type_only {
+            &mut names.types
+        } else {
+            &mut names.values
+        };
+        namespace
+            .entry(finding.export.path.clone())
+            .or_default()
+            .insert(finding.export.export_name.clone());
     }
     names
 }

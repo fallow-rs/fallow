@@ -43,6 +43,9 @@ pub const DUPLICATE_TEST_IDS_CODE: &str = "duplicate-test-ids";
 /// The code of the run finding for tests that the dry run skipped or marked as
 /// todo, in a test file of the plan. Such a test checks nothing.
 pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
+/// The code of the run finding for a run whose tests failed with no active
+/// mutant after they passed in the dry run.
+pub const UNRELIABLE_BASELINE_CODE: &str = "unreliable-baseline";
 
 crate::wire::report_version!(MutationSchemaVersion);
 
@@ -504,11 +507,12 @@ pub struct MutantResult {
     pub retried: bool,
     /// True when the mutant is `survived` or `timeout` and got no retry,
     /// because the time budget ended first. Its status comes from one run,
-    /// so a slow or flaky first run can give it.
+    /// so a slow or flaky first run can give it. Also true for a `killed`
+    /// mutant whose killing test is doubtful, when the kill got no repeat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unretried: bool,
     /// The runs that gave the status of a `retried` mutant: the first run,
-    /// then the retry. Absent when the mutant got no retry, and absent for a
+    /// then each later run. Absent when the mutant got no retry, and absent for a
     /// `cached` mutant. Each duration is evidence of one run, so no
     /// fingerprint or baseline comparison uses this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -970,7 +974,7 @@ pub struct MutationRunFinding {
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
     /// `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
-    /// `worktree-changed` or `worktree-check-failed`.
+    /// `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
     pub code: String,
     /// A description.
     pub message: String,
@@ -1323,7 +1327,8 @@ pub struct MutationReport {
     pub mutants: Vec<MutantResult>,
     /// The results per enclosing function, by file and line.
     pub functions: Vec<MutationFunctionResult>,
-    /// True when the project has no test files.
+    /// True when Fallow found no test files. When the project has tests, set
+    /// `mutation.runner`, or name the test files in a `package.json` script.
     pub no_test_files: bool,
     /// The tests and test files that failed with no active mutant.
     pub baseline_failures: Vec<MutationBaselineFailure>,
@@ -1702,7 +1707,8 @@ pub struct MutationPlanOutput {
     pub files: Vec<MutationPlanFile>,
     /// The union of the static test files, sorted.
     pub test_files: Vec<String>,
-    /// True when the project has no test files.
+    /// True when Fallow found no test files. When the project has tests, set
+    /// `mutation.runner`, or name the test files in a `package.json` script.
     pub no_test_files: bool,
     /// True when the plan applied the `framework-config` and
     /// `build-tool-only` prune rules.

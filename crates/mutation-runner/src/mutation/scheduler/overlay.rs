@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::super::overlay_file::OverlayFile;
 use super::super::protocol::{
     AdoptRequest, AdoptedTest, DryRunResult, LinkFault, Ready, Request, Response, RunRequest,
-    RunResult, RunStatus, TestStatus,
+    RunResult, RunStatus, SharedPass, TestStatus,
 };
 use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::stored::{CachedResult, overlay_entry_id};
@@ -231,7 +231,7 @@ pub(super) fn run_overlay_pass(
 
 /// Static test files reaching `file` for overlay runs. Uses
 /// `overlay_file_test_files` when present and falls back to `file_test_files`.
-fn static_test_files_for<'a>(plan: &'a SchedulePlan, file: &str) -> &'a [String] {
+pub(super) fn static_test_files_for<'a>(plan: &'a SchedulePlan, file: &str) -> &'a [String] {
     plan.overlay_file_test_files
         .get(file)
         .or_else(|| plan.file_test_files.get(file))
@@ -1084,7 +1084,7 @@ fn execute_adopted_attempt(
         bail: true,
         worker_mode: None,
         confirm_reused_kills: false,
-        isolate_passing_batches: false,
+        shared_pass: SharedPass::Unconfirmed,
     });
     let run_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
     match link.request_until(&run_req, watchdog, run_deadline) {

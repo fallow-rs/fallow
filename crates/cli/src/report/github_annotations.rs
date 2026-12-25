@@ -21,8 +21,9 @@ use serde_json::Value;
 use crate::report::ci::pr_comment::MutationSurface;
 
 use super::github::{
-    Annotation, AnnotationLevel, PackageManager, RenderOptions, arr, b, budget_notice, fmt_num,
-    num, one_based_col, render_annotation, resolve_render_options, s, sort_annotations, u,
+    Annotation, AnnotationLevel, PackageManager, RenderOptions, arr, b, budget_notice,
+    escape_message, escape_property, fmt_num, num, one_based_col, render_annotation,
+    resolve_render_options, s, sort_annotations, u,
 };
 use crate::report::sink::outln;
 
@@ -100,6 +101,7 @@ pub(crate) fn print_annotations_with_mutation(
     if !rendered.is_empty() {
         outln!("{rendered}");
     }
+    crate::report::sink::mark_rendered();
     ExitCode::SUCCESS
 }
 
@@ -115,25 +117,9 @@ fn mutation_run_notice_line(view: &MutationCiView) -> Option<String> {
     };
     Some(format!(
         "::{command} title={}::{}",
-        escape_workflow_property(notice.title),
-        escape_workflow_message(&notice.message)
+        escape_property(notice.title),
+        escape_message(&notice.message)
     ))
-}
-
-/// The message escaping of [`super::github`]: `%`, CR and LF. A line break
-/// in an untrusted message must not start a second workflow command.
-fn escape_workflow_message(text: &str) -> String {
-    text.replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
-}
-
-/// The property escaping of [`super::github`]: the message escaping, plus `,`
-/// and `:`.
-fn escape_workflow_property(text: &str) -> String {
-    escape_workflow_message(text)
-        .replace(',', "%2C")
-        .replace(':', "%3A")
 }
 
 /// Pure renderer: collect per-kind annotations, sort most-severe-first

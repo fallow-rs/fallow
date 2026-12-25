@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
+import { readRegularFile } from "./regular-file.mjs";
 
 const pathWithin = (root, candidate) =>
   candidate === root || candidate.startsWith(`${root}${path.sep}`);
@@ -10,7 +11,7 @@ const packageAt = (directory) => {
   const packageFile = path.join(directory, "package.json");
   if (!existsSync(packageFile)) return undefined;
   try {
-    return { root: directory, json: JSON.parse(readFileSync(packageFile, "utf8")) };
+    return { root: directory, json: JSON.parse(readRegularFile(packageFile, "utf8")) };
   } catch {
     return { root: directory, json: {} };
   }

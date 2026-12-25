@@ -484,7 +484,7 @@ pub fn serialize_inspect_json_output(
     output: InspectOutput,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let mut value = serialize_named_json_output(output, "inspect_target")?;
+    let mut value = serialize_named_json_output(output, "inspect-target")?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }
@@ -608,7 +608,7 @@ mod tests {
         let value = serialize_inspect_json_output(output, Some("run-inspect"))
             .expect("inspect output should serialize");
 
-        assert_eq!(value["kind"], "inspect_target");
+        assert_eq!(value["kind"], "inspect-target");
         assert_eq!(
             value["_meta"]["telemetry"]["analysis_run_id"],
             "run-inspect"

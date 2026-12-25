@@ -83,12 +83,12 @@ fn programmatic_audit_reports_unmatched_config_patterns_like_the_cli() {
         unmatched_entries(&report),
         vec![
             (
-                "ignore-findings-pattern-unmatched".to_owned(),
-                "src/hiden.ts".to_owned()
-            ),
-            (
                 "ignore-dependencies-glob-unmatched".to_owned(),
                 "@acm/*".to_owned()
+            ),
+            (
+                "ignore-findings-pattern-unmatched".to_owned(),
+                "src/hiden.ts".to_owned()
             ),
         ],
         "{:#}",

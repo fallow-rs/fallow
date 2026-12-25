@@ -10,7 +10,9 @@ const GATE_TEMPLATE: &str = include_str!("../../src/setup_hooks/fallow-gate.sh")
 /// The gate script as a project-scope install writes it.
 fn project_gate() -> String {
     GATE_TEMPLATE
+        .replace("@@FALLOW_INSTALLER_VERSION@@", env!("CARGO_PKG_VERSION"))
         .replace("@@FALLOW_GATE_SCOPE@@", "project")
+        .replace("@@FALLOW_GATE_EVENT@@", "PreToolUse")
         .replace("@@FALLOW_GATE_BIN@@", "")
         .replace("@@FALLOW_GATE_STRICT@@", "")
 }

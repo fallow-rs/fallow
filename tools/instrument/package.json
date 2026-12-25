@@ -1,0 +1,68 @@
+{
+  "name": "@fallow-cli/instrument",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Istanbul-compatible coverage instrumentation for JavaScript and TypeScript, with optional wall-time sampling per function.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "fallow",
+    "coverage",
+    "instrumentation",
+    "istanbul",
+    "javascript",
+    "typescript",
+    "napi"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fallow-rs/fallow.git",
+    "directory": "tools/instrument"
+  },
+  "homepage": "https://github.com/fallow-rs/fallow/tree/main/tools/instrument#readme",
+  "funding": "https://github.com/sponsors/fallow-rs",
+  "bugs": {
+    "url": "https://github.com/fallow-rs/fallow/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "napi": {
+    "binaryName": "instrument",
+    "packageName": "@fallow-cli/instrument",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+      "aarch64-pc-windows-msvc",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --release --platform",
+    "build:debug": "napi build --platform",
+    "test": "node --test test/*.test.mjs scripts/*.test.mjs",
+    "test:bun": "bun --preload ./test/bun/preload.mjs ./test/bun/main.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.12.0",
+    "oxc-coverage-instrument": "0.24.0"
+  }
+}

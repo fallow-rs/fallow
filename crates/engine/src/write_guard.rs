@@ -596,8 +596,8 @@ fn create_checked(
 /// # Errors
 ///
 /// Returns the errors of [`create_file`], with `PermissionDenied` when the
-/// final component is a symlink or the file is read-only, and a write or
-/// rename error as [`WriteFailure::File`].
+/// final component is a symlink or the user cannot write the file, and a write,
+/// sync or rename error as [`WriteFailure::File`].
 pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result<(), WriteFailure> {
     let (absolute, scope) = absolute_and_scope(path, target);
     let resolved = match check_target(path, &absolute, scope)? {
@@ -632,6 +632,14 @@ pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result
                 path.display()
             ),
         )));
+    }
+    // The mode can also refuse only this user, for example `0464`.
+    #[cfg(unix)]
+    if resolved.exists() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&resolved)
+            .map_err(WriteFailure::File)?;
     }
     fallow_io::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
 }
@@ -934,13 +942,17 @@ mod tests {
         use super::{WriteTarget, replace_file};
 
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("baseline.json");
-        std::fs::write(&target, "old").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
-        replace_file(&target, b"new", WriteTarget::Path).unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
-        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        // The temp name of the longest name must still fit. The usual umask
+        // takes bits from 0666.
+        for (name, expected) in [("baseline.json", 0o600), (&"n".repeat(250), 0o666)] {
+            let target = dir.path().join(name);
+            std::fs::write(&target, "old").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(expected)).unwrap();
+            replace_file(&target, b"new", WriteTarget::Path).unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, expected);
+        }
 
         let real = dir.path().join("real.json");
         std::fs::write(&real, "real").unwrap();
@@ -952,9 +964,15 @@ mod tests {
 
         let protected = dir.path().join("protected.json");
         std::fs::write(&protected, "kept").unwrap();
-        std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o444)).unwrap();
-        assert!(replace_file(&protected, b"new", WriteTarget::Path).is_err());
-        assert_eq!(std::fs::read_to_string(&protected).unwrap(), "kept");
+        for refused in [0o444, 0o464] {
+            let mode = std::fs::Permissions::from_mode(refused);
+            std::fs::set_permissions(&protected, mode).unwrap();
+            assert!(
+                replace_file(&protected, b"new", WriteTarget::Path).is_err(),
+                "{refused:o}"
+            );
+            assert_eq!(std::fs::read_to_string(&protected).unwrap(), "kept");
+        }
     }
 
     /// macOS sets `TMPDIR` to a per-user folder, but a user who passes

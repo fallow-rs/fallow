@@ -13,21 +13,8 @@ const SERVER_WORKER_THREADS: usize = 2;
 /// an analysis worker. Each Tokio thread registers that stack, so a bounded
 /// parse of an ordinary file stays on the blocking thread.
 pub fn build_server_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    if !fallow_engine::programmatic::configure_global_analysis_pool(0) {
-        // The server still runs, and a small project still parses on the
-        // sized blocking thread. A large project can overflow the default
-        // pool, so say why.
-        #[expect(
-            clippy::print_stderr,
-            reason = "the tracing subscriber starts after the runtime"
-        )]
-        {
-            eprintln!(
-                "fallow-lsp: could not build the analysis thread pool; \
-                 parallel analysis keeps the default 2 MiB stack"
-            );
-        }
-    }
+    fallow_engine::thread_pool::try_init_rayon_pool(0)
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
     tokio::runtime::Builder::new_multi_thread()
         // The workers only move protocol messages and timers. Analysis runs
         // on the blocking threads and the Rayon pool, so two workers are

@@ -44,13 +44,13 @@ fn execute(
     UngroupedHealthSession::load(opts, &run)
         .and_then(|session| session.run_with_provider(opts, provider))
         .map_err(|error| match error {
-            fallow_engine::health::HealthError::Message { message, exit_code } => {
-                crate::error::emit_error(
-                    &message,
-                    crate::exit_codes::ErrorExitCode::passthrough(exit_code),
-                    opts.output,
-                )
-            }
+            fallow_engine::health::HealthError::Message {
+                message, exit_code, ..
+            } => crate::error::emit_error(
+                &message,
+                crate::exit_codes::ErrorExitCode::passthrough(exit_code),
+                opts.output,
+            ),
             fallow_engine::health::HealthError::Printed(code) => ExitCode::from(code),
         })
 }

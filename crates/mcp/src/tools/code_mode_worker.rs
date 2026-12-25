@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
 
+use crate::outside_config::ConfigArgument;
 use crate::root_scope::RootScope;
 use crate::scope::ServerScope;
 use serde::de::DeserializeOwned;
@@ -46,7 +47,7 @@ use super::code_mode_tools::CodeModeTool;
 use super::{
     BatchOutcome, CANCELLED_BY_CLIENT, HostDispatch, MAX_HOST_CALLS, PendingHostCall,
     SnippetLimits, dispatch_host_call, execute_code_mode_with, refuse_before_run,
-    run_batch_dispatches,
+    response_envelope, run_batch_dispatches,
 };
 
 #[path = "code_mode_heap.rs"]
@@ -436,11 +437,12 @@ impl ServerHost<'_> {
     fn call(
         &mut self,
         tool: &str,
-        params: serde_json::Value,
+        mut params: serde_json::Value,
         max_output_bytes: usize,
     ) -> Result<String, String> {
-        let tool = self.admit(tool, &params)?;
+        let tool = self.admit(tool, &mut params)?;
         self.spend(1)?;
+        let config = params.as_object().and_then(ConfigArgument::of);
         dispatch_host_call(
             &self.binary,
             tool,
@@ -449,14 +451,25 @@ impl ServerHost<'_> {
             self.request,
             max_output_bytes.min(self.max_output_bytes),
         )
+        .map_err(|error| self.redact(config.as_ref(), error))
+    }
+
+    /// `error` without the text of a config file outside the project.
+    fn redact(&self, config: Option<&ConfigArgument>, error: String) -> String {
+        match config {
+            Some(config) => config.redact(error, self.access.roots, self.cwd),
+            None => error,
+        }
     }
 
     fn batch(&mut self, calls: Vec<WireCall>, element_output_bytes: usize) -> Vec<WireOutcome> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
-        for (index, call) in calls.into_iter().enumerate() {
-            match self.admit(&call.tool, &call.params) {
+        let mut configs = Vec::with_capacity(calls.len());
+        for (index, mut call) in calls.into_iter().enumerate() {
+            match self.admit(&call.tool, &mut call.params) {
                 Ok(tool) => {
+                    configs.push(call.params.as_object().and_then(ConfigArgument::of));
                     pending.push(PendingHostCall {
                         key: index.to_string(),
                         tool,
@@ -464,7 +477,10 @@ impl ServerHost<'_> {
                     });
                     outcomes.push(None);
                 }
-                Err(error) => outcomes.push(Some(WireOutcome::failed(error))),
+                Err(error) => {
+                    configs.push(None);
+                    outcomes.push(Some(WireOutcome::failed(error)));
+                }
             }
         }
         if !pending.is_empty()
@@ -486,17 +502,21 @@ impl ServerHost<'_> {
             .into_iter()
             .enumerate()
             .map(|(index, outcome)| {
-                outcome
+                let mut outcome = outcome
                     .or_else(|| finished.remove(&index.to_string()).map(WireOutcome::from))
                     .unwrap_or_else(|| {
                         WireOutcome::failed("code mode batch host call did not complete".into())
-                    })
+                    });
+                outcome.result = outcome
+                    .result
+                    .map_err(|error| self.redact(configs[index].as_ref(), error));
+                outcome
             })
             .collect()
     }
 
     /// Resolve one host call and check that its tool and its root are allowed.
-    fn admit(&self, name: &str, params: &serde_json::Value) -> Result<CodeModeTool, String> {
+    fn admit(&self, name: &str, params: &mut serde_json::Value) -> Result<CodeModeTool, String> {
         let tool = CodeModeTool::resolve(name, params)?;
         if !self.access.tools.allows(tool.name()) {
             return Err(crate::scope::disabled_message(tool.name()));
@@ -647,9 +667,9 @@ pub fn run_code_mode_worker() -> ExitCode {
             Ok(start) if start.protocol == PROTOCOL_VERSION && start.version == BUILD_VERSION => {
                 start
             }
-            Ok(start) => return refuse_start(mismatch_message(start.protocol, &start.version)),
+            Ok(start) => return refuse_start(&mismatch_message(start.protocol, &start.version)),
             Err(err) => {
-                return refuse_start(format!(
+                return refuse_start(&format!(
                     "code mode snippet process got an invalid start ({err}); {RESTART_HINT}"
                 ));
             }
@@ -706,10 +726,17 @@ fn needs_replacement(peak: usize) -> bool {
     peak > REPLACE_ENGINE_PEAK_BYTES
 }
 
-fn refuse_start(error: String) -> ExitCode {
+/// Answer a start that this process cannot read or run. Its limits are not
+/// known, so the response has no `limits`.
+fn refuse_start(error: &str) -> ExitCode {
     let _ = send_to_server(&WorkerMessage::Done {
         ok: false,
-        output: error,
+        output: response_envelope(serde_json::json!({
+            "ok": false,
+            "error": error,
+            "calls": [],
+        }))
+        .to_string(),
         replace: true,
     });
     ExitCode::from(2)
@@ -874,6 +901,46 @@ mod tests {
         }
     }
 
+    /// The root check and the redaction of a config error must read the same
+    /// scope as the analysis.
+    #[test]
+    fn a_blank_scope_leaves_a_host_call_before_the_checks() {
+        let project = tempfile::tempdir().unwrap();
+        let server = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("package.json", r#"{"name":"blank"}"#),
+            (".fallowrc.json", r#"{"entry":5}"#),
+        ] {
+            std::fs::write(project.path().join(file), text).unwrap();
+        }
+        let roots = RootScope::for_listed(Some(&[project.path().to_path_buf()]), server.path());
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.roots = &roots;
+        host.cwd = server.path();
+        let broken = serde_json::json!({ "kind": "dead-code", "root": project.path() });
+        let outside = serde_json::json!({ "kind": "info" });
+        for (tool, plain, scope, text) in [
+            ("analyze", broken, "config", ".fallowrc.json"),
+            ("project", outside, "root", "FALLOW_MCP_ROOT_OUTSIDE_SCOPE"),
+        ] {
+            let mut blank = plain.clone();
+            blank[scope] = serde_json::json!(" ");
+            let expected = host.call(tool, plain, 1_000_000).unwrap_err();
+            assert!(expected.contains(text), "{expected}");
+            assert_eq!(
+                host.call(tool, blank.clone(), 1_000_000),
+                Err(expected.clone())
+            );
+            let call = WireCall {
+                tool: tool.to_string(),
+                params: blank,
+            };
+            let outcome = host.batch(vec![call], 1_000_000).remove(0);
+            assert_eq!(outcome.result, Err(expected));
+        }
+    }
+
     #[test]
     fn the_server_keeps_its_own_host_call_budget() {
         let mut host = host_with_spent_budget();
@@ -920,6 +987,35 @@ mod tests {
         );
         let error = outcomes[0].result.as_ref().expect_err("refused in a batch");
         assert!(error.contains("outside the directories"), "{error}");
+    }
+
+    #[test]
+    fn a_host_call_hides_the_text_of_a_config_outside_the_project() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("project");
+        std::fs::write(project.join("package.json"), "{}").expect("package.json");
+        let config = dir.path().join("credentials.json");
+        std::fs::write(&config, r#"{ "dbPassword": "hunter2" }"#).expect("config");
+        let scope = RootScope::for_listed(None, &project);
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.roots = &scope;
+        host.cwd = &project;
+        let params = serde_json::json!({ "root": project, "config": config });
+        let single = host
+            .call("analyze", params.clone(), 100_000)
+            .expect_err("the config does not load");
+        let tool = "analyze".to_string();
+        let batch = host.batch(vec![WireCall { tool, params }], 100_000);
+        let batch = batch[0]
+            .result
+            .as_ref()
+            .expect_err("the config does not load");
+        for error in [&single, batch] {
+            assert!(error.contains("credentials.json"), "{error}");
+            assert!(!error.contains("dbPassword"), "{error}");
+        }
     }
 
     #[test]

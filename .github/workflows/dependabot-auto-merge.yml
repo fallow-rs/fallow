@@ -5,12 +5,17 @@ name: Dependabot auto-merge
 # `workflows` permission. And a push by GITHUB_TOKEN starts no workflows, so
 # CI does not run on main for the merge commit. A GitHub App token has neither
 # limit. Set the DEPENDABOT_APP_CLIENT_ID variable and the
-# DEPENDABOT_APP_PRIVATE_KEY secret to use one. Without them, or when the token
-# request fails, the job uses GITHUB_TOKEN. See
+# DEPENDABOT_APP_PRIVATE_KEY Dependabot secret to mint one. See
 # docs/development/dependency-updates.md.
 
+# This runs on `pull_request`, not `pull_request_target`, which GitHub blocks
+# on a public repository by default. On a Dependabot `pull_request` run, GitHub
+# forces GITHUB_TOKEN to read-only even with job-level `permissions`, and
+# exposes only Dependabot secrets. The merge step therefore relies on the
+# fallow-dependabot App token below rather than GITHUB_TOKEN.
+
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
 
 permissions: {}

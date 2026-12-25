@@ -162,3 +162,133 @@ mod regex_parity {
         }
     }
 }
+
+#[test]
+fn svelte_data_script_blocks_are_excluded_without_parse_degradation() {
+    let source = concat!(
+        "<script>export let foo;</script>\n",
+        "<svelte:head>\n",
+        "  <script type=\"application/ld+json\">{\"name\":\"x\"}</script>\n",
+        "  <script type=\"application/json\">{\"a\":1}</script>\n",
+        "  <script type=\"importmap\">{\"imports\":{}}</script>\n",
+        "  <script type=\"speculationrules\">{\"prerender\":[]}</script>\n",
+        "  <script type=\"text/plain\">not js {{</script>\n",
+        "  <script type=\"text/html\"><div>hi</div></script>\n",
+        "</svelte:head>\n",
+        "<p>{foo}</p>\n",
+    );
+
+    let scripts = extract_sfc_scripts(source);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "export let foo;");
+    assert_eq!(scripts[0].byte_offset, "<script>".len());
+
+    let template_regions = extract_sfc_template_regions(source);
+    assert!(
+        template_regions
+            .iter()
+            .all(|region| !region.body.contains("application/ld+json")
+                && !region.body.contains("\"name\"")),
+        "data scripts must stay masked from template regions"
+    );
+
+    let module = crate::sfc::parse_sfc_to_module_with_mode(
+        fallow_types::discover::FileId(0),
+        std::path::Path::new("Plain.svelte"),
+        source,
+        0,
+        false,
+        crate::module_parse::ExtractionGates::STANDARD,
+    );
+    assert_eq!(
+        module.parse_error_count, 0,
+        "data script must not trigger parse errors"
+    );
+    assert!(
+        !module
+            .module_flags
+            .contains(fallow_types::extract::ModuleFlags::PARSE_PANICKED),
+        "data script must not trigger parse panic flag"
+    );
+}
+
+#[test]
+fn executable_script_type_variants_are_preserved() {
+    let source = concat!(
+        "<script module lang=\"ts\">export const a: number = 1;</script>\n",
+        "<script type=\"module\">export const b = 2;</script>\n",
+        "<script type=\"text/javascript; charset=utf-8\">const c = 3;</script>\n",
+        "<script data-type=\"application/ld+json\">const d = 4;</script>\n",
+        "<script type=\"application/ld+json\">{\"ignored\":true}</script>\n",
+    );
+    let scripts = extract_sfc_scripts(source);
+    assert_eq!(scripts.len(), 4);
+    assert!(
+        scripts[0]
+            .flags
+            .contains(crate::sfc::SfcScriptFlags::IS_CONTEXT_MODULE)
+    );
+    assert!(
+        scripts[0]
+            .flags
+            .contains(crate::sfc::SfcScriptFlags::IS_TYPESCRIPT)
+    );
+    assert_eq!(scripts[1].body, "export const b = 2;");
+    assert_eq!(scripts[2].body, "const c = 3;");
+    assert_eq!(scripts[3].body, "const d = 4;");
+}
+
+/// The Vue and Svelte compilers compile a component script for each `type`. If
+/// extraction skips an unknown `type`, the files and exports that the
+/// component imports are reported as unused.
+#[test]
+fn component_scripts_with_a_non_standard_type_are_code() {
+    for script_type in [
+        "text/ecmascript-6",
+        "ecmascript-6",
+        "text/babel",
+        "text/jsx",
+        "text/typescript",
+        "custom/json",
+    ] {
+        let source = format!("<script type=\"{script_type}\">import {{ a }} from './a';</script>");
+        let scripts = extract_sfc_scripts(&source);
+        assert_eq!(scripts.len(), 1, "{script_type} holds code");
+        assert_eq!(scripts[0].body, "import { a } from './a';");
+    }
+}
+
+/// Each form that Svelte accepts for a data type. A data block that extraction
+/// reads as code gives a parse error.
+#[test]
+fn component_data_script_types_match_in_each_written_form() {
+    for data_type in [
+        "application/ld+json",
+        "Application/JSON; charset=utf-8",
+        "importmap",
+        "text/x-template",
+    ] {
+        let mut values = vec![
+            format!("\"{data_type}\""),
+            format!("'{data_type}'"),
+            format!("\\\"{data_type}\\\""),
+        ];
+        if !data_type.contains(' ') {
+            values.push(data_type.to_string());
+        }
+        for inner in ['"', '\'', '`'] {
+            for space in ["", " ", "\n"] {
+                let expression = format!("{{{space}{inner}{data_type}{inner}{space}}}");
+                for outer in ["", "\"", "'"] {
+                    if !outer.contains(inner) {
+                        values.push(format!("{outer}{expression}{outer}"));
+                    }
+                }
+            }
+        }
+        for value in values {
+            let source = format!("<script type={value}>{{\"a\":1}}</script>");
+            assert!(extract_sfc_scripts(&source).is_empty(), "{source} is data");
+        }
+    }
+}

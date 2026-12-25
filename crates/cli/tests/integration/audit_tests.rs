@@ -3027,7 +3027,7 @@ fn decision_surface_says_the_stale_baseline_gate_stood_down() {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            "{{\"baselines\": {{\"dead_code\": \"{}\"}}}}",
+            "{{\"baselines\": {{\"deadCode\": \"{}\"}}}}",
             baseline_path.file_name().unwrap().to_str().unwrap()
         ),
     )
@@ -6443,19 +6443,15 @@ fn audit_json_root_carries_a_skip_only_the_dead_code_walk_saw() {
     assert_eq!(skips[0]["path"], "src/huge.test.ts");
 }
 
-/// Issue #2366, the inverse polarity of the test above: when the split makes
-/// the OTHER analyses walk a file the dead-code walk never looks at, the
-/// dead-code section must not report their skip.
+/// Issues #2366 and #7028: the audit root is the list of the whole run, and the
+/// brief root is the list of the dead-code analysis.
 ///
-/// The section folds the dead-code analysis's own list with the registry, and
-/// the registry holds whichever walk wrote last. Under `production.deadCode`
-/// the dead-code walk skips test files entirely while the non-production health
-/// and duplication walks read the oversized one and record the skip, so an unfiltered
-/// registry leg made `fallow audit --format json` report a diagnostic its
-/// dead-code analysis never saw, disagreeing with the MCP `audit` tool and with
-/// the standalone `dead-code` envelope.
+/// Under `production.deadCode` the dead-code walk skips test files, while the
+/// non-production health and duplication walks find the oversized one and
+/// record the skip. The audit reports that skip one time. The brief does not
+/// report it, although the shared registry holds the entry of the last walk.
 #[test]
-fn audit_json_root_omits_a_skip_only_another_walk_saw() {
+fn a_skip_of_another_walk_is_in_the_audit_root_and_not_in_the_brief() {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let dir = tmp.path();
     fs::create_dir_all(dir.join("src")).unwrap();
@@ -6480,7 +6476,10 @@ fn audit_json_root_omits_a_skip_only_another_walk_saw() {
     .unwrap();
 
     let root = dir.to_str().expect("fixture path should be UTF-8");
-    for command in [["audit"].as_slice(), ["audit", "--brief"].as_slice()] {
+    for (command, expected) in [
+        (["audit"].as_slice(), 1),
+        (["audit", "--brief"].as_slice(), 0),
+    ] {
         let mut args = command.to_vec();
         args.extend_from_slice(&[
             "--root",
@@ -6504,9 +6503,10 @@ fn audit_json_root_omits_a_skip_only_another_walk_saw() {
                     .collect()
             })
             .unwrap_or_default();
-        assert!(
-            skips.is_empty(),
-            "{command:?} reports only what its own dead-code walk skipped: {}",
+        assert_eq!(
+            skips.len(),
+            expected,
+            "{command:?}: {}",
             json["workspace_diagnostics"]
         );
     }
@@ -6867,7 +6867,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v4004");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v4007");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");

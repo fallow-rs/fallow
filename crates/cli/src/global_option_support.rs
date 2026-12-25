@@ -193,6 +193,15 @@ const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a ba
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
 const OUTPUT_GATE_MESSAGE: &str =
     "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
+const FORMAT_MESSAGE: &str = "`fallow <command>` supports only <formats>.";
+const WATCH_FORMAT_MESSAGE: &str =
+    "`fallow watch` does not support `--format badge`. Use `--format badge` with `fallow health`.";
+const JSON_ONLY_FORMAT_MESSAGE: &str =
+    "`fallow <command>` outputs JSON only, so it supports only <formats>.";
+const VIZ_FORMAT_MESSAGE: &str = "`fallow viz` supports only <formats> for `--format`. Use `--viz-format` to select `html`, `dot`, or `mermaid`.";
+const VIZ_PRETTY_MESSAGE: &str =
+    "`fallow viz` does not emit a JSON payload, so `--pretty` has no effect. Remove `--pretty`.";
+const REPORT_ANALYSIS_ONLY_MESSAGE: &str = "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.";
 const BASELINES_MESSAGE: &str = "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
@@ -247,6 +256,37 @@ const LIST_AND_INSPECT: &[CommandSupport] = &[
 ];
 const DOCTOR: &[CommandSupport] = &[rejected("doctor", DOCTOR_MESSAGE)];
 const SIMILAR_CODE: &[CommandSupport] = &[rejected("similar-code", SIMILAR_CODE_MESSAGE)];
+const REPORT_ANALYSIS_ONLY: &[CommandSupport] = &[rejected("report", REPORT_ANALYSIS_ONLY_MESSAGE)];
+
+const HUMAN_AND_JSON_FORMATS: &[Format] = &[Format::Human, Format::Json];
+const JSON_ONLY_FORMATS: &[Format] = &[Format::Json];
+const WATCH_FORMATS: &[Format] = &[
+    Format::Human,
+    Format::Json,
+    Format::Sarif,
+    Format::Compact,
+    Format::Markdown,
+    Format::CodeClimate,
+    Format::PrCommentGithub,
+    Format::PrCommentGitlab,
+    Format::ReviewGithub,
+    Format::ReviewGitlab,
+    Format::GithubAnnotations,
+    Format::GithubSummary,
+];
+
+/// Commands that read `--diff-file` and `--diff-stdin`.
+const DIFF_INPUT_COMMANDS: &[&[CommandSupport]] = &[
+    PROJECT_ANALYSES,
+    SCOPED_REPORTS,
+    MUTATION_SCOPE,
+    DOCTOR,
+    &[
+        supported("report"),
+        supported("watch"),
+        rejected("mutation verify-tests", NOT_READ_MESSAGE),
+    ],
+];
 
 // A command must opt into each analysis option it reads. A nested
 // operation inherits its parent's support unless it has its own entry.
@@ -522,8 +562,68 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     ),
     row("--allow-remote-extends", &[DOCTOR]),
-    row("--format", &[]),
-    row("--pretty", &[]),
+    row(
+        "--format",
+        &[&[
+            supported_with_formats("init", &[Format::Human], FORMAT_MESSAGE),
+            supported_with_formats("setup ci-template", &[Format::Human], FORMAT_MESSAGE),
+            supported_with_formats("watch", WATCH_FORMATS, WATCH_FORMAT_MESSAGE),
+            supported_with_formats(
+                "fix",
+                &[Format::Human, Format::Json, Format::GithubSummary],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats("setup recommend", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("config plugins", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats(
+                "config rule-pack list",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats("config cache", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("license", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("telemetry", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("feedback", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("cloud", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("ci", JSON_ONLY_FORMATS, JSON_ONLY_FORMAT_MESSAGE),
+            supported_with_formats("coverage", &[Format::Json, Format::Human], FORMAT_MESSAGE),
+            supported_with_formats(
+                "coverage review-packet",
+                JSON_ONLY_FORMATS,
+                JSON_ONLY_FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "coverage deployment-changes",
+                JSON_ONLY_FORMATS,
+                JSON_ONLY_FORMAT_MESSAGE,
+            ),
+            supported_with_formats("viz", HUMAN_AND_JSON_FORMATS, VIZ_FORMAT_MESSAGE),
+            supported_with_formats("project info", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("project workspaces", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("project boundaries", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats(
+                "project impact enable",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact disable",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact default",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact reset",
+                HUMAN_AND_JSON_FORMATS,
+                FORMAT_MESSAGE,
+            ),
+        ]],
+    ),
+    row("--pretty", &[&[rejected("viz", VIZ_PRETTY_MESSAGE)]]),
     GlobalOptionSupport {
         option: "--lean",
         default: Support::Rejected {
@@ -583,21 +683,8 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             ],
         ],
     ),
-    not_read_row(
-        "--diff-file",
-        &[
-            PROJECT_ANALYSES,
-            SCOPED_REPORTS,
-            MUTATION_SCOPE,
-            DOCTOR,
-            &[
-                supported("report"),
-                supported("watch"),
-                rejected("mutation verify-tests", NOT_READ_MESSAGE),
-            ],
-        ],
-    ),
-    row("--diff-stdin", &[LIST_AND_INSPECT, DOCTOR]),
+    not_read_row("--diff-file", DIFF_INPUT_COMMANDS),
+    not_read_row("--diff-stdin", DIFF_INPUT_COMMANDS),
     row("--max-file-size", &[DOCTOR]),
     baseline_row(
         "--baseline",
@@ -607,6 +694,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY,
             DOCTOR,
             SIMILAR_CODE,
+            &[supported("migrate v4")],
         ],
     ),
     baseline_row(
@@ -798,6 +886,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SIMILAR_CODE,
             IMPACT_STATUSLINE,
             SECURITY_SUBCOMMANDS,
+            REPORT_ANALYSIS_ONLY,
         ],
     ),
     GlobalOptionSupport {
@@ -920,7 +1009,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     row(
         "--show-cascade",
-        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            LIST_AND_INSPECT,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+            REPORT_ANALYSIS_ONLY,
+        ],
     ),
     not_read_row("--type-aware", SEMANTIC_COMMANDS),
     not_read_row("--no-type-aware", SEMANTIC_COMMANDS),
@@ -970,7 +1065,7 @@ pub fn rejected_option(
         // the audit baseline or file sinks.
         let (support, decided_by) = if decisions {
             let support = match row.option {
-                "--report-only" | "--type-aware-project" => Support::Supported,
+                "--report-only" | "--type-aware-project" | "--diff-stdin" => Support::Supported,
                 "--summary" => Support::Rejected {
                     message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
                 },
@@ -984,21 +1079,20 @@ pub fn rejected_option(
             row.lookup(command)
         };
         let id = global_arg_id(root, row.option)?;
-        if leaf.value_source(id) != Some(ValueSource::CommandLine) {
-            return None;
-        }
-        if let Some(message) = modes::rejection(command, leaf, row.option) {
+        if row.option == "--format"
+            && let Some(message) = modes::format_rejection(command, leaf, output)
+        {
             return Some(message);
         }
-        let message = match support {
-            Support::Rejected { message } => message,
-            Support::SupportedWithFormats { formats, message }
-                if !formats.iter().any(|format| same_format(*format, output)) =>
-            {
-                message
-            }
-            _ => return None,
-        };
+        let on_cli = leaf.value_source(id) == Some(ValueSource::CommandLine);
+        if !should_check_option(row.option, decided_by, on_cli) {
+            return None;
+        }
+        if let Some(message) = mode_rejection_for_option(on_cli, command, leaf, row.option) {
+            return Some(message);
+        }
+        let effective_output = effective_output_for_option(row.option, leaf, id, on_cli, output);
+        let message = rejected_support_message(support, effective_output)?;
         let analysis = modes::analysis_option(row.option);
         let path = if analysis && !decisions { command } else { decided_by };
         let message = render(message, row.option, path)
@@ -1013,6 +1107,58 @@ pub fn rejected_option(
         }
         Some(message)
     })
+}
+
+fn mode_rejection_for_option(
+    on_cli: bool,
+    command: &str,
+    leaf: &ArgMatches,
+    option: &str,
+) -> Option<String> {
+    if on_cli {
+        modes::rejection(command, leaf, option)
+    } else {
+        None
+    }
+}
+
+fn rejected_support_message(support: Support, output: OutputFormat) -> Option<&'static str> {
+    match support {
+        Support::Rejected { message } => Some(message),
+        Support::SupportedWithFormats { formats, message }
+            if !formats.iter().any(|format| same_format(*format, output)) =>
+        {
+            Some(message)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rejected_option` checks `option` on `command`.
+///
+/// Most options apply only when explicitly passed on the command line. For
+/// `--format`, commands that honor `FALLOW_FORMAT` also validate the resolved
+/// format when `--format` is omitted; `init` and `setup ci-template` stay
+/// human-only unless `--format` is explicit.
+fn should_check_option(option: &str, command: &str, on_cli: bool) -> bool {
+    on_cli || (option == "--format" && !matches!(command, "init" | "setup ci-template"))
+}
+
+/// Check the original explicit `--format` value before command-level JSON coercion.
+fn effective_output_for_option(
+    option: &str,
+    leaf: &ArgMatches,
+    id: &str,
+    on_cli: bool,
+    output: OutputFormat,
+) -> OutputFormat {
+    if option == "--format" && on_cli {
+        leaf.get_one::<Format>(id)
+            .copied()
+            .map_or(output, OutputFormat::from)
+    } else {
+        output
+    }
 }
 
 /// Whether the `--format` value `format` selects the output format `output`.

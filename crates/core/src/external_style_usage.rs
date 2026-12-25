@@ -9,8 +9,9 @@ use fallow_types::extract::{ImportLoadKind, SemanticFact};
 use crate::extract::{ImportInfo, ImportedName, parse_from_content};
 use crate::plugins::AggregatedPluginResult;
 use crate::resolve::{
-    ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolverSession,
-    extract_package_name_from_node_modules_path, resolve_all_imports_with_session,
+    ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolvedProject,
+    ResolverSession, extract_package_name, extract_package_name_from_node_modules_path,
+    is_bare_specifier, resolve_all_imports_with_session,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,13 +62,35 @@ fn build_time_span_starts(module: &ResolvedModule) -> FxHashSet<u32> {
         .collect()
 }
 
+/// The packages behind the external stylesheets that a module imports.
+#[derive(Default)]
+struct ExternalStylePackages {
+    /// Each package whose files the build reads, also through nested imports.
+    used: FxHashMap<String, ExternalStylePackageUse>,
+    /// One record for each import that names its package. A package that no
+    /// manifest declares is an `unlisted-dependency` at these imports only.
+    named: Vec<(String, ResolvedImport)>,
+}
+
+/// The package that `source` names, when `path` is a file of that package. A
+/// Sass load path or an alias can lead to a file in `node_modules` under
+/// another name. Such an import names no package.
+fn named_package(source: &str, path: &Path) -> Option<String> {
+    let specifier = source.strip_prefix('~').unwrap_or(source);
+    if !is_bare_specifier(specifier) {
+        return None;
+    }
+    let owner = extract_package_name_from_node_modules_path(path)?;
+    (extract_package_name(specifier) == owner).then_some(owner)
+}
+
 fn collect_external_style_packages(
     module: &ResolvedModule,
     scanner: &mut ExternalStylePackageScanner<'_>,
     static_dir_mappings: &[(PathBuf, String)],
     build_time_spans: &mut Option<FxHashSet<u32>>,
-) -> FxHashMap<String, ExternalStylePackageUse> {
-    let mut synthetic_packages = FxHashMap::default();
+) -> ExternalStylePackages {
+    let mut packages = ExternalStylePackages::default();
     for import in module.all_resolved_imports() {
         let ResolveResult::ExternalFile(path) = &import.target else {
             continue;
@@ -83,15 +106,23 @@ fn collect_external_style_packages(
         } else {
             ExternalStylePackageUse::Runtime
         };
+        if !import.info.span.is_empty()
+            && let Some(name) = named_package(&import.info.source, path)
+        {
+            let mut record = synthetic_package_import(name.clone(), edge_kind);
+            record.info.source.clone_from(&import.info.source);
+            record.info.span = import.info.span;
+            packages.named.push((name, record));
+        }
         for (package_name, child_kind) in scanner.scan(path) {
             record_style_package(
-                &mut synthetic_packages,
+                &mut packages.used,
                 package_name,
                 child_kind.through_edge(edge_kind),
             );
         }
     }
-    synthetic_packages
+    packages
 }
 
 fn collect_existing_package_uses(
@@ -131,17 +162,18 @@ fn package_use_already_covered(
 }
 
 pub fn augment_external_style_package_usage(
-    resolved_modules: &mut [ResolvedModule],
+    project: &mut ResolvedProject,
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
     plugin_result: &AggregatedPluginResult,
 ) {
     let mut scanner = ExternalStylePackageScanner::new(config, workspaces, plugin_result);
     let dependency_scopes = collect_declared_dependency_scopes(config, workspaces);
+    let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
 
-    for module in resolved_modules {
+    for module in &mut project.modules {
         let mut build_time_spans = None;
-        let synthetic_packages = collect_external_style_packages(
+        let packages = collect_external_style_packages(
             module,
             &mut scanner,
             &plugin_result.static_dir_mappings,
@@ -149,20 +181,26 @@ pub fn augment_external_style_package_usage(
         );
         // Most modules import no external stylesheet. The scope lookup below
         // tests the module path against each workspace root.
-        if synthetic_packages.is_empty() {
+        if packages.used.is_empty() {
             continue;
         }
 
         let spans = build_time_spans.get_or_insert_with(|| build_time_span_starts(module));
         let declared_packages = declared_packages_for_module(&module.path, &dependency_scopes);
+        let is_declared =
+            |name: &str| declared_packages.is_some_and(|declared| declared.contains(name));
         let existing_packages = collect_existing_package_uses(module, spans);
-        for (package_name, kind) in synthetic_packages {
-            if package_use_already_covered(&existing_packages, &package_name, kind) {
-                continue;
-            }
-            let is_declared =
-                declared_packages.is_some_and(|packages| packages.contains(package_name.as_str()));
-            if !is_declared {
+        module.resolved_imports.extend(
+            packages
+                .named
+                .into_iter()
+                .filter(|(name, _)| !is_declared(name) && !workspace_names.contains(name.as_str()))
+                .map(|(_, record)| record),
+        );
+        for (package_name, kind) in packages.used {
+            if !is_declared(&package_name)
+                || package_use_already_covered(&existing_packages, &package_name, kind)
+            {
                 continue;
             }
             module
@@ -170,6 +208,12 @@ pub fn augment_external_style_package_usage(
                 .push(synthetic_package_import(package_name, kind));
         }
     }
+    project.tsconfig_errors.append(&mut scanner.tsconfig_errors);
+    project.tsconfig_errors.sort_unstable();
+    project.tsconfig_errors.dedup();
+    project
+        .tsconfig_reads
+        .append(&mut scanner.session.tsconfig_reads());
 }
 
 struct DeclaredDependencyScope {
@@ -294,6 +338,7 @@ fn base_resolve_input<'a>(
         auto_imports: &[],
         jsx_import_sources: &[],
         scss_include_paths: &plugin_result.scss_include_paths,
+        style_load_paths: &plugin_result.style_load_paths,
         static_dir_mappings: &plugin_result.static_dir_mappings,
         framework_static_dir_mappings: &plugin_result.static_dir_mappings,
         root: &config.root,
@@ -316,6 +361,8 @@ struct ExternalStylePackageScanner<'a> {
     session: ResolverSession,
     memo: FxHashMap<PathBuf, FxHashMap<String, ExternalStylePackageUse>>,
     visiting: FxHashSet<PathBuf>,
+    /// The tsconfig errors of every per-stylesheet resolution.
+    tsconfig_errors: Vec<String>,
 }
 
 impl<'a> ExternalStylePackageScanner<'a> {
@@ -332,6 +379,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             session,
             memo: FxHashMap::default(),
             visiting: FxHashSet::default(),
+            tsconfig_errors: Vec::new(),
         }
     }
 
@@ -350,7 +398,10 @@ impl<'a> ExternalStylePackageScanner<'a> {
         }
 
         if is_trackable_external_style_path(&canonical)
-            && let Ok(source) = std::fs::read_to_string(&canonical)
+            && let Ok(source) = fallow_io::read_guard::read_to_string_bounded(
+                &canonical,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+            )
         {
             self.scan_style_imports(&canonical, &source, &mut packages);
         }
@@ -374,7 +425,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             size_bytes: source.len() as u64,
         };
         let module = parse_from_content(FileId(0), canonical, source);
-        let resolved = resolve_all_imports_with_session(
+        let mut resolved = resolve_all_imports_with_session(
             &ResolveAllImportsInput {
                 modules: &[module],
                 files: &[file],
@@ -382,6 +433,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             },
             &self.session,
         );
+        self.tsconfig_errors.append(&mut resolved.tsconfig_errors);
 
         let Some(resolved_module) = resolved.modules.first() else {
             return;
@@ -580,5 +632,51 @@ mod tests {
         fs::write(&entry, "").expect("write entry");
 
         assert!(resolve_external_relative_style_import(&entry, "@angular/material").is_none());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn synthetic_empty_span_style_import_is_not_treated_as_named_package() {
+        use fallow_config::{FallowConfig, OutputFormat};
+        use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
+        use fallow_types::discover::FileId;
+        use fallow_types::extract::{ImportInfo, ImportedName};
+
+        use super::{ExternalStylePackageScanner, collect_external_style_packages};
+        use crate::plugins::AggregatedPluginResult;
+
+        let dir = tempdir().expect("temp dir");
+        let css = dir.path().join("node_modules/tailwindcss/index.css");
+        fs::create_dir_all(css.parent().expect("css parent")).expect("create dirs");
+        fs::write(&css, "@layer theme, base;").expect("write css");
+
+        let config = FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            OutputFormat::Human,
+            1,
+            true,
+            false,
+            None,
+        );
+        let plugin_result = AggregatedPluginResult::default();
+        let module = ResolvedModule {
+            file_id: FileId(0),
+            path: dir.path().join("app/assets/main.css"),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo::new(
+                    "tailwindcss".to_string(),
+                    ImportedName::SideEffect,
+                    String::new(),
+                ),
+                target: ResolveResult::ExternalFile(css),
+            }],
+            ..Default::default()
+        };
+
+        let mut scanner = ExternalStylePackageScanner::new(&config, &[], &plugin_result);
+        let mut build_time_spans = None;
+        let packages =
+            collect_external_style_packages(&module, &mut scanner, &[], &mut build_time_spans);
+        assert!(packages.named.is_empty());
     }
 }

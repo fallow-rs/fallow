@@ -211,7 +211,8 @@ error by suppressing a downstream detector.
   `strictFunctionTypes`, each defaulting to `strict`
   (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). An unset
   `strict` is on for TypeScript 6 and later. The installed `typescript`
-  package or the nearest `package.json` range gives the version; with no
+  package or the nearest `package.json` range gives the version. A package
+  that resolves outside the project read scope counts as missing. With no
   version, the check counts `strict` as on. The check reads the nearest
   `tsconfig.json` of each TypeScript file in the rule scope, up to the
   project root, and stops at a Deno config. A solution-style config
@@ -335,6 +336,42 @@ error by suppressing a downstream detector.
   follows these edges, in the same module and through imports, so a class also
   keeps the required members that the interface inherits (issue #5299). A
   qualified parent name (`extends NS.Y`) is not followed.
+- A class member that a type of an installed package requires is used, because
+  code in the package calls it (issue #7231). `members/package_contracts.rs`
+  follows `implements` and `extends` from the class to the package import,
+  also through a project interface, a project base class and a re-export.
+  `members/package_declarations.rs` then reads the declaration file, which
+  `resolve_type_declaration` finds. This runs only for a member that is about
+  to be reported, so a project without such a member reads no declaration file.
+  - The class keeps the members that the type names, optional members included.
+    It keeps no `static` member. Each other member is still reported.
+  - The walk follows type aliases, intersections, `Partial`, `Required` and
+    `Readonly`. `Pick` and `Omit` with literal keys limit the members, in the
+    package and in the project. A type parameter stands for an unknown type,
+    except in a project alias such as `type Local<T> = T` in the same file.
+  - A `declare module` block of the project adds members to the package type. In
+    a file without an import or an export, the block replaces the package.
+  - `resolve_type_declaration` uses the lookup of TypeScript: `exports`
+    conditions, `typesVersions`, the `types` and `main` fields and the `@types`
+    packages. It tries the `import` condition before `require`, and the other
+    way around in a `.cts` file. It accepts the `node` condition. It does not
+    read `moduleResolution`, `customConditions` or `typeRoots`.
+  - The pass reads a declaration file only inside the project root or in a
+    `node_modules` directory.
+  - When a package interface is not readable, the class keeps each instance
+    member that is not `protected`. Examples are a package that is not
+    installed, a mapped type and an index signature. A key that `Omit` removes
+    is still reported.
+  - An interface that a scoped `usedClassMembers` rule names, in the config or
+    in a plugin, does not count as not readable. A rule that also names a base
+    class applies only to a class with that base. The interfaces of
+    `@angular/*` and `@ionic/*` do not count either, because their hook names
+    are built in.
+  - A global type in an `implements` clause gives no credit. When a package type
+    extends a global type such as `Error`, `global_type_members` gives the
+    members. A global type that is not in that list makes the type not readable.
+  - A base class that is not readable gives no credit here. The rule for
+    `override` members of an external base still applies.
 - A static key of the annotation object in `makeObservable(this, {...})` or
   `makeAutoObservable(this, {...})` is a read of `this.<key>`, because MobX
   reads each named member when the constructor runs (issue #5297). The callee
@@ -367,6 +404,55 @@ error by suppressing a downstream detector.
   that a second local helper builds again
   (`const setup = () => { const { ctx } = newService(); return { ctx }; }`)
   needs type inference and gives no credit.
+- A typed Svelte context counts as a factory of its value type (issue #7232).
+  `new Context<T>(name)` of `runed` gives `T` for `Ctx.get()`,
+  `Ctx.getOr(fallback)` and `Ctx.set(value)`. `createContext<T>()` of `svelte`
+  gives `T` for both functions of the pair. The context must be a
+  module-scope declaration with an explicit type argument. The dotted name
+  `Ctx.get` is the callee name in the facts, and it resolves through
+  re-exports of `Ctx`. A function that only returns such a read is a factory
+  too, when it is in the module that declares the context. A subclass of
+  `Context`, `import * as runed` and `$derived(Ctx.get())` are not followed.
+  A static method that returns `Ctx.set(new Self(...))` gives an instance of
+  its class when `Ctx` is an import or a runed context of the module. The `set`
+  of another local object can return a different value.
+- Markup of a component reads a factory result in two forms: a top-level local
+  of the script (`const c = make()` or `const c = Store.create()`, then
+  `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,
+  Vue with `<script setup>` and Astro. The callee must be a named or default
+  import. A template local, a parameter or a catch parameter with the name of
+  the import hides it, in a script too. A type-only import has no value to
+  hide. A name that the Svelte instance script declares hides the same name of
+  the module script.
+- A name with different bindings in a module resolves in lexical scope, so the
+  result of `const store = createStore()` in one function does not credit the
+  reads on `store` in another function. A read of a property resolves through
+  the type of the result: `ctx.admin.hit()` credits the class of `Ctx.admin`
+  when the local function declares `Ctx` as its return type or returns
+  `new Ctx()` (issue #7489). An object literal that the function returns comes
+  before the declared type. When the literal has a spread or a computed key, or
+  when the function returns it through a local, the declared type also gives
+  credit. Fallow matches the function by name and does not follow a new
+  assignment, so a parameter with the name of the function also gives credit. A
+  destructured read (`const { hit } = ctx.admin`) and an opaque use
+  (`Object.keys(ctx.admin)`) resolve in the same scope. One exception prevents
+  a false positive (issue #7289): a helper can pass the instance on under the
+  same name (`const store = await createStore(); return { store }`). A read
+  credits that factory result when both of these conditions are true:
+  - The helper uses its local as a value, for example in a `return`, an
+    argument or an object. A local that has only member reads stays in its
+    scope.
+  - The declaration of the local that is read does not show the value. Such a
+    declaration is an untyped parameter, a destructured value, a `let` without
+    a value, `const store = ctx.store`, or a call of a local function that is
+    not a factory. A `new` expression, a literal, or the type of the local
+    itself shows the value.
+
+  The credit goes by name, so an unrelated local with an unknown value and the
+  same name also gives credit. Known limits: a value from a `catch` parameter, a
+  `var` that is read after its block, and an imported helper without a return
+  type that wraps the factory give no credit. The code is in
+  `crates/extract/src/visitor/visit_impl_passed_on_locals.rs`.
 - A member name probe (`"name" in value` or `Reflect.has(value, "name")` with
   a static name) is a `MemberNameProbe` fact. The member pass credits class
   members with that name only in the probe module and in its direct import
@@ -426,7 +512,17 @@ error by suppressing a downstream detector.
   `class Sub extends mixin(Base)` is not an escape. A class field alias (`levels = Level`) is an
   escape for a namespace but not for an enum: the fact carries
   `class_field`, and the visitor follows the reads of the field through
-  `this.levels` and the component template. A declaration file and a member of a
+  `this.levels` and the component template. The visitor does not follow a
+  field that holds a namespace member (`levels = ns.Level`), so that field is
+  an escape for an enum too. The pass records the same uses for the bindings
+  of `import()` and `require()` calls. It follows a `const` destructuring
+  pattern and an `import M = ns.Level` alias. A component template can read
+  each top-level binding of its script, so an alias there is an escape. An
+  import edge without a local name (`(await import('./x')).Level.High`, or a
+  glob over many modules) is an escape of the export or of the whole module.
+  A glob credits enums and static class members, but no namespace member,
+  because code cannot read a type from a module object.
+  A declaration file and a member of a
   namespace that is reported itself are never reported. The member scan of an
   entry point reads only store members, so its enum, class and namespace
   members are not reported either, unless `includeEntryExports` covers the
@@ -525,7 +621,12 @@ error by suppressing a downstream detector.
   `declare module '<specifier>' { export { default } from './impl' }` form,
   which records one named type-space import per specifier. A CommonJS
   `exports.default = x` declares the same binding and is recorded under the
-  same written name. Every pairing credits the target's default export, and a
+  same written name. A default import of a CommonJS module binds its module
+  object, also when the module sets `exports.default`. A module without a
+  `default` of its own gets an implicit default binding in the graph. The
+  default import credits the members that it reads
+  (`narrow_cjs_default_references`), or every export when the binding
+  escapes. Every pairing credits the target's default export, and a
   `export { default } from` chain carries that credit hop by hop. A plain
   `export *` still never forwards `default`, so the shape that reaches a
   default through a star is the namespace object, not the star surface.
@@ -666,7 +767,8 @@ error by suppressing a downstream detector.
   object a consumer observes in Phase 2 (an ambient-module star, a
   dynamic-import pattern match through `import()`, `import.meta.glob`,
   Kysely's `new FileMigrationProvider({ migrationFolder })` with a folder
-  below the module directory (the files directly inside it, issue #5294), or
+  below the module directory (the files directly inside it, issue #5294),
+  `mixinsDir` and `mixinsFiles` of `postcss-mixins` (issue #7241), or
   `require.context` (an `import.meta.glob` with an `import` option observes
   only that export, and one with a `raw` or `url` query, or the legacy
   `as: 'raw'` or `as: 'url'`, observes no export, issue #4532), a bare
@@ -774,8 +876,13 @@ error by suppressing a downstream detector.
 - Styling and CSS-in-JS extraction must preserve source line mapping.
 - Duplication token or normalization changes require the duplication cache
   version to move with the changed semantics.
-- Exact duplication uses the configured strict, mild, weak, or semantic token
-  normalization. The opt-in `duplication.near` pass is orthogonal: it compares
+- A duplication run that shares no parse with the dead-code analysis reports the
+  files that it could not read or parse. The token cache stores the parse errors
+  of each file, also when the dead-code parse filled the cache, so a warm run
+  reports them again. The duplication run does not write these entries to the run
+  registry, because the parse stage owns them there.
+- Exact duplication uses the configured `exact`, `structural`, or `loose` token
+  normalization (plus any `duplication.normalization` overrides). The opt-in `duplication.near` pass is orthogonal: it compares
   function-like spans with semantic shingles while retaining exact results from
   the configured mode. Candidate generation is deterministically bounded and
   reports skipped comparisons instead of hiding incomplete work.
@@ -965,16 +1072,19 @@ error by suppressing a downstream detector.
   packages where the plugin is active
   (`AggregatedPluginResult::active_plugin_scopes`).
 - The load kind of an edge (`ImportLoadKind`) is the one model for when and
-  whether the edge runs its target. `PathReference` (`require.resolve`, and a
-  path to a script file that code joins on the module directory) and
-  `AssetReference` (a webpack asset loader request) keep the target in use,
-  but `loads_target()` is false. Cycles, the entry load closure, the startup
-  weight, the boundary detector and the security cone read that predicate,
-  through `ModuleGraph::outgoing_edge_summaries` where they walk edges. Only
-  `runs_target_code()` separates the two: reachability continues through a
-  path reference, because the consumer of the path can run the file, and
-  stops at an asset reference. A new consumer that walks edges must pick one
-  of these predicates instead of reading the variants.
+  whether the edge runs its target. `PathReference` (`require.resolve`, a path
+  to a script file that code joins on the module directory, and a static path
+  in a `createResolver(import.meta.url)` call of the Nuxt kit, issue #7213)
+  and `AssetReference` (a webpack asset loader request) keep the target in
+  use, but `loads_target()` is false. Cycles, the entry load closure, the
+  startup weight, the boundary detector and the security cone read that
+  predicate, through `ModuleGraph::outgoing_edge_summaries` where they walk
+  edges. Only `runs_target_code()` separates the two: reachability continues
+  through a path reference, because the consumer of the path can run the file,
+  and stops at an asset reference. A `createResolver` path also credits every
+  export, except as an argument of a file system function. A new consumer that
+  walks edges must pick one of these predicates instead of reading the
+  variants.
 - Cycle detection does not count an import that TypeScript removes from its
   output (issues #5262, #5309 and #5362, `ModuleGraph::is_removed_import`). Only a
   static ES import of a named or default binding in a `.ts`, `.tsx`, `.mts`
@@ -1029,18 +1139,34 @@ error by suppressing a downstream detector.
   must keep its unused named exports reportable.
 - A string URL of a `Worker` or `SharedWorker` constructor
   (`new Worker("worker.js")`) resolves against the URL of the document, not
-  of the script. Extraction records it as a `WorkerScriptUrl` fact.
-  `crates/graph/src/resolve/worker_script_urls.rs` resolves the URL from
-  each HTML document that runs the module: the document itself for an inline
-  script, and each document that reaches the module through static imports
-  (a `<script src>` and a `modulepreload` link count). A dynamic `import()`
-  and a worker edge do not count, because a worker runs with its own base
-  URL. Each document that resolves the URL adds an edge, which credits the
-  file and no export. A module that no known document runs gets no edge, and
-  a URL that resolves to no project file is not an `unresolved-import`.
-  A URL without a file extension, a URL with a scheme and a `Worker` binding
-  that the file declares give no fact. Do not resolve the URL from the
-  script file.
+  of the script. The same is true for the URL of
+  `navigator.serviceWorker.register(url)` and of the `Workbox` and `Serwist`
+  classes that register a service worker. Extraction records each URL as a
+  `WorkerScriptUrl` fact. It reads a string, a `const` string, a path after
+  `import.meta.env.BASE_URL` or `process.env.PUBLIC_URL`, and the branches of
+  a conditional. The left side of `&&` is no URL.
+  A URL without a file extension and a URL with a scheme give no fact. A
+  binding in scope with the name of the global (`Worker`, `navigator`) also
+  gives no fact.
+- `crates/graph/src/resolve/worker_script_urls.rs` resolves a
+  `WorkerScriptUrl` for each app that runs the module. An app runs the module
+  when it holds the module or a file that reaches the module through runtime
+  imports and re-exports (a `<script src>` and a `modulepreload` link count).
+  A dynamic `import()` and a worker edge do not count, because a worker runs
+  with its own base URL. A library package that only other packages run is not
+  an app, so its own `public/` directory is no base.
+  - When HTML documents of the app run the module, each document resolves the
+    URL: next to the document, or at the URL path of the document in a
+    `public/` directory between the document and the package.
+  - Otherwise, a framework renders the document, and the URL is a path in
+    `public/` of the app.
+  - When no app has the file, the pass tries `public/` of the project root and
+    the static directories that a framework declares. A relative URL of a
+    known document skips this step.
+
+  Each target gets an edge, which credits the file and no export. A URL that
+  resolves to no project file is not an `unresolved-import`. Do not resolve
+  the URL from the script file.
 - `createRequire(<this file>)` gives a `require` function of this file. The
   base is `import.meta.url`, `import.meta.filename`, `__filename` or
   `fileURLToPath(import.meta.url)` (`is_this_file_create_require_call`). The
@@ -1057,6 +1183,19 @@ error by suppressing a downstream detector.
 - A call with another base resolves from another directory. It credits nothing,
   except that a module-level `const require = createRequire(otherBase)` keeps
   the plain `require` path.
+- A pino transport is a package that the options name as a string
+  (`transport: { target: "pino-pretty" }`). The options are often built away
+  from the logger call
+  (`crates/extract/src/visitor/visit_impl_log_transports.rs`). A `target` in
+  a `transport` property or in a `transport()` call credits its package in a
+  file that imports pino, a wrapper or a framework with pino options. Any
+  other static `target` can be the options object of a constant or a helper.
+  It counts in a file that imports pino or a wrapper, and in a framework file
+  whose `transport` is not an object literal. The data of a log call
+  (`logger.info({ target })`) never counts. A type-only import counts. The
+  credit is a `package_path_references` entry, so it does not make an
+  undeclared target an `unlisted-dependency`. Only a string literal directly
+  in the options of a `pino()` call is a dynamic import and does.
 
 ## Value references and test reach
 
@@ -1369,6 +1508,25 @@ records where the command runs as a `RunLocation` in
   directory that holds a workspace package selects that package
   (`ScriptCatalog::script_call_location`), so the call forwards its arguments
   to the script of that package.
+- A `cd` in a `package.json` script moves the commands after it only in a plain
+  list: commands that `&&` joins, and nothing else
+  (`crates/core/src/scripts/working_dir.rs`). There, a command runs only when
+  each `cd` before it succeeded. The target must be a literal directory that
+  exists in the project, with no symbolic link on the way.
+- Any other form in the script (`;`, a pipe, a group, a subshell, `||`, `&`, a
+  substitution, `cd "$DIR"`, a nested command with a `cd`) makes each command
+  resolve in the directory in which the script starts. Fallow does not simulate
+  the shell, because a wrong directory reports a used file as unused.
+- A `cd` in a CI command does not move the commands after it, and Fallow reads
+  no shell helper that a script with a `cd` names.
+- `ScriptCatalog::read_plain_list` gives each command of a plain list with the
+  catalog for its directory. That catalog keeps two directories apart.
+  `base_dir` is the directory of the commands, and paths are relative to it.
+  `scripts_dir` leads to the nearest package at or above it, because a package
+  manager runs a script in the directory of its package. A reader of file
+  arguments must use this function, and `ScriptCatalog::within` for a script
+  that is not a plain list. Then `cd app && node x.js` and `node app/x.js` give
+  the same result.
 
 `yarn node <file>` is the yarn command that runs Node.js, so the file is a
 runner argument, also after a directory flag or a package selection. The
@@ -1399,6 +1557,16 @@ segment makes no entry point, but `../x.ts` can pop one. A workspace anchor
 always resolves. A workspace package directory resolves script calls with the
 scripts of that package. Composite actions under `.github/actions/` and the
 root `action.yml` are CI files too.
+
+The command keys of a workflow or a composite action are `run`, and those of
+`.gitlab-ci.yml` are `script`, `before_script` and `after_script` at the top
+level or directly in a job. The same name in `variables` is data. Each value
+can be a plain, quoted or block scalar, and can start on the line after the
+key. Each line of a literal block (`|`) is a command. Consecutive lines of a
+folded block (`>`) are one command. In GitLab CI, a list item can be a block
+scalar too (`- |`). A flow sequence (`script: ["npm test"]`) is not read. A
+word with an unbalanced brace, such as a part of a
+JSON text, is never a file path (`could_be_file_path`).
 
 Three CI forms name a script outside a plain `run:` value
 (`crates/core/src/scripts/ci_references.rs` and `ci.rs`):
@@ -1903,9 +2071,20 @@ Preserve these properties:
 test-side file. A file is test-side when an entry point reaches it and a
 production exclude pattern or a `production.ignore` glob matches its path, or
 when no runtime entry point reaches it (a test helper, a support-only file).
-An unreachable file is never test-side. Two features use the matcher: the
-test importers of a production `unused-export` finding, and the
-`test-only-export` rule.
+For normal reachability rules (`test-only-export` and `low-signal-tests`), an
+unreachable file is never test-side.
+
+The production test-importer safety scan uses
+`TestSideMatcher::for_production_safety` and
+`TestSideMatcher::is_production_test_importer`. It keeps every reachable
+test-side file and also seeds unseeded standalone test roots (`*.test.*`,
+`*.spec.*`, `__tests__/**`, and runtime default test file names), plus Node's
+default `test/` directory when no test runner seeded any test entry points. The
+scan walks non-runtime-reachable helpers from those test roots and checks both
+`export.references` and retained named/default imports and named re-exports so
+unread bindings and re-exports in tests remain protected. Detached non-test
+helpers stay excluded. Two features use the matcher: the test importers of a
+production `unused-export` finding, and the `test-only-export` rule.
 
 The `test-only-export` rule uses `TestSideMatcher::with_support_reach`. It
 narrows the second rule to the files that no support entry reaches either.
@@ -2066,9 +2245,34 @@ dependency credit (`package_credit.rs`). A target that is a declaration file
 keeps the credit on the specifier, because that mapping is for types only.
 Without an install, an alias target in a package directory that does not exist
 credits that package.
+An import that loads a stylesheet in `node_modules` resolves to the file and
+not to a package name. `external_style_usage.rs` reads that file and its nested
+imports, and it credits each declared package. An undeclared package is an
+`unlisted-dependency` only at an import that names it. A nested import of a
+package stylesheet gives no finding.
 Web-root-relative asset resolution must preserve the importer/workspace context
-before considering the analysis root. A workspace package subpath that names a
-non-source file on disk, such as `<pkg>/package.json`, credits the package
+before considering the analysis root. `RootImporter` in
+`crates/graph/src/resolve/root_relative.rs` gives each importer its root
+directories. A stylesheet or a component file resolves `/src/theme.css` as Vite
+does: a plain CSS import reads the `public` directory first, a bundler alias
+goes next, and the application root goes last. An import of a `.css` file in
+Sass or Less is a plain CSS import too. `application_roots` in
+`crates/graph/src/resolve/application_root.rs` infers the root, because
+resolution does not know the working directory or the `root` option of the
+bundler. It is the nearest directory with a bundler configuration file, or with
+a `package.json` that has scripts or dependencies. A `package.json` that only
+names a directory counts when the directory has an `index.html`. Nuxt reads
+from its source directory only, for each importer of the project. The Nuxt
+plugin owns that directory (`default_nuxt_src_dir` and the `srcDir` option), and
+the resolver takes it from the `~/` alias. Nuxt 3 uses the project directory by
+default, and Nuxt 4 uses `app/`. An Nx application counts when it has a
+`project.json` and an `index.html`. The Laravel plugin of Vite turns the
+`public` lookup off. A directory with an `index.html` below the root is the last
+candidate, because the `root` option can name it. When the project declares workspaces, the search
+stays inside the workspace package. There is no fallback to the repository
+root, because the build has none. CSS, Sass and Less imports leave out
+different extensions (`BundledSyntax`). A workspace package subpath that names
+a non-source file on disk, such as `<pkg>/package.json`, credits the package
 without `node_modules` (`workspace_package_asset`). An `exports` map that does
 not list the subpath still blocks the import. A relative package root import
 (`require('..')`, `require('.')`) uses the package source entry when `main`
@@ -2100,8 +2304,42 @@ must resolve.
 
 Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
-paths and installed-package fallback. The `from_style` fact on SFC imports is
-part of that routing contract. React Native platform variants must remain
+paths and installed-package fallback. `ImportInfo::style` is part of that
+routing contract. It separates a Sass `<style>` block of an SFC from a plain CSS
+block and from an `@plugin`. `style_lookup` in
+`crates/graph/src/resolve/style_context.rs` gives each import one lookup:
+script, CSS or Sass. The importer decides when the import has no syntax of its
+own. Each resolver step reads that lookup, also behind a tsconfig alias, a
+bundler alias or a dependency alias. Only a Sass import uses the Sass file
+names, and an `@plugin` loads a script. A stylesheet import never resolves to a
+script or a component file (`StyleLookup::accepts`), also when a package names
+one. The `sass` and `style` fields of a package without an `exports` map go
+before `main`. The
+extractor writes the bare Sass specifier `styles/theme` as `./styles/theme`.
+The alias lookups remove the prefix again, and they accept only an existing
+stylesheet, because the source can also name a missing relative file.
+Sass leaves an `@import` with `url()` or a condition in the output, and the CSS
+step of the build loads the file. `StyleImport::CssFromSass` marks such an
+import. `resolve_specifier` uses the CSS lookup first and the Sass lookup next.
+`stylesheet_candidates` gives the file names of a target in lookup order. A CSS
+import tries `.css` first and reads the `style` condition. A Sass import tries
+`.scss` first and reads the `sass` and `style` conditions. It also uses a
+workspace package as a load path, so the `exports` map does not hide a
+stylesheet from it.
+
+The load paths of a Vite config go after each other lookup, also after a package.
+`try_config_load_paths` in `style_load_paths.rs` reads the nearest config above
+the stylesheet first. An `@import` that Sass passes on to the CSS step does not
+read the load paths. The `scss` and `sass` blocks apply to both Sass syntaxes,
+because the options of the entry file stay active in the files that it loads.
+`apply_config_load_paths` adds the other files with the same name in a load path,
+because Fallow does not always know the order of the directories. It also handles
+a config with paths that Fallow cannot read. A bare name then also uses each
+stylesheet whose path ends with that name, by full path segments. Without a
+match, the name gives no `unresolved-import`. An explicit `../` path still gives
+the finding.
+
+React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform
@@ -2412,9 +2650,50 @@ as the duplication pass, and `fallow duplication` does not run it.
 16 bytes: a `PackedKind` with the index of its text, and the span. The texts
 of all identifiers and literals of the file are in one buffer. A reader gets a
 `TokenRef` with a `TokenKindRef` that borrows its text. The token visitor
-writes into the stream, so it allocates no string for each token. The token
-cache stores the parts of the stream, so a change of `PackedKind` or of the
-text layout needs a `DUPLICATION_CACHE_VERSION` bump.
+writes into the stream, so it allocates no string for each token.
+
+The token cache stores only the data that exact detection reads: the hash, the
+span and the `ExactKind` of each token, the invocation and literal argument
+spans, the line count, the suppression markers, and a digest of the source. A
+change of these parts or of a token hash needs a `DUPLICATION_CACHE_VERSION`
+bump. The cache does not store the source or the token texts, so a warm run
+reads a source again in these cases:
+
+- The file holds a reported clone. The detector reads the source for the lines
+  and the fragment, and drops the instance when the digest does not match.
+- The file has a range marker. The range mask needs the line of each token.
+- The mode compares identifier names (`structural`, or a normalization with
+  `consistentIdentifiers`). Only the files that the shingle filter keeps, and
+  the files with markers, are tokenized again. A file whose digest does not
+  match leaves the corpus, because the shingle filter used the old hashes.
+- The entry is malformed. The cache is a file in the checkout, so the run
+  accepts a span only when it is a range of the source.
+
+The key of an entry is the bytes of the path, not its lossy text. Two paths
+that are not UTF-8 can have one lossy text.
+
+Near detection reads the names and the function spans of every file, so a run
+with `duplication.near` does not use the token cache.
+
+In `structural` mode a run compares the corpus two times (issue #7390,
+`exact_copies.rs`). The structural tokens replace local names and leave out the
+annotations in function bodies, so they miss some exact copies: a helper can be
+local in one file and imported in the other, and a block can fall below
+`minTokens` without its annotations. The second comparison uses the tokens of
+`mode: exact`:
+
+- `TokenizedCorpus::exact` holds its tokens. The token cache stores them in
+  `exact-copies.bin`, and `SharedParseTokens` makes them from the same parse.
+- The report gets each exact group that no structural group covers. An added
+  group replaces each structural group that it covers.
+- An added group stores its handle in `CloneGroup::handle`. When structural
+  groups have the same content hash, its `-rN` ordinal starts after theirs, so
+  their handles do not change.
+- An `ignoredClones` key of a structural group also hides the exact copies
+  inside that group.
+- The corpus totals come from the exact tokens, because these include the
+  tokens of the annotations.
+- A suppression marker is stale only when no comparison uses it.
 
 In a bare run where health shares the parse of the dead-code analysis, the
 duplication analysis uses that parse (issue #5793):

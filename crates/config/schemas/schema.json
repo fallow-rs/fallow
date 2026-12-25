@@ -314,9 +314,9 @@
         "circular-dependency": "error",
         "re-export-cycle": "warn",
         "package-cycle": "warn",
-        "boundary-violation": "warn",
-        "boundary-coverage": "warn",
-        "boundary-call-violation": "warn",
+        "boundary-violation": "error",
+        "boundary-coverage": "error",
+        "boundary-call-violation": "error",
         "untested-file": "off",
         "untested-export": "off",
         "feature-flag": "off",
@@ -365,7 +365,7 @@
       "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
-      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
+      "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings. Each of the three has its own severity in `rules`, default `error`.\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
       "$ref": "#/$defs/BoundaryConfig",
       "default": {
         "zones": [],
@@ -453,7 +453,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nFor most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -480,7 +480,7 @@
       "$ref": "#/$defs/AuditConfig"
     },
     "baselines": {
-      "description": "Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
+      "description": "Shared baseline file paths (`deadCode`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.",
       "$ref": "#/$defs/BaselinesConfig"
     },
     "sealed": {
@@ -1083,37 +1083,19 @@
           "default": true
         },
         "mode": {
-          "description": "Token matching mode. Defaults to `exact`. The v3 names `strict`,\n`mild`, `weak` and `semantic` are deprecated aliases.",
+          "description": "Token matching mode (`exact`, `structural`, or `loose`). Defaults to\n`exact`.",
           "oneOf": [
             {
               "description": "Compare AST tokens, names and literals.",
               "const": "exact"
             },
             {
-              "description": "Allow consistent local renames and strip annotations in functions with bodies.",
+              "description": "Allow consistent local renames and strip annotations in functions with bodies. Also report each copy that `exact` reports.",
               "const": "structural"
             },
             {
               "description": "Normalize all identifiers and literal values.",
               "const": "loose"
-            },
-            {
-              "description": "Use exact.",
-              "enum": [
-                "strict",
-                "mild"
-              ],
-              "deprecated": true
-            },
-            {
-              "description": "Use exact with ignoreStringValues.",
-              "const": "weak",
-              "deprecated": true
-            },
-            {
-              "description": "Use loose.",
-              "const": "semantic",
-              "deprecated": true
             }
           ],
           "default": "exact"
@@ -1124,10 +1106,10 @@
           "default": false
         },
         "minTokens": {
-          "description": "Minimum number of tokens required to report a clone group (default:\n`50`).",
+          "description": "Minimum number of tokens required to report a clone group (default:\n`50`, minimum: `1`).",
           "type": "integer",
           "format": "uint",
-          "minimum": 0,
+          "minimum": 1,
           "default": 50
         },
         "minLines": {
@@ -1145,12 +1127,14 @@
           "default": 2
         },
         "threshold": {
-          "description": "Maximum duplication percentage. Omit or set to null to disable the gate.\nZero fails the gate for any positive percentage.",
+          "description": "Maximum duplication percentage (0 to 100). Omit or set to null to\ndisable the gate. Zero fails the gate for any positive percentage.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
         },
         "ignore": {
           "description": "Additional glob patterns to exclude from duplication analysis. A single\n`*` matches within one path segment; use `**` to match across\ndirectories.",
@@ -1211,7 +1195,7 @@
           "default": 64
         },
         "minCorpusSizeForTokenCache": {
-          "description": "Minimum source file count before the persistent duplication token cache\nactivates (default: `5000`). Below this threshold, loading and saving\nthe cache costs more than re-tokenizing, so the cache stays disabled\neven without `--no-cache`.",
+          "description": "Minimum number of files that duplication analysis reads before the\npersistent duplication token cache activates (default: `5000`). Files\nthat `ignore`, `ignoreDefaults` or `tests.ignore` skips do not count.\nBelow this threshold, loading and saving the cache costs more than\nre-tokenizing, so the cache stays disabled even without `--no-cache`.",
           "type": "integer",
           "format": "uint",
           "minimum": 0,
@@ -1262,14 +1246,14 @@
       "type": "object",
       "properties": {
         "ignoreIdentifiers": {
-          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `loose` mode.",
+          "description": "Treat all identifiers (variable, function, and member names) as\nidentical. Enabled by default in `structural` mode for local names, and\nin `loose` mode for all names.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "ignoreStringValues": {
-          "description": "Treat all string literal values as identical. Enabled by default in\n`weak` and `loose` modes.",
+          "description": "Treat all string literal values as identical. Enabled by default in\n`loose` mode.",
           "type": [
             "boolean",
             "null"
@@ -1938,7 +1922,7 @@
           ]
         },
         "emailMode": {
-          "description": "Privacy mode for author emails in ownership output (default: `handle`).\nOverride on the CLI with `--ownership-emails=raw|handle|anonymized`. The\n`hash` alias is also accepted.",
+          "description": "Privacy mode for author emails in ownership output (default: `handle`).\nOverride on the CLI with `--ownership-emails=raw|handle|anonymized`.",
           "$ref": "#/$defs/EmailMode",
           "default": "handle"
         }
@@ -1962,11 +1946,6 @@
           "description": "Show a stable `xxh3:<16hex>` pseudonym derived from the raw email.\n\nThis hash is non-cryptographic. It keeps raw emails out of SARIF and\ncode-scanning uploads, but it is not a cryptographic anonymizer because\na known list of organization emails can be hashed and matched against\nit. Use it in regulated environments where even local parts are\nsensitive.",
           "type": "string",
           "const": "anonymized"
-        },
-        {
-          "description": "Alias for `anonymized`, kept for compatibility.",
-          "type": "string",
-          "const": "hash"
         }
       ]
     },
@@ -2372,19 +2351,19 @@
           "default": "warn"
         },
         "boundary-violation": {
-          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `warn`.",
+          "description": "Imports that cross a forbidden architecture boundary configured under\n`boundaries`. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "boundary-coverage": {
-          "description": "Files outside all configured zones. Defaults to `warn`.",
+          "description": "Files outside all configured zones. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "boundary-call-violation": {
-          "description": "Calls that a zone forbids. Defaults to `warn`.",
+          "description": "Calls that a zone forbids. Defaults to `error`.",
           "$ref": "#/$defs/Severity",
-          "default": "warn"
+          "default": "error"
         },
         "untested-file": {
           "description": "Runtime files or exports not imported (directly or transitively) by any\ntest file. Opt-in; defaults to `off`.",
@@ -3814,7 +3793,7 @@
           }
         },
         "rules": {
-          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nFor most other rules, an override cannot turn on detection if the rule\nis `off` at the top level.",
+          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`thin-wrapper` and `weakened-test`. The detector of each other rule does\nnot run, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
           "$ref": "#/$defs/PartialRulesConfig",
           "default": {}
         }
@@ -5368,7 +5347,7 @@
           ]
         },
         "failOnFindings": {
-          "description": "Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).\n\nUnder `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).\n\nUnder `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, complexity findings in test files (see `gateTestFiles`), and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "boolean",
             "null"
@@ -5621,7 +5600,7 @@
       "description": "Baseline file paths for each analysis, used by every command that accepts a\nbaseline.",
       "type": "object",
       "properties": {
-        "dead_code": {
+        "deadCode": {
           "description": "Path to the dead-code baseline file created by\n`fallow dead-code --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow dead-code`, `fallow architecture`, bare\n`fallow`, `fallow audit`, and `fallow config baselines prune` if no baseline\nflag is passed.\n\nPass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to\noverride it, or `--no-baseline` to disable it for that run. A missing\nfile fails the run unless you are saving this baseline. Older fallow\nversions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",

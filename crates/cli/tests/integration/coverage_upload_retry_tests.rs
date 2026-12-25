@@ -295,6 +295,46 @@ fn source_map_upload_uses_the_shared_retry_policy() {
     );
 }
 
+#[test]
+fn an_upload_error_does_not_repeat_the_api_key() {
+    let project = project();
+    let escaped = TEST_TOKEN.replace('-', "\\u002d");
+    let encoded = TEST_TOKEN.replace('-', "%2D");
+    let failure = format!(
+        r#"{{"error":{{"code":"internal","message":"bad key {TEST_TOKEN}, {escaped}, {encoded}, Bearer test-upl"}}}}"#
+    );
+    // The type mismatch makes the parse error quote the decoded string.
+    let malformed = format!(r#"{{"data":"{escaped}"}}"#);
+    type BuildCommand = fn(&Path, &str) -> Command;
+    let commands: [BuildCommand; 3] = [
+        |root, endpoint| upload_command(root, "upload-inventory", endpoint),
+        |root, endpoint| upload_command(root, "upload-static-findings", endpoint),
+        source_map_command,
+    ];
+    for build in commands {
+        for (status, body, expected) in [
+            (
+                "500 Internal Server Error",
+                &failure,
+                "bad key ***, ***, ***, Bearer ***",
+            ),
+            ("200 OK", &malformed, r#"string "***""#),
+        ] {
+            let (output, _) = run_against_script(vec![reply(status, "", body)], |endpoint| {
+                build(project.path(), endpoint)
+            });
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                stderr_of(&output)
+            );
+            assert!(!output.status.success(), "{text}");
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains(TEST_TOKEN), "{text}");
+        }
+    }
+}
+
 fn cut_body_reply() -> String {
     // The header promises more bytes than the server sends before it closes.
     "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{\"data\":"

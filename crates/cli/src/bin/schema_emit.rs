@@ -1,7 +1,6 @@
 #![expect(
-    clippy::print_stdout,
     clippy::print_stderr,
-    reason = "schema-emit binary prints the regenerated schema to stdout and errors to stderr"
+    reason = "schema-emit binary prints errors to stderr"
 )]
 #![cfg_attr(
     test,
@@ -31,6 +30,7 @@ use fallow_output::duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
     CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
 };
+use fallow_output::host::sink::{finish_stdout, stdoutln};
 use fallow_output::output_contracts::{
     AuditOutput, BoundariesListLogicalGroup, BoundariesListing, CombinedOutput, FallowOutput,
     ImpactOutput, ListBoundariesOutput, ReviewBriefWireOutput, SecurityGate, SecurityOutput,
@@ -55,20 +55,21 @@ use fallow_output::{
     GitHubReviewSide, GitLabReviewComment, GitLabReviewPosition, GitLabReviewPositionType,
     GraphFacts, GroupByMode, HealthActionsMeta, HealthGroup, HealthOutput, HealthReport,
     HealthScore, HealthScorePenalties, HealthSummary, HealthTrend, HotspotEntry, HotspotFinding,
-    HotspotSummary, ImpactCounts, ImpactReport, ImpactReportSchemaVersion, ImpactTrendDirection,
-    InspectEvidence, InspectEvidenceScope, InspectEvidenceSection, InspectFileIdentity,
-    InspectIdentity, InspectOutput, InspectSectionStatus, InspectSymbolIdentity,
-    InspectTargetDescriptor, LargeFunctionEntry, MockedSeam, MockedSeamFinding, OwnershipMetrics,
-    RecommendationCategory, RefactoringTarget, RefactoringTargetFinding, RejectedJudgment,
-    RequestName, ResolutionEvent, ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment,
-    ReviewDirection, ReviewEffort, ReviewEnvelopeEvent, ReviewEnvelopeSchema,
-    ReviewEnvelopeSummary, ReviewEnvelopeWireOutput, ReviewProvider, ReviewReconcileOutput,
-    ReviewReconcileSchema, RiskClass, RiskProfile, RuntimeCoverageReport, SecurityBlindSpotFile,
-    SecurityBlindSpotGroup, SecurityBlindSpotsOutput, SecurityBlindSpotsSchemaVersion,
-    SecurityBlindSpotsSummary, SecurityGateVerdict, SecurityReachabilityCounts,
-    SecurityRuntimeStateCounts, SecuritySchemaVersion, SecuritySeverityCounts, SecuritySummary,
-    SecuritySurvivor, SecuritySurvivorsOutput, SecuritySurvivorsSchemaVersion,
-    SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
+    HotspotSummary, ImpactCounts, ImpactDefaultState, ImpactMutationAction, ImpactMutationOutput,
+    ImpactMutationSchemaVersion, ImpactReport, ImpactReportSchemaVersion, ImpactResetScope,
+    ImpactTrendDirection, InspectEvidence, InspectEvidenceScope, InspectEvidenceSection,
+    InspectFileIdentity, InspectIdentity, InspectOutput, InspectSectionStatus,
+    InspectSymbolIdentity, InspectTargetDescriptor, LargeFunctionEntry, MockedSeam,
+    MockedSeamFinding, OwnershipMetrics, RecommendationCategory, RefactoringTarget,
+    RefactoringTargetFinding, RejectedJudgment, RequestName, ResolutionEvent,
+    ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment, ReviewDirection, ReviewEffort,
+    ReviewEnvelopeEvent, ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewEnvelopeWireOutput,
+    ReviewProvider, ReviewReconcileOutput, ReviewReconcileSchema, RiskClass, RiskProfile,
+    RuntimeCoverageReport, SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
+    SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
+    SecurityReachabilityCounts, SecurityRuntimeStateCounts, SecuritySchemaVersion,
+    SecuritySeverityCounts, SecuritySummary, SecuritySurvivor, SecuritySurvivorsOutput,
+    SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
     StandardReviewBriefOutput as ReviewBriefOutput, StandardWalkthroughGuide as WalkthroughGuide,
@@ -176,7 +177,7 @@ fn committed_schema_source() -> Result<String, String> {
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => finish_stdout(ExitCode::SUCCESS),
         Err(err) => {
             eprintln!("fallow-schema-emit: {err}");
             ExitCode::from(fallow_output::exit_code::EXIT_INVALID_INPUT)
@@ -195,7 +196,7 @@ fn run() -> Result<(), String> {
             &fallow_output::SimilarCodeCandidateSnapshot::json_schema(),
         )
         .map_err(|err| format!("failed to serialize snapshot schema: {err}"))?;
-        println!("{pretty}");
+        stdoutln!("{pretty}");
         return Ok(());
     }
     let derived = derived_definitions();
@@ -205,7 +206,7 @@ fn run() -> Result<(), String> {
     normalize_output_punctuation(&mut merged);
     let pretty = serde_json::to_string_pretty(&merged)
         .map_err(|err| format!("failed to serialize merged schema: {err}"))?;
-    println!("{pretty}");
+    stdoutln!("{pretty}");
     Ok(())
 }
 
@@ -499,8 +500,13 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CrossRepoTotals",
     "EnabledSource",
     "ImpactCounts",
+    "ImpactDefaultState",
+    "ImpactMutationAction",
+    "ImpactMutationOutput",
+    "ImpactMutationSchemaVersion",
     "ImpactReport",
     "ImpactReportSchemaVersion",
+    "ImpactResetScope",
     "ImpactTrendDirection",
     "ResolutionEvent",
     "TrendSummary",
@@ -614,6 +620,8 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[path = "schema_emit_parts/setup_reports.rs"]
+mod setup_reports;
 #[path = "schema_emit_parts/wire.rs"]
 mod wire;
 use root_variants::FALLOW_OUTPUT_VARIANTS;
@@ -662,29 +670,38 @@ fn finding_augmentation(_name: &str) -> FindingAugmentation {
     DEFAULT_FINDING_AUGMENTATION
 }
 
+/// Register the types of the analysis envelopes. The setup, config, license,
+/// cloud and telemetry reports are in `setup_reports`.
+fn register_analysis_envelopes(generator: &mut schemars::SchemaGenerator) {
+    register_analysis_definitions(generator);
+    register_duplication_definitions(generator);
+    register_dead_code_action_definitions(generator);
+    register_dead_code_finding_definitions(generator);
+    register_health_definitions(generator);
+    register_meta_definitions(generator);
+    register_per_command_envelope_definitions(generator);
+    register_audit_brief_definitions(generator);
+    register_walkthrough_definitions(generator);
+    register_impact_definitions(generator);
+    register_security_definitions(generator);
+    register_suppression_inventory_definitions(generator);
+    similar_code::register_similar_code_definitions(generator);
+    mutation_names::register_mutation_definitions(generator);
+    register_list_boundaries_definitions(generator);
+    register_health_action_definitions(generator);
+}
+
 /// Build derived schemas for every in-scope type using one shared generator.
 fn derived_definitions() -> Map<String, Value> {
     let mut generator = SchemaSettings::draft07().into_generator();
-
-    register_analysis_definitions(&mut generator);
-    register_duplication_definitions(&mut generator);
-    register_dead_code_action_definitions(&mut generator);
-    register_dead_code_finding_definitions(&mut generator);
-    register_health_definitions(&mut generator);
-    register_meta_definitions(&mut generator);
-    register_per_command_envelope_definitions(&mut generator);
-    register_audit_brief_definitions(&mut generator);
-    register_walkthrough_definitions(&mut generator);
-    register_impact_definitions(&mut generator);
-    register_security_definitions(&mut generator);
-    register_suppression_inventory_definitions(&mut generator);
-    similar_code::register_similar_code_definitions(&mut generator);
-    mutation_names::register_mutation_definitions(&mut generator);
+    register_analysis_envelopes(&mut generator);
+    // A setup report can contain a type of the analysis envelopes, such as a
+    // finding. That definition keeps the form of the analysis envelopes.
+    let setup_reports = setup_reports::setup_report_definitions(generator.definitions());
     let _ = generator.subschema_for::<FallowOutput<EngineCloneMetadata>>();
-    register_list_boundaries_definitions(&mut generator);
-    register_health_action_definitions(&mut generator);
 
     let mut definitions = generator.take_definitions(true);
+    definitions.extend(setup_reports);
     derive_architecture_envelope_definitions(&mut definitions);
     fallow_output::with_gate_outcome_names(definitions)
 }
@@ -974,6 +991,11 @@ fn register_impact_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<TrendSummary>();
     let _ = generator.subschema_for::<ContainmentEvent>();
     let _ = generator.subschema_for::<ImpactReport>();
+    let _ = generator.subschema_for::<ImpactMutationSchemaVersion>();
+    let _ = generator.subschema_for::<ImpactMutationAction>();
+    let _ = generator.subschema_for::<ImpactDefaultState>();
+    let _ = generator.subschema_for::<ImpactResetScope>();
+    let _ = generator.subschema_for::<ImpactMutationOutput>();
     let _ = generator.subschema_for::<CrossRepoImpactSchemaVersion>();
     let _ = generator.subschema_for::<CrossRepoTotals>();
     let _ = generator.subschema_for::<CrossRepoProjectEntry>();
@@ -1115,7 +1137,6 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<SemanticSymbolTrace>();
     let _ = generator.subschema_for::<SemanticSymbolImpact>();
     let _ = generator.subschema_for::<DoctorOutput>();
-    let _ = generator.subschema_for::<fallow_output::ResolvedRunView>();
     let _ = generator.subschema_for::<DoctorCheck>();
     let _ = generator.subschema_for::<DoctorCheckCategory>();
     let _ = generator.subschema_for::<DoctorCheckId>();
@@ -1129,6 +1150,8 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_types::trace_chain::UnresolvedReason>();
     // Structured error envelope (`--format json` failure path, no `kind`).
     let _ = generator.subschema_for::<fallow_output::ErrorOutput>();
+    // Success document of `--help` and `--version` with `--format json`.
+    let _ = generator.subschema_for::<fallow_output::InfoOutput>();
     let _ = generator.subschema_for::<CodeClimateOutput>();
     let _ = generator.subschema_for::<LeanOutput>();
     let _ = generator.subschema_for::<CodeClimateFinding>();
@@ -1274,7 +1297,9 @@ fn augment_audit_wire_definitions(definitions: &mut Map<String, Value>) -> Resul
 /// Hand-maintained root envelopes that still need top-level `oneOf` entries.
 /// `ErrorOutput` is the `--format json` failure document: it carries no `kind`,
 /// so it is a document-root branch discriminated by the `error: true` field.
-const HAND_MAINTAINED_ROOT_ENVELOPES: &[&str] = &["ErrorOutput"];
+/// `InfoOutput` is the `--help` and `--version` document: one type has two
+/// `kind` values, so it is not a `FallowOutput` variant.
+const HAND_MAINTAINED_ROOT_ENVELOPES: &[&str] = &["ErrorOutput", "InfoOutput"];
 
 /// Schemars emits internally tagged newtype variants as `$ref` plus sibling
 /// constraints. The schema declares draft-07, where `$ref` siblings are ignored
@@ -1324,7 +1349,9 @@ fn rewrite_document_root_one_of(document: &mut Value) -> Result<(), String> {
              discriminated by checking whether the document root is an array. \
              `ErrorOutput` is the `--format json` failure document, emitted on \
              stdout with a non-zero exit; it carries no `kind` and is \
-             discriminated by the `error: true` field. A `--lean` document \
+             discriminated by the `error: true` field. `InfoOutput` is the \
+             document of `--help` and `--version` with `--format json`; its \
+             `kind` is `help` or `version`. A `--lean` document \
              is not a root branch: it validates against `LeanOutput`.",
             root_variants::fallow_output_kind_list()
         )),

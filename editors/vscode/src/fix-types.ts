@@ -167,13 +167,15 @@ export interface FallowFixResult {
    */
   readonly skipped_low_confidence_exports?: number;
   /**
-   * Count of declared packages whose `remove-dependency` write was
-   * withheld because the finding carried `reachability_caveats`: a source
-   * file was skipped, unreadable, or did not parse cleanly, so the import
-   * that would have credited the package may never have been seen. Always present; defaults to 0.
-   * Counted apart from `skipped_low_confidence_exports` so neither name
-   * lies about what it counts, and likewise does NOT change the exit
-   * code.
+   * Count of declared packages whose `remove_dependency` entry was withheld.
+   * There are two causes:
+   * - The finding carried `reachability_caveats`: the analysis was incomplete,
+   *   for example for a source file that did not parse cleanly or for
+   *   peer-dependency evidence that was not available.
+   * - A package script names a binary of the package.
+   * The per-entry `skip_reason` gives the cause. Always present; defaults to 0.
+   * Counted apart from `skipped_low_confidence_exports`, and does NOT change
+   * the exit code.
    */
   readonly skipped_low_confidence_dependencies?: number;
   /**

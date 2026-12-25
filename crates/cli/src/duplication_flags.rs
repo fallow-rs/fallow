@@ -55,5 +55,8 @@ fallow_types::flag_set! {
         FAIL_ON_STALE_BASELINE,
         /// Whether `--fail-on-findings` (or `--ci`) was requested.
         FAIL_ON_FINDINGS,
+        /// The run took its file list from another analysis, so
+        /// `workspace_diagnostics` has no entry for a file walk.
+        REUSES_FILES,
     }
 }

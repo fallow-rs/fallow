@@ -15,6 +15,7 @@
 //! React Native platform extensions, and package.json `exports` subpath resolution with
 //! output-to-source directory fallback.
 
+mod application_root;
 mod auto_imports;
 mod base_url_directory;
 mod canonical_index;
@@ -25,12 +26,17 @@ pub(crate) mod fallbacks;
 mod file_attempt;
 mod inline_loaders;
 mod jsx_runtime;
+mod literal_question_mark;
 mod memo;
+mod missing_tsconfigs;
 mod output_entry;
+mod package_aliases;
 mod package_credit;
 mod package_import_conditions;
 mod package_manifests;
 mod path_info;
+#[cfg(test)]
+mod platform_variant_tests;
 mod project_root;
 mod re_exports;
 mod react_native;
@@ -38,10 +44,14 @@ mod require_imports;
 mod root_relative;
 mod semver_range;
 mod specifier;
+mod static_dirs;
 mod static_imports;
+mod style_context;
+mod style_load_paths;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
+mod type_declarations;
 mod types;
 pub(crate) use types::multiline_statement_spans;
 mod upgrades;
@@ -57,11 +67,14 @@ pub use inline_loaders::InlineLoaderRequest;
 pub use output_entry::{
     directory_index_entry, output_entry_to_source_path, output_entry_to_source_path_where,
 };
+pub use package_aliases::{is_package_alias_replacement, package_alias_replacement};
 pub use path_info::{
-    extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
-    normalize_npm_specifier,
+    extract_package_name, has_custom_scheme, has_url_scheme, is_bare_specifier, is_path_alias,
+    is_valid_package_name, normalize_npm_specifier,
 };
 pub use react_native::{PlatformFamilyKey, has_react_native_plugin, platform_family_key};
+pub use style_load_paths::{SassSyntax, StyleLoadPaths};
+pub use type_declarations::resolve_type_declaration;
 pub use types::{
     MISSING_ONLY_OUTPUT_DIRS, MissingExportTarget, OUTPUT_DIRS, ResolveResult, ResolvedImport,
     ResolvedModule, ResolvedProject, ResolvedReExport, ResolvedReplacedModuleTarget,
@@ -79,19 +92,21 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{AutoImportKind, AutoImportRule, JsxImportSourceRule};
 use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact};
+use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact, StyleImport};
 
 use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
 use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns};
 use jsx_runtime::resolve_config_jsx_runtime_imports;
 pub use jsx_runtime::{CompiledJsxRule, compile_jsx_rules};
+use package_aliases::apply_package_aliases;
 use package_import_conditions::synthesize_package_import_condition_edges;
 use package_manifests::PackageManifests;
 use re_exports::resolve_re_exports;
-use react_native::{build_condition_names, build_extensions, synthesize_platform_family_edges};
+pub(crate) use react_native::build_extensions;
+use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
-use specifier::{build_resolve_options, create_resolver};
+use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
@@ -108,7 +123,7 @@ pub struct ResolveAllImportsInput<'a> {
     pub workspaces: &'a [fallow_config::WorkspaceInfo],
     /// Active plugin names that affect extensions and resolver conditions.
     pub active_plugins: &'a [String],
-    /// Configured TypeScript path alias pairs.
+    /// Path alias pairs from `tsconfig` and plugins. See `ResolveContext`.
     pub path_aliases: &'a [(String, String)],
     /// Plugin path aliases that apply only to the files of one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],
@@ -121,6 +136,8 @@ pub struct ResolveAllImportsInput<'a> {
     pub jsx_import_sources: &'a [JsxImportSourceRule],
     /// Additional Sass and SCSS include directories.
     pub scss_include_paths: &'a [PathBuf],
+    /// The Sass load paths of the bundler configs.
+    pub style_load_paths: &'a [StyleLoadPaths],
     /// Static directory mappings for framework-specific asset resolution.
     pub static_dir_mappings: &'a [(PathBuf, String)],
     /// Mounts a framework serves for the whole project; see `ResolveContext`.
@@ -151,7 +168,11 @@ pub struct ResolveAllImportsInput<'a> {
 pub struct ResolverSession {
     resolver: crate::read_trace::Resolver,
     script_resolver: crate::read_trace::Resolver,
-    style_resolver: crate::read_trace::Resolver,
+    style_resolvers: style_context::StyleResolvers,
+    /// The tsconfig files that the three resolvers read, and the paths that
+    /// `missing_tsconfigs` adds. The resolvers share one cache, so each file
+    /// is read one time for the session.
+    tsconfig_reads: crate::read_trace::TsconfigReadLog,
     extensions: Vec<String>,
     condition_names: Vec<String>,
     package_manifests: PackageManifests,
@@ -185,23 +206,21 @@ impl ResolverSession {
 
         let extensions = build_extensions(input.active_plugins);
         let condition_names = build_condition_names(input.active_plugins, input.extra_conditions);
-        let resolver = create_resolver(input.root, input.active_plugins, input.extra_conditions);
-        let script_resolver = specifier::create_script_resolver(&resolver);
-        let mut style_conditions = input.extra_conditions.to_vec();
-        style_conditions.push("sass".to_string());
-        style_conditions.push("style".to_string());
-        // Derived from the main resolver so both share one filesystem cache and,
-        // on Yarn PnP projects, one parsed manifest.
-        let style_resolver = resolver.clone_with_options(build_resolve_options(
+        let tsconfig_reads = crate::read_trace::TsconfigReadLog::default();
+        let resolver = crate::read_trace::resolver_for_root(
             input.root,
-            input.active_plugins,
-            &style_conditions,
-        ));
+            build_resolve_options(input.root, input.active_plugins, input.extra_conditions),
+            tsconfig_reads.clone(),
+        );
+        let script_resolver = specifier::create_script_resolver(&resolver);
+        let style_resolvers =
+            style_context::StyleResolvers::new(input.active_plugins, input.extra_conditions);
 
         Self {
             resolver,
             script_resolver,
-            style_resolver,
+            style_resolvers,
+            tsconfig_reads,
             extensions,
             condition_names,
             package_manifests,
@@ -210,6 +229,28 @@ impl ResolverSession {
             root_is_canonical,
         }
     }
+
+    /// Each tsconfig file that this session read, sorted. The list also has
+    /// the directory of each installed package whose config file is missing.
+    #[must_use]
+    pub fn tsconfig_reads(&self) -> Vec<PathBuf> {
+        self.tsconfig_reads.paths()
+    }
+}
+
+/// The main resolver of a [`ResolverSession`], for a test that needs no
+/// session.
+#[cfg(test)]
+fn create_resolver(
+    root: &Path,
+    active_plugins: &[String],
+    extra_conditions: &[String],
+) -> crate::read_trace::Resolver {
+    crate::read_trace::resolver_for_root(
+        root,
+        build_resolve_options(root, active_plugins, extra_conditions),
+        crate::read_trace::TsconfigReadLog::default(),
+    )
 }
 
 /// Reusable resolution state for computing a delta project where only a small
@@ -308,11 +349,7 @@ fn resolve_all_imports_inner(
         ..ResolveWork::default()
     };
     let path_to_id = build_path_to_id(input.files, &canonical_paths, root_is_canonical);
-    let raw_path_to_id: FxHashMap<&Path, FileId> = input
-        .files
-        .iter()
-        .map(|f| (f.path.as_path(), f.id))
-        .collect();
+    let raw_path_to_id = build_raw_path_to_id(input.files);
 
     let file_paths: Vec<&Path> = input.files.iter().map(|f| f.path.as_path()).collect();
 
@@ -326,26 +363,18 @@ fn resolve_all_imports_inner(
     });
 
     let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
-    let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
+    let tsconfig_errors: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
-    // Dynamic import patterns match against canonical file paths when the
-    // root is not canonical, so their root containment check needs the
-    // canonical root too.
-    let pattern_root = if canonical_paths.is_empty() {
-        input.root.to_path_buf()
-    } else {
-        missed_probes.in_scope(|| {
-            crate::read_trace::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf())
-        })
-    };
+    let pattern_root = root_for_patterns(input.root, &canonical_paths, &missed_probes);
     let jsx_rules = compile_jsx_rules(input.jsx_import_sources);
 
     let ctx = ResolveContext {
         resolver: &session.resolver,
         script_resolver: &session.script_resolver,
-        style_resolver: &session.style_resolver,
+        style_resolvers: &session.style_resolvers,
+        stylesheet_ids: &style_context::StylesheetIds::default(),
         extensions: &session.extensions,
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
@@ -356,11 +385,12 @@ fn resolve_all_imports_inner(
         path_aliases: input.path_aliases,
         scoped_path_aliases: input.scoped_path_aliases,
         scss_include_paths: input.scss_include_paths,
+        style_load_paths: input.style_load_paths,
         static_dir_mappings: input.static_dir_mappings,
         framework_static_dir_mappings: input.framework_static_dir_mappings,
         root: input.root,
         canonical_fallback: canonical_fallback.as_ref(),
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -371,6 +401,7 @@ fn resolve_all_imports_inner(
         pattern_root: &pattern_root,
         jsx_rules: &jsx_rules,
     };
+    missed_probes.in_scope(|| session.package_manifests.note_import_map_requests());
     let (resolved_outputs, captured) = resolve_module_outputs(
         input,
         &ctx,
@@ -393,6 +424,10 @@ fn resolve_all_imports_inner(
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
+    let tsconfig_errors = tsconfig_errors
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    missing_tsconfigs::note(input.root, &session.tsconfig_reads, &missed_probes);
     let probes = missed_probes.finish(input.files);
 
     (
@@ -402,9 +437,42 @@ fn resolve_all_imports_inner(
             work,
             missed_probes: probes.missed,
             package_manifests: probes.package_manifests,
+            tsconfig_errors: sorted_messages(tsconfig_errors),
+            tsconfig_reads: reads_for_cache_key(input, session),
         },
         captured,
     )
+}
+
+/// Dynamic import patterns match against canonical file paths when the root is
+/// not canonical, so their root containment check needs the canonical root too.
+fn root_for_patterns(
+    root: &Path,
+    canonical_paths: &[PathBuf],
+    missed_probes: &MissRecorder,
+) -> PathBuf {
+    if canonical_paths.is_empty() {
+        return root.to_path_buf();
+    }
+    missed_probes
+        .in_scope(|| crate::read_trace::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+}
+
+fn reads_for_cache_key(
+    input: &ResolveAllImportsInput<'_>,
+    session: &ResolverSession,
+) -> Vec<PathBuf> {
+    if input.record_cache_probes {
+        session.tsconfig_reads()
+    } else {
+        Vec::new()
+    }
+}
+
+fn sorted_messages(errors: FxHashSet<String>) -> Vec<String> {
+    let mut messages: Vec<String> = errors.into_iter().collect();
+    messages.sort_unstable();
+    messages
 }
 
 fn synthesize_project_edges(
@@ -412,8 +480,10 @@ fn synthesize_project_edges(
     input: &ResolveAllImportsInput<'_>,
     ctx: &ResolveContext<'_>,
 ) {
+    style_load_paths::apply_config_load_paths(resolved, ctx);
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
+    apply_package_aliases(resolved, input.modules, ctx);
     synthesize_wildcard_alias_edges(resolved, input.wildcard_aliases, ctx);
     synthesize_worker_script_url_edges(resolved, ctx);
     synthesize_auto_import_edges(
@@ -628,6 +698,14 @@ fn build_canonical_fallback<'a>(
     Some(types::CanonicalFallback::new(files))
 }
 
+/// The file of each path as discovery gives it, without symlink resolution.
+fn build_raw_path_to_id(files: &[DiscoveredFile]) -> FxHashMap<&Path, FileId> {
+    files
+        .iter()
+        .map(|file| (file.path.as_path(), file.id))
+        .collect()
+}
+
 /// Build the path-to-`FileId` index, keyed by canonical paths when the root is
 /// not already canonical and by raw paths otherwise.
 fn build_path_to_id<'a>(
@@ -748,7 +826,7 @@ fn resolve_vitest_mock_operations(
                     ctx,
                     file_path,
                     &operation.source,
-                    false,
+                    StyleImport::None,
                 ),
             })
         })
@@ -821,28 +899,27 @@ fn collect_missing_export_targets(
     ctx: &ResolveContext<'_>,
     module: &ResolvedModule,
 ) -> Vec<MissingExportTarget> {
-    let file_is_style = specifier::is_style_file(&module.path);
-    let mut style_by_specifier: FxHashMap<&str, bool> = FxHashMap::default();
+    let mut lookup_by_specifier: FxHashMap<&str, style_context::StyleLookup> = FxHashMap::default();
     for edge in module.all_resolved_source_edges() {
         let ResolveResult::Unresolvable(specifier) = edge.target() else {
             continue;
         };
-        let from_style = match edge {
-            types::ResolvedSourceEdge::Import(import) => import.info.from_style,
-            types::ResolvedSourceEdge::ReExport(_) => false,
+        let style = match edge {
+            types::ResolvedSourceEdge::Import(import) => import.info.style,
+            types::ResolvedSourceEdge::ReExport(_) => StyleImport::None,
         };
-        *style_by_specifier
-            .entry(specifier.as_str())
-            .or_insert(false) |= from_style || file_is_style;
+        let lookup = style_context::style_lookup(style, &module.path);
+        let widest = lookup_by_specifier.entry(specifier).or_insert(lookup);
+        *widest = lookup.max(*widest);
     }
-    let mut targets: Vec<MissingExportTarget> = style_by_specifier
+    let mut targets: Vec<MissingExportTarget> = lookup_by_specifier
         .into_iter()
-        .filter_map(|(specifier, style_context)| {
+        .filter_map(|(specifier, lookup)| {
             let aliased = workspace_alias::aliased_specifier(ctx, &module.path, specifier);
             fallbacks::missing_package_export_paths(
                 ctx,
                 aliased.as_deref().unwrap_or(specifier),
-                style_context,
+                lookup,
             )
             .or_else(|| missing_alias_targets(ctx, &module.path, specifier))
             .map(|paths| MissingExportTarget {
@@ -951,7 +1028,8 @@ fn resolve_augmentations(
         else {
             continue;
         };
-        let target = specifier::resolve_import_specifier(ctx, file_path, specifier, false);
+        let target =
+            specifier::resolve_import_specifier(ctx, file_path, specifier, StyleImport::None);
         let mut names: Vec<&str> = declared.iter().map(|name| &**name).collect();
         names.sort_unstable();
         names.dedup();

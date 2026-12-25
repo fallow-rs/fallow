@@ -11,24 +11,33 @@ use crate::audit_brief::ReviewDeltas;
 use crate::check::CheckResult;
 
 /// The review deltas of the head check against the base snapshot, when both
-/// exist.
-pub(super) fn compute_review_deltas(
-    input: &super::AuditBriefDataInput<'_>,
-) -> Option<ReviewDeltas> {
-    input.check.zip(input.base_snapshot).map(|(check, base)| {
-        let head_public_api = check.public_api_keys.clone().unwrap_or_default();
-        let mut deltas = build_review_deltas(
-            &boundary_edge_keys(&check.results.boundary_violations),
-            &cycle_keys(&check.results.circular_dependencies, &check.config.root),
-            &head_public_api,
-            check.public_api_signatures.side(),
-            base,
-        );
-        if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
-            mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
+/// exist, with `contract_deltas` always populated on the brief path.
+pub(super) fn compute_review_deltas(input: &super::AuditBriefDataInput<'_>) -> ReviewDeltas {
+    match (input.check, input.base_snapshot) {
+        (Some(check), Some(base)) => {
+            let head_public_api = check.public_api_keys.clone().unwrap_or_default();
+            let mut deltas = build_review_deltas(
+                &boundary_edge_keys(&check.results.boundary_violations),
+                &cycle_keys(&check.results.circular_dependencies, &check.config.root),
+                &head_public_api,
+                check.public_api_signatures.side(),
+                base,
+            );
+            deltas.contract_deltas = Some(check.contract_deltas.clone().unwrap_or_default());
+            if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
+                mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
+            }
+            deltas
         }
-        deltas
-    })
+        (Some(check), None) => ReviewDeltas {
+            contract_deltas: Some(check.contract_deltas.clone().unwrap_or_default()),
+            ..ReviewDeltas::default()
+        },
+        (None, _) => ReviewDeltas {
+            contract_deltas: Some(fallow_output::ContractDeltas::default()),
+            ..ReviewDeltas::default()
+        },
+    }
 }
 
 /// Build the deltas from head sets vs the base snapshot, sorted for
@@ -63,6 +72,7 @@ fn build_review_deltas(
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
+        contract_deltas: None,
     }
 }
 

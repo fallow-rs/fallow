@@ -147,4 +147,29 @@ mod tests {
         );
         assert_eq!(json["calls"][0]["error_kind"], "unsupported_tool");
     }
+
+    #[test]
+    fn code_mode_allows_a_cargo_dir_with_ts_source_files_and_no_package_json() {
+        let dir = rust_workspace();
+        fs::create_dir_all(dir.path().join("fixtures")).expect("fixtures dir");
+        fs::write(
+            dir.path().join("fixtures/sample.ts"),
+            "export const value = 1;\n",
+        )
+        .expect("ts file");
+        let output = execute_code_mode_off_rust(
+            "/definitely/not/fallow".to_string(),
+            CodeExecuteParams {
+                code: "return 42;".to_string(),
+                root: Some(dir.path().display().to_string()),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(10_000),
+            },
+            None,
+        )
+        .expect("mixed Cargo + TS root must not be refused by Code Mode");
+        let json: serde_json::Value = serde_json::from_str(&output).expect("code mode JSON");
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["result"], 42);
+    }
 }

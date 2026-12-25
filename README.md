@@ -105,7 +105,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 ## In your terminal
 
 ```bash
-npx fallow                  # health, duplication, and unused code in one run
+npx fallow                  # health, duplication, architecture and unused code in one run
 npx fallow audit            # only the findings that your change introduces
 npx fallow fix --dry-run    # preview the auto-fixes, then run `npx fallow fix`
 npx fallow health --score   # health score with the largest deductions
@@ -120,6 +120,15 @@ npm install --save-dev fallow
 
 The npm package includes the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers. For pnpm, yarn, `cargo install fallow-cli`, and Docker, see the [installation guide](https://fallow.tools/docs/installation/).
 
+To run fallow in a container on Linux, build the image from this repository. Then run it in your project as the owner of the checkout:
+
+```bash
+docker build -t fallow https://github.com/fallow-rs/fallow.git
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" fallow audit
+```
+
+Without `--user`, the container runs as root. Git then refuses a checkout that another user owns, and a command that needs Git, such as `fallow audit`, exits with code 2. Do not turn off this ownership check with `safe.directory '*'`. `HOME=/tmp` gives that user a writable directory for the Corepack cache.
+
 To check each commit before it leaves your machine, install the managed pre-commit hook:
 
 ```bash
@@ -132,7 +141,7 @@ You do not have to fix every finding before you add fallow to CI.
 
 1. Run `npx fallow setup recommend`. It detects the stack and proposes a config. It changes no files.
 2. Use `fallow audit` in pull requests. It compares each pull request with its base branch and blocks only the findings that the pull request adds. It needs no baseline file.
-3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
+3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save one baseline for each analysis: `npx fallow dead-code --save-baseline fallow-baselines/dead-code.json`, and the same for `health` and `duplication`. Set the files in `baselines.deadCode`, `baselines.health` and `baselines.duplication` in the config. Then only new findings fail.
 4. Reduce the backlog when your team has time. `fallow fix --dry-run` shows the fixes and changes no files. `fallow fix` applies them.
 
 If findings are caused by missing entry points or generated files, add the missing entry points and exclude the generated files in the config:
@@ -173,7 +182,7 @@ GitLab CI:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/fallow-rs/fallow/v3.59.1/ci/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/fallow-rs/fallow/v4.0.1/ci/gitlab-ci.yml'
 
 fallow:
   extends: .fallow
@@ -195,28 +204,30 @@ permissions:
   checks: write
 ```
 
-Exit code 0 means no error-severity findings, or an audit result of pass or warn. Exit code 1 means error-severity findings, or an audit result of fail. In CI, exit code 1 fails the job, and that is the gate. The rule severity in the config (`error`, `warn`, `off`) sets which findings count. To fail an audit also on new `warn` findings, pass `--fail-on-findings` or set `audit.failOnFindings: true`. Exit code 2 means invalid input or an execution error. A script that reads the JSON output can treat 0 and 1 as a completed run, but must not hide exit code 2 with `|| true`.
+Fallow enforces the same analysis gates in every output format. Exit code 0 means no enforced gate failed. Exit code 1 means the analysis completed and an enforced gate failed. For example, `fallow health --score --min-score 95` exits 1 for a score below 95, even without health findings.
+
+In JSON, check `gate_outcomes` for a gate with `status: "fail"` and `enforced: true`. Use `--report-only` to keep the verdicts without enforcement. To fail an audit on new warnings too, pass `--fail-on-findings` or set `audit.failOnFindings: true`. Check for exit code 2 even if Fallow returns a report.
 
 <details>
 <summary>All exit codes and the JSON error format</summary>
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Clean, or audit result pass or warn |
-| 1 | Findings, or audit result fail (a normal outcome) |
-| 2 | Validation or runtime error (JSON error on stdout with `--format json`) |
-| 3 | A requested resource is unavailable, for example when `config --path` finds no config |
-| 8 | Security gate hit (`fallow security --gate`) |
+| 0 | No enforced gate failed |
+| 1 | An enforced analysis gate failed |
+| 2 | Invalid input, an execution error or an incomplete required comparison |
+| 3 | A requested resource is unavailable, for example when `fallow config show --path` finds no config |
+| 8 | A security candidate matched `--gate new` or `--gate newly-reachable` on `fallow security` |
 | 4 to 7, 10 to 13 | Runtime coverage, license, network, and upload errors |
 
-With `--format json`, an error arrives on stdout as `{"error": true, "message": "...", "exit_code": 2}`, not as a stack trace.
+With `--format json`, Fallow writes errors to stdout with fields such as `{"error": true, "message": "...", "exit_code": 2}`. An incomplete comparison can return a report with a skipped gate instead.
 
 </details>
 
 ## Editors and integrations
 
 - The [VS Code extension](https://fallow.tools/docs/integrations/vscode/) shows findings in the editor.
-- `fallow-lsp` gives diagnostics, hover, code actions, and code lenses in any LSP editor. [`editors/`](editors/) has setups for Zed and [Neovim](https://fallow.tools/docs/integrations/neovim/).
+- `fallow-lsp` gives diagnostics, hover, code actions, and code lenses in any LSP editor. [`editors/`](editors/) has setups for [JetBrains IDEs](editors/jetbrains/README.md), Zed, and [Neovim](https://fallow.tools/docs/integrations/neovim/).
 - The Node API [`@fallow-cli/fallow-node`](https://fallow.tools/docs/integrations/node-bindings/) exports `analyze`, `audit`, `guard`, `impactClosure`, `inspect`, `project`, `security`, and `similarCode`. The [package API reference](crates/napi/README.md) has the options and return types.
 - `fallow health --format badge > badge.svg` writes a [health badge](https://fallow.tools/docs/integrations/badges/) for your README.
 

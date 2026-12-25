@@ -94,8 +94,7 @@ pub fn build_brief_output_with_diff(
     )
 }
 
-/// Build the reused "subtract" section (dead-code / duplication / complexity)
-/// for the brief JSON value, mirroring `fallow audit --format json`.
+/// Build the reused subtract sections for the brief JSON value.
 fn build_brief_subtract_sections(
     result: &AuditResult,
 ) -> Result<ReviewBriefSubtractSections, ExitCode> {
@@ -113,6 +112,7 @@ fn build_brief_subtract_sections(
         dead_code: obj.remove("dead_code"),
         duplication: obj.remove("duplication"),
         complexity: obj.remove("complexity"),
+        diff_risk: (!result.diff_risk.is_empty()).then(|| result.diff_risk.clone()),
     })
 }
 
@@ -1196,7 +1196,7 @@ fn decision_surface_lines(surface: &fallow_output::DecisionSurface) -> Vec<Strin
     lines
 }
 
-/// Print the decision surface. Caller has already gated on `!quiet`.
+/// Print the decision surface of the brief on stderr. The caller checks `--quiet`.
 fn print_decision_surface_human(surface: &fallow_output::DecisionSurface) {
     for line in decision_surface_lines(surface) {
         eprintln!("{line}");
@@ -1219,16 +1219,8 @@ fn effort_label(effort: ReviewEffort) -> &'static str {
     }
 }
 
-/// Print the brief and return an exit code that is ALWAYS `SUCCESS`.
-///
-/// This is the exit-0 seam: `fallow audit --brief` never
-/// gate on the audit verdict. The verdict is still carried in the JSON output
-/// informationally. Format dispatch mirrors `print_audit_result`, but every arm
-/// forces success: JSON renders the brief envelope; human / compact / markdown
-/// render the brief orientation header plus findings; any other format
-/// (SARIF, CodeClimate, PR/review envelopes, badge) is rendered through the
-/// standard audit path and then forced to success so the format stays usable
-/// without re-implementing it for the brief.
+/// Print the brief with an advisory exit-0 verdict on supported formats.
+/// Unsupported formats (such as `badge`) still fail with exit code 2.
 pub fn print_brief_result(
     result: &AuditResult,
     diff_index: Option<&fallow_output::DiffIndex>,
@@ -1237,6 +1229,9 @@ pub fn print_brief_result(
     show_deprioritized: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if matches!(result.output, OutputFormat::Badge) {
+        return crate::audit::print_audit_result(result, quiet, explain);
+    }
     crate::json_file::write(|style| print_brief_json(result, diff_index, style));
     match result.output {
         OutputFormat::Json => print_brief_json(result, diff_index, json_style),
@@ -1245,11 +1240,12 @@ pub fn print_brief_result(
             ExitCode::SUCCESS
         }
         _ => {
-            // For machine/CI formats not specific to the brief, delegate to the
-            // standard audit renderer for the body, then force success: the
-            // brief invariant is exit-0 regardless of verdict.
-            let _ = crate::audit::print_audit_result(result, quiet, explain);
-            ExitCode::SUCCESS
+            let code = crate::audit::print_audit_result(result, quiet, explain);
+            if code == crate::exit_codes::exit_invalid_input() {
+                code
+            } else {
+                ExitCode::SUCCESS
+            }
         }
     }
 }
@@ -1259,11 +1255,10 @@ pub fn print_brief_result(
 /// decisions with structured `actions[]`, never the full brief. Only an unmet
 /// `--type-aware-require` fails it.
 ///
-/// JSON renders the typed decision-surface envelope (`kind:
-/// "decision-surface"`); human / compact / markdown render the apex header.
+/// JSON renders the envelope with `kind: "decision-surface"`. Human output
+/// prints the apex header, also with `--quiet`, because it is the report.
 pub fn print_decision_surface_result(
     result: &AuditResult,
-    quiet: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let surface = result.decision_surface.clone().unwrap_or_default();
@@ -1279,8 +1274,8 @@ pub fn print_decision_surface_result(
             crate::audit::emit_advisory_json(report, "decision-surface", json_style, type_aware)
         }
         _ => {
-            if !quiet {
-                print_decision_surface_human(&surface);
+            for line in decision_surface_lines(&surface) {
+                outln!("{line}");
             }
             ExitCode::SUCCESS
         }

@@ -133,10 +133,18 @@ fn extension_supported_handles_all_js_ts_variants() {
 }
 
 #[test]
-fn extension_supported_rejects_non_js_ts() {
-    for ext in ["md", "json", "css", "html", "vue", "svelte", "astro", "mdx"] {
+fn extension_supported_handles_component_files() {
+    for ext in ["vue", "svelte", "astro"] {
         let path = PathBuf::from(format!("a.{ext}"));
-        assert!(!extension_supported(&path), ".{ext} must be skipped in v1");
+        assert!(extension_supported(&path), "missing support for .{ext}");
+    }
+}
+
+#[test]
+fn extension_supported_rejects_files_without_scripts_to_walk() {
+    for ext in ["md", "json", "css", "html", "mdx"] {
+        let path = PathBuf::from(format!("a.{ext}"));
+        assert!(!extension_supported(&path), ".{ext} must be skipped");
     }
 }
 
@@ -284,6 +292,7 @@ fn sample_entry() -> InventoryEntry {
     InventoryEntry {
         name: "render".to_owned(),
         line: 42,
+        declaration_line: 42,
         start_column: 1,
         end_line: 50,
         end_column: 2,
@@ -604,6 +613,7 @@ fn entry(name: &str, line: u32, hash: &str) -> InventoryEntry {
     InventoryEntry {
         name: name.to_owned(),
         line,
+        declaration_line: line,
         start_column: 1,
         end_line: line + 1,
         end_column: 2,
@@ -661,7 +671,8 @@ fn attribute_caller_edges_skips_callbacks_named_after_their_callee() {
                   export const save = () => withRetry(async () => 1);\n\
                   export const load = () => withRetry(async () => 2);\n";
     let functions: Vec<InventoryFunction> =
-        fallow_engine::source::inventory::walk_source(Path::new("src/retry.ts"), source)
+        walk_instrumented_source(Path::new("src/retry.ts"), source)
+            .0
             .into_iter()
             .map(|entry| InventoryFunction::from_entry("src/retry.ts", "src/retry.ts", entry, None))
             .collect();
@@ -698,7 +709,8 @@ fn attribute_caller_edges_matches_the_module_binding() {
                   const opts = { default() {}, save() {} };\n\
                   export { opts };\n";
     let functions: Vec<InventoryFunction> =
-        fallow_engine::source::inventory::walk_source(Path::new("src/lib.ts"), source)
+        walk_instrumented_source(Path::new("src/lib.ts"), source)
+            .0
             .into_iter()
             .map(|entry| InventoryFunction::from_entry("src/lib.ts", "src/lib.ts", entry, None))
             .collect();

@@ -119,6 +119,7 @@ impl Check<'_> {
         let runner = self.runner;
         let mut worker = Worker::new(runner.spawner, runner.config, self.files, runner.memo);
         worker.index = runner.index;
+        worker.facts = Some(self.facts);
         worker.link = Some(warm.link);
         worker.known_tests = warm.known;
         worker.loaded_files = warm.loaded;

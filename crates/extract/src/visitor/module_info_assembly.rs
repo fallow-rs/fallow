@@ -22,6 +22,7 @@ impl ModuleInfoExtractor {
         // with the during-the-walk `new Class()` binding). See issue #1441.
         // Aliases first: promote `useApi(){ return api }` to a factory-return via
         // the typed local, so the `const x = useApi()` candidate below resolves.
+        self.promote_context_read_functions();
         self.resolve_factory_return_aliases();
         // Before `resolve_factory_return_candidates`: it reads
         // `factory_return_object_shapes` for the same-file object-literal consumer
@@ -70,28 +71,32 @@ impl ModuleInfoExtractor {
         self.import_load_kind_marks.push((span, kind));
     }
 
-    /// Drop the worker script URLs when the file declares its own `Worker` or
-    /// `SharedWorker` binding. Such a `new Worker("x.js")` call can run any
-    /// code, so the URL names no worker script.
+    /// Drop each worker script URL whose global (`Worker`, `navigator`) is a
+    /// module-level binding of this file. Such a `new Worker("x.js")` call can run any code,
+    /// so the URL names no worker script.
     fn finalize_worker_script_urls(&mut self) {
-        let declares_worker = super::visit_impl::visit_dynamic_imports::WORKER_CONSTRUCTORS
+        let is_bound = |name: &str| {
+            self.local_declaration_names.contains(name)
+                || self.shadowed_reads.module_vars.contains(name)
+                || self
+                    .imports_for_local(name)
+                    .any(|import| !import.is_type_only)
+        };
+        let dropped: Vec<u32> = self
+            .new_url_context
+            .worker_url_globals
             .iter()
-            .any(|name| self.binding_name_counts.contains_key(*name));
-        if !declares_worker {
+            .filter(|(_, global)| is_bound(global))
+            .map(|(span, _)| span.start)
+            .collect();
+        if dropped.is_empty() {
             return;
         }
-        let mut dropped: Vec<u32> = Vec::new();
-        self.semantic_facts.retain(|fact| match fact {
-            SemanticFact::WorkerScriptUrl(url) => {
-                dropped.push(url.span_start);
-                false
-            }
-            _ => true,
+        self.semantic_facts.retain(|fact| {
+            !matches!(fact, SemanticFact::WorkerScriptUrl(url) if dropped.contains(&url.span_start))
         });
-        if !dropped.is_empty() {
-            self.import_load_kind_marks
-                .retain(|(span, _)| !dropped.contains(&span.start));
-        }
+        self.import_load_kind_marks
+            .retain(|(span, _)| !dropped.contains(&span.start));
     }
 
     fn finalize_import_load_kinds(&mut self) {
@@ -187,6 +192,7 @@ impl ModuleInfoExtractor {
     ) -> ModuleInfo {
         self.finalize_cjs_provenance();
         self.finalize_worker_script_urls();
+        self.finalize_log_transport_targets();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         let exported_factory_returns = self.collect_exported_factory_returns();
@@ -356,6 +362,7 @@ impl ModuleInfoExtractor {
         );
         self.finalize_cjs_provenance();
         self.finalize_worker_script_urls();
+        self.finalize_log_transport_targets();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         info.update_resolver_facts(|facts| {

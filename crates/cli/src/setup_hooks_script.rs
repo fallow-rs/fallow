@@ -3,7 +3,10 @@
 use std::io::Write;
 use std::path::Path;
 
-use super::{HOOK_SCRIPT_MARKER, ScriptOutcome, is_generated_gate_script, is_strict_gate_script};
+use super::{
+    GateScope, ScriptOutcome, is_generated_gate_script, is_strict_gate_script,
+    is_unmodified_gate_script,
+};
 
 /// True when `path` holds a fallow-written gate script with strict mode on.
 /// A reinstall without `--strict` or `--no-strict` keeps that value, so a
@@ -27,32 +30,40 @@ pub const fn strict_choice(strict: bool, no_strict: bool) -> Option<bool> {
 
 /// Write an executable shell script. On Unix sets mode `0o755`.
 ///
-/// If the existing file carries the generator marker, it is overwritten so
-/// upgrades to new `fallow` versions propagate automatically. Only truly
-/// user-edited scripts (marker removed or replaced) require `--force`.
+/// Overwrites an existing file without `--force` only when its bytes match the
+/// managed gate template. Modified or foreign scripts require `--force`.
 pub(super) fn write_executable_script(
     path: &Path,
     content: &str,
     force: bool,
     dry_run: bool,
+    scope: GateScope,
+    shell_event: bool,
 ) -> Result<ScriptOutcome, String> {
-    let existing = if path.exists() {
-        Some(
-            std::fs::read_to_string(path)
-                .map_err(|e| format!("Failed to read {}: {e}", path.display()))?,
-        )
+    let existed = path.exists();
+    let existing = if existed {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(_) if force => None,
+            Err(e) => return Err(format!("Failed to read {}: {e}", path.display())),
+        }
     } else {
         None
     };
 
     let outcome = match existing.as_deref() {
-        None => ScriptOutcome::Created,
+        None if !existed => ScriptOutcome::Created,
+        None => ScriptOutcome::Updated,
         Some(prev) if prev == content => ScriptOutcome::Unchanged,
         Some(prev) => {
-            let looks_generated = prev.contains(HOOK_SCRIPT_MARKER);
-            if !looks_generated && !force {
+            if !is_unmodified_gate_script(prev, scope, shell_event) && !force {
+                let reason = if is_generated_gate_script(prev) {
+                    "was modified after fallow generated it"
+                } else {
+                    "does not look like a fallow-generated script"
+                };
                 return Err(format!(
-                    "{} already exists and does not look like a fallow-generated script; re-run with --force to overwrite.",
+                    "{} already exists and {reason}; re-run with --force to overwrite.",
                     path.display()
                 ));
             }
@@ -82,15 +93,26 @@ pub(super) fn remove_gate_script(
     path: &Path,
     force: bool,
     dry_run: bool,
+    scope: GateScope,
+    shell_event: bool,
 ) -> Result<ScriptOutcome, String> {
     if !path.exists() {
         return Ok(ScriptOutcome::NotPresent);
     }
-    let existing = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-    let looks_generated = existing.contains(HOOK_SCRIPT_MARKER);
-    if !looks_generated && !force {
-        return Ok(ScriptOutcome::UserEditedPreserved);
+    if !force {
+        let existing = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+        if !is_unmodified_gate_script(&existing, scope, shell_event) {
+            let reason = if is_generated_gate_script(&existing) {
+                "was modified after fallow generated it"
+            } else {
+                "is not a fallow-generated script"
+            };
+            return Err(format!(
+                "{} {reason}. Pass --force to remove it.",
+                path.display()
+            ));
+        }
     }
     if dry_run {
         return Ok(ScriptOutcome::Removed);

@@ -4,18 +4,406 @@
 //! the last run. See "Document identity" and "Document staleness" in
 //! `docs/reference/lsp-internals.md`.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use ls_types::{Diagnostic, Uri};
+use ls_types::{
+    Diagnostic, DidChangeWatchedFilesRegistrationOptions, FileSystemWatcher, GlobPattern,
+    MessageType, Registration, Uri,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::FallowLspServer;
-use crate::document_state::{self, RunEvidence, StartSnapshot};
+use crate::document_state::{self, DocumentState, Documents, RunEvidence, StartSnapshot};
+use crate::session_store::{SESSION_REUSE_ENV, session_reuse_allowed};
+use crate::{
+    FallowLspServer, RootProblem, WATCHED_FILES_METHOD, WATCHED_FILES_REGISTRATION_ID, analysis,
+    path_utils, watched_file_globs_for_root,
+};
 
 impl FallowLspServer {
+    /// Register `workspace/didChangeWatchedFiles` detached so `initialized`
+    /// returns immediately and stdin EOF never hangs waiting for a response.
+    pub(super) fn spawn_watched_file_registration(&self) {
+        let server = self.clone();
+        tokio::spawn(async move {
+            let root = server.root.read().await.clone();
+            let watchers = watched_file_globs_for_root(root.as_deref())
+                .into_iter()
+                .map(|pattern| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String(pattern),
+                    kind: None,
+                })
+                .collect();
+            let options = DidChangeWatchedFilesRegistrationOptions { watchers };
+            let registration = Registration {
+                id: WATCHED_FILES_REGISTRATION_ID.to_string(),
+                method: WATCHED_FILES_METHOD.to_string(),
+                register_options: serde_json::to_value(options).ok(),
+            };
+            match server.client.register_capability(vec![registration]).await {
+                Ok(()) => {
+                    let reuse =
+                        session_reuse_allowed(std::env::var(SESSION_REUSE_ENV).ok().as_deref());
+                    // Invalidate any pre-registration `known_clean` flags and bump
+                    // `disk_generation` before enabling watcher-dependent trust so
+                    // saves made before registration cannot suppress disk reads.
+                    let mut open_buffers = server.open_buffers.write().await;
+                    let mut documents = server.documents.write().await;
+                    server.disk_generation.fetch_add(1, Ordering::SeqCst);
+                    for state in open_buffers.values_mut() {
+                        state.known_clean = false;
+                    }
+                    for state in documents.values_mut() {
+                        state.known_clean = false;
+                    }
+                    let (released, enabled) = {
+                        let mut sessions = server.lock_sessions();
+                        if server.cancellation.load(Ordering::SeqCst) {
+                            drop(sessions);
+                            (Vec::new(), false)
+                        } else {
+                            server
+                                .watched_file_registration
+                                .store(true, Ordering::SeqCst);
+                            let released = sessions.set_enabled(reuse);
+                            drop(sessions);
+                            (released, true)
+                        }
+                    };
+                    drop(documents);
+                    drop(open_buffers);
+                    analysis::flush_sessions(released);
+                    if enabled
+                        && server.prewarm.load(Ordering::SeqCst)
+                        && !server.startup_analysis_started.load(Ordering::SeqCst)
+                    {
+                        server.spawn_prewarm().await;
+                    }
+                }
+                Err(error) => {
+                    // Without the events, a buffer that is marked as equal to
+                    // the disk can be out of date, so each run reads the disk.
+                    server
+                        .watched_file_registration
+                        .store(false, Ordering::SeqCst);
+                    server
+                        .client
+                        .log_message(
+                            MessageType::WARNING,
+                            format!("could not register watched files: {error}"),
+                        )
+                        .await;
+                }
+            }
+        });
+    }
+    /// Convert a client URI to the canonical physical document key used across
+    /// all server maps (`documents`, `cached_diagnostics`, `RunEvidence`,
+    /// `previous_diagnostic_uris`, and `client_spellings`).
+    pub(super) async fn document_key(&self, uri: &Uri) -> Uri {
+        let alias = self.root_alias.read().await;
+        document_state::document_key_with_alias(uri, alias.as_ref())
+    }
+
+    /// Record the resolved physical workspace root together with the client's
+    /// logical spelling when they differ, migrating any documents and spellings
+    /// opened while the root was still pending.
+    pub(super) async fn set_workspace_root(&self, logical: Option<PathBuf>, physical: PathBuf) {
+        let alias = logical
+            .and_then(|spelled| document_state::WorkspaceRootAlias::new(spelled, physical.clone()));
+        *self.root_alias.write().await = alias.clone();
+        *self.root.write().await = Some(physical);
+
+        let Some(alias) = alias else {
+            return;
+        };
+
+        // Global lock order: open_buffers -> documents -> client_spellings.
+        let open_buffers = self.open_buffers.read().await;
+        let mut documents = self.documents.write().await;
+        let mut spellings = self.client_spellings.write().await;
+
+        let previous_documents = std::mem::take(&mut *documents);
+        let previous_spellings = std::mem::take(&mut *spellings);
+
+        for (old_key, spelling) in previous_spellings {
+            let new_key = document_state::document_key_with_alias(&old_key, Some(&alias));
+            let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+            if spelling != default_uri {
+                spellings.insert(new_key, spelling);
+            }
+        }
+
+        if open_buffers.is_empty() {
+            for (old_key, state) in previous_documents {
+                let new_key = document_state::document_key_with_alias(&old_key, Some(&alias));
+                let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+                if old_key != default_uri && !spellings.contains_key(&new_key) {
+                    spellings.insert(new_key.clone(), old_key);
+                }
+                documents.insert(new_key, state);
+            }
+        } else {
+            let mut affected_keys: FxHashSet<Uri> = FxHashSet::default();
+            for client_uri in open_buffers.keys() {
+                let new_key = document_state::document_key_with_alias(client_uri, Some(&alias));
+                let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+                if *client_uri != default_uri && !spellings.contains_key(&new_key) {
+                    spellings.insert(new_key.clone(), client_uri.clone());
+                }
+                affected_keys.insert(new_key);
+            }
+            for key in affected_keys {
+                sync_key_state(
+                    &key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    Some(&alias),
+                );
+            }
+        }
+        drop(spellings);
+        drop(documents);
+        drop(open_buffers);
+    }
+
+    /// Return a moved-root error message if a pinned logical workspace symlink
+    /// no longer resolves to the pinned physical root.
+    pub(super) async fn workspace_alias_moved_reason(&self) -> Option<String> {
+        let alias = self.root_alias.read().await.clone()?;
+        path_utils::moved_alias_reason(alias.logical(), alias.physical())
+    }
+
+    /// Drop stale cached analysis results and clear published diagnostics when
+    /// the workspace root has moved or its symlink has been retargeted.
+    pub(super) async fn invalidate_for_moved_root(&self) {
+        self.analysis.write().await.take();
+        self.publish_collected_diagnostics(
+            FxHashMap::default(),
+            &RunEvidence::content_independent(),
+        )
+        .await;
+    }
+
+    /// Verify that a symlinked workspace root still resolves to its pinned
+    /// physical target. When it has been retargeted, invalidate stale cached
+    /// results, report the problem once, and return `false`.
+    pub(super) async fn ensure_workspace_alias_intact(&self) -> bool {
+        let Some(message) = self.workspace_alias_moved_reason().await else {
+            return true;
+        };
+        self.invalidate_for_moved_root().await;
+        self.report_root_problem(RootProblem {
+            message,
+            show: false,
+        })
+        .await;
+        false
+    }
+
+    /// Record an opened or changed buffer under its exact client URI spelling
+    /// and update the canonical key view without clobbering concurrent opens
+    /// under another spelling of the same file.
+    async fn upsert_open_buffer(&self, uri: &Uri, version: i32, text: String) -> (Uri, u64) {
+        let alias = self.root_alias.read().await.clone();
+        let key = document_state::document_key_with_alias(uri, alias.as_ref());
+        let document = DocumentState::new(version, text);
+        let buffer = document.content_hash;
+        {
+            let mut open_buffers = self.open_buffers.write().await;
+            let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
+            open_buffers.insert(uri.clone(), document);
+            sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
+            drop(documents);
+            drop(open_buffers);
+        }
+        (key, buffer)
+    }
+
+    /// Handle `textDocument/didOpen`: record the buffer, adopt its client URI
+    /// spelling, clear pull-client pushes, and start analysis when needed.
+    pub(super) async fn handle_did_open(&self, uri: Uri, version: i32, text: String) {
+        let (key, buffer) = self.upsert_open_buffer(&uri, version, text).await;
+        self.adopt_client_spelling(&key, &uri, version, buffer)
+            .await;
+
+        if self.client_pulls.load(Ordering::SeqCst) {
+            self.client
+                .publish_diagnostics(uri, vec![], Some(version))
+                .await;
+            self.spawn_diagnostic_refresh();
+        }
+
+        if !self.startup_analysis_started.swap(true, Ordering::SeqCst) {
+            self.spawn_analysis();
+        } else if self.diagnostics_are_for_other_content(&key, buffer).await {
+            // The last run did not prove the content of this file, for
+            // example because the file changed just before the run. A run
+            // with the document open reads its disk content at the start.
+            self.note_workspace_event();
+        }
+    }
+
+    /// Handle `textDocument/didChange`: update the buffer and re-run if the
+    /// buffer now matches what the last run read.
+    pub(super) async fn handle_did_change(&self, uri: &Uri, version: i32, text: String) {
+        let (key, buffer) = self.upsert_open_buffer(uri, version, text).await;
+        if self.last_run_read(&key, buffer).await
+            && self.diagnostics_are_for_other_content(&key, buffer).await
+        {
+            // The buffer differed from the file when the last run published,
+            // so the document did not get the results of that run, and now has
+            // the content that the run read again. Nothing else starts a run
+            // for a buffer that equals the file.
+            self.note_workspace_event();
+        }
+    }
+
+    /// Remove `uri` from open buffers and keep client spellings and push cache
+    /// consistent for any remaining open spelling of the same file.
+    pub(super) async fn handle_did_close(&self, uri: &Uri) {
+        let alias = self.root_alias.read().await.clone();
+        let key = document_state::document_key_with_alias(uri, alias.as_ref());
+        let remaining = {
+            let mut open_buffers = self.open_buffers.write().await;
+            let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
+            open_buffers.remove(uri);
+            let remaining = sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
+            drop(documents);
+            drop(open_buffers);
+            remaining
+        };
+        if let Some(remaining_uri) = remaining {
+            let remaining_state = self.open_buffers.read().await.get(&remaining_uri).cloned();
+            if let Some(remaining) = remaining_state {
+                self.adopt_client_spelling(
+                    &key,
+                    &remaining_uri,
+                    remaining.version,
+                    remaining.content_hash,
+                )
+                .await;
+            }
+            return;
+        }
+        self.forget_unused_spelling(&key).await;
+        // For a pull client, `didOpen` and the first pull cleared the push
+        // diagnostics of an open document, and a closed document gets only
+        // pushes. The next run must push its diagnostics again.
+        self.cached_diagnostics.write().await.forget_push(&key);
+        if self.has_diagnostics_of_a_deleted_file(&key).await {
+            // The editor closes the tab of a deleted file, and a client
+            // without watched files sends no other event for it. The run
+            // clears the diagnostics.
+            self.note_workspace_event();
+        }
+    }
+
+    /// Whether the server holds diagnostics for `key` and its file is gone.
+    async fn has_diagnostics_of_a_deleted_file(&self, key: &Uri) -> bool {
+        let is_listed = self.previous_diagnostic_uris.read().await.contains(key);
+        if !is_listed && !self.cached_diagnostics.read().await.contains(key) {
+            return false;
+        }
+        let Some(path) = document_state::file_path(key) else {
+            return false;
+        };
+        tokio::task::spawn_blocking(move || matches!(path.try_exists(), Ok(false)))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Read the open buffer for `uri`, preferring the exact client URI spelling
+    /// when concurrent opens exist and falling back to the canonical `key`.
+    pub(super) async fn document_for_request(&self, uri: &Uri, key: &Uri) -> Option<DocumentState> {
+        let exact = self.open_buffers.read().await.get(uri).cloned();
+        if exact.is_some() {
+            return exact;
+        }
+        self.documents.read().await.get(key).cloned()
+    }
+
+    /// Whether the buffer for `uri` (or `key`) has the content that the run of
+    /// `evidence` read. A document that is not open has no buffer that can
+    /// differ from the file.
+    pub(super) async fn run_read_buffer_for_uri(
+        &self,
+        evidence: &RunEvidence,
+        uri: &Uri,
+        key: &Uri,
+    ) -> bool {
+        self.document_for_request(uri, key)
+            .await
+            .is_none_or(|document| evidence.proves(key, &document))
+    }
+
+    /// The client saved the document at `uri`, so its buffer equals the file
+    /// on disk.
+    pub(super) async fn mark_document_saved(&self, uri: &Uri, key: &Uri) {
+        let alias = self.root_alias.read().await.clone();
+        let mut open_buffers = self.open_buffers.write().await;
+        let mut documents = self.documents.write().await;
+        let spellings = self.client_spellings.read().await;
+        if let Some(state) = open_buffers.get_mut(uri) {
+            state.known_clean = true;
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+        } else if let Some(state) = documents.get_mut(key) {
+            state.known_clean = true;
+        }
+        drop(spellings);
+        drop(documents);
+        drop(open_buffers);
+    }
+
+    /// The files of these document keys changed on disk, so open buffers for
+    /// them are no longer known to match.
+    pub(super) async fn mark_documents_changed_on_disk(&self, keys: impl Iterator<Item = Uri>) {
+        let alias = self.root_alias.read().await.clone();
+        let changed_keys: FxHashSet<Uri> = keys.collect();
+        let mut open_buffers = self.open_buffers.write().await;
+        let mut documents = self.documents.write().await;
+        self.disk_generation.fetch_add(1, Ordering::SeqCst);
+        for (uri, state) in open_buffers.iter_mut() {
+            let key = document_state::document_key_with_alias(uri, alias.as_ref());
+            if changed_keys.contains(&key) {
+                state.known_clean = false;
+            }
+        }
+        drop(open_buffers);
+        for key in &changed_keys {
+            if let Some(state) = documents.get_mut(key) {
+                state.known_clean = false;
+            }
+        }
+        drop(documents);
+    }
+
     /// Whether the last run read the content with the hash `buffer` for the
     /// document `key`.
-    pub(super) async fn last_run_read(&self, key: &Uri, buffer: u64) -> bool {
+    async fn last_run_read(&self, key: &Uri, buffer: u64) -> bool {
         self.analysis
             .read()
             .await
@@ -27,7 +415,7 @@ impl FallowLspServer {
     /// withheld diagnostics from it, and they do not belong to the content
     /// with the hash `buffer`. A pull request gets no diagnostics for such
     /// a buffer.
-    pub(super) async fn diagnostics_are_for_other_content(&self, key: &Uri, buffer: u64) -> bool {
+    async fn diagnostics_are_for_other_content(&self, key: &Uri, buffer: u64) -> bool {
         {
             let cache = self.cached_diagnostics.read().await;
             if cache.diagnostics_for(key, buffer).is_some() {
@@ -48,24 +436,45 @@ impl FallowLspServer {
     /// would keep them as a second set. A push client gets them again under
     /// its own spelling: at once when they belong to the content of the
     /// buffer, else from the next run.
-    pub(super) async fn adopt_client_spelling(
-        &self,
-        key: &Uri,
-        uri: &Uri,
-        version: i32,
-        buffer: u64,
-    ) {
+    async fn adopt_client_spelling(&self, key: &Uri, uri: &Uri, version: i32, buffer: u64) {
+        let alias = self.root_alias.read().await.clone();
+        let default_uri = document_state::logical_uri_with_alias(key, alias.as_ref());
         let previous = {
+            let open_buffers = self.open_buffers.read().await;
+            let mut documents = self.documents.write().await;
             let mut spellings = self.client_spellings.write().await;
-            let previous = spellings.get(key).unwrap_or(key).clone();
+            let previous = spellings
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| default_uri.clone());
             if previous == *uri {
+                sync_key_state(
+                    key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    alias.as_ref(),
+                );
+                drop(spellings);
+                drop(documents);
+                drop(open_buffers);
                 return;
             }
-            if uri == key {
+            if *uri == default_uri {
                 spellings.remove(key);
             } else {
                 spellings.insert(key.clone(), uri.clone());
             }
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
+            drop(documents);
+            drop(open_buffers);
             previous
         };
         let cached = {
@@ -82,13 +491,30 @@ impl FallowLspServer {
         self.client
             .publish_diagnostics(previous, vec![], None)
             .await;
-        if let Some(diagnostics) = cached
+        if let Some(mut diagnostics) = cached
             && !self.client_pulls.load(Ordering::SeqCst)
         {
+            self.remap_related_uris(&mut diagnostics).await;
             self.client
                 .publish_diagnostics(uri.clone(), diagnostics, Some(version))
                 .await;
         }
+    }
+
+    /// Remap `related_information[].location.uri` on delivered diagnostics
+    /// using live open spellings or the pinned logical workspace root.
+    pub(super) async fn remap_related_uris(&self, items: &mut [Diagnostic]) {
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
+        let spellings = self.client_spellings.read().await;
+        document_state::remap_related_information_uris(
+            items,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(spellings);
+        drop(documents);
     }
 
     /// Send the diagnostics of the document `key` under the URI spelling of
@@ -100,11 +526,20 @@ impl FallowLspServer {
     pub(super) async fn publish_to_client(
         &self,
         key: &Uri,
-        diagnostics: Vec<Diagnostic>,
+        mut diagnostics: Vec<Diagnostic>,
         version: Option<i32>,
     ) {
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
-        let uri = spellings.get(key).unwrap_or(key).clone();
+        let uri = document_state::outbound_uri(key, &spellings, alias.as_ref());
+        document_state::remap_related_information_uris(
+            &mut diagnostics,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(documents);
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;
@@ -113,10 +548,15 @@ impl FallowLspServer {
 
     /// Drop the spelling of a closed document without diagnostics: the
     /// client holds nothing under it, so a later message can use the key.
+    ///
+    /// Each check drops its lock before the next one. The order is the one of
+    /// the methods that hold two of these locks: `previous_diagnostic_uris`
+    /// first, then `documents` or `cached_diagnostics`.
     pub(super) async fn forget_unused_spelling(&self, key: &Uri) {
-        if self.cached_diagnostics.read().await.contains(key)
-            || self.previous_diagnostic_uris.read().await.contains(key)
-        {
+        let has_previous = self.previous_diagnostic_uris.read().await.contains(key);
+        let is_open = self.documents.read().await.contains_key(key);
+        let is_cached = self.cached_diagnostics.read().await.contains(key);
+        if has_previous || is_open || is_cached {
             return;
         }
         self.client_spellings.write().await.remove(key);
@@ -142,17 +582,6 @@ impl FallowLspServer {
             }
         }
         false
-    }
-
-    /// Whether the buffer of the document `key` has the content that the
-    /// run of `evidence` read. A document that is not open has no buffer
-    /// that can differ from the file.
-    pub(super) async fn run_read_buffer(&self, evidence: &RunEvidence, key: &Uri) -> bool {
-        self.documents
-            .read()
-            .await
-            .get(key)
-            .is_none_or(|document| evidence.proves(key, document))
     }
 
     /// The disk content of every open document at the start of a run, for
@@ -274,4 +703,44 @@ impl FallowLspServer {
         .await
         .unwrap_or_default()
     }
+}
+
+/// Recompute the canonical `documents[key]` entry from all open client URI
+/// spellings that map to `key`, preferring the active outbound URI spelling so
+/// evidence, document version, and outbound URI always come from the same
+/// buffer. Returns one remaining open client URI when at least one spelling
+/// for `key` is still open.
+fn sync_key_state(
+    key: &Uri,
+    open_buffers: &FxHashMap<Uri, DocumentState>,
+    documents: &mut Documents,
+    spellings: &crate::publish::ClientSpellings,
+    alias: Option<&document_state::WorkspaceRootAlias>,
+) -> Option<Uri> {
+    let mut matching: Vec<(&Uri, &DocumentState)> = open_buffers
+        .iter()
+        .filter(|(uri, _)| document_state::document_key_with_alias(uri, alias) == *key)
+        .collect();
+    if matching.is_empty() {
+        documents.remove(key);
+        return None;
+    }
+    matching.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+    let active_uri = document_state::outbound_uri(key, spellings, alias);
+    let chosen = matching
+        .iter()
+        .find(|(uri, _)| **uri == active_uri)
+        .copied()
+        .unwrap_or(matching[0]);
+    let chosen_uri = chosen.0.clone();
+    let mut merged = chosen.1.clone();
+    if matching.len() > 1 {
+        let all_same_content = matching
+            .iter()
+            .all(|(_, state)| state.content_hash == merged.content_hash);
+        merged.known_clean =
+            all_same_content && matching.iter().all(|(_, state)| state.known_clean);
+    }
+    documents.insert(key.clone(), merged);
+    Some(chosen_uri)
 }

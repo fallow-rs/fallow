@@ -42,12 +42,288 @@ const GATE_SCOPE_PLACEHOLDER: &str = "@@FALLOW_GATE_SCOPE@@";
 const GATE_BIN_PLACEHOLDER: &str = "@@FALLOW_GATE_BIN@@";
 /// Marker for the strict mode value that the install writes.
 const GATE_STRICT_PLACEHOLDER: &str = "@@FALLOW_GATE_STRICT@@";
+/// Header comment that records which fallow version wrote the gate.
+const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
+/// Normalized line for a user-scope gate that records its fallow path.
+const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
 /// The line of a gate script that `--strict` wrote.
 const GATE_STRICT_ON_LINE: &str = "GATE_STRICT='1'";
+/// The line of a gate script that `--no-strict` or the default wrote.
+const GATE_STRICT_OFF_LINE: &str = "GATE_STRICT=''";
 
 /// True when `script` is a gate script with strict mode on.
 pub fn is_strict_gate_script(script: &str) -> bool {
     script.lines().any(|line| line == GATE_STRICT_ON_LINE)
+}
+
+/// Expected install scope of a gate script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateScope {
+    Project,
+    User,
+}
+
+/// Normalized SHA-256 digests of the untouched gate scripts of the releases
+/// before v3.49.0. These releases wrote one script for both install scopes,
+/// and had no gate for `shell_event`.
+const KNOWN_UNSCOPED_GATE_SHA256: &[&str] = &[
+    // v2.46.0 to v2.48.0
+    "96c07d34dc4e86fd8b4273d1556a3d53921dbbd95f1a767355f106322ceade3d",
+    // v2.48.1 to v2.93.0
+    "d8f36cdcdef62b1091831b487d5761d9e4e4e6c69d41d80dd5cdaf224b01b01f",
+    // v2.94.0 to v3.12.0
+    "c05acb68e24fdab8732cb4dd5a5cbf1393e1de05cc4632a88d64933795816032",
+    // v3.13.0 to v3.21.0
+    "61ac304d7c2bbd941cd499bde19993d84297629590df2486cb78c700cdb602ab",
+    // v3.22.0 to v3.31.0
+    "cad0d889dc47ce6d323f43121eeb4b6896f16e9437cdb42d69171f8b4ec3e229",
+    // v3.32.0
+    "15ab529b17c8c2c9b1feb2aec896855de22107b213c8e7d52c39e483362c1dda",
+    // v3.33.0 to v3.33.1
+    "186e1e4550c93c7edf77af3116813c80b9dfe8dc075a8d90d8c33fb4fb3cfae3",
+    // v3.34.0 to v3.35.0
+    "923522f41197bd76f829a7b2c4adf2298d0d1b9087caf0038038a66184cd4249",
+    // v3.36.0 to v3.37.0
+    "7a5cb2f9889402cab6730c88dda4bd7c07c0dd3a90d2f0cac7a78c360ab28152",
+    // v3.38.0 to v3.39.0
+    "f294c7561680268eea0019c5482bc300fd4a2dcc0044e22ce4b4655daff52872",
+    // v3.40.0 to v3.42.0
+    "b778e9378535c165afaf3f1b7de8ceee4f800c88dc05fda5f93f74e94f06a42f",
+    // v3.43.0 to v3.43.2
+    "167952cdcc2923f2bf11b68b710172f40c9a2ef0d3205f9198569cfced225858",
+    // v3.44.0
+    "fd3790200e1a198277e85631a5ec8084cfe3af96239e363ed6321156fed011fb",
+    // v3.45.0 to v3.48.0
+    "c8d23573457b56049a4796a55784657aad3f538fee2b7cd006cf9cca833af960",
+];
+
+/// Normalized SHA-256 digests of untouched historical gate templates, paired
+/// with their expected scope and `shell_event` flag.
+const KNOWN_HISTORICAL_GATE_SHA256: &[(&str, GateScope, bool)] = &[
+    // v3.49.0
+    (
+        "05f380727f9dd6bd39692fa91d1af3f9b15c1dc9fae916214c2429272ef8684e",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "f5934a2a6cc17023ce3d6d4f580c593160cf1e2179b567751abc43e5d593b8b7",
+        GateScope::User,
+        false,
+    ),
+    // v3.50.0 to v3.51.0
+    (
+        "56b653850ba048db11ec4a6211a0dd0e81b80f14a3446c7f2bbea9e86c852fdc",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "14639d27f6aa3b1df01c19e38d1068fa360938beeccf0facbf70748f66c9f288",
+        GateScope::User,
+        false,
+    ),
+    // v3.52.0
+    (
+        "00b8ec15114153883865f2481bda9e2467ce06eb017298fbdb5091520c238a47",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "1ed8544bc78fb6e1cc094cb8435d13c78dbc1c083175e0d2a73f7c737572181a",
+        GateScope::User,
+        false,
+    ),
+    // v3.53.0
+    (
+        "ac35040090c4b681acd0ce2176e164039bfa8f7ca3e54d57f9b70387d80c57e8",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "e24d06fd565fddaf249fd7a000c3512482d27154d0f2f61c3de94a9f4987ed0d",
+        GateScope::User,
+        false,
+    ),
+    // v3.54.0 to v3.59.1
+    (
+        "d561c3ced0d5d68ead83517aa2f08596fb6549db17a5216bfedd2b563b2ef2db",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "838e831eab95cf7913b998f8f1b7489a7217298d2f648500e7e9c4e3551380da",
+        GateScope::User,
+        false,
+    ),
+    // v4 (6af2602, before Grok Build)
+    (
+        "1df3408c573772a013c658062e188711958a5c151b5b9a86c9b2c3967698cc58",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "47149d975601bf0eb19d7395c5a517aff80d8ff133b4477fc2309be0a819c22d",
+        GateScope::User,
+        false,
+    ),
+    // v4 (7bdaee7, Grok Build added)
+    (
+        "5fdbc35f1fc0d041fdeb0ff9e0f63c28746c42f2c387f07320ff8215f437c24f",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "b5650358f95729b1ecf28e049f3aacff54c8290a291e3984b69b5930cdf22ba3",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "53677fb196554bcd8305c1dad6031fb2ccc8447178b966758690601f4533801f",
+        GateScope::User,
+        false,
+    ),
+    (
+        "959792d4d35c42e3e3afa154b545cfc84473bf84ff71b61db52cc8142b623edb",
+        GateScope::User,
+        true,
+    ),
+    // v3/v4 sync (92f2751, #6958)
+    (
+        "930314fd1b539c562f0bd74230c03a22f5e4dacbb1d986e95b736bd925c8ac69",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "9d9ab3c67c81fe5589a10cb08c815f5323a6af1cb52f0b2a9284f0425c1b7450",
+        GateScope::User,
+        false,
+    ),
+    // v4 (2bd9b12, before #7124)
+    (
+        "a61f88832336fcd517a5ded311d494a53c5e38821f22de0fb44a34cf8f10b61c",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "06a14b099534ca7cd9b90de0d850022b609ed1a183a99a15648140bc0fb80842",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "38396a8fd32c398c30ed3c467045953d85b26f8d8288ab393db14640b9499d55",
+        GateScope::User,
+        false,
+    ),
+    (
+        "6f46d99e10eb2df011d50f58a102966c0747fb92b6553144e3b12457311cd509",
+        GateScope::User,
+        true,
+    ),
+    // v4.0.0 to v4.0.1
+    (
+        "daed0d8ea525c0e10bb56d2f55e6878bdced62b9e842810b1621326a4b7e2696",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "77e0b573812628ce8fbe6d562848afc10db0d66b39909734dca832770d798cf1",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "fb3819d31f442077f1083b50b73e03a8e38a7af279de5cb09143eba1d6f966a4",
+        GateScope::User,
+        false,
+    ),
+    (
+        "fe629a1c032183df9cca18abb5cbb1dfe6f14aed0b986ecaf70b922a953b4a6c",
+        GateScope::User,
+        true,
+    ),
+];
+
+/// True when `script` matches the current or a known historical managed gate
+/// template for `scope` and `shell_event`. Installer version, strict mode, and
+/// a valid user-scope binary path may vary. Every other byte must match.
+pub fn is_unmodified_gate_script(script: &str, scope: GateScope, shell_event: bool) -> bool {
+    let user = scope == GateScope::User;
+    let trusted = render_event_script(user, None, false, shell_event);
+    if gate_matches_template(script, &trusted, user) {
+        return true;
+    }
+    let digest = normalized_gate_sha256(script, user);
+    if !shell_event && KNOWN_UNSCOPED_GATE_SHA256.contains(&digest.as_str()) {
+        return true;
+    }
+    KNOWN_HISTORICAL_GATE_SHA256
+        .iter()
+        .any(|&(known, known_scope, known_event)| {
+            known_scope == scope && known_event == shell_event && known == digest
+        })
+}
+
+fn normalized_gate_sha256(script: &str, user: bool) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let mut hasher = Sha256::new();
+    for (idx, line) in normalized_gate_lines(script, user).enumerate() {
+        if idx > 0 {
+            hasher.update(b"\n");
+        }
+        hasher.update(line.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {
+    normalized_gate_lines(installed, user).eq(normalized_gate_lines(trusted, user))
+}
+
+fn is_installer_version_line(line: &str) -> bool {
+    line.strip_prefix(INSTALLER_VERSION_LINE)
+        .is_some_and(|version| {
+            !version.is_empty()
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        })
+}
+
+/// True for the exact line that install writes for a user-scope gate:
+/// `GATE_FALLOW_BIN='<path>'`, with an empty or absolute path (`/...` or
+/// `X:/...`) and no quote or line end.
+fn is_recorded_bin_line(line: &str) -> bool {
+    let Some(value) = line
+        .strip_prefix("GATE_FALLOW_BIN='")
+        .and_then(|rest| rest.strip_suffix('\''))
+    else {
+        return false;
+    };
+    let bytes = value.as_bytes();
+    let absolute = value.is_empty()
+        || value.starts_with('/')
+        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/");
+    absolute && !value.contains(['\'', '\n', '\r'])
+}
+
+fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
+    text.split('\n').map(move |line| {
+        if is_installer_version_line(line) {
+            INSTALLER_VERSION_LINE
+        } else if user && is_recorded_bin_line(line) {
+            GATE_BIN_LINE
+        } else if line == GATE_STRICT_ON_LINE || line == GATE_STRICT_OFF_LINE {
+            GATE_STRICT_OFF_LINE
+        } else {
+            line
+        }
+    })
 }
 
 /// Render the gate script for one install scope. A project-scope gate runs

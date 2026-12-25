@@ -1,8 +1,9 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
 import { selectBackend, supportedRange, supportsVersion } from "./backend-selection.mjs";
+import { compilerDirs } from "./compiler-dirs.mjs";
 import { createReadScope } from "./read-scope.mjs";
 
 const SELECTED = selectBackend();
@@ -144,17 +145,10 @@ const withLinearSnapshots = (api) => {
   });
 };
 
-/**
- * The `node_modules` directory that holds the backend package. The platform
- * package of the compiler, with its library files, is installed next to it.
- */
+/** The directories of the backend compiler that each read scope allows. */
 const COMPILER_DIRS = (() => {
   try {
-    const manifest = createRequire(import.meta.url).resolve(`${BACKEND.package}/package.json`);
-    const packageDir = path.dirname(realpathSync(manifest));
-    return [packageDir, path.dirname(packageDir), path.dirname(path.dirname(packageDir))].filter(
-      (dir) => path.basename(dir) === "node_modules" || dir === packageDir,
-    );
+    return compilerDirs(createRequire(import.meta.url).resolve(`${BACKEND.package}/package.json`));
   } catch {
     return [];
   }
@@ -195,10 +189,14 @@ export const withReadScope = (scope, fs = {}) => {
   return scoped;
 };
 
-/** Drop the path cache of `scope` before each snapshot update of `api`. */
-const resettingScope = (api, scope) =>
+/**
+ * Drop the path cache of `scope` before each snapshot update of `api`, and
+ * give `refusedFiles` and `startRevision` of `scope` on the API.
+ */
+const scopedApi = (api, scope) =>
   new Proxy(api, {
     get(target, property) {
+      if (property === "refusedFiles" || property === "startRevision") return scope[property];
       const value = Reflect.get(target, property, target);
       if (property === "updateSnapshot") {
         return (...args) => {
@@ -263,7 +261,7 @@ export const createApi = (options = {}) => {
   const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}) });
   endBackendWithoutSignal(api);
   const linear = typeof api.createSnapshot === "function" ? withLinearSnapshots(api) : api;
-  return scope ? resettingScope(linear, scope) : linear;
+  return scope ? scopedApi(linear, scope) : linear;
 };
 
 const INFERRED_PROJECT_ID = "/dev/null/inferred";

@@ -35,7 +35,7 @@
 //!   order, each one time. A pattern line without inline owners inherits the
 //!   default owners of the header directly above it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use globset::{Candidate, Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -102,9 +102,32 @@ pub struct RuleMatch<'a> {
     pub section_owners: &'a [String],
 }
 
+/// The `codeowners` path of a config.
+#[derive(Debug, Clone, Copy)]
+pub struct CodeOwnersPath<'a> {
+    /// The configured path, relative to the analysis root or absolute.
+    pub path: &'a str,
+    /// The directory that the patterns of the file are relative to: the
+    /// config base (see [`fallow_config::ResolvedConfig::config_base`]).
+    pub base: &'a Path,
+}
+
+impl<'a> CodeOwnersPath<'a> {
+    /// The `codeowners` path of `config`, or `None` when it is not set.
+    #[must_use]
+    pub fn of(config: &'a fallow_config::ResolvedConfig) -> Option<Self> {
+        Some(Self {
+            path: config.codeowners.as_deref()?,
+            base: config.config_base(),
+        })
+    }
+}
+
 /// Parsed CODEOWNERS file for ownership lookup.
 #[derive(Debug)]
 pub struct CodeOwners {
+    /// The path from the base of the patterns to the analysis root.
+    below_base: PathBuf,
     /// Rules in file order.
     rules: Vec<Rule>,
     /// GitLab sections in the order of their first header.
@@ -208,13 +231,18 @@ impl CodeOwners {
     /// relative to `root` and must resolve inside the project scope base of
     /// `root` (see [`fallow_config::project_scope_base`]), so the config of a
     /// monorepo package can name the `CODEOWNERS` file of the repository.
-    pub fn load(root: &Path, config_path: Option<&str>) -> Result<Self, String> {
-        if let Some(p) = config_path {
-            let base = fallow_config::project_scope_base(root);
-            Self::from_project_file(&base, &root.join(p)).map_err(|error| {
-                fallow_config::outside_value_error(root, "codeowners", Path::new(p))
-                    .unwrap_or(error)
-            })
+    /// Lookups take paths relative to `root`. The patterns of a configured
+    /// file have the config base as their base.
+    pub fn load(root: &Path, configured: Option<CodeOwnersPath<'_>>) -> Result<Self, String> {
+        if let Some(CodeOwnersPath { path, base }) = configured {
+            let scope = fallow_config::project_scope_base(root);
+            let mut owners =
+                Self::from_project_file(&scope, &root.join(path)).map_err(|error| {
+                    fallow_config::outside_value_error(root, "codeowners", Path::new(path))
+                        .unwrap_or(error)
+                })?;
+            owners.below_base = fallow_config::path_below(root, base);
+            Ok(owners)
         } else {
             Self::discover(root)
         }
@@ -246,7 +274,14 @@ impl CodeOwners {
     /// rule index wins. Batches retain glob order, so the first matching batch
     /// in reverse order contains the winning rule.
     fn last_matching_rule(&self, relative_path: &Path) -> Option<usize> {
-        let candidate = Candidate::new(relative_path);
+        let from_base;
+        let path = if self.below_base.as_os_str().is_empty() {
+            relative_path
+        } else {
+            from_base = self.below_base.join(relative_path);
+            &from_base
+        };
+        let candidate = Candidate::new(path);
         self.globs.iter().rev().find_map(|batch| {
             batch
                 .globs
@@ -459,6 +494,7 @@ impl CodeOwnersParser {
         }
 
         Ok(CodeOwners {
+            below_base: PathBuf::new(),
             rules: self.rules,
             sections: self.sections,
             globs,
@@ -885,7 +921,14 @@ mod tests {
 
         let err = CodeOwners::discover(&root).unwrap_err();
         assert!(err.contains("no CODEOWNERS file found"), "{err}");
-        let err = CodeOwners::load(&root, Some("CODEOWNERS")).unwrap_err();
+        let err = CodeOwners::load(
+            &root,
+            Some(CodeOwnersPath {
+                path: "CODEOWNERS",
+                base: &root,
+            }),
+        )
+        .unwrap_err();
         assert!(err.contains("outside"), "{err}");
     }
 
@@ -898,12 +941,43 @@ mod tests {
         std::fs::create_dir_all(&package).unwrap();
         std::fs::create_dir_all(top.join(".git")).unwrap();
         std::fs::create_dir_all(top.join(".github")).unwrap();
-        std::fs::write(top.join(".github/CODEOWNERS"), "* @repo-owner\n").unwrap();
+        std::fs::write(
+            top.join(".github/CODEOWNERS"),
+            "* @repo-owner\n/packages/app/src/ @app-owner\n",
+        )
+        .unwrap();
         std::fs::write(dir.path().join("CODEOWNERS"), "* @outside-owner\n").unwrap();
 
-        let owners = CodeOwners::load(&package, Some("../../.github/CODEOWNERS")).unwrap();
+        let owners = CodeOwners::load(
+            &package,
+            Some(CodeOwnersPath {
+                path: "../../.github/CODEOWNERS",
+                base: &package,
+            }),
+        )
+        .unwrap();
         assert_eq!(owners.owner_of(Path::new("a.ts")), Some("@repo-owner"));
-        let err = CodeOwners::load(&package, Some("../../../CODEOWNERS")).unwrap_err();
+        // A config in the repository directory gives the same file with its
+        // own directory as the base of the patterns.
+        let base = dunce::canonicalize(&top).unwrap();
+        let owners = CodeOwners::load(
+            &package,
+            Some(CodeOwnersPath {
+                path: "../../.github/CODEOWNERS",
+                base: &base,
+            }),
+        )
+        .unwrap();
+        assert_eq!(owners.owner_of(Path::new("src/a.ts")), Some("@app-owner"));
+        assert_eq!(owners.owner_of(Path::new("a.ts")), Some("@repo-owner"));
+        let err = CodeOwners::load(
+            &package,
+            Some(CodeOwnersPath {
+                path: "../../../CODEOWNERS",
+                base: &package,
+            }),
+        )
+        .unwrap_err();
         assert!(err.contains("outside"), "{err}");
     }
 
@@ -931,7 +1005,14 @@ mod tests {
         .unwrap();
         let value = file.config.codeowners.unwrap();
 
-        let err = CodeOwners::load(&root, Some(&value)).unwrap_err();
+        let err = CodeOwners::load(
+            &root,
+            Some(CodeOwnersPath {
+                path: &value,
+                base: &root,
+            }),
+        )
+        .unwrap_err();
         assert!(!err.contains("owners-7531"), "{err}");
         assert!(err.contains("codeowners"), "{err}");
         assert!(err.contains("outside.json"), "{err}");
@@ -948,7 +1029,14 @@ mod tests {
             crate::project_config::ConfigFileOptions::default(),
         )
         .unwrap();
-        let err = CodeOwners::load(&root, Some(&value)).unwrap_err();
+        let err = CodeOwners::load(
+            &root,
+            Some(CodeOwnersPath {
+                path: &value,
+                base: &root,
+            }),
+        )
+        .unwrap_err();
         assert!(err.contains("owners-7531"), "{err}");
     }
 

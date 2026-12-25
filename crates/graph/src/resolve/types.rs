@@ -10,6 +10,7 @@ use serde_json::Value;
 use fallow_config::{MergedTsconfig, SourceLoader, TsconfigOutputMap};
 use fallow_types::discover::FileId;
 
+use super::style_context::{StyleResolvers, StylesheetIds};
 use crate::read_trace::Resolver;
 
 /// Result of resolving an import specifier.
@@ -154,6 +155,37 @@ pub struct ResolvedProject {
     /// [`crate::installed_versions`]). A project restored from the graph
     /// cache holds the list of the run that resolved the imports.
     pub package_manifests: Vec<String>,
+    /// The errors of the tsconfig files that did not load, sorted. The graph
+    /// cache stores them, so a run that restores this project logs them too.
+    pub tsconfig_errors: Vec<String>,
+    /// The tsconfig files that the resolver read, and the package manifests
+    /// that select the config of an `extends`. A run writes no graph cache
+    /// when the cache key does not cover one of these paths. Empty for a
+    /// project restored from the graph cache.
+    pub tsconfig_reads: Vec<PathBuf>,
+}
+
+impl ResolvedProject {
+    /// Log one warning for each tsconfig file that did not load.
+    ///
+    /// The resolver finds the errors on pool threads, where the log settings
+    /// of the calling thread do not apply. So call this on the thread of the
+    /// analysis: a scan that must stay silent then stays silent.
+    pub fn log_tsconfig_errors(&self) {
+        for error in &self.tsconfig_errors {
+            tracing::warn!(
+                target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
+                "tsconfig chain not fully loaded: {error}. Falling back to resolver-less \
+                 resolution for the affected files. Relative imports, bare imports, and path \
+                 aliases declared in a discovered root or workspace tsconfig still resolve (fallow \
+                 applies those project-wide), so this is usually harmless and is common when \
+                 analyzing before dependencies are installed. Only aliases declared solely in the \
+                 unreadable inherited config are affected: if imports look misreported, install \
+                 dependencies so the referenced config resolves, or fix the extends/references \
+                 chain."
+            );
+        }
+    }
 }
 
 /// One project-internal module replacement resolved from its declaring source file.
@@ -359,9 +391,11 @@ pub struct ScopedPathAlias {
     /// The workspace root, relative to the project root. A workspace outside
     /// the project tree keeps its absolute path.
     pub scope: String,
-    /// The import prefix, for example `$lib/`.
+    /// The import prefix, for example `$lib/`. A trailing `$`, as in `react$`,
+    /// marks an exact key.
     pub prefix: String,
-    /// The replacement directory, relative to the project root.
+    /// The replacement path, relative to the project root, or a package
+    /// specifier from [`super::package_alias_replacement`].
     pub replacement: String,
 }
 
@@ -460,10 +494,11 @@ pub(super) struct ResolveContext<'a> {
     /// Script and JSON extension inference, with explicit asset targets intact.
     /// Shares the broad resolver's filesystem and PnP cache.
     pub script_resolver: &'a Resolver,
-    /// CSS-only resolver with package.json `sass` and `style` conditions enabled.
-    /// Used only for stylesheet package subpaths so JS/TS imports do not
-    /// accidentally prefer CSS export branches.
-    pub style_resolver: &'a Resolver,
+    /// The resolvers of stylesheet imports, with the `style` and `sass`
+    /// conditions of package.json.
+    pub(super) style_resolvers: &'a StyleResolvers,
+    /// The stylesheets of the project.
+    pub(super) stylesheet_ids: &'a StylesheetIds,
     /// Ordered extension list used by the resolver.
     pub extensions: &'a [String],
     /// Canonical path → FileId lookup (raw paths when root is canonical).
@@ -479,7 +514,10 @@ pub(super) struct ResolveContext<'a> {
     pub has_deno_import_maps: bool,
     /// Ordered package condition names matching the resolver configuration.
     pub condition_names: &'a [String],
-    /// Plugin-provided path aliases (prefix, replacement).
+    /// Plugin-provided path aliases (prefix, replacement). A prefix that ends in
+    /// `$`, such as `react$`, matches only the exact specifier. A replacement
+    /// is a path, or a package specifier from
+    /// [`super::package_alias_replacement`].
     pub path_aliases: &'a [(String, String)],
     /// Plugin-provided path aliases that apply only inside one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],
@@ -487,6 +525,8 @@ pub(super) struct ResolveContext<'a> {
     /// `@import` / `@use` specifiers. Populated from Angular's
     /// `stylePreprocessorOptions.includePaths` and equivalent settings.
     pub scss_include_paths: &'a [PathBuf],
+    /// The Sass load paths of the bundler configs.
+    pub style_load_paths: &'a [super::StyleLoadPaths],
     /// Static directory URL mappings from framework config.
     /// Each tuple is `(absolute_source_dir, normalized_url_mount)`.
     pub static_dir_mappings: &'a [(PathBuf, String)],
@@ -500,11 +540,9 @@ pub(super) struct ResolveContext<'a> {
     /// Only initialized on first miss when root is canonical. `None` when
     /// path_to_id already uses canonical paths (root is not canonical).
     pub canonical_fallback: Option<&'a CanonicalFallback<'a>>,
-    /// Dedup set for broken-tsconfig warnings. Emits one `tracing::warn!`
-    /// per unique error message instead of spamming the log with one
-    /// warning per affected file. Shared across all parallel resolver
-    /// threads via `Mutex`. Empty and unused when no tsconfig errors occur.
-    pub tsconfig_warned: &'a Mutex<FxHashSet<String>>,
+    /// The distinct errors of the tsconfig files that did not load, from all
+    /// parallel resolver threads. See [`ResolvedProject::tsconfig_errors`].
+    pub tsconfig_errors: &'a Mutex<FxHashSet<String>>,
     /// Per-analysis cache for local tsconfig discovery and JSON parsing.
     /// Import resolution calls these fallbacks for every unresolved or
     /// tsconfig-poisoned specifier, so keeping it session-local avoids

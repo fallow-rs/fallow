@@ -46,9 +46,9 @@
     "test:security-corpus": "node --test scripts/security-corpus.test.mjs",
     "smoke:styling-corpus": "node scripts/styling-corpus-smoke.mjs",
     "smoke:styling-prs": "node scripts/styling-pr-smoke.mjs",
-    "lint:js": "node scripts/assert-local-resolution.mjs oxlint && oxlint --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
-    "fmt:js": "node scripts/assert-local-resolution.mjs oxfmt && oxfmt --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
-    "fmt:js:check": "node scripts/assert-local-resolution.mjs oxfmt && oxfmt --check --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
+    "lint:js": "node scripts/assert-local-resolution.mjs oxlint && oxlint --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tools/instrument tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
+    "fmt:js": "node scripts/assert-local-resolution.mjs oxfmt && oxfmt --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tools/instrument tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
+    "fmt:js:check": "node scripts/assert-local-resolution.mjs oxfmt && oxfmt --check --disable-nested-config npm benchmarks crates/napi .github/scripts editors/vscode/src tools/viz-frontend/src scripts tools/type-aware-sidecar tools/mutation-runner tools/instrument tests/coverage-producer-corpus/producers/drivers tests/coverage-producer-corpus/producers/lib commitlint.config.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
     "test:ci-scripts": "node --test .github/scripts/*.test.mjs"
   },
@@ -57,15 +57,15 @@
     "pnpm": "^11.25.0"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
+    "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@noble/post-quantum": "0.7.1",
     "@resvg/resvg-js": "2.6.2",
     "@tanstack/intent": "0.5.7",
-    "@types/node": "26.6.5",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.94.0",
-    "rolldown": "1.3.4",
+    "@types/node": "26.6.12",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "rolldown": "1.5.1",
     "typescript": "7.0.2"
   }
 }

@@ -373,7 +373,8 @@ pub fn mutation_gate_outcomes(
 /// published verdicts are one rule. Survivors alone never fail a run. A run
 /// with no measured value has a `skipped` entry and passes here; a run in
 /// which baseline failures leave each mutant without a test result exits 2
-/// through `baseline_blocked_run_error` instead. A `--reach-selection check`
+/// through `baseline_blocked_run_error` instead, and a gated run with an
+/// `unreliable-baseline` error through `unreliable_gate_error`. A `--reach-selection check`
 /// run whose selection dropped a test file that covers a mutant exits 2: the
 /// selection is wrong, so the run found a defect of the tool.
 #[must_use]

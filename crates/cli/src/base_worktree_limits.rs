@@ -15,27 +15,7 @@ const DEFAULT_AUDIT_CACHE_MAX_AGE_DAYS: u32 = 30;
 /// Env var that overrides `audit.cacheMaxAgeDays` from the config.
 const AUDIT_CACHE_MAX_AGE_ENV: &str = "FALLOW_AUDIT_CACHE_MAX_AGE_DAYS";
 
-/// Which precedence level supplied an effective cache limit (the age
-/// threshold or the size cap).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheLimitSource {
-    Flag,
-    Env,
-    Config,
-    Default,
-}
-
-impl CacheLimitSource {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Flag => "flag",
-            Self::Env => "env",
-            Self::Config => "config",
-            Self::Default => "default",
-        }
-    }
-}
+pub use fallow_output::AuditCacheLimitSource as CacheLimitSource;
 
 /// Effective GC threshold plus the precedence level that supplied it.
 /// `max_age` is `None` when the winning value is `0` (age-based GC disabled).

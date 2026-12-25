@@ -34,6 +34,7 @@ pub(crate) mod cost;
 pub mod css;
 pub mod css_classes;
 mod css_composes;
+mod css_imports;
 pub mod css_in_js;
 mod css_mask;
 mod css_masked_bytes;
@@ -616,13 +617,11 @@ fn parse_single_file_cached(
     if let Some(cached) = cached_by_path
         && cached.file_size == file.size_bytes
     {
-        let source_file = match std::fs::File::open(&file.path) {
-            Ok(source_file) => source_file,
+        let metadata = match fallow_io::read_guard::open_regular_file(&file.path) {
+            Ok((_, metadata)) => metadata,
             Err(error) => return ParseFileResult::read_failure(file, &error),
         };
-        if let Ok(metadata) = source_file.metadata()
-            && metadata.len() == cached.file_size
-        {
+        if metadata.len() == cached.file_size {
             let fingerprint =
                 fallow_types::source_fingerprint::SourceFingerprint::from_metadata(&metadata);
             if cached.source_fingerprint() == fingerprint
@@ -634,7 +633,7 @@ fn parse_single_file_cached(
         }
     }
 
-    let raw = match std::fs::read_to_string(&file.path) {
+    let raw = match fallow_io::read_guard::read_regular_text(&file.path) {
         Ok(raw) => raw,
         Err(error) => return ParseFileResult::read_failure(file, &error),
     };
@@ -676,7 +675,7 @@ fn parse_single_file_cached(
 /// Parse a single file and extract module information (without complexity).
 #[must_use]
 pub fn parse_single_file(file: &DiscoveredFile) -> Option<ModuleInfo> {
-    let raw = std::fs::read_to_string(&file.path).ok()?;
+    let raw = fallow_io::read_guard::read_regular_text(&file.path).ok()?;
     let source = strip_bom(&raw);
     let content_hash = xxhash_rust::xxh3::xxh3_64(source.as_bytes());
     Some(module_parse::parse_source_without_bom(

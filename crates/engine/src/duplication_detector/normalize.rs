@@ -631,10 +631,19 @@ mod tests {
             make_token(TokenKind::TemplateLiteral("Invoice ${}".to_string())),
             make_token(TokenKind::TemplateLiteral("Order ${}".to_string())),
         ];
-        let mild = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
-        assert_ne!(mild[0].hash, mild[1].hash);
-        let weak = normalize_and_hash(&stream(&tokens), DetectionMode::Weak);
-        assert_eq!(weak[0].hash, weak[1].hash);
+        let exact = normalize_and_hash(&stream(&tokens), DetectionMode::Exact);
+        assert_ne!(exact[0].hash, exact[1].hash);
+        let strings_blinded = normalize_and_hash_resolved(
+            &stream(&tokens),
+            ResolvedNormalization::resolve(
+                DetectionMode::Exact,
+                &NormalizationConfig {
+                    ignore_string_values: Some(true),
+                    ..NormalizationConfig::default()
+                },
+            ),
+        );
+        assert_eq!(strings_blinded[0].hash, strings_blinded[1].hash);
     }
 
     #[test]
@@ -648,7 +657,6 @@ mod tests {
         for mode in [
             DetectionMode::Exact,
             DetectionMode::Structural,
-            DetectionMode::Weak,
             DetectionMode::Loose,
         ] {
             let hashed = normalize_and_hash(&stream(&tokens), mode);
@@ -698,7 +706,14 @@ mod tests {
     }
 
     #[test]
-    fn weak_mode_blinds_strings_only() {
+    fn exact_with_ignore_string_values_blinds_strings_only() {
+        let resolved = ResolvedNormalization::resolve(
+            DetectionMode::Exact,
+            &NormalizationConfig {
+                ignore_string_values: Some(true),
+                ..NormalizationConfig::default()
+            },
+        );
         let id_tokens = vec![
             make_token(TokenKind::Identifier(
                 "foo".to_string(),
@@ -709,15 +724,21 @@ mod tests {
                 IdentifierRole::Local,
             )),
         ];
-        let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Weak);
-        assert_ne!(hashed[0].hash, hashed[1].hash, "Weak preserves identifiers");
+        let hashed = normalize_and_hash_resolved(&stream(&id_tokens), resolved);
+        assert_ne!(
+            hashed[0].hash, hashed[1].hash,
+            "ignore_string_values preserves identifiers"
+        );
 
         let num_tokens = vec![
             make_token(TokenKind::NumericLiteral("42".to_string())),
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
-        let hashed = normalize_and_hash(&stream(&num_tokens), DetectionMode::Weak);
-        assert_ne!(hashed[0].hash, hashed[1].hash, "Weak preserves numbers");
+        let hashed = normalize_and_hash_resolved(&stream(&num_tokens), resolved);
+        assert_ne!(
+            hashed[0].hash, hashed[1].hash,
+            "ignore_string_values preserves numbers"
+        );
     }
 
     #[test]
@@ -852,7 +873,6 @@ mod tests {
             prop::sample::select(vec![
                 DetectionMode::Exact,
                 DetectionMode::Structural,
-                DetectionMode::Weak,
                 DetectionMode::Loose,
             ])
         }
@@ -1165,11 +1185,7 @@ export function compute<T>(items: T[], require: (s: string) => T): T[] {
             false,
         );
 
-        for mode in [
-            DetectionMode::Exact,
-            DetectionMode::Weak,
-            DetectionMode::Loose,
-        ] {
+        for mode in [DetectionMode::Exact, DetectionMode::Loose] {
             let a: Vec<u64> = normalize_and_hash(&with_roles.tokens, mode)
                 .into_iter()
                 .map(|t| t.hash)

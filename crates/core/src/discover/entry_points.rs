@@ -13,11 +13,12 @@ use super::{
 use fallow_config::{PackageJson, ResolvedConfig, TsconfigOutputResolution};
 use fallow_graph::resolve::{OUTPUT_DIRS, output_entry_to_source_path_where};
 use fallow_io::canonical_cache::{canonicalize, canonicalize_dir};
+use fallow_types::cmp_paths;
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::plugins::config_parser::lexical_normalize;
-use crate::scripts::{IgnoredCommandEntries, ScriptCatalog, WorkspacePackages};
+use crate::scripts::{IgnoredCommandEntries, WorkspacePackages};
 
 #[path = "entry_dedup.rs"]
 mod entry_dedup;
@@ -30,6 +31,8 @@ mod manual_entries;
 mod output_to_source_tests;
 #[path = "plugin_entries.rs"]
 mod plugin_entries;
+#[path = "runtime_scripts.rs"]
+mod runtime_scripts;
 #[cfg(test)]
 #[path = "entry_points_scope_tests.rs"]
 mod scope_tests;
@@ -47,6 +50,10 @@ use manual_entries::{push_manual_entry_matches, push_support_entry_matches};
 use plugin_entries::discover_plugin_entry_point_sets;
 pub use plugin_entries::is_below_fixture_dir;
 pub use plugin_entries::{discover_plugin_entry_point_sets_timed, discover_plugin_entry_points};
+#[cfg(test)]
+use runtime_scripts::runtime_package_script_names;
+use runtime_scripts::runtime_package_script_names_with_seeds;
+pub use runtime_scripts::{RuntimeScriptSeeds, workspace_runtime_script_seeds};
 use script_package::{ScriptPackage, push_script_entries};
 use wildcard_entries::{WorkspaceFileView, expand_wildcard_entries, exports_package_dirs};
 
@@ -177,7 +184,7 @@ impl CategorizedEntryPoints {
 }
 
 fn dedup_entry_paths(entries: &mut Vec<EntryPoint>) {
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries.sort_by(|a, b| cmp_paths(&a.path, &b.path));
     entries.dedup_by(|a, b| a.path == b.path);
 }
 
@@ -265,12 +272,12 @@ impl<'a> DiscoveredPaths<'a> {
     pub fn contains(&self, path: &Path) -> bool {
         let by_path = self.by_path.get_or_init(|| {
             let mut indexes: Vec<usize> = (0..self.files.len()).collect();
-            indexes.sort_unstable_by(|a, b| self.files[*a].path.cmp(&self.files[*b].path));
+            indexes.sort_unstable_by(|a, b| cmp_paths(&self.files[*a].path, &self.files[*b].path));
             indexes
         });
         let has = |candidate: &Path| {
             by_path
-                .binary_search_by(|index| self.files[*index].path.as_path().cmp(candidate))
+                .binary_search_by(|index| cmp_paths(&self.files[*index].path, candidate))
                 .is_ok()
         };
         has(path) || canonicalize(path).is_ok_and(|canonical| has(&canonical))
@@ -722,53 +729,6 @@ pub struct ScriptWorkspaces<'a> {
     pub discovered: Option<IsDiscovered<'a>>,
 }
 
-/// The scripts of each package, by package directory relative to the
-/// project root (empty for the root package), that a runtime script of
-/// another package calls.
-pub type RuntimeScriptSeeds = FxHashMap<String, FxHashSet<String>>;
-
-/// npm's start lifecycle is a production execution surface. Other package
-/// scripts are conservatively treated as tooling: their files stay reachable,
-/// but do not prove that a devDependency ships with the application.
-#[expect(
-    clippy::disallowed_types,
-    reason = "API matches serde-deserialized package.json scripts map"
-)]
-fn runtime_package_script_names(
-    scripts: &std::collections::HashMap<String, String>,
-) -> FxHashSet<String> {
-    runtime_package_script_names_with_seeds(scripts, &FxHashSet::default())
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "API matches serde-deserialized package.json scripts map"
-)]
-fn runtime_package_script_names_with_seeds(
-    scripts: &std::collections::HashMap<String, String>,
-    seeds: &FxHashSet<String>,
-) -> FxHashSet<String> {
-    let catalog = ScriptCatalog::from_scripts(scripts);
-    let mut runtime = FxHashSet::default();
-    let mut pending = Vec::new();
-
-    enqueue_runtime_script("start", scripts, &mut runtime, &mut pending);
-    for seed in seeds {
-        enqueue_runtime_script(seed, scripts, &mut runtime, &mut pending);
-    }
-
-    while let Some(name) = pending.pop() {
-        let Some(body) = scripts.get(&name) else {
-            continue;
-        };
-        for referenced in crate::scripts::referenced_package_scripts(body, &catalog) {
-            enqueue_runtime_script(&referenced, scripts, &mut runtime, &mut pending);
-        }
-    }
-
-    runtime
-}
-
 /// The workspace packages of a project for script analysis: the root
 /// package and every workspace package, with their directories relative to
 /// `project_root` and their scripts.
@@ -794,78 +754,6 @@ pub fn collect_workspace_packages(
         packages.add(&ws.name, &dir, ws_pkg.scripts.as_ref());
     }
     std::sync::Arc::new(packages.with_project_root(project_root))
-}
-
-/// The scripts of each package that a runtime script of another package
-/// calls, such as `serve` for a root `start` script
-/// `pnpm --filter api run serve`, `pnpm -r run serve`, or
-/// `pnpm -C packages/api run serve`. The calls are followed transitively.
-pub fn workspace_runtime_script_seeds(
-    packages: &std::sync::Arc<WorkspacePackages>,
-) -> RuntimeScriptSeeds {
-    let mut seeds = RuntimeScriptSeeds::default();
-    let mut pending: Vec<(String, String)> = packages
-        .iter()
-        .flat_map(|package| {
-            runtime_package_script_names(package.scripts())
-                .into_iter()
-                .map(|name| (package.dir().to_string(), name))
-        })
-        .collect();
-
-    let mut visited = FxHashSet::default();
-    while let Some((dir, name)) = pending.pop() {
-        if !visited.insert((dir.clone(), name.clone())) {
-            continue;
-        }
-        let Some(package) = packages.find_dir(&dir) else {
-            continue;
-        };
-        let Some(body) = package.scripts().get(&name) else {
-            continue;
-        };
-        let catalog = ScriptCatalog::from_scripts(package.scripts())
-            .with_workspaces(std::sync::Arc::clone(packages), &dir);
-        for (target_dir, script) in crate::scripts::referenced_workspace_scripts(body, &catalog) {
-            let Some(target) = packages.find_dir(&target_dir) else {
-                continue;
-            };
-            let target_seeds = FxHashSet::from_iter([script]);
-            for runtime_name in
-                runtime_package_script_names_with_seeds(target.scripts(), &target_seeds)
-            {
-                if seeds
-                    .entry(target_dir.clone())
-                    .or_default()
-                    .insert(runtime_name.clone())
-                {
-                    pending.push((target_dir.clone(), runtime_name));
-                }
-            }
-        }
-    }
-    seeds
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "API matches serde-deserialized package.json scripts map"
-)]
-fn enqueue_runtime_script(
-    name: &str,
-    scripts: &std::collections::HashMap<String, String>,
-    runtime: &mut FxHashSet<String>,
-    pending: &mut Vec<String>,
-) {
-    for candidate in [
-        format!("pre{name}"),
-        name.to_string(),
-        format!("post{name}"),
-    ] {
-        if scripts.contains_key(&candidate) && runtime.insert(candidate.clone()) {
-            pending.push(candidate);
-        }
-    }
 }
 
 /// Discover the entry points of the root package: manual entries,
@@ -1154,12 +1042,8 @@ pub fn discover_workspace_package_entry_points(
         discovery.entries = apply_default_fallback(ws_files.below_ws(), ws_root, Some(ws_root));
     }
 
-    discovery.entries.sort_by(|a, b| a.path.cmp(&b.path));
-    discovery.entries.dedup_by(|a, b| a.path == b.path);
-    discovery
-        .support_entries
-        .sort_by(|a, b| a.path.cmp(&b.path));
-    discovery.support_entries.dedup_by(|a, b| a.path == b.path);
+    dedup_entry_paths(&mut discovery.entries);
+    dedup_entry_paths(&mut discovery.support_entries);
     discovery
 }
 
@@ -1219,6 +1103,7 @@ pub fn discover_dynamically_loaded_entry_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripts::ScriptCatalog;
 
     use fallow_config::{EntryPointRole, FallowConfig, OutputFormat};
     use fallow_types::discover::FileId;
@@ -2089,7 +1974,8 @@ mod tests {
             ("postpoststart".to_string(), "node src/tool.ts".to_string()),
         ]);
 
-        let runtime = runtime_package_script_names(&scripts);
+        let runtime =
+            runtime_package_script_names(&scripts, &ScriptCatalog::from_scripts(&scripts));
 
         assert_eq!(
             runtime,
@@ -2327,34 +2213,42 @@ mod tests {
     fn workspace_script_selection_does_not_promote_same_named_root_script() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
-        let root_pkg: PackageJson = serde_json::from_str(
-            r#"{
-                "scripts": {
-                    "start": "pnpm --filter=@scope/api run serve",
-                    "serve": "node src/unrelated.ts"
-                }
-            }"#,
-        )
-        .expect("root package");
-        let api_pkg: PackageJson = serde_json::from_str(
-            r#"{"name":"@scope/api","scripts":{"serve":"node src/server.ts"}}"#,
-        )
-        .expect("api package");
-        let workspace_pkgs = vec![(workspace(root, "packages/api", "@scope/api"), api_pkg)];
-        let scripts = root_pkg.scripts.as_ref().expect("root scripts");
+        std::fs::create_dir_all(root.join("packages/api")).expect("api directory");
+        for start in [
+            "pnpm --filter=@scope/api run serve",
+            "cd packages/api && npm run serve",
+        ] {
+            let root_pkg: PackageJson = serde_json::from_value(serde_json::json!({
+                "scripts": { "start": start, "serve": "node src/unrelated.ts" }
+            }))
+            .expect("root package");
+            let api_pkg: PackageJson = serde_json::from_str(
+                r#"{"name":"@scope/api","scripts":{"serve":"node src/server.ts"}}"#,
+            )
+            .expect("api package");
+            let workspace_pkgs = vec![(workspace(root, "packages/api", "@scope/api"), api_pkg)];
+            let scripts = root_pkg.scripts.as_ref().expect("root scripts");
 
-        let runtime = runtime_package_script_names(scripts);
-        let packages = collect_workspace_packages(root, Some(&root_pkg), &workspace_pkgs);
-        let workspace_seeds = workspace_runtime_script_seeds(&packages);
+            let packages = collect_workspace_packages(root, Some(&root_pkg), &workspace_pkgs);
+            let catalog = ScriptCatalog::from_scripts(scripts)
+                .with_workspaces(std::sync::Arc::clone(&packages), "");
+            let runtime = runtime_package_script_names(scripts, &catalog);
+            let workspace_seeds = workspace_runtime_script_seeds(&packages);
 
-        assert_eq!(runtime, FxHashSet::from_iter(["start".to_string()]));
-        assert_eq!(
-            workspace_seeds,
-            RuntimeScriptSeeds::from_iter([(
-                "packages/api".to_string(),
-                FxHashSet::from_iter(["serve".to_string()])
-            )])
-        );
+            assert_eq!(
+                runtime,
+                FxHashSet::from_iter(["start".to_string()]),
+                "{start}"
+            );
+            assert_eq!(
+                workspace_seeds,
+                RuntimeScriptSeeds::from_iter([(
+                    "packages/api".to_string(),
+                    FxHashSet::from_iter(["serve".to_string()])
+                )]),
+                "{start}"
+            );
+        }
     }
 
     #[test]

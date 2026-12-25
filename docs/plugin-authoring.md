@@ -514,7 +514,7 @@ fallow config plugins --format json --quiet
 fallow project info --plugins
 ```
 
-`plugin-check` reports whether each external plugin activated and shows
+`fallow config plugins` reports whether each external plugin activated and shows
 manifest-entry evidence. Like the analysis, it evaluates the root and each
 workspace with the dependencies of that package, and resolves manifest globs
 from its folder. `active_in` lists the packages that activate the plugin (`.`
@@ -522,4 +522,4 @@ is the root), and each manifest rule names its `package`. All paths in the
 output are relative to the project root. Advisory findings return success.
 Invalid configuration or serialization errors return exit code 2.
 
-`list --plugins` then confirms the active plugin inventory.
+`fallow project info --plugins` lists the active plugins.

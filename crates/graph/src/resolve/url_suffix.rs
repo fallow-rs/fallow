@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use fallow_types::extract::StyleImport;
+
 use super::path_info::is_valid_package_name;
 use super::types::{ResolveContext, ResolveResult};
 use super::workspace_alias::resolve_failed_bare_package_specifier;
@@ -42,7 +44,7 @@ pub(super) fn resolve_failed_bare_query_specifier(
     from_file: &Path,
     specifier: &str,
     base: &str,
-    style_context: bool,
+    style: StyleImport,
     matches_tsconfig_path_alias: bool,
 ) -> ResolveResult {
     if !is_valid_package_name(base) {
@@ -52,7 +54,7 @@ pub(super) fn resolve_failed_bare_query_specifier(
         ctx,
         from_file,
         base,
-        style_context,
+        style,
         matches_tsconfig_path_alias,
     ) {
         ResolveResult::Unresolvable(_) => ResolveResult::Unresolvable(specifier.to_string()),

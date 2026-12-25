@@ -146,13 +146,28 @@ fn optional_chaining_computed_member_adds_1() {
 }
 
 #[test]
+fn optional_chaining_counts_each_link_wherever_it_is() {
+    for (body, expected) in [
+        ("a?.b.c", 2),
+        ("a?.b?.c", 3),
+        ("a.b?.().c", 2),
+        ("a?.[0]?.name.trim()", 3),
+        ("a?.b!.c", 2),
+        ("(a?.b).c?.d", 3),
+        ("a?.#p.q", 2),
+        ("a.f(a?.b)?.c(a?.d.e)", 4),
+        ("a.b.c", 1),
+    ] {
+        let results = analyze(&format!("class C {{ #p; foo(a) {{ return {body}; }} }}"));
+        assert_eq!(find_fn(&results, "foo").cyclomatic, expected, "{body}");
+    }
+}
+
+#[test]
 fn optional_chaining_not_cognitive() {
     let results = analyze("function foo(obj) { return obj?.a?.b?.c; }");
     let f = find_fn(&results, "foo");
-    assert!(
-        f.cyclomatic > 1,
-        "optional chaining should increment cyclomatic"
-    );
+    assert_eq!(f.cyclomatic, 4, "each `?.` is one decision point");
     assert_eq!(
         f.cognitive, 0,
         "optional chaining should NOT increment cognitive"
@@ -209,6 +224,24 @@ fn boolean_sequence_same_operator() {
     let results = analyze("function foo(a, b, c) { return a && b && c; }");
     let f = find_fn(&results, "foo");
     assert_eq!(f.cognitive, 1);
+}
+
+#[test]
+fn boolean_sequences_follow_the_source_order_of_one_expression() {
+    for (body, expected) in [
+        ("a && !(b && c)", 2),
+        ("f(a && b) && c", 2),
+        ("<div>{a && <p>{b && <i/>}</p>}</div>", 2),
+        ("a || (x ? p || q : r)", 3),
+        ("a || b && c || d", 3),
+        ("a && b && (c && d)", 1),
+        ("(a && b) && ((c) && d)", 1),
+        ("a && (b || c) && d", 3),
+        ("[a && b, c && d]", 2),
+    ] {
+        let results = analyze(&format!("function foo() {{ return {body}; }}"));
+        assert_eq!(find_fn(&results, "foo").cognitive, expected, "{body}");
+    }
 }
 
 #[test]
@@ -360,6 +393,58 @@ fn class_property_arrow_named() {
     let results = analyze("class Foo { bar = (x: number) => x > 0 ? 1 : 0; }");
     let f = find_fn(&results, "bar");
     assert_eq!(f.cyclomatic, 2);
+}
+
+#[test]
+fn a_decorated_member_keeps_its_own_name() {
+    for (member, expected) in [
+        ("@Q(() => [R]) async m(a) { BODY }", "m"),
+        ("@Q(function () { return R; }) m(a) { BODY }", "m"),
+        ("@Q(() => R) @Z((r) => r.x) m(a) { BODY }", "m"),
+        ("@Q(() => R, (r) => r.x) m = (a) => { BODY };", "m"),
+        ("@Q(() => R) m = function (a) { BODY };", "m"),
+        ("@Q(() => R) #m(a) { BODY }", "#m"),
+        ("m(@I(() => R) a) { BODY }", "m"),
+        ("@Q({ load: (r) => r.x }) m(a) { BODY }", "m"),
+        ("@Q({ nullable: true }) m(a) { BODY }", "m"),
+        ("@Q(() => R) accessor m = (a) => { BODY };", "m"),
+        ("@Q(() => R) [key](a) { BODY }", "<anonymous>"),
+    ] {
+        let member = member.replace("BODY", "if (a) { return 1; } return 2;");
+        let results = analyze(&format!("const C = class {{ {member} }};"));
+        let branching: Vec<&str> = results
+            .iter()
+            .filter(|f| f.cyclomatic == 2)
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(branching, [expected], "{member}");
+    }
+}
+
+#[test]
+fn a_decorator_callback_does_not_take_the_member_name() {
+    let results = analyze(
+        "class C {\n\
+           @Q((t) => (t ? A : B)) first(a) { return a; }\n\
+           @Q((t) => (t ? A : B)) second(a) { return a; }\n\
+           @Q(() => String) field: string;\n\
+         }",
+    );
+    let mut all: Vec<_> = results
+        .iter()
+        .map(|f| (f.line, f.name.as_str(), f.cyclomatic))
+        .collect();
+    all.sort_unstable();
+    assert_eq!(
+        all,
+        [
+            (2, "<arrow>", 2),
+            (2, "first", 1),
+            (3, "<arrow>", 2),
+            (3, "second", 1),
+            (4, "<arrow>", 1),
+        ]
+    );
 }
 
 #[test]
@@ -1303,4 +1388,19 @@ fn template_titles_do_not_rename_named_generators() {
     assert!(all.contains(&"wrap(\"inner\")"), "{all:?}");
     assert!(!all.contains(&"Users.${op}"), "{all:?}");
     assert!(!all.contains(&"on(\"event ${id}\")"), "{all:?}");
+}
+
+#[test]
+fn optional_chain_contribution_is_on_the_line_of_its_link() {
+    let results = analyze(
+        "class C {\n  #p;\n  f(a) {\n    return a.b\n      ?.c\n      .d\n      ?.()\n      ?.[\n        0\n      ]\n      ?.\n      #p;\n  }\n}",
+    );
+    let mut lines: Vec<u32> = find_fn(&results, "f")
+        .contributions
+        .iter()
+        .filter(|c| c.kind == ComplexityContributionKind::OptionalChain)
+        .map(|c| c.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 7, 8, 11]);
 }

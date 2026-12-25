@@ -73,7 +73,7 @@ export interface ArchitectureOptions extends AnalysisOptions, ReportOptions {
   files?: string[];
 }
 
-export type DuplicationMode = 'exact' | 'structural' | 'loose' | 'strict' | 'mild' | 'weak' | 'semantic';
+export type DuplicationMode = 'exact' | 'structural' | 'loose';
 
 export interface DuplicationOptions extends AnalysisOptions, ReportOptions {
   /** Select duplication rules or groups, such as ["code-duplication"] or ["suppressions"]. An empty list selects none. */
@@ -110,19 +110,15 @@ export interface SimilarCodeOptions extends Omit<AnalysisOptions, "production" |
   files?: string[];
 }
 
-export interface FeatureFlagsOptions extends AnalysisOptions {
+export interface FeatureFlagsOptions extends Omit<AnalysisOptions, "diffFile"> {
   /** Return counts without individual findings, as with CLI --summary. */
   summary?: boolean;
-  /** Enforce default findings gates. Defaults to true. */
-  findingsGate?: boolean;
-  /** Promote warnings and fail on clone groups. Defaults to false. */
-  failOnFindings?: boolean;
   reportOnly?: boolean;
   top?: number;
 }
 
 export type ComplexitySort = 'cyclomatic' | 'cognitive' | 'lines' | 'severity';
-export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized' | 'hash';
+export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized';
 export type TargetEffort = 'low' | 'medium' | 'high';
 
 export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptions {
@@ -139,11 +135,8 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
   trend?: boolean;
   shallowDirectories?: boolean;
   typeCoupling?: boolean;
+  /** Keep only these groups of a groupBy run. Requires groupBy. */
   group?: string;
-  runtimeCoverage?: string;
-  minInvocationsHot?: number;
-  minObservationVolume?: number;
-  lowTrafficThreshold?: number;
   maxCyclomatic?: number;
   maxCognitive?: number;
   maxCrap?: number;
@@ -199,10 +192,10 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   /** Fail on counted warnings. Defaults to audit.failOnFindings from the config. */
   failOnFindings?: boolean;
   reportOnly?: boolean;
-  runtimeCoverage?: string;
-  minInvocationsHot?: number;
   base?: string;
+  /** Run only these analyses. `dead-code` also selects the architecture report. A brief reviews each analysis and rejects a selection. */
   onlyAnalyses?: AnalysisName[];
+  /** Omit these analyses. `dead-code` also skips the architecture report. A brief reviews each analysis and rejects a selection. */
   skipAnalyses?: AnalysisName[];
   gate?: "new-only" | "all";
   worsened?: "warn" | "error" | "off";
@@ -213,7 +206,6 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   coverage?: string;
   coverageRoot?: string;
   noBaseline?: boolean;
-  noPackageBaselines?: boolean;
 }
 
 export interface FallowError extends Error {
@@ -253,53 +245,22 @@ export function audit<S extends boolean = false>(options: AuditOptions & { kind:
 export function audit<S extends boolean = false>(options?: AuditOptions & { kind?: "report"; summary?: S }): Promise<AuditReport<S>>;
 export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
 
-export interface GuardOptions extends AnalysisOptions {
+export interface GuardOptions extends ReportInput {
   files: string[];
 }
 
-export interface GuardReport {
-  kind: "guard";
-  protocol_version: 1;
-  schema_version: 1;
-  exit_code: number;
-  type_aware: { enabled: boolean; version: string | null };
-  files: Array<{
-    path: string;
-    exists: boolean;
-    zone: { name: string; patterns: string[] } | null;
-    boundary: {
-      configured: boolean;
-      unrestricted: boolean;
-      allowed_zones: string[];
-      allowed_type_only_zones: string[];
-      forbidden_calls: string[];
-      coverage_required: boolean;
-    };
-    policy_rules: Array<{
-      pack: string;
-      rule_id: string;
-      kind: string;
-      patterns: string[];
-      allowed_names?: string[];
-      allowed_files?: string[];
-      proof_kinds?: string[];
-      message: string | null;
-      severity: string;
-      suppress_token: string;
-    }>;
-    severities: { boundary_violation: string; policy_violation: string };
-    notes: string[];
-  }>;
-}
+/** A copy of `T` without named interfaces, so that `Record<string, string>` accepts its objects. */
+type Plain<T> = T extends object ? { [K in keyof T]: Plain<T[K]> } : T;
+export interface GuardReport extends Plain<Report<"guard">> {}
 
-export interface InspectOptions extends TypeAwareAnalysisOptions {
+export interface InspectOptions extends ReportInput, Pick<TypeAwareAnalysisOptions, "production" | "workspace" | "typeAware"> {
   target: { type: "file"; file: string } | { type: "symbol"; file: string; exportName: string };
   symbolChain?: boolean;
   includeChurn?: boolean;
 }
 
 export function guard(options: GuardOptions): Promise<GuardReport>;
-export function inspect(options: InspectOptions): Promise<Report<"inspect_target">>;
+export function inspect(options: InspectOptions): Promise<Report<"inspect-target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
 
 type ReportInput = Pick<AnalysisOptions, "root" | "configPath" | "allowRemoteExtends" | "noCache" | "threads">;

@@ -24,26 +24,38 @@ fn property_description<'a>(document: &'a Value, name: &str, property: &str) -> 
 }
 
 /// The root envelope of each command prints `kind`, so the definition of
-/// each envelope names it, with the value that the root branch requires.
+/// each envelope names it, with exactly the values that its root branches
+/// require: a constant for one command, a list for a shared definition.
 #[test]
 fn every_root_envelope_definition_names_its_kind() {
     let document = committed_document();
-    for (kind, names, _) in FALLOW_OUTPUT_VARIANTS {
+    for (_, names, _) in FALLOW_OUTPUT_VARIANTS {
         for name in *names {
             let property = definition(&document, name)
                 .pointer("/properties/kind")
                 .unwrap_or_else(|| panic!("`{name}` has no `kind` property"));
+            let kinds: Vec<&str> = FALLOW_OUTPUT_VARIANTS
+                .iter()
+                .filter(|(_, branch, _)| branch.contains(name))
+                .map(|(kind, _, _)| *kind)
+                .collect();
+            let (keyword, expected) = match kinds.as_slice() {
+                [kind] => ("const", serde_json::json!(kind)),
+                _ => ("enum", serde_json::json!(kinds)),
+            };
             assert_eq!(
-                property.get("const").and_then(Value::as_str),
-                Some(*kind),
-                "`{name}.kind` must be the constant `{kind}`"
+                property.get(keyword),
+                Some(&expected),
+                "`{name}.kind` must allow exactly {kinds:?}"
             );
         }
     }
 }
 
 /// An envelope nested in another envelope (the `check` block of bare
-/// `fallow`) prints no `kind`, so the property stays optional.
+/// `fallow`) prints no `kind`, so the property stays optional. Only
+/// `ResolvedRunView` requires it: no other envelope embeds that report, and
+/// its Rust type holds the field.
 #[test]
 fn the_kind_property_of_a_definition_is_optional() {
     let document = committed_document();
@@ -54,9 +66,10 @@ fn the_kind_property_of_a_definition_is_optional() {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            assert!(
-                !required.iter().any(|item| item.as_str() == Some("kind")),
-                "`{name}` must not require `kind`"
+            assert_eq!(
+                required.iter().any(|item| item.as_str() == Some("kind")),
+                *name == "ResolvedRunView",
+                "only `ResolvedRunView` requires `kind`, not `{name}`"
             );
         }
     }
@@ -184,16 +197,16 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
     let mut failures = Vec::new();
     for envelope in ["AuditOutput", "ReviewBriefWireOutput"] {
         for (section, skipped) in [
-            ("dead_code", "dead_code_skipped"),
-            ("duplication", "duplication_skipped"),
-            ("health", "complexity_skipped"),
+            ("dead_code", "`skipped` names `dead-code`"),
+            ("duplication", "`skipped` names `duplication`"),
+            ("health", "`skipped` names `health`"),
         ] {
             let text = property_description(&document, envelope, section)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
             // A review brief always runs every analysis, so only the audit
-            // envelope names the skip flags.
+            // envelope names the `skipped` list.
             let names_skip = envelope == "ReviewBriefWireOutput" || text.contains(skipped);
             if !text.contains("`changed_files_count` is 0") || !names_skip {
                 failures.push(format!("`{envelope}.{section}`: {text}"));
@@ -203,10 +216,10 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        if !count.contains("omits `dead_code`, `duplication` and `complexity`") {
+        if !count.contains("omits `dead_code`, `architecture`, `duplication` and `health`") {
             failures.push(format!("`{envelope}.changed_files_count`: {count}"));
         }
-        let audit_clauses = ["the verdict is `pass`", "`summary.*_skipped` field is true"];
+        let audit_clauses = ["the verdict is `pass`", "`skipped` names the analysis"];
         if envelope == "AuditOutput" && !audit_clauses.iter().all(|clause| count.contains(clause)) {
             failures.push(format!("`{envelope}.changed_files_count`: {count}"));
         }

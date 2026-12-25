@@ -12,11 +12,13 @@ use fallow_config::{
 };
 use fallow_types::semantic::SemanticFrameworkContract;
 
+pub use config_diagnostic::{PluginConfigDiagnostic, PluginConfigEffect};
 use entry_point_roles::builtin_entry_point_role;
 #[cfg(test)]
 use entry_point_roles::{
     RUNTIME_ENTRY_POINT_PLUGINS, SUPPORT_ENTRY_POINT_PLUGINS, TEST_ENTRY_POINT_PLUGINS,
 };
+pub use marked_files::MarkedFileRule;
 
 /// Whether an entry rule of `result` matches the project-relative `path`, as
 /// entry point discovery compiles and matches the rules.
@@ -29,118 +31,17 @@ fn entry_rules_match(result: &PluginResult, path: &str) -> bool {
         .any(|rule| rule.matches(path))
 }
 
-/// Which workspace diagnostic kind a plugin-stage advisory becomes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginConfigEffect {
-    /// The plugin could not read the key in full, so part of what it declares
-    /// never reached the analysis.
-    Unreadable,
-    /// The plugin read the key and does not model its effect, so a modeled
-    /// default the run would otherwise have applied stood down.
-    NotModeled,
-}
-
-/// One advisory about a config file a plugin read, before it becomes a
-/// [`fallow_config::WorkspaceDiagnostic`].
-///
-/// A plugin knows the fact (which config file, which key, why) but not the root
-/// the message renders against: in a workspace run its own `root` is the package
-/// root, while the diagnostic's path and message are project-root-relative. The
-/// conversion therefore happens once, where every plugin result has converged on
-/// the project root, and `config_path` is kept ABSOLUTE until then so the
-/// registry's canonical dedupe and the serialized root-relative form both work
-/// from one value (issue #2736).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginConfigDiagnostic {
-    /// Absolute path of the config file that was read.
-    pub config_path: PathBuf,
-    /// The plugin that read it, as it labels itself. Module Federation options
-    /// reach four bundler plugins inline, and each names itself rather than the
-    /// reader, because the config file the user must edit is the bundler's.
-    pub plugin: String,
-    /// The config key the advisory is about (`exposes`, `remotes`,
-    /// `components`, `imports`).
-    pub key: String,
-    /// Why, as a kebab-case token from the resulting kind's open set.
-    pub reason: String,
-    /// Which workspace diagnostic kind this becomes.
-    pub effect: PluginConfigEffect,
-}
-
-impl PluginConfigDiagnostic {
-    /// Build an advisory about a key a plugin could not read in full.
-    pub(super) fn unreadable(
-        config_path: &Path,
-        plugin: &str,
-        key: &str,
-        reason: &'static str,
-    ) -> Self {
-        Self {
-            config_path: config_path.to_path_buf(),
-            plugin: plugin.to_owned(),
-            key: key.to_owned(),
-            reason: reason.to_owned(),
-            effect: PluginConfigEffect::Unreadable,
-        }
-    }
-
-    /// Build an advisory about a key whose effect the plugin does not model.
-    pub(crate) fn not_modeled(
-        config_path: &Path,
-        plugin: &str,
-        key: &str,
-        reason: &'static str,
-    ) -> Self {
-        Self {
-            config_path: config_path.to_path_buf(),
-            plugin: plugin.to_owned(),
-            key: key.to_owned(),
-            reason: reason.to_owned(),
-            effect: PluginConfigEffect::NotModeled,
-        }
-    }
-
-    /// Render this advisory against the PROJECT root, which is the root every
-    /// consumer's paths are relative to.
-    #[must_use]
-    pub fn into_workspace_diagnostic(self, root: &Path) -> fallow_config::WorkspaceDiagnostic {
-        let Self {
-            config_path,
-            plugin,
-            key,
-            reason,
-            effect,
-        } = self;
-        let kind = match effect {
-            PluginConfigEffect::Unreadable => {
-                fallow_config::WorkspaceDiagnosticKind::PluginConfigUnreadable {
-                    plugin,
-                    key,
-                    reason,
-                }
-            }
-            PluginConfigEffect::NotModeled => {
-                fallow_config::WorkspaceDiagnosticKind::PluginEffectNotModeled {
-                    plugin,
-                    key,
-                    reason,
-                }
-            }
-        };
-        fallow_config::WorkspaceDiagnostic::new(root, config_path, kind)
-    }
-}
-
 /// Result of resolving a plugin's config file.
 #[derive(Debug, Default)]
 pub struct PluginResult {
     /// Additional entry point glob patterns discovered from config.
     entry_patterns: Vec<PathRule>,
-    /// When true, `entry_patterns` from config replace the plugin's static
-    /// `entry_patterns()` defaults instead of adding to them. Tools like Vitest
-    /// and Jest treat their config's include/testMatch as a replacement for built-in
-    /// defaults, so when the config is explicit the static patterns must be dropped.
+    /// When true, `entry_patterns` from config replace the static
+    /// `entry_patterns()` defaults instead of adding to them, as the Vitest
+    /// include and the Jest testMatch do for the defaults of these tools.
     replace_entry_patterns: bool,
+    /// What a replacing config with no `entry_patterns` does.
+    empty_entry_patterns: registry::EmptyEntryPatterns,
     /// When true, a replacing config removes only the static defaults, and the
     /// replacing configs of one plugin run add their patterns together. When
     /// false, the last replacing config of the plugin wins. The same rule
@@ -172,6 +73,8 @@ pub struct PluginResult {
     always_used_files: Vec<String>,
     /// Path alias mappings discovered from config (prefix -> replacement directory).
     path_aliases: Vec<(String, String)>,
+    /// Path aliases that apply only to the files of one folder of the project.
+    scoped_path_aliases: Vec<fallow_graph::resolve::ScopedPathAlias>,
     /// Wildcard alias rules discovered from config (e.g. `"foo/*": "./stubs/*"`).
     wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,
     /// The prefixes of the `path_aliases` that point at a directory that the
@@ -180,6 +83,12 @@ pub struct PluginResult {
     checked_alias_prefixes: Vec<String>,
     /// Setup/helper files referenced from config.
     setup_files: Vec<PathBuf>,
+    /// The files that a tool selects by a call or a comment in their source.
+    marked_files: Vec<MarkedFileRule>,
+    /// Source files that a test runner alias names as its replacement. They
+    /// stay used like a setup file, but a runner does not load them for each
+    /// test.
+    test_alias_files: Vec<PathBuf>,
     /// Test fixture glob patterns discovered from config.
     fixture_patterns: Vec<String>,
     /// Absolute directories to include when resolving SCSS/Sass `@import` and
@@ -190,6 +99,8 @@ pub struct PluginResult {
     /// the importing file retry against each include path using the SCSS
     /// partial / directory-index conventions.
     scss_include_paths: Vec<PathBuf>,
+    /// The Sass load paths that the config gives to Vite.
+    style_load_paths: Vec<fallow_graph::resolve::StyleLoadPaths>,
     /// URL-to-filesystem static directory mappings discovered from tool config.
     /// Each tuple is `(absolute_source_dir, normalized_url_mount)`.
     static_dir_mappings: Vec<(PathBuf, String)>,
@@ -776,6 +687,8 @@ pub struct PathRule {
     /// for workspaces because they intentionally operate on segment names rather
     /// than the full project-relative path.
     pub exclude_segment_regexes: Vec<String>,
+    /// Additional glob constraints that a path must also match (intersection).
+    pub required_globs: Vec<String>,
     /// Whether the leading `../` segments of `pattern` are relative to the
     /// plugin root, so the workspace prefix resolves them. Only the Module
     /// Federation reader sets it, for an `exposes` target in a sibling
@@ -808,6 +721,7 @@ impl PathRule {
             exclude_globs: Vec::new(),
             exclude_regexes: Vec::new(),
             exclude_segment_regexes: Vec::new(),
+            required_globs: Vec::new(),
             parent_relative: false,
             package_relative: false,
             fixture_like: false,
@@ -865,6 +779,12 @@ impl PathRule {
     }
 
     #[must_use]
+    fn with_required_glob(mut self, pattern: impl Into<String>) -> Self {
+        self.required_globs.push(pattern.into());
+        self
+    }
+
+    #[must_use]
     fn with_excluded_regexes<I, S>(mut self, patterns: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -910,6 +830,7 @@ impl PathRule {
                 .map(|pattern| prefix_workspace_regex(pattern, ws_prefix))
                 .collect(),
             exclude_segment_regexes: self.exclude_segment_regexes.clone(),
+            required_globs: self.required_globs.clone(),
             parent_relative: false,
             package_relative: false,
             fixture_like: self.fixture_like,
@@ -1215,7 +1136,8 @@ pub trait Plugin: Send + Sync {
     /// the workspace. These patterns keep their project-root path. Use them
     /// for a tool that a workspace package declares but that reads its
     /// config file from the project root, for example a PM2 ecosystem file
-    /// that a root container script starts.
+    /// that a root container script starts. A [`Self::used_exports`] rule with
+    /// the same pattern keeps its project-root path too.
     fn project_root_always_used(&self) -> &'static [&'static str] {
         &[]
     }
@@ -1435,9 +1357,7 @@ pub trait Plugin: Send + Sync {
         self.resolve_config(ast, root)
     }
 
-    /// Parse a config file that a package script passes with `--config` or
-    /// `-c`. The script runs the tool in `root`, also for a config in a
-    /// subdirectory. The default is [`Plugin::resolve_config_in_project`].
+    /// Parse a config file that a package script passes with `--config` or `-c`.
     fn resolve_script_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -1445,6 +1365,16 @@ pub trait Plugin: Send + Sync {
         project_root: &Path,
     ) -> PluginResult {
         self.resolve_config_in_project(ast, root, project_root)
+    }
+
+    fn resolve_script_config_with_emit(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+        _emit_override: crate::scripts::TscEmitOverride,
+    ) -> PluginResult {
+        self.resolve_script_config(ast, root, project_root)
     }
 
     #[cfg(test)]
@@ -1474,6 +1404,12 @@ pub trait Plugin: Send + Sync {
     /// export as used.
     fn script_config_binaries(&self) -> &'static [&'static str] {
         &[]
+    }
+
+    /// Whether `resolve_script_config` adds script-only facts for a config in
+    /// the package root that the normal plugin run already resolved.
+    fn resolves_root_script_config(&self) -> bool {
+        false
     }
 
     /// The package.json key that holds the inline config of this tool, such as
@@ -1746,6 +1682,7 @@ macro_rules! define_plugin {
 mod config_dependencies;
 pub mod config_parser;
 mod config_parser_array_pushes;
+mod config_parser_option_paths;
 mod config_value_credits;
 mod federation_source;
 use config_value_credits::{
@@ -1758,6 +1695,7 @@ mod module_request;
 use module_request::{has_glob_syntax, has_source_extension, module_request, names_project_file};
 mod compiled_path_rule;
 pub mod manifest_entries;
+pub mod marked_files;
 mod mise;
 mod osls;
 mod path_rule_index;
@@ -1768,6 +1706,7 @@ mod railway;
 pub mod registry;
 mod rstest;
 mod serverless_framework;
+mod taze;
 mod test_includes;
 mod textlint;
 mod tooling;
@@ -1809,6 +1748,7 @@ mod alias_replacement;
 mod analog;
 mod angular;
 mod astro;
+mod auto;
 mod ava;
 mod babel;
 mod biome;
@@ -1822,6 +1762,7 @@ mod coderabbit;
 mod commit_and_tag_version;
 mod commitizen;
 mod commitlint;
+mod config_diagnostic;
 mod content_collections;
 mod contentlayer;
 mod convex;
@@ -1847,6 +1788,7 @@ mod expo;
 mod expo_packages;
 mod expo_router;
 mod extends_walk;
+mod figma_code_connect;
 mod firebase;
 mod fumadocs;
 mod gatsby;
@@ -1870,6 +1812,9 @@ mod lexical;
 mod lingui;
 mod lint_staged;
 mod lit;
+mod liveblocks;
+mod lunaria;
+mod markdoc;
 mod markdownlint;
 mod mintlify;
 mod mkdocs;
@@ -1884,8 +1829,10 @@ mod nestjs_trpc;
 mod next_intl;
 mod nextjs;
 mod nitro;
+mod nitro_mcp_toolkit;
 mod nodemon;
 pub(crate) mod nuxt;
+mod nuxthub;
 mod nx;
 mod nyc;
 mod obsidian;
@@ -1895,6 +1842,7 @@ mod opennext_cloudflare;
 mod opentelemetry;
 mod oxfmt;
 mod oxlint;
+pub(crate) mod package_major;
 mod pandacss;
 mod paraglide;
 mod parcel;
@@ -1927,9 +1875,11 @@ mod sentry;
 mod simple_git_hooks;
 mod size_limit;
 mod solid_start;
+mod source_locations;
 mod storybook;
 mod strapi;
 mod stryker;
+mod style_load_paths;
 mod stylelint;
 mod supabase;
 mod sveltekit;
@@ -1959,6 +1909,7 @@ mod varlock;
 mod velite;
 mod vercel;
 mod vite;
+mod vite_additional_data;
 mod vite_plugin_pages;
 mod vite_plugin_pwa;
 pub(crate) mod vite_plus;
@@ -1970,6 +1921,6 @@ mod vscode;
 mod waku;
 mod webdriverio;
 mod webpack;
-mod wrangler;
+pub(crate) mod wrangler;
 mod wuchale;
 mod wxt;

@@ -16,7 +16,7 @@ A candidate does not prove safe removal. Baseline-failing tests cannot become ca
 Tests with runtime coverage and no observed kills appear separately. Zero kills do not prove that a test has no assertions.
 Sole-file notes use observed instrumented-file coverage. Public-export notes use static test-file reach, without per-test export coverage claims.
 
-The `mutation` and `mutation-inspect` JSON envelopes use schema version `"2"`. The `mutation-plan` envelope and verdict document keep schema version `"1"`.
+The mutation JSON envelopes use the integer schema version `1`. The verdict document uses the string `"1"`.
 
 The `kill_matrix` object has these fields:
 
@@ -197,6 +197,8 @@ The project needs `fallow` in `devDependencies` (the version of the CLI) and `pl
 fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
 ```
 
+- When `errors[]` has the code `unreliable-baseline`, tests that passed in the dry run and in a later run also failed with no active mutant, for example because the host had no free network port. A run with a minimum then exits `2` with `FALLOW_MUTATION_UNRELIABLE_BASELINE`, and its gate entries are `skipped`. The completion is `partial`. Do not use the results. Run again, for example with a lower `--concurrency`. A report without this code is not proof of a reliable run.
+- When the tests share files, a database or a port, parallel companions can cause wrong kills. After the retries, one companion runs the doubtful kills again. A kill after an earlier pass that does not repeat is `survived`, and each other one is `flaky`. Some wrong kills can stay, and the score does not count a `flaky` mutant. For an exact score of such a project, use `--concurrency 1 --no-cache`.
 - `--min-score <0-100>` (or `mutation.minScore`) compares `summary.score * 100` against the minimum and emits `gate_outcomes["mutation-min-score"]`. `no_coverage` mutants stay out of `summary.score`.
 - `--min-coverage <0-100>` (or `mutation.minCoverage`) compares `summary.coverage * 100` against the minimum and emits `gate_outcomes["mutation-min-coverage"]`. Because `summary.coverage` measures the full plan, this gate works on both capped (`--max-mutants`) and uncapped runs.
 - Each CLI flag overrides its config key. Either failing gate exits with code `1`. When the measured value is `null`, that gate reports `status: "skipped"` and exits `0`. `--recheck` conflicts with both flags and ignores both config keys.

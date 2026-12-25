@@ -5,6 +5,8 @@
 //! framework, stories, core.builder, and typescript.reactDocgen as referenced
 //! dependencies.
 
+use oxc_ast::ast::{Argument, ArrayExpressionElement, CallExpression, Expression};
+
 use super::config_parser;
 use super::{PathRule, Plugin, PluginResult, ProvidedDependencyRule};
 use std::path::{Path, PathBuf};
@@ -125,13 +127,105 @@ fn add_addon_dependencies(
     let addon_strings = ast
         .shallow_strings(property)
         .into_iter()
-        .chain(ast.property_strings(property));
+        .chain(ast.property_strings(property))
+        .chain(module_calls(ast, &[property]));
 
     for addon in addon_strings {
-        let dependency = crate::resolve::extract_package_name(&addon);
-        if !result.referenced_dependencies.contains(&dependency) {
-            result.referenced_dependencies.push(dependency);
+        credit_package_once(result, &addon);
+    }
+}
+
+fn credit_package_once(result: &mut PluginResult, module: &str) {
+    let dependency = crate::resolve::extract_package_name(module);
+    if !result.referenced_dependencies.contains(&dependency) {
+        result.referenced_dependencies.push(dependency);
+    }
+}
+
+/// Credit the package that `path` names, as a string or in a call, directly
+/// or in the `name` of an object.
+fn add_named_package(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    path: &[&str],
+) {
+    let name_path: Vec<&str> = path.iter().copied().chain(["name"]).collect();
+    let name = ast.string(path).or_else(|| ast.string(&name_path));
+    for module in name.into_iter().chain(module_calls(ast, path)) {
+        credit_package_once(result, &module);
+    }
+}
+
+/// Maximum call nesting that [`called_module`] follows.
+const MAX_MODULE_CALL_DEPTH: u8 = 6;
+
+/// The packages that the value at `path` names in a call, such as
+/// `getAbsolutePath("@storybook/addon-docs")` and
+/// `dirname(require.resolve(join("@storybook/addon-docs", "package.json")))`.
+/// Storybook writes these calls into the config of a project that uses a
+/// monorepo or Yarn Plug'n'Play. A call that names a local path gives no value.
+fn module_calls(ast: &config_parser::ParsedConfigAst<'_, '_>, path: &[&str]) -> Vec<String> {
+    ast.read(|program| {
+        let (first, rest) = path.split_first()?;
+        let config = config_parser::find_config_object(program)?;
+        let mut value = config_parser::property_expr(config, first)?;
+        for key in rest {
+            let object = config_parser::object_expression(value)?;
+            value = config_parser::property_expr(object, key)?;
         }
+        let mut modules = Vec::new();
+        collect_module_calls(value, &mut modules);
+        Some(modules)
+    })
+    .unwrap_or_default()
+}
+
+fn collect_module_calls(expr: &Expression<'_>, modules: &mut Vec<String>) {
+    match expr.get_inner_expression() {
+        Expression::ArrayExpression(array) => {
+            for element in &array.elements {
+                match element {
+                    ArrayExpressionElement::SpreadElement(spread) => {
+                        collect_module_calls(&spread.argument, modules);
+                    }
+                    element => {
+                        if let Some(expr) = element.as_expression() {
+                            collect_module_calls(expr, modules);
+                        }
+                    }
+                }
+            }
+        }
+        Expression::ObjectExpression(object) => {
+            if let Some(name) = config_parser::property_expr(object, "name") {
+                collect_module_calls(name, modules);
+            }
+        }
+        Expression::ConditionalExpression(conditional) => {
+            collect_module_calls(&conditional.consequent, modules);
+            collect_module_calls(&conditional.alternate, modules);
+        }
+        Expression::LogicalExpression(logical) => collect_module_calls(&logical.right, modules),
+        Expression::CallExpression(call) => {
+            modules.extend(
+                called_module(call, MAX_MODULE_CALL_DEPTH)
+                    .filter(|module| config_parser::is_package_specifier(module)),
+            );
+        }
+        _ => {}
+    }
+}
+
+/// The string that the innermost first argument of `call` holds.
+fn called_module(call: &CallExpression<'_>, depth: u8) -> Option<String> {
+    let argument = call
+        .arguments
+        .first()
+        .and_then(Argument::as_expression)?
+        .get_inner_expression();
+    match argument {
+        Expression::CallExpression(inner) => called_module(inner, depth.checked_sub(1)?),
+        _ => config_parser::expression_to_string(argument),
     }
 }
 
@@ -245,14 +339,7 @@ define_plugin! {
                 add_addon_dependencies(&mut result, ast, "deviceAddons");
             }
 
-            if let Some(framework) = ast
-                .string(&["framework"])
-                .or_else(|| ast.string(&["framework", "name"]))
-            {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&framework));
-            }
+            add_named_package(&mut result, ast, &["framework"]);
 
             add_story_patterns(&mut result, ast, root);
 
@@ -263,14 +350,7 @@ define_plugin! {
                 ));
             }
 
-            if let Some(builder) = ast
-                .string(&["core", "builder"])
-                .or_else(|| ast.string(&["core", "builder", "name"]))
-            {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&builder));
-            }
+            add_named_package(&mut result, ast, &["core", "builder"]);
 
             if let Some(docgen) = ast.string(&["typescript", "reactDocgen"])
                 && !matches!(docgen.as_str(), "false" | "none")
@@ -323,6 +403,55 @@ mod tests {
                 .referenced_dependencies
                 .contains(&"storybook-addon-deep-controls".to_string())
         );
+    }
+
+    #[test]
+    fn resolver_calls_credit_addons_framework_and_builder() {
+        let source = r#"
+            import { dirname, join } from "node:path";
+            function getAbsolutePath(value: string): any {
+                return dirname(require.resolve(join(value, "package.json")));
+            }
+            const config: StorybookConfig = {
+                addons: [
+                    getAbsolutePath("@storybook/addon-links"),
+                    { name: getAbsolutePath("@storybook/addon-docs"), options: { a: f("option-value") } },
+                    dirname(require.resolve(join("@storybook/addon-a11y", "package.json"))),
+                    import.meta.resolve("@storybook/addon-themes") as string,
+                    ...(process.env.CI ? [] : [require.resolve("storybook-dark-mode/preset")]),
+                    require.resolve("./local-addon.js"),
+                    path.join(__dirname, "other-addon"),
+                ],
+                framework: { name: getAbsolutePath("@storybook/react-vite"), options: {} },
+                core: { builder: getAbsolutePath("@storybook/builder-vite") },
+            };
+            export default config;
+        "#;
+        let result = StorybookPlugin.resolve_fixture(
+            Path::new("/project/.storybook/main.ts"),
+            source,
+            Path::new("/project"),
+        );
+
+        assert_eq!(
+            result.referenced_dependencies,
+            [
+                "node:path",
+                "@storybook/addon-links",
+                "@storybook/addon-docs",
+                "@storybook/addon-a11y",
+                "@storybook/addon-themes",
+                "storybook-dark-mode",
+                "@storybook/react-vite",
+                "@storybook/builder-vite",
+            ]
+        );
+        let direct = StorybookPlugin.resolve_fixture(
+            Path::new("/project/.storybook/main.js"),
+            r#"module.exports = { framework: getAbsolutePath("@storybook/nextjs") };"#,
+            Path::new("/project"),
+        );
+        assert_eq!(direct.referenced_dependencies, ["@storybook/nextjs"]);
     }
 
     #[test]

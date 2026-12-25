@@ -13,13 +13,14 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Use the same budget text in a live audit and a saved report.
 pub(crate) fn audit_growth(finding: &Value) -> Option<String> {
     let metrics: Vec<fallow_output::WorsenedMetric> =
-        serde_json::from_value(finding.get("worsened_metrics")?.clone()).ok()?;
-    let budget: fallow_output::AuditBudget = serde_json::from_value(finding.clone()).ok()?;
+        Deserialize::deserialize(finding.get("worsened_metrics")?).ok()?;
+    let budget: fallow_output::AuditBudget = Deserialize::deserialize(finding).ok()?;
     Some(format!(
         "{} ({})",
         fallow_output::describe_worsened_metrics(&metrics),
@@ -36,20 +37,31 @@ pub(super) fn with_audit_growth(finding: &Value, mut message: String) -> String 
 }
 
 /// Escape a workflow-command message body: `%` to `%25`, CR to `%0D`, LF to
-/// `%0A`. The `%` escape runs first so already-escaped input escapes again
-/// (matching the jq `esc` helper's `gsub` order).
+/// `%0A`. The `%` escape applies to already-escaped input too, so the input
+/// escapes again (as the `gsub` order of the jq `esc` helper does). Another
+/// control character becomes a visible escape (see
+/// [`fallow_output::display_text()`]), because the runner log shows the raw
+/// command and a terminal escape from a file name would stay active in it.
 #[must_use]
-fn escape_message(text: &str) -> String {
-    text.replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+pub(super) fn escape_message(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for piece in text.split_inclusive(['\r', '\n']) {
+        let line = piece.trim_end_matches(['\r', '\n']);
+        out.push_str(&fallow_output::display_text(line).replace('%', "%25"));
+        match &piece[line.len()..] {
+            "\r" => out.push_str("%0D"),
+            "\n" => out.push_str("%0A"),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Escape a workflow-command property value (`file=`, `title=`): message
 /// escaping plus `,` to `%2C` and `:` to `%3A`, because commas separate
 /// properties and colons terminate the command prefix.
 #[must_use]
-fn escape_property(text: &str) -> String {
+pub(super) fn escape_property(text: &str) -> String {
     escape_message(text).replace(',', "%2C").replace(':', "%3A")
 }
 
@@ -434,6 +446,18 @@ mod tests {
     #[test]
     fn escape_message_crlf_reason() {
         assert_eq!(escape_message("reason\r\nnext"), "reason%0D%0Anext");
+    }
+
+    #[test]
+    fn a_rendered_annotation_has_no_raw_control_character() {
+        let mut hostile = annotation(AnnotationLevel::Error, "src/\u{1b}[31mred.ts", Some(1));
+        hostile.title = "a\u{202e}b".to_owned();
+        hostile.message = "one\u{7}\n\ntwo\u{2066}\u{1b}]0;t".to_owned();
+        assert_eq!(
+            render_annotation(&hostile),
+            "::error file=src/\\u{001B}[31mred.ts,line=1,title=a\\u{202E}b::\
+             one\\u{0007}%0A%0Atwo\\u{2066}\\u{001B}]0;t"
+        );
     }
 
     #[test]

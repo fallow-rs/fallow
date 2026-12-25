@@ -933,7 +933,8 @@ pub(super) fn build_clone_sibling_evidence(
     let mut by_path: rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>> =
         rustc_hash::FxHashMap::default();
 
-    let fingerprints = duplication::clone_fingerprints(&report.clone_groups);
+    let (_, fingerprints) =
+        duplication::CloneFingerprintSet::from_groups_with_ordered(&report.clone_groups);
     let mut order: Vec<usize> = Vec::new();
     let mut top_siblings: Vec<(usize, usize)> = Vec::with_capacity(MAX_CLONE_SIBLING_EVIDENCE + 1);
 
