@@ -552,7 +552,7 @@ mod tests {
     fn a_survived_mutant_gets_no_suggestion_block() {
         let source = "export const isAdult = (age) => age >= 18;\nexport {};\n";
         let survived = finding(
-            crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+            fallow_output::MUTATION_SURVIVED_RULE,
             "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.",
         );
         for provider in [Provider::Github, Provider::Gitlab] {

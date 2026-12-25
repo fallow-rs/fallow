@@ -6271,7 +6271,7 @@
           "name": "--mutation-report",
           "type": "string",
           "required": false,
-          "description": "Path to a saved `fallow mutation --format json` report (or failed-run JSON error output) to include in the rendered report. Supported by `pr-comment`, `review`, `github-summary`, `github-annotations`, and `codeclimate` formats. Paths in the report must be relative to the same `--root`"
+          "description": "Path to a saved `fallow mutation --format json` report (or failed-run JSON error output) to include in the rendered report. Supported by `pr-comment`, `review`, `github-summary`, `github-annotations`, `codeclimate`, and `sarif` formats. Paths in the report must be relative to the same `--root`"
         },
         {
           "name": "--mutation-not-run",

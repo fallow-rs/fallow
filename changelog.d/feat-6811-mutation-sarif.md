@@ -1,0 +1,3 @@
+### Added
+
+- **SARIF output for survived mutants.** `fallow mutation --format sarif` writes a SARIF 2.1.0 document. `fallow report --from <results> --mutation-report <file> --format sarif` adds the same run to the analysis document. GitHub code scanning then shows each survived mutant as a note in the category `fallow/mutation/`. The run lists every survivor in an unchanged file, also outside the diff. An alert therefore closes only when the new run does not report the mutant. The fingerprints do not depend on the line. A failed run or an unreadable report adds no run, so the open alerts stay. (Closes [#6811](https://github.com/fallow-rs/fallow/issues/6811))

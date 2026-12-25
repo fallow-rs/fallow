@@ -156,7 +156,7 @@ pub const COMMAND_ENVELOPES: &[CommandEnvelope] = &[
         kind: "mutation",
         grouped_kind: None,
         report_from: ReportFrom::Refused(
-            "a mutation report is a side input: pass it with fallow report --from <results> --mutation-report <file>",
+            "a mutation report is a side input: pass it with fallow report --from <results> --mutation-report <file>, in a CI format or with --format sarif",
         ),
         mcp_tool: Some("mutation"),
         mcp_omission: None,
@@ -273,6 +273,7 @@ mod tests {
             report_reason.contains("--mutation-report"),
             "{report_reason}"
         );
+        assert!(report_reason.contains("sarif"), "{report_reason}");
         let CiIntegration::Omitted(ci_reason) = row.ci else {
             panic!("the command input of the CI integrations does not run mutation");
         };

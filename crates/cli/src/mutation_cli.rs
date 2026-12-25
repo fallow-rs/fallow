@@ -175,12 +175,8 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     if let Some(MutationSubcommand::Export { report }) = &input.subcommand {
         return run_export(input, report.as_deref());
     }
-    if !matches!(output, OutputFormat::Human | OutputFormat::Json) {
-        return crate::error::emit_input_error_with_style(
-            "`fallow mutation` supports only human and json output",
-            output,
-            style,
-        );
+    if let Err(message) = check_output_format(input) {
+        return crate::error::emit_input_error_with_style(message, output, style);
     }
     if input.args.plan
         && let Some(
@@ -276,12 +272,21 @@ fn write_report(
     if let Some(path) = input.output_file {
         crate::redirect_report_to_file(path, input.output)?;
     }
-    if matches!(input.output, OutputFormat::Json) {
-        emit_json(value.clone(), input.json_style).map_err(|error| {
-            crate::error::emit_programmatic_error(&error, input.output, input.json_style)
-        })?;
-    } else {
-        emit_human(input, report, thresholds, saved);
+    let written = match input.output {
+        OutputFormat::Json => emit_json(value.clone(), input.json_style),
+        OutputFormat::Sarif => write_run_sarif(input, value),
+        _ => {
+            emit_human(input, report, thresholds, saved);
+            Ok(())
+        }
+    };
+    if let Err(error) = written {
+        crate::report::sink::discard();
+        return Err(crate::error::emit_programmatic_error(
+            &error,
+            input.output,
+            input.json_style,
+        ));
     }
     if let Some(path) = input.output_file {
         crate::finalize_report_file(path, input.quiet, input.output)?;
@@ -365,9 +370,16 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     // envelope replaces the report on stdout only when the report is in a
     // file: the saved report or the `--output-file`.
     let envelope_only = blocked.is_some() && json && input.output_file.is_none() && saved;
+    // A SARIF run without test results would close the alert of each live
+    // survivor, so a blocked run writes no SARIF.
+    let no_sarif = blocked.is_some() && matches!(input.output, OutputFormat::Sarif);
+    let written_report = input.output_file.filter(|_| !no_sarif);
     let blocked = blocked
-        .map(|error| with_report_locations(error, saved_path.as_deref(), input.output_file, json));
-    if !envelope_only && let Err(code) = write_report(input, &report, &value, thresholds, saved) {
+        .map(|error| with_report_locations(error, saved_path.as_deref(), written_report, json));
+    if !envelope_only
+        && !no_sarif
+        && let Err(code) = write_report(input, &report, &value, thresholds, saved)
+    {
         value["exit_code"] = crate::signal::commit_exit_code(OUTPUT_FAILURE).into();
         save_reports(input, &options.analysis, &value);
         return Ok(code);

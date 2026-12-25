@@ -14,9 +14,10 @@ use std::path::Path;
 use fallow_output::ProgrammaticError;
 use fallow_output::{
     CiFinding, CodeClimateFinding, CodeClimateFindingInput, CodeClimateSeverity, GateOutcome,
-    GateStatus, MutantChange, MutantStatus, MutationCiLocation, MutationCiState, MutationCiView,
-    MutationCompletion, MutationIncompleteReason, MutationNotRunReason, MutationScopeKind,
-    build_codeclimate_finding, codeclimate_fingerprint_hash, findings_from_codeclimate_findings,
+    GateStatus, MUTATION_SURVIVED_RULE, MutantChange, MutantStatus, MutationCiLocation,
+    MutationCiState, MutationCiView, MutationCompletion, MutationIncompleteReason,
+    MutationNotRunReason, MutationSarifInput, MutationSarifSurvivor, MutationScopeKind,
+    build_codeclimate_finding, findings_from_codeclimate_findings, mutation_survivor_fingerprint,
     survived_description,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -31,9 +32,6 @@ use crate::mutation_inspect::{
 
 /// The maximum number of survived mutants that one render shows as findings.
 pub const MUTATION_MAX_INLINE: usize = 20;
-
-/// The rule of a survived mutant finding.
-pub const MUTATION_SURVIVED_RULE: &str = "fallow/mutation-survived";
 
 /// The gates that a mutation report can add to the analysis results.
 const MIN_SCORE_GATE: &str = "mutation-min-score";
@@ -91,6 +89,7 @@ pub struct SurvivorFinding {
     pub operator: String,
     pub function: Option<String>,
     pub change: Option<MutantChange>,
+    pub covering_tests: usize,
 }
 
 impl SurvivorFinding {
@@ -103,6 +102,7 @@ impl SurvivorFinding {
             operator: mutant.operator.clone(),
             function: mutant.function.clone(),
             change: mutant.change.clone(),
+            covering_tests: mutant.covering_tests.len(),
         }
     }
 
@@ -117,12 +117,8 @@ impl SurvivorFinding {
             self.function.as_deref(),
             &self.mutant_id,
         );
-        let fingerprint = codeclimate_fingerprint_hash(&[
-            MUTATION_SURVIVED_RULE,
-            &self.file,
-            &self.operator,
-            &self.mutant_id,
-        ]);
+        let fingerprint =
+            mutation_survivor_fingerprint(&self.file, &self.operator, &self.mutant_id);
         build_codeclimate_finding(CodeClimateFindingInput {
             check_name: MUTATION_SURVIVED_RULE,
             description: &description,
@@ -133,6 +129,19 @@ impl SurvivorFinding {
             fingerprint: &fingerprint,
         })
     }
+
+    fn sarif_survivor(&self) -> MutationSarifSurvivor<'_> {
+        MutationSarifSurvivor {
+            mutant_id: &self.mutant_id,
+            file: &self.file,
+            line: self.line,
+            column: self.column,
+            operator: &self.operator,
+            function: self.function.as_deref(),
+            change: self.change.as_ref(),
+            covering_tests: self.covering_tests,
+        }
+    }
 }
 
 /// The mutation input of one render: the view for the section and the
@@ -141,6 +150,10 @@ impl SurvivorFinding {
 pub struct MutationEvidence {
     view: MutationCiView,
     survivors: Vec<SurvivorFinding>,
+    /// The files with at least one survivor that `view.stale_hidden` counts.
+    stale_files: usize,
+    /// Why the run of the report failed. The view still has the report.
+    failed_run: Option<String>,
 }
 
 impl MutationEvidence {
@@ -171,11 +184,21 @@ impl MutationEvidence {
                 )));
             }
         };
-        if is_error_envelope(&value) {
-            return Self::from_error_envelope(&value);
+        Self::from_document(&value, root)
+    }
+
+    /// The evidence of a parsed `fallow mutation --format json` document.
+    /// `root` is the root of the mutation run.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::load`] that are not read errors.
+    pub fn from_document(value: &Value, root: &Path) -> Result<Self, ProgrammaticError> {
+        if is_error_envelope(value) {
+            return Self::from_error_envelope(value);
         }
-        check_document(&value)?;
-        let report: SavedReport = match Deserialize::deserialize(&value) {
+        check_document(value)?;
+        let report: SavedReport = match Deserialize::deserialize(value) {
             Ok(report) => report,
             Err(error) => return Ok(Self::unreadable(&error.to_string())),
         };
@@ -208,6 +231,9 @@ impl MutationEvidence {
             .ok_or_else(|| "the report has no `summary`".to_owned())?;
         let min_score_gate = named_gate(report.gate_outcomes.as_ref(), MIN_SCORE_GATE)?;
         let min_coverage_gate = named_gate(report.gate_outcomes.as_ref(), MIN_COVERAGE_GATE)?;
+        if let Some(mutant) = report.mutants.iter().find(|row| row.status.is_none()) {
+            return Err(format!("the mutant `{}` has no `status`", mutant.mutant_id));
+        }
         let mut digests = FileDigests::new(report, root);
         let mut survivors = Vec::new();
         let mut no_coverage = Vec::new();
@@ -278,6 +304,8 @@ impl MutationEvidence {
                 ..MutationCiView::new(MutationCiState::Ran)
             },
             survivors,
+            stale_files: digests.stale_files(),
+            failed_run: report.failed_run_reason(),
         })
     }
 
@@ -303,6 +331,8 @@ impl MutationEvidence {
         Self {
             view: MutationCiView::new(state),
             survivors: Vec::new(),
+            stale_files: 0,
+            failed_run: None,
         }
     }
 
@@ -325,6 +355,34 @@ impl MutationEvidence {
     #[must_use]
     pub const fn view(&self) -> &MutationCiView {
         &self.view
+    }
+
+    /// Why the run that wrote the report failed, `None` for a usable run and
+    /// for each state without a report.
+    #[must_use]
+    pub fn failed_run(&self) -> Option<&str> {
+        self.failed_run.as_deref()
+    }
+
+    /// The input of the SARIF run: every fresh survivor, before the inline cap
+    /// and the diff filter, in (file, line, column, mutant id) order. Code
+    /// scanning closes an alert that a new run does not list, so a shorter
+    /// list would close the alerts of live survivors.
+    ///
+    /// `None` when the state has no report. A run without results would then
+    /// close each alert without evidence.
+    #[must_use]
+    pub fn sarif_input<'a>(&'a self, root: &'a Path) -> Option<MutationSarifInput<'a>> {
+        matches!(self.view.state, MutationCiState::Ran).then(|| MutationSarifInput {
+            root,
+            survivors: self
+                .survivors
+                .iter()
+                .map(SurvivorFinding::sarif_survivor)
+                .collect(),
+            completion: self.view.completion.as_ref(),
+            stale_files: self.stale_files,
+        })
     }
 
     /// The survivor findings on the lines of the shared diff, in (file, line,
@@ -425,6 +483,11 @@ impl<'a> FileDigests<'a> {
             root,
             fresh: FxHashMap::default(),
         }
+    }
+
+    /// The number of checked files that are not fresh.
+    fn stale_files(&self) -> usize {
+        self.fresh.values().filter(|fresh| !**fresh).count()
     }
 
     /// True when the file under the root has the digest of the report. A file

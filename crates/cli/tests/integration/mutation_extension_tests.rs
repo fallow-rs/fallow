@@ -8,7 +8,9 @@ use fallow_process::extension::{ExtensionManifest, PROTOCOL_VERSION, digest_hex}
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::common::{copy_fixture, execute_command, fallow_bin, parse_json, scrub_analysis_env};
+use super::common::{
+    CommandOutput, copy_fixture, execute_command, fallow_bin, parse_json, scrub_analysis_env,
+};
 
 const OPERATOR: &str = "arithmetic-operator";
 
@@ -60,6 +62,136 @@ fn skipped_section(cli: &Path, root: &Path) -> String {
         .find("Skipped as equivalent")
         .unwrap_or_else(|| panic!("no skipped section in {}", output.stdout));
     output.stdout[start..].to_owned()
+}
+
+/// The SARIF of a real run. The project has a `node:test` suite that kills
+/// the mutant of `add` and not the mutant of `scale`.
+fn run_sarif(cli: &Path, root: &Path) -> Value {
+    let mut command = Command::new(cli);
+    scrub_analysis_env(&mut command);
+    command.arg("mutation").arg("--root").arg(root).args([
+        "--all",
+        "--operators",
+        OPERATOR,
+        "--no-cache",
+        "--allow-dirty",
+        "--format",
+        "sarif",
+        "--quiet",
+    ]);
+    let output = execute_command(command);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    parse_json(&output)
+}
+
+fn node_test_project() -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    for (path, text) in [
+        (
+            "package.json",
+            r#"{"name":"p","type":"module","main":"src/math.ts","scripts":{"test":"node --test"}}"#,
+        ),
+        (
+            "src/math.ts",
+            "export const add = (a: number, b: number) => a + b;\nexport const scale = (a: number) => a * 2;\n",
+        ),
+        (
+            "test/math.test.ts",
+            "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { add, scale } from \"../src/math.ts\";\n\ntest(\"add\", () => {\n  assert.equal(add(1, 2), 3);\n  assert.equal(scale(0), 0);\n});\n",
+        ),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    project
+}
+
+fn reach_run(cli: &Path, root: &Path, args: &[&str]) -> CommandOutput {
+    let mut command = Command::new(cli);
+    scrub_analysis_env(&mut command);
+    command.arg("mutation").arg("--root").arg(root).args(args);
+    command.args(["--allow-dirty", "--quiet"]);
+    execute_command(command)
+}
+
+/// Makes a reach record that is wrong, then runs `--reach-selection check`
+/// with SARIF. A child process reads `pick.txt`, so the record does not know
+/// that the file decides which function the test calls. The run exits 2 and
+/// must leave an earlier SARIF file as it is.
+fn assert_a_wrong_drop_writes_no_sarif(cli: &Path) {
+    let project = node_test_project();
+    let root = project.path();
+    let test = r#"import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { add } from "../src/math.ts";
+import { scale } from "../src/scale.ts";
+
+test("pick", () => {
+  const read = "process.stdout.write(require('node:fs').readFileSync('pick.txt', 'utf8'))";
+  const pick = execFileSync(process.execPath, ["-e", read], { encoding: "utf8" });
+  assert.equal(pick === "add" ? add(1, 2) : scale(0), pick === "add" ? 3 : 0);
+});
+"#;
+    fs::write(root.join("test/math.test.ts"), test).unwrap();
+    fs::write(
+        root.join("src/scale.ts"),
+        "export const scale = (a: number) => a * 2;\n",
+    )
+    .unwrap();
+    fs::write(root.join("pick.txt"), "add").unwrap();
+    let record = reach_run(
+        cli,
+        root,
+        &["--all", "--reach-selection", "on", "--format", "json"],
+    );
+    assert_eq!(record.code, 0, "{} {}", record.stdout, record.stderr);
+
+    fs::write(root.join("pick.txt"), "scale").unwrap();
+    let sarif = root.join("mutation.sarif");
+    fs::write(&sarif, "earlier").unwrap();
+    let check = reach_run(
+        cli,
+        root,
+        &[
+            "src/scale.ts",
+            "--reach-selection",
+            "check",
+            "--format",
+            "sarif",
+            "--output-file",
+            sarif.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(check.code, 2, "{} {}", check.stdout, check.stderr);
+    assert!(
+        check.stderr.contains("--reach-selection check"),
+        "{}",
+        check.stderr
+    );
+    assert_eq!(check.stdout, "");
+    assert_eq!(fs::read_to_string(&sarif).unwrap(), "earlier");
+}
+
+#[test]
+fn a_wrong_reach_drop_writes_no_sarif() {
+    assert_a_wrong_drop_writes_no_sarif(&fallow_bin());
+}
+
+fn assert_both_hosts_write_the_same_sarif(builtin: &Path, host: &Path) {
+    let project = node_test_project();
+    let expected = run_sarif(builtin, project.path());
+    let results = expected["runs"][0]["results"].as_array().unwrap();
+    assert!(!results.is_empty(), "{expected}");
+    assert!(
+        results
+            .iter()
+            .all(|result| result["locations"][0]["physicalLocation"]["region"]["startLine"] == 2),
+        "{expected}"
+    );
+    assert_eq!(run_sarif(host, project.path()), expected);
 }
 
 fn install_binary(source: &Path, destination: &Path) {
@@ -169,4 +301,7 @@ fn signed_mutation_extension_matches_builtin_plan() {
     );
     assert!(section.contains("src/equivalent.ts:1:38"), "{section}");
     assert_eq!(skipped_section(&host, project.path()), section);
+
+    assert_both_hosts_write_the_same_sarif(&builtin, &host);
+    assert_a_wrong_drop_writes_no_sarif(&host);
 }

@@ -16,12 +16,13 @@ use super::emit_json;
 use super::github::{AnnotationLevel, resolve_render_options};
 use super::github_annotations::{EnvelopeKind, collect_annotations};
 use super::grouping::{self, OwnershipResolver};
+use super::mutation_evidence::MutationEvidence;
 use crate::explain;
 use crate::runtime_support::ConfigFlags;
 
 /// Build a SARIF rule definition with optional `fullDescription` and `helpUri`
 /// sourced from the centralized explain module.
-fn sarif_rule(id: &str, fallback_short: &str, level: &str) -> serde_json::Value {
+pub(super) fn sarif_rule(id: &str, fallback_short: &str, level: &str) -> serde_json::Value {
     let def = explain::rule_by_id(id);
     let short_description = def.map_or(fallback_short, |def| def.short);
     let full_description = def.map(|def| def.full);
@@ -288,7 +289,12 @@ pub fn annotate_config_pattern_sarif(
 }
 
 /// Re-render a stored JSON envelope as SARIF without repeating analysis.
-/// `quiet` removes the stderr note about default rule levels.
+/// `quiet` removes the stderr note about default rule levels. `mutation` adds
+/// the run of the survived mutants after the analysis runs.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the saved render passes its parsed context without rebuilding it"
+)]
 pub fn print_envelope_sarif_with_config(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
@@ -296,11 +302,14 @@ pub fn print_envelope_sarif_with_config(
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
     quiet: bool,
+    mutation: Option<&MutationEvidence>,
 ) -> ExitCode {
-    let sarif = envelope_sarif_document_with_context(kind, envelope, root, report_config, resolver);
+    let mut sarif =
+        envelope_sarif_document_with_context(kind, envelope, root, report_config, resolver);
     if !quiet && !saved_report_config_found(root, report_config) {
         note_default_rule_levels(&sarif, root);
     }
+    super::sarif_mutation::append_mutation_run(&mut sarif, mutation, root);
     emit_json(&sarif, "SARIF")
 }
 

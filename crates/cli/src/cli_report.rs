@@ -17,7 +17,8 @@
 //! with one of these flags has no live equivalent. The join merges the
 //! `mutation-min-score` and `mutation-min-coverage` gates into the envelope
 //! first, so the status note and the gate rows name them. Then the survivor
-//! findings follow the analysis findings, after the shared diff filter.
+//! findings follow the analysis findings, after the shared diff filter. SARIF
+//! gets a separate run with every survivor, without the diff filter.
 
 #[path = "cli_report_scope.rs"]
 mod scope;
@@ -62,7 +63,7 @@ pub struct MutationRequest<'a> {
 }
 
 /// The refusal of the mutation flags with a format that cannot show them.
-const MUTATION_FORMATS_ONLY: &str = "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations and codeclimate formats only";
+const MUTATION_FORMATS_ONLY: &str = "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations, codeclimate and sarif formats only";
 
 /// The refusal of the mutation flags with a saved `fallow fix` envelope.
 const MUTATION_NOT_FOR_FIX: &str =
@@ -138,12 +139,7 @@ pub fn run_report(
         Ok(evidence) => evidence,
         Err(code) => return code,
     };
-    // The survivor findings set the inline overflow of the view, so they are
-    // built before any surface reads the view.
-    let survivors = evidence
-        .as_mut()
-        .map(MutationEvidence::codeclimate_findings)
-        .unwrap_or_default();
+    let survivors = inline_survivors(evidence.as_mut(), target);
     let mutation = evidence.as_ref().map(|evidence| MutationSurface {
         view: evidence.view(),
         survivors: &survivors,
@@ -176,9 +172,23 @@ pub fn run_report(
             output,
             quiet,
             exit_code: saved.exit_code,
+            evidence: evidence.as_ref(),
         },
         mutation,
     )
+}
+
+/// The survivor findings of the inline surfaces. They set the inline overflow
+/// of the view, so call this before a surface reads the view. SARIF reads the
+/// evidence itself and gets none.
+fn inline_survivors(
+    evidence: Option<&mut MutationEvidence>,
+    target: ReportTarget,
+) -> Vec<fallow_output::CodeClimateFinding> {
+    evidence
+        .filter(|_| !matches!(target, ReportTarget::Sarif))
+        .map(MutationEvidence::codeclimate_findings)
+        .unwrap_or_default()
 }
 
 /// The parsed input of one saved render, shared by every target.
@@ -190,6 +200,8 @@ struct SavedRender<'a> {
     output: OutputFormat,
     quiet: bool,
     exit_code: Option<u8>,
+    /// The mutation evidence before the diff filter and the inline cap.
+    evidence: Option<&'a MutationEvidence>,
 }
 
 /// Print the saved envelope in the format of `target`, with the mutation
@@ -208,6 +220,7 @@ fn print_saved_target(
         output,
         quiet,
         exit_code,
+        evidence,
     } = *saved;
     match target {
         ReportTarget::GithubAnnotations => {
@@ -237,6 +250,7 @@ fn print_saved_target(
             report_config,
             resolver,
             quiet,
+            evidence,
         ),
         ReportTarget::PrComment(provider) | ReportTarget::Review(provider) => {
             render_saved_ci_target(
@@ -295,10 +309,11 @@ fn load_mutation_evidence(
 /// Refuse the mutation flags for a format that has no mutation surface.
 const fn validate_mutation_target(target: ReportTarget) -> Result<(), &'static str> {
     match target {
-        ReportTarget::Sarif | ReportTarget::Markdown => Err(MUTATION_FORMATS_ONLY),
+        ReportTarget::Markdown => Err(MUTATION_FORMATS_ONLY),
         ReportTarget::GithubAnnotations
         | ReportTarget::GithubSummary
         | ReportTarget::CodeClimate
+        | ReportTarget::Sarif
         | ReportTarget::PrComment(_)
         | ReportTarget::Review(_) => Ok(()),
     }
@@ -1534,20 +1549,18 @@ mod tests {
             OutputFormat::GithubSummary,
             OutputFormat::GithubAnnotations,
             OutputFormat::CodeClimate,
+            OutputFormat::Sarif,
         ] {
             let target = report_target(output).expect("a report target");
             assert_eq!(validate_mutation_target(target), Ok(()), "{output:?}");
         }
-        for output in [OutputFormat::Sarif, OutputFormat::Markdown] {
-            let target = report_target(output).expect("a report target");
-            assert_eq!(
-                validate_mutation_target(target),
-                Err(
-                    "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations and codeclimate formats only"
-                ),
-                "{output:?}"
-            );
-        }
+        let target = report_target(OutputFormat::Markdown).expect("a report target");
+        assert_eq!(
+            validate_mutation_target(target),
+            Err(
+                "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations, codeclimate and sarif formats only"
+            )
+        );
     }
 
     #[test]

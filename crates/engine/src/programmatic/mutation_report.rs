@@ -22,6 +22,13 @@ pub struct SavedReport {
     /// Document kind.
     #[serde(default)]
     pub kind: Option<String>,
+    /// The exit code of the run. The saved report of an older version can omit
+    /// it.
+    #[serde(default)]
+    pub exit_code: Option<i64>,
+    /// The tests that failed with no active mutant.
+    #[serde(default)]
+    pub baseline_failures: Vec<serde::de::IgnoredAny>,
     /// Operator mutants in report order.
     pub mutants: Vec<SavedMutant>,
     /// Source digests and static test reach.
@@ -101,6 +108,17 @@ pub struct SavedCache {
     /// wrote facts for the plan of the run.
     #[serde(default)]
     pub test_run: Option<fallow_output::MutationTestRunFactsOutput>,
+    /// The selection of the dry-run test files by recorded function reach.
+    #[serde(default)]
+    pub reach_selection: Option<SavedReachSelection>,
+}
+
+/// Reach selection of a saved run.
+#[derive(Debug, Deserialize)]
+pub struct SavedReachSelection {
+    /// The wrong drops that `--reach-selection check` found.
+    #[serde(default)]
+    pub violations: Vec<serde::de::IgnoredAny>,
 }
 
 /// One operator mutant in a saved report or plan.
@@ -335,6 +353,53 @@ pub fn require_unique_ids<'a>(
 }
 
 impl SavedReport {
+    /// Why the run failed or stopped although it wrote a report, `None` for a
+    /// run that exited 0 or 1.
+    ///
+    /// The `exit_code` in a report of an older version covers only its gates,
+    /// so the report of a failed run can have `exit_code: 0`. The content of
+    /// the report decides in that case. The content also gives a more exact
+    /// reason than the exit code, so it comes first.
+    #[must_use]
+    pub fn failed_run_reason(&self) -> Option<String> {
+        let violations = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.reach_selection.as_ref())
+            .map_or(0, |reach| reach.violations.len());
+        if violations > 0 {
+            return Some(
+                "`--reach-selection check` found a dropped test file that covers a mutant"
+                    .to_owned(),
+            );
+        }
+        if self.is_baseline_blocked() {
+            return Some(
+                "no mutant has a test result, because the test suite fails with no active mutant"
+                    .to_owned(),
+            );
+        }
+        self.exit_code
+            .filter(|code| !matches!(code, 0 | 1))
+            .map(|code| format!("the mutation run failed with exit code {code}"))
+    }
+
+    /// True when baseline failures left each mutant without a test result. A
+    /// verdict can replace the status of a tested mutant with `equivalent`.
+    /// Such a mutant keeps its covering tests.
+    fn is_baseline_blocked(&self) -> bool {
+        let results = self.mutants.iter().filter_map(|mutant| {
+            let status = match mutant.status? {
+                MutantStatus::Equivalent if !mutant.covering_tests.is_empty() => {
+                    MutantStatus::Survived
+                }
+                status => status,
+            };
+            Some((status, mutant.prune_reason.as_deref()))
+        });
+        !self.baseline_failures.is_empty() && fallow_output::mutation_run_has_no_result(results)
+    }
+
     /// Check IDs across operator and authored mutants.
     ///
     /// # Errors

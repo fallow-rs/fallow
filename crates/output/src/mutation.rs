@@ -106,6 +106,32 @@ pub const MUTANT_TIME_CAP_REASON: &str = "mutant-time-cap";
 /// `mutation.ignoreStatic` skipped without running tests.
 pub const IGNORED_STATIC_REASON: &str = "ignored-static";
 
+/// True when no mutant got a test result and each mutant is final. `mutants`
+/// gives the status and the `prune_reason` of each mutant.
+///
+/// A `pending` mutant means that a limit stopped the run. A run in which
+/// `--ignore-static` skipped each mutant that could run is a choice of the
+/// user. Neither run counts here.
+#[must_use]
+pub fn mutation_run_has_no_result<'a>(
+    mutants: impl IntoIterator<Item = (MutantStatus, Option<&'a str>)>,
+) -> bool {
+    let mut counts = MutationStatusCounts::default();
+    let mut has_ignored_static = false;
+    for (status, prune_reason) in mutants {
+        counts.add(status);
+        has_ignored_static |=
+            status == MutantStatus::Pruned && prune_reason == Some(IGNORED_STATIC_REASON);
+    }
+    let tested = counts.killed
+        + counts.timeout
+        + counts.survived
+        + counts.flaky
+        + counts.not_killed_by_target;
+    let only_ignored = has_ignored_static && counts.no_coverage == 0 && counts.runtime_error == 0;
+    tested == 0 && counts.pending == 0 && !only_ignored
+}
+
 /// The number of mutants for each status, and the mutation score.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

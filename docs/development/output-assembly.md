@@ -53,6 +53,7 @@ exit code of the analysis. It renders a saved
 | Site | What it builds | Verdict |
 |---|---|---|
 | `crates/cli/src/report/sarif.rs:225` (`print_envelope_sarif_with_config`) | SARIF from a saved envelope | stays in the CLI |
+| `crates/cli/src/report/sarif_mutation.rs` (`append_mutation_run`, `print_mutation_sarif`) | the mutation SARIF run from the JSON report | input in the CLI; run from `fallow_output::mutation_sarif_document` |
 | `crates/cli/src/report/codeclimate.rs:65` (`print_envelope_codeclimate_with_config`) | CodeClimate from a saved envelope | stays in the CLI |
 | `crates/cli/src/report/markdown.rs:114` (`print_saved_markdown`) | Markdown from a saved envelope | stays in the CLI |
 
