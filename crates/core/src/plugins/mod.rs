@@ -1795,6 +1795,7 @@ mod dotenv;
 mod dprint;
 mod drizzle;
 mod dumi;
+mod editorconfig_checker;
 mod egg;
 mod electron;
 mod eleventy;

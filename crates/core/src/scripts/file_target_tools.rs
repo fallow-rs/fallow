@@ -47,7 +47,7 @@ const FILE_TARGET_TOOLS: &[FileTargetTool] = &[
         directory_flags: &[],
     },
     FileTargetTool {
-        names: &["editorconfig-checker", "eclint"],
+        names: &["editorconfig-checker", "ec", "eclint"],
         loading_flags: &[],
         directory_flags: &[],
     },

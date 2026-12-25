@@ -71,8 +71,11 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
 /// that most likely provides it, but only when neither `node_modules` nor the
 /// bin map names the provider, because a workspace package or another
 /// dependency can ship a binary with the same name.
-static FALLBACK_BINARY_TO_PACKAGE: &[(&str, &str)] =
-    &[("email", "react-email"), ("figma", "@figma/code-connect")];
+static FALLBACK_BINARY_TO_PACKAGE: &[(&str, &str)] = &[
+    ("ec", "editorconfig-checker"),
+    ("email", "react-email"),
+    ("figma", "@figma/code-connect"),
+];
 
 /// The package that the fallback table maps `binary` to.
 fn fallback_package(binary: &str) -> Option<&'static str> {
@@ -816,6 +819,7 @@ mod tests {
             ("oxnode", "@oxc-node/cli"),
             ("ut", "utoo"),
             ("utx", "utoo"),
+            ("ec", "editorconfig-checker"),
         ];
         for (binary, package) in cases {
             let pkg = resolve_binary_to_packages(binary, Path::new("/nonexistent"), &empty_map());
