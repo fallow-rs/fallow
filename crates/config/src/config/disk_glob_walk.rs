@@ -7,11 +7,16 @@
 //! segment once, so the work is at most the number of folders times the
 //! number of segments.
 //!
-//! The matches are the same as those of the `glob` crate, with one
-//! exception: the walk does not enter a folder whose real path is outside
-//! the read scope of the root ([`crate::project_scope_base`]), such as a
-//! link to a folder above the git checkout. The walk is lazy, so a caller
-//! that stops at the first match does not read the rest of the tree.
+//! The matches are the same as those of the `glob` crate, with two
+//! exceptions:
+//! - The walk does not enter a folder whose real path is outside the read scope
+//!   of the root ([`crate::project_scope_base`]), such as a link to a folder
+//!   above the git checkout.
+//! - A `**` segment does not descend into `node_modules` or `.git` directories,
+//!   unless an earlier literal segment already named that directory.
+//!
+//! The walk is lazy, so a caller that stops at the first match does not read
+//! the rest of the tree.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -165,9 +170,16 @@ impl RecursiveGlobWalk {
             }
             Segment::Recursive => {
                 let last = index + 1 == self.segments.len();
+                let in_literal_node_modules = self.segments[..index]
+                    .iter()
+                    .any(|seg| matches!(seg, Segment::Literal(lit) if lit == "node_modules"));
+                let in_literal_git = self.segments[..index]
+                    .iter()
+                    .any(|seg| matches!(seg, Segment::Literal(lit) if lit == ".git"));
                 for entry in read_entries(folder) {
-                    let skip_recursive =
-                        entry.is_dir && (entry.name == "node_modules" || entry.name == ".git");
+                    let skip_recursive = entry.is_dir
+                        && ((entry.name == "node_modules" && !in_literal_node_modules)
+                            || (entry.name == ".git" && !in_literal_git));
                     if entry.is_dir && !skip_recursive {
                         if last {
                             self.ready.push_back(entry.path.clone());

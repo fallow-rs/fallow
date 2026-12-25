@@ -490,6 +490,27 @@ pub fn project_bin_map(
     map
 }
 
+fn collect_ancestor_nm_indices(
+    ws_root: &Path,
+    project_root: &Path,
+    root_nm_idx: Option<usize>,
+    root_to_idx: &FxHashMap<&Path, Option<usize>>,
+    out: &mut Vec<usize>,
+) {
+    out.clear();
+    for ancestor in ws_root.ancestors() {
+        if ancestor == project_root || !ancestor.starts_with(project_root) {
+            break;
+        }
+        if let Some(Some(idx)) = root_to_idx.get(ancestor).copied()
+            && Some(idx) != root_nm_idx
+            && !out.contains(&idx)
+        {
+            out.push(idx);
+        }
+    }
+}
+
 fn build_project_bin_to_package_map(
     project_root: &Path,
     root_pkg: Option<&fallow_config::PackageJson>,
@@ -520,8 +541,8 @@ fn build_project_bin_to_package_map(
         }
     }
 
-    for &(ws_root, ws_pkg) in workspace_packages {
-        let ws_nm_idx = *root_to_idx.entry(ws_root).or_insert_with(|| {
+    for &(ws_root, _) in workspace_packages {
+        root_to_idx.entry(ws_root).or_insert_with(|| {
             read_node_modules_dir(ws_root).map(|entry| {
                 let idx = nm_dirs.len();
                 nm_dirs.push(entry);
@@ -529,6 +550,17 @@ fn build_project_bin_to_package_map(
                 idx
             })
         });
+    }
+
+    let mut ancestor_indices: Vec<usize> = Vec::new();
+    for &(ws_root, ws_pkg) in workspace_packages {
+        collect_ancestor_nm_indices(
+            ws_root,
+            project_root,
+            root_nm_idx,
+            &root_to_idx,
+            &mut ancestor_indices,
+        );
         for dep in ws_pkg.all_dependency_names() {
             if !is_package_directory_name(&dep) {
                 continue;
@@ -536,12 +568,12 @@ fn build_project_bin_to_package_map(
             if seen_deps.insert(dep.clone()) {
                 dep_names.push(dep.clone());
             }
-            if let Some(idx) = ws_nm_idx
-                && Some(idx) != root_nm_idx
-            {
+            if !ancestor_indices.is_empty() {
                 let indices = dep_ws_indices.entry(dep).or_default();
-                if !indices.contains(&idx) {
-                    indices.push(idx);
+                for &idx in &ancestor_indices {
+                    if !indices.contains(&idx) {
+                        indices.push(idx);
+                    }
                 }
             }
         }
@@ -551,11 +583,29 @@ fn build_project_bin_to_package_map(
         return FxHashMap::default();
     }
 
+    scan_project_dep_bins(
+        &dep_names,
+        root_nm_idx,
+        &dep_ws_indices,
+        &nm_dirs,
+        &all_nm_roots,
+        fields.as_deref(),
+    )
+}
+
+fn scan_project_dep_bins(
+    dep_names: &[String],
+    root_nm_idx: Option<usize>,
+    dep_ws_indices: &FxHashMap<String, Vec<usize>>,
+    nm_dirs: &[NodeModulesDirEntry],
+    all_nm_roots: &[&Path],
+    fields: Option<&BinFields>,
+) -> FxHashMap<String, String> {
     let mut map = FxHashMap::default();
     let mut matching_indices: Vec<usize> = Vec::new();
     let mut seen_targets: FxHashSet<PathBuf> = FxHashSet::default();
 
-    for dep_name in &dep_names {
+    for dep_name in dep_names {
         let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
         matching_indices.clear();
         for idx in root_nm_idx
@@ -585,8 +635,8 @@ fn build_project_bin_to_package_map(
             {
                 continue;
             }
-            let bin = package_bin_field(pkg_dir.join("package.json"), fields.as_deref());
-            record_bin_field(&mut map, &all_nm_roots, dep_name, bin);
+            let bin = package_bin_field(pkg_dir.join("package.json"), fields);
+            record_bin_field(&mut map, all_nm_roots, dep_name, bin);
         }
     }
 
@@ -1547,6 +1597,30 @@ mod tests {
         let map = project_bin_map(root, None, &workspaces, &declared(&["tool"]));
         assert_eq!(map.get("tool-v2").map(String::as_str), Some("tool"));
         assert!(!map.contains_key("tool-stray"));
+    }
+
+    #[test]
+    fn project_bin_map_finds_dependency_hoisted_to_ancestor_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let apps = root.join("apps");
+        let web = apps.join("web");
+
+        std::fs::create_dir_all(apps.join("node_modules/my-tool-pkg")).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(
+            apps.join("node_modules/my-tool-pkg/package.json"),
+            r#"{"name": "my-tool-pkg", "version": "1.0.0", "bin": {"mytool": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let apps_pkg = workspace_package(r#"{"name": "apps"}"#);
+        let web_pkg =
+            workspace_package(r#"{"name": "web", "devDependencies": {"my-tool-pkg": "1.0.0"}}"#);
+
+        let workspaces = [(apps.as_path(), &apps_pkg), (web.as_path(), &web_pkg)];
+        let map = project_bin_map(root, None, &workspaces, &declared(&["my-tool-pkg"]));
+        assert_eq!(map.get("mytool").map(String::as_str), Some("my-tool-pkg"));
     }
 
     #[test]

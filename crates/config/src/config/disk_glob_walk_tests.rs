@@ -219,10 +219,23 @@ fn recursive_glob_skips_node_modules_and_git_but_keeps_dist_and_build_and_litera
     // Only root, build, dist, src are read; node_modules and .git are never opened.
     assert_eq!(folders_read, 4);
 
-    // A literal `node_modules` segment before `**` still matches.
+    // A literal `node_modules` segment before `**` still matches nested node_modules.
+    std::fs::create_dir_all(root.join("node_modules/pkg/node_modules/inner")).unwrap();
+    std::fs::write(
+        root.join("node_modules/pkg/node_modules/inner/f.json"),
+        "{}",
+    )
+    .unwrap();
     assert_eq!(
         expanded(&root, "node_modules/**/*.json"),
-        vec![root.join("node_modules/pkg/nested/d.json")]
+        vec![
+            root.join("node_modules/pkg/nested/d.json"),
+            root.join("node_modules/pkg/node_modules/inner/f.json"),
+        ]
+    );
+    assert_eq!(
+        expanded(&root, "**/node_modules/**/f.json"),
+        vec![root.join("node_modules/pkg/node_modules/inner/f.json")]
     );
 
     // A project root that is itself inside `node_modules` still walks its own tree.
