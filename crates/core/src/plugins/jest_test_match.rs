@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::super::{PathRule, config_parser};
-use crate::discover::project_read::read_project_file;
+use crate::discover::project_read::{is_probed_project_file, read_project_file};
 use crate::scripts::{
     ScriptCatalog, WorkspacePackages, invoked_command, mentions_directory_change,
     split_shell_operators, split_unquoted_tokens,
@@ -132,35 +132,48 @@ fn collect_script_roots(
     let Some(scripts) = pkg.get("scripts").and_then(serde_json::Value::as_object) else {
         return;
     };
-    let default_config = super::probe_directory_for_jest_config(root, project_root);
     let catalog = package_catalog(&pkg, root, project_root);
     let ctx = ScriptRootContext {
-        default_config: default_config.as_deref(),
         config,
         root_dir,
         root,
+        project_root,
     };
     for script in scripts.values().filter_map(serde_json::Value::as_str) {
         let tracked = catalog.read_plain_list(script, |located, cmd_catalog| {
-            if located.dir.is_empty() {
-                collect_segment_root(roots, located.text, cmd_catalog, &ctx, false);
-            }
+            collect_segment_root(roots, located.text, &located.dir, cmd_catalog, &ctx, false);
         });
         if !tracked {
             let keep_default_root = mentions_directory_change(script);
             let script_catalog = catalog.within(script);
             for segment in split_shell_operators(script) {
-                collect_segment_root(roots, segment, &script_catalog, &ctx, keep_default_root);
+                collect_segment_root(roots, segment, "", &script_catalog, &ctx, keep_default_root);
             }
         }
     }
 }
 
 struct ScriptRootContext<'a> {
-    default_config: Option<&'a Path>,
     config: &'a Path,
     root_dir: &'a Path,
     root: &'a Path,
+    project_root: &'a Path,
+}
+
+fn find_jest_config(exec_dir: &Path, project_root: &Path) -> Option<PathBuf> {
+    let mut cur = exec_dir;
+    loop {
+        if !cur.starts_with(project_root) {
+            return None;
+        }
+        if let Some(found) = super::probe_directory_for_jest_config(cur, project_root) {
+            return Some(found);
+        }
+        if is_probed_project_file(project_root, &cur.join("package.json")) || cur == project_root {
+            return None;
+        }
+        cur = cur.parent()?;
+    }
 }
 
 fn package_catalog(pkg: &serde_json::Value, root: &Path, project_root: &Path) -> ScriptCatalog {
@@ -185,6 +198,7 @@ fn package_catalog(pkg: &serde_json::Value, root: &Path, project_root: &Path) ->
 fn collect_segment_root(
     roots: &mut BTreeSet<PathBuf>,
     segment: &str,
+    base_dir: &str,
     catalog: &ScriptCatalog,
     ctx: &ScriptRootContext<'_>,
     keep_default_root: bool,
@@ -193,39 +207,49 @@ fn collect_segment_root(
     let Some(cmd) = invoked_command(&words, 0, catalog) else {
         return;
     };
-    if !cmd.run_dirs().iter().any(String::is_empty) {
-        return;
-    }
-    if words[cmd.index].rsplit('/').next() != Some("jest") {
+    let run_dirs = cmd.run_dirs();
+    if run_dirs.is_empty() || words[cmd.index].rsplit('/').next() != Some("jest") {
         return;
     }
     let mut args = words[cmd.index + 1..]
         .iter()
         .map(|s| s.trim_matches(['\'', '"']))
         .take_while(|s| *s != "--");
-    let mut selected = ctx.default_config.map(Path::to_path_buf);
+    let mut config_arg = None;
     let mut dir = None;
     while let Some(arg) = args.next() {
         let (key, value) = arg.split_once('=').map_or((arg, None), |(key, v)| {
             (key, Some(v.trim_matches(['\'', '"'])))
         });
         match key {
-            "--config" | "-c" => {
-                selected = value
-                    .or_else(|| args.next())
-                    .map(|v| config_parser::lexical_normalize(&ctx.root.join(v)));
-            }
+            "--config" | "-c" => config_arg = value.or_else(|| args.next()),
             "--rootDir" | "--root-dir" => dir = value.or_else(|| args.next()),
             _ => {}
         }
     }
-    if selected.as_deref() == Some(ctx.config) {
-        roots.insert(dir.map_or_else(
-            || ctx.root_dir.to_path_buf(),
-            |v| config_parser::lexical_normalize(&ctx.root.join(v)),
-        ));
-        if keep_default_root {
-            roots.insert(ctx.root_dir.to_path_buf());
+    let base = if base_dir.is_empty() {
+        ctx.root.to_path_buf()
+    } else {
+        config_parser::lexical_normalize(&ctx.root.join(base_dir))
+    };
+    for run_dir in run_dirs {
+        let exec_dir = if run_dir.is_empty() {
+            base.clone()
+        } else {
+            config_parser::lexical_normalize(&base.join(run_dir))
+        };
+        let selected = config_arg.map_or_else(
+            || find_jest_config(&exec_dir, ctx.project_root),
+            |v| Some(config_parser::lexical_normalize(&exec_dir.join(v))),
+        );
+        if selected.as_deref() == Some(ctx.config) {
+            roots.insert(dir.map_or_else(
+                || ctx.root_dir.to_path_buf(),
+                |v| config_parser::lexical_normalize(&exec_dir.join(v)),
+            ));
+            if keep_default_root {
+                roots.insert(ctx.root_dir.to_path_buf());
+            }
         }
     }
 }
@@ -240,6 +264,8 @@ mod tests {
     fn script_root_dir_in_other_directory_does_not_override_root_config() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/a")).unwrap();
+        std::fs::write(root.join("packages/a/package.json"), "{}").unwrap();
         std::fs::write(
             root.join("package.json"),
             r#"{"scripts":{"test:pkg":"pnpm --dir packages/a exec jest --rootDir=client"}}"#,
@@ -408,6 +434,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join("packages/a")).unwrap();
+        std::fs::write(root.join("packages/a/package.json"), "{}").unwrap();
         std::fs::write(
             root.join("package.json"),
             r#"{"scripts":{"test:pkg":"cd packages/a && jest --rootDir=client"}}"#,
@@ -460,6 +487,102 @@ mod tests {
         assert!(
             patterns.contains(&"server/**/*.test.js"),
             "untrackable subshell cd must not drop configured rootDir, got: {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn script_after_cd_into_subdir_without_package_json_uses_root_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("server")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test:client":"jest --rootDir=client","test:server":"cd server && jest"}}"#,
+        )
+        .unwrap();
+        let config_source =
+            r#"module.exports = { rootDir: "server", testMatch: ["<rootDir>/**/*.test.js"] };"#;
+        let config_path = root.join("jest.config.js");
+        std::fs::write(&config_path, config_source).unwrap();
+
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        let patterns: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+
+        assert!(
+            patterns.contains(&"client/**/*.test.js"),
+            "client --rootDir override must be active, got: {patterns:?}"
+        );
+        assert!(
+            patterns.contains(&"server/**/*.test.js"),
+            "cd server && jest must resolve upward to root jest.config.js, got: {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn script_after_cd_with_relative_config_flag_uses_root_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("tools")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test:client":"jest --rootDir=client","test:tools":"cd tools && jest --config ../jest.config.js"}}"#,
+        )
+        .unwrap();
+        let config_source =
+            r#"module.exports = { rootDir: "server", testMatch: ["<rootDir>/**/*.test.js"] };"#;
+        let config_path = root.join("jest.config.js");
+        std::fs::write(&config_path, config_source).unwrap();
+
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        let patterns: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+
+        assert!(
+            patterns.contains(&"client/**/*.test.js"),
+            "client --rootDir override must be active, got: {patterns:?}"
+        );
+        assert!(
+            patterns.contains(&"server/**/*.test.js"),
+            "cd tools && jest --config ../jest.config.js must select root config, got: {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn script_pnpm_dir_into_subdir_without_package_json_uses_root_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("server")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test:client":"jest --rootDir=client","test:server":"pnpm --dir server exec jest"}}"#,
+        )
+        .unwrap();
+        let config_source =
+            r#"module.exports = { rootDir: "server", testMatch: ["<rootDir>/**/*.test.js"] };"#;
+        let config_path = root.join("jest.config.js");
+        std::fs::write(&config_path, config_source).unwrap();
+
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        let patterns: Vec<&str> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+
+        assert!(
+            patterns.contains(&"client/**/*.test.js"),
+            "client --rootDir override must be active, got: {patterns:?}"
+        );
+        assert!(
+            patterns.contains(&"server/**/*.test.js"),
+            "pnpm --dir server exec jest must resolve upward to root config, got: {patterns:?}"
         );
     }
 }
