@@ -578,6 +578,160 @@ fn non_trpc_query_callback_does_not_record_input_source() {
     );
 }
 
+#[test]
+fn trpc_procedure_param_object_input_records_source_and_excludes_ctx() {
+    let info = parse_ts(
+        r"
+        import { initTRPC } from '@trpc/server';
+        import { exec } from 'node:child_process';
+
+        const t = initTRPC.create();
+
+        function runNamed(opts) {
+            exec(opts.input.cmd);
+        }
+
+        const runArrow = (opts) => exec(opts.input.cmd);
+
+        export const router = t.router({
+            directMutation: t.procedure.mutation((opts) => exec(opts.input.cmd)),
+            directQuery: t.procedure.query((opts) => exec(opts.input.cmd)),
+            directSub: t.procedure.subscription((opts) => exec(opts.input.cmd)),
+            ctxOnly: t.procedure.mutation((opts) => exec(opts.ctx.cmd)),
+            middleware: t.procedure.use((opts) => exec(opts.input.cmd)),
+            middlewareCtx: t.procedure.use((opts) => exec(opts.ctx.cmd)),
+            shadowedParam: t.procedure.mutation((opts) => {
+                const inner = (opts) => exec(opts.input.cmd);
+                return inner;
+            }),
+            namedFn: t.procedure.mutation(runNamed),
+            namedArrow: t.procedure.query(runArrow),
+        });
+        ",
+    );
+    let trpc_sinks: Vec<_> = info
+        .security_sinks()
+        .iter()
+        .filter(|s| s.arg_source_paths.iter().any(|p| p == "trpc.input"))
+        .collect();
+    assert_eq!(
+        trpc_sinks.len(),
+        6,
+        "expected 6 trpc.input sinks (directMutation, directQuery, directSub, middleware, namedFn, namedArrow), got {}: {:#?}",
+        trpc_sinks.len(),
+        info.security_sinks()
+    );
+}
+
+#[test]
+fn trpc_procedure_param_object_shadow_ends_with_its_scope() {
+    // Each inner `opts` is a safe binding. Only a read of the parameter counts.
+    let cases = [
+        ("if (c) { const opts = safe; exec(opts.input.cmd); }", 0),
+        ("if (c) { const opts = safe; } exec(opts.input.cmd);", 1),
+        ("if (c) { exec(opts.input.cmd); }", 1),
+        ("{ let opts; opts = safe; exec(opts.input.cmd); }", 0),
+        ("{ let opts; opts = safe; } exec(opts.input.cmd);", 1),
+        ("if (c) { var opts = safe; } exec(opts.input.cmd);", 0),
+        ("var opts; exec(opts.input.cmd);", 1),
+        ("const f = () => { var opts; exec(opts.input.cmd); };", 0),
+        ("for (const opts of list) exec(opts.input.cmd);", 0),
+        ("for (const opts of list) {} exec(opts.input.cmd);", 1),
+        ("for (const opts in list) {} exec(opts.input.cmd);", 1),
+        ("for (let opts = safe; c;) {} exec(opts.input.cmd);", 1),
+        (
+            "switch (c) { case 1: let opts = safe; exec(opts.input.cmd); }",
+            0,
+        ),
+        (
+            "switch (c) { case 1: let opts = safe; } exec(opts.input.cmd);",
+            1,
+        ),
+        ("try {} catch (opts) { exec(opts.input.cmd); }", 0),
+        ("try {} catch (opts) {} exec(opts.input.cmd);", 1),
+        (
+            "class A { static { var opts = safe; } } exec(opts.input.cmd);",
+            1,
+        ),
+    ];
+    for (body, expected) in cases {
+        let info = parse_ts(&format!(
+            r"
+            import {{ initTRPC }} from '@trpc/server';
+            import {{ exec }} from 'node:child_process';
+            const t = initTRPC.create();
+            export const run = t.procedure.mutation((opts) => {{ {body} }});
+            "
+        ));
+        let sinks = info
+            .security_sinks()
+            .iter()
+            .filter(|sink| {
+                sink.arg_source_paths
+                    .iter()
+                    .any(|path| path == "trpc.input")
+            })
+            .count();
+        assert_eq!(sinks, expected, "{body}");
+    }
+}
+
+#[test]
+fn trpc_procedure_param_object_bindings_and_destructuring() {
+    let info = parse_ts(
+        r"
+        import { initTRPC } from '@trpc/server';
+        import { exec } from 'node:child_process';
+
+        const t = initTRPC.create();
+
+        export const router = t.router({
+            viaLocal: t.procedure.mutation((opts) => {
+                const cmd = opts.input.cmd;
+                const safeCtx = opts.ctx.cmd;
+                exec(cmd);
+                exec(safeCtx);
+            }),
+            viaDestructureObj: t.procedure.mutation((opts) => {
+                const { input, ctx } = opts;
+                exec(input.cmd);
+                exec(ctx.cmd);
+            }),
+            viaDestructureInput: t.procedure.mutation((opts) => {
+                const { target } = opts.input;
+                exec(target);
+            }),
+        });
+        ",
+    );
+    let trpc_locals: Vec<&str> = info
+        .tainted_bindings()
+        .iter()
+        .filter(|b| b.source_path == "trpc.input")
+        .map(|b| b.local.as_str())
+        .collect();
+    assert!(
+        trpc_locals.contains(&"cmd"),
+        "expected cmd in trpc_locals: {trpc_locals:?}"
+    );
+    assert!(
+        trpc_locals.contains(&"input"),
+        "expected input in trpc_locals: {trpc_locals:?}"
+    );
+    assert!(
+        trpc_locals.contains(&"target"),
+        "expected target in trpc_locals: {trpc_locals:?}"
+    );
+    assert!(
+        !trpc_locals.contains(&"safeCtx"),
+        "opts.ctx must not be tainted: {trpc_locals:?}"
+    );
+    assert!(
+        !trpc_locals.contains(&"ctx"),
+        "destructured ctx must not be tainted: {trpc_locals:?}"
+    );
+}
+
 /// Issue #1843: dense minified bundles reuse short identifiers across thousands
 /// of scopes, so the module-wide, name-keyed `tainted_bindings` set grew
 /// super-linearly (the O(n) dedup + per-ident chain scans compounding into a

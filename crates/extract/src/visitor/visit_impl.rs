@@ -96,6 +96,8 @@ mod visit_object_bindings;
 mod visit_object_helpers;
 #[path = "visit_impl_package_resolution.rs"]
 mod visit_package_resolution;
+#[path = "visit_impl_param_sources.rs"]
+mod visit_param_sources;
 #[path = "visit_impl_passed_on_locals.rs"]
 mod visit_passed_on_locals;
 #[path = "visit_impl_pinia.rs"]
@@ -234,6 +236,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // An SFC or Astro file visits each script with one extractor, and its
         // spans can repeat, so a mark must not reach the next program.
         self.fluent_chain_inner_calls.clear();
+        self.reset_param_object_sources();
         self.record_top_level_runtime_statement(program);
         self.record_program_directives(program);
         self.record_html_tag_provenance(program);
@@ -267,7 +270,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_local_function_return_types(program);
         self.preseed_direct_object_binding_targets(&program.body);
         self.record_module_vars(&program.body);
-        self.record_program_written_names(program);
+        self.record_program_name_facts(program);
         self.record_trusted_literal_keys(program);
         self.record_program_local_import_loaders(program);
         self.record_program_component_loader_imports(program);
@@ -417,6 +420,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_block_statement(&mut self, stmt: &BlockStatement<'a>) {
         self.block_depth += 1;
+        let param_object_pushed = self.enter_param_object_block();
         let type_alias_scope_pushed =
             self.namespace_depth == 0 && self.push_function_type_alias_scope(&stmt.body);
         self.push_direct_object_binding_scope(FxHashSet::default());
@@ -438,6 +442,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.namespace_depth == 0 {
             self.pop_nested_scope_frames();
         }
+        self.exit_param_object_scope(param_object_pushed);
         self.pop_direct_object_binding_scope();
         self.block_depth -= 1;
     }
@@ -460,6 +465,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // At module scope, `block_depth` keeps them out of the module-level
         // binding maps, as for a block statement.
         self.block_depth += 1;
+        let param_object_pushed = self.enter_param_object_block();
         let nested_scope = self.namespace_depth == 0;
         if nested_scope {
             self.push_nested_scope_frames();
@@ -479,6 +485,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if nested_scope {
             self.pop_nested_scope_frames();
         }
+        self.exit_param_object_scope(param_object_pushed);
         self.block_depth -= 1;
         self.pop_direct_object_binding_scope();
     }
@@ -500,7 +507,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.preseed_scope_declarations(&block.body);
         }
         self.preseed_direct_object_binding_targets(&block.body);
+        let param_object_pushed = self.enter_param_object_static_block();
         walk::walk_static_block(self, block);
+        self.exit_param_object_scope(param_object_pushed);
         if nested_scope {
             self.pop_nested_scope_frames();
         }
@@ -520,7 +529,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .map(|id| id.name.to_string())
             .collect();
         self.push_catch_clause_scope(roots);
+        let param_object_pushed = self.enter_param_object_block();
+        self.shadow_param_object_catch(clause);
         walk::walk_catch_clause(self, clause);
+        self.exit_param_object_scope(param_object_pushed);
         self.pop_catch_clause_scope();
     }
 
@@ -556,25 +568,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .map_or_else(FxHashSet::default, |body| {
                 Self::var_binding_roots(&body.statements)
             });
-        let self_roots = func
-            .id
-            .as_ref()
-            .map(|id| FxHashSet::from_iter([id.name.to_string()]))
-            .unwrap_or_default();
-        let mut direct_roots = self_roots;
-        for param in &func.params.items {
-            direct_roots.extend(
-                param
-                    .pattern
-                    .get_binding_identifiers()
-                    .into_iter()
-                    .map(|id| id.name.to_string()),
-            );
-        }
+        let direct_roots = Self::collect_param_direct_roots(func.id.as_ref(), &func.params);
         self.push_var_owner_direct_object_binding_scope(direct_roots);
         self.direct_object_binding_function_scopes
             .push(self.scoped_direct_object_binding_targets.len() - 1);
         self.push_function_declaration_scope(&func.params);
+        let param_object_pushed = self.enter_function_param_object_scope(func);
         self.bind_map_callback_value(func.span.start);
         self.bind_then_callback_namespace(func.span.start);
         self.deferred_function_var_binding_roots.push(var_roots);
@@ -583,6 +582,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_function(self, func, flags);
         self.react_exit_component(component_pushed);
         self.function_depth -= 1;
+        self.exit_param_object_scope(param_object_pushed);
         self.deferred_function_var_binding_roots.pop();
         if active_type_params_pushed {
             self.pop_type_param_scope();
@@ -619,17 +619,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .map_or_else(FxHashSet::default, |body| {
                 Self::var_binding_roots(&body.statements)
             });
-        let direct_roots = expr
-            .params
-            .items
-            .iter()
-            .flat_map(|param| param.pattern.get_binding_identifiers())
-            .map(|id| id.name.to_string())
-            .collect();
+        let direct_roots = Self::collect_param_direct_roots(None, &expr.params);
         self.push_var_owner_direct_object_binding_scope(direct_roots);
         self.direct_object_binding_function_scopes
             .push(self.scoped_direct_object_binding_targets.len() - 1);
         self.push_function_declaration_scope(&expr.params);
+        let param_object_pushed = self.enter_param_object_scope(expr.span.start, &expr.params);
         self.bind_map_callback_value(expr.span.start);
         self.bind_then_callback_namespace(expr.span.start);
         self.deferred_function_var_binding_roots.push(var_roots);
@@ -638,6 +633,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_arrow_function_expression(self, expr);
         self.react_exit_component(component_pushed);
         self.function_depth -= 1;
+        self.exit_param_object_scope(param_object_pushed);
         self.deferred_function_var_binding_roots.pop();
         if active_type_params_pushed {
             self.pop_type_param_scope();
@@ -1234,6 +1230,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             );
         }
         self.push_direct_object_binding_scope(roots);
+        let param_object_pushed = self.enter_param_object_block();
         let init_declaration = match &stmt.init {
             Some(ForStatementInit::VariableDeclaration(declaration)) => Some(&**declaration),
             _ => None,
@@ -1269,6 +1266,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.visit_statement(&stmt.body);
         }
         self.pop_optional_binding_scope(values);
+        self.exit_param_object_scope(param_object_pushed);
         self.pop_loop_head_scope(loop_scope);
         self.pop_direct_object_binding_scope();
     }
@@ -1294,6 +1292,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             );
         }
         self.push_direct_object_binding_scope(roots);
+        let param_object_pushed = self.enter_param_object_block();
         let loop_scope = self.push_loop_head_scope(loop_head_declaration(&stmt.left));
         self.visit_for_statement_left(&stmt.left);
         self.visit_expression(&stmt.right);
@@ -1306,6 +1305,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_for_of_member_destructuring(stmt);
         self.visit_statement(&stmt.body);
         self.pop_optional_binding_scope(values);
+        self.exit_param_object_scope(param_object_pushed);
         self.pop_loop_head_scope(loop_scope);
         self.pop_direct_object_binding_scope();
 
@@ -1704,6 +1704,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if let Expression::Identifier(ident) = &stmt.right {
             self.record_whole_object_identifier_use(ident.name.as_str());
         }
+        let param_object_pushed = self.enter_param_object_block();
         self.visit_for_statement_left(&stmt.left);
         self.visit_expression(&stmt.right);
 
@@ -1727,6 +1728,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.visit_statement(&stmt.body);
         self.pop_optional_binding_scope(values);
+        self.exit_param_object_scope(param_object_pushed);
         self.pop_loop_head_scope(loop_scope);
         self.pop_direct_object_binding_scope();
     }

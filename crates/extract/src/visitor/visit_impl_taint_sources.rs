@@ -13,7 +13,7 @@ use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE, apply_source_return_path,
+    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, apply_source_return_path,
     binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
     extract_object_pattern_bindings, function_body_has_use_server, function_like_params,
@@ -104,7 +104,9 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
-        for source_path in binding_source_path_candidates(expr) {
+        let mut candidates = binding_source_path_candidates(expr);
+        self.apply_param_object_sources(&mut candidates);
+        for source_path in candidates {
             // At the cap each push scans the full set and records nothing.
             if self.tainted_bindings_closed() {
                 break;
@@ -277,7 +279,7 @@ impl ModuleInfoExtractor {
         }
     }
 
-    fn record_named_param_source(
+    pub(super) fn record_named_param_source(
         &mut self,
         params: &FormalParameters<'_>,
         names: &[&str],
@@ -451,6 +453,20 @@ impl ModuleInfoExtractor {
         let Some(method) = callee_method_name(&call.callee, callee_path.as_deref()) else {
             return;
         };
+        if is_trpc_procedure_method(method) && is_trpc_procedure_callee(&call.callee, method) {
+            if let Some((params, span_start)) = call.arguments.iter().rev().find_map(|arg| {
+                match unwrap_parens(arg.as_expression()?) {
+                    Expression::ArrowFunctionExpression(arrow) => {
+                        Some((&*arrow.params, arrow.span.start))
+                    }
+                    Expression::FunctionExpression(func) => Some((&*func.params, func.span.start)),
+                    _ => None,
+                }
+            }) {
+                self.register_trpc_handler_params(params, span_start);
+            }
+            return;
+        }
         if is_route_registration_method(method) {
             let Some(callee_path) = callee_path.as_deref() else {
                 return;
@@ -473,13 +489,6 @@ impl ModuleInfoExtractor {
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_first_param_source(params, MCP_TOOL_INPUT_SOURCE);
-            return;
-        }
-        if is_trpc_procedure_method(method)
-            && is_trpc_procedure_callee(&call.callee, method)
-            && let Some(params) = last_callback_params(&call.arguments)
-        {
-            self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
         }
     }
 
@@ -598,6 +607,9 @@ impl ModuleInfoExtractor {
         if self.tainted_bindings_closed() {
             return;
         }
+        if self.record_param_object_destructure(obj_pat, expr) {
+            return;
+        }
         let Some(source_path) = destructure_source_path(expr) else {
             return;
         };
@@ -630,7 +642,18 @@ impl ModuleInfoExtractor {
                 }
             }
         }
+        let rewritten = self.rewrite_param_object_path(&source_path);
         for local in extract_destructured_names(obj_pat) {
+            if let Some(synthetic_source) = rewritten {
+                self.push_tainted_binding(
+                    TaintedBinding {
+                        local: local.clone(),
+                        source_path: synthetic_source.to_string(),
+                        source_span_start: expr.span().start,
+                    },
+                    DIRECT_TAINT_HOP,
+                );
+            }
             self.push_tainted_binding(
                 TaintedBinding {
                     local,
@@ -643,5 +666,38 @@ impl ModuleInfoExtractor {
                 DIRECT_TAINT_HOP,
             );
         }
+    }
+
+    /// Record the source bindings of `const { input } = opts`, where `opts` is
+    /// an active parameter object. Returns whether `expr` is such an object.
+    fn record_param_object_destructure(
+        &mut self,
+        obj_pat: &ObjectPattern<'_>,
+        expr: &Expression<'_>,
+    ) -> bool {
+        let Expression::Identifier(ident) = unwrap_parens(expr) else {
+            return false;
+        };
+        let Some((prop_name, source_path)) = self.active_param_object_source(ident.name.as_str())
+        else {
+            return false;
+        };
+        for (local, key) in extract_object_pattern_bindings(obj_pat) {
+            if key == prop_name
+                || key
+                    .strip_prefix(prop_name)
+                    .is_some_and(|tail| tail.starts_with('.'))
+            {
+                self.push_tainted_binding(
+                    TaintedBinding {
+                        local,
+                        source_path: source_path.to_string(),
+                        source_span_start: expr.span().start,
+                    },
+                    DIRECT_TAINT_HOP,
+                );
+            }
+        }
+        true
     }
 }

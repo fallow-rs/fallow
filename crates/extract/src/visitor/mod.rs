@@ -773,6 +773,15 @@ fallow_types::flag_set! {
     }
 }
 
+/// The parameter-object sources that one scope declares.
+#[derive(Debug, Default)]
+struct ParamObjectFrame {
+    /// `None` hides an outer binding of the name.
+    bindings: FxHashMap<String, Option<(&'static str, &'static str)>>,
+    /// Whether a function owns the frame. A `var` belongs to that frame.
+    is_function: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ModuleInfoExtractor {
     pub(crate) exports: Vec<ExportInfo>,
@@ -1303,6 +1312,13 @@ pub(crate) struct ModuleInfoExtractor {
     /// cross-block chain cannot form and the hop accounting cannot drift from
     /// the bindings it describes).
     tainted_binding_hops: Vec<u8>,
+    /// Scoped parameter-object property sources (e.g. `opts.input -> trpc.input`).
+    /// A handler function, and each function or lexical scope inside it, has one frame.
+    param_object_sources: Vec<ParamObjectFrame>,
+    /// Pending parameter-object sources keyed by callback `span.start`.
+    pending_param_object_sources: FxHashMap<u32, (String, &'static str, &'static str)>,
+    /// Module-scope identifiers passed as tRPC procedure handler callbacks.
+    trpc_named_handlers: FxHashSet<String>,
     /// Direct sink arguments recognized as sanitizer calls.
     sanitized_sink_args: Vec<SanitizedSinkArg>,
     /// Defensive control call sites for security surface output.
