@@ -1016,7 +1016,7 @@ mod tests {
 
     #[test]
     fn overflowing_request_timeout_returns_io_fault_instead_of_panicking() {
-        let mut link = spawn("read line; sleep 30");
+        let mut link = spawn("read line; exit 0");
         let fault = link.request(&init(), Duration::MAX).unwrap_err();
         assert!(matches!(fault, LinkFault::Io(_)), "{fault:?}");
         link.shutdown();

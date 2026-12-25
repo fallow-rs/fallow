@@ -2346,37 +2346,31 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn unix_context_open_does_not_block_on_fifo() {
+        use std::time::{Duration, Instant};
         let temp = tempfile::tempdir().expect("temp dir");
         let fifo = temp.path().join("pnpm-lock.yaml");
-        let status = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .expect("run mkfifo");
-        assert!(status.success(), "mkfifo must create the test pipe");
-
-        let fallback_fifo = fifo.clone();
-        let fallback_writer = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(fallback_fifo)
-                .expect("open fallback FIFO writer")
+        let cmd = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(cmd.expect("mkfifo").success(), "mkfifo must create pipe");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let fallback = fifo.clone();
+        let writer = std::thread::spawn(move || {
+            if done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+                let _ = OpenOptions::new().read(true).write(true).open(fallback);
+            }
         });
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let fingerprint = fingerprint_context_file_at(&fifo, "pnpm-lock.yaml");
-        let elapsed = started.elapsed();
-
         assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "nonblocking FIFO open took {elapsed:?}"
+            started.elapsed() < Duration::from_millis(500),
+            "FIFO open blocked"
         );
         assert_eq!(
             fingerprint.state,
             AuditContextPathState::Unreadable(CONTEXT_SPECIAL_FILE_STATE.to_string())
         );
         assert!(fingerprint.content_hash.is_none());
-        drop(fallback_writer.join().expect("fallback writer"));
+        let _ = done_tx.send(());
+        writer.join().expect("fallback writer");
     }
 
     #[cfg(unix)]
