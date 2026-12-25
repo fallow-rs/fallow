@@ -24,3 +24,9 @@
   config file, like `files`. A glob relative to the package matched nothing, and
   only `files` had a warning. Add the package path to the globs that the warning
   names. Findings and exit codes do not change.
+- **A file that a build script copies and another script runs is no longer an
+  `unused-file`.** With `"build": "cp server.js build/"` and
+  `"start": "cd build && node server.js"`, 4.0.1 reported `server.js` on a
+  machine with a `build` folder. Fallow now reads the source of `cp`, `cpy`,
+  `cpx` and `copyfiles`. A clean checkout and a machine with a build give the
+  same result.

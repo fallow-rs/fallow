@@ -1543,6 +1543,10 @@ records where the command runs as a `RunLocation` in
   the shell, because a wrong directory reports a used file as unused.
 - A `cd` in a CI command does not move the commands after it, and Fallow reads
   no shell helper that a script with a `cd` names.
+- A script can run a copy that another script of the package made. When the file
+  is missing or ignored, a `cp`, `cpy`, `cpx` or `copyfiles` command with a
+  literal source gives the entry point. A folder, a glob and a copy command
+  after a `cd` give none.
 - `ScriptCatalog::read_plain_list` gives each command of a plain list with the
   catalog for its directory. That catalog keeps two directories apart.
   `base_dir` is the directory of the commands, and paths are relative to it.
