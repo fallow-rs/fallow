@@ -1450,6 +1450,17 @@
             }
           ]
         },
+        "cacheKey": {
+          "description": "How the mutation cache keys hash a source file (`bytes` or `code`).\n\nWith `code`, an edit of a plain comment or of the white space between\ntokens in a JavaScript or TypeScript source file keeps the cached\nresults. A comment that a tool can read (such as `@ts-expect-error` or\n`#__PURE__`) stays in the key. Test files, and files that a module\nimports as text (such as `./a.ts?raw`), always use `bytes`. Do not use\n`code` when a test reads a line position, for example from a stack\ntrace, the text of a function, or a source file through `fs`: its cached\nresult can then be wrong.\n\nDefaults to `bytes`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MutationCacheKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mutantTimeCap": {
           "description": "Cap on measured test execution time per mutant, as a duration such as\n`90s` or `3m`, or `off`.\n\nA mutant whose dry-run estimate exceeds the cap runs its covering tests\nin stages. If measured stage time hits the cap before all covering tests\nfinish and no test has killed the mutant, it is marked `pending` with\nreason `mutant-time-cap`.\n\nDefaults to `3m` (uncapped under `--kill-matrix`). The\n`--mutant-time-cap` CLI flag takes precedence.",
           "type": [
@@ -1649,6 +1660,21 @@
           "description": "Re-run only the covering tests from the first run in a fresh runner process.\nFaster, but a survivor confirmed this way is weaker evidence.",
           "type": "string",
           "const": "covering"
+        }
+      ]
+    },
+    "MutationCacheKey": {
+      "description": "How the mutation cache keys hash a source file.",
+      "oneOf": [
+        {
+          "description": "Hash the content of the file. Each edit of a source file, also of a\ncomment, runs the affected mutants again.",
+          "type": "string",
+          "const": "bytes"
+        },
+        {
+          "description": "Hash the code of a JavaScript or TypeScript source file, without plain\ncomments and white space between tokens.",
+          "type": "string",
+          "const": "code"
         }
       ]
     },

@@ -43,6 +43,8 @@ mod cache_model;
 #[cfg(all(test, unix))]
 mod e2e_authored_tests;
 #[cfg(all(test, unix))]
+mod e2e_cache_key_tests;
+#[cfg(all(test, unix))]
 mod e2e_claims_tests;
 #[cfg(all(test, unix))]
 mod e2e_laws_tests;

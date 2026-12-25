@@ -31,6 +31,20 @@ pub enum MutationRetryScope {
     Covering,
 }
 
+/// How the mutation cache keys hash a source file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MutationCacheKey {
+    /// Hash the content of the file. Each edit of a source file, also of a
+    /// comment, runs the affected mutants again.
+    #[default]
+    Bytes,
+    /// Hash the code of a JavaScript or TypeScript source file, without plain
+    /// comments and white space between tokens.
+    Code,
+}
+
 /// Test runner used by `fallow mutation`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -435,6 +449,21 @@ pub struct MutationConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_scope: Option<MutationRetryScope>,
 
+    /// How the mutation cache keys hash a source file (`bytes` or `code`).
+    ///
+    /// With `code`, an edit of a plain comment or of the white space between
+    /// tokens in a JavaScript or TypeScript source file keeps the cached
+    /// results. A comment that a tool can read (such as `@ts-expect-error` or
+    /// `#__PURE__`) stays in the key. Test files, and files that a module
+    /// imports as text (such as `./a.ts?raw`), always use `bytes`. Do not use
+    /// `code` when a test reads a line position, for example from a stack
+    /// trace, the text of a function, or a source file through `fs`: its cached
+    /// result can then be wrong.
+    ///
+    /// Defaults to `bytes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<MutationCacheKey>,
+
     /// Cap on measured test execution time per mutant, as a duration such as
     /// `90s` or `3m`, or `off`.
     ///
@@ -484,7 +513,7 @@ mod tests {
                 "minScore":80,"minCoverage":70,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
                 "ignoreStatic":true,
                 "runnerConfig":"vitest.integration.config.mjs","runnerProjects":["unit"],
-                "reachSelection":"check","setupTimeout":"5m"}"#,
+                "reachSelection":"check","cacheKey":"code","setupTimeout":"5m"}"#,
         )
         .expect("valid config");
         assert_eq!(config.runner, MutationRunner::Vitest);
@@ -505,6 +534,7 @@ mod tests {
         assert_eq!(config.typecheck, Some(TypecheckMode::Survivors));
         assert_eq!(config.ignore_static, Some(true));
         assert_eq!(config.reach_selection, Some(MutationReachSelection::Check));
+        assert_eq!(config.cache_key, Some(MutationCacheKey::Code));
         assert_eq!(
             config.runner_config.as_deref(),
             Some("vitest.integration.config.mjs")

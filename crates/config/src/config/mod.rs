@@ -100,8 +100,8 @@ pub use markup_extensions::{
 };
 pub use merge::{ConfigOrigin, ProductionSource, ProductionSources};
 pub use mutation::{
-    MutationConfig, MutationOperatorName, MutationReachSelection, MutationRetryScope,
-    MutationRunner,
+    MutationCacheKey, MutationConfig, MutationOperatorName, MutationReachSelection,
+    MutationRetryScope, MutationRunner,
 };
 pub use override_effect::{IneffectiveOverrideRule, project_level_override_rules};
 pub use parsing::{

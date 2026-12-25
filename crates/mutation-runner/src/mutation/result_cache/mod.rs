@@ -20,6 +20,11 @@
 //!   `tsconfig.json` extends. The root `package.json` gives only the fields
 //!   that a test run can read (see [`manifest`]).
 //!
+//! With `mutation.cacheKey` set to `code`, the key hashes the code of the
+//! mutated source file and of each reached source file, without plain
+//! comments and layout (see [`fallow_engine::mutation::code_digest`]). Each
+//! other file, also a test file, stays in the key with its content.
+//!
 //! Dynamic imports that the module graph does not resolve, and files that a
 //! test or a config reads, are not in the key. Each entry records this limit in
 //! `not_keyed`. `--no-cache` turns the cache off.
@@ -29,13 +34,14 @@
 //! [`MAX_ENTRIES`].
 
 use crate::mutation::scheduler::MutantOutcomeFlags;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use fallow_engine::mutation::{MutationPlan, RUNNER_CONFIG_MODULES};
-use fallow_output::{MutantStatus, MutantTimeoutCause};
+use fallow_config::MutationCacheKey;
+use fallow_engine::mutation::{MutantPolicy, MutationPlan, RUNNER_CONFIG_MODULES};
+use fallow_output::{MutantStatus, MutantTimeoutCause, MutationSourceKey};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -300,6 +306,11 @@ pub struct KeyFiles {
     /// True when a keyed module imports the root `package.json`. The key
     /// then hashes the full manifest.
     pub imports_root_manifest: bool,
+    /// The reached files that keep their content hash in a `code` key (see
+    /// [`MutationPlan::content_files`]).
+    pub content_files: BTreeSet<String>,
+    /// How the key hashes a source file (`mutation.cacheKey`).
+    pub cache_key: MutationCacheKey,
 }
 
 impl KeyFiles {
@@ -313,6 +324,8 @@ impl KeyFiles {
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: plan.imports_root_manifest,
+            content_files: plan.content_files.iter().cloned().collect(),
+            cache_key: MutationCacheKey::default(),
         }
     }
 }
@@ -331,6 +344,8 @@ pub struct ResultCache {
     files: KeyFiles,
     /// The content hash of each file that a key read.
     hashes: Mutex<FxHashMap<String, String>>,
+    /// The code hash of each source file that a `code` key read.
+    code_hashes: Mutex<FxHashMap<String, String>>,
     /// The digest of each test file and its reach.
     test_digests: Mutex<FxHashMap<String, String>>,
     state: Mutex<CacheFile>,
@@ -418,6 +433,11 @@ impl ResultCache {
                 feed(&mut hasher, project);
             }
         }
+        // The default mode feeds nothing, so its keys have no mode part. The
+        // reach records hash no code digest, so `env_shared` has no mode part.
+        if files.cache_key == MutationCacheKey::Code {
+            feed(&mut hasher, "source-key:code");
+        }
         Self {
             root: root.to_path_buf(),
             file,
@@ -425,6 +445,7 @@ impl ResultCache {
             env_shared,
             files,
             hashes: Mutex::new(FxHashMap::default()),
+            code_hashes: Mutex::new(FxHashMap::default()),
             test_digests: Mutex::new(FxHashMap::default()),
             state: Mutex::new(CacheFile::default()),
             max_entries: MAX_ENTRIES,
@@ -449,7 +470,7 @@ impl ResultCache {
             .filter_map(|&index| self.files.reach_files.get(index as usize))
         {
             feed(&mut hasher, path);
-            feed(&mut hasher, &self.hash_of(path));
+            feed(&mut hasher, &self.source_hash_of(path));
         }
         let digest = hex(&hasher.finalize());
         if let Ok(mut digests) = self.test_digests.lock() {
@@ -541,6 +562,57 @@ impl ResultCache {
             hashes.insert(path.to_owned(), hash.clone());
         }
         hash
+    }
+
+    /// The report value of the source hash. `None` for the content hash.
+    pub fn source_key(&self) -> Option<MutationSourceKey> {
+        match self.files.cache_key {
+            MutationCacheKey::Bytes => None,
+            MutationCacheKey::Code => Some(MutationSourceKey::Code),
+        }
+    }
+
+    /// True when the key hashes the code of the root-relative `path` without
+    /// comments and layout.
+    fn uses_code_hash(&self, path: &str) -> bool {
+        self.files.cache_key == MutationCacheKey::Code
+            && !self.files.test_file_reach.contains_key(path)
+            && !self.files.content_files.contains(path)
+    }
+
+    /// The hash of the root-relative source file `path`: the code hash with a
+    /// `code` key, else the content hash. A file of
+    /// [`KeyFiles::content_files`] always has its content hash.
+    fn source_hash_of(&self, path: &str) -> String {
+        if !self.uses_code_hash(path) {
+            return self.hash_of(path);
+        }
+        if let Ok(hashes) = self.code_hashes.lock()
+            && let Some(hash) = hashes.get(path)
+        {
+            return hash.clone();
+        }
+        let hash = std::fs::read_to_string(self.root.join(path))
+            .map_or_else(|_| self.hash_of(path), |text| self.text_hash(path, &text));
+        if let Ok(mut hashes) = self.code_hashes.lock() {
+            hashes.insert(path.to_owned(), hash.clone());
+        }
+        hash
+    }
+
+    /// The hash of the source text `text` of `path`: with a `code` key the
+    /// digest of its code, else the digest of its content. A file of
+    /// [`KeyFiles::content_files`], and a text that is not JavaScript or
+    /// TypeScript or that does not parse, always has the digest of its content.
+    pub fn text_hash(&self, path: &str, text: &str) -> String {
+        let code = self
+            .uses_code_hash(path)
+            .then(|| fallow_engine::mutation::code_digest(text, path))
+            .flatten();
+        code.map_or_else(
+            || hex(&Sha256::digest(text.as_bytes())),
+            |digest| format!("code:{}", hex(&digest)),
+        )
     }
 
     /// Adds the stored results of `outcome` and returns the counts. Only a
@@ -691,7 +763,14 @@ impl ResultLookup for ResultCache {
         feed(&mut hasher, &ready.runtime_version);
         feed(&mut hasher, &mutant.id);
         feed(&mut hasher, &mutant.file);
-        feed(&mut hasher, &self.hash_of(&mutant.file));
+        // An authored edit finds its place by text, so a comment or a layout
+        // edit can move it to other code.
+        let source = if mutant.policy == MutantPolicy::Authored {
+            self.hash_of(&mutant.file)
+        } else {
+            self.source_hash_of(&mutant.file)
+        };
+        feed(&mut hasher, &source);
         hasher.update((tests.len() as u64).to_le_bytes());
         for test in tests {
             feed(&mut hasher, test);
@@ -722,6 +801,7 @@ impl ResultLookup for ResultCache {
         feed(&mut hasher, &ready.runtime_version);
         feed(&mut hasher, "overlay");
         feed(&mut hasher, file);
+        // The patch is a text edit, so it needs the content of the file.
         feed(&mut hasher, &self.hash_of(file));
         feed(&mut hasher, patch_sha256);
         hasher.update((tests.len() as u64).to_le_bytes());

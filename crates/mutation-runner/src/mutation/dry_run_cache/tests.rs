@@ -1,6 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+
+use fallow_config::MutationCacheKey;
 
 use super::super::protocol::{Capabilities, InitOptions, TestStatus};
 use super::super::result_cache::KeyFiles;
@@ -29,6 +31,10 @@ fn project(dir: &Path) {
 }
 
 fn result_cache(root: &Path) -> Arc<ResultCache> {
+    result_cache_with(root, MutationCacheKey::default())
+}
+
+fn result_cache_with(root: &Path, cache_key: MutationCacheKey) -> Arc<ResultCache> {
     Arc::new(ResultCache::keys_only(
         &root.join(".fallow/mutation"),
         root,
@@ -40,6 +46,8 @@ fn result_cache(root: &Path) -> Arc<ResultCache> {
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: false,
+            content_files: BTreeSet::new(),
+            cache_key,
         },
     ))
 }
@@ -436,4 +444,63 @@ fn a_store_with_or_without_an_unknown_part_loads() {
             "{extra:?}"
         );
     }
+}
+
+/// The written-out plan part of the default `bytes` mode: the shared part,
+/// the result cache part, and the content hash of each reached instrumented
+/// file.
+#[test]
+fn the_default_plan_part_has_the_written_out_format() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let run = Run::default();
+    let mut bytes = Vec::new();
+    let mut text = |text: &str| {
+        let mut part = (text.len() as u64).to_le_bytes().to_vec();
+        part.extend_from_slice(text.as_bytes());
+        bytes.extend(part);
+    };
+    text(&shared_part(None, &run.init));
+    text(&result_cache(dir.path()).test_file_part(TEST));
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    let mut text = |text: &str| {
+        bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(text.as_bytes());
+    };
+    text("src/a.ts");
+    text(&hex(&Sha256::digest(run.instrumented[0].1.as_bytes())));
+    assert_eq!(
+        open(dir.path(), &run).plan_part(TEST),
+        hex(&Sha256::digest(&bytes))
+    );
+}
+
+/// The instrumented text holds the comments of its source, so the `code` key
+/// hashes its code. It still holds the mutant ids of the text.
+#[test]
+fn a_comment_edit_of_a_source_file_keeps_the_code_plan_part() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let part = |cache_key, code: &str| {
+        DryRunCache::open(
+            &dir.path().join(".fallow/mutation"),
+            result_cache_with(dir.path(), cache_key),
+            &[RunFile {
+                path: "src/a.ts",
+                code,
+            }],
+            None,
+            &init(&[], &[]),
+        )
+        .plan_part(TEST)
+    };
+    let plain = "export const a = m(\"1\") ? 1 - 1 : 1 + 1;\n";
+    let commented = "// one\nexport const a = m(\"1\") ? 1 - 1 : 1 + 1;\n";
+    let other_mutant = "export const a = m(\"2\") ? 1 - 1 : 1 + 1;\n";
+    let parts = |cache_key| [plain, commented, other_mutant].map(|code| part(cache_key, code));
+    let [before, comment, mutant] = parts(MutationCacheKey::Code);
+    assert_eq!(before, comment);
+    assert_ne!(before, mutant);
+    let [before, comment, _] = parts(MutationCacheKey::Bytes);
+    assert_ne!(before, comment, "the default key");
 }

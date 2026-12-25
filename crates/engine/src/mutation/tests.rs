@@ -12,6 +12,8 @@ use crate::session::AnalysisSession;
 mod build_tool;
 #[path = "child_roots_tests.rs"]
 mod child_roots;
+#[path = "content_files_tests.rs"]
+mod content_files;
 #[path = "data_file_tests.rs"]
 mod data_file;
 

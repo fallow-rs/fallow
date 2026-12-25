@@ -144,6 +144,7 @@ fn text_of(reach: MutationReachSelectionOutput) -> String {
         dry_run_miss_reasons: BTreeMap::new(),
         dry_run_stored: 1,
         not_keyed: Vec::new(),
+        source_key: None,
         reach_selection: Some(reach),
         test_run: None,
     });

@@ -3248,6 +3248,67 @@ example in a workspace package, are not in the key. A change to them does not
 invalidate a stored result. Each cache entry records this limit in
 `not_keyed`, and the report repeats it in `cache.not_keyed`.
 
+### Ignore comments and layout in the key
+
+By default, a comment or layout edit of a source file runs the affected
+mutants again. To keep their results, set `mutation.cacheKey` to `code`:
+
+```json
+{ "mutation": { "cacheKey": "code" } }
+```
+
+The key then hashes the code of the mutated source file and of each JavaScript
+or TypeScript source file that a covering test file reaches: the syntax tree
+nodes, the tokens, and the types. It leaves out plain comments and the white
+space between tokens. Do not use `code` when a test reads one of these:
+
+- a line position, for example from a stack trace;
+- the text of a function;
+- a source file in a way that the module graph does not show, for example
+  through `fs`.
+
+A comment or layout edit can then give a stale result that Fallow does not
+detect.
+
+These parts stay in the key with their full text:
+
+- a string, a template, a regular expression and JSX text;
+- a comment that a tool can read. This is a comment with a mark of a
+  transform or a macro (`@jsx`, `#__PURE__`, `@__PURE__` and the other `#__` and
+  `@__` annotations, `@bun`, `@ngInject`, `i18n`), of a bundler
+  (`@vite-ignore`, `webpack`, `turbopack`), of a runner
+  (`@vitest-environment`, `@jest-environment`), of a coverage tool
+  (`v8 ignore`, `c8 ignore`, `istanbul ignore`, `node:coverage`), of
+  TypeScript (`@ts-expect-error`, `@ts-ignore`, `@ts-nocheck`, `@ts-check`,
+  `<reference`, `<amd-`), of a source map (`sourceMappingURL`, `sourceURL`), of
+  ESLint or Oxlint (`eslint-`, `oxlint-`, which the React Compiler reads), or
+  of Fallow (`fallow-`);
+- each test file, also when another test file imports it, and its snapshot
+  file;
+- each source file that a test file or a reached module imports, but not only
+  as code (`MutationPlan::content_files`). Examples are an import with a query
+  (`./a.ts?raw`) or an inline loader (`raw-loader!./a.ts`), an import
+  attribute other than `type: "json"`, a match of an `import.meta.glob` or of a
+  template `import()`, `new URL("./a.ts", import.meta.url)` and
+  `require.resolve("./a.ts")`. The file keeps its text in the key also when
+  another module imports it as code;
+- each setup file, and a component file such as `.vue`;
+- a source file that does not parse;
+- the source file of an authored mutant (`--mutants`), because the edit finds
+  its place by text.
+
+The rules for the lockfiles, the root `package.json`, the runner config and
+the other JSON files are the same in the two modes (see the list of key parts
+in [Result cache](#result-cache)).
+
+A formatter edit that adds or removes a token, for example a semicolon or a
+trailing comma, changes the key. The two modes have different keys, so the
+first run after a change of `cacheKey` runs each mutant again. The keys of the
+default mode, `bytes`, do not change. With `code`, the report has
+`cache.source_key: "code"`.
+
+### Result cache rules
+
 - A `flaky`, `runtime_error`, or `pending` result is never stored. A control
   run (see Run-path self-check) is never stored. A confirmed `timeout` result
   is stored with its `timeout_cause` (from a settled loop budget, a fast
@@ -3293,7 +3354,11 @@ The key of a test file hashes these parts:
   the root and the test file;
 - the runner version, the runtime version and the runner capabilities;
 - the instrumented code of each source file that the test file reaches, so a
-  change of a mutated file or of the operators changes the key;
+  change of a mutated file or of the operators changes the key. The
+  instrumented code holds the comments of the source file. With
+  `mutation.cacheKey` set to `code`, the key hashes this code without plain
+  comments and layout (see
+  [Ignore comments and layout in the key](#ignore-comments-and-layout-in-the-key));
 - the selected operators;
 - the project root;
 - the `init` options of the runner (the runner, the selected config file, the
