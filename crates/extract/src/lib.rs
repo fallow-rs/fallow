@@ -44,6 +44,7 @@ mod css_url;
 pub mod dom_classes;
 pub mod effect_facts;
 mod effect_schema;
+mod enum_type_uses;
 pub mod federation_runtime;
 pub mod flags;
 mod function_body;

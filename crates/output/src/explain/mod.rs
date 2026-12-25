@@ -757,7 +757,7 @@ fn member_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/unused-enum-member" => RuleGuide {
             example: "`Status.Legacy` is declared in an exported enum, but nothing reads it.",
-            how_to_fix: "Verify serialized and API compatibility, then remove the member. If external data still uses that value, suppress the finding with a reason.",
+            how_to_fix: "Verify serialized and API compatibility, then remove the member. If external data still uses that value, suppress the finding with a reason. Run the type check after the removal: code that already compares with every remaining member gets the type `never` for other values.",
         },
         "fallow/unused-class-member" => RuleGuide {
             example: "`class Parser` declares a public `parseLegacy` method that nothing in the project calls.",

@@ -22593,7 +22593,7 @@
           }
         ],
         "example_base_files": [],
-        "how_to_fix": "Verify serialized and API compatibility, then remove the member. If external data still uses that value, suppress the finding with a reason.",
+        "how_to_fix": "Verify serialized and API compatibility, then remove the member. If external data still uses that value, suppress the finding with a reason. Run the type check after the removal: code that already compares with every remaining member gets the type `never` for other values.",
         "docs": "https://fallow.tools/docs/rules/unused-enum-member/"
       },
       "display_label": "Unused enum members"

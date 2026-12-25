@@ -498,7 +498,10 @@ error by suppressing a downstream detector.
   reference inside the namespace body. The pass follows a `const` alias that
   is not exported (`const M = N.Inner; M.x`) and records its reads as reads
   of the root, so the alias itself is no escape. Scope resolution of the semantic model
-  keeps a shadowed name from giving credit. An inline import type
+  keeps a shadowed name from giving credit. A type that needs every member of
+  an enum, such as `` `${E}` `` or `const x: E = 1`, gives a fact with the last
+  path segment `(values)` (`crates/extract/src/enum_type_uses.rs`). It credits
+  enum members only. An inline import type
   (`import("./x").N.a`) has no local binding, so the pass keys its qualifier
   by the source (`import(./x)`), and the member pass reads that key as a
   namespace import of the target module. A `typeof` import type is a whole
