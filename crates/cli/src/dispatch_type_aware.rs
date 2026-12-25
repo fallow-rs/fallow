@@ -1,6 +1,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use fallow_config::{
+    EnvSnapshot, EnvVar, TypeAwareConfig, TypeAwareRequire, TypeAwareUnresolvedTypes,
+};
 use fallow_type_aware::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
 
 use super::DispatchContext;
@@ -26,12 +29,42 @@ fn available_message(status: &TypeAwareStatus) -> String {
     )
 }
 
+/// The `typeAware` config section that `status` reports, with the environment
+/// variable applied as in an analysis run. A config that does not load gives
+/// the defaults, because the status of the companion does not depend on it.
+fn effective_policy(dispatch: &DispatchContext<'_>) -> TypeAwareConfig {
+    let flags = crate::runtime_support::ConfigFlags::from_cli(dispatch.cli);
+    let config = if flags.path.is_some() {
+        flags.explicit(dispatch.root)
+    } else {
+        flags.discovered(dispatch.root)
+    };
+    let mut policy = config.map(|config| config.type_aware).unwrap_or_default();
+    let env = EnvSnapshot::capture();
+    if let Ok(Some(require)) = env.parse(EnvVar::TypeAwareRequire, TypeAwareRequire::from_env_value)
+    {
+        policy.require = require;
+    }
+    policy
+}
+
+/// Whether the completeness gate passes a query with an unresolved type.
+fn gate_ignores_unresolved_types(policy: &TypeAwareConfig) -> bool {
+    policy.require == TypeAwareRequire::Complete
+        && policy.unresolved_types == TypeAwareUnresolvedTypes::Warn
+}
+
 pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
     let status = fallow_type_aware::type_aware_status(dispatch.root);
+    let policy = effective_policy(dispatch);
     match dispatch.output {
-        fallow_config::OutputFormat::Json => {
-            emit_type_aware_status_json(dispatch.root, status, dispatch.output, dispatch.json_style)
-        }
+        fallow_config::OutputFormat::Json => emit_type_aware_status_json(
+            dispatch.root,
+            status,
+            &policy,
+            dispatch.output,
+            dispatch.json_style,
+        ),
         fallow_config::OutputFormat::Human => {
             if status.available {
                 crate::report::sink::outln!(
@@ -59,6 +92,15 @@ pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
                     );
                 }
             }
+            if gate_ignores_unresolved_types(&policy) {
+                crate::report::sink::outln!(
+                    "{}",
+                    crate::report::human_status_line(
+                        crate::report::HumanStatus::Warning,
+                        "The completeness gate passes a query that an unresolved import can affect. Set typeAware.unresolvedTypes to \"incomplete\" to fail the gate."
+                    )
+                );
+            }
             ExitCode::SUCCESS
         }
         _ => emit_input_error(
@@ -72,11 +114,12 @@ pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
 pub fn emit_type_aware_status_json(
     root: &Path,
     status: fallow_type_aware::TypeAwareStatus,
+    policy: &TypeAwareConfig,
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let value = match fallow_output::serialize_type_aware_status_json_output(
-        super::type_aware_status_output(root, status),
+        super::type_aware_status_output(root, status, policy),
     ) {
         Ok(value) => value,
         Err(error) => {

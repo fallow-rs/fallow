@@ -1231,6 +1231,17 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
         result,
         prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
     );
+    // Only a standalone run states its exit reason. The audit and the bare run
+    // print this note one time for all their sections.
+    if prepared
+        .flags
+        .contains(PreparedPrintCheckFlags::EXIT_REASON)
+    {
+        crate::gates::print_unresolved_types_note(
+            prepared.report_ctx.gate_outcomes.as_ref(),
+            prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
+        );
+    }
 
     // Every gate is evaluated before any of them returns, so none can swallow
     // another's stderr line. The baseline gate is why: its condition appears in

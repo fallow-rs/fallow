@@ -56,9 +56,10 @@ pub use fallow_report_protocol::{
 /// A change-scoped baseline check or a security advisory that a configured
 /// `--gate` shadows can report `skipped`. A shallow clone with no base
 /// reports a skipped audit verdict and exits 2. `type-aware-fallback`
-/// is always `skipped`. `--report-only` keeps each computed verdict
+/// is always `skipped`, and `type-aware-unresolved-types` is always `warn`.
+/// `--report-only` keeps each computed verdict
 /// and sets `enforced` to false.
-/// Only `audit-verdict` reports `warn`.
+/// Only `audit-verdict` and `type-aware-unresolved-types` report `warn`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -138,6 +139,15 @@ pub enum GateName {
     /// and `enforced: false`. Absent when the sidecar ran, also when it
     /// failed or timed out: those runs keep the configured severities.
     TypeAwareFallback,
+    /// A note, not a gate that can fail: the run asked for
+    /// `--type-aware-require complete`, and an unresolved import can hide a use
+    /// or a type from at least one `complete` query. `observed` is the number
+    /// of these queries and `threshold` is zero. `input_gaps` of each query in
+    /// `_meta.type_aware.queries[]` holds the details. Always `status: warn`
+    /// and `enforced: false`. Absent when no `complete` query has a gap. With
+    /// `typeAware.unresolvedTypes: incomplete`, such a query is `partial` and
+    /// `type-aware-require` fails.
+    TypeAwareUnresolvedTypes,
     /// `--fail-on-parse-error` or the `failOnParseError` config key: at least
     /// one source file did not parse cleanly (a `source-parse-degraded` or
     /// `source-nesting-too-deep` entry in `workspace_diagnostics[]`). The
@@ -198,7 +208,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -216,6 +226,7 @@ impl GateName {
         Self::AuditVerdict,
         Self::TypeAwareRequire,
         Self::TypeAwareFallback,
+        Self::TypeAwareUnresolvedTypes,
         Self::ParseError,
         Self::EmptyAnalysis,
         Self::MutationMinScore,
@@ -246,6 +257,7 @@ impl GateName {
             Self::AuditVerdict => "audit-verdict",
             Self::TypeAwareRequire => "type-aware-require",
             Self::TypeAwareFallback => "type-aware-fallback",
+            Self::TypeAwareUnresolvedTypes => "type-aware-unresolved-types",
             Self::ParseError => "parse-error",
             Self::EmptyAnalysis => "empty-analysis",
             Self::MutationMinScore => "mutation-min-score",

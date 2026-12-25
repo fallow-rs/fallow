@@ -1310,6 +1310,11 @@ fn combined_gate_outcomes(
         ],
         fail_on_stale_baseline: flags.fail_on_stale_baseline,
         type_aware_failed: combined_type_aware_gate_outcome(check_result, health_result),
+        type_aware_metas: check_result
+            .and_then(|result| result.type_aware_meta.as_ref())
+            .into_iter()
+            .chain(health_result.and_then(|result| result.type_aware_meta.as_ref()))
+            .collect(),
         type_aware_sidecar_missing: check_result.is_some_and(|result| {
             result
                 .config

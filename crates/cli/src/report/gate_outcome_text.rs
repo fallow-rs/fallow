@@ -422,6 +422,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "audit-verdict" => "Audit verdict",
         "type-aware-require" => "Type-aware completeness",
         "type-aware-fallback" => "Type-aware sidecar not found",
+        "type-aware-unresolved-types" => "Type-aware unresolved types",
         "parse-error" => "Parse errors",
         "empty-analysis" => "No source files",
         "mutation-min-score" => "Mutation score",

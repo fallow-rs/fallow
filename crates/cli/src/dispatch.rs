@@ -293,6 +293,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
 pub fn type_aware_status_output(
     root: &Path,
     status: fallow_type_aware::TypeAwareStatus,
+    policy: &fallow_config::TypeAwareConfig,
 ) -> fallow_output::TypeAwareStatusOutput {
     let companion_path = status.companion_path.as_deref().map(|path| {
         if let Ok(relative) = path.strip_prefix(root)
@@ -331,6 +332,8 @@ pub fn type_aware_status_output(
         backend_family: status.backend_family,
         backend_version: status.backend_version,
         remediation,
+        require: policy.require,
+        unresolved_types: policy.unresolved_types,
     }
 }
 

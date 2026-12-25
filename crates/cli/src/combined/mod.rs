@@ -463,6 +463,10 @@ fn finish_combined_run(
         Ok(gates) => gates,
         Err(code) => return code,
     };
+    crate::gates::print_unresolved_types_note(
+        gates.as_ref(),
+        opts.flags.contains(CombinedFlags::QUIET),
+    );
     let failed = gates.as_ref().filter(|gates| gates.fails_run());
     if let Some(outcome) = failed
         .and_then(|gates| gates.get(&fallow_output::GateName::ParseError))

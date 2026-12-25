@@ -125,7 +125,7 @@ const fn audit_verdict_status(verdict: AuditVerdict) -> fallow_output::GateStatu
 }
 
 /// The audit run's rule-severity verdict, for the envelope's `gate_outcomes`.
-fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcomes> {
+pub(super) fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcomes> {
     // A shallow clone can leave no base to compare. The command returns 2
     // after it writes the report with a skipped verdict.
     let verdict = if result.shallow_clone_without_base {

@@ -3917,6 +3917,14 @@ export type DoctorCheckCategory = ("project" | "configuration" | "workspace" | "
  */
 export type DoctorCheckStatus = ("pass" | "warn" | "fail" | "skipped")
 export type TypeAwareStatusSchemaVersion = 1
+/**
+ * Completeness policy for opt-in type-aware analysis.
+ */
+export type TypeAwareRequire = ("best-effort" | "complete")
+/**
+ * The effect of an unresolved import on the queries that it can affect.
+ */
+export type TypeAwareUnresolvedTypes = ("warn" | "incomplete")
 export type SimilarCodeSchemaVersion = 1
 /**
  * Provider families admitted by the version 1 public contract.
@@ -4317,10 +4325,6 @@ export type Scope = ("global" | "analysis")
  * Whether an analysis runs, and why it does not.
  */
 export type SelectionView = ("run" | "not-requested" | "off-by-config")
-/**
- * Completeness policy for opt-in type-aware analysis.
- */
-export type TypeAwareRequire = ("best-effort" | "complete")
 /**
  * The state of the license.
  */
@@ -5048,7 +5052,7 @@ diff_risk_introduced: number
  * The key set is open. A name that a consumer does not recognize means "some
  * gate", not an error.
  *
- * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
+ * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `type-aware-unresolved-types`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
  */
 export interface GateOutcomes {
 [k: string]: GateOutcome
@@ -26378,6 +26382,8 @@ backend_version?: (string | null)
  * How to make the companion available, when it is not.
  */
 remediation?: (string | null)
+require: TypeAwareRequire
+unresolved_types: TypeAwareUnresolvedTypes
 /**
  * Output discriminator. The root envelope always has the value `type-aware-status`. An envelope nested in another envelope has no `kind`.
  */

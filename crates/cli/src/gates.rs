@@ -121,6 +121,24 @@ pub struct ExitReason<'a> {
 /// type-aware completeness warning.
 pub const LOUD_CHECK_GATES: [GateName; 2] = [GateName::Regression, GateName::TypeAwareRequire];
 
+/// Print the `type-aware-unresolved-types` note of a run.
+pub fn print_unresolved_types_note(gates: Option<&GateOutcomes>, quiet: bool) {
+    let count = gates
+        .and_then(|gates| gates.get(&GateName::TypeAwareUnresolvedTypes))
+        .and_then(|note| note.observed);
+    if let Some(count) = count.filter(|_| !quiet) {
+        errln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Warning,
+                format_args!(
+                    "Type-aware: an unresolved import can hide a use or a type from {count} complete query result(s). Set typeAware.unresolvedTypes to \"incomplete\" to fail the completeness gate on them."
+                )
+            )
+        );
+    }
+}
+
 /// Print the line that names the gates behind a non-zero exit code.
 ///
 /// Printed under `--quiet` and for every format except the human report, like
@@ -567,6 +585,7 @@ mod tests {
             baselines: [None, None, None],
             fail_on_stale_baseline: false,
             type_aware_failed: None,
+            type_aware_metas: Vec::new(),
             type_aware_sidecar_missing: false,
             duplication: Some(fallow_engine::duplication::CloneMeasurement::Checked {
                 errors: if fail_on_findings { 3 } else { 1 },
