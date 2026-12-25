@@ -49,6 +49,7 @@ macro_rules! ui_route_segment_exports {
             "generateViewport",
             "instant",
             "prefetch",
+            "ensureStatic",
             "experimental_ppr",
             $($export,)*
         )
@@ -78,8 +79,8 @@ const FALLBACK_EXPORTS: &[&str] = &[
 ];
 const MIDDLEWARE_EXPORTS: &[&str] = &["default", "middleware", "config"];
 const PROXY_EXPORTS: &[&str] = &["default", "proxy", "config"];
-const INSTRUMENTATION_EXPORTS: &[&str] = &["register", "onRequestError"];
-const INSTRUMENTATION_CLIENT_EXPORTS: &[&str] = &["onRouterTransitionStart"];
+pub(super) const INSTRUMENTATION_EXPORTS: &[&str] = &["register", "onRequestError"];
+pub(super) const INSTRUMENTATION_CLIENT_EXPORTS: &[&str] = &["onRouterTransitionStart"];
 const MDX_COMPONENT_EXPORTS: &[&str] = &["useMDXComponents"];
 
 const ICON_EXPORTS: &[&str] =
@@ -111,9 +112,13 @@ const PAGE_EXTENSION_BASE_PATTERNS: &[&str] = &[
     "app/**/unauthorized",
     "app/global-not-found",
     "app/**/opengraph-image",
+    "app/**/opengraph-image[0-9]",
     "app/**/twitter-image",
+    "app/**/twitter-image[0-9]",
     "app/**/icon",
+    "app/**/icon[0-9]",
     "app/**/apple-icon",
+    "app/**/apple-icon[0-9]",
     "app/**/manifest",
     "app/**/sitemap",
     "app/**/robots",
@@ -138,9 +143,13 @@ const PAGE_EXTENSION_BASE_PATTERNS: &[&str] = &[
     "src/app/**/unauthorized",
     "src/app/global-not-found",
     "src/app/**/opengraph-image",
+    "src/app/**/opengraph-image[0-9]",
     "src/app/**/twitter-image",
+    "src/app/**/twitter-image[0-9]",
     "src/app/**/icon",
+    "src/app/**/icon[0-9]",
     "src/app/**/apple-icon",
+    "src/app/**/apple-icon[0-9]",
     "src/app/**/manifest",
     "src/app/**/sitemap",
     "src/app/**/robots",
@@ -163,16 +172,20 @@ const PAGE_EXTENSION_USED_EXPORTS: &[(&str, &[&str])] = &[
     ("app/**/error", DEFAULT_ONLY_EXPORTS),
     ("app/**/not-found", FALLBACK_EXPORTS),
     ("app/**/template", DEFAULT_ONLY_EXPORTS),
-    ("app/**/default", FALLBACK_EXPORTS),
+    ("app/**/default", PAGE_EXPORTS),
     ("app/**/route", ROUTE_EXPORTS),
     ("app/**/global-error", DEFAULT_ONLY_EXPORTS),
     ("app/**/forbidden", FALLBACK_EXPORTS),
     ("app/**/unauthorized", FALLBACK_EXPORTS),
     ("app/global-not-found", FALLBACK_EXPORTS),
     ("app/**/icon", ICON_EXPORTS),
+    ("app/**/icon[0-9]", ICON_EXPORTS),
     ("app/**/apple-icon", ICON_EXPORTS),
+    ("app/**/apple-icon[0-9]", ICON_EXPORTS),
     ("app/**/opengraph-image", OG_IMAGE_EXPORTS),
+    ("app/**/opengraph-image[0-9]", OG_IMAGE_EXPORTS),
     ("app/**/twitter-image", OG_IMAGE_EXPORTS),
+    ("app/**/twitter-image[0-9]", OG_IMAGE_EXPORTS),
     ("app/**/manifest", MANIFEST_EXPORTS),
     ("app/**/sitemap", SITEMAP_EXPORTS),
     ("app/**/robots", ROBOTS_EXPORTS),
@@ -301,9 +314,13 @@ define_plugin!(
         "app/**/unauthorized.{ts,tsx,js,jsx}",
         "app/global-not-found.{ts,tsx,js,jsx}",
         "app/**/opengraph-image.{ts,tsx,js,jsx}",
+        "app/**/opengraph-image[0-9].{ts,tsx,js,jsx}",
         "app/**/twitter-image.{ts,tsx,js,jsx}",
+        "app/**/twitter-image[0-9].{ts,tsx,js,jsx}",
         "app/**/icon.{ts,tsx,js,jsx}",
+        "app/**/icon[0-9].{ts,tsx,js,jsx}",
         "app/**/apple-icon.{ts,tsx,js,jsx}",
+        "app/**/apple-icon[0-9].{ts,tsx,js,jsx}",
         "app/**/manifest.{ts,tsx,js,jsx}",
         "app/**/sitemap.{ts,tsx,js,jsx}",
         "app/**/robots.{ts,tsx,js,jsx}",
@@ -321,9 +338,13 @@ define_plugin!(
         "src/app/**/unauthorized.{ts,tsx,js,jsx}",
         "src/app/global-not-found.{ts,tsx,js,jsx}",
         "src/app/**/opengraph-image.{ts,tsx,js,jsx}",
+        "src/app/**/opengraph-image[0-9].{ts,tsx,js,jsx}",
         "src/app/**/twitter-image.{ts,tsx,js,jsx}",
+        "src/app/**/twitter-image[0-9].{ts,tsx,js,jsx}",
         "src/app/**/icon.{ts,tsx,js,jsx}",
+        "src/app/**/icon[0-9].{ts,tsx,js,jsx}",
         "src/app/**/apple-icon.{ts,tsx,js,jsx}",
+        "src/app/**/apple-icon[0-9].{ts,tsx,js,jsx}",
         "src/app/**/manifest.{ts,tsx,js,jsx}",
         "src/app/**/sitemap.{ts,tsx,js,jsx}",
         "src/app/**/robots.{ts,tsx,js,jsx}",
@@ -365,7 +386,7 @@ define_plugin!(
         ("app/**/error.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
         ("app/**/not-found.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
         ("app/**/template.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
-        ("app/**/default.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
+        ("app/**/default.{ts,tsx,js,jsx}", PAGE_EXPORTS),
         ("app/**/route.{ts,tsx,js,jsx}", ROUTE_EXPORTS),
         ("app/**/global-error.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
         ("app/**/forbidden.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
@@ -380,7 +401,7 @@ define_plugin!(
         ("src/app/**/error.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
         ("src/app/**/not-found.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
         ("src/app/**/template.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
-        ("src/app/**/default.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
+        ("src/app/**/default.{ts,tsx,js,jsx}", PAGE_EXPORTS),
         ("src/app/**/route.{ts,tsx,js,jsx}", ROUTE_EXPORTS),
         ("src/app/**/global-error.{ts,tsx,js,jsx}", DEFAULT_ONLY_EXPORTS),
         ("src/app/**/forbidden.{ts,tsx,js,jsx}", FALLBACK_EXPORTS),
@@ -400,16 +421,24 @@ define_plugin!(
         ("mdx-components.{ts,tsx,js,jsx}", MDX_COMPONENT_EXPORTS),
         ("src/mdx-components.{ts,tsx,js,jsx}", MDX_COMPONENT_EXPORTS),
         ("app/**/icon.{ts,tsx,js,jsx}", ICON_EXPORTS),
+        ("app/**/icon[0-9].{ts,tsx,js,jsx}", ICON_EXPORTS),
         ("app/**/apple-icon.{ts,tsx,js,jsx}", ICON_EXPORTS),
+        ("app/**/apple-icon[0-9].{ts,tsx,js,jsx}", ICON_EXPORTS),
         ("app/**/opengraph-image.{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
+        ("app/**/opengraph-image[0-9].{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
         ("app/**/twitter-image.{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
+        ("app/**/twitter-image[0-9].{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
         ("app/**/manifest.{ts,tsx,js,jsx}", MANIFEST_EXPORTS),
         ("app/**/sitemap.{ts,tsx,js,jsx}", SITEMAP_EXPORTS),
         ("app/**/robots.{ts,tsx,js,jsx}", ROBOTS_EXPORTS),
         ("src/app/**/icon.{ts,tsx,js,jsx}", ICON_EXPORTS),
+        ("src/app/**/icon[0-9].{ts,tsx,js,jsx}", ICON_EXPORTS),
         ("src/app/**/apple-icon.{ts,tsx,js,jsx}", ICON_EXPORTS),
+        ("src/app/**/apple-icon[0-9].{ts,tsx,js,jsx}", ICON_EXPORTS),
         ("src/app/**/opengraph-image.{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
+        ("src/app/**/opengraph-image[0-9].{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
         ("src/app/**/twitter-image.{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
+        ("src/app/**/twitter-image[0-9].{ts,tsx,js,jsx}", OG_IMAGE_EXPORTS),
         ("src/app/**/manifest.{ts,tsx,js,jsx}", MANIFEST_EXPORTS),
         ("src/app/**/sitemap.{ts,tsx,js,jsx}", SITEMAP_EXPORTS),
         ("src/app/**/robots.{ts,tsx,js,jsx}", ROBOTS_EXPORTS),
@@ -473,6 +502,7 @@ define_plugin!(
             }
 
             super::turbopack_alias::apply(&mut result, ast, root);
+            super::nextjs_modules::apply(&mut result, ast, root);
 
             result.set_config_production_output_bundling(
                 config_path,
@@ -686,6 +716,12 @@ mod tests {
             assert!(page.contains(&"prefetch"));
             assert!(page.contains(&"unstable_dynamicStaleTime"));
 
+            // Next.js loads the `default` file of a slot as a page.
+            assert_eq!(
+                lookup(&format!("{prefix}/**/default.{{ts,tsx,js,jsx}}")),
+                page
+            );
+
             let layout = lookup(&format!("{prefix}/**/layout.{{ts,tsx,js,jsx}}"));
             assert!(layout.contains(&"instant"));
             assert!(layout.contains(&"prefetch"));
@@ -704,12 +740,10 @@ mod tests {
         let exports = plugin.used_exports();
         let fallback_patterns = [
             "app/**/not-found.{ts,tsx,js,jsx}",
-            "app/**/default.{ts,tsx,js,jsx}",
             "app/**/forbidden.{ts,tsx,js,jsx}",
             "app/**/unauthorized.{ts,tsx,js,jsx}",
             "app/global-not-found.{ts,tsx,js,jsx}",
             "src/app/**/not-found.{ts,tsx,js,jsx}",
-            "src/app/**/default.{ts,tsx,js,jsx}",
             "src/app/**/forbidden.{ts,tsx,js,jsx}",
             "src/app/**/unauthorized.{ts,tsx,js,jsx}",
             "src/app/global-not-found.{ts,tsx,js,jsx}",

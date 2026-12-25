@@ -215,6 +215,9 @@ A plugin with more detail also has its own section in this file.
 - **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
 - **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
   - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
+  - `nextjs_modules.rs` reads the loaders in `turbopack.rules` and in each `module.rules` change of a `webpack()` hook, also of a hook that the file assigns to `config.webpack`. `webpack_rules.rs` holds the rule reader that the webpack plugin also uses. A package is a used dependency, and a local loader is a used file.
+  - The string plugins of the `@next/mdx` factory are used dependencies with `@mdx-js/loader`. They get no credit when `experimental.mdxRs` is on or not static, because the Rust compiler loads no JavaScript plugin. A package in `options.providerImportSource` is a used dependency. Without that option, `@mdx-js/react` gets credit when the project has no `mdx-components` file.
+  - `experimental.adapterPath` replaces `adapterPath`. A string names a package. A local file needs an absolute path, such as `path.join(__dirname, "adapter.js")`. The modules in `instrumentationClientInject` and `instrumentationInject` are used packages or files.
 - **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.
   - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
   - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
