@@ -626,7 +626,25 @@ pub fn record_source_read_failures(
     failures: &[fallow_types::extract::SourceReadFailure],
 ) -> Vec<WorkspaceDiagnostic> {
     let root = config.root.as_path();
-    let diagnostics: Vec<WorkspaceDiagnostic> = failures
+    let diagnostics = source_read_failure_diagnostics(root, failures);
+    config.diagnostics.update(|existing| {
+        existing.retain(|diagnostic| {
+            !matches!(
+                diagnostic.kind,
+                WorkspaceDiagnosticKind::SourceReadFailure { .. }
+            )
+        });
+        existing.extend(diagnostics.iter().cloned());
+    });
+    emit_diagnostics(root, &diagnostics);
+    diagnostics
+}
+
+fn source_read_failure_diagnostics(
+    root: &Path,
+    failures: &[fallow_types::extract::SourceReadFailure],
+) -> Vec<WorkspaceDiagnostic> {
+    failures
         .iter()
         .map(|failure| {
             WorkspaceDiagnostic::new(
@@ -637,16 +655,49 @@ pub fn record_source_read_failures(
                 },
             )
         })
-        .collect();
-    config.diagnostics.update(|existing| {
-        existing.retain(|diagnostic| {
-            !matches!(
-                diagnostic.kind,
-                WorkspaceDiagnosticKind::SourceReadFailure { .. }
-            )
-        });
-        existing.extend(diagnostics.iter().cloned());
-    });
+        .collect()
+}
+
+fn source_parse_degradation_diagnostics(
+    config: &ResolvedConfig,
+    degradations: &[fallow_types::extract::SourceParseDegradation],
+) -> Vec<WorkspaceDiagnostic> {
+    let root = config.root.as_path();
+    degradations
+        .iter()
+        .filter(|degradation| {
+            !config
+                .ignore_findings
+                .is_ignored_path(root, &degradation.path)
+        })
+        .map(|degradation| {
+            let kind = degradation.nesting_limit.map_or(
+                WorkspaceDiagnosticKind::SourceParseDegraded {
+                    error_count: degradation.error_count,
+                    panicked: degradation.panicked,
+                },
+                |limit| WorkspaceDiagnosticKind::SourceNestingTooDeep { limit },
+            );
+            WorkspaceDiagnostic::new(root, degradation.path.clone(), kind)
+        })
+        .collect()
+}
+
+/// Print and return the diagnostics of the files that a duplication run could
+/// not read or fully parse.
+///
+/// The run registry stays as it is. The parse stage of the dead-code analysis
+/// owns these kinds there, and a duplication run skips the files that
+/// `duplication.ignore` names, so its list can be shorter.
+#[must_use]
+pub fn report_duplication_source_problems(
+    config: &ResolvedConfig,
+    failures: &[fallow_types::extract::SourceReadFailure],
+    degradations: &[fallow_types::extract::SourceParseDegradation],
+) -> Vec<WorkspaceDiagnostic> {
+    let root = config.root.as_path();
+    let mut diagnostics = source_read_failure_diagnostics(root, failures);
+    diagnostics.extend(source_parse_degradation_diagnostics(config, degradations));
     emit_diagnostics(root, &diagnostics);
     diagnostics
 }
@@ -706,24 +757,7 @@ pub fn record_source_parse_degradations(
     degradations: &[fallow_types::extract::SourceParseDegradation],
 ) -> Vec<WorkspaceDiagnostic> {
     let root = config.root.as_path();
-    let diagnostics: Vec<WorkspaceDiagnostic> = degradations
-        .iter()
-        .filter(|degradation| {
-            !config
-                .ignore_findings
-                .is_ignored_path(root, &degradation.path)
-        })
-        .map(|degradation| {
-            let kind = degradation.nesting_limit.map_or(
-                WorkspaceDiagnosticKind::SourceParseDegraded {
-                    error_count: degradation.error_count,
-                    panicked: degradation.panicked,
-                },
-                |limit| WorkspaceDiagnosticKind::SourceNestingTooDeep { limit },
-            );
-            WorkspaceDiagnostic::new(root, degradation.path.clone(), kind)
-        })
-        .collect();
+    let diagnostics = source_parse_degradation_diagnostics(config, degradations);
     config.diagnostics.update(|existing| {
         existing.retain(|diagnostic| {
             !matches!(

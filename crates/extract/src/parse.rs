@@ -255,6 +255,8 @@ fn parse_source_to_module_inner(
         },
     );
 
+    degradation.report_to(options.observer, path);
+
     // The runtime passes read the original syntax even when the JSX retry wins.
     let program = &parser_return.program;
     let additional = AdditionalModuleFacts {

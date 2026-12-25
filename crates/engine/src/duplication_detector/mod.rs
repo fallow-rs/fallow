@@ -24,6 +24,7 @@ mod range_mask;
 mod range_tests;
 mod shared_parse;
 mod shingle_filter;
+mod source_problems;
 #[cfg(test)]
 mod stale_marker_tests;
 mod stale_markers;
@@ -114,6 +115,7 @@ pub(super) struct TokenizedFile {
     file_suppressed: bool,
     detail: TokenDetail,
     source_digest: Option<SourceDigest>,
+    parse_problem: Option<source_problems::ParseProblem>,
 }
 
 #[derive(Clone)]
@@ -186,6 +188,7 @@ struct DuplicationTokenizeContext<'a> {
     /// The store for the tokens of the exact comparison.
     exact_store: Option<&'a SharedParseTokens>,
     symlinks: &'a SymlinkMemo<'a>,
+    problems: &'a source_problems::ProblemCollector,
 }
 
 #[derive(Clone, Copy)]
@@ -201,6 +204,7 @@ struct TokenizeCorpusInput<'a> {
     focus_files: Option<&'a FxHashSet<PathBuf>>,
     retain_full_corpus: bool,
     symlinks: &'a SymlinkMemo<'a>,
+    problems: &'a source_problems::ProblemCollector,
 }
 
 /// Run duplication detection on the given files.
@@ -234,9 +238,12 @@ fn tokenize_corpus_for_duplication(input: TokenizeCorpusInput<'_>) -> TokenizedC
         .iter()
         .map(|_| AtomicUsize::new(0))
         .collect();
+    // The first pass also names each file with a read or parse problem.
+    let repeated_problems = source_problems::ProblemCollector::default();
     let exact_input = TokenizeCorpusInput {
         config: &config,
         default_skip_counts: &skip_counts,
+        problems: &repeated_problems,
         cache_file: TokenCacheFile::ExactCopies,
         ..input
     };
@@ -292,6 +299,7 @@ fn tokenize_corpus_in_mode(
         shared_parse: None,
         exact_store,
         symlinks: input.symlinks,
+        problems: input.problems,
     };
     let kept: Vec<&DiscoveredFile> = files
         .par_iter()
@@ -671,6 +679,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
         |known| SymlinkMemo::from_discovered(root, known),
     );
 
+    let source_problems = source_problems::ProblemCollector::default();
     let corpus = tokenize_corpus_for_duplication(TokenizeCorpusInput {
         root,
         files,
@@ -683,6 +692,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
         focus_files,
         retain_full_corpus: delta_slot.is_some(),
         symlinks: &symlinks,
+        problems: &source_problems,
     });
     let problems = range_mask::collect_problems(&corpus, focus_files);
     let prepared = match delta_slot {
@@ -699,6 +709,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
         report,
         default_ignore_skips,
         ignored_clone_groups,
+        source_problems: source_problems.finish(),
     }
 }
 
@@ -717,6 +728,7 @@ fn tokenize_uncached_file(
         );
     }
     let entry = focused_stream::read_token_cache_entry(file, ctx)?;
+    ctx.problems.parse(file, entry.parse_problem);
     shared_parse::tokenized_file_from_entry(&file.path, entry, metadata, ctx.config.min_tokens)
 }
 
@@ -778,6 +790,7 @@ fn token_cache_entry(
         file_tokens,
         suppressions: parsed.suppressions,
         range_problems: parsed.range_problems,
+        parse_problem: None,
     }
 }
 

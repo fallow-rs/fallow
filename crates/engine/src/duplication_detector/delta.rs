@@ -164,6 +164,7 @@ impl AuditDupeDeltaState {
             report,
             default_ignore_skips,
             ignored_clone_groups,
+            source_problems: crate::results::DuplicationSourceProblems::default(),
         }
     }
 }
@@ -192,6 +193,9 @@ fn replace_base_files(
     ));
     let type_stripping = TypeStripping::for_config(config);
     let skip_imports = config.ignore_imports;
+    // The delta reads each base source from memory. The report of the base
+    // states no source problems.
+    let problems = super::source_problems::ProblemCollector::default();
     let ctx = DuplicationTokenizeContext {
         root: scope.root,
         config,
@@ -204,6 +208,7 @@ fn replace_base_files(
         shared_parse: None,
         exact_store: None,
         symlinks: scope.symlinks,
+        problems: &problems,
     };
 
     let file_order: FxHashMap<&Path, usize> = scope
