@@ -32,6 +32,8 @@ mod module_name_mapper;
 mod modules;
 #[path = "jest_preset.rs"]
 mod preset;
+#[path = "jest_test_match.rs"]
+mod test_match;
 
 /// The package Jest uses to load a TypeScript config file when the file names
 /// no other loader.
@@ -213,12 +215,21 @@ fn extract_jest_config(
                 .referenced_dependencies
                 .push(crate::resolve::extract_package_name(&imp));
         }
-        extract_jest_setup_files(ast, root, walk.preset_root_dir.as_deref(), result);
-        let root_dir = walk
-            .preset_root_dir
-            .clone()
-            .unwrap_or_else(|| jest_root_dir(ast, root));
-        modules::credit_config_modules(ast, &root_dir, result);
+        let root_dirs = walk.preset_root_dir.as_ref().map_or_else(
+            || {
+                test_match::effective_root_dirs(
+                    ast.path,
+                    root,
+                    walk.project_root,
+                    jest_root_dir(ast, root),
+                )
+            },
+            |dir| vec![dir.clone()],
+        );
+        extract_jest_setup_files(ast, root, &root_dirs, result);
+        for root_dir in &root_dirs {
+            modules::credit_config_modules(ast, root_dir, result);
+        }
         preset::follow_relative_preset(ast, root, result, walk, depth);
         if depth < MAX_PROJECTS_DEPTH {
             extract_jest_inline_projects(ast, root, result);
@@ -524,12 +535,11 @@ fn push_setup_entry(entry: &str, root_dir: &Path, root: &Path, result: &mut Plug
 }
 
 /// Extract setup files from Jest config (setupFiles, setupFilesAfterEnv, globalSetup, globalTeardown).
-/// `preset_root_dir` is the root directory of the config that names a preset
-/// file, when the config is that preset.
+/// `root_dirs` holds the effective `<rootDir>` values for this config.
 fn extract_jest_setup_files(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
-    preset_root_dir: Option<&Path>,
+    root_dirs: &[PathBuf],
     result: &mut PluginResult,
 ) {
     if let Some(preset) = ast.string(&["preset"])
@@ -540,33 +550,40 @@ fn extract_jest_setup_files(
             .push(crate::resolve::extract_package_name(&preset));
     }
 
-    let root_dir = preset_root_dir.map_or_else(|| jest_root_dir(ast, root), Path::to_path_buf);
-    for key in &["setupFiles", "setupFilesAfterEnv"] {
-        let files = ast.string_array(&[key]);
-        for f in &files {
-            push_setup_entry(f, &root_dir, root, result);
+    for root_dir in root_dirs {
+        for key in &["setupFiles", "setupFilesAfterEnv"] {
+            let files = ast.string_array(&[key]);
+            for f in &files {
+                push_setup_entry(f, root_dir, root, result);
+            }
         }
-    }
 
-    for key in &["globalSetup", "globalTeardown"] {
-        if let Some(path) = ast.string(&[key]) {
-            push_setup_entry(&path, &root_dir, root, result);
+        for key in &["globalSetup", "globalTeardown"] {
+            if let Some(path) = ast.string(&[key]) {
+                push_setup_entry(&path, root_dir, root, result);
+            }
         }
-    }
 
-    let mapper = module_name_mapper::targets(ast);
-    for target in mapper.files {
-        result
-            .setup_files
-            .push(resolve_setup_path(&target, &root_dir, root));
+        let mapper = module_name_mapper::targets(ast);
+        for target in mapper.files {
+            result
+                .setup_files
+                .push(resolve_setup_path(&target, root_dir, root));
+        }
+        result.referenced_dependencies.extend(mapper.packages);
     }
-    result.referenced_dependencies.extend(mapper.packages);
 
     let test_match = ast.string_array(&["testMatch"]);
     if !test_match.is_empty() {
         result.replace_entry_patterns = true;
+        result
+            .entry_patterns
+            .extend(test_match::compile_test_match_rules(
+                &test_match,
+                root_dirs,
+                root,
+            ));
     }
-    result.extend_entry_patterns(test_match);
 
     if result.entry_patterns.is_empty()
         && let Some(regex) = ast.string(&["testRegex"])
@@ -653,6 +670,84 @@ mod tests {
     /// does not use the config directory for `<rootDir>`.
     fn absolute_project_root() -> PathBuf {
         std::env::temp_dir().join("fallow-jest-project")
+    }
+
+    #[test]
+    fn resolve_config_test_match_expands_root_dir_and_extglob_groups() {
+        let root = absolute_project_root();
+
+        let root_dir_result = JestPlugin.resolve_fixture(
+            &root.join("jest.config.js"),
+            r"module.exports = { testMatch: ['<rootDir>/src/**/*.test.js'] };",
+            &root,
+        );
+        assert!(
+            super::super::entry_rules_match(&root_dir_result, "src/a.test.js"),
+            "expected <rootDir>/src/**/*.test.js to match src/a.test.js, got {:?}",
+            root_dir_result.entry_patterns
+        );
+        assert!(
+            !super::super::entry_rules_match(&root_dir_result, "other/b.test.js"),
+            "expected <rootDir>/src/**/*.test.js not to match other/b.test.js"
+        );
+
+        let extglob_result = JestPlugin.resolve_fixture(
+            &root.join("jest.config.js"),
+            r"module.exports = { testMatch: ['**/?(*.)+(spec|test).[jt]s?(x)'] };",
+            &root,
+        );
+        for matched in ["src/a.test.js", "src/test.ts", "src/a.spec.tsx"] {
+            assert!(
+                super::super::entry_rules_match(&extglob_result, matched),
+                "expected extglob testMatch to match {matched}, got {:?}",
+                extglob_result.entry_patterns
+            );
+        }
+        assert!(
+            !super::super::entry_rules_match(&extglob_result, "src/a.ts"),
+            "expected extglob testMatch not to match src/a.ts"
+        );
+
+        let vue_cli_result = JestPlugin.resolve_fixture(
+            &root.join("jest.config.js"),
+            r"module.exports = { testMatch: ['**/tests/unit/**/*.spec.(js|jsx|ts|tsx)|**/__tests__/*.(js|jsx|ts|tsx)'] };",
+            &root,
+        );
+        for matched in ["tests/unit/a.spec.ts", "src/__tests__/b.jsx"] {
+            assert!(
+                super::super::entry_rules_match(&vue_cli_result, matched),
+                "expected alternation testMatch to match {matched}, got {:?}",
+                vue_cli_result.entry_patterns
+            );
+        }
+        assert!(
+            !super::super::entry_rules_match(&vue_cli_result, "src/a.ts"),
+            "expected alternation testMatch not to match src/a.ts"
+        );
+    }
+
+    #[test]
+    fn resolve_config_test_match_uses_script_root_dir_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","scripts":{"test":"jest --rootDir src"}}"#,
+        )
+        .unwrap();
+        let source =
+            r"module.exports = { rootDir: 'ignored', testMatch: ['<rootDir>/**/*.test.js'] };";
+        let result = JestPlugin.resolve_fixture(&root.join("jest.config.js"), source, root);
+        assert!(
+            super::super::entry_rules_match(&result, "src/a.test.js"),
+            "expected script --rootDir to match src/a.test.js, got {:?}",
+            result.entry_patterns
+        );
+        assert!(
+            !super::super::entry_rules_match(&result, "ignored/b.test.js"),
+            "expected script --rootDir to replace config rootDir, got {:?}",
+            result.entry_patterns
+        );
     }
 
     #[test]
