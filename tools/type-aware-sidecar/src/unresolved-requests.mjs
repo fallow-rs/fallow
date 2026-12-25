@@ -3,9 +3,19 @@ import path from "node:path";
 
 import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage } from "./package-targets.mjs";
+import { isJavaScriptFile } from "./reference-names.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
-const { isExportDeclaration, isImportDeclaration } = ast;
+const {
+  isCallExpression,
+  isExportDeclaration,
+  isExternalModuleReference,
+  isImportDeclaration,
+  isImportEqualsDeclaration,
+  isImportTypeNode,
+  isLiteralTypeNode,
+  isStringLiteralLikeNode,
+} = ast;
 
 const MAX_SAMPLES = 5;
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u;
@@ -13,7 +23,7 @@ const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?|d\.[cm]?ts)$/u;
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
-const isRegularFile = (filePath) => {
+export const isRegularFile = (filePath) => {
   try {
     return statSync(filePath).isFile();
   } catch {
@@ -42,7 +52,7 @@ const matchesTsconfigPaths = (specifier, paths) => {
   return false;
 };
 
-const packageNameFromSpecifier = (specifier) => {
+export const packageNameFromSpecifier = (specifier) => {
   if (
     specifier.startsWith(".") ||
     specifier.startsWith("/") ||
@@ -59,7 +69,7 @@ const packageNameFromSpecifier = (specifier) => {
   return slashIndex >= 0 ? specifier.slice(0, slashIndex) : specifier;
 };
 
-const readJsonQuiet = (filePath) => {
+export const readJsonQuiet = (filePath) => {
   try {
     return JSON.parse(readFileSync(filePath, "utf8"));
   } catch {
@@ -67,7 +77,7 @@ const readJsonQuiet = (filePath) => {
   }
 };
 
-const findInstalledPackageDir = (fromDir, root, pkgName) => {
+export const findInstalledPackageDir = (fromDir, root, pkgName) => {
   const resolvedRoot = path.resolve(root);
   let dir = path.resolve(fromDir);
   while (true) {
@@ -80,7 +90,7 @@ const findInstalledPackageDir = (fromDir, root, pkgName) => {
   }
 };
 
-const resolveRealOrLexical = (targetPath) => {
+export const resolveRealOrLexical = (targetPath) => {
   try {
     return realpathSync(targetPath).replaceAll("\\", "/");
   } catch {
@@ -252,28 +262,73 @@ const hasImportOrExportBinding = (node) => {
   return isExportDeclaration(node);
 };
 
+// A file without this text has no request outside its import and export
+// declarations, so the collection does not visit its nodes.
+const EXPRESSION_REQUEST = /\b(?:import|require)\s*\(/u;
+
+const expressionRequestSpecifier = (node, sourceFile) => {
+  if (isImportTypeNode(node)) {
+    return isLiteralTypeNode(node.argument) ? node.argument.literal : undefined;
+  }
+  if (isImportEqualsDeclaration(node)) {
+    return isExternalModuleReference(node.moduleReference)
+      ? node.moduleReference.expression
+      : undefined;
+  }
+  // The checker gives `require("name")` a module symbol only in JavaScript.
+  if (!isCallExpression(node)) return undefined;
+  const callee = node.expression.getText(sourceFile);
+  return callee === "import" || (callee === "require" && isJavaScriptFile(sourceFile))
+    ? node.arguments[0]
+    : undefined;
+};
+
+const expressionRequestSpecifiers = (sourceFile) => {
+  if (!EXPRESSION_REQUEST.test(sourceFile.text)) return [];
+  const specifiers = [];
+  const visit = (node) => {
+    const specifier = expressionRequestSpecifier(node, sourceFile);
+    if (specifier) specifiers.push(specifier);
+    node.forEachChild((child) => {
+      visit(child);
+      return undefined;
+    });
+  };
+  visit(sourceFile);
+  return specifiers;
+};
+
+const requestSpecifiers = (sourceFile) =>
+  [
+    ...(sourceFile.statements ?? [])
+      .filter(hasImportOrExportBinding)
+      .map((statement) => statement.moduleSpecifier),
+    ...expressionRequestSpecifiers(sourceFile),
+  ].filter((node) => node && isStringLiteralLikeNode(node) && node.text.length > 0);
+
 /**
  * Collect unresolved module requests across project-local source files,
- * along with the oversized files actually requested by this project and the
- * pre-cap reportable specifiers for warnings.
+ * along with the oversized files actually requested by this project, the
+ * pre-cap reportable specifiers for warnings, and `hidden`: each request with
+ * the paths that it can name (see unresolved-uses.mjs).
  */
 export const collectProjectUnresolvedRequests = (root, project, options = {}) => {
   const candidates = [];
   for (const sourceFile of projectSourceFiles(project)) {
     if (sourceFile.isDeclarationFile) continue;
     const relFile = relativePath(root, sourceFile.fileName);
-    for (const statement of sourceFile.statements ?? []) {
-      if (!hasImportOrExportBinding(statement)) continue;
-      const specifierNode = statement.moduleSpecifier;
-      if (!specifierNode || typeof specifierNode.text !== "string") continue;
-      const specifier = specifierNode.text;
-      if (specifier.length === 0) continue;
-      candidates.push({ relFile, fileName: sourceFile.fileName, specifier, specifierNode });
+    for (const specifierNode of requestSpecifiers(sourceFile)) {
+      candidates.push({
+        relFile,
+        fileName: sourceFile.fileName,
+        specifier: specifierNode.text,
+        specifierNode,
+      });
     }
   }
 
   if (candidates.length === 0) {
-    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [] };
+    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [], hidden: [] };
   }
 
   const symbols = project.checker.getSymbolAtLocation(candidates.map((item) => item.specifierNode));
@@ -281,6 +336,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const cfgFile = projectConfigFileName(project);
   const configDir = cfgFile ? path.dirname(cfgFile) : path.resolve(root);
   const unresolved = [];
+  const hidden = [];
   const seen = new Set();
   const matchedOversizedByFile = new Map();
   const warningSpecifiersSet = new Set();
@@ -307,10 +363,16 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
       warningSpecifiersSet.add(specifier);
     }
     unresolved.push({ file: relFile, specifier, cause });
+    hidden.push({
+      fileName,
+      specifier,
+      cause,
+      pathTargets: expandTsconfigPathTargets(specifier, compilerOptions, configDir),
+    });
   }
 
   if (unresolved.length === 0) {
-    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [] };
+    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [], hidden: [] };
   }
 
   unresolved.sort(
@@ -336,6 +398,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
     },
     matchedOversized: [...matchedOversizedByFile.values()],
     warningSpecifiers: [...warningSpecifiersSet].toSorted(compareText),
+    hidden,
   };
 };
 

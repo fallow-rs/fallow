@@ -52,6 +52,7 @@ const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
         SemanticEditBlocker::OutOfScopeVirtualDispatch => {
             "interface or virtual dispatch outside the active scope"
         }
+        SemanticEditBlocker::UnresolvedTypes => "an unresolved import that can hide a use",
     }
 }
 
@@ -308,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn out_of_scope_edit_blockers_decode_cleanly_and_withhold_guarded_fix() {
+    fn wire_edit_blockers_decode_cleanly_and_withhold_guarded_fix() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         std::fs::create_dir_all(root.join("src")).expect("create src");
@@ -344,6 +345,11 @@ mod tests {
                 "out-of-scope-virtual-dispatch",
                 SemanticEditBlocker::OutOfScopeVirtualDispatch,
                 "interface or virtual dispatch outside the active scope",
+            ),
+            (
+                "unresolved-types",
+                SemanticEditBlocker::UnresolvedTypes,
+                "an unresolved import that can hide a use",
             ),
         ] {
             let response = SemanticQueryResponse {

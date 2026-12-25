@@ -1144,6 +1144,11 @@ jobs:
         run: npm --prefix npm/fallow test
       - name: Test Windows child-process wiring
         run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+      # These checks compare resolved paths, and Windows uses other separators.
+      - name: Test Windows paths of unresolved requests
+        run: node --test tools/type-aware-sidecar/test/unresolved-uses.test.mjs
       - name: Test Rust type-aware transport
         run: cargo test -p fallow-type-aware type_aware::transport
       - name: Build current CLI binary

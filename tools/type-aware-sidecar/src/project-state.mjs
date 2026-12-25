@@ -623,7 +623,7 @@ const effectiveProjectConfigHash = (root, project) => {
 };
 
 export const projectState = (root, project, source, options = {}) => {
-  const { unresolvedRequests, matchedOversized, warningSpecifiers } =
+  const { unresolvedRequests, matchedOversized, warningSpecifiers, hidden } =
     collectProjectUnresolvedRequests(root, project, options);
   const diagnostics = structuralDiagnostics(project, matchedOversized);
   const localDiagnosticCount = diagnostics.filter(({ diagnostic }) =>
@@ -645,6 +645,7 @@ export const projectState = (root, project, source, options = {}) => {
   return {
     project,
     _unresolvedWarningSpecifiers: warningSpecifiers,
+    _hiddenRequests: hidden,
     config: configPath(root, project),
     effective_config_hash: effectiveProjectConfigHash(root, project),
     source,
@@ -661,5 +662,6 @@ export const projectState = (root, project, source, options = {}) => {
 export const projectResult = ({
   project: _project,
   _unresolvedWarningSpecifiers: _warningSpecifiers,
+  _hiddenRequests: _hidden,
   ...state
 }) => state;

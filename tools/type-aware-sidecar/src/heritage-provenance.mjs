@@ -11,7 +11,7 @@ const {
   isInterfaceDeclaration,
   isNamespaceImport,
 } = ast;
-const { SymbolFlags } = sync;
+const { SymbolFlags, TypeFlags } = sync;
 
 const isImportAlias = (node) =>
   isImportSpecifier(node) || isNamespaceImport(node) || isImportClause(node);
@@ -182,4 +182,25 @@ export const collectOptionalContractDeclarations = (
   targetDeclarations.push(declaration);
   collectFromOwner(project, declaration.parent, memberName, targetDeclarations, visitedOwners);
   collectFromHeritageType(project, heritageType, memberName, targetDeclarations, visitedOwners);
+};
+
+/**
+ * Whether a type in the heritage chain of `owner` has no known members,
+ * because the checker did not resolve it.
+ */
+export const hasUntypedHeritage = (project, owner, visitedOwners = new Set()) => {
+  if (!isHeritageOwner(owner)) return false;
+  return mergedOwnerDeclarations(project, owner).some((ownerDeclaration) => {
+    if (visitedOwners.has(ownerDeclaration)) return false;
+    visitedOwners.add(ownerDeclaration);
+    return (ownerDeclaration.heritageClauses ?? []).some((clause) =>
+      (clause.types ?? []).some((heritageType) => {
+        const type = project.checker.getTypeAtLocation(heritageType);
+        if (!type || type.isErrorType?.() || (type.flags & TypeFlags.Any) !== 0) return true;
+        return heritageTypeOwners(project, heritageType, type).some((base) =>
+          hasUntypedHeritage(project, base, visitedOwners),
+        );
+      }),
+    );
+  });
 };
