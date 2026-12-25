@@ -7,11 +7,16 @@
 //! segment once, so the work is at most the number of folders times the
 //! number of segments.
 //!
-//! The matches are the same as those of the `glob` crate, with one
-//! exception: the walk does not enter a folder whose real path is outside
-//! the read scope of the root ([`crate::project_scope_base`]), such as a
-//! link to a folder above the git checkout. The walk is lazy, so a caller
-//! that stops at the first match does not read the rest of the tree.
+//! The matches are the same as those of the `glob` crate, with two
+//! exceptions:
+//! - The walk does not enter a folder whose real path is outside the read scope
+//!   of the root ([`crate::project_scope_base`]), such as a link to a folder
+//!   above the git checkout.
+//! - A `**` segment does not descend into `node_modules` or `.git` directories,
+//!   unless an earlier literal segment already named that directory.
+//!
+//! The walk is lazy, so a caller that stops at the first match does not read
+//! the rest of the tree.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -163,23 +168,32 @@ impl RecursiveGlobWalk {
                     }
                 }
             }
-            Segment::Recursive => {
-                let last = index + 1 == self.segments.len();
-                for entry in read_entries(folder) {
-                    if entry.is_dir {
-                        if last {
-                            self.ready.push_back(entry.path.clone());
-                        }
-                        self.queue(&entry, index, &mut queued);
-                    }
-                    if !last && self.segments[index + 1].matches_name(&entry.name) {
-                        self.advance(entry, index + 2, &mut queued);
-                    }
-                }
-            }
+            Segment::Recursive => self.step_recursive(folder, index, &mut queued),
         }
         // The first entry in name order is read first.
         self.pending.extend(queued.into_iter().rev());
+    }
+
+    /// Match a `**` segment against the entries of `folder`.
+    fn step_recursive(&mut self, folder: &Folder, index: usize, queued: &mut Vec<Folder>) {
+        let last = index + 1 == self.segments.len();
+        let allow_node_modules = has_literal_segment(&self.segments[..index], "node_modules");
+        let allow_git = has_literal_segment(&self.segments[..index], ".git");
+        for entry in read_entries(folder) {
+            let skip = should_skip_recursive_dir(&entry, allow_node_modules, allow_git);
+            if entry.is_dir && !skip {
+                if last {
+                    self.ready.push_back(entry.path.clone());
+                }
+                self.queue(&entry, index, queued);
+            }
+            if !last
+                && self.segments[index + 1].matches_name(&entry.name)
+                && (!skip || matches!(self.segments[index + 1], Segment::Literal(_)))
+            {
+                self.advance(entry, index + 2, queued);
+            }
+        }
     }
 
     /// `entry` matched the segments before `index`.
@@ -204,6 +218,19 @@ impl RecursiveGlobWalk {
             });
         }
     }
+}
+
+fn has_literal_segment(segments: &[Segment], name: &str) -> bool {
+    segments
+        .iter()
+        .any(|seg| matches!(seg, Segment::Literal(lit) if lit == name))
+}
+
+fn should_skip_recursive_dir(entry: &Entry, allow_node_modules: bool, allow_git: bool) -> bool {
+    if !entry.is_dir {
+        return false;
+    }
+    (entry.name == "node_modules" && !allow_node_modules) || (entry.name == ".git" && !allow_git)
 }
 
 /// The entry `name` of the folder with the real path `parent_real`, when it

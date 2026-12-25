@@ -186,3 +186,62 @@ fn the_first_match_comes_before_the_walk_reads_the_full_tree() {
         "full walk read {all_folders} folders"
     );
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn recursive_glob_skips_node_modules_and_git_but_keeps_dist_and_build_and_literal_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("dist")).unwrap();
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/pkg/nested")).unwrap();
+    std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+
+    std::fs::write(root.join("src/a.json"), "{}").unwrap();
+    std::fs::write(root.join("dist/b.json"), "{}").unwrap();
+    std::fs::write(root.join("build/c.json"), "{}").unwrap();
+    std::fs::write(root.join("node_modules/pkg/nested/d.json"), "{}").unwrap();
+    std::fs::write(root.join(".git/objects/e.json"), "{}").unwrap();
+
+    disk_walk::take_folders_read();
+    let matches = expanded(&root, "**/*.json");
+    let folders_read = disk_walk::take_folders_read();
+
+    assert_eq!(
+        matches,
+        vec![
+            root.join("build/c.json"),
+            root.join("dist/b.json"),
+            root.join("src/a.json"),
+        ]
+    );
+    // Only root, build, dist, src are read; node_modules and .git are never opened.
+    assert_eq!(folders_read, 4);
+
+    // A literal `node_modules` segment before `**` still matches nested node_modules.
+    std::fs::create_dir_all(root.join("node_modules/pkg/node_modules/inner")).unwrap();
+    std::fs::write(
+        root.join("node_modules/pkg/node_modules/inner/f.json"),
+        "{}",
+    )
+    .unwrap();
+    assert_eq!(
+        expanded(&root, "node_modules/**/*.json"),
+        vec![
+            root.join("node_modules/pkg/nested/d.json"),
+            root.join("node_modules/pkg/node_modules/inner/f.json"),
+        ]
+    );
+    assert_eq!(
+        expanded(&root, "**/node_modules/**/f.json"),
+        vec![root.join("node_modules/pkg/node_modules/inner/f.json")]
+    );
+
+    // A project root that is itself inside `node_modules` still walks its own tree.
+    let nested_root = root.join("node_modules/pkg");
+    assert_eq!(
+        expanded(&nested_root, "**/*.json"),
+        vec![nested_root.join("nested/d.json")]
+    );
+}

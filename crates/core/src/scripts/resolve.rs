@@ -141,6 +141,7 @@ fn installed_package(
 
 #[derive(Clone)]
 enum PackageBinField {
+    None,
     Single,
     Map(Vec<String>),
     Other,
@@ -225,7 +226,7 @@ impl<'de> serde::Deserialize<'de> for PackageJsonBin {
     }
 }
 
-type BinFields = DashMap<PathBuf, Option<PackageBinField>, FxBuildHasher>;
+type BinFields = DashMap<PathBuf, PackageBinField, FxBuildHasher>;
 
 /// Holds installed `bin` fields for the plugin and script stage.
 /// The isolation test uses this guard to keep the first map alive while a second snapshot starts.
@@ -268,7 +269,7 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
     if let Some(fields) = fields
         && let Some(hit) = fields.get(&path)
     {
-        return hit.clone();
+        return Some(hit.clone());
     }
 
     let content = fallow_io::read_guard::read_to_string_bounded(
@@ -277,14 +278,91 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
     )
     .ok()?;
     let bin = if content.contains("\"bin\"") {
-        serde_json::from_str::<PackageJsonBin>(&content).ok()?.bin
+        serde_json::from_str::<PackageJsonBin>(&content)
+            .ok()?
+            .bin
+            .unwrap_or(PackageBinField::None)
     } else {
-        None
+        PackageBinField::None
     };
     if let Some(fields) = fields {
         fields.insert(path, bin.clone());
     }
-    bin
+    Some(bin)
+}
+
+type NodeModulesDirEntry = (PathBuf, Option<FxHashSet<std::ffi::OsString>>);
+
+fn read_node_modules_dir(root: &Path) -> Option<NodeModulesDirEntry> {
+    let nm_dir = root.join("node_modules");
+    match std::fs::read_dir(&nm_dir) {
+        Ok(entries) => {
+            let names: FxHashSet<std::ffi::OsString> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name())
+                .collect();
+            (!names.is_empty()).then_some((nm_dir, Some(names)))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => Some((nm_dir, None)),
+        Err(_) => None,
+    }
+}
+
+fn record_bin_field(
+    map: &mut FxHashMap<String, String>,
+    node_modules_roots: &[&Path],
+    dep_name: &str,
+    bin: Option<PackageBinField>,
+) {
+    let mut record = |name: String| {
+        use std::collections::hash_map::Entry;
+        match map.entry(name) {
+            Entry::Vacant(slot) => {
+                slot.insert(dep_name.to_string());
+            }
+            Entry::Occupied(mut slot) => {
+                if slot.get() != dep_name
+                    && prefer_bin_owner(node_modules_roots, slot.key(), dep_name, slot.get())
+                {
+                    slot.insert(dep_name.to_string());
+                }
+            }
+        }
+    };
+
+    match bin {
+        Some(PackageBinField::Single) => {
+            let bin_name = dep_name.rsplit('/').next().unwrap_or(dep_name);
+            record(bin_name.to_string());
+        }
+        Some(PackageBinField::Map(keys)) => {
+            for bin_name in keys {
+                record(bin_name);
+            }
+        }
+        Some(PackageBinField::None | PackageBinField::Other) | None => {}
+    }
+}
+
+fn normalize_link_target(pkg_dir: &Path, target: &Path) -> PathBuf {
+    let joined = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        pkg_dir
+            .parent()
+            .map_or_else(|| target.to_path_buf(), |parent| parent.join(target))
+    };
+    let mut normalized = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 /// Build a reverse map from binary names to package names by reading each
@@ -294,37 +372,21 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
 /// link or shim names. Otherwise use the lexicographically last package name.
 /// Dependency order can vary between processes.
 ///
-/// Probes each provided `node_modules/` root, which covers non-hoisted setups.
-/// A dependency name that is not a package directory name (see
-/// [`is_package_directory_name`]) is skipped. A package can be a link to a
-/// store outside the project, so the manifest read checks only that the file
-/// is a regular file within the size limit.
+/// Probes each provided `node_modules/` root in order and stops at the first
+/// existing `package.json` for a dependency. A dependency name that is not a
+/// package directory name (see [`is_package_directory_name`]) is skipped. A
+/// package can be a link to a store outside the project, so the manifest read
+/// checks only that the file is a regular file within the size limit.
 #[must_use]
 pub fn build_bin_to_package_map(
     node_modules_roots: &[&Path],
     dep_names: &[String],
 ) -> FxHashMap<String, String> {
     let fields = shared_bin_fields();
-    let existing_nm_dirs: Vec<(PathBuf, Option<FxHashSet<std::ffi::OsString>>)> =
-        node_modules_roots
-            .iter()
-            .filter_map(|root| {
-                let nm_dir = root.join("node_modules");
-                match std::fs::read_dir(&nm_dir) {
-                    Ok(entries) => {
-                        let names: FxHashSet<std::ffi::OsString> = entries
-                            .filter_map(Result::ok)
-                            .map(|entry| entry.file_name())
-                            .collect();
-                        (!names.is_empty()).then_some((nm_dir, Some(names)))
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                        Some((nm_dir, None))
-                    }
-                    Err(_) => None,
-                }
-            })
-            .collect();
+    let existing_nm_dirs: Vec<NodeModulesDirEntry> = node_modules_roots
+        .iter()
+        .filter_map(|root| read_node_modules_dir(root))
+        .collect();
     if existing_nm_dirs.is_empty() {
         return FxHashMap::default();
     }
@@ -348,32 +410,7 @@ pub fn build_bin_to_package_map(
                 fields.as_deref(),
             )
         });
-        let mut record = |name: String| {
-            use std::collections::hash_map::Entry;
-            match map.entry(name) {
-                Entry::Vacant(slot) => {
-                    slot.insert(dep_name.clone());
-                }
-                Entry::Occupied(mut slot) => {
-                    if prefer_bin_owner(node_modules_roots, slot.key(), dep_name, slot.get()) {
-                        slot.insert(dep_name.clone());
-                    }
-                }
-            }
-        };
-
-        match bin {
-            Some(PackageBinField::Single) => {
-                let bin_name = dep_name.rsplit('/').next().unwrap_or(dep_name);
-                record(bin_name.to_string());
-            }
-            Some(PackageBinField::Map(keys)) => {
-                for bin_name in keys {
-                    record(bin_name);
-                }
-            }
-            Some(PackageBinField::Other) | None => {}
-        }
+        record_bin_field(&mut map, node_modules_roots, dep_name, bin);
     }
 
     map
@@ -431,16 +468,198 @@ pub(super) fn bin_names<'a>(package: &'a str, bin: &'a serde_json::Value) -> Vec
 }
 
 /// The bin map of a project: the `bin` fields that `node_modules` holds for
-/// `dep_names`, plus the `bin` fields of the declared workspace packages.
+/// declared dependencies, plus the `bin` fields of declared workspace packages.
+///
+/// Each dependency is looked up only in the project root `node_modules` and in
+/// the workspaces that declare it. When multiple workspaces declare the same
+/// dependency with different installed versions (pnpm), every distinct version
+/// contributes its binaries; identical symlinks to the same store directory are
+/// read once.
 #[must_use]
-pub fn project_bin_map<'a>(
-    node_modules_roots: &[&Path],
-    dep_names: &[String],
-    workspace_packages: impl IntoIterator<Item = &'a fallow_config::PackageJson>,
+pub fn project_bin_map(
+    project_root: &Path,
+    root_pkg: Option<&fallow_config::PackageJson>,
+    workspace_packages: &[(&Path, &fallow_config::PackageJson)],
     declared: &FxHashSet<String>,
 ) -> FxHashMap<String, String> {
-    let mut map = build_bin_to_package_map(node_modules_roots, dep_names);
-    add_workspace_binaries(&mut map, workspace_packages, declared);
+    let mut map = build_project_bin_to_package_map(project_root, root_pkg, workspace_packages);
+    add_workspace_binaries(
+        &mut map,
+        workspace_packages.iter().map(|(_, pkg)| *pkg),
+        declared,
+    );
+    map
+}
+
+fn collect_ancestor_nm_indices(
+    ws_root: &Path,
+    project_root: &Path,
+    root_nm_idx: Option<usize>,
+    root_to_idx: &FxHashMap<&Path, Option<usize>>,
+    out: &mut Vec<usize>,
+) {
+    out.clear();
+    for ancestor in ws_root.ancestors() {
+        if ancestor == project_root || !ancestor.starts_with(project_root) {
+            break;
+        }
+        if let Some(Some(idx)) = root_to_idx.get(ancestor).copied()
+            && Some(idx) != root_nm_idx
+            && !out.contains(&idx)
+        {
+            out.push(idx);
+        }
+    }
+}
+
+fn index_workspace_deps(
+    pkg: &fallow_config::PackageJson,
+    ancestor_indices: &[usize],
+    seen_deps: &mut FxHashSet<String>,
+    dep_names: &mut Vec<String>,
+    dep_ws_indices: &mut FxHashMap<String, Vec<usize>>,
+) {
+    for dep in pkg.all_dependency_names() {
+        if !is_package_directory_name(&dep) {
+            continue;
+        }
+        if seen_deps.insert(dep.clone()) {
+            dep_names.push(dep.clone());
+        }
+        if ancestor_indices.is_empty() {
+            continue;
+        }
+        let indices = dep_ws_indices.entry(dep).or_default();
+        for &idx in ancestor_indices {
+            if !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+    }
+}
+
+fn build_project_bin_to_package_map(
+    project_root: &Path,
+    root_pkg: Option<&fallow_config::PackageJson>,
+    workspace_packages: &[(&Path, &fallow_config::PackageJson)],
+) -> FxHashMap<String, String> {
+    let fields = shared_bin_fields();
+    let mut nm_dirs: Vec<NodeModulesDirEntry> = Vec::new();
+    let mut all_nm_roots: Vec<&Path> = Vec::new();
+    let mut root_to_idx: FxHashMap<&Path, Option<usize>> = FxHashMap::default();
+
+    let root_nm_idx = read_node_modules_dir(project_root).map(|entry| {
+        let idx = nm_dirs.len();
+        nm_dirs.push(entry);
+        all_nm_roots.push(project_root);
+        idx
+    });
+    root_to_idx.insert(project_root, root_nm_idx);
+
+    let mut seen_deps: FxHashSet<String> = FxHashSet::default();
+    let mut dep_names: Vec<String> = Vec::new();
+    let mut dep_ws_indices: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+
+    if let Some(pkg) = root_pkg {
+        index_workspace_deps(
+            pkg,
+            &[],
+            &mut seen_deps,
+            &mut dep_names,
+            &mut dep_ws_indices,
+        );
+    }
+
+    for &(ws_root, _) in workspace_packages {
+        root_to_idx.entry(ws_root).or_insert_with(|| {
+            read_node_modules_dir(ws_root).map(|entry| {
+                let idx = nm_dirs.len();
+                nm_dirs.push(entry);
+                all_nm_roots.push(ws_root);
+                idx
+            })
+        });
+    }
+
+    let mut ancestor_indices: Vec<usize> = Vec::new();
+    for &(ws_root, ws_pkg) in workspace_packages {
+        collect_ancestor_nm_indices(
+            ws_root,
+            project_root,
+            root_nm_idx,
+            &root_to_idx,
+            &mut ancestor_indices,
+        );
+        index_workspace_deps(
+            ws_pkg,
+            &ancestor_indices,
+            &mut seen_deps,
+            &mut dep_names,
+            &mut dep_ws_indices,
+        );
+    }
+
+    if nm_dirs.is_empty() {
+        return FxHashMap::default();
+    }
+
+    scan_project_dep_bins(
+        &dep_names,
+        root_nm_idx,
+        &dep_ws_indices,
+        &nm_dirs,
+        &all_nm_roots,
+        fields.as_deref(),
+    )
+}
+
+fn scan_project_dep_bins(
+    dep_names: &[String],
+    root_nm_idx: Option<usize>,
+    dep_ws_indices: &FxHashMap<String, Vec<usize>>,
+    nm_dirs: &[NodeModulesDirEntry],
+    all_nm_roots: &[&Path],
+    fields: Option<&BinFields>,
+) -> FxHashMap<String, String> {
+    let mut map = FxHashMap::default();
+    let mut matching_indices: Vec<usize> = Vec::new();
+    let mut seen_targets: FxHashSet<PathBuf> = FxHashSet::default();
+
+    for dep_name in dep_names {
+        let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
+        matching_indices.clear();
+        for idx in root_nm_idx
+            .into_iter()
+            .chain(dep_ws_indices.get(dep_name).into_iter().flatten().copied())
+        {
+            if let Some(names) = &nm_dirs[idx].1
+                && !names.contains(top_segment)
+            {
+                continue;
+            }
+            matching_indices.push(idx);
+        }
+        if matching_indices.is_empty() {
+            continue;
+        }
+
+        let check_symlinks = matching_indices.len() > 1;
+        if check_symlinks {
+            seen_targets.clear();
+        }
+        for &idx in &matching_indices {
+            let pkg_dir = nm_dirs[idx].0.join(dep_name);
+            if check_symlinks
+                && let Ok(target) = std::fs::read_link(&pkg_dir)
+                && !seen_targets.insert(normalize_link_target(&pkg_dir, &target))
+            {
+                continue;
+            }
+            let bin = package_bin_field(pkg_dir.join("package.json"), fields);
+            record_bin_field(&mut map, all_nm_roots, dep_name, bin);
+        }
+    }
+
     map
 }
 
@@ -1341,15 +1560,109 @@ mod tests {
         assert!(fields.is_empty(), "a read error must allow a retry");
 
         std::fs::write(&path, "{}").unwrap();
-        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        assert!(matches!(
+            package_bin_field(path.clone(), Some(&fields)),
+            Some(PackageBinField::None)
+        ));
         std::fs::write(&path, r#"{"bin":null}"#).unwrap();
-        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        assert!(matches!(
+            package_bin_field(path.clone(), Some(&fields)),
+            Some(PackageBinField::None)
+        ));
 
         let fresh = BinFields::with_hasher(FxBuildHasher);
         assert!(matches!(
             package_bin_field(path, Some(&fresh)),
             Some(PackageBinField::Other)
         ));
+    }
+
+    #[test]
+    fn build_bin_map_missing_bin_key_stops_root_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir_all(first.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(second.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            first.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "version": "2.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            second.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "version": "1.0.0", "bin": {"tool": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let map = build_bin_to_package_map(&[first.as_path(), second.as_path()], &["pkg".into()]);
+        assert!(!map.contains_key("tool"));
+    }
+
+    #[test]
+    fn project_bin_map_keeps_differing_workspace_versions_and_skips_undeclaring_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let ws_a = root.join("packages/a");
+        let ws_b = root.join("packages/b");
+        let ws_c = root.join("packages/c");
+
+        std::fs::create_dir_all(ws_a.join("node_modules/tool")).unwrap();
+        std::fs::create_dir_all(ws_b.join("node_modules/tool")).unwrap();
+        std::fs::create_dir_all(ws_c.join("node_modules/tool")).unwrap();
+
+        std::fs::write(
+            ws_a.join("node_modules/tool/package.json"),
+            r#"{"name": "tool", "version": "1.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            ws_b.join("node_modules/tool/package.json"),
+            r#"{"name": "tool", "version": "2.0.0", "bin": {"tool-v2": "./cli.js"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            ws_c.join("node_modules/tool/package.json"),
+            r#"{"name": "tool", "version": "3.0.0", "bin": {"tool-stray": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let pkg_a = workspace_package(r#"{"name": "a", "dependencies": {"tool": "1.0.0"}}"#);
+        let pkg_b = workspace_package(r#"{"name": "b", "dependencies": {"tool": "2.0.0"}}"#);
+        let pkg_c = workspace_package(r#"{"name": "c"}"#);
+
+        let workspaces = [
+            (ws_a.as_path(), &pkg_a),
+            (ws_b.as_path(), &pkg_b),
+            (ws_c.as_path(), &pkg_c),
+        ];
+        let map = project_bin_map(root, None, &workspaces, &declared(&["tool"]));
+        assert_eq!(map.get("tool-v2").map(String::as_str), Some("tool"));
+        assert!(!map.contains_key("tool-stray"));
+    }
+
+    #[test]
+    fn project_bin_map_finds_dependency_hoisted_to_ancestor_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let apps = root.join("apps");
+        let web = apps.join("web");
+
+        std::fs::create_dir_all(apps.join("node_modules/my-tool-pkg")).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(
+            apps.join("node_modules/my-tool-pkg/package.json"),
+            r#"{"name": "my-tool-pkg", "version": "1.0.0", "bin": {"mytool": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let apps_pkg = workspace_package(r#"{"name": "apps"}"#);
+        let web_pkg =
+            workspace_package(r#"{"name": "web", "devDependencies": {"my-tool-pkg": "1.0.0"}}"#);
+
+        let workspaces = [(apps.as_path(), &apps_pkg), (web.as_path(), &web_pkg)];
+        let map = project_bin_map(root, None, &workspaces, &declared(&["my-tool-pkg"]));
+        assert_eq!(map.get("mytool").map(String::as_str), Some("my-tool-pkg"));
     }
 
     #[test]

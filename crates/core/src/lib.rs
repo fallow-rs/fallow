@@ -749,9 +749,11 @@ fn analyze_all_scripts(
     let workspace_packages =
         discover::collect_workspace_packages(&config.root, root_pkg, workspace_pkgs);
     let all_scripts = collect_all_scripts(root_pkg, workspace_pkgs, &workspace_packages);
-    let nm_roots = collect_node_modules_roots(config, workspaces);
-    let ws_manifests = workspace_pkgs.iter().map(|(_, pkg)| pkg);
-    let bin_map = scripts::project_bin_map(&nm_roots, &all_dep_names, ws_manifests, &all_dep_set);
+    let ws_entries: Vec<(&std::path::Path, &PackageJson)> = workspace_pkgs
+        .iter()
+        .map(|(ws, pkg)| (ws.root.as_path(), pkg))
+        .collect();
+    let bin_map = scripts::project_bin_map(&config.root, root_pkg, &ws_entries, &all_dep_set);
     let registry = plugins::PluginRegistry::for_config(config);
     let deps = ScriptDependencyContext {
         bin_map: &bin_map,
@@ -827,23 +829,6 @@ fn collect_all_scripts(
         }
     }
     catalog.with_workspaces(std::sync::Arc::clone(workspace_packages), "")
-}
-
-/// Collect every directory (root and workspaces) that has a local `node_modules`.
-fn collect_node_modules_roots<'a>(
-    config: &'a ResolvedConfig,
-    workspaces: &'a [fallow_config::WorkspaceInfo],
-) -> Vec<&'a std::path::Path> {
-    let mut nm_roots: Vec<&std::path::Path> = Vec::new();
-    if config.root.join("node_modules").is_dir() {
-        nm_roots.push(&config.root);
-    }
-    for ws in workspaces {
-        if ws.root.join("node_modules").is_dir() {
-            nm_roots.push(&ws.root);
-        }
-    }
-    nm_roots
 }
 
 /// Analyze the root package.json scripts and fold the results into the plugin result.

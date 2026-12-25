@@ -16,6 +16,8 @@ mod source_probe;
 mod static_site_index;
 
 mod walk;
+#[cfg(test)]
+mod walk_prune_tests;
 mod walk_types;
 mod web_server_apps;
 
