@@ -409,10 +409,13 @@ fn emit_blocked_code_config(
     let snippet = serde_json::to_string_pretty(&serde_json::json!({ "ignoreExports": entries }))
         .unwrap_or_default();
     if !matches!(write.output, OutputFormat::Json) {
-        write.plan.messages.push(format!(
+        write.plan.message(format!(
             "Skipped duplicate-export config fix: {file} is an executable code config, so fallow \
-             does not rewrite it automatically. Add these ignoreExports entries manually:\n{snippet}"
+             does not rewrite it automatically. Add these ignoreExports entries manually:"
         ));
+        for line in snippet.lines() {
+            write.plan.message(line);
+        }
     }
     write.fixes.push(serde_json::json!({
         "type": "add_ignore_exports",
@@ -928,6 +931,46 @@ mod tests {
             });
             assert_eq!(fixes.len(), 1);
             assert!(fixes[0]["proposed_diff"].is_string());
+        }
+
+        #[test]
+        fn blocked_code_config_keeps_snippet_multiline_after_finish() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let cfg_path = root.join("fallow.config.ts");
+            std::fs::write(&cfg_path, "export default {};\n").unwrap();
+            let results = results_with_duplicate(root, "Card");
+            let mut fixes = Vec::new();
+            let mut plan = FixPlan::for_root(root).unwrap();
+            apply_config_fixes(ConfigFixInput {
+                root,
+                target: Some(&classify_plan(root, None, false)),
+                results: &results,
+                removed_exports: &FxHashSet::default(),
+                output: OutputFormat::Human,
+                dry_run: true,
+                plan: &mut plan,
+                fixes: &mut fixes,
+            });
+            let finished = plan.finish();
+            assert!(
+                finished.previews.len() > 2,
+                "snippet must stay multiline across preview lines, got: {:?}",
+                finished.previews
+            );
+            assert!(
+                finished.previews.iter().all(|line| !line.contains(r"\n")),
+                "copy-paste snippet lines must not be flattened with \\n escapes: {:?}",
+                finished.previews
+            );
+            assert!(
+                finished
+                    .previews
+                    .iter()
+                    .any(|line| line.contains("\"ignoreExports\"")),
+                "snippet must include ignoreExports: {:?}",
+                finished.previews
+            );
         }
     }
 }

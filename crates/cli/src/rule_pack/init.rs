@@ -347,7 +347,7 @@ fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyl
 }
 
 fn emit_human_result(result: &InitResult) {
-    outln!(
+    crate::report::sink::textln!(
         "Created {} (template: {}, {} rule{})",
         result.pack_path,
         result.template,
@@ -356,10 +356,13 @@ fn emit_human_result(result: &InitResult) {
     );
     match &result.config {
         ConfigUpdateResult::Updated(path) => {
-            outln!("Added \"{}\" to rulePacks in {path}", result.config_entry);
+            crate::report::sink::textln!(
+                "Added \"{}\" to rulePacks in {path}",
+                result.config_entry
+            );
         }
         ConfigUpdateResult::AlreadyPresent(path) => {
-            outln!(
+            crate::report::sink::textln!(
                 "rulePacks in {path} already includes \"{}\"",
                 result.config_entry
             );
@@ -376,17 +379,17 @@ fn emit_human_result(result: &InitResult) {
             config_path,
             reason,
         } => {
-            outln!("Could not update {config_path}: {reason}");
+            crate::report::sink::textln!("Could not update {config_path}: {reason}");
             print_snippet(&result.config_entry);
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
     }
-    outln!("Next: fallow config rule-pack test {}", result.pack_path);
+    crate::report::sink::textln!("Next: fallow config rule-pack test {}", result.pack_path);
 }
 
 fn print_snippet(config_entry: &str) {
     outln!("Add this to your fallow config:");
-    outln!("  \"rulePacks\": [\"{config_entry}\"]");
+    crate::report::sink::textln!("  \"rulePacks\": [\"{config_entry}\"]");
 }
 
 /// Refusal for a rule-pack template name that is not registered.

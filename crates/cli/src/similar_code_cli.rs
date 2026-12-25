@@ -978,12 +978,24 @@ fn render_runtime_check(rendered: &mut String, check: &SimilarCodeRuntimeCheck) 
     let _ = writeln!(rendered, "  Runtime check: {status}");
     if let (Some(input_id), Some(left), Some(right)) = (&check.input_id, &check.left, &check.right)
     {
-        let _ = writeln!(rendered, "    Input {input_id}");
-        let _ = writeln!(rendered, "    Left:  {}", left.text);
-        let _ = writeln!(rendered, "    Right: {}", right.text);
+        let _ = writeln!(
+            rendered,
+            "    Input {}",
+            fallow_output::display_text(input_id)
+        );
+        let _ = writeln!(
+            rendered,
+            "    Left:  {}",
+            fallow_output::display_text(&left.text)
+        );
+        let _ = writeln!(
+            rendered,
+            "    Right: {}",
+            fallow_output::display_text(&right.text)
+        );
     }
     if let Some(reason) = &check.reason {
-        let _ = writeln!(rendered, "    {reason}");
+        let _ = writeln!(rendered, "    {}", fallow_output::display_text(reason));
     }
 }
 
@@ -1318,6 +1330,26 @@ mod tests {
             ),
             "{output}"
         );
+
+        reviewed.runtime_check = Some(SimilarCodeRuntimeCheck {
+            status: SimilarCodeRuntimeCheckStatus::Contradicted,
+            inputs_checked: 1,
+            input_id: Some("a1\n::error::id".to_owned()),
+            left: Some(side("x\n::error::left")),
+            right: Some(side("y\n::error::right")),
+            reason: Some("r\n::error::reason".to_owned()),
+        });
+        let mut output = String::new();
+        render_reviewed_candidate(&mut output, &reviewed);
+        for line in output.lines() {
+            assert!(
+                !line.trim_start().starts_with("::error::"),
+                "embedded newline escaped onto its own line: {output}"
+            );
+        }
+        assert!(output.contains(r"Left:  x\n::error::left"), "{output}");
+        assert!(output.contains(r"Right: y\n::error::right"), "{output}");
+        assert!(output.contains(r"    r\n::error::reason"), "{output}");
     }
 
     #[test]

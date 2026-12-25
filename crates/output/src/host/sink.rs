@@ -557,7 +557,10 @@ pub use crate::textln;
 #[macro_export]
 macro_rules! etextln {
     ($($arg:tt)*) => {
-        ::std::eprintln!("{}", $crate::display_text(&::std::format!($($arg)*)))
+        $crate::host::error_emit::write_stderr_line(::std::format_args!(
+            "{}",
+            $crate::display_text(&::std::format!($($arg)*))
+        ))
     };
 }
 
