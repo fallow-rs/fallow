@@ -208,7 +208,9 @@ impl<'a, 'v> Inliner<'a, 'v> {
             .properties
             .iter()
             .map(|prop| match prop {
-                ObjectPropertyKind::SpreadProperty(spread) => self.spread_source(&spread.argument),
+                ObjectPropertyKind::SpreadProperty(spread) => self
+                    .spread_source(&spread.argument)
+                    .map(|object| (object, self.literals.can_be_undefined(&spread.argument))),
                 ObjectPropertyKind::ObjectProperty(_) => None,
             })
             .collect();
@@ -220,16 +222,27 @@ impl<'a, 'v> Inliner<'a, 'v> {
             oxc_allocator::Vec::new_in(&self.allocator),
         );
         let mut copied = Vec::with_capacity(old.len());
+        // The static keys before the present property.
+        let mut keys: FxHashSet<String> = FxHashSet::default();
         for (prop, source) in old.into_iter().zip(sources) {
-            let Some(source) = source else {
+            let Some((source, can_be_undefined)) = source else {
+                keys.extend(static_key(&prop).map(str::to_string));
                 obj.properties.push(prop);
                 copied.push(false);
                 continue;
             };
+            let start = obj.properties.len();
             for source_prop in &source.properties {
+                // Some run of the config keeps the earlier value.
+                if can_be_undefined && static_key(source_prop).is_some_and(|key| keys.contains(key))
+                {
+                    continue;
+                }
                 obj.properties.push(source_prop.clone_in(self.allocator));
                 copied.push(true);
             }
+            let added = obj.properties[start..].iter().filter_map(static_key);
+            keys.extend(added.map(str::to_string));
         }
         drop_overridden_properties(obj, &mut copied);
         Some(copied)
@@ -1201,5 +1214,80 @@ mod tests {
                 .string_array(&["presets"])),
             vec!["src/**/*.test.js"]
         );
+    }
+
+    #[test]
+    fn a_spread_of_a_call_that_can_be_undefined_keeps_the_earlier_key() {
+        const VALUE: &str = r#"{ setupFiles: ["over"], globalSetup: ["glob"] }"#;
+        const DEFAULT_CFG: &str =
+            r#"export default { test: { setupFiles: ["base"], ...over() } };"#;
+        for (prelude, config, expected_setup) in [
+            (
+                format!("function over() {{ if (ci) {{ return {VALUE}; }} }}"),
+                DEFAULT_CFG,
+                "base",
+            ),
+            (
+                format!("function over() {{ if (!ci) return; return {VALUE}; }}"),
+                DEFAULT_CFG,
+                "base",
+            ),
+            (
+                format!("function over() {{ switch (ci) {{ case 1: return {VALUE}; }} }}"),
+                DEFAULT_CFG,
+                "base",
+            ),
+            (
+                format!("function over() {{ try {{ return {VALUE}; }} catch {{}} }}"),
+                DEFAULT_CFG,
+                "base",
+            ),
+            (
+                format!(
+                    "function inner() {{ if (ci) return {VALUE}; }} function over() {{ return inner(); }}"
+                ),
+                DEFAULT_CFG,
+                "base",
+            ),
+            (
+                format!("function over() {{ if (ci) return {VALUE}; }} const held = over();"),
+                r#"export default { test: { setupFiles: ["base"], ...held } };"#,
+                "base",
+            ),
+            (
+                format!("function over() {{ if (ci) {{ return {VALUE}; }} }}"),
+                r#"export default { test: { ...over(), setupFiles: ["base"] } };"#,
+                "base",
+            ),
+            (
+                format!("function over() {{ return {VALUE}; }}"),
+                DEFAULT_CFG,
+                "over",
+            ),
+            (
+                format!("const over = () => ({VALUE});"),
+                DEFAULT_CFG,
+                "over",
+            ),
+            (
+                format!("function over() {{ if (ci) return {VALUE}; throw 1; }}"),
+                DEFAULT_CFG,
+                "over",
+            ),
+        ] {
+            let source = format!("{prelude}\n{config}");
+            assert_eq!(
+                crate::plugins::config_parser::ParsedConfigAst::with(&source, js_path(), |ast| ast
+                    .string_array(&["test", "setupFiles"])),
+                vec![expected_setup],
+                "setupFiles for: {source}"
+            );
+            assert_eq!(
+                crate::plugins::config_parser::ParsedConfigAst::with(&source, js_path(), |ast| ast
+                    .string_array(&["test", "globalSetup"])),
+                vec!["glob"],
+                "globalSetup for: {source}"
+            );
+        }
     }
 }

@@ -56,6 +56,8 @@ pub struct Literals<'a> {
     /// `.filter(Boolean)`, or a function call. Their entries can be partial or
     /// combine branches from different runs of the config.
     partial: FxHashSet<String>,
+    /// Top-level functions that can fall off the end or have an empty `return;`.
+    can_be_undefined: FxHashSet<String>,
 }
 
 impl<'a> Literals<'a> {
@@ -95,9 +97,17 @@ impl<'a> Literals<'a> {
             .collect();
         let stable = stable_names(program, &candidates, &counts);
         let partial = partial_names(&candidates, &stable);
+        let can_be_undefined = functions
+            .iter()
+            .filter(|function| {
+                function.can_be_undefined && stable_functions.contains(function.name)
+            })
+            .map(|function| function.name.to_string())
+            .collect();
         let mut literals = Self {
             values: stable_values(candidates, &stable),
             partial,
+            can_be_undefined,
             ..Self::default()
         };
         let mut open: Vec<_> = functions
@@ -216,6 +226,36 @@ impl<'a> Literals<'a> {
     /// The array literal that `expr` names.
     pub fn resolve_array(&self, expr: &Expression<'a>) -> Option<&Expression<'a>> {
         self.resolve(expr).filter(|value| is_array(value))
+    }
+
+    /// Whether `expr` can evaluate to `undefined`, through a local function
+    /// that can fall off the end or has an empty `return;`.
+    pub fn can_be_undefined(&self, expr: &Expression<'a>) -> bool {
+        let mut value = expr.get_inner_expression();
+        for _ in 0..MAX_NAME_HOPS {
+            value = match value.get_inner_expression() {
+                Expression::Identifier(id) => {
+                    let Some(next) = self.values.get(id.name.as_str()) else {
+                        return false;
+                    };
+                    next
+                }
+                Expression::CallExpression(call) => {
+                    let Some(name) = called_name(call) else {
+                        return false;
+                    };
+                    if self.can_be_undefined.contains(name) {
+                        return true;
+                    }
+                    match self.returned.get(name) {
+                        Some(Returned::One(next)) => next,
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            };
+        }
+        false
     }
 
     /// The value of a call to a function with more than one `return`, when
@@ -535,12 +575,13 @@ struct TopLevelFunction<'e, 'a> {
     statements: &'e [Statement<'a>],
     /// The value of each `return`, or the expression body of an arrow.
     returned: Vec<&'e Expression<'a>>,
+    can_be_undefined: bool,
 }
 
 impl<'e, 'a> TopLevelFunction<'e, 'a> {
     fn of_body(name: &'e str, body: &'e FunctionBody<'a>) -> Self {
         let mut returns = Returns::default();
-        returns.collect(&body.statements, MAX_RETURN_NESTING);
+        let always_ends = returns.collect(&body.statements, MAX_RETURN_NESTING);
         // Without each `return`, a reader would take a part of the entries for
         // the complete list.
         if returns.incomplete {
@@ -550,6 +591,7 @@ impl<'e, 'a> TopLevelFunction<'e, 'a> {
             name,
             statements: &body.statements,
             returned: returns.values,
+            can_be_undefined: !always_ends || returns.has_empty_return,
         }
     }
 
@@ -569,6 +611,7 @@ impl<'e, 'a> TopLevelFunction<'e, 'a> {
                     name,
                     statements: &[],
                     returned: vec![body.as_expression()?],
+                    can_be_undefined: false,
                 }),
             },
             _ => None,
@@ -611,6 +654,7 @@ struct Returns<'e, 'a> {
     values: Vec<&'e Expression<'a>>,
     /// Whether the statements are nested too deep to read each `return`.
     incomplete: bool,
+    has_empty_return: bool,
 }
 
 impl<'e, 'a> Returns<'e, 'a> {
@@ -631,6 +675,9 @@ impl<'e, 'a> Returns<'e, 'a> {
         let one = std::slice::from_ref;
         match statement {
             Statement::ReturnStatement(ret) => {
+                if ret.argument.is_none() {
+                    self.has_empty_return = true;
+                }
                 self.values.extend(&ret.argument);
                 true
             }

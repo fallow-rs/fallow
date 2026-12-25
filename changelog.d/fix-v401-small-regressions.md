@@ -7,3 +7,7 @@
   `vi.importActual`, `jest.requireActual` and a `let` that a `beforeEach` fills.
   Parameters and mocks with the name of the import still hide it. This raises
   the extraction cache version, so the first run after the upgrade is cold.
+- **A config key keeps its files when a conditional function follows it in a
+  spread.** In 4.0.1, `setupFiles: ["./setup.js"], ...ciOptions()` lost
+  `./setup.js` when `ciOptions` returns its object only behind a condition. The
+  file was then an `unused-file`.
