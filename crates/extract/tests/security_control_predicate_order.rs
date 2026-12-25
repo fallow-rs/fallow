@@ -12,6 +12,7 @@ fn skips_unrelated_calls_with_framework_evidence() {
         import "elysia";
         import "fastify";
         import "@trpc/server";
+        import "@orpc/server";
         import "hono";
         import "@nestjs/common";
         import "express-validator";
@@ -27,6 +28,7 @@ fn skips_unrelated_calls_with_framework_evidence() {
             "elysia.route.validation"
                 | "fastify.route.schema"
                 | "trpc.procedure.input"
+                | "orpc.procedure.input"
                 | "hono.validator"
                 | "nestjs.validation-pipe"
                 | "express-validator.middleware"

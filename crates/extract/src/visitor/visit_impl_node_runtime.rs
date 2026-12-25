@@ -26,6 +26,8 @@ mod visit_kit_resolver;
 #[path = "visit_impl_log_transports.rs"]
 mod visit_log_transports;
 pub(in crate::visitor) use visit_log_transports::LogTransportTargets;
+#[path = "visit_impl_orpc.rs"]
+mod visit_orpc;
 #[path = "visit_impl_path_references.rs"]
 mod visit_path_references;
 #[path = "visit_impl_vite_config.rs"]
@@ -34,6 +36,7 @@ mod visit_vite_config;
 pub(in crate::visitor) use visit_babel_core::BabelCoreBindingKind;
 pub(in crate::visitor) use visit_esbuild_entries::EsbuildBindingKind;
 pub(in crate::visitor) use visit_kit_resolver::{KitResolverArgumentUse, KitResolverBindingKind};
+pub(in crate::visitor) use visit_orpc::OrpcBindingKind;
 pub(in crate::visitor) use visit_vite_config::{ScopedApiBinding, ViteBindingKind};
 
 /// Incremental cache of whether the current module imports or requires

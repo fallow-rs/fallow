@@ -33,6 +33,7 @@ impl<'a> ModuleInfoExtractor {
     /// First top-level pass: record source-returning + sanitizer function
     /// declarations (bare and `export`-prefixed) and misplaced RSC directives.
     pub(super) fn record_program_prologue(&mut self, program: &Program<'a>) {
+        self.record_program_orpc_bindings(program);
         for statement in &program.body {
             match statement {
                 Statement::FunctionDeclaration(function) => {
@@ -880,6 +881,7 @@ impl<'a> ModuleInfoExtractor {
             self.record_vite_require_binding(declarator, &source);
             self.record_babel_core_require_binding(declarator, call, &source);
             self.record_esbuild_require_binding(declarator, call, &source);
+            self.record_orpc_require_binding(decl.kind, declarator, call, &source);
             self.handle_require_declaration(declarator, call, &source);
             return;
         }
@@ -887,6 +889,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_vite_declarator_binding(declarator, init);
         self.record_babel_core_declarator_binding(declarator, init);
         self.record_esbuild_declarator_binding(declarator, init);
+        self.record_orpc_declarator_binding(decl.kind, declarator, init);
         self.record_kit_resolver_declarator_binding(decl.kind, declarator, init);
 
         self.record_declarator_instance_bindings(declarator, init);

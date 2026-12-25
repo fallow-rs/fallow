@@ -38,6 +38,160 @@ fn trpc_input_validation_surfaces_as_defensive_boundary_control() {
 }
 
 #[test]
+fn orpc_validated_and_unvalidated_handlers_surface_tainted_sinks_and_controls() {
+    let project = tempfile::tempdir().expect("temporary project");
+    std::fs::create_dir(project.path().join("src")).expect("source directory");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"orpc-test","dependencies":{"@orpc/server":"^1.0.0","zod":"^3.0.0"}}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        project.path().join("src/validated.ts"),
+        r#"
+import { execSync } from "node:child_process";
+import { os } from "@orpc/server";
+import { z } from "zod";
+
+export const runChecked = os
+  .route({ method: "POST", path: "/run" })
+  .input(z.object({ cmd: z.string() }))
+  .handler(async ({ input }) => {
+    return execSync(input.cmd);
+  });
+"#,
+    )
+    .expect("validated.ts");
+    std::fs::write(
+        project.path().join("src/unvalidated.ts"),
+        r#"
+import { execSync } from "node:child_process";
+import { os } from "@orpc/server";
+
+export const runRaw = os.handler(async ({ input }) => {
+  return execSync(input.cmd);
+});
+"#,
+    )
+    .expect("unvalidated.ts");
+
+    let config = create_config_with_rules(project.path().to_path_buf(), |rules| {
+        super::common::enable_security_group(rules, "security-sinks");
+    });
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let validated = results
+        .security_findings
+        .iter()
+        .find(|finding| {
+            matches!(finding.kind, SecurityFindingKind::TaintedSink)
+                && finding.path.ends_with("src/validated.ts")
+        })
+        .expect("validated oRPC handler should surface a tainted sink");
+    let validated_surface = validated
+        .attack_surface
+        .as_ref()
+        .expect("validated attack surface");
+    assert!(
+        validated_surface
+            .defensive_boundary
+            .controls
+            .iter()
+            .any(|control| {
+                control.callee == "orpc.procedure.input"
+                    && control.kind == fallow_types::extract::SecurityControlKind::Validation
+            }),
+        "validated oRPC handler must carry orpc.procedure.input control"
+    );
+
+    let unvalidated = results
+        .security_findings
+        .iter()
+        .find(|finding| {
+            matches!(finding.kind, SecurityFindingKind::TaintedSink)
+                && finding.path.ends_with("src/unvalidated.ts")
+        })
+        .expect("unvalidated oRPC handler should surface a tainted sink");
+    let unvalidated_surface = unvalidated
+        .attack_surface
+        .as_ref()
+        .expect("unvalidated attack surface");
+    assert!(
+        !unvalidated_surface
+            .defensive_boundary
+            .controls
+            .iter()
+            .any(|control| control.callee == "orpc.procedure.input"),
+        "unvalidated oRPC handler must not carry orpc.procedure.input control"
+    );
+}
+
+/// Each file holds one builder form, so a form without support gives a missing
+/// path. `node-os.ts` is a control: its `os` is not from `@orpc/server`.
+#[test]
+fn orpc_builders_are_followed_through_local_bindings() {
+    let project = tempfile::tempdir().expect("temporary project");
+    let src = project.path().join("src");
+    std::fs::create_dir(&src).expect("source directory");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"orpc-test","dependencies":{"@orpc/server":"^1.0.0"}}"#,
+    )
+    .expect("package.json");
+    for (file, builder) in [
+        (
+            "alias.ts",
+            r#"import { os as builder } from "@orpc/server";"#,
+        ),
+        (
+            "authed.ts",
+            r#"import { os } from "@orpc/server";
+const base = os.route({ method: "POST" });
+const builder = base.use(({ next }) => next());"#,
+        ),
+        (
+            "implementer.ts",
+            r#"import { implement } from "@orpc/server";
+import { contract } from "./contract";
+const implementer = implement(contract);
+const builder = implementer.run;"#,
+        ),
+        (
+            "node-os.ts",
+            r#"import "@orpc/server";
+import builder from "node:os";"#,
+        ),
+    ] {
+        std::fs::write(
+            src.join(file),
+            format!(
+                r#"import {{ execSync }} from "node:child_process";
+{builder}
+export const run = builder.handler(({{ input }}) => execSync(input.cmd));
+"#
+            ),
+        )
+        .expect("source file");
+    }
+    std::fs::write(src.join("contract.ts"), "export const contract = {};\n").expect("contract.ts");
+
+    let config = create_config_with_rules(project.path().to_path_buf(), |rules| {
+        super::common::enable_security_group(rules, "security-sinks");
+    });
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut source_backed: Vec<_> = results
+        .security_findings
+        .iter()
+        .filter(|finding| {
+            matches!(finding.kind, SecurityFindingKind::TaintedSink) && finding.source_backed
+        })
+        .filter_map(|finding| finding.path.file_name()?.to_str())
+        .collect();
+    source_backed.sort_unstable();
+    assert_eq!(source_backed, ["alias.ts", "authed.ts", "implementer.ts"]);
+}
+
+#[test]
 fn origin_observations_preserve_candidates_taint_and_severity() {
     let fixture = fixture_path("security-origin-observations");
     let project = tempfile::tempdir().expect("temporary project");

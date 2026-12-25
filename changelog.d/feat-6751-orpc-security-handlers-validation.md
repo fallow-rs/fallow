@@ -1,0 +1,3 @@
+### Added
+
+- **Security analysis now recognizes `@orpc/server` procedure handlers and `.input(...)` validation controls.** Chains such as `os.input(...).handler(...)` now taint the `input` parameter and `opts.input` of a parameter object as `orpc.input`, and record `orpc.procedure.input` as a declarative validation control. Fallow follows the `os` and `implement` imports of `@orpc/server`, also under an alias, through local `const` builders such as `const authed = os.use(...)`. An `os` import from `node:os` does not match. The extraction cache version increased to `4054` and the security base snapshot cache version increased to `4006`. Closes #6751.

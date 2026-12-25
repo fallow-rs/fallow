@@ -9,12 +9,13 @@ use fallow_types::extract::TaintedBinding;
 mod visit_env_reads;
 
 use super::super::{ModuleInfoExtractor, extract_destructured_names};
+use super::visit_param_sources::last_inline_handler;
 use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, apply_source_return_path,
-    binding_source_path_candidates, callback_params, callee_method_name,
+    NEXT_REQUEST_SOURCE, ORPC_INPUT_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE,
+    apply_source_return_path, binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
     extract_object_pattern_bindings, function_body_has_use_server, function_like_params,
     is_framework_route_receiver_path, is_http_route_handler_name, is_route_registration_method,
@@ -454,16 +455,8 @@ impl ModuleInfoExtractor {
             return;
         };
         if is_trpc_procedure_method(method) && is_trpc_procedure_callee(&call.callee, method) {
-            if let Some((params, span_start)) = call.arguments.iter().rev().find_map(|arg| {
-                match unwrap_parens(arg.as_expression()?) {
-                    Expression::ArrowFunctionExpression(arrow) => {
-                        Some((&*arrow.params, arrow.span.start))
-                    }
-                    Expression::FunctionExpression(func) => Some((&*func.params, func.span.start)),
-                    _ => None,
-                }
-            }) {
-                self.register_trpc_handler_params(params, span_start);
+            if let Some((params, span_start)) = last_inline_handler(&call.arguments) {
+                self.register_input_handler_params(params, span_start, TRPC_INPUT_SOURCE);
             }
             return;
         }
@@ -489,6 +482,12 @@ impl ModuleInfoExtractor {
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_first_param_source(params, MCP_TOOL_INPUT_SOURCE);
+            return;
+        }
+        if self.is_orpc_procedure_call(call)
+            && let Some((params, span_start)) = last_inline_handler(&call.arguments)
+        {
+            self.register_input_handler_params(params, span_start, ORPC_INPUT_SOURCE);
         }
     }
 
